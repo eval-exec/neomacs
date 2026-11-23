@@ -16,12 +16,14 @@ use neovm_value::symbol::{
     LispVariableLocality, MakeAliasError, NotPlain, OBARRAY_DISPATCH_CELLS_OFFSET,
     RevealedProjection, SetInternalAlist, SetInternalBind,
 };
-use std::cell::{Cell, UnsafeCell};
+use std::any::Any;
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,6 +47,9 @@ pub(crate) use heap_transfer_adapter::{
     PreparedHeapTransferProductionEra, freeze_live_legacy_roots, prepare_reference_free_transfer,
     recover_transferred_source,
 };
+#[cfg(test)]
+#[path = "world/tests/display_authority.rs"]
+mod display_authority_tests;
 #[cfg(test)]
 #[path = "world/tests/heap_transfer.rs"]
 mod heap_transfer_tests;
@@ -160,6 +165,11 @@ struct World {
     /// default / no-opt-in path never touches this lock.
     parallel_activation:
         std::sync::Mutex<super::parallel_entry::between_commands::ParallelActivationState>,
+    /// The one display authority (C4b-redisplay R2). Type-erased because the
+    /// frontend crate is above this one. Non-Send by construction: installed
+    /// once, and obtained only as an owned `Rc` clone under the Baton, so no
+    /// World borrow spans a redisplay callback or a park.
+    display_authority: RefCell<Option<Rc<dyn Any>>>,
 }
 
 impl Drop for World {
@@ -191,6 +201,16 @@ impl ColdRetained for World {}
 pub(crate) struct WorldLease(Arc<World>);
 static_assertions::assert_not_impl_any!(WorldLease: Send, Sync, Clone);
 static_assertions::assert_eq_size!(WorldLease, Arc<World>);
+
+/// C4b-redisplay R2 display-authority outcomes. `AlreadyInstalled` is the
+/// install invariant; `Missing`/`TypeMismatch` are the frontend accessor's
+/// typed internal errors (never a silent skip).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayAuthorityError {
+    Missing,
+    AlreadyInstalled,
+    TypeMismatch,
+}
 
 impl WorldLease {
     /// Take the session's one activation authority. The first call returns
@@ -292,6 +312,37 @@ impl Context {
     #[inline(always)]
     pub(in crate::emacs_core::eval) fn world_lease(&self) -> &WorldLease {
         &self.obarray.lease
+    }
+
+    /// Install the one display authority. A second install is an invariant
+    /// violation, not a replacement: the stored concrete type is fixed by the
+    /// single typed install site in the frontend.
+    pub(in crate::emacs_core::eval) fn install_display_authority(
+        &self,
+        authority: Rc<dyn Any>,
+    ) -> Result<(), DisplayAuthorityError> {
+        let mut slot = self.0.display_authority.borrow_mut();
+        if slot.is_some() {
+            return Err(DisplayAuthorityError::AlreadyInstalled);
+        }
+        *slot = Some(authority);
+        Ok(())
+    }
+
+    /// Clone the installed authority. The `RefCell` borrow ends inside this
+    /// accessor; the caller holds only the returned owned handle.
+    pub(in crate::emacs_core::eval) fn display_authority(&self) -> Option<Rc<dyn Any>> {
+        self.0.display_authority.borrow().clone()
+    }
+
+    /// `Some(true/false)` in a Green World (the Baton holder must be the
+    /// current OS thread); `None` in the single-owner Sim world, where no
+    /// second owner exists to compare against.
+    pub(in crate::emacs_core::eval) fn baton_held_here(&self) -> Option<bool> {
+        self.0
+            .baton_holder
+            .get()
+            .map(|holder| holder == std::thread::current().id())
     }
 }
 
@@ -1509,6 +1560,7 @@ impl WorldStorageBuilder {
             parallel_activation: std::sync::Mutex::new(
                 super::parallel_entry::between_commands::ParallelActivationState::Inactive,
             ),
+            display_authority: RefCell::new(None),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not
@@ -1798,6 +1850,32 @@ impl Context {
     #[cold]
     pub(in crate::emacs_core::eval) fn mark_legacy_jit_withdrawn(&self) {
         self.obarray.lease.mark_legacy_jit_withdrawn();
+    }
+
+    /// Install the one display authority for this World. The frontend calls
+    /// this once at display startup; a second install is an internal error.
+    /// The Baton guard is a debug invariant: a Green owner must hold the
+    /// Baton, and Sim has no second owner to compare against.
+    #[doc(hidden)]
+    pub fn install_display_authority(
+        &self,
+        authority: Rc<dyn Any>,
+    ) -> Result<(), DisplayAuthorityError> {
+        debug_assert!(self.display_authority_baton_ok());
+        self.obarray.lease.install_display_authority(authority)
+    }
+
+    /// Clone the installed display authority. The World borrow ends inside
+    /// this accessor; a caller holds only the returned owned handle, never a
+    /// borrow across a redisplay callback or a park.
+    #[doc(hidden)]
+    pub fn display_authority(&self) -> Option<Rc<dyn Any>> {
+        debug_assert!(self.display_authority_baton_ok());
+        self.obarray.lease.display_authority()
+    }
+
+    fn display_authority_baton_ok(&self) -> bool {
+        self.obarray.lease.baton_held_here() != Some(false)
     }
 
     /// Fix the World's threading mode. Only construction calls this, before

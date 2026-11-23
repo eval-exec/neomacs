@@ -23,6 +23,7 @@ use neovm_core::emacs_core::eval::Context;
 use neovm_core::emacs_core::{Value, error::EvalResult};
 use neovm_core::window::geometry::{PresentationActivateError, PresentationId};
 use neovm_core::window::{FrameId, WindowId, WindowLayoutQueryOutcome};
+use std::thread::ThreadId;
 
 /// A renderer-facing reason for producing a frame presentation.
 ///
@@ -109,14 +110,54 @@ impl std::ops::Deref for PreparedFrameDisplay {
     }
 }
 
+/// One presentation engine, owned either by the idle runtime or by exactly one
+/// in-progress pass. Taking the `Box` out for the whole pass is what lets a
+/// Lisp callback park without leaving an authority borrow live: the engine sits
+/// on the running owner's stack, unreachable to another owner's committed
+/// queries.
+enum EngineSlot {
+    Idle(Box<LayoutEngine>),
+    InPass { owner: ThreadId },
+}
+
+impl EngineSlot {
+    fn in_pass(&self) -> bool {
+        matches!(self, Self::InPass { .. })
+    }
+}
+
+/// Whole-pass lease. Restores the presentation engine on normal return, on a
+/// Flow that unwinds out of the attempt, and on panic/owner abandon. The
+/// process's existing abort policy still applies to panics; the lease exists
+/// so an abandoned pass cannot leave the authority permanently `InPass`.
+struct EngineLease<'a> {
+    runtime: &'a RedisplayRuntime,
+    engine: Option<Box<LayoutEngine>>,
+}
+
+impl Drop for EngineLease<'_> {
+    fn drop(&mut self) {
+        let Some(engine) = self.engine.take() else {
+            return;
+        };
+        let mut slot = self.runtime.engine.borrow_mut();
+        debug_assert!(
+            slot.in_pass(),
+            "the engine lease must restore over its own InPass slot"
+        );
+        *slot = EngineSlot::Idle(engine);
+    }
+}
+
 /// Deep evaluator-thread owner for presentation and query layout state.
 ///
-/// Leaf-local GNU callbacks execute while the presentation engine is borrowed.
-/// A synchronous display query from such a callback uses the disjoint,
-/// renderer-inert query engine below, so it never recursively borrows retained
-/// presentation state.
+/// The presentation attempt owns the engine by value for its whole pass; leaf
+/// GNU callbacks run with the engine on the pass stack, not as a borrow of this
+/// authority. A synchronous display query from such a callback uses the
+/// disjoint, renderer-inert query engine below, so it never recursively
+/// borrows retained presentation state.
 pub struct RedisplayRuntime {
-    engine: RefCell<LayoutEngine>,
+    engine: RefCell<EngineSlot>,
     /// Reentrant, renderer-inert row producer used only while the presentation
     /// engine is inside a GNU redisplay callback. Keeping this ownership
     /// disjoint is what makes display queries ordinary nested operations
@@ -133,6 +174,9 @@ pub struct RedisplayRuntime {
     /// One frontend connection shared by presentation, reentrant queries and
     /// shaping. The runtime is already boxed behind the existing TLS handle.
     display_identity: RefCell<Option<GraphicalDisplayIdentity>>,
+    /// Statistics of the last completed presentation attempt, published after
+    /// the pass. A committed read while InPass must not touch the moved engine.
+    last_layout_stats: RefCell<Option<neomacs_layout_engine::incremental_layout::LayoutStats>>,
 }
 
 /// Transport outcome when delivering a native auxiliary scroll-coverage
@@ -145,6 +189,67 @@ pub enum AuxiliaryCoverageDelivery {
 }
 
 impl RedisplayRuntime {
+    /// True while exactly one presentation attempt owns the engine. This is
+    /// GNU's `redisplaying_p`, derived from the slot rather than a second flag.
+    pub fn redisplaying_p(&self) -> bool {
+        self.engine.borrow().in_pass()
+    }
+
+    /// Take the idle engine for the whole pass, marking the slot InPass. A
+    /// second attempt while InPass returns `None` (GNU's no-op redisplay).
+    fn take_engine(&self) -> Option<EngineLease<'_>> {
+        let mut slot = self.engine.borrow_mut();
+        match &mut *slot {
+            EngineSlot::InPass { .. } => None,
+            EngineSlot::Idle(_) => {
+                let engine = match std::mem::replace(
+                    &mut *slot,
+                    EngineSlot::InPass {
+                        owner: std::thread::current().id(),
+                    },
+                ) {
+                    EngineSlot::Idle(engine) => engine,
+                    EngineSlot::InPass { .. } => unreachable!("checked Idle above"),
+                };
+                Some(EngineLease {
+                    runtime: self,
+                    engine: Some(engine),
+                })
+            }
+        }
+    }
+
+    /// Run one attempt with the engine owned by the pass stack. The authority
+    /// keeps only committed state: the published query seed and the last
+    /// completed statistics. `publish` is false for the mini-geometry
+    /// preparation, which is not a completed frame display.
+    fn with_engine_inner<R>(
+        &self,
+        publish: bool,
+        run: impl FnOnce(&mut LayoutEngine) -> R,
+    ) -> Option<R> {
+        let mut lease = self.take_engine()?;
+        let engine = lease
+            .engine
+            .as_mut()
+            .expect("the lease owns the taken engine");
+        let result = run(engine);
+        if publish {
+            let seed = engine.window_layout_query_seed();
+            *self.query_seed.borrow_mut() = seed.clone();
+            if let Some(query_engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
+                query_engine.synchronize(seed);
+            }
+            *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
+        }
+        drop(lease);
+        Some(result)
+    }
+
+    fn with_engine<R>(&self, run: impl FnOnce(&mut LayoutEngine) -> R) -> Option<R> {
+        self.with_engine_inner(true, run)
+    }
+
     pub fn resolved_scroll_preview(
         &self,
         evaluator: &Context,
@@ -152,10 +257,13 @@ impl RedisplayRuntime {
         window: WindowId,
         inputs: Vec<neomacs_display_protocol::input_progress::InputReceipt>,
     ) -> Option<neomacs_display_protocol::scroll_coverage::ResolvedScrollIntent> {
-        self.engine
-            .try_borrow()
-            .ok()?
-            .resolved_scroll_preview(evaluator, frame, window, inputs)
+        match &*self.engine.try_borrow().ok()? {
+            // A completed display has no pending scroll preview.
+            EngineSlot::InPass { .. } => None,
+            EngineSlot::Idle(engine) => {
+                engine.resolved_scroll_preview(evaluator, frame, window, inputs)
+            }
+        }
     }
 
     pub fn maintain_scroll_coverage(
@@ -178,7 +286,12 @@ impl RedisplayRuntime {
         use neovm_core::emacs_core::eval::{
             DisplayMaintenanceOutcome, DisplayMaintenancePublication,
         };
-        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+        let Ok(mut slot) = self.engine.try_borrow_mut() else {
+            return DisplayMaintenanceOutcome::default();
+        };
+        let EngineSlot::Idle(engine) = &mut *slot else {
+            // Maintenance runs on the next idle owner; the moved engine is
+            // the pass's exclusive state.
             return DisplayMaintenanceOutcome::default();
         };
         let started = std::time::Instant::now();
@@ -248,22 +361,29 @@ impl RedisplayRuntime {
         let engine = LayoutEngine::new_without_font_metrics();
         let query_seed = engine.window_layout_query_seed();
         Self {
-            engine: RefCell::new(engine),
+            engine: RefCell::new(EngineSlot::Idle(Box::new(engine))),
             reentrant_query_engine: RefCell::new(None),
             query_seed: RefCell::new(query_seed),
             shaping_metrics: RefCell::new(FontMetricsService::new()),
             cosmic_metrics_enabled: Cell::new(false),
             font_sizing: Cell::new(FontSizing::native_gui()),
             display_identity: RefCell::new(None),
+            last_layout_stats: RefCell::new(None),
         }
     }
 
     /// Bind every evaluator-thread font opener to this native connection.
     /// Standalone and detached measurement services remain unbound.
     pub fn set_display_identity(&self, identity: GraphicalDisplayIdentity) {
-        self.engine
-            .borrow_mut()
-            .set_display_identity(identity.clone());
+        debug_assert!(
+            !self.redisplaying_p(),
+            "startup display configuration must not run during a pass"
+        );
+        if let Ok(mut slot) = self.engine.try_borrow_mut() {
+            if let EngineSlot::Idle(engine) = &mut *slot {
+                engine.set_display_identity(identity.clone());
+            }
+        }
         self.shaping_metrics
             .borrow_mut()
             .set_display_identity(identity.clone());
@@ -274,7 +394,15 @@ impl RedisplayRuntime {
     }
 
     pub fn enable_cosmic_metrics(&self) {
-        self.engine.borrow_mut().enable_cosmic_metrics();
+        debug_assert!(
+            !self.redisplaying_p(),
+            "startup display configuration must not run during a pass"
+        );
+        if let Ok(mut slot) = self.engine.try_borrow_mut() {
+            if let EngineSlot::Idle(engine) = &mut *slot {
+                engine.enable_cosmic_metrics();
+            }
+        }
         self.cosmic_metrics_enabled.set(true);
         // Construct the disjoint query engine at GUI initialization, not from
         // inside the first scroll hook that calls `window-end`. Its independent
@@ -292,7 +420,15 @@ impl RedisplayRuntime {
     }
 
     pub fn disable_cosmic_metrics(&self) {
-        self.engine.borrow_mut().disable_cosmic_metrics();
+        debug_assert!(
+            !self.redisplaying_p(),
+            "startup display configuration must not run during a pass"
+        );
+        if let Ok(mut slot) = self.engine.try_borrow_mut() {
+            if let EngineSlot::Idle(engine) = &mut *slot {
+                engine.disable_cosmic_metrics();
+            }
+        }
         self.cosmic_metrics_enabled.set(false);
         if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
             engine.disable_cosmic_metrics();
@@ -300,7 +436,15 @@ impl RedisplayRuntime {
     }
 
     pub fn set_font_sizing(&self, font_sizing: FontSizing) {
-        self.engine.borrow_mut().set_font_sizing(font_sizing);
+        debug_assert!(
+            !self.redisplaying_p(),
+            "startup display configuration must not run during a pass"
+        );
+        if let Ok(mut slot) = self.engine.try_borrow_mut() {
+            if let EngineSlot::Idle(engine) = &mut *slot {
+                engine.set_font_sizing(font_sizing);
+            }
+        }
         self.font_sizing.set(font_sizing);
         if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
             engine.set_font_sizing(font_sizing);
@@ -308,9 +452,15 @@ impl RedisplayRuntime {
     }
 
     /// The presentation engine's layout statistics for its last accepted
-    /// frame (relaid and reused rows, fast-path classes).
+    /// frame (relaid and reused rows, fast-path classes). While a pass is
+    /// InPass, this is the committed statistics of the last completed pass.
     pub fn last_layout_stats(&self) -> neomacs_layout_engine::incremental_layout::LayoutStats {
-        self.engine.borrow().last_layout_stats().clone()
+        if let Ok(slot) = self.engine.try_borrow() {
+            if let EngineSlot::Idle(engine) = &*slot {
+                return engine.last_layout_stats().clone();
+            }
+        }
+        self.last_layout_stats.borrow().clone().unwrap_or_default()
     }
 
     /// Issue #447: the installed font-shaping driver (GNU
@@ -379,7 +529,14 @@ impl RedisplayRuntime {
         window: WindowId,
         lisp_pos: i64,
     ) -> Option<(u32, u64)> {
-        let Ok(mut engine) = self.engine.try_borrow_mut() else {
+        // While a pass owns the engine (InPass), the committed path cannot
+        // answer: `font-at` from a redisplay callback must miss, exactly like
+        // a live borrow conflict, instead of waiting on or aliasing the moved
+        // engine.
+        let Ok(mut slot) = self.engine.try_borrow_mut() else {
+            return None;
+        };
+        let EngineSlot::Idle(engine) = &mut *slot else {
             return None;
         };
         engine.realized_fontset_for_lisp_pos(evaluator, frame, window, lisp_pos)
@@ -392,20 +549,13 @@ impl RedisplayRuntime {
         frame_id: FrameId,
         purpose: FrameLayoutPurpose,
     ) -> Option<PreparedFrameDisplay> {
-        let (attempt, query_seed) = {
-            let mut engine = self.engine.borrow_mut();
-            let attempt = match purpose {
-                FrameLayoutPurpose::Redisplay => {
-                    engine.redisplay_frame_attempt(evaluator, frame_id)
-                }
-                FrameLayoutPurpose::Snapshot => engine.snapshot_frame_attempt(evaluator, frame_id),
-            };
-            (attempt, engine.window_layout_query_seed())
-        };
-        *self.query_seed.borrow_mut() = query_seed.clone();
-        if let Some(engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
-            engine.synchronize(query_seed);
-        }
+        // The whole attempt owns the engine by value; the authority publishes
+        // only the completed seed/statistics. A second attempt while InPass
+        // returns None (GNU's redisplaying_p no-op).
+        let attempt = self.with_engine(|engine| match purpose {
+            FrameLayoutPurpose::Redisplay => engine.redisplay_frame_attempt(evaluator, frame_id),
+            FrameLayoutPurpose::Snapshot => engine.snapshot_frame_attempt(evaluator, frame_id),
+        })?;
 
         match attempt {
             FrameLayoutAttempt::Prepared(state) => Some(PreparedFrameDisplay {
@@ -439,21 +589,28 @@ impl RedisplayRuntime {
         evaluator: &mut Context,
         request: neovm_core::emacs_core::eval::RedisplayMiniGeometryRequest,
     ) -> Result<neovm_core::emacs_core::Value, neovm_core::emacs_core::error::Flow> {
-        let Ok(mut engine) = self.engine.try_borrow_mut() else {
-            // A fontification callback in a synchronous window-end query can
-            // rebind inhibit-redisplay and call message. GNU accepts a
-            // same-height message here; a Rust borrow conflict is not a Lisp
-            // error and cannot authorize a second preparatory row walk.
-            // A taller message remains a known divergence: GNU grows the mini
-            // window synchronously, echo_area_display runs redisplay_internal,
-            // and dsafe__call throws to top-level so window-end never returns.
-            // This committed answer returns without growing. Follow-up
-            // N-mini-taller-message pairs a two-line message with
-            // resize-mini-windows=t, records mini height inside the callback,
-            // and distinguishes top-level exit from normal query completion.
-            return Self::retain_committed_minibuffer_geometry();
+        // Mini preparation is not a completed frame display, so it must not
+        // publish the query seed. The InPass branch, and a re-entry that
+        // finds the engine RefCell already held, keep committed geometry.
+        // A fontification callback in a synchronous window-end query can
+        // rebind inhibit-redisplay and call message. GNU accepts a
+        // same-height message here; a Rust borrow conflict is not a Lisp
+        // error and must not start a second preparatory walk.
+        // A taller message remains a known divergence (N-mini-taller-message):
+        // GNU grows the mini window synchronously. This answer does not.
+        let nested = match self.engine.try_borrow() {
+            Err(_) => true,
+            Ok(slot) => slot.in_pass(),
         };
-        engine.prepare_minibuffer_geometry(evaluator, request)
+        if nested {
+            return Self::retain_committed_minibuffer_geometry();
+        }
+        match self.with_engine_inner(false, |engine| {
+            engine.prepare_minibuffer_geometry(evaluator, request)
+        }) {
+            Some(result) => result,
+            None => Self::retain_committed_minibuffer_geometry(),
+        }
     }
 
     /// Run the canonical row producer for one synchronous logical query.
@@ -484,14 +641,17 @@ impl RedisplayRuntime {
         policy: &neomacs_layout_engine::RowsQueryPolicy,
     ) -> WindowLayoutQueryOutcome {
         // The common path reuses the warm presentation engine while it is
-        // idle. A nested callback takes the explicitly disjoint path below.
-        if let Ok(mut engine) = self.engine.try_borrow_mut() {
-            return match engine
-                .query_window_layout_with_policy(evaluator, frame_id, window_id, scope, policy)
-            {
-                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
-                Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
-            };
+        // idle. A nested callback, or another owner during InPass, takes the
+        // explicitly disjoint committed path below.
+        if let Ok(mut slot) = self.engine.try_borrow_mut() {
+            if let EngineSlot::Idle(engine) = &mut *slot {
+                return match engine
+                    .query_window_layout_with_policy(evaluator, frame_id, window_id, scope, policy)
+                {
+                    Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                    Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
+                };
+            }
         }
 
         // GNU's `Fwindow_end` owns a stack-local display iterator. Model that
@@ -521,3 +681,7 @@ impl RedisplayRuntime {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "redisplay/tests/engine_slot_test.rs"]
+mod engine_slot_tests;
