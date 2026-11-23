@@ -377,11 +377,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "CHAR_TABLE_LAYOUT_MUTATION_EPOCH",
         TlsClass::CarrierIntrinsic,
     ),
-    (
-        "neomacs-layout-engine/src/display_status_line.rs",
-        "CHROME_GENERATION_RECORD",
-        TlsClass::MustReset,
-    ),
     (BINARY_CENSUS, "CLOSE_COUNT", TlsClass::CarrierIntrinsic),
     (
         "neovm-eval/src/emacs_core/runtime/eval/data/xdisp_column_spec.rs",
@@ -514,11 +509,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::OwnerCarried,
     ),
     (BINARY_CENSUS, "FILTERING", TlsClass::CarrierIntrinsic),
-    (
-        "neomacs-layout-engine/src/incremental_layout/chrome_memo.rs",
-        "FINGERPRINT_RECORD",
-        TlsClass::MustReset,
-    ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",
         "FLONUM_CENSUS",

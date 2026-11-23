@@ -976,6 +976,9 @@ pub struct LayoutEngine {
     /// avoiding process-global or thread-local test state.
     #[cfg(test)]
     overlay_source_override: Option<super::neovm_bridge::OverlaySourceMode>,
+    /// Semantic per-pass records (chrome generation and row fingerprints).
+    /// Owned by the whole-pass lease; reset at pass start and read at commit.
+    pass_records: crate::pass_records::PassRecords,
 }
 
 /// Ownership of the numeric body observation's read journal.
@@ -2019,6 +2022,7 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            pass_records: crate::pass_records::PassRecords::default(),
         }
     }
 
@@ -2068,6 +2072,7 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            pass_records: crate::pass_records::PassRecords::default(),
         }
     }
 
@@ -2580,7 +2585,7 @@ impl LayoutEngine {
         // per frame; the single-eval invariant test asserts this stays at 1.
         if query_window.is_none() {
             crate::display_status_line::reset_mode_line_eval_count();
-            crate::display_status_line::reset_chrome_generation_record();
+            self.pass_records.reset_chrome_generation();
         }
 
         // GNU `prepare_menu_bars` runs menu, tab, then tool-bar Lisp before
@@ -2854,7 +2859,7 @@ impl LayoutEngine {
             // is per attempt (the generation record above is per frame). A
             // nested synchronous query renders no chrome and keeps it.
             if query_window.is_none() {
-                crate::incremental_layout::chrome_memo::reset_fingerprint_record();
+                self.pass_records.reset_fingerprints();
             }
             if query_window.is_none() {
                 let pending = evaluator
@@ -5050,9 +5055,7 @@ impl LayoutEngine {
             // exactly the distinction the dirty-flag acknowledgement below and
             // the `chrome_uses_column` carry-forward both turn on.
             let chrome_generation: rustc_hash::FxHashMap<i64, _> =
-                crate::display_status_line::chrome_generation_record()
-                    .into_iter()
-                    .collect();
+                self.pass_records.chrome_generation().into_iter().collect();
             let mini_windows_stand_still = crate::incremental_layout::mini_window_still_enabled();
             let mini_windows: rustc_hash::FxHashSet<DisplayWindowId> = frame_state
                 .window_infos
@@ -5264,15 +5267,12 @@ impl LayoutEngine {
                             // P3.5 E2: what this chrome was rendered from. A
                             // window that skipped its chrome keeps the rows,
                             // so it keeps their fingerprints too.
-                            chrome_fingerprints: if chrome_generation
-                                .contains_key(&window_id.get())
+                            chrome_fingerprints: if chrome_generation.contains_key(&window_id.get())
                             {
                                 crate::incremental_layout::chrome_memo::chrome_memo_mode()
                                     .enabled()
                                     .then(|| {
-                                        crate::incremental_layout::chrome_memo::recorded_fingerprints(
-                                            window_id.get(),
-                                        )
+                                        self.pass_records.recorded_fingerprints(window_id.get())
                                     })
                                     .flatten()
                             } else {
@@ -5480,7 +5480,7 @@ impl LayoutEngine {
         // would now eat two kinds of outstanding flag: a window that skipped
         // its chrome this frame, and every window on a frame this layout never
         // visited.
-        for (window_id, _) in crate::display_status_line::chrome_generation_record() {
+        for (window_id, _) in self.pass_records.chrome_generation() {
             evaluator.note_chrome_generated(neovm_core::window::WindowId(window_id as u64));
         }
 
@@ -7706,6 +7706,7 @@ impl LayoutEngine {
             remaining_visibility_retries,
             cursor_only_replay,
             scroll_replay,
+            &mut self.pass_records,
         );
 
         // GNU's composition width comes from the shaped gstring, never from
@@ -9213,3 +9214,7 @@ fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: 
     }
     frame.sync_window_area_bounds();
 }
+
+#[cfg(test)]
+#[path = "engine/tests/pass_records_ownership_test.rs"]
+mod pass_records_ownership_test;

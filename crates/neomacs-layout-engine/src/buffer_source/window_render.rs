@@ -280,6 +280,7 @@ where
         remaining_visibility_retries: usize,
         mut cursor_only: Option<crate::incremental_layout::CursorOnlyReplay>,
         scroll: Option<crate::incremental_layout::ScrollReplay>,
+        pass_records: &mut crate::pass_records::PassRecords,
     ) -> BufferSourceRenderAttemptOutcome {
         if let Some(mode) = self.viewport_source_read_mode(scroll.is_none()) {
             // A live visibility/point retry re-enters the producer without
@@ -346,6 +347,7 @@ where
                     None,
                     SyncSourceRead::AllowHorizon,
                     Some(budget),
+                    pass_records,
                 );
                 if !matches!(
                     outcome,
@@ -376,6 +378,7 @@ where
                 scroll,
                 SyncSourceRead::AllowHorizon,
                 None,
+                pass_records,
             );
         }
         let full_request = Self {
@@ -409,6 +412,7 @@ where
             scroll,
             SyncSourceRead::AllowHorizon,
             None,
+            pass_records,
         );
         if let BufferSourceRenderAttemptOutcome::SyncSourceHorizonExhausted { replay } = outcome {
             #[cfg(test)]
@@ -439,6 +443,7 @@ where
                 replay.map(|replay| *replay),
                 SyncSourceRead::UncappedRetry,
                 None,
+                pass_records,
             )
         } else {
             outcome
@@ -500,6 +505,7 @@ where
         scroll: Option<crate::incremental_layout::ScrollReplay>,
         sync_source_read: SyncSourceRead,
         window_text_budget: Option<WindowTextReadBudget>,
+        pass_records: &mut crate::pass_records::PassRecords,
     ) -> BufferSourceRenderAttemptOutcome {
         let Self {
             frame_id,
@@ -788,6 +794,7 @@ where
                     buffer_name,
                 ),
                 params,
+                pass_records,
             );
         }
 
@@ -802,6 +809,7 @@ where
                 window_metrics,
                 buffer_name,
             ),
+            pass_records,
             remaining_visibility_retries,
             forward_viewport_measurement,
             tall_point_row_scroll_mode,

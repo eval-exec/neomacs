@@ -43,6 +43,7 @@ impl MeasuredPositionChrome {
         resolver: &super::super::neovm_bridge::FaceResolver,
         font_metrics: &mut Option<crate::font::metrics::FontMetricsService>,
         geometry: WindowFrameGeometry,
+        pass_records: &mut crate::pass_records::PassRecords,
     ) -> Result<Self, MeasurementFailure> {
         let window = neovm_core::window::WindowId(params.window_id as u64);
         let buffer = neovm_core::buffer::BufferId(params.buffer_id);
@@ -118,6 +119,7 @@ impl MeasuredPositionChrome {
             services,
             None,
             crate::display_status_line::WindowChromeEvalMode::Converging { captured: None },
+            pass_records,
         ));
         if evaluator.has_mode_line_display_flow() {
             return Err(MeasurementFailure::DeferredExit);
@@ -386,6 +388,7 @@ impl<'run> QueryRun<'run> {
             &fonts.resolver,
             &mut self.engine.font_metrics,
             geometry,
+            &mut self.engine.pass_records,
         );
         // An invalid-face diagnostic from an earlier row survives a later
         // deferred exit or source refusal, just as in the canonical renderer.

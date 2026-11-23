@@ -191,16 +191,18 @@ fn symbol_values_encode_in_name_order() {
 
 #[test]
 fn the_fingerprint_record_keeps_one_row_per_kind() {
-    reset_fingerprint_record();
+    let mut records = crate::pass_records::PassRecords::default();
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let first = fingerprint(&mut eval, PLAIN).expect("plain");
-    record_fingerprint(7, WindowChromeKind::ModeLine, Some(first.clone()));
-    record_fingerprint(7, WindowChromeKind::ModeLine, Some(first.clone()));
-    assert_eq!(recorded_fingerprints(7).map(|rows| rows.len()), Some(1));
-    record_fingerprint(7, WindowChromeKind::ModeLine, None);
+    records.record_fingerprint(7, WindowChromeKind::ModeLine, Some(first.clone()));
+    records.record_fingerprint(7, WindowChromeKind::ModeLine, Some(first.clone()));
+    assert_eq!(
+        records.recorded_fingerprints(7).map(|rows| rows.len()),
+        Some(1)
+    );
+    records.record_fingerprint(7, WindowChromeKind::ModeLine, None);
     assert!(
-        recorded_fingerprints(7).is_none(),
+        records.recorded_fingerprints(7).is_none(),
         "an unmemoizable row forgets the old one"
     );
-    reset_fingerprint_record();
 }

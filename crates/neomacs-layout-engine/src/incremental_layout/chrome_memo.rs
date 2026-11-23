@@ -643,60 +643,6 @@ impl ChromeMemo {
     }
 }
 
-// Which chrome rows each window rendered this layout, with the fingerprint of
-// each; read once at commit into the retained matrix. Keyed like
-// `display_status_line`'s generation record.
-thread_local! {
-    static FINGERPRINT_RECORD: std::cell::RefCell<
-        rustc_hash::FxHashMap<i64, Vec<ChromeRowFingerprint>>,
-    > = std::cell::RefCell::new(rustc_hash::FxHashMap::default());
-}
-
-/// Forget the previous layout's record (start of a frame layout).
-pub(crate) fn reset_fingerprint_record() {
-    FINGERPRINT_RECORD.with(|record| record.borrow_mut().clear());
-}
-
-/// Record the fingerprint `window_id`'s `kind` row was rendered from, or that
-/// it had none (`None`: the row cannot be memoized).
-pub(crate) fn record_fingerprint(
-    window_id: i64,
-    kind: WindowChromeKind,
-    fingerprint: Option<ChromeRowFingerprint>,
-) {
-    FINGERPRINT_RECORD.with(|record| {
-        let mut record = record.borrow_mut();
-        let rows = record.entry(window_id).or_default();
-        rows.retain(|row| row.kind() != kind);
-        if let Some(fingerprint) = fingerprint {
-            rows.push(fingerprint);
-        }
-    });
-}
-
-/// The fingerprints `window_id`'s chrome was rendered from this layout.
-pub(crate) fn recorded_fingerprints(window_id: i64) -> Option<Arc<[ChromeRowFingerprint]>> {
-    FINGERPRINT_RECORD.with(|record| {
-        record
-            .borrow()
-            .get(&window_id)
-            .filter(|rows| !rows.is_empty())
-            .map(|rows| Arc::from(rows.as_slice()))
-    })
-}
-
 #[cfg(test)]
 #[path = "tests/chrome_memo_test.rs"]
 mod tests;
-
-/// Carrier park: drop the previous frame's chrome fingerprints.
-pub(crate) fn reset_carrier_tls() {
-    FINGERPRINT_RECORD.with(|record| record.borrow_mut().clear());
-}
-
-/// Debug-only carrier TLS fingerprint.
-#[cfg(debug_assertions)]
-pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    let len = FINGERPRINT_RECORD.with(|record| record.borrow().len()) as u64;
-    *h = (*h ^ len).wrapping_mul(0x0000_0100_0000_01b3);
-}

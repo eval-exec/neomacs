@@ -125,6 +125,7 @@ fn render_or_retain_window_chrome(
     render_services: ChromeRowRenderServices<'_, '_>,
     source: WindowChromeRowSource<'_>,
     eval_mode: crate::display_status_line::WindowChromeEvalMode<'_>,
+    pass_records: &mut crate::pass_records::PassRecords,
 ) -> Result<
     (
         WindowChromeMetrics,
@@ -161,6 +162,7 @@ fn render_or_retain_window_chrome(
         render_services,
         memo,
         eval_mode,
+        pass_records,
     ) {
         WindowChromeRowsRenderOutcome::Rendered {
             metrics,
@@ -726,6 +728,7 @@ impl BufferSourceOutputSetup {
         state: BufferSourceRenderAttemptContext<'_, '_, FS>,
         request: WindowChromeRowsRenderRequest<'_, '_>,
         params: &WindowParams,
+        pass_records: &mut crate::pass_records::PassRecords,
     ) -> BufferSourceRenderAttemptOutcome {
         let (
             mut output,
@@ -770,6 +773,7 @@ impl BufferSourceOutputSetup {
             services,
             WindowChromeRowSource::Recompute,
             chrome_eval_mode,
+            pass_records,
         );
         // This query needs chrome metrics, never a chrome-only presentation.
         // Discard its scratch grid on success and source invalidation alike;
@@ -898,6 +902,7 @@ impl BufferSourceOutputSetup {
         walk_setup: &mut BufferSourceWalkSetup,
         state: BufferSourceRenderAttemptContext<'_, '_, FS>,
         chrome_request: WindowChromeRowsRenderRequest<'_, '_>,
+        pass_records: &mut crate::pass_records::PassRecords,
         remaining_visibility_retries: usize,
         forward_viewport_measurement: Option<ForwardViewportMeasurement>,
         tall_point_row_scroll_mode: TallPointRowScrollMode,
@@ -1322,6 +1327,7 @@ impl BufferSourceOutputSetup {
                         chrome_memo.as_ref(),
                     ),
                     chrome_eval_mode,
+                    pass_records,
                 ) {
                     Ok(metrics) => metrics,
                     Err(changed) => return changed.into(),
@@ -2009,6 +2015,7 @@ impl BufferSourceOutputSetup {
                         chrome_memo.as_ref(),
                     ),
                     chrome_eval_mode,
+                    pass_records,
                 ) {
                     Ok(metrics) => metrics,
                     Err(changed) => return changed.into(),
@@ -2319,6 +2326,7 @@ impl BufferSourceOutputSetup {
             render_services.reborrow(),
             chrome_source,
             chrome_eval_mode,
+            pass_records,
         ) {
             Ok(metrics) => metrics,
             Err(changed) => return changed.into(),

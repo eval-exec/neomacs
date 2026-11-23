@@ -620,6 +620,7 @@ pub(crate) fn render_window_chrome_rows(
     render_services: ChromeRowRenderServices<'_, '_>,
     memo: Option<&crate::incremental_layout::chrome_memo::ChromeMemo>,
     eval_mode: crate::display_status_line::WindowChromeEvalMode<'_>,
+    pass_records: &mut crate::pass_records::PassRecords,
 ) -> WindowChromeRowsRenderOutcome {
     request.render(&mut WindowChromeRowsRenderState::new(
         output,
@@ -628,6 +629,7 @@ pub(crate) fn render_window_chrome_rows(
         render_services,
         memo,
         eval_mode,
+        pass_records,
     ))
 }
 
