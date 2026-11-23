@@ -1021,24 +1021,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "REDEFINED_PINS",
         TlsClass::MustReset,
     ),
-    // CarrierIntrinsic, proven from the initialization side: the frame_layout
-    // display hooks are installed only on the main evaluator at startup and
-    // redisplay (neomacs/src/main.rs:4215-4240, 4932-4949); a Green worker
-    // owner is built from `bootstrap.seed()` (green/bootstrap.rs:141-174)
-    // whose `ExecutionSeed` carries no display hook (construct.rs:44-61), and
-    // `Context::assemble` leaves redisplay_fn, redisplay_prepare_fn,
-    // font_driver, display_idle_maintenance_fn and frame_snapshot_fn None
-    // and window_layout_query_adapter Unavailable (construct.rs:2231-2239).
-    // Every direct frame_layout entry point is reached only from those
-    // main-thread startup/redisplay paths (main.rs:4215, 4219, 4239-4240,
-    // 4932-4949, 6155; secondary_tty.rs:70 via the main redisplay closure),
-    // so no carrier executes one and REDISPLAY_RUNTIME is never initialized
-    // on a carrier: it holds no per-job state and nothing resets it.
-    (
-        "neomacs/src/frame_layout.rs",
-        "REDISPLAY_RUNTIME",
-        TlsClass::CarrierIntrinsic,
-    ),
+    // The redisplay runtime is no longer TLS. C4b-redisplay R2 installs it
+    // once per World as the Baton-guarded display authority; frontend
+    // callbacks obtain an owned Rc clone and never a ThreadLocal. There is
+    // therefore no carrier-TLS class or reset entry for it. (A Green worker's
+    // redisplay remains refused until R4; the authority is still reached only
+    // under the Baton.)
     (
         "neovm-text/src/emacs_core/text/regex/mod.rs",
         "REGEX_CACHE_COLLECTION_EPOCH",
