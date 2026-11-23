@@ -654,10 +654,10 @@ impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
         window_id: neovm_core::window::WindowId,
         lisp_pos: i64,
     ) -> Option<(u32, u64)> {
-        with_display_runtime(eval, |runtime| {
-            runtime.realized_fontset_for_lisp_pos(eval, frame_id, window_id, lisp_pos)
-        })
-        .flatten()
+        // Take the owned authority handle first: the query needs `&mut eval`
+        // and the clone must not keep an authority borrow live across it.
+        let runtime = display_runtime(eval)?;
+        runtime.realized_fontset_for_lisp_pos(eval, frame_id, window_id, lisp_pos)
     }
 }
 

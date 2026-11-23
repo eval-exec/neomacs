@@ -8,7 +8,7 @@
 //! counters (the mode/header/tab eval counts) intentionally stay per-thread
 //! and are not part of this struct.
 
-use crate::display_row::WindowChromeKind;
+use crate::display_row::measured_state::WindowChromeKind;
 use crate::display_status_line::ChromeGenerationRecord;
 use crate::incremental_layout::chrome_memo::ChromeRowFingerprint;
 use rustc_hash::FxHashMap;

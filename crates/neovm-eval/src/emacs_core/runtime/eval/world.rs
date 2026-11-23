@@ -304,15 +304,6 @@ impl WorldLease {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
     }
-}
-
-impl Context {
-    /// Eval-private access to this Context's `WorldLease` for cold World-level
-    /// coordination slots (`BetweenCommands` activation & baseline witness).
-    #[inline(always)]
-    pub(in crate::emacs_core::eval) fn world_lease(&self) -> &WorldLease {
-        &self.obarray.lease
-    }
 
     /// Install the one display authority. A second install is an invariant
     /// violation, not a replacement: the stored concrete type is fixed by the
@@ -343,6 +334,15 @@ impl Context {
             .baton_holder
             .get()
             .map(|holder| holder == std::thread::current().id())
+    }
+}
+
+impl Context {
+    /// Eval-private access to this Context's `WorldLease` for cold World-level
+    /// coordination slots (`BetweenCommands` activation & baseline witness).
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn world_lease(&self) -> &WorldLease {
+        &self.obarray.lease
     }
 }
 

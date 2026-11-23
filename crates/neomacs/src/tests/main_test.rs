@@ -846,7 +846,7 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         "strict snapshot must exhaust repeating window-chrome input invalidation after 2 attempts"
     );
     assert_eq!(
-        super::super::frame_layout::last_layout_stats_for_test().exhaustion_snapshot_passes,
+        super::super::frame_layout::last_layout_stats_for_test(&eval).exhaustion_snapshot_passes,
         0,
         "strict snapshot must not enter ExhaustionSnapshot"
     );
@@ -899,7 +899,7 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         "ExhaustionSnapshot must inhibit mode-line :eval after repeating window-chrome input invalidation (2 attempts)"
     );
     assert_eq!(
-        super::super::frame_layout::last_layout_stats_for_test().exhaustion_snapshot_passes,
+        super::super::frame_layout::last_layout_stats_for_test(&eval).exhaustion_snapshot_passes,
         1,
         "exactly one ExhaustionSnapshot pass must publish"
     );
@@ -1031,7 +1031,7 @@ fn later_sibling_failure_restores_every_earlier_provisional_window_end() {
         "strict snapshot must exhaust repeating window-chrome input invalidation after 2 attempts"
     );
     assert_eq!(
-        super::super::frame_layout::last_layout_stats_for_test().exhaustion_snapshot_passes,
+        super::super::frame_layout::last_layout_stats_for_test(&eval).exhaustion_snapshot_passes,
         0,
         "strict snapshot must not enter ExhaustionSnapshot"
     );
@@ -1070,7 +1070,7 @@ fn later_sibling_failure_restores_every_earlier_provisional_window_end() {
         "ExhaustionSnapshot must inhibit later sibling mode-line :eval after 2 attempts"
     );
     assert_eq!(
-        super::super::frame_layout::last_layout_stats_for_test().exhaustion_snapshot_passes,
+        super::super::frame_layout::last_layout_stats_for_test(&eval).exhaustion_snapshot_passes,
         1,
         "exactly one ExhaustionSnapshot pass must publish"
     );
@@ -5389,7 +5389,7 @@ fn allocated_tool_bar_redisplay_evaluates_item_filter_once() {
         .selected_window;
     eval.mark_chrome_dirty_window(window);
 
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     publish_gui_frame(&mut eval, &comms.frame_tx, None);
     assert!(
@@ -5549,7 +5549,7 @@ fn second_unselected_frame_allocates_its_tool_bar_on_its_own_redisplay() {
         Some(selected)
     );
 
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     publish_gui_frame(&mut eval, &comms.frame_tx, None);
 
