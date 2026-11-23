@@ -61,7 +61,6 @@ fn fixture(gnu: bool) -> SnapshotFixture {
     } else {
         RedisplayHookPolicyGuard::legacy()
     };
-    super::super::super::frame_layout::disable_cosmic_metrics_for_test();
     let (mut eval, _visible_buffer, visible_frame, visible_window) =
         initialized_redisplay_test_frame(
             "snapshot-visible",
@@ -70,6 +69,7 @@ fn fixture(gnu: bool) -> SnapshotFixture {
             "visible snapshot source\n",
             80,
         );
+    super::super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     assert_eq!(eval.gnu_redisplay_hooks_policy_enabled(), gnu);
     {
         let frame = eval.frame_manager_mut().get_mut(visible_frame).unwrap();

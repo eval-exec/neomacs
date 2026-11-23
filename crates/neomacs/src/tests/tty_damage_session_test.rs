@@ -148,7 +148,7 @@ fn session_with(silent: bool, identity: TtyRowIdentity) -> Renderers {
         ROWS as u32,
         bootstrap_tty_display_config(Interactivity::Interactive),
     );
-    super::super::frame_layout::disable_cosmic_metrics_for_test();
+    super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     let mut r = Renderers::new(silent, identity);
     r.frame(&mut eval, "startup");
     r.step(&mut eval, "load source", SOURCE);

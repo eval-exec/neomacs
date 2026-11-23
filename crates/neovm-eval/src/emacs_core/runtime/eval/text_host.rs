@@ -43,7 +43,9 @@ impl TextHost for Context {
         font: Value,
         ch: u32,
     ) -> Option<neovm_value::display_vocab::GlyphTextMetrics> {
-        self.font_driver.as_mut()?.glyph_text_metrics(font, ch)
+        // The driver lives on this Context; take it out first so its closure
+        // can read the World display authority without aliasing the Context.
+        self.with_font_driver(|eval, driver| driver.glyph_text_metrics(eval, font, ch))?
     }
 
     fn composition_gstring_cache_lookup(&mut self, header: Value) -> Option<Value> {

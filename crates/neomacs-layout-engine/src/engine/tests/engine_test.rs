@@ -39587,6 +39587,7 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
 
         fn glyph_text_metrics(
             &mut self,
+            _eval: &mut neovm_core::emacs_core::Context,
             _font: Value,
             _ch: u32,
         ) -> Option<neovm_core::display_vocab::GlyphTextMetrics> {

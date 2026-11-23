@@ -78,6 +78,7 @@ impl FontDriver for StubFontDriver {
 
     fn glyph_text_metrics(
         &mut self,
+        _eval: &mut Context,
         font: Value,
         ch: u32,
     ) -> Option<neovm_value::display_vocab::GlyphTextMetrics> {

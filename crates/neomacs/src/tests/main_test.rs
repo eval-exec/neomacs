@@ -5277,7 +5277,7 @@ fn publish_gui_frame_sends_opening_frame_before_startup_lisp() {
         .id;
     configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
 
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     let (frame_tx, frame_rx) = (comms.frame_tx, comms.frame_rx);
     let active_before = eval
@@ -5333,7 +5333,7 @@ fn publish_gui_frame_sends_every_visible_top_level_frame_tree() {
         "creating another top-level frame must not make it selected"
     );
 
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     let (frame_tx, frame_rx) = (comms.frame_tx, comms.frame_rx);
 
@@ -5599,7 +5599,7 @@ fn rejected_gui_frame_is_discarded_instead_of_becoming_active() {
         .id;
     configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
 
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     let (frame_tx, frame_rx) = (comms.frame_tx, comms.frame_rx);
     drop(frame_rx);
@@ -8549,7 +8549,7 @@ fn frame_snapshot_subr_end_to_end_json_and_text() {
         .expect("selected frame after bootstrap")
         .id;
     configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
 
     let json_value = eval
@@ -8903,7 +8903,7 @@ fn superseded_gui_publications_retire_evaluator_records_without_input_roundtrip(
     let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
     let frame_id = eval.frame_manager().selected_frame().unwrap().id;
     configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
-    super::super::frame_layout::enable_cosmic_metrics_for_test();
+    super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
     let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
     assert!(
         !eval

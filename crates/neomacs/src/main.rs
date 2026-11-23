@@ -5011,6 +5011,7 @@ fn run_gui_evaluator_worker(
     install_diagnostics_eval_hooks(&mut evaluator);
 
     frame_layout::configure_gui_runtime(
+        &evaluator,
         bootstrap_display.font_sizing(),
         match &bootstrap_display.kind {
             BootstrapDisplayKind::Gui { identity, .. } => Some(identity.clone()),
@@ -6324,11 +6325,10 @@ fn register_workspace_carrier_tls() {
             neomacs_terminfo::reset_carrier_tls,
             neomacs_terminfo::carrier_tls_fingerprint,
         ));
-        // `frame_layout::REDISPLAY_RUNTIME` is CarrierIntrinsic: it holds
-        // layout caches and the font metrics service, never a Lisp `Value`.
-        // Rebuilding the font service per park is a system-font scan
-        // (measured ~52M instructions per Lisp thread on many_threads), so it
-        // is deliberately not reset.
+        // The display authority is World state, not carrier TLS: it holds
+        // layout caches and the font metrics service, never a Lisp `Value`,
+        // and is installed once per World. That is why no reset entry is
+        // registered for it here.
     }
     #[cfg(not(debug_assertions))]
     {
@@ -6340,8 +6340,8 @@ fn register_workspace_carrier_tls() {
             "neomacs-terminfo",
             neomacs_terminfo::reset_carrier_tls,
         ));
-        // `frame_layout::REDISPLAY_RUNTIME` is CarrierIntrinsic (layout caches
-        // and font metrics, never a Lisp `Value`); see the debug block above.
+        // The display authority is World state (layout caches and font
+        // metrics, never a Lisp `Value`); see the debug block above.
     }
 }
 

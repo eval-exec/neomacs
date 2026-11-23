@@ -20,7 +20,7 @@ fn an_idle_redisplay_skips_layout_in_a_real_session() {
         36,
         bootstrap_tty_display_config(Interactivity::Interactive),
     );
-    super::super::frame_layout::disable_cosmic_metrics_for_test();
+    super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     let layouts = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counter = layouts.clone();
     eval.redisplay_fn = Some(Box::new(move |eval| {
@@ -59,7 +59,7 @@ fn plain_next_line_reuses_retained_rows_after_noop_echo_clear() {
         36,
         bootstrap_tty_display_config(Interactivity::Interactive),
     );
-    super::super::frame_layout::disable_cosmic_metrics_for_test();
+    super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     let layouts = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let layout_counter = layouts.clone();
     eval.redisplay_fn = Some(Box::new(move |eval| {

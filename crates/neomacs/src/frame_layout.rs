@@ -28,35 +28,70 @@ use super::StartupOptions;
 use super::tty_init;
 use neovm_core::window::display::WindowDisplayContextExt;
 
-thread_local! {
-    /// Start without font metrics to avoid the ~500ms cosmic-text font
-    /// database scan on first access. The GUI path enables cosmic metrics
-    /// explicitly; the TTY path leaves it disabled.
-    ///
-    /// The runtime lives on the heap behind a fixed-size handle. Stored inline,
-    /// its ~19 KB were part of every thread's static TLS block, so each new
-    /// field grew TLS and moved the `%fs` offsets of every later thread-local
-    /// (no-new-TLS-bytes rule; b184 measured +16 bytes from two new fields).
-    static REDISPLAY_RUNTIME: Box<RedisplayRuntime> =
-        Box::new(RedisplayRuntime::new_without_font_metrics());
+/// One typed downcast site for the World-owned display authority.
+///
+/// The World stores a type-erased `Rc<dyn Any>` so this crate (which is above
+/// `neovm-eval`) can install its `RedisplayRuntime`. A missing authority or a
+/// mismatched concrete type is an internal invariant violation: log it and
+/// fail the debug build, never silently skip redisplay.
+fn display_runtime(evaluator: &Context) -> Option<std::rc::Rc<RedisplayRuntime>> {
+    let Some(handle) = evaluator.display_authority() else {
+        tracing::error!("display authority is not installed");
+        debug_assert!(false, "display callbacks require an installed authority");
+        return None;
+    };
+    match handle.downcast::<RedisplayRuntime>() {
+        Ok(runtime) => Some(runtime),
+        Err(_) => {
+            tracing::error!("display authority has a foreign concrete type");
+            debug_assert!(false, "the authority type is fixed by the install site");
+            None
+        }
+    }
 }
 
-// The thread-local slot holds only the handle, whatever `RedisplayRuntime` grows to.
-const _: () = assert!(std::mem::size_of::<Box<RedisplayRuntime>>() == std::mem::size_of::<usize>());
+/// Install the frontend runtime on first use, replacing the old TLS
+/// lazy-initialization point. Main's display startup calls this through
+/// `configure_gui_runtime`; test/daemon paths that install callbacks directly
+/// reach it here.
+fn ensure_display_runtime(evaluator: &Context) {
+    if evaluator.display_authority().is_some() {
+        return;
+    }
+    let runtime: std::rc::Rc<dyn std::any::Any> =
+        std::rc::Rc::new(RedisplayRuntime::new_without_font_metrics());
+    match evaluator.install_display_authority(runtime) {
+        Ok(()) | Err(neovm_core::emacs_core::eval::DisplayAuthorityError::AlreadyInstalled) => {}
+        Err(error) => {
+            tracing::error!(?error, "display authority install failed");
+            debug_assert!(false, "the display authority install is unconditional");
+        }
+    }
+}
+
+fn with_display_runtime<R>(
+    evaluator: &Context,
+    use_runtime: impl FnOnce(&RedisplayRuntime) -> R,
+) -> Option<R> {
+    display_runtime(evaluator).map(|runtime| use_runtime(&runtime))
+}
 
 /// Configure the direct GUI owner without exposing its native runtime slot.
 #[inline(always)]
 pub(super) fn configure_gui_runtime(
+    evaluator: &Context,
     font_sizing: super::FontSizing,
     identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
 ) {
-    REDISPLAY_RUNTIME.with(|runtime| {
-        if let Some(identity) = identity {
-            runtime.set_display_identity(identity);
-        }
-        runtime.enable_cosmic_metrics();
-        runtime.set_font_sizing(font_sizing);
-    });
+    ensure_display_runtime(evaluator);
+    let Some(runtime) = display_runtime(evaluator) else {
+        return;
+    };
+    if let Some(identity) = identity {
+        runtime.set_display_identity(identity);
+    }
+    runtime.enable_cosmic_metrics();
+    runtime.set_font_sizing(font_sizing);
 }
 
 /// Resolve native preview work inside the frontend effect owner.
@@ -67,8 +102,10 @@ pub(super) fn resolved_scroll_preview(
     window: neovm_core::window::WindowId,
     inputs: Vec<neomacs_display_protocol::input_progress::InputReceipt>,
 ) -> Option<neomacs_display_protocol::scroll_coverage::ResolvedScrollIntent> {
-    REDISPLAY_RUNTIME
-        .with(|runtime| runtime.resolved_scroll_preview(evaluator, frame, window, inputs))
+    with_display_runtime(evaluator, |runtime| {
+        runtime.resolved_scroll_preview(evaluator, frame, window, inputs)
+    })
+    .flatten()
 }
 
 /// Install the GUI frontend's bounded display idle-maintenance hook.
@@ -86,25 +123,31 @@ pub(super) fn install_gui_display_idle_maintenance(
     + 'static,
 ) {
     evaluator.display_idle_maintenance_fn = Some(Box::new(move |eval| {
-        REDISPLAY_RUNTIME
-            .with(|runtime| runtime.maintain_scroll_coverage_with_delivery(eval, &deliver))
+        with_display_runtime(eval, |runtime| {
+            runtime.maintain_scroll_coverage_with_delivery(eval, &deliver)
+        })
+        .unwrap_or_default()
     }));
 }
 
 #[cfg(test)]
-pub(super) fn enable_cosmic_metrics_for_test() {
-    REDISPLAY_RUNTIME.with(|runtime| runtime.enable_cosmic_metrics());
+pub(super) fn enable_cosmic_metrics_for_test(evaluator: &Context) {
+    ensure_display_runtime(evaluator);
+    let _ = with_display_runtime(evaluator, |runtime| runtime.enable_cosmic_metrics());
 }
 
 #[cfg(test)]
-pub(super) fn disable_cosmic_metrics_for_test() {
-    REDISPLAY_RUNTIME.with(|runtime| runtime.disable_cosmic_metrics());
+pub(super) fn disable_cosmic_metrics_for_test(evaluator: &Context) {
+    ensure_display_runtime(evaluator);
+    let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
 }
 
 #[cfg(test)]
-pub(super) fn last_layout_stats_for_test() -> neomacs_layout_engine::incremental_layout::LayoutStats
-{
-    REDISPLAY_RUNTIME.with(|runtime| runtime.last_layout_stats())
+pub(super) fn last_layout_stats_for_test(
+    evaluator: &Context,
+) -> neomacs_layout_engine::incremental_layout::LayoutStats {
+    ensure_display_runtime(evaluator);
+    with_display_runtime(evaluator, |runtime| runtime.last_layout_stats()).unwrap_or_default()
 }
 
 // ── Layout helpers ────────────────────────────────────────────────────────
@@ -121,7 +164,9 @@ pub fn layout_frame_display_state(
     frame_id: FrameId,
     purpose: FrameLayoutPurpose,
 ) -> Option<PreparedFrameDisplay> {
-    REDISPLAY_RUNTIME.with(|runtime| runtime.prepare_frame(evaluator, frame_id, purpose))
+    ensure_display_runtime(evaluator);
+    let runtime = display_runtime(evaluator)?;
+    runtime.prepare_frame(evaluator, frame_id, purpose)
 }
 
 /// Lay out the frames a snapshot request covers — freshest state, on
@@ -222,8 +267,17 @@ struct SnapshotGeometryDoc<'a> {
 /// Called by both frontends right where they install `redisplay_fn`; batch
 /// mode installs nothing, so the subr signals "no display attached" there.
 pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
+    ensure_display_runtime(evaluator);
     evaluator.redisplay_prepare_fn = Some(Box::new(|eval, request| {
-        REDISPLAY_RUNTIME.with(|runtime| runtime.prepare_minibuffer_geometry(eval, request))
+        let Some(runtime) = display_runtime(eval) else {
+            return Err(neovm_core::emacs_core::error::signal(
+                "error",
+                vec![neovm_core::emacs_core::value::Value::string(
+                    "neovm internal error: display authority not installed",
+                )],
+            ));
+        };
+        runtime.prepare_minibuffer_geometry(eval, request)
     }));
     use neovm_core::emacs_core::xdisp::SnapshotFormat;
 
@@ -569,26 +623,28 @@ mod display_debug_tests {
 }
 
 /// Single frontend font-driver vtable (`N-font-driver-vtable`, GNU
-/// `struct font_driver`) backed by `REDISPLAY_RUNTIME`. Zero-sized so boxing
-/// it performs no heap allocation.
+/// `struct font_driver`) backed by the World display authority. Zero-sized so
+/// boxing it performs no heap allocation.
 struct RedisplayFontDriver;
 
 impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
     fn shape_gstring(
         &mut self,
-        _eval: &mut Context,
+        eval: &mut Context,
         gstring: neovm_core::Value,
         direction: neovm_core::Value,
     ) -> neovm_core::emacs_core::font::GstringShapeOutcome {
-        REDISPLAY_RUNTIME.with(|runtime| runtime.shape_gstring(gstring, direction))
+        with_display_runtime(eval, |runtime| runtime.shape_gstring(gstring, direction))
+            .unwrap_or(neovm_core::emacs_core::eval::font_shape::GstringShapeOutcome::NotShapable)
     }
 
     fn glyph_text_metrics(
         &mut self,
+        eval: &mut Context,
         font: neovm_core::Value,
         ch: u32,
     ) -> Option<neovm_core::display_vocab::GlyphTextMetrics> {
-        REDISPLAY_RUNTIME.with(|runtime| runtime.glyph_text_metrics(font, ch))
+        with_display_runtime(eval, |runtime| runtime.glyph_text_metrics(font, ch)).flatten()
     }
 
     fn realized_fontset(
@@ -598,9 +654,10 @@ impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
         window_id: neovm_core::window::WindowId,
         lisp_pos: i64,
     ) -> Option<(u32, u64)> {
-        REDISPLAY_RUNTIME.with(|runtime| {
+        with_display_runtime(eval, |runtime| {
             runtime.realized_fontset_for_lisp_pos(eval, frame_id, window_id, lisp_pos)
         })
+        .flatten()
     }
 }
 
@@ -629,12 +686,13 @@ fn install_window_layout_query_with_policy(
     policy: neomacs_layout_engine::RowsQueryPolicy,
 ) {
     // The immutable native policy lives in this existing heap allocation.
-    // Context, LayoutEngine and the runtime's TLS representation do not grow.
+    // Context and LayoutEngine do not grow.
     evaluator
         .install_window_layout_query(move |eval, frame_id, window_id, scope| {
-            REDISPLAY_RUNTIME.with(|runtime| {
-                runtime.query_window_with_policy(eval, frame_id, window_id, scope, &policy)
-            })
+            let Some(runtime) = display_runtime(eval) else {
+                return neovm_core::window::WindowLayoutQueryOutcome::LayoutBusy;
+            };
+            runtime.query_window_with_policy(eval, frame_id, window_id, scope, &policy)
         })
         .expect("install the layout-query handler");
 }
@@ -816,7 +874,7 @@ pub(crate) type TryRenderSelectedTerminal = Box<dyn FnMut(&mut Context) -> bool>
 /// Redisplay for a session that has no primary terminal.
 ///
 /// GNU batch does not call `init_display`. A terminal exists only after
-/// `init_tty` (`src/frame.c:1811`). Constructing [`REDISPLAY_RUNTIME`] scans
+/// `init_tty` (`src/frame.c:1811`). Constructing the display runtime scans
 /// the system font database, which TTY frames do not use (`src/frame.c:1184-1185`).
 /// Call this only once a daemon is serving clients or an auxiliary TTY has opened.
 pub(crate) fn install_headless_tty_redisplay(
@@ -825,7 +883,8 @@ pub(crate) fn install_headless_tty_redisplay(
 ) {
     // No primary terminal exists. Explicit/attached TTYs own their renderers
     // and are the only valid destination for this redisplay.
-    REDISPLAY_RUNTIME.with(|runtime| runtime.disable_cosmic_metrics());
+    ensure_display_runtime(evaluator);
+    let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
     evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
         if let Some(render) = try_render_selected_auxiliary.as_mut() {
             render(eval);
@@ -871,7 +930,8 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
     // FontMetricsService so char_advance,
     // status_line_font_metrics, etc. fall back to the
     // char-cell grid.
-    REDISPLAY_RUNTIME.with(|runtime| runtime.disable_cosmic_metrics());
+    ensure_display_runtime(evaluator);
+    let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
     evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
         eval.setup_thread_locals();
         // The selected frame determines the output device.  An explicit
@@ -951,7 +1011,8 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
 #[path = "tests/tty_mode_line_flow_test.rs"]
 mod tty_mode_line_flow_test;
 
-// `REDISPLAY_RUNTIME` is CarrierIntrinsic and is not reset at a Green carrier
-// park: it holds layout caches and the font metrics service, never a Lisp
-// `Value`, and rebuilding the font service per park is a system-font scan
-// (measured ~52M instructions per Lisp thread on the many_threads rows).
+// The display authority now lives in the World, not in carrier TLS: it holds
+// the layout caches and the font metrics service, never a Lisp `Value`, and is
+// reached only as an owned `Rc` clone under the Baton. Rebuilding the font
+// service per park is still a system-font scan (measured ~52M instructions per
+// Lisp thread on the many_threads rows), so it is installed once per World.
