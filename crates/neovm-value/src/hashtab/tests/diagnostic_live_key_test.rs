@@ -16,16 +16,20 @@ fn diagnostics_hash_live_shared_dag_without_materializing_it() {
     else {
         panic!("new table is empty");
     };
-    table.data.insert_absent(hash, HashTableTest::Equal, false, key, Value::T);
+    table
+        .data
+        .insert_absent(hash, HashTableTest::Equal, false, key, Value::T);
 
-    let (buckets, (_, bytes)) = measured(|| {
-        internal_hash_table_nonempty_buckets(&table, |_| String::new())
-    });
+    let (buckets, (_, bytes)) =
+        measured(|| internal_hash_table_nonempty_buckets(&table, |_| String::new()));
     assert_eq!(buckets.len(), 1);
-    assert_eq!(buckets[0][0].1 as u32, reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
-        &key,
-        HashTableTest::Equal,
-        SymbolMode::Bare,
-    )));
+    assert_eq!(
+        buckets[0][0].1 as u32,
+        reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
+            &key,
+            HashTableTest::Equal,
+            SymbolMode::Bare,
+        ))
+    );
     assert!(bytes < 256 * 1024, "diagnostic allocated {bytes} bytes");
 }

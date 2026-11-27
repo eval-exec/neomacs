@@ -271,29 +271,42 @@ pub(super) fn entry_has_key(
 /// The number of structural nodes a live key needs to materialize for `key`.
 /// A scan candidate is bounded by the query's already-materialized shape.
 fn hash_key_node_count(key: &HashKey) -> usize {
-    let children = match key {
-        HashKey::EqualCons(car, cdr) => {
-            hash_key_node_count(car).saturating_add(hash_key_node_count(cdr))
+    let mut pending = vec![key];
+    let mut count = 0usize;
+
+    while let Some(mut node) = pending.pop() {
+        loop {
+            count = count.saturating_add(1);
+            match node {
+                HashKey::EqualCons(car, cdr) => {
+                    pending.push(car);
+                    node = cdr;
+                }
+                HashKey::EqualVec(items) => {
+                    pending.extend(items.iter());
+                    break;
+                }
+                HashKey::ByteCode(parts) => {
+                    for part in parts {
+                        match part {
+                            ByteCodeKeyPart::Value(value) => pending.push(value),
+                            ByteCodeKeyPart::Values(values) => pending.extend(values.iter()),
+                            _ => {}
+                        }
+                    }
+                    break;
+                }
+                HashKey::Overlay(parts) => node = &parts.3,
+                HashKey::SymbolWithPos(symbol, position) => {
+                    pending.push(position);
+                    node = symbol;
+                }
+                _ => break,
+            }
         }
-        HashKey::EqualVec(items) => items.iter().fold(0usize, |count, item| {
-            count.saturating_add(hash_key_node_count(item))
-        }),
-        HashKey::ByteCode(parts) => parts.iter().fold(0usize, |count, part| {
-            count.saturating_add(match part {
-                ByteCodeKeyPart::Value(value) => hash_key_node_count(value),
-                ByteCodeKeyPart::Values(values) => values.iter().fold(0usize, |nested, value| {
-                    nested.saturating_add(hash_key_node_count(value))
-                }),
-                _ => 0,
-            })
-        }),
-        HashKey::Overlay(parts) => hash_key_node_count(&parts.3),
-        HashKey::SymbolWithPos(symbol, position) => {
-            hash_key_node_count(symbol).saturating_add(hash_key_node_count(position))
-        }
-        _ => 0,
-    };
-    children.saturating_add(1)
+    }
+
+    count
 }
 
 /// Whether the key object `value` can materialize to `key` at all: the
@@ -567,5 +580,27 @@ fn equal_hash_obj(value: Value, depth: u32, mut hasher: FxHasher) -> FxHasher {
             Some(hasher) => hasher,
             None => unreachable!("every non-cons, non-veclike value is an equal leaf"),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_key_node_count_walks_long_cons_cdr_spines_iteratively() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn(|| {
+                let mut key = HashKey::Int(0);
+                for _ in 0..4_000 {
+                    key = HashKey::EqualCons(Box::new(HashKey::Int(1)), Box::new(key));
+                }
+                assert_eq!(hash_key_node_count(&key), 8_001);
+                std::mem::forget(key);
+            })
+            .expect("the test thread starts")
+            .join()
+            .expect("counting a long cdr spine does not exhaust the stack");
     }
 }
