@@ -703,15 +703,14 @@ where
     let test = table.test;
     let mut buckets: Vec<Vec<(Value, i64)>> = vec![Vec::new(); bucket_count];
     for (key, entry) in table.data.keyed_entries_in_slot_order() {
-        let live;
-        let key = match key {
-            HashKey::LiveKey => {
-                live = entry.key.to_hash_key(&test);
-                &live
-            }
-            key => key,
+        let hash = match key {
+            HashKey::LiveKey => reduce_emacs_uint_to_hash_hash(sxhash_emacs_uint_for(
+                &entry.key,
+                test,
+                SymbolMode::Bare,
+            )),
+            key => internal_hash_table_diagnostic_hash(key, test),
         };
-        let hash = internal_hash_table_diagnostic_hash(key, test);
         let index = knuth_hash_index(hash, index_bits);
         buckets[index].push((entry.key, hash as i64));
     }
@@ -1141,3 +1140,7 @@ impl HashTestGcInhibitAccounting {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/diagnostic_live_key_test.rs"]
+mod diagnostic_live_key_tests;
