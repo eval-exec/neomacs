@@ -613,7 +613,7 @@ impl WindowRowGeometry {
     pub(super) fn push_text_hidden_display_point(
         &mut self,
         buffer_pos: LispCharPos1,
-        glyph_x: f32,
+        line_x: f32,
         glyph_y: f32,
         width: f32,
         height: f32,
@@ -625,7 +625,7 @@ impl WindowRowGeometry {
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::Glyph,
             buffer_pos,
-            x: (glyph_x - self.text_x).round() as i64,
+            x: line_x.round() as i64,
             y: (glyph_y - self.window_top).round() as i64,
             width: width.max(0.0).round() as i64,
             height: height.max(1.0).round() as i64,

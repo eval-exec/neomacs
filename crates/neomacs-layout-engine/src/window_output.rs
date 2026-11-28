@@ -1951,10 +1951,16 @@ impl WindowOutputEmitter {
     /// is not the row's first or last display position: the row still starts
     /// at its line start and ends at its last drawn glyph.
     #[allow(clippy::too_many_arguments)]
+    ///
+    /// `line_x` is relative to the text area's left edge, not to the content
+    /// origin: GNU's iterator has not produced a line number while it skips
+    /// the hscrolled columns, so the reported x carries no gutter (GNU 31.1:
+    /// -24 with or without `display-line-numbers' for a position three
+    /// columns left of the hscroll).
     pub(crate) fn push_text_hidden_display_point(
         &mut self,
         buffer_pos: LispCharPos1,
-        glyph_x: f32,
+        line_x: f32,
         glyph_y: f32,
         width: f32,
         height: f32,
@@ -1962,7 +1968,7 @@ impl WindowOutputEmitter {
         col: i64,
     ) {
         self.geometry
-            .push_text_hidden_display_point(buffer_pos, glyph_x, glyph_y, width, height, row, col);
+            .push_text_hidden_display_point(buffer_pos, line_x, glyph_y, width, height, row, col);
     }
 
     #[allow(clippy::too_many_arguments)]

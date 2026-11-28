@@ -1236,7 +1236,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
                 .output_emitter()
                 .push_text_hidden_display_point(
                     LispCharPos1::new(target + 1),
-                    context.content_x + hidden_col as f32 * char_width,
+                    hidden_col as f32 * char_width,
                     row_build.row_geometry.y(),
                     char_width,
                     row_build.row_geometry.height(),
