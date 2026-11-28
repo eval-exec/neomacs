@@ -19,6 +19,13 @@
 //!   gen1verify   green + `NEOVM_GC_VERIFY_GENERATIONAL=1`
 //!   gen0         green + `NEOVM_GC_GENERATIONAL=0`
 //!   inlineoff    green + `NEOVM_JIT_INLINE=off`
+//!   parallel     green + `SOAK_PARALLEL=1`: the N-mutator arm (E8-P.3). Its
+//!                rows spawn through `neomacs-make-parallel-thread` and, under
+//!                the marker, a row REQUIRES `(neomacs-thread-parallel-p th)`
+//!                non-nil for every spawned owner -- a Baton fallback must
+//!                fail the row, not pass as N-mutator evidence. GEN1 only:
+//!                GEN0 refuses parallel admission (`GenerationalDisabled`),
+//!                so a `gen0` run of these rows is a negative-refusal check.
 //!
 //! Every arm run must print the same `state=` digest as the same-seed Sim
 //! reference; scenarios marked `gnu` additionally run the same row under the
@@ -189,6 +196,25 @@ const SCENARIOS: &[Scenario] = &[
         gnu: true,
         mem_gb: 8,
     },
+    // E8-P.3: N concurrent mutators. GNU has no parallel-owner creator, so
+    // these rows are Neomacs-only; their `state=` invariant (each round's ids
+    // are exactly 0..N-1) is the same in the Sim reference, so the digest is
+    // comparable, and the `parallel` arm's admission assertion is what makes
+    // the run N-mutator evidence rather than a Baton run that happens to pass.
+    Scenario {
+        name: "parallel_owners_2",
+        row: "soak_parallel_owners.el",
+        row_env: &[("SOAK_OWNERS", "2")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_owners_4",
+        row: "soak_parallel_owners.el",
+        row_env: &[("SOAK_OWNERS", "4")],
+        gnu: false,
+        mem_gb: 8,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,6 +224,7 @@ enum Arm {
     Gen1Verify,
     Gen0,
     InlineOff,
+    Parallel,
 }
 
 impl Arm {
@@ -208,7 +235,10 @@ impl Arm {
             "gen1verify" => Arm::Gen1Verify,
             "gen0" => Arm::Gen0,
             "inlineoff" => Arm::InlineOff,
-            other => panic!("unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff)"),
+            "parallel" => Arm::Parallel,
+            other => {
+                panic!("unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff|parallel)")
+            }
         }
     }
 
@@ -219,6 +249,7 @@ impl Arm {
             Arm::Gen1Verify => "gen1verify",
             Arm::Gen0 => "gen0",
             Arm::InlineOff => "inlineoff",
+            Arm::Parallel => "parallel",
         }
     }
 
@@ -231,6 +262,7 @@ impl Arm {
             "NEOVM_GC_VERIFY_GENERATIONAL",
             "NEOVM_JIT_INLINE",
             "NEOVM_JIT_THRESHOLD",
+            "SOAK_PARALLEL",
         ] {
             command.env_remove(var);
         }
@@ -253,6 +285,13 @@ impl Arm {
             Arm::InlineOff => {
                 command.env("NEOVM_THREADS", "green");
                 command.env("NEOVM_JIT_INLINE", "off");
+            }
+            Arm::Parallel => {
+                // GEN1 is the default and the only mode that admits parallel
+                // owners (`admit_parallel` refuses GEN0), so this arm does not
+                // set the GC knob; the row asserts the admission itself.
+                command.env("NEOVM_THREADS", "green");
+                command.env("SOAK_PARALLEL", "1");
             }
         }
     }
