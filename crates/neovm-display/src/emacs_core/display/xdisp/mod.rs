@@ -10351,38 +10351,75 @@ enum DisplayVectorRewalk {
 }
 
 impl DisplayVectorRewalk {
-    /// `None` unless POS shows a character through a non-empty display
-    /// vector: an entry of the active display table (`buffer-display-table',
-    /// else `standard-display-table'), or a C0 control other than TAB and
-    /// newline, or DEL, which GNU displays as a `^X' or `\ooo' escape
-    /// vector.  An EMPTY vector displays nothing; GNU's walk does not stop
-    /// on it, so it keeps its own glyph's x.
+    /// `None` unless POS shows its character through a non-empty display
+    /// vector, which is when GNU's walk ends in GET_FROM_DISPLAY_VECTOR:
+    /// - an entry of the display table `window_display_table' selects
+    ///   (window.c): the window's own table, else `buffer-display-table'
+    ///   (its default included), else `standard-display-table', counted
+    ///   only when it is a `DISP_TABLE_P' table (disptab.h);
+    /// - otherwise a C0 control other than TAB and newline, or DEL, which
+    ///   GNU shows as a `^X' or `\\ooo' escape vector.
+    /// An EMPTY vector displays nothing, so GNU's walk does not stop on it.
+    /// A `display' property on the character, or a `glyphless-char-display'
+    /// mapping for it, sends GNU down other branches (handle_stop's string,
+    /// image and stretch methods; IT_GLYPHLESS), so neither is a vector here.
     fn for_position(
-        buffer: &neovm_edit::buffer::Buffer,
+        eval: &neovm_eval::emacs_core::eval::Context,
+        window_id: WindowId,
+        buffer_id: neovm_edit::buffer::BufferId,
         window_start: LispCharPos1,
         pos: LispCharPos1,
     ) -> Option<Self> {
+        let buffer = eval.edit.buffers.get(buffer_id)?;
         let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
         let ch = buffer.char_after_emacs_byte_pos(byte)?;
-        let table_entry = ["buffer-display-table", "standard-display-table"]
-            .into_iter()
-            .filter_map(|name| buffer.get_buffer_local(name))
-            .find(|table| table.is_char_table())
+        let after_newline = buffer.char_before_emacs_byte_pos(byte) == Some('\n');
+        let vars = eval.variables();
+        let table = [
+            eval.frame_manager().window_display_table(window_id),
+            vars.value_in_buffer_by_name(Some(buffer), "buffer-display-table")
+                .unwrap_or(Value::NIL),
+            vars.value_in_buffer_by_name(Some(buffer), "standard-display-table")
+                .unwrap_or(Value::NIL),
+        ]
+        .into_iter()
+        .find(|table| display_table_p(*table));
+        let glyphless = vars
+            .value_in_buffer_by_name(Some(buffer), "glyphless-char-display")
+            .filter(|table| table.is_char_table())
             .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
-            .filter(|entry| entry.is_vector());
-        let displayed_by_vector = match table_entry {
+            .is_some_and(|entry| !entry.is_nil());
+        let displayed_by_vector = match table
+            .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
+            .filter(|entry| entry.is_vector())
+        {
             Some(entry) => entry
                 .as_vector_data()
                 .is_some_and(|glyphs| !glyphs.is_empty()),
-            None => (ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7f}',
+            None => !glyphless && ((ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7f}'),
         };
         if !displayed_by_vector {
             return None;
         }
-        if pos.as_i64() < 2
-            || window_start >= pos
-            || buffer.char_before_emacs_byte_pos(byte) == Some('\n')
-        {
+        // `get-char-property' in the window's buffer: text property or overlay.
+        let display =
+            neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
+                eval.variables(),
+                &eval.edit.buffers,
+                neovm_eval::emacs_core::eval::data::window_state::char_property_window_lookup(
+                    Some(&eval.frame_manager()),
+                ),
+                &[
+                    Value::fixnum(pos.as_i64()),
+                    Value::symbol("display"),
+                    Value::make_buffer(buffer_id),
+                ],
+            )
+            .is_ok_and(|value| !value.is_nil());
+        if display {
+            return None;
+        }
+        if pos.as_i64() < 2 || window_start >= pos || after_newline {
             return Some(Self::RowStart);
         }
         Some(Self::AfterPrevious(LispCharPos1::new(pos.as_i64() - 1)))
@@ -10396,6 +10433,16 @@ impl DisplayVectorRewalk {
     ) -> i64 {
         match self {
             Self::RowStart => 0,
+            // The first visible glyph (col 0) is reported without the gutter:
+            // the re-walk had not produced the line number when it stopped
+            // there.  Any later glyph is reported at its end, gutter
+            // included.  GNU then subtracts the hscroll, which these
+            // coordinates already carry, and `posn-at-point' answers nil
+            // below x = -1.
+            // A position the hscroll hides already carries GNU's x: its own
+            // unscrolled start, which is the previous character's end, less
+            // the hscroll, with no gutter.
+            Self::AfterPrevious(_) if glyph_x < 0 => glyph_x,
             Self::AfterPrevious(previous) => previous_point(previous).map_or(
                 glyph_x,
                 |(x, width, col)| {
@@ -10407,6 +10454,15 @@ impl DisplayVectorRewalk {
 }
 
 /// The display-vector rewalk for POS in WINDOW_ID's buffer, if any.
+/// GNU `DISP_TABLE_P' (disptab.h): a char-table whose purpose is
+/// `display-table' and which has the 18 display-table extra slots.
+fn display_table_p(table: Value) -> bool {
+    table.is_char_table()
+        && table.as_char_table_obj().is_some_and(|obj| {
+            obj.purpose() == Value::symbol("display-table") && obj.extras.len() == 18
+        })
+}
+
 fn posn_display_vector_rewalk(
     eval: &neovm_eval::emacs_core::eval::Context,
     window_id: WindowId,
@@ -10424,8 +10480,7 @@ fn posn_display_vector_rewalk(
         } => Some((*buffer_id, *window_start)),
         _ => None,
     })?;
-    let buffer = eval.edit.buffers.get(buffer_id)?;
-    DisplayVectorRewalk::for_position(buffer, window_start, pos)
+    DisplayVectorRewalk::for_position(eval, window_id, buffer_id, window_start, pos)
 }
 
 fn live_position_visibility(
@@ -10485,7 +10540,8 @@ fn live_position_visibility(
     if start < beg || start > end || pos.is_some_and(|pos| pos < start || pos < beg || pos > end) {
         return Ok(Some(PositionVisibility::NotVisible));
     }
-    let rewalk = pos.and_then(|pos| DisplayVectorRewalk::for_position(buffer, start, pos));
+    let rewalk =
+        pos.and_then(|pos| DisplayVectorRewalk::for_position(eval, wid, buffer_id, start, pos));
     let measure = |snapshot: &WindowDisplaySnapshot| {
         let pos = pos.or_else(|| {
             snapshot

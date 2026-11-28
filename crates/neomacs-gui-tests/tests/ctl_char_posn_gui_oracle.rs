@@ -14,6 +14,16 @@
 //!   starts its row and is the row's x at a line start.  `posn-at-point'
 //!   takes its X from there.
 //!
+//!   The display-table, `display'-property, `glyphless-char-display' and
+//!   hscroll shapes pin which characters take that re-walk and where an
+//!   hscroll leaves it (a hidden position answers nil).
+//!
+//! Out of scope, so not among the shapes: an overlay `display' string, for
+//! which GNU reports the gutter-less x through pos_visible_p's display-string
+//! branch rather than the display-vector one; R2L paragraphs, whose cursor x
+//! already differs from GNU's; and soft-wrapped rows, which wrap at
+//! different columns because the two editors' `-Q' windows differ in width.
+//!
 //! Not compared: `posn-at-point's POINT and object geometry.  GNU builds
 //! that posn with `posn-at-x-y' at the reported X, so on a row-start case it
 //! names the previous character; Neomacs still builds it from point's own
@@ -30,8 +40,8 @@ use std::{
     time::Duration,
 };
 
-/// Eight shapes, line numbers off and on.
-const CASES: usize = 16;
+/// Seventeen shapes, line numbers off and on.
+const CASES: usize = 34;
 
 fn observe(
     root: &Path,
