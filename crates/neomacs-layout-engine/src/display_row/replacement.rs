@@ -1589,8 +1589,12 @@ impl<'a> DisplayReplacementAppendContext<'a> {
         base_face: &'a ResolvedFace,
         frame: DisplayRowAppendFrame,
     ) -> Self {
+        // A replacement is appended at the source walk's pen, which is
+        // already past structural prefixes such as line numbers; starting
+        // from the row tail would count that gutter twice (see
+        // `DisplayRowAppendStartPolicy').
         Self {
-            single_item: SingleDisplayItemAppendContext::new(base_face, face_id, frame),
+            single_item: SingleDisplayItemAppendContext::for_source_walk(base_face, face_id, frame),
         }
     }
 

@@ -40264,3 +40264,46 @@ fn layout_frame_rust_control_char_points_count_the_line_number_gutter_once() {
         );
     }
 }
+
+#[test]
+fn layout_frame_rust_display_string_points_count_the_line_number_gutter_once() {
+    // Issue #855: a `display' string replacing buffer text is appended
+    // through the replacement path.  With `display-line-numbers' its slot,
+    // and every later slot on the row, must move by the gutter once, as an
+    // ordinary text slot does (GNU 31.1: posn-at-point x 40 with a 32 px
+    // gutter for point on a display string after one character).
+    let row_points = |lnum: bool| {
+        let setup = move |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, text: &str| {
+            if lnum {
+                buffer.set_buffer_local("display-line-numbers", Value::T);
+            }
+            let start = text.find('Z').expect("Z in the case text");
+            assert!(buffer.put_text_property(
+                start,
+                start + 1,
+                Value::symbol("display"),
+                Value::string("CR"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(3));
+        };
+        let trace = layout_trace_with_buffer_setup("a\n{Zx\nB\n", 360, 180, setup);
+        let gutter = trace
+            .points
+            .iter()
+            .find(|point| point.row == 1)
+            .map(|point| point.x)
+            .expect("first point of row 1");
+        let points: Vec<(i64, i64, i64)> = trace
+            .points
+            .iter()
+            .filter(|point| point.row == 1)
+            .map(|point| (point.x - gutter, point.col, point.width))
+            .collect();
+        (gutter, points)
+    };
+    let (plain_gutter, plain) = row_points(false);
+    let (gutter, numbered) = row_points(true);
+    assert_eq!(plain_gutter, 0);
+    assert!(gutter > 0, "line numbers reserve a gutter");
+    assert_eq!(numbered, plain, "every point must move by the gutter once");
+}
