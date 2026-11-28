@@ -357,18 +357,22 @@ pub fn green_make_thread(ctx: &mut Context, args: &[Value]) -> EvalResult {
     ctx.green_spawn(args)
 }
 
-/// THE predicate for "the Green runtime can run in this Context": Green mode,
-/// no display/input host attached (a hosted world cannot start it until S2
-/// cut 4c; S3's default flip must not turn a hosted `make-thread` into a
-/// ThreadAffineHost error), and collection not inhibited. `None` means it can
-/// run.
+/// DISPATCH eligibility for `make-thread` in this Context: Green mode, and —
+/// for a runtime that has not started yet — no display/input host (a hosted
+/// world cannot start Green until S2 cut 4c; S3's default flip must not turn a
+/// hosted `make-thread` into a ThreadAffineHost error). `None` means the Green
+/// path may be taken.
 ///
-/// `green_world` (the `make-thread` dispatch decision) and
-/// `start_green_runtime` (the start refusal) both consult this one function,
-/// so the two can never remember the conditions differently.
+/// This is a property of the WORLD, not of the current moment: it must stay
+/// true for the whole life of a Green world, or `make-thread` silently falls
+/// through to the simulated engine (`threads/mod.rs` `builtin_make_thread`)
+/// while the Green runtime is running, and the resulting thread is never
+/// scheduled — its body never runs and `thread-join` returns nil with no
+/// error. Transient conditions belong in [`green_start_refusal`], which only
+/// the start path consults.
 #[doc(hidden)]
 #[inline]
-pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartError> {
+pub(crate) fn green_dispatch_refusal(ctx: &Context) -> Option<super::GreenStartError> {
     if ctx.threading_mode() != super::super::ThreadingMode::Green {
         return Some(super::GreenStartError::NotGreen);
     }
@@ -379,16 +383,32 @@ pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartErro
     if !ctx.green_runtime_started() && ctx.has_attached_host() {
         return Some(super::GreenStartError::ThreadAffineHost);
     }
+    None
+}
+
+/// START-TIME refusal: the dispatch eligibility above plus the transient
+/// conditions that can only be judged at the moment the runtime starts.
+///
+/// `GcInhibited` lives here and ONLY here. A user hash-test callback
+/// (`hash_user_callback.rs`) holds `gc_inhibit_depth > 0` while it runs and may
+/// legally call `make-thread` there (GNU `Fmake_thread` just allocates); the
+/// start must refuse rather than collect, but dispatch must never be rerouted
+/// because of it.
+#[doc(hidden)]
+#[inline]
+pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartError> {
+    if let Some(refusal) = green_dispatch_refusal(ctx) {
+        return Some(refusal);
+    }
     if ctx.gc_inhibit_depth != 0 {
         return Some(super::GreenStartError::GcInhibited);
     }
     None
 }
 
-/// Whether `make-thread` takes the Green path: the World can start the Green
-/// runtime here (see [`green_start_refusal`]) and native admission readiness
-/// holds.
+/// Whether `make-thread` takes the Green path: the World may dispatch Green
+/// here (see [`green_dispatch_refusal`]) and native admission readiness holds.
 #[doc(hidden)]
 pub fn green_world(ctx: &Context) -> bool {
-    green_start_refusal(ctx).is_none() && ctx.green_admission_readiness().is_ok()
+    green_dispatch_refusal(ctx).is_none() && ctx.green_admission_readiness().is_ok()
 }

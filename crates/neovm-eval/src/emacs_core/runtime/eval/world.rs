@@ -1733,6 +1733,28 @@ impl Context {
         self.obarray.lease.0.threading.get()
     }
 
+    /// Re-read `NEOVM_THREADS` for a freshly forked batch-zygote child whose
+    /// request environment has just been applied.
+    ///
+    /// The zygote parent fixes its threading mode at World construction, before
+    /// any request's env exists, and the child inherits it across `fork`. Without
+    /// this refresh a child pinned by `NEOVM_THREADS=sim` (the compatibility
+    /// escape) would silently run with the parent's mode. Legal only before
+    /// admission: once threads are admitted the mode is sticky, because
+    /// admitted owners already have their bindings.
+    #[doc(hidden)]
+    pub fn refresh_threading_mode_from_env_before_start(&mut self) {
+        debug_assert!(
+            !self.threads_admitted(),
+            "the threading mode is sticky once threads are admitted"
+        );
+        self.obarray
+            .lease
+            .0
+            .threading
+            .set(super::admission::ThreadingMode::from_env());
+    }
+
     #[cfg(test)]
     pub(crate) fn set_threading_mode_for_test(&mut self, mode: super::admission::ThreadingMode) {
         self.obarray.lease.0.threading.set(mode);

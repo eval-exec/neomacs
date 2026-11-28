@@ -10,8 +10,11 @@
 //! child process = one scenario = one receipt line.
 //!
 //! Arms (chosen by `SOAK_ARM`, one arm per invocation):
-//!   sim          `NEOVM_THREADS` unset, GEN1 default, JIT on (the reference;
-//!                each scenario's deterministic `state=` digest is captured here)
+//!   sim          `NEOVM_THREADS=sim` (the reference; each scenario's
+//!                deterministic `state=` digest is captured here). Pinned
+//!                explicitly: since S3 the DEFAULT is Green, so an unset knob
+//!                would build a second Green arm and the digest comparison
+//!                would be Green-vs-Green.
 //!   green        `NEOVM_THREADS=green`, GEN1 default, JIT on
 //!   gen1verify   green + `NEOVM_GC_VERIFY_GENERATIONAL=1`
 //!   gen0         green + `NEOVM_GC_GENERATIONAL=0`
@@ -232,7 +235,10 @@ impl Arm {
             command.env_remove(var);
         }
         match self {
-            Arm::Sim => {}
+            Arm::Sim => {
+                // The default is Green since S3; the Sim arm must say so.
+                command.env("NEOVM_THREADS", "sim");
+            }
             Arm::Green => {
                 command.env("NEOVM_THREADS", "green");
             }

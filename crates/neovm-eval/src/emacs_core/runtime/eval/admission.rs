@@ -70,8 +70,13 @@ impl ThreadingMode {
     /// also when unset), or `sim` (the compatibility escape: simulated threads
     /// in the one owner). Any other value warns once and selects `green`.
     ///
-    /// S3 (E-SPINE-PLAN): the default `make-thread` dispatch is the Green
-    /// runtime. This function is the switch; reverting S3 is this one arm.
+    /// S3 (E-SPINE-PLAN): this is the environment default the World records at
+    /// construction. The default DISPATCH itself lives in
+    /// `green::api::green_dispatch_refusal` (what `green_world` consults), and
+    /// the flip is not one arm: reverting S3 means naming `Sim` here AND
+    /// keeping the Sim pins the flip added (census/TLS construction, thread
+    /// soak `Arm::Sim`, the selection cut-4b serial arms, the Tier-I
+    /// Green-vs-Sim rows).
     pub(crate) fn from_env() -> Self {
         match std::env::var("NEOVM_THREADS").as_deref() {
             Ok("sim") => Self::Sim,

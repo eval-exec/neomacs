@@ -882,6 +882,10 @@ mod signal_depth_tests;
 #[path = "../tests/green_host_refusal_test.rs"]
 mod host_refusal_tests;
 
+#[cfg(test)]
+#[path = "../tests/green_gc_inhibit_dispatch_test.rs"]
+mod gc_inhibit_dispatch_tests;
+
 // Approved private fixtures; core supplies the canonical runtime factory.
 #[cfg(feature = "test-support")]
 #[path = "../tests/green_switch_class_b_driver.rs"]
