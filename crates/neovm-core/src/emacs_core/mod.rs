@@ -567,3 +567,11 @@ mod architecture_bg_startup_defaults_test;
 #[cfg(test)]
 #[path = "tests/architecture/orphan_test_guard_test.rs"]
 mod architecture_orphan_test_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/legacy_jit_withdrawal_guard_test.rs"]
+mod architecture_legacy_jit_withdrawal_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/parallel_poll_seam_guard_test.rs"]
+mod architecture_parallel_poll_seam_guard_test;

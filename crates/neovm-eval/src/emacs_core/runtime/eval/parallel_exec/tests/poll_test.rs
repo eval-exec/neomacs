@@ -887,3 +887,125 @@ fn poll_in_native_stopped_mode_refuses_busy_without_spinning() {
         },
     );
 }
+
+enum C2InterpPollWrapper {
+    CallEntry,
+    BackEdge,
+}
+
+/// E8-P.2 (C2): Run a real `serial_gc_for_test` across an interpreter poll
+/// wrapper (`poll_interp_call_entry` or `poll_interp_back_edge`) with NO
+/// serial `SharedRoot` keeping the cons cell alive.
+///
+/// - `publish_roots = true`: owner publishes via `FrameArena::publish_scan`;
+///   the cons cell MUST remain owned after GC and retain `(31 . 37)`.
+/// - `publish_roots = false` (falsification control): owner omits the root
+///   (`Ok(Vec::new())`); real GC MUST reclaim the cell, proving positive
+///   survival relied solely on owner-published roots.
+fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool) {
+    Context::with_test_collection_era(
+        |context| {
+            context.set_gc_stress_for_test(false);
+            context.tagged_heap.set_gc_threshold(usize::MAX);
+            context.tagged_heap.close_alloc_regions();
+            let value = context
+                .tagged_heap
+                .alloc_cons(Value::fixnum(31), Value::fixnum(37));
+            (
+                value.bits(),
+                context.tagged_heap.heap_root().as_ptr() as usize,
+            )
+        },
+        |era, (bits, heap_addr)| {
+            let permit = era.register(OWNER, 0).expect("register");
+            let heap_id = era.heap_identity();
+            let rendezvous = era.rendezvous();
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (go_tx, go_rx) = mpsc::channel::<()>();
+            let (done_tx, done_rx) = mpsc::channel();
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    let mut owner = activate(permit, heap_id, OWNER);
+                    let mut arena = FrameArena::new(1);
+                    arena
+                        .roots_mut()
+                        .push(RootGroup::Misc, value_from_bits(bits))
+                        .expect("root");
+                    ready_tx.send(()).expect("ready");
+                    recv(&go_rx);
+                    let mut build = || {
+                        if publish_roots {
+                            let mut batch = Vec::new();
+                            arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
+                            Ok(batch)
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    };
+                    let outcome = match wrapper {
+                        C2InterpPollWrapper::CallEntry => {
+                            poll_interp_call_entry(&mut owner, &mut build)
+                        }
+                        C2InterpPollWrapper::BackEdge => {
+                            poll_interp_back_edge(&mut owner, &mut build)
+                        }
+                    }
+                    .expect("poll");
+                    let car_cdr = if publish_roots {
+                        let v = value_from_bits(bits);
+                        Some((v.cons_car().as_fixnum(), v.cons_cdr().as_fixnum()))
+                    } else {
+                        None
+                    };
+                    done_tx.send((outcome, car_cdr)).expect("done");
+                    retire(owner);
+                });
+                recv(&ready_rx);
+                request_stop(rendezvous);
+                go_tx.send(()).expect("go");
+                let stopped = retry("stop", || stop_for_test(&era));
+                assert!(
+                    owns(&era, &stopped, bits),
+                    "unrooted cons must exist in heap before GC"
+                );
+                let mut ticket = lend(&era, stopped);
+                collect(&mut ticket);
+                end_epoch(ticket);
+                let (outcome, car_cdr) = recv(&done_rx);
+                assert!(matches!(outcome, PollOutcome::Resumed { .. }));
+                if publish_roots {
+                    assert_eq!(car_cdr, Some((Some(31), Some(37))));
+                }
+            });
+            let stopped = retry("post-gc check", || stop_for_test(&era));
+            let survived = owns(&era, &stopped, bits);
+            let mut ticket = lend(&era, stopped);
+            collect(&mut ticket);
+            end_epoch(ticket);
+            if publish_roots {
+                assert!(
+                    survived,
+                    "C2 positive leg failed: published root did not survive real GC"
+                );
+            } else {
+                assert!(
+                    !survived,
+                    "C2 falsification control failed: omitted root survived real GC"
+                );
+            }
+            finish(era);
+        },
+    );
+}
+
+#[test]
+fn e8p2_c2_poll_interp_call_entry_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::CallEntry, true);
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::CallEntry, false);
+}
+
+#[test]
+fn e8p2_c2_poll_interp_back_edge_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, true);
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, false);
+}

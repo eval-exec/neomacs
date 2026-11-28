@@ -273,3 +273,42 @@ fn check_cons_young_verifier_rejects_next_minor_flag_cleared_at_sweep_completion
         .expect_err("next minor must detect the rejected late-clear race");
     assert!(panic_message(panic).contains("young flag/log mismatch"));
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn e8p2_c1_debug_detector_catches_stale_cons_car_and_cdr_after_sweep() {
+    let mut heap = verified_heap();
+    let keep = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
+    let stale = heap.alloc_cons(TaggedValue::fixnum(42), TaggedValue::fixnum(99));
+    // Collect without rooting `stale`: sweep poisons its `car` with `DEAD`,
+    // while `keep` keeps the block allocated so the slot stays readable as a
+    // swept cell.
+    minor(&mut heap, &[keep]);
+    assert!(!heap.owns_heap_value_for_test(stale));
+
+    let car_panic = catch_unwind(AssertUnwindSafe(|| stale.cons_car()))
+        .expect_err("C1 debug detector must panic on stale cons_car read");
+    assert!(
+        panic_message(car_panic).contains("C1 violation"),
+        "expected C1 violation panic on cons_car"
+    );
+
+    let cdr_panic = catch_unwind(AssertUnwindSafe(|| stale.cons_cdr()))
+        .expect_err("C1 debug detector must panic on stale cons_cdr read");
+    assert!(
+        panic_message(cdr_panic).contains("C1 violation"),
+        "expected C1 violation panic on cons_cdr"
+    );
+
+    let car_unobs_panic = catch_unwind(AssertUnwindSafe(|| stale.cons_car_unobserved()))
+        .expect_err("C1 debug detector must panic on stale cons_car_unobserved read");
+    assert!(panic_message(car_unobs_panic).contains("C1 violation"));
+
+    let cdr_unobs_panic = catch_unwind(AssertUnwindSafe(|| stale.cons_cdr_unobserved()))
+        .expect_err("C1 debug detector must panic on stale cons_cdr_unobserved read");
+    assert!(panic_message(cdr_unobs_panic).contains("C1 violation"));
+
+    // Live rooted cons remains readable.
+    assert_eq!(keep.cons_car(), TaggedValue::fixnum(1));
+    assert_eq!(keep.cons_cdr(), TaggedValue::NIL);
+}

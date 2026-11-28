@@ -13362,3 +13362,420 @@ fn vm_plain_unbind_flow_leaving_slab_record_live_faults_and_poisons() {
         VmOutcome::Fault(EngineFault::Poisoned)
     ));
 }
+
+// =========================================================================
+// E8-P.2 clause C2: per-edge real-GC root completeness + falsification rows
+// =========================================================================
+
+struct C2EdgePoll<'era> {
+    owner: Rc<RefCell<Option<Mutator<'era>>>>,
+    heap: usize,
+    rendezvous: Rendezvous<'era>,
+    target: PollEdge,
+    publish_roots: bool,
+    target_builds: usize,
+    refill_hook: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl<'era> C2EdgePoll<'era> {
+    fn new(
+        owner: Mutator<'era>,
+        heap: usize,
+        rendezvous: Rendezvous<'era>,
+        target: PollEdge,
+        publish_roots: bool,
+    ) -> Self {
+        Self {
+            owner: Rc::new(RefCell::new(Some(owner))),
+            heap,
+            rendezvous,
+            target,
+            publish_roots,
+            target_builds: 0,
+            refill_hook: None,
+        }
+    }
+
+    fn owner_handle(&self) -> Rc<RefCell<Option<Mutator<'era>>>> {
+        Rc::clone(&self.owner)
+    }
+
+    fn with_refill_hook(mut self, hook: impl FnOnce() + Send + 'static) -> Self {
+        self.refill_hook = Some(Box::new(hook));
+        self
+    }
+}
+
+impl VmPoll for C2EdgePoll<'_> {
+    fn vm_back_edge(&mut self, arena: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+        let mut guard = self.owner.borrow_mut();
+        let owner = guard.as_mut().expect("owner resident");
+        let heap = self.heap;
+        let publish_roots = self.publish_roots;
+        let target = self.target;
+        let builds = &mut self.target_builds;
+        poll_vm_back_edge(owner, || {
+            if target == PollEdge::VmBackEdge {
+                *builds += 1;
+            }
+            if !publish_roots {
+                return Ok(Vec::new());
+            }
+            let mut batch = Vec::new();
+            // SAFETY: `heap` is the live era's `TaggedHeap` provenance root.
+            let heap_ref = unsafe { &*(heap as *const TaggedHeap) };
+            arena.publish_scan(heap_ref, &mut batch)?;
+            Ok(batch)
+        })
+    }
+
+    fn vm_call(&mut self, arena: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+        let mut guard = self.owner.borrow_mut();
+        let owner = guard.as_mut().expect("owner resident");
+        let heap = self.heap;
+        let publish_roots = self.publish_roots;
+        let target = self.target;
+        let builds = &mut self.target_builds;
+        poll_vm_call(owner, || {
+            if target == PollEdge::VmCall {
+                *builds += 1;
+            }
+            if !publish_roots {
+                return Ok(Vec::new());
+            }
+            let mut batch = Vec::new();
+            // SAFETY: `heap` is the live era's `TaggedHeap` provenance root.
+            let heap_ref = unsafe { &*(heap as *const TaggedHeap) };
+            arena.publish_scan(heap_ref, &mut batch)?;
+            Ok(batch)
+        })
+    }
+
+    fn serial_request(&mut self, arena: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+        let mut guard = self.owner.borrow_mut();
+        let owner = guard.as_mut().expect("owner resident");
+        let heap = self.heap;
+        let publish_roots = self.publish_roots;
+        let target = self.target;
+        let builds = &mut self.target_builds;
+        poll_serial_request(owner, || {
+            if target == PollEdge::SerialRequest {
+                *builds += 1;
+            }
+            if !publish_roots {
+                return Ok(Vec::new());
+            }
+            let mut batch = Vec::new();
+            // SAFETY: `heap` is the live era's `TaggedHeap` provenance root.
+            let heap_ref = unsafe { &*(heap as *const TaggedHeap) };
+            arena.publish_scan(heap_ref, &mut batch)?;
+            Ok(batch)
+        })
+    }
+
+    fn vm_refill(
+        &mut self,
+        arena: &FrameArena,
+        _class: NumericClass,
+    ) -> Result<PollOutcome, RendezvousError> {
+        let mut guard = self.owner.borrow_mut();
+        let owner = guard.as_mut().expect("owner resident");
+        let rendezvous = self.rendezvous;
+        let mut hook = self.refill_hook.take();
+        let heap = self.heap;
+        let publish_roots = self.publish_roots;
+        let target = self.target;
+        let builds = &mut self.target_builds;
+        poll_region_refill(owner, rendezvous, || {
+            if let Some(hook) = hook.take() {
+                hook();
+            }
+            if target == PollEdge::VmRefill {
+                *builds += 1;
+            }
+            if !publish_roots {
+                return Ok(Vec::new());
+            }
+            let mut batch = Vec::new();
+            // SAFETY: `heap` is the live era's `TaggedHeap` provenance root.
+            let heap_ref = unsafe { &*(heap as *const TaggedHeap) };
+            arena.publish_scan(heap_ref, &mut batch)?;
+            Ok(batch)
+        })
+    }
+}
+
+fn run_c2_poll_edge_gc_check(edge: PollEdge, publish_roots: bool) {
+    Context::with_test_collection_era(
+        |context| {
+            era_vm_setup(context, |_ctx| {
+                let payload = Value::cons(Value::fixnum(31), Value::fixnum(37));
+                match edge {
+                    PollEdge::VmRefill => {
+                        vec![payload, Value::make_float(1.5), Value::make_float(2.5)]
+                    }
+                    _ => vec![payload],
+                }
+            })
+        },
+        |era, mut fixture| {
+            if edge == PollEdge::VmRefill {
+                era.start_cons_storage().expect("start cons storage");
+            }
+            let permit = era.register(OWNER, 0).expect("register");
+            let heap = era.heap_identity();
+            let rendezvous = era.rendezvous();
+            let heap_addr = fixture.heap;
+            let words = fixture.words.clone();
+            let payload_bits = words[0];
+            let nil_root = fixture.nil_root.clone();
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (go_tx, go_rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
+
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    let owner = activate(permit, heap, OWNER);
+                    let mut ctx = Context::new(unit_runtime());
+                    let mut constants = era_constants(&words);
+                    let (ops, expect_escaped) = match edge {
+                        PollEdge::VmBackEdge => {
+                            let ops = if publish_roots {
+                                vec![
+                                    Op::Constant(0), // payload
+                                    Op::True,
+                                    Op::GotoIfNil(5),
+                                    Op::Nil,
+                                    Op::Goto(2), // -> poll_vm_back_edge
+                                    Op::Return,
+                                ]
+                            } else {
+                                vec![
+                                    Op::Constant(0), // payload (omitted on falsification)
+                                    Op::True,
+                                    Op::GotoIfNil(5),
+                                    Op::Nil,
+                                    Op::Goto(2), // -> poll_vm_back_edge
+                                    Op::Pop,
+                                    Op::True,
+                                    Op::Return,
+                                ]
+                            };
+                            (ops, false)
+                        }
+                        PollEdge::VmCall => {
+                            constants.push(Value::symbol("pvm-c2-call-target"));
+                            let ops = if publish_roots {
+                                vec![
+                                    Op::Constant(0), // payload live on operand stack
+                                    Op::Constant(1), // callee symbol
+                                    Op::Call(0),     // -> poll_vm_call (then serial escape)
+                                    Op::Pop,         // discard call result, keep payload
+                                    Op::Return,
+                                ]
+                            } else {
+                                vec![
+                                    Op::Constant(0), // payload (omitted on falsification)
+                                    Op::Constant(1), // callee symbol
+                                    Op::Call(0),     // -> poll_vm_call (then serial escape)
+                                    Op::Pop,
+                                    Op::Pop, // drop unrooted payload without deref
+                                    Op::True,
+                                    Op::Return,
+                                ]
+                            };
+                            (ops, true)
+                        }
+                        PollEdge::SerialRequest => {
+                            constants.push(Value::symbol("pvm-c2-escape-var"));
+                            let ops = if publish_roots {
+                                vec![
+                                    Op::Constant(0), // payload live on operand stack
+                                    Op::Constant(1), // variable symbol
+                                    Op::SymbolValue, // -> poll_serial_request
+                                    Op::Pop,         // discard var result, keep payload
+                                    Op::Return,
+                                ]
+                            } else {
+                                vec![
+                                    Op::Constant(0), // payload (omitted on falsification)
+                                    Op::Constant(1), // variable symbol
+                                    Op::SymbolValue, // -> poll_serial_request
+                                    Op::Pop,
+                                    Op::Pop, // drop unrooted payload without deref
+                                    Op::True,
+                                    Op::Return,
+                                ]
+                            };
+                            (ops, true)
+                        }
+                        PollEdge::VmRefill => {
+                            let ops = if publish_roots {
+                                vec![
+                                    Op::Constant(0), // payload live on operand stack
+                                    Op::Constant(1), // 1.5
+                                    Op::Constant(2), // 2.5
+                                    Op::Add,         // empty float pool -> poll_region_refill
+                                    Op::Pop,         // drop 4.0, keep payload
+                                    Op::Return,
+                                ]
+                            } else {
+                                vec![
+                                    Op::Constant(0), // payload (omitted on falsification)
+                                    Op::Constant(1), // 1.5
+                                    Op::Constant(2), // 2.5
+                                    Op::Add,         // empty float pool -> poll_region_refill
+                                    Op::Pop,         // drop 4.0
+                                    Op::Pop,         // drop unrooted payload without deref
+                                    Op::True,
+                                    Op::Return,
+                                ]
+                            };
+                            (ops, false)
+                        }
+                    };
+
+                    let mut poll =
+                        C2EdgePoll::new(owner, heap_addr, rendezvous, edge, publish_roots);
+                    if edge == PollEdge::VmRefill {
+                        let tx = ready_tx.clone();
+                        poll = poll.with_refill_hook(move || {
+                            tx.send(()).expect("refill entered");
+                        });
+                    }
+
+                    let (outcome_ok, car_cdr, target_builds) = if edge == PollEdge::VmRefill {
+                        let arith = EraArith::new(poll.owner_handle(), nil_root);
+                        let mut engine = VmExec::new(
+                            &(),
+                            RecordingEscape::new(),
+                            HarnessVmSealed,
+                            arith,
+                            HarnessPlain::new(),
+                            poll,
+                        );
+                        let outcome = engine.run(&mut ctx, program_with(&ops, &constants));
+                        let done = done_value(&mut engine, outcome);
+                        let car_cdr = if publish_roots {
+                            assert_eq!(done.bits(), payload_bits);
+                            Some((done.cons_car().as_fixnum(), done.cons_cdr().as_fixnum()))
+                        } else {
+                            assert_eq!(done, Value::T);
+                            None
+                        };
+                        let poll = engine.into_poll();
+                        let builds = poll.target_builds;
+                        let owner = poll.owner.borrow_mut().take().expect("owner");
+                        retire(owner);
+                        (true, car_cdr, builds)
+                    } else {
+                        let escape = match edge {
+                            PollEdge::VmCall => RecordingEscape::with_script(vec![Some(
+                                completion(&Op::Call(0), vec![Value::fixnum(7)]),
+                            )]),
+                            PollEdge::SerialRequest => RecordingEscape::with_script(vec![Some(
+                                completion(&Op::SymbolValue, vec![Value::fixnum(7)]),
+                            )]),
+                            _ => RecordingEscape::new(),
+                        };
+                        let mut engine = VmExec::new(
+                            &(),
+                            escape,
+                            HarnessVmSealed,
+                            HarnessArith::new(),
+                            HarnessPlain::new(),
+                            poll,
+                        );
+                        ready_tx.send(()).expect("ready");
+                        recv(&go_rx);
+                        let outcome = engine.run(&mut ctx, program_with(&ops, &constants));
+                        let _ = expect_escaped;
+                        let done = done_value(&mut engine, outcome);
+                        let car_cdr = if publish_roots {
+                            assert_eq!(done.bits(), payload_bits);
+                            Some((done.cons_car().as_fixnum(), done.cons_cdr().as_fixnum()))
+                        } else {
+                            assert_eq!(done, Value::T);
+                            None
+                        };
+                        let poll = engine.into_poll();
+                        let builds = poll.target_builds;
+                        let owner = poll.owner.borrow_mut().take().expect("owner");
+                        retire(owner);
+                        (true, car_cdr, builds)
+                    };
+                    done_tx
+                        .send((outcome_ok, car_cdr, target_builds))
+                        .expect("done");
+                });
+
+                recv(&ready_rx);
+                if edge != PollEdge::VmRefill {
+                    request_stop(rendezvous);
+                    go_tx.send(()).expect("go");
+                }
+                let stopped = retry("c2 edge stop", || stop_for_test(&era));
+                // Drop ONLY `payload`'s external fixture root (index 0); for
+                // `VmRefill` keep float constants 1.5/2.5 rooted so the retry
+                // after refill stays sound in the falsification arm.
+                fixture.roots.remove(0);
+                if edge == PollEdge::VmRefill {
+                    retry_reg("return cons storage", || era.return_cons_storage(&stopped));
+                }
+                let mut ticket = lend(&era, stopped);
+                collect(&mut ticket);
+                let survived = era_owns(&era, ticket.stopped_proof(), payload_bits);
+                if publish_roots {
+                    assert!(
+                        survived,
+                        "C2 positive ({edge:?}): published operand cons must survive real GC"
+                    );
+                } else {
+                    assert!(
+                        !survived,
+                        "C2 falsification ({edge:?}): omitted root must be reclaimed by real GC"
+                    );
+                }
+                if edge == PollEdge::VmRefill {
+                    retry_reg("resume cons storage", || {
+                        era.resume_cons_storage(ticket.stopped_proof())
+                    });
+                }
+                end_epoch(ticket);
+                let (ok, car_cdr, target_builds) = recv(&done_rx);
+                assert!(ok);
+                assert!(
+                    target_builds >= 1,
+                    "C2 ({edge:?}): target poll edge must have parked on the GC stop"
+                );
+                if publish_roots {
+                    assert_eq!(car_cdr, Some((Some(31), Some(37))));
+                }
+            });
+        },
+    );
+}
+
+#[test]
+fn e8p2_c2_poll_vm_back_edge_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_poll_edge_gc_check(PollEdge::VmBackEdge, true);
+    run_c2_poll_edge_gc_check(PollEdge::VmBackEdge, false);
+}
+
+#[test]
+fn e8p2_c2_poll_vm_call_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_poll_edge_gc_check(PollEdge::VmCall, true);
+    run_c2_poll_edge_gc_check(PollEdge::VmCall, false);
+}
+
+#[test]
+fn e8p2_c2_poll_serial_request_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_poll_edge_gc_check(PollEdge::SerialRequest, true);
+    run_c2_poll_edge_gc_check(PollEdge::SerialRequest, false);
+}
+
+#[test]
+fn e8p2_c2_poll_region_refill_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_poll_edge_gc_check(PollEdge::VmRefill, true);
+    run_c2_poll_edge_gc_check(PollEdge::VmRefill, false);
+}
