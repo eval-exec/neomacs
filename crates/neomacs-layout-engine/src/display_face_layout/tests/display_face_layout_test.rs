@@ -5,7 +5,7 @@ fn face(family: &str, size: f32) -> ResolvedFace {
     let mut face = ResolvedFace::default();
     face.font_family = std::sync::Arc::from(family);
     face.font_weight = 400;
-    face.italic = false;
+    face.font_slant = neovm_core::face::FontSlant::Normal;
     face.font_size = size;
     face.font_line_height = size * 1.2;
     face.font_ascent = size * 0.8;
@@ -39,12 +39,7 @@ fn height_adjusted_face_measures_the_scaled_font_when_a_service_is_available() {
     )
     .expect("scaled face");
     let expected = service
-        .font_metrics(
-            &measured.font_family,
-            measured.font_weight,
-            measured.italic,
-            measured.font_size,
-        )
+        .font_metrics_for_selection(measured.font_selection())
         .char_width;
     assert_eq!(
         measured.measured_char_width_px(),

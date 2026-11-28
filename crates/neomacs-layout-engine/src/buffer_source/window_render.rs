@@ -551,12 +551,7 @@ where
                     .map(|face| {
                         font_metrics.as_mut().map_or(char_w, |service| {
                             service
-                                .font_metrics(
-                                    &face.font_family,
-                                    face.font_weight,
-                                    face.italic,
-                                    face.font_size,
-                                )
+                                .font_metrics_for_selection(face.font_selection())
                                 .char_width
                         })
                     })
@@ -570,7 +565,7 @@ where
             "layout font metrics: family={:?} weight={} italic={} size={} char_w={:.2} char_h={:.2} ascent={:.2} (window char_w={:.2} char_h={:.2})",
             default_resolved.font_family,
             default_resolved.font_weight,
-            default_resolved.italic,
+            default_resolved.is_italic(),
             default_resolved.font_size,
             default_face.char_width(),
             default_face.row_height(),
@@ -861,9 +856,12 @@ pub(crate) fn shorter_face_line_at_window_start<B: crate::neovm_bridge::LayoutBu
                         .as_deref()
                         .unwrap_or(default_face.font_family.as_ref()),
                     default_face.font_weight,
-                    default_face.italic,
+                    default_face.is_italic(),
                     font_size,
-                ),
+                )
+                .with_foundry(default_face.font_foundry.as_deref())
+                .with_slant(default_face.font_slant)
+                .with_width(default_face.font_width),
             )
             .map(|measured| measured.line_height)
     };

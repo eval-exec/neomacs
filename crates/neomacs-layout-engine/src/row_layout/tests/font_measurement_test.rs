@@ -11,13 +11,8 @@ fn captured_selection<'a>(
     face: &'a DisplayRowFace,
 ) -> crate::font::metrics::RealizedFaceFontSelection<'a> {
     let (frame, face_epoch) = service.realized_fontset_context();
-    crate::font::metrics::RealizedFaceFontSelection::new(
-        face.font_family.as_ref(),
-        face.font_weight,
-        face.italic,
-        face.font_size.max(1.0),
-    )
-    .with_fontset(frame, face.face_id.get(), face_epoch)
+    face.font_selection()
+        .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
 #[test]
@@ -347,7 +342,7 @@ fn worker_matches_pinned_native_cjk_metrics_through_a_long_fontset_chain() {
             '好',
             &face.font_family,
             face.font_weight,
-            face.italic,
+            face.is_italic(),
             face.font_size,
         )
         .expect("pinned fresh CJK selection");
@@ -355,7 +350,7 @@ fn worker_matches_pinned_native_cjk_metrics_through_a_long_fontset_chain() {
         '好',
         &face.font_family,
         face.font_weight,
-        face.italic,
+        face.is_italic(),
         face.font_size,
     );
     assert_eq!(

@@ -2411,10 +2411,8 @@ impl LayoutEngine {
         );
         let default_geometry = if inputs.window_system.is_some() {
             self.font_metrics.as_mut().map(|svc| {
-                svc.frame_cell_geometry(
-                    &default_resolved.font_family,
-                    default_resolved.font_weight,
-                    default_resolved.italic,
+                svc.frame_cell_geometry_for_selection(
+                    default_resolved.font_selection(),
                     default_resolved.font_size,
                     frame_font_domain,
                 )

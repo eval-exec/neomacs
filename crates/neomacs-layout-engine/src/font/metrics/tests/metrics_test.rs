@@ -5037,13 +5037,9 @@ fn worker_epoch_advance_prunes_its_own_fontset_caches() {
             .expect("worker prepare");
         let (frame, epoch) = service.realized_fontset_context();
         let face = &faces[0];
-        let selection = crate::font::metrics::RealizedFaceFontSelection::new(
-            face.font_family.as_ref(),
-            face.font_weight,
-            face.italic,
-            face.font_size.max(1.0),
-        )
-        .with_fontset(frame, face.face_id.get(), epoch);
+        let selection = face
+            .font_selection()
+            .with_fontset(frame, face.face_id.get(), epoch);
         let _ = service.resolved_font_for_realized_face_char('検', selection);
     }
 
@@ -6122,7 +6118,7 @@ fn face_resolver_preserves_italic_and_oblique_through_display_row_and_realize_fa
         FaceId::new(1),
         &buffer_italic,
     );
-    assert!(buffer_row.italic);
+    assert!(buffer_row.is_italic());
     assert_eq!(buffer_row.font_slant, FontSlant::Italic);
     assert!(buffer_row.font_selection().italic);
     assert_eq!(buffer_row.font_selection().slant, FontSlant::Italic);
@@ -6152,7 +6148,7 @@ fn face_resolver_preserves_italic_and_oblique_through_display_row_and_realize_fa
         FaceId::new(2),
         &overlay_oblique,
     );
-    assert!(overlay_row.italic);
+    assert!(overlay_row.is_italic());
     assert_eq!(overlay_row.font_slant, FontSlant::Oblique);
     assert!(overlay_row.font_selection().italic);
     assert_eq!(overlay_row.font_selection().slant, FontSlant::Oblique);
@@ -6189,7 +6185,7 @@ fn face_resolver_preserves_italic_and_oblique_through_display_row_and_realize_fa
     let remapped = resolver.resolve_remapped_default_face(remapping);
     let remapped_row =
         crate::display_row::face_state::DisplayRowFace::from_resolved(FaceId::new(3), &remapped);
-    assert!(remapped_row.italic);
+    assert!(remapped_row.is_italic());
     assert_eq!(remapped_row.font_slant, FontSlant::Italic);
     let mut remapped_protocol = remapped_row.render_face();
     let realized_remapped = realize_face_font(&mut remapped_protocol, &mut svc)
@@ -6217,7 +6213,7 @@ fn face_resolver_preserves_italic_and_oblique_through_display_row_and_realize_fa
         FaceId::new(0),
         italic_default_resolver.default_face(),
     );
-    assert!(default_row.italic);
+    assert!(default_row.is_italic());
     assert_eq!(default_row.font_slant, FontSlant::Italic);
     assert!(default_row.font_selection().italic);
     assert_eq!(default_row.font_selection().slant, FontSlant::Italic);
@@ -6423,5 +6419,290 @@ fn face_resolver_inherits_default_foundry_through_display_row_and_realize_face_f
             hack_metrics.line_height,
         ),
         "vertical_metrics_for_realized_face_char must return Hack metrics, not cached foundry:None DejaVu metrics ({no_foundry_metrics:?})"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn make_two_foundry_distinct_metrics_svc() -> FontMetricsService {
+    let ubuntu = test_font_path(
+        neomacs_test_fonts::ubuntu_0_83()
+            .mono_regular()
+            .to_path_buf(),
+    );
+    let dejavu = test_font_path(
+        neomacs_test_fonts::dejavu_2_37()
+            .mono_regular()
+            .to_path_buf(),
+    );
+
+    struct TwoFoundryDistinctMetricsBackend {
+        ubuntu: String,
+        dejavu: String,
+    }
+
+    impl crate::font_backend::FontBackend for TwoFoundryDistinctMetricsBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+
+        fn list_families(&self) -> Vec<crate::font_backend::FontFamilyName> {
+            vec![
+                crate::font_backend::FontFamilyName::new("Ubuntu Mono").unwrap(),
+                crate::font_backend::FontFamilyName::new("DejaVu Sans Mono").unwrap(),
+            ]
+        }
+
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            true
+        }
+
+        fn list_candidates(
+            &self,
+            query: &crate::font_backend::FontCandidateQuery,
+        ) -> Vec<crate::font_backend::FontCandidate> {
+            let make =
+                |family: &str, foundry: &str, path: &str| crate::font_backend::FontCandidate {
+                    matched: platform_file_candidate(
+                        ResolvedFontIdentity::from_file(path, 0, None),
+                        crate::font_backend::PlatformFontMetadata {
+                            foundry: Some(foundry.to_owned()),
+                            family: family.to_owned(),
+                            weight: Some(400),
+                            slant: FontSlant::Normal,
+                            width: Some(FontWidth::Normal),
+                            spacing: Some(100),
+                            design_metrics: None,
+                            size: crate::font_backend::PlatformFontSize::Scalable,
+                        },
+                    ),
+                };
+            let ubuntu_candidate = make("Ubuntu Mono", "DAMA", &self.ubuntu);
+            let dejavu_candidate = make("DejaVu Sans Mono", "PfEd", &self.dejavu);
+            match query.scope.queried_family() {
+                Some(family) if family.eq_ignore_ascii_case("Ubuntu Mono") => {
+                    vec![ubuntu_candidate]
+                }
+                Some(family) if family.eq_ignore_ascii_case("DejaVu Sans Mono") => {
+                    vec![dejavu_candidate]
+                }
+                Some(_) => Vec::new(),
+                // Ubuntu Mono (DAMA, narrower/shorter) comes BEFORE DejaVu Sans Mono
+                // (PfEd, wider/taller), so only preserving `:foundry "PfEd"` selects DejaVu.
+                None => vec![ubuntu_candidate, dejavu_candidate],
+            }
+        }
+
+        fn advance_catalog_generation(&mut self) {}
+
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let mut svc = make_svc();
+    svc.font_resolver
+        .replace_backend(Box::new(TwoFoundryDistinctMetricsBackend {
+            ubuntu: ubuntu.clone(),
+            dejavu: dejavu.clone(),
+        }));
+    svc.font_system.db_mut().load_font_file(&ubuntu).unwrap();
+    svc.font_system.db_mut().load_font_file(&dejavu).unwrap();
+    svc
+}
+
+#[cfg(target_os = "linux")]
+fn two_foundry_distinct_metrics_pair() -> (FontMetrics, FontMetrics) {
+    let mut probe_svc = make_two_foundry_distinct_metrics_svc();
+    let ubuntu_metrics = probe_svc.font_metrics_for_selection(
+        RealizedFaceFontSelection::new("Ubuntu Mono", 400, false, 16.0).with_foundry(Some("DAMA")),
+    );
+    let dejavu_metrics = probe_svc.font_metrics_for_selection(
+        RealizedFaceFontSelection::new("DejaVu Sans Mono", 400, false, 16.0)
+            .with_foundry(Some("PfEd")),
+    );
+    assert_ne!(
+        ubuntu_metrics.char_width, dejavu_metrics.char_width,
+        "fixture requires distinct char_width between Ubuntu Mono and DejaVu Sans Mono"
+    );
+    assert_ne!(
+        ubuntu_metrics.line_height, dejavu_metrics.line_height,
+        "fixture requires distinct line_height between Ubuntu Mono and DejaVu Sans Mono"
+    );
+    (ubuntu_metrics, dejavu_metrics)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn engine_default_cell_geometry_preserves_face_foundry() {
+    use neovm_core::emacs_core::Value;
+    use neovm_core::window::DisplayFrameManagerExt;
+
+    let (ubuntu_metrics, dejavu_metrics) = two_foundry_distinct_metrics_pair();
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .insert("hello\n");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("task81-default-cell", 640, 240, buf_id);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = Some(Value::symbol("neomacs"));
+        f.font_pixel_size = 16.0;
+    }
+    eval.eval_str(
+        r#"(progn
+             (internal-set-lisp-face-attribute 'default :family "NoSuchFamilyFor81" (selected-frame))
+             (internal-set-lisp-face-attribute 'default :foundry "PfEd" (selected-frame)))"#,
+    )
+    .expect("configure default face");
+    let mut engine = crate::LayoutEngine::new_without_font_metrics();
+    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.layout_frame_rust(&mut eval, frame);
+    let f = eval.frame_manager().get(frame).unwrap();
+    assert_eq!(
+        (f.char_width, f.char_height),
+        (dejavu_metrics.char_width, dejavu_metrics.line_height),
+        "engine.rs default frame cell geometry must honor default :foundry \"PfEd\" (DejaVu), not drop foundry to Ubuntu Mono ({ubuntu_metrics:?})"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn line_number_gutter_width_preserves_face_foundry() {
+    use neovm_core::emacs_core::Value;
+    use neovm_core::window::DisplayFrameManagerExt;
+
+    let (ubuntu_metrics, dejavu_metrics) = two_foundry_distinct_metrics_pair();
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .insert("line1\nline2\n");
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(0));
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("task81-lnum", 640, 240, buf_id);
+    let selected_window = eval.frame_manager().get(frame).unwrap().selected_window;
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = Some(Value::symbol("neomacs"));
+        f.font_pixel_size = 16.0;
+    }
+    eval.eval_str(
+        r#"(progn
+             (set (make-local-variable 'display-line-numbers) t)
+             (internal-set-lisp-face-attribute 'default :family "Ubuntu Mono" (selected-frame))
+             (internal-set-lisp-face-attribute 'default :foundry "DAMA" (selected-frame))
+             (internal-make-lisp-face 'line-number (selected-frame))
+             (internal-set-lisp-face-attribute 'line-number :family "NoSuchFamilyFor81" (selected-frame))
+             (internal-set-lisp-face-attribute 'line-number :foundry "PfEd" (selected-frame))
+             (internal-make-lisp-face 'line-number-current-line (selected-frame))
+             (internal-set-lisp-face-attribute 'line-number-current-line :family "NoSuchFamilyFor81" (selected-frame))
+             (internal-set-lisp-face-attribute 'line-number-current-line :foundry "PfEd" (selected-frame)))"#,
+    )
+    .expect("configure line-number faces");
+    let mut engine = crate::LayoutEngine::new_without_font_metrics();
+    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.layout_frame_rust(&mut eval, frame);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    let wm = state
+        .window_matrices
+        .iter()
+        .find(|wm| wm.window_id.get() == selected_window.0 as i64)
+        .expect("window matrix");
+    let row0 = wm
+        .matrix
+        .rows
+        .iter()
+        .find(|row| row.enabled && row.role == neomacs_display_protocol::GlyphRowRole::Text)
+        .expect("first text row");
+    // Sum pixel widths of all prefix glyphs before the first buffer-text glyph.
+    let text_area = &row0.glyphs[neomacs_display_protocol::GlyphArea::Text as usize];
+    let first_buffer_idx = text_area
+        .iter()
+        .position(|g| {
+            matches!(
+                g.provenance,
+                neomacs_display_protocol::GlyphProvenance::Buffer { .. }
+            )
+        })
+        .expect("buffer text glyph after line-number prefix");
+    let gutter_px: f32 = text_area[..first_buffer_idx]
+        .iter()
+        .map(|g| g.pixel_width)
+        .sum();
+    // Minimum gutter for 2 lines is 4 cells ("  1 "). With Ubuntu Mono (8px) it is 32px;
+    // with DejaVu Sans Mono (10px) via :foundry "PfEd" it is 40px.
+    let expected_min_gutter = 4.0 * dejavu_metrics.char_width;
+    let ubuntu_gutter = 4.0 * ubuntu_metrics.char_width;
+    assert!(
+        gutter_px >= expected_min_gutter,
+        "line-number gutter must use DejaVu cell width (>= {expected_min_gutter}), got gutter_px={gutter_px} (Ubuntu gutter would be {ubuntu_gutter})"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn row_break_newline_font_metrics_preserves_face_foundry() {
+    use neovm_core::emacs_core::Value;
+    use neovm_core::window::DisplayFrameManagerExt;
+
+    let (ubuntu_metrics, dejavu_metrics) = two_foundry_distinct_metrics_pair();
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .insert("a\nb\n");
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(0));
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("task81-rowbreak", 640, 240, buf_id);
+    let selected_window = eval.frame_manager().get(frame).unwrap().selected_window;
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = Some(Value::symbol("neomacs"));
+        f.font_pixel_size = 16.0;
+    }
+    eval.eval_str(
+        r#"(progn
+             (internal-set-lisp-face-attribute 'default :family "Ubuntu Mono" (selected-frame))
+             (internal-set-lisp-face-attribute 'default :foundry "DAMA" (selected-frame))
+             (put-text-property 1 2 'display "\n")
+             (put-text-property 1 2 'face '(:family "NoSuchFamilyFor81" :foundry "PfEd")))"#,
+    )
+    .expect("configure intercepted display-property newline face");
+    let mut engine = crate::LayoutEngine::new_without_font_metrics();
+    engine.font_metrics = Some(make_two_foundry_distinct_metrics_svc());
+    engine.layout_frame_rust(&mut eval, frame);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    let row0 = state
+        .window_matrices
+        .iter()
+        .find(|wm| wm.window_id.get() == selected_window.0 as i64)
+        .expect("window matrix")
+        .matrix
+        .rows
+        .iter()
+        .find(|row| row.enabled && row.role == neomacs_display_protocol::GlyphRowRole::Text)
+        .expect("first text row");
+    assert_eq!(
+        row0.height_px, dejavu_metrics.line_height,
+        "RowBreak newline_font_metrics must honor :foundry \"PfEd\" (DejaVu height {}), not drop foundry to Ubuntu Mono height {}",
+        dejavu_metrics.line_height, ubuntu_metrics.line_height
     );
 }

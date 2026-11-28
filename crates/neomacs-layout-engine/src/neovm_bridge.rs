@@ -4580,8 +4580,6 @@ pub struct ResolvedFace {
     pub font_foundry: Option<neomacs_display_protocol::face::FaceString>,
     /// Font weight (CSS 100-900).
     pub font_weight: u16,
-    /// Italic flag.
-    pub italic: bool,
     /// Full GNU font slant (normal, italic, oblique, reverse-italic, reverse-oblique).
     pub font_slant: neovm_core::face::FontSlant,
     /// Full GNU font width (ultra-condensed .. ultra-expanded).
@@ -4675,7 +4673,6 @@ impl Default for ResolvedFace {
             font_family: neomacs_display_protocol::face::empty_face_string(),
             font_foundry: None,
             font_weight: 400,
-            italic: false,
             font_slant: neovm_core::face::FontSlant::Normal,
             font_width: neovm_core::face::FontWidth::Normal,
             font_size: 14.0,
@@ -4734,7 +4731,6 @@ impl PartialEq for ResolvedFace {
             && self.font_family == other.font_family
             && self.font_foundry == other.font_foundry
             && self.font_weight == other.font_weight
-            && self.italic == other.italic
             && self.font_slant == other.font_slant
             && self.font_width == other.font_width
             && self.font_size == other.font_size
@@ -4767,12 +4763,8 @@ impl PartialEq for ResolvedFace {
 }
 
 impl ResolvedFace {
-    pub(crate) fn effective_font_slant(&self) -> neovm_core::face::FontSlant {
-        if self.italic && !self.font_slant.is_italic() {
-            neovm_core::face::FontSlant::Italic
-        } else {
-            self.font_slant
-        }
+    pub fn is_italic(&self) -> bool {
+        self.font_slant.is_italic()
     }
 
     pub(crate) fn font_selection(&self) -> crate::font::metrics::RealizedFaceFontSelection<'_> {
@@ -4781,15 +4773,14 @@ impl ResolvedFace {
         } else {
             self.font_family.as_ref()
         };
-        let slant = self.effective_font_slant();
         crate::font::metrics::RealizedFaceFontSelection::new(
             family,
             self.font_weight,
-            slant.is_italic(),
+            self.font_slant.is_italic(),
             self.font_size.max(1.0),
         )
         .with_foundry(self.font_foundry.as_deref())
-        .with_slant(slant)
+        .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
 
@@ -4811,7 +4802,6 @@ impl ResolvedFace {
         }
         if let Some(slant) = face.slant {
             self.font_slant = slant;
-            self.italic = slant.is_italic();
         }
         if let Some(width) = face.width {
             self.font_width = width;

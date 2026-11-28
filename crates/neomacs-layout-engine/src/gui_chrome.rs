@@ -230,13 +230,7 @@ impl MenuHeadingMetrics<'_> {
                 width: text.chars().count() as f32 * *width,
             },
             Self::Pixels { service, face } => {
-                use crate::font::metrics::RealizedFaceFontSelection;
-                let selection = RealizedFaceFontSelection::new(
-                    &face.font_family,
-                    face.font_weight,
-                    face.italic,
-                    face.font_size,
-                );
+                let selection = face.font_selection();
                 let (glyphs, fonts) = service
                     .resolved_glyphs_for_realized_face_cluster(text, selection)
                     .unwrap_or_default();

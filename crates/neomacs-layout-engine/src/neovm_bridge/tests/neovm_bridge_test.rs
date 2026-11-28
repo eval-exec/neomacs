@@ -3074,7 +3074,7 @@ fn test_face_resolver_default() {
     assert!(df.use_default_foreground);
     assert!(df.use_default_background);
     assert_eq!(df.font_weight, FontWeight::NORMAL.css_weight()); // 400
-    assert!(!df.italic);
+    assert!(!df.is_italic());
     assert!(!df.overstrike);
     assert!(!df.extend);
     assert_eq!(df.underline_style, 0);
@@ -3359,7 +3359,7 @@ fn test_face_resolver_face_property_precedes_font_lock_face() {
     let resolved = resolver.face_at_pos(&buf, 3, &mut next_check);
 
     assert_eq!(resolved.font_weight, FontWeight::BOLD.css_weight());
-    assert!(!resolved.italic);
+    assert!(!resolved.is_italic());
 }
 
 #[test]
@@ -3455,7 +3455,7 @@ fn face_for_overlay_string_uses_text_property_but_ignores_overlay_face() {
     let normal_text_face = resolver.face_at_pos(buf, 0, &mut normal_next_check);
     assert_eq!(normal_text_face.font_weight, FontWeight::BOLD.css_weight());
     assert!(
-        normal_text_face.italic,
+        normal_text_face.is_italic(),
         "normal buffer text should include overlay face"
     );
 
@@ -3466,7 +3466,7 @@ fn face_for_overlay_string_uses_text_property_but_ignores_overlay_face() {
         FontWeight::BOLD.css_weight()
     );
     assert!(
-        !overlay_string_face.italic,
+        !overlay_string_face.is_italic(),
         "GNU overlay string base face ignores overlay faces"
     );
 }
@@ -3514,7 +3514,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(buffer_text.font_weight, FontWeight::BOLD.css_weight());
-    assert!(buffer_text.italic);
+    assert!(buffer_text.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let overlay_string = resolver.base_face_for_origin(
@@ -3528,7 +3528,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(overlay_string.font_weight, FontWeight::BOLD.css_weight());
-    assert!(!overlay_string.italic);
+    assert!(!overlay_string.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let display_property = resolver.base_face_for_origin(
@@ -3541,7 +3541,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(display_property.font_weight, FontWeight::BOLD.css_weight());
-    assert!(display_property.italic);
+    assert!(display_property.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let default_face = resolver.base_face_for_origin(

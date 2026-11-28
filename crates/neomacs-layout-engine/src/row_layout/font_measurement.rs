@@ -300,7 +300,7 @@ impl FontMeasurementSnapshot {
                     .chain(source)
                     .filter(|ch| !ch.is_ascii())
                 {
-                    let slant = face.effective_font_slant();
+                    let slant = face.font_slant;
                     let request = (
                         face.font_family.as_ref(),
                         face.font_foundry.as_deref(),
@@ -443,7 +443,7 @@ impl WorkerFaceCacheKey {
             family: face.font_family.clone(),
             foundry: face.font_foundry.clone(),
             weight: face.font_weight,
-            slant: face.effective_font_slant(),
+            slant: face.font_slant,
             width: face.font_width,
             size_bits: face.font_size.to_bits(),
         }

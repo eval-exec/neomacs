@@ -2786,12 +2786,13 @@ impl FontMetricsService {
         // selects a different font misses this cache. The face-keyed caches
         // above (`resolved_char_font_cache`, `resolved_cluster_cache`,
         // `text_extents_cache`) carry the fallback-front stamp instead.
-        let key = MetricsCacheKey::new(
+        let key = MetricsCacheKey::new_at_fontset_generation(
             &materialized.font.identity.stable_key,
             materialized.font.weight,
             materialized.selector_slant.is_italic(),
             selection.font_size,
             self.device_scale,
+            self.font_resolver.active_fontset_generation(),
         );
         self.shape_run_with_attrs(text, key, attrs, selection.font_size)
     }
@@ -4731,13 +4732,31 @@ impl FontMetricsService {
         requested_size: f32,
         domain: FrameFontDomain,
     ) -> FrameCellGeometry {
+        self.frame_cell_geometry_for_selection(
+            RealizedFaceFontSelection::new(family, weight, italic, requested_size),
+            requested_size,
+            domain,
+        )
+    }
+
+    /// Resolve and measure the default cell of one graphic frame using the
+    /// face's complete font selection (`family`, `foundry`, `weight`, `slant`,
+    /// `width`), preserving `requested_size` for `FrameFontDomain` checks.
+    pub(crate) fn frame_cell_geometry_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        requested_size: f32,
+        domain: FrameFontDomain,
+    ) -> FrameCellGeometry {
         let Some(requested_size) = domain.graphic_size(requested_size) else {
             return FrameCellGeometry::TerminalCell;
         };
-        let observation = self.observe_font_metrics(family, weight, italic, requested_size.get());
+        let mut selection = selection;
+        selection.font_size = requested_size.get();
+        let observation = self.observe_font_metrics_for_selection(selection);
         tracing::trace!(
             source = ?observation.source,
-            family,
+            family = selection.family,
             font_size = observation.effective_size.unwrap_or(requested_size).get(),
             "publishing graphic frame cell geometry"
         );
