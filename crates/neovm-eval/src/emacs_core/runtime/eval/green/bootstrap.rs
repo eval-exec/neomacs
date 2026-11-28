@@ -79,6 +79,14 @@ impl NativeTables {
         crate::emacs_core::subr::leaf::install_subr_leaves(self.leaves.clone());
         neovm_value::tagged::value::install_static_subr_objects(self.subr_objects.clone());
     }
+
+    /// Install after `carrier_tls::reset_carrier_tls` cleared the tables: the
+    /// proof is the only way to satisfy the clear -> install obligation, and
+    /// consuming it is what lets the caller run Lisp again.
+    pub(crate) fn reinstall(&self, cleared: super::carrier_tls::ClearedNativeTables) {
+        self.install();
+        cleared.consume();
+    }
 }
 
 /// Transient snapshot of the 4 thread-local startup subr tables used ONLY by
@@ -113,11 +121,15 @@ impl SavedNativeTables {
         }
     }
 
-    pub(crate) fn install(self) {
+    /// Reinstall the Sim owner's saved tables after the restart cleared them.
+    /// The token is the proof the clear happened; consuming it is what makes
+    /// the reattach legal.
+    pub(crate) fn install(self, cleared: super::carrier_tls::ClearedNativeTables) {
         super::super::GLOBAL_SUBR_TABLE.with(|table| *table.borrow_mut() = self.subrs);
         super::super::INLINE_SUBR_TABLE.with(|table| *table.borrow_mut() = self.inline);
         crate::emacs_core::subr::leaf::install_subr_leaves(self.leaves);
         neovm_value::tagged::value::install_static_subr_objects(self.subr_objects);
+        cleared.consume();
     }
 }
 
@@ -178,6 +190,14 @@ impl GreenBootstrap {
     /// Install the startup subr tables on this OS thread.
     pub(crate) fn install_native_tables(&self) {
         self.native.install();
+    }
+
+    /// Reinstall the startup subr tables after
+    /// `carrier_tls::reset_carrier_tls` cleared them, consuming the proof that
+    /// the clear happened. This is the only way an owner constructor may
+    /// satisfy the clear -> install obligation.
+    pub(crate) fn reinstall_native_tables(&self, cleared: super::carrier_tls::ClearedNativeTables) {
+        self.native.reinstall(cleared);
     }
 
     /// A further owner's execution state: these values and handles, with

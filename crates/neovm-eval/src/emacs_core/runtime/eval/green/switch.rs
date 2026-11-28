@@ -1031,11 +1031,19 @@ impl Context {
                     // Lisp/GC/heap loan is live on this OS thread yet.
                     unsafe { super::carrier_tls::park_carrier_tls() };
                 }
-                let restored = self.reset_carrier_tls_for_resume();
-                debug_assert!(
-                    restored,
-                    "green_park_impl era-resume requires a GreenRuntime"
-                );
+                match self.reset_carrier_tls_for_resume() {
+                    super::CarrierTlsResume::GreenReinstalled => {}
+                    super::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                        // An era resume always has a Green runtime; the proof
+                        // cannot be satisfied here, so surface the invariant
+                        // and let the fence's unwinding guard take the drop.
+                        debug_assert!(
+                            false,
+                            "green_park_impl era-resume requires a GreenRuntime"
+                        );
+                        drop(cleared);
+                    }
+                }
             }
             // Only the returning continuation refreshes its private dispatch
             // header from canonical cells. A peer's function write updates its own
@@ -2482,13 +2490,20 @@ pub(super) fn run_carrier_job(
     // cache resets. This is the first action of a reused job, before
     // `baton.enter` and before any owner or World state is installed. A fresh
     // carrier captures its pristine TLS reference instead.
-    if reused {
+    //
+    // A reused carrier's reset returns the reinstall proof; it travels to the
+    // owner constructor below, which is the only consumer. Dropping it here
+    // (any early return) trips the fence in debug/test builds, because a
+    // thread that has cleared the tables must not run Lisp again.
+    let carrier_reset = if reused {
         super::carrier_tls::carrier_tls_idle_state_and_check();
-        super::carrier_tls::reset_carrier_tls();
+        let cleared = super::carrier_tls::reset_carrier_tls();
         super::carrier_tls::carrier_tls_reset_and_check();
+        Some(cleared)
     } else {
         super::carrier_tls::carrier_tls_job_started();
-    }
+        None
+    };
     #[cfg(test)]
     CARRIER_JOB_THREADS
         .lock()
@@ -2510,7 +2525,12 @@ pub(super) fn run_carrier_job(
     #[cfg(feature = "jit")]
     crate::emacs_core::jit::green_owner::begin_owner_turn();
     unstow_carried_state(&baton);
-    let mut owner = Context::new_green_owner_with_turn(&baton);
+    let mut owner = match carrier_reset {
+        Some(cleared) => {
+            Context::new_green_owner_with_turn_after_carrier_reset(&baton, cleared)
+        }
+        None => Context::new_green_owner_with_turn(&baton),
+    };
     unstow_owner_state(&mut owner, &baton);
     let completion_id = match owner.threads.get_thread(key.id()) {
         Some(thread) => thread.id(),

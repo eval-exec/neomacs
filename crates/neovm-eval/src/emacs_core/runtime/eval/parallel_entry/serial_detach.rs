@@ -447,14 +447,21 @@ impl Context {
             }
             DetachedWorldCarriers::NotStowed => {}
         }
-        if !self.reset_carrier_tls_for_resume() {
-            if let Some(native) = sim_native_tables {
-                native.install();
-            } else {
-                debug_assert!(
-                    false,
-                    "reattach without a GreenRuntime must have captured SavedNativeTables at detach; otherwise the 4 subr tables would stay empty"
-                );
+        match self.reset_carrier_tls_for_resume() {
+            super::super::green::CarrierTlsResume::GreenReinstalled => {}
+            super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                match sim_native_tables {
+                    // The proof is what makes the Sim install legal: there is
+                    // no bool to forget and no way to install without it.
+                    Some(native) => native.install(cleared),
+                    None => {
+                        debug_assert!(
+                            false,
+                            "reattach without a GreenRuntime must have captured SavedNativeTables at detach; otherwise the 4 subr tables would stay empty"
+                        );
+                        drop(cleared);
+                    }
+                }
             }
         }
         self.unstow_serial_world_state();

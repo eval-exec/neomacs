@@ -52,6 +52,22 @@ use super::admission::AdmissionError;
 use super::{Context, ThreadingMode};
 use neovm_value::tagged::gc::{CollectorQuiescenceError, FacadeMarkExclusionError};
 
+/// What an in-place carrier-TLS resume did with the four native subr tables
+/// ([`Context::reset_carrier_tls_for_resume`]).
+///
+/// This type replaces the `bool` that used to report the same fact: the
+/// clear -> install obligation cannot be dropped because a `Sim` resume hands
+/// the [`ClearedNativeTables`] proof to its caller instead of a flag.
+#[derive(Debug)]
+pub(in crate::emacs_core::eval) enum CarrierTlsResume {
+    /// A Green runtime was present and its bootstrap reinstalled the tables
+    /// here; the obligation is discharged.
+    GreenReinstalled,
+    /// No Green runtime (Sim): the owner carried its own saved tables and must
+    /// reinstall them, consuming this proof.
+    SimNeedsInstall(carrier_tls::ClearedNativeTables),
+}
+
 /// Identity of one owner's registered `OwnerSlab` (stable for the life of its
 /// `World`, because `OwnerSlabRegistry` retains slabs until World drop).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,19 +366,23 @@ impl Context {
     /// `GreenRuntime::bootstrap` (matching [`Self::new_green_owner_with_turn`]
     /// and [`Self::new_unseated_serial_owner`]).
     ///
-    /// Returns `true` when restored from `GreenRuntime::bootstrap`, or `false`
-    /// when this `Context` has no `GreenRuntime` (Sim mode).
+    /// The clear -> install obligation is carried in the return value, never in
+    /// a bool a caller can forget: a Green runtime reinstalls here
+    /// ([`CarrierTlsResume::GreenReinstalled`]); a Sim `Context` has no
+    /// bootstrap, so it hands the [`ClearedNativeTables`] proof to the caller,
+    /// whose only way to reinstall is to consume it with
+    /// `SavedNativeTables::install`.
     #[cold]
     #[inline(never)]
-    pub(in crate::emacs_core::eval) fn reset_carrier_tls_for_resume(&self) -> bool {
-        carrier_tls::reset_carrier_tls();
+    pub(in crate::emacs_core::eval) fn reset_carrier_tls_for_resume(&self) -> CarrierTlsResume {
+        let cleared = carrier_tls::reset_carrier_tls();
         neovm_value::intern::prepare_thread_symbol_caches();
         let runtime = self.green_runtime_ref();
         if let Some(runtime) = runtime.as_ref() {
-            runtime.bootstrap.install_native_tables();
-            true
+            runtime.bootstrap.reinstall_native_tables(cleared);
+            CarrierTlsResume::GreenReinstalled
         } else {
-            false
+            CarrierTlsResume::SimNeedsInstall(cleared)
         }
     }
 
@@ -442,6 +462,36 @@ impl Context {
         Self::assemble_green_owner(views, seed, case_table)
     }
 
+    /// [`Self::new_green_owner`] for a carrier whose prologue already ran
+    /// [`carrier_tls::reset_carrier_tls`]: the returned proof is the only way
+    /// to reinstall the tables, so this constructor cannot be called with an
+    /// unmet obligation. Reaching the plain constructor with a token in hand
+    /// would drop it and trip the fence.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_green_owner_after_carrier_reset(
+        baton: &super::world::Baton,
+        cleared: carrier_tls::ClearedNativeTables,
+    ) -> Context {
+        let (seed, current, case_table) = {
+            let runtime = baton.green_runtime();
+            let bootstrap = &runtime
+                .as_ref()
+                .expect("a started Green runtime issued this Baton")
+                .bootstrap;
+            bootstrap.reinstall_native_tables(cleared);
+            (
+                bootstrap.seed(),
+                bootstrap.current_buffer,
+                runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.standard_case_table.get()),
+            )
+        };
+        let views = baton.owner_views(current);
+        Self::assemble_green_owner(views, seed, case_table)
+    }
+
     /// A further owner of the World TURN belongs to, on this OS thread,
     /// under either a `Solo(Baton)` or an active `Era` `WorldTurn`.
     #[cold]
@@ -454,6 +504,34 @@ impl Context {
                 .expect("a started Green runtime issued this turn right")
                 .bootstrap;
             bootstrap.install_native_tables();
+            (
+                bootstrap.seed(),
+                bootstrap.current_buffer,
+                runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.standard_case_table.get()),
+            )
+        };
+        let views = turn.owner_views(current);
+        Self::assemble_green_owner(views, seed, case_table)
+    }
+
+    /// [`Self::new_green_owner_with_turn`] for a reused carrier whose prologue
+    /// already cleared the native subr tables; see
+    /// [`Self::new_green_owner_after_carrier_reset`].
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_green_owner_with_turn_after_carrier_reset(
+        turn: &super::world::TurnRight,
+        cleared: carrier_tls::ClearedNativeTables,
+    ) -> Context {
+        let (seed, current, case_table) = {
+            let runtime = turn.green_runtime();
+            let bootstrap = &runtime
+                .as_ref()
+                .expect("a started Green runtime issued this turn right")
+                .bootstrap;
+            bootstrap.reinstall_native_tables(cleared);
             (
                 bootstrap.seed(),
                 bootstrap.current_buffer,

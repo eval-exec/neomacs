@@ -192,6 +192,55 @@ pub(crate) unsafe fn park_carrier_tls() {
     }
 }
 
+/// Proof that the four native subr TLS tables were cleared and must be
+/// reinstalled before this OS thread runs Lisp again.
+///
+/// This is the class-closing fence for the clear-without-reinstall defect
+/// (#871 / #16441): the obligation travels as a value, not as a convention, so
+/// it is closed no matter how the primitive was reached -- a glob import, a
+/// module alias, a function pointer, a macro body or a re-export all yield the
+/// token too. Only [`reset_carrier_tls`] mints it; only
+/// `GreenBootstrap::reinstall_native_tables` and `SavedNativeTables::install`
+/// consume it.
+///
+/// Dropping it unconsumed means the thread can run Lisp with empty subr
+/// tables: debug and test builds panic (guarded by `thread::panicking` so an
+/// unwinding caller does not double-panic); release builds are unchanged.
+#[must_use = "the native subr tables were cleared; reinstall them with this proof"]
+pub(in crate::emacs_core::eval) struct ClearedNativeTables {
+    consumed: bool,
+}
+
+impl ClearedNativeTables {
+    fn mint() -> Self {
+        Self { consumed: false }
+    }
+
+    /// Consume the proof after the tables were reinstalled.
+    pub(in crate::emacs_core::eval) fn consume(mut self) {
+        self.consumed = true;
+    }
+}
+
+impl std::fmt::Debug for ClearedNativeTables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Opaque on purpose: the proof carries no payload a caller may read.
+        f.write_str("ClearedNativeTables")
+    }
+}
+
+impl Drop for ClearedNativeTables {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        if !self.consumed && !std::thread::panicking() {
+            panic!(
+                "native subr tables were cleared by carrier_tls::reset_carrier_tls and never \
+                 reinstalled: hand the proof to reinstall_native_tables / SavedNativeTables::install"
+            );
+        }
+    }
+}
+
 /// Deferred `MustReset` cache clear. Runs as the first action of a reused
 /// job, before `baton.enter` and the owner prologue; skipped for a fresh
 /// carrier or one that is never handed another job.
@@ -201,7 +250,9 @@ pub(crate) unsafe fn park_carrier_tls() {
 /// this. Every step below only clears or forgets containers of `Copy` `Value`
 /// bits and native memory; none dereferences a heap object, because an
 /// idle-time collection may have freed whatever those `Value`s named.
-pub(super) fn reset_carrier_tls() {
+///
+/// Returns the reinstall obligation as [`ClearedNativeTables`]; see its docs.
+pub(super) fn reset_carrier_tls() -> ClearedNativeTables {
     // Mutator / collection state.
     reset_step!(
         "collection_reads",
@@ -321,6 +372,7 @@ pub(super) fn reset_carrier_tls() {
     for (name, reset) in registered {
         reset_step!(name, reset());
     }
+    ClearedNativeTables::mint()
 }
 
 /// Debug-only fingerprint over every MustReset record (per-module probes).
