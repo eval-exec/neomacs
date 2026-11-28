@@ -8016,7 +8016,7 @@ pub(crate) fn park_carrier_tls() {
 /// roots, and profiling counters. Clearing the native containers of `Copy`
 /// `Value`s never dereferences a heap object. The next owner's
 /// `install_native_tables` repopulates the tables.
-pub(crate) fn reset_carrier_tls() {
+pub(in crate::emacs_core::eval) fn reset_carrier_tls() {
     #[cfg(any(test, feature = "vm-profile"))]
     var_fast::reset_carrier_tls();
     cconv_memo::reset_carrier_tls();

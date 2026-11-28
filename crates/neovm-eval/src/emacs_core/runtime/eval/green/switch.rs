@@ -1037,10 +1037,7 @@ impl Context {
                         // An era resume always has a Green runtime; the proof
                         // cannot be satisfied here, so surface the invariant
                         // and let the fence's unwinding guard take the drop.
-                        debug_assert!(
-                            false,
-                            "green_park_impl era-resume requires a GreenRuntime"
-                        );
+                        debug_assert!(false, "green_park_impl era-resume requires a GreenRuntime");
                         drop(cleared);
                     }
                 }
@@ -2526,9 +2523,7 @@ pub(super) fn run_carrier_job(
     crate::emacs_core::jit::green_owner::begin_owner_turn();
     unstow_carried_state(&baton);
     let mut owner = match carrier_reset {
-        Some(cleared) => {
-            Context::new_green_owner_with_turn_after_carrier_reset(&baton, cleared)
-        }
+        Some(cleared) => Context::new_green_owner_with_turn_after_carrier_reset(&baton, cleared),
         None => Context::new_green_owner_with_turn(&baton),
     };
     unstow_owner_state(&mut owner, &baton);

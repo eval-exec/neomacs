@@ -471,7 +471,7 @@ fn the_slot_remembers_its_leaf_and_re_arms_on_a_new_epoch() {
     cache::evict_compiled(other.jit_runtime().compiled_id().unwrap());
     let armings = SOURCE_SLOT_ARMINGS.load(Ordering::Relaxed);
     for _ in 0..3 {
-        run(&mut ev, &leaf, &[instance(&proto, 2), Value::make_int(1)]);
+        let _ = run(&mut ev, &leaf, &[instance(&proto, 2), Value::make_int(1)]);
     }
     assert!(
         SOURCE_SLOT_ARMINGS.load(Ordering::Relaxed) - armings <= 1,

@@ -52,7 +52,7 @@ fn restored_owner_retirement_leaves_cooperative_sweep_pending() {
         .unwrap();
     if owner.tagged_heap.tagged_heap_generational_enabled() {
         assert!(!owner.tagged_heap.value_is_old_for_test(root));
-        owner.tagged_heap.begin_minor_collection_for_test();
+        let _ = owner.tagged_heap.begin_minor_collection_for_test();
     } else {
         owner.tagged_heap.begin_stw_collection_for_test();
     }

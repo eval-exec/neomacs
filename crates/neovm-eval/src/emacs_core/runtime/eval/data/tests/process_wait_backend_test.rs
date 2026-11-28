@@ -443,7 +443,7 @@ fn poll_zero_timeout_linux_handles_idle_and_notify_fallback() {
     // `poll_zero_timeout_linux` returns `None` so `poll_events` drains the
     // eventfd and delivers `notification_wakeup == true`.
     let notifier = backend.notify_handle().expect("notify handle");
-    notifier.notify();
+    let _ = notifier.notify();
     assert!(
         backend
             .poll_zero_timeout_linux(

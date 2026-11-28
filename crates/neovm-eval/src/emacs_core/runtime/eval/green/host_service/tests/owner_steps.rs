@@ -270,7 +270,7 @@ fn closing_allows_only_claimed_continuation_results() {
             )
             .unwrap();
         registry.take_owner_completion(&baton, key).unwrap();
-        registry.settle(key.parent()).unwrap();
+        let _ = registry.settle(key.parent()).unwrap();
     });
 }
 
@@ -374,7 +374,7 @@ fn two_and_three_consecutive_steps_keep_parent_published_until_last_completion()
                     }
                 }
             }
-            registry.settle(first.parent()).unwrap();
+            let _ = registry.settle(first.parent()).unwrap();
         });
     }
 }
@@ -578,7 +578,7 @@ fn closing_allows_one_admitted_cleanup_successor_and_its_completion() {
             registry.take_owner_completion(&baton, next).unwrap().next,
             OwnerNextStep::Absent
         );
-        registry.settle(current.parent()).unwrap();
+        let _ = registry.settle(current.parent()).unwrap();
     });
 }
 
@@ -741,7 +741,7 @@ fn ended_owner_revocation_retains_completed_result_and_prepared_successor_until_
             root_count,
             "native cleanup does not retire Lisp roots"
         );
-        registry.settle(current.parent()).unwrap();
+        let _ = registry.settle(current.parent()).unwrap();
     });
 }
 
@@ -778,7 +778,7 @@ fn ended_owner_revocation_refuses_idle_and_terminal_records() {
             registry.records[&current.parent()].steps.state,
             OwnerStepState::Idle
         ));
-        registry.settle(current.parent()).unwrap();
+        let _ = registry.settle(current.parent()).unwrap();
         assert!(matches!(
             registry.revoke_owner_step(&baton, &ended, current),
             Err(OwnerStepError::WrongStage)
@@ -857,7 +857,7 @@ fn interruption_latches_before_claim_and_survives_successor_completion() {
             first,
             "Published+Idle still retains its parent cancellation intent"
         );
-        registry.settle(current.parent()).unwrap();
+        let _ = registry.settle(current.parent()).unwrap();
         assert!(matches!(
             registry.request_owner_interruption(
                 &baton,

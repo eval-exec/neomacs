@@ -786,7 +786,9 @@ mod lifecycle_carrier_protocol_tests {
                 super::carrier_tls_idle_state_and_check();
                 // The registered reset is deferred until reuse, exactly once
                 // for each completed park; the actual protocol enforces it.
-                super::reset_carrier_tls();
+                // The row asserts the reset side effects; no Lisp runs on
+                // this thread afterwards, so the proof is consumed here.
+                super::reset_carrier_tls().consume();
                 // Check before snapshot's test-only fallback-heap cleanup can
                 // hide a stale or newly installed heap from the observer.
                 assert_eq!(
@@ -849,4 +851,25 @@ mod perf_carrier_tls_tests {
             .unwrap_or("<non-string panic>");
         assert!(text.contains("ABSENT-LAYER system::perf.record"), "{text}");
     }
+}
+
+/// The runtime half of the carrier-TLS fence: a proof that is dropped without
+/// being consumed means the thread cleared the native subr tables and never
+/// reinstalled them, so debug/test builds panic. This is the row for the
+/// `let _ = proof;` / `mem::forget`-shaped discards that `deny(unused_must_use)`
+/// cannot catch; release builds stay silent by design.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "never reinstalled")]
+fn dropping_an_unconsumed_cleared_proof_panics() {
+    // The proof's mint is private to this module, so the row exercises the
+    // Drop directly instead of going through the reset's park preconditions.
+    drop(ClearedNativeTables::mint());
+}
+
+/// The other side of the fence: a consumed proof is the legal path and must
+/// not panic.
+#[test]
+fn consuming_the_cleared_proof_is_the_legal_path() {
+    ClearedNativeTables::mint().consume();
 }
