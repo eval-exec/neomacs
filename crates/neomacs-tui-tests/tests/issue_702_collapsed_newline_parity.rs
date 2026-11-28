@@ -238,3 +238,36 @@ fn composition_spanning_newline_matches_gnu() {
     );
     assert_raw_terminal_snapshots_eq("composition-span-nl", &gnu_snap, &neo_snap);
 }
+
+#[test]
+fn composition_spanning_newline_survives_before_change_gc_matches_gnu() {
+    // Regression for #51 (CI run 46156792652): when GC fires inside
+    // `prepare_buffer_change` (`undo-auto--undoable-change` /
+    // `before-change-functions`) during `compose-region`, the freshly allocated
+    // composition property cons cells must stay GC-rooted instead of being
+    // reclaimed and overwritten by the undo entry before storage.
+    let setup = r#"(setq-local truncate-lines nil)
+                   (dotimes (i 120)
+                     (let ((p (point)))
+                       (insert (format "C%03d\n" i))
+                       (when (< i 80)
+                         (let ((before-change-functions
+                                (when (= i 30)
+                                  (list (lambda (_b _e) (garbage-collect))))))
+                           (compose-region (+ p 3) (point) "X")))))"#;
+    let (gnu_report, gnu_snap, _gnu_rows) =
+        run_collapsed_newline_probe(neomacs_tui_tests::oracle::gnu_oracle_program(), setup);
+    let (neo_report, neo_snap, _neo_rows) =
+        run_collapsed_newline_probe(neomacs_tui_tests::neomacs_binary(), setup);
+
+    assert_eq!(
+        gnu_report.trim(),
+        "window-end=601 point-max=601",
+        "GNU Emacs 31.1 must preserve composed newlines across before-change GC"
+    );
+    assert_eq!(
+        neo_report, gnu_report,
+        "neomacs window-end under composition spanning ?\\n + before-change GC must match GNU Emacs 31.1"
+    );
+    assert_raw_terminal_snapshots_eq("composition-span-nl-before-change-gc", &gnu_snap, &neo_snap);
+}

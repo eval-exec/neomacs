@@ -172,15 +172,13 @@ pub fn compose_region_internal<H: TextHost>(ctx: &mut H, args: Vec<Value>) -> Ev
     }
 
     let prop = composition_property(beg, end, components, modification_func);
-    neovm_edit::emacs_core::textprop::builtin_put_text_property(
+    neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
         ctx,
-        vec![
-            Value::fixnum(beg),
-            Value::fixnum(end),
-            Value::symbol("composition"),
-            prop,
-            Value::NIL,
-        ],
+        Value::fixnum(beg),
+        Value::fixnum(end),
+        Value::symbol("composition"),
+        prop,
+        Value::NIL,
     )?;
 
     Ok(Value::NIL)

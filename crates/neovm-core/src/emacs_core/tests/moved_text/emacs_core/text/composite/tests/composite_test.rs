@@ -1255,3 +1255,54 @@ fn find_composition_internal_automatic_skips_lisp_font_at_and_passes_tty_frame()
         "TTY auto-composition-function must receive win->frame"
     );
 }
+
+/// Regression for #51 (CI run 46156792652): `compose-region-internal` constructs
+/// `prop = ((LEN . COMPONENTS) . MOD)` in Rust and hands it to
+/// `builtin_put_text_property`, which runs `signal_before_property_change`
+/// (`undo-auto--undoable-change` / `before-change-functions`). Without rooting
+/// `prop` across those callbacks, a GC firing in `before-change-functions` or
+/// `undo-auto--undoable-change` frees `prop`'s cons cells before
+/// `put_text_property_in_buffer_byte_range` stores them, letting the undo entry
+/// overwrite the `'composition` property.
+///
+/// GNU Emacs 31.1 (`a360712c9d`, `src/composite.c:624-633` `compose_text`,
+/// `src/textprop.c:78-95` `modify_text_properties`) keeps `prop` alive on its
+/// conservatively-scanned C stack, returning `((2 . "X"))`.
+#[test]
+fn compose_region_internal_roots_composition_property_across_before_change_gc() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        r#"(progn
+             (set-buffer (get-buffer-create "*compose-gc-root*"))
+             (erase-buffer)
+             (setq buffer-undo-list nil)
+             (let ((i 0))
+               (while (< i 20)
+                 (let ((p (point)))
+                   (insert (format "C%03d\n" i))
+                   (let ((before-change-functions
+                          (list (lambda (_b _e)
+                                  (garbage-collect)
+                                  (cons (quote clobber) i)))))
+                     (compose-region-internal (+ p 3) (point) "X")))
+                 (setq i (+ i 1)))))"#,
+    )
+    .expect("compose-region-internal loop under before-change GC");
+
+    for i in 0..20 {
+        let pos = 4 + i * 5;
+        let prop = eval
+            .eval_str(&format!("(get-text-property {pos} 'composition)"))
+            .expect("read composition property");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&prop),
+            "((2 . \"X\"))",
+            "composition property at iteration {i} (pos {pos}) must survive GC during before-change hooks"
+        );
+        let display = composition_display_text_for_property(prop)
+            .expect("composition property must remain valid after before-change GC");
+        assert_eq!(display.text(), "X");
+        assert_eq!(display.char_len(), 2);
+    }
+}

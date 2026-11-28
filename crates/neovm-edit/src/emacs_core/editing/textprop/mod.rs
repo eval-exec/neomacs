@@ -1627,13 +1627,27 @@ fn buffer_property_range_for_args(
 /// bug#36190), so the caller's buffer is current again on every exit,
 /// including a hook, read-only or argument signal. The after-change signal
 /// runs only once the before-change signal and the mutation succeeded.
+///
+/// `rooted` keeps heap `Value`s passed into `mutate` (such as property values
+/// or plists allocated by Rust callers like `compose_region_internal`) alive
+/// across `signal_before_property_change`, which invokes Lisp
+/// (`undo-auto--undoable-change`, `before-change-functions`, modification
+/// hooks) and can trigger GC. GNU's C locals survive via conservative stack
+/// scanning (`src/composite.c:624-633`, `src/textprop.c:78-95`).
 fn with_buffer_property_change<H: EditHost>(
     host: &mut H,
     buf_id: BufferId,
     byte_range: EmacsByteRange,
+    rooted: &[Value],
     mutate: impl FnOnce(&mut BufferManager) -> EvalResult,
 ) -> EvalResult {
-    host.with_current_buffer_scope(buf_id, |host| {
+    let root_scope = host.save_specpdl_roots();
+    for &value in rooted {
+        if value.is_heap_object() {
+            host.push_specpdl_root(value);
+        }
+    }
+    let result = host.with_current_buffer_scope(buf_id, |host| {
         let change = super::editfns::text_change_for_unchanged_extent_in_manager(
             &host.edit_and_vars().0.buffers,
             buf_id,
@@ -1644,9 +1658,17 @@ fn with_buffer_property_change<H: EditHost>(
             let (edit, _vars) = host.edit_and_vars();
             mutate(&mut edit.buffers)?
         };
-        super::editfns::signal_after_property_change(&mut *host, change)?;
+        let value_root_scope = host.save_specpdl_roots();
+        if value.is_heap_object() {
+            host.push_specpdl_root(value);
+        }
+        let after = super::editfns::signal_after_property_change(&mut *host, change);
+        host.restore_specpdl_roots(value_root_scope);
+        after?;
         Ok(value)
-    })
+    });
+    host.restore_specpdl_roots(root_scope);
+    result
 }
 
 fn call_text_property_hook_lists<H: EditHost>(
@@ -1900,7 +1922,7 @@ pub fn builtin_put_text_property_5<H: EditHost>(
         // instead of re-parsing and re-validating the argument list.
         let prop = expect_property_key(&args[2])?;
         let val = args[3];
-        with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+        with_buffer_property_change(host, buf_id, byte_range, &[prop, val], |buffers| {
             Ok(put_text_property_in_buffer_byte_range(
                 buffers, buf_id, byte_range, prop, val,
             ))
@@ -2505,7 +2527,7 @@ pub fn builtin_add_text_properties_4<H: EditHost>(
         }
         // Read-only text is verified once, inside `with_buffer_property_change`
         // (GNU `prepare_to_modify_buffer_1`).
-        with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+        with_buffer_property_change(host, buf_id, byte_range, &args, |buffers| {
             builtin_add_text_properties_in_buffers(buffers, &args)
         })
     } else {
@@ -2655,7 +2677,14 @@ pub fn builtin_add_face_text_property<H: EditHost>(host: &mut H, args: Vec<Value
         }
         // Read-only text is verified once, inside `with_buffer_property_change`
         // (GNU `prepare_to_modify_buffer_1`).
-        with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+        let rooted = [
+            args[0],
+            args[1],
+            args[2],
+            args.get(3).copied().unwrap_or(Value::NIL),
+            args.get(4).copied().unwrap_or(Value::NIL),
+        ];
+        with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
             builtin_add_face_text_property_in_buffers(buffers, args)
         })
     } else {
@@ -2794,7 +2823,7 @@ pub fn builtin_remove_text_properties<H: EditHost>(host: &mut H, args: &[Value])
     };
     match change {
         Some((buf_id, byte_range)) => {
-            with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+            with_buffer_property_change(host, buf_id, byte_range, args, |buffers| {
                 builtin_remove_text_properties_in_buffers(buffers, args)
             })
         }
@@ -2887,7 +2916,13 @@ pub fn builtin_set_text_properties<H: EditHost>(host: &mut H, args: Vec<Value>) 
     };
     match change {
         Some((buf_id, byte_range)) => {
-            with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+            let rooted = [
+                args[0],
+                args[1],
+                args[2],
+                args.get(3).copied().unwrap_or(Value::NIL),
+            ];
+            with_buffer_property_change(host, buf_id, byte_range, &rooted, |buffers| {
                 builtin_set_text_properties_in_buffers(buffers, args)
             })
         }
@@ -3058,7 +3093,7 @@ pub fn builtin_remove_list_of_text_properties_4<H: EditHost>(
     };
     match change {
         Some((buf_id, byte_range)) => {
-            with_buffer_property_change(host, buf_id, byte_range, |buffers| {
+            with_buffer_property_change(host, buf_id, byte_range, &args, |buffers| {
                 builtin_remove_list_of_text_properties_in_buffers(buffers, &args)
             })
         }

@@ -3842,6 +3842,93 @@ fn set_text_properties_nil_on_a_string_with_no_tree_stays_nil() {
     );
 }
 
+/// Regression for #51: `with_buffer_property_change` runs
+/// `signal_before_property_change` (which invokes `before-change-functions`,
+/// `undo-auto--undoable-change`, and modification hooks) before executing the
+/// property mutation closure. Heap `Value`s passed from Rust callers (such as
+/// `compose_region_internal`) must stay GC-rooted across those callbacks so GC
+/// cannot reclaim and overwrite them before they are stored in the interval
+/// table.
+#[test]
+fn text_property_mutations_root_fresh_heap_args_across_before_change_gc() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        r#"(progn
+             (set-buffer (get-buffer-create "*textprop-gc-root*"))
+             (erase-buffer)
+             (setq buffer-undo-list nil)
+             (insert "abcdefghij\n")
+             (setq before-change-functions
+                   (list (lambda (_b _e)
+                           (garbage-collect)
+                           (let ((k 0))
+                             (while (< k 16)
+                               (cons (quote poison) k)
+                               (setq k (+ k 1))))))))"#,
+    )
+    .expect("setup before-change GC hook");
+
+    // 1. builtin_put_text_property_5 with a freshly consed, unrooted Value.
+    let fresh_put = Value::cons(
+        Value::cons(Value::fixnum(2), Value::string("X")),
+        Value::NIL,
+    );
+    builtin_put_text_property_5(
+        &mut eval,
+        Value::fixnum(1),
+        Value::fixnum(3),
+        Value::symbol("p-put"),
+        fresh_put,
+        Value::NIL,
+    )
+    .expect("put-text-property");
+
+    // 2. builtin_add_text_properties_4 with a freshly consed plist.
+    let fresh_add_val = Value::cons(Value::fixnum(10), Value::fixnum(20));
+    let fresh_add_plist = Value::list(vec![Value::symbol("p-add"), fresh_add_val]);
+    builtin_add_text_properties_4(
+        &mut eval,
+        Value::fixnum(3),
+        Value::fixnum(5),
+        fresh_add_plist,
+        Value::NIL,
+    )
+    .expect("add-text-properties");
+
+    // 3. builtin_add_face_text_property with a freshly consed face plist.
+    let fresh_face = Value::list(vec![Value::symbol(":weight"), Value::symbol("bold")]);
+    builtin_add_face_text_property(
+        &mut eval,
+        vec![Value::fixnum(5), Value::fixnum(7), fresh_face],
+    )
+    .expect("add-face-text-property");
+
+    // 4. builtin_set_text_properties with a freshly consed plist.
+    let fresh_set_val = Value::cons(Value::fixnum(30), Value::fixnum(40));
+    let fresh_set_plist = Value::list(vec![Value::symbol("p-set"), fresh_set_val]);
+    builtin_set_text_properties(
+        &mut eval,
+        vec![Value::fixnum(7), Value::fixnum(9), fresh_set_plist],
+    )
+    .expect("set-text-properties");
+
+    let got = eval
+        .eval_str(
+            r#"(prin1-to-string
+                 (list (get-text-property 1 'p-put)
+                       (get-text-property 3 'p-add)
+                       (get-text-property 5 'face)
+                       (get-text-property 7 'p-set)))"#,
+        )
+        .expect("read stored properties");
+    assert_eq!(
+        got.as_utf8_str(),
+        Some("(((2 . \"X\")) (10 . 20) (:weight bold) (30 . 40))"),
+        "every heap-allocated text property arg must survive GC inside before-change hooks"
+    );
+}
+
 /// Helper: create an evaluator with a buffer containing the given text.
 fn eval_with_text(text: &str) -> Context {
     let mut eval = crate::test_utils::new_context();
