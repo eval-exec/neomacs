@@ -95,8 +95,12 @@ fn gc_inhibited_make_thread_before_green_start_refuses_instead_of_rerouting() {
 /// `with_user_test_guard`, which is what raises `gc_inhibit_depth`, and it may
 /// legally call `make-thread` there. The created thread must run — pre-fix, in
 /// a started Green world, it was silently dropped and `thread-join` returned
-/// nil. (The unit runtime does not load `subr.el`, so this drives the same
-/// guard the Lisp callback path uses rather than `define-hash-table-test`.)
+/// nil. This drives the same guard the Lisp callback path takes
+/// (`with_user_test_guard`) directly, so the row pins dispatch under
+/// inhibition without depending on how a table lookup reaches the user
+/// function. `define-hash-table-test` itself is a native subr and would also
+/// work; a first draft of this row only failed on `unless`, which the unit
+/// runtime does not load.
 #[test]
 fn gc_inhibited_make_thread_inside_a_user_hash_test_callback_runs() {
     let mut ctx = green();

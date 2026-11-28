@@ -1104,11 +1104,13 @@ impl Context {
 
     /// Whether a display or input host is attached to this Context (S3a).
     ///
-    /// This is THE predicate for "can the Green runtime run here": a hosted
-    /// world cannot start it until S2 cut 4c lifts the ThreadAffineHost
-    /// refusal, so `green_world` (the `make-thread` dispatch decision) and
-    /// `start_green_runtime` (the start refusal) both consult it rather than
-    /// each remembering its own field checks.
+    /// Both predicates in `green::api` read this one field pair rather than
+    /// remembering their own checks: `green_dispatch_refusal` (what
+    /// `green_world`, the `make-thread` dispatch decision, consults) refuses a
+    /// hosted world while the runtime has not started, and
+    /// `green_start_refusal` (the start path only) adds the transient
+    /// `GcInhibited` refusal. A hosted world cannot start the runtime until
+    /// S2 cut 4c lifts the ThreadAffineHost refusal.
     #[inline]
     pub(crate) fn has_attached_host(&self) -> bool {
         self.display_host.is_some() || self.input_rx.as_ref().is_some()
@@ -1129,7 +1131,7 @@ impl Context {
         // activation is cut-4b's hosted wiring and is independent of whether
         // the Green *runtime* can start, because a hosted World cannot start
         // it until S2 cut 4c (its `make-thread` stays on the simulated engine
-        // through `green_start_refusal`). A re-attach keeps the installed arm
+        // through `green_dispatch_refusal`). A re-attach keeps the installed arm
         // and uses the current host; a worker is refused.
         match self.activate_host_session() {
             Ok(()) => {}

@@ -7,7 +7,8 @@
 //! hint nil. Both arms are covered — the fallback through the crate's
 //! force-off test seam, so flipping the switch either way keeps a meaningful
 //! row. A thread a default `make-thread` creates inside an opt-in worker is
-//! Baton too. Rows run under the simulated default and under Green.
+//! Baton too. Rows run under the Green default (S3) and under Sim forced
+//! through the seam.
 
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::print::print_value;

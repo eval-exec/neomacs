@@ -233,7 +233,8 @@ struct AdmissionPlan {
 
 impl Context {
     /// A Context whose World runs Lisp threads in MODE, fixed before any
-    /// Lisp runs. [`Context::new`] is `Sim`.
+    /// Lisp runs. [`Context::new`] is `Green` since S3 made the Green runtime
+    /// the default `make-thread` dispatch; `Sim` is the explicit escape.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new_with_threading(
         mode: ThreadingMode,

@@ -605,11 +605,13 @@ mod unix_impl {
         };
 
         neovm_core::emacs_core::load::set_no_site_lisp(child_startup.no_site_lisp);
+        // Logging first: the refresh below can warn about an invalid
+        // NEOVM_THREADS, and that warning needs the subscriber in place.
+        let _logging_guard = neovm_core::logging::init(neovm_core::logging::LogTarget::File);
         // The zygote parent fixed its threading mode before this request's env
         // existed; `req.env` is applied above, so re-read NEOVM_THREADS before
         // admission and before the final image is activated.
         evaluator.refresh_threading_mode_from_env_before_start();
-        let _logging_guard = neovm_core::logging::init(neovm_core::logging::LogTarget::File);
         neovm_core::emacs_core::keyboard::initialize_termination_signals(
             child_startup.noninteractive,
         );

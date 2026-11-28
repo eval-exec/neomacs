@@ -2234,8 +2234,9 @@ pub mod authority {
     /// Runtime-field write: fix a fresh Context to Green threading.
     ///
     /// Delegates to `Context::set_green_threading_mode_at_construction_for_test`.
-    /// `Context::new` is already Sim, and no named test asks for a Sim fence,
-    /// so this fence does not add one.
+    /// `Context::new` is already Green since S3, and no named test asks for a
+    /// Green fence, so this fence does not add one; it exists so re-homed tests
+    /// can name Green without the crate-private `ThreadingMode` enum.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_threading_mode_at_construction(ctx: &mut Context) {
         ctx.set_green_threading_mode_at_construction_for_test();
