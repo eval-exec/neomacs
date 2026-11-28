@@ -1,6 +1,6 @@
 use std::{
-    collections::BTreeSet,
     path::{Path, PathBuf},
+    str,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,18 +66,81 @@ impl<'a> CargoProfileName<'a> {
     }
 }
 
-pub(crate) fn tracked_top_level_entries(
+/// Where the commit that `HEAD` names is recorded.  This decides what Cargo
+/// must watch for a new commit to regenerate the embedded provenance: on a
+/// branch `HEAD` is only a symbolic pointer that a commit never touches, so
+/// the ref file it names -- or `packed-refs`, once that ref has been packed --
+/// is the file that changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeadTarget {
+    /// A detached `HEAD` holds the commit id itself.
+    Detached,
+    /// The branch ref is a loose file at this absolute path.
+    LooseRef(PathBuf),
+    /// The branch ref exists only in `packed-refs` at this absolute path.
+    PackedRef(PathBuf),
+}
+
+impl HeadTarget {
+    /// `symbolic_ref` is the output of `git symbolic-ref -q HEAD`, `None` for
+    /// a detached `HEAD`.  `loose_ref` and `packed_refs` are the locations
+    /// `git rev-parse --path-format=absolute --git-path` reports for the named
+    /// ref and for `packed-refs`.
+    pub(crate) fn resolve(
+        symbolic_ref: Option<&str>,
+        loose_ref: PathBuf,
+        packed_refs: Option<PathBuf>,
+    ) -> Self {
+        if symbolic_ref.is_none() {
+            return Self::Detached;
+        }
+        if loose_ref.is_file() {
+            return Self::LooseRef(loose_ref);
+        }
+        match packed_refs.filter(|path| path.is_file()) {
+            Some(packed_refs) => Self::PackedRef(packed_refs),
+            // Stored nowhere yet: watch where the next commit writes the ref.
+            // Cargo treats a watched path that appears as a change.
+            None => Self::LooseRef(loose_ref),
+        }
+    }
+}
+
+/// The paths a change to which can alter the embedded commit identity and
+/// dirty state: `HEAD` plus wherever it resolves, and the index that
+/// `git status --porcelain --untracked-files=no` reads the worktree against.
+/// The tracked files themselves are the remaining input; see
+/// [`tracked_file_paths`].
+pub(crate) fn git_provenance_watches(
+    head: PathBuf,
+    target: HeadTarget,
+    index: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut paths = vec![head];
+    paths.extend(match target {
+        HeadTarget::Detached => None,
+        HeadTarget::LooseRef(path) | HeadTarget::PackedRef(path) => Some(path),
+    });
+    paths.extend(index);
+    paths
+}
+
+/// The tracked files of a worktree as absolute paths, from `git ls-files -z`.
+///
+/// These are the worktree inputs of the embedded dirty state, which vergen
+/// computes with `git status --porcelain --untracked-files=no`.  Naming the
+/// files is what keeps that watch exact: a `rerun-if-changed` on a directory
+/// compares the mtime of every entry beneath it, so watching `lisp` or
+/// `crates` also watched the build outputs fresh-build writes there after
+/// Cargo has finished (`lisp/**/*.elc`, the bytecode-wave staging directory,
+/// the regenerated loaddefs), and every fresh-build re-armed the next one.
+pub(crate) fn tracked_file_paths(
     nul_separated_paths: &[u8],
-) -> Result<BTreeSet<&str>, std::str::Utf8Error> {
+    root: &Path,
+) -> Result<Vec<PathBuf>, str::Utf8Error> {
     nul_separated_paths
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
-        .map(std::str::from_utf8)
-        .map(|path| {
-            path.map(|path| {
-                path.split_once('/')
-                    .map_or(path, |(top_level, _)| top_level)
-            })
-        })
+        .map(|path| str::from_utf8(path).map(|path| root.join(path)))
         .collect()
 }

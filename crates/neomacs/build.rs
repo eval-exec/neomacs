@@ -1,9 +1,15 @@
-use std::{env, io, path::PathBuf, process::Command};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use vergen_gitcl::{Cargo, Emitter, Gitcl, Rustc};
 
 mod build_support;
 
-use build_support::{CargoProfileName, OwnedGitWorktree, tracked_top_level_entries};
+use build_support::{
+    CargoProfileName, HeadTarget, OwnedGitWorktree, git_provenance_watches, tracked_file_paths,
+};
 
 // The full `neovm_jit_*` runtime-shim set an AOT preload `.so` imports
 // (`#[unsafe(no_mangle)] pub` in neovm-core). SINGLE SOURCE OF TRUTH (R2-C2):
@@ -146,10 +152,46 @@ fn discover_owned_git_worktree() -> Result<Option<OwnedGitWorktree>, Box<dyn std
     ))
 }
 
+/// Declare the worktree inputs of the embedded provenance to Cargo.
+///
+/// The emitted `VERGEN_GIT_*` values depend on exactly three things: the
+/// commit `HEAD` names (SHA and commit timestamp), the index, and the tracked
+/// files (`git status --porcelain --untracked-files=no`).  Each is named as a
+/// file.  The previous design watched every tracked top-level entry as a
+/// directory, which handed Cargo the mtime of every build output beneath
+/// `lisp/` and `crates/`, so each fresh-build re-armed this package's build
+/// script and recompiled both executables; see [`tracked_file_paths`].
+///
+/// vergen's own `HEAD`/ref watches never fire from a workspace member: it
+/// checks `.git/HEAD` relative to the crate directory, where the path does not
+/// exist.  The identity watches are therefore emitted here, absolute.
 fn emit_git_worktree_rerun_inputs(
     owned_worktree: OwnedGitWorktree,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let worktree_root = owned_worktree.into_path_buf();
+    let missing = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("git did not report the {what} path"),
+        )
+    };
+    let head = git_path(&worktree_root, "HEAD")?.ok_or_else(|| missing("HEAD"))?;
+    let symbolic_ref = git_stdout(&["symbolic-ref", "-q", "HEAD"], Some(&worktree_root))?
+        .map(|raw| String::from_utf8_lossy(&raw).trim().to_string())
+        .filter(|name| !name.is_empty());
+    let target = match &symbolic_ref {
+        Some(ref_name) => HeadTarget::resolve(
+            symbolic_ref.as_deref(),
+            git_path(&worktree_root, ref_name)?.ok_or_else(|| missing("branch ref"))?,
+            git_path(&worktree_root, "packed-refs")?,
+        ),
+        None => HeadTarget::Detached,
+    };
+    let index = git_path(&worktree_root, "index")?;
+    for path in git_provenance_watches(head, target, index) {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+
     let tracked_paths =
         git_stdout(&["ls-files", "-z"], Some(&worktree_root))?.ok_or_else(|| {
             io::Error::new(
@@ -157,31 +199,28 @@ fn emit_git_worktree_rerun_inputs(
                 "verified Neomacs Git worktree became unavailable",
             )
         })?;
-
-    // Vergen watches HEAD and its ref, which keeps the SHA fresh after commits.
-    // Dirty state also depends on tracked worktree contents. Watch the compact
-    // set of tracked top-level entries rather than the workspace root, because
-    // the latter contains target/ and would make every build invalidate itself.
-    for entry in tracked_top_level_entries(&tracked_paths)? {
-        println!(
-            "cargo:rerun-if-changed={}",
-            worktree_root.join(entry).display()
-        );
-    }
-
-    // A newly tracked top-level path was not in the previous list, so its file
-    // cannot wake Cargo yet. The index closes that gap; ordinary edits are
-    // covered by the file/directory inputs above.
-    if let Some(index_path) = git_stdout(
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-        Some(&worktree_root),
-    )? {
-        let index_path = std::str::from_utf8(&index_path)?.trim();
-        if !index_path.is_empty() {
-            println!("cargo:rerun-if-changed={index_path}");
-        }
+    for path in tracked_file_paths(&tracked_paths, &worktree_root)? {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
     Ok(())
+}
+
+/// An absolute path inside the repository's git directory, from
+/// `git rev-parse --path-format=absolute --git-path NAME`.  Resolves per-worktree
+/// files (`HEAD`, `index`) and shared ones (`packed-refs`, branch refs) alike,
+/// so a linked worktree is covered.  `None` when git reports nothing for NAME.
+fn git_path(worktree_root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    let Some(raw) = git_stdout(
+        &["rev-parse", "--path-format=absolute", "--git-path", name],
+        Some(worktree_root),
+    )?
+    else {
+        return Ok(None);
+    };
+    let path = std::str::from_utf8(&raw)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+        .trim();
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

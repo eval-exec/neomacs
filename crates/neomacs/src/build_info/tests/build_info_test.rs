@@ -134,15 +134,105 @@ fn explicit_profile_disambiguates_test_and_bench_and_must_match_the_artifact_dir
 }
 
 #[test]
-fn tracked_worktree_inputs_are_compacted_by_top_level_path() {
-    let entries = build_support::tracked_top_level_entries(
-        b"Cargo.toml\0crates/neomacs/src/main.rs\0crates/neovm-core/src/lib.rs\0crates/neomacs/build.rs\0",
+fn tracked_rerun_inputs_name_files_and_never_directories() {
+    use std::path::PathBuf;
+
+    let root = PathBuf::from("/checkout/neomacs");
+    let paths = build_support::tracked_file_paths(
+        b"Cargo.toml\0crates/neomacs/src/main.rs\0lisp/term/neo-win.el\0",
+        &root,
     )
     .expect("UTF-8 Git paths");
 
     assert_eq!(
-        entries.into_iter().collect::<Vec<_>>(),
-        ["Cargo.toml", "crates"]
+        paths,
+        [
+            root.join("Cargo.toml"),
+            root.join("crates/neomacs/src/main.rs"),
+            root.join("lisp/term/neo-win.el"),
+        ]
+    );
+    // A `rerun-if-changed` on a directory hands Cargo the mtime of every entry
+    // beneath it, so watching `lisp` would also watch the `.elc` files and the
+    // bytecode-wave directory that fresh-build writes there after Cargo has
+    // finished. Only the tracked files are inputs to `VERGEN_GIT_DIRTY`.
+    assert!(!paths.contains(&root.join("lisp")));
+    assert!(!paths.contains(&root.join("crates")));
+    assert!(
+        build_support::tracked_file_paths(b"", &root)
+            .expect("empty tree")
+            .is_empty()
+    );
+    assert!(
+        build_support::tracked_file_paths(b"lisp/\xff\xfe.el\0", &root).is_err(),
+        "non-UTF-8 paths are reported, not silently dropped"
+    );
+}
+
+#[test]
+fn commit_identity_watch_follows_the_branch_ref_or_packed_refs() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("temporary git directory");
+    let git_dir = dir.path().join(".git");
+    fs::create_dir_all(git_dir.join("refs/heads")).expect("refs/heads");
+    let head = git_dir.join("HEAD");
+    let loose_ref = git_dir.join("refs/heads/main");
+    let packed_refs = git_dir.join("packed-refs");
+    let index = git_dir.join("index");
+    let on_branch = Some("refs/heads/main");
+
+    // Detached HEAD holds the commit id itself: a new commit rewrites HEAD.
+    assert_eq!(
+        build_support::HeadTarget::resolve(None, loose_ref.clone(), Some(packed_refs.clone())),
+        build_support::HeadTarget::Detached
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(
+            head.clone(),
+            build_support::HeadTarget::Detached,
+            Some(index.clone())
+        ),
+        [head.clone(), index.clone()]
+    );
+
+    // On a branch HEAD is only a pointer; the commit rewrites the ref file.
+    fs::write(&loose_ref, b"0123456789abcdef0123456789abcdef01234567\n").expect("loose ref");
+    let target =
+        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone()));
+    assert_eq!(
+        target,
+        build_support::HeadTarget::LooseRef(loose_ref.clone())
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(head.clone(), target, None),
+        [head.clone(), loose_ref.clone()]
+    );
+
+    // A packed branch ref has no loose file; `packed-refs` carries the commit.
+    fs::remove_file(&loose_ref).expect("unpacked");
+    fs::write(
+        &packed_refs,
+        b"# pack-refs with: peeled fully-peeled sorted \n",
+    )
+    .expect("packed-refs");
+    let target =
+        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone()));
+    assert_eq!(
+        target,
+        build_support::HeadTarget::PackedRef(packed_refs.clone())
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(head.clone(), target, None),
+        [head.clone(), packed_refs.clone()]
+    );
+
+    // A ref stored nowhere yet: watch where the next commit will create it,
+    // since Cargo treats a watched path appearing as a change.
+    fs::remove_file(&packed_refs).expect("no packed-refs");
+    assert_eq!(
+        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone())),
+        build_support::HeadTarget::LooseRef(loose_ref)
     );
 }
 
