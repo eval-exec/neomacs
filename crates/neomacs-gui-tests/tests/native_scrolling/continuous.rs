@@ -263,7 +263,15 @@ impl HostLoad {
         let load_1m = fs::read_to_string("/proc/loadavg")
             .ok()
             .and_then(|text| text.split_whitespace().next()?.parse().ok());
-        let cpus = thread::available_parallelism().map_or(1, usize::from);
+        // `/proc/loadavg` counts runnable work on the whole host, so compare
+        // it with the host's online CPUs, not `available_parallelism()`, which
+        // honours this process's affinity and cgroup limits: a test confined
+        // to 4 quiet CPUs of a 64-CPU host must not read global load 8 as
+        // contention.
+        let cpus = fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|text| online_cpus_from_proc_stat(&text))
+            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
         Self { load_1m, cpus }
     }
 
@@ -274,6 +282,19 @@ impl HostLoad {
     fn busy(self) -> bool {
         self.load_1m.is_some_and(|load| load > self.cpus as f64)
     }
+}
+
+/// Online CPUs on the whole host: the per-CPU `cpuN` rows of `/proc/stat`
+/// (the aggregate `cpu` row has no number).
+fn online_cpus_from_proc_stat(text: &str) -> Option<usize> {
+    let count = text
+        .lines()
+        .filter(|line| {
+            line.strip_prefix("cpu")
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .count();
+    (count > 0).then_some(count)
 }
 
 /// Host contention over the measured window, from the test's own paced
@@ -354,6 +375,13 @@ mod contention_tests {
         };
         assert!(Contention::measure(&[0; 480], busy, QUIET).contended());
         assert!(Contention::measure(&[0; 480], QUIET, busy).contended());
+    }
+
+    #[test]
+    fn host_cpu_count_comes_from_every_online_cpu_row() {
+        let stat = "cpu  10 0 5 100 0 0 0 0 0 0\ncpu0 1 0 1 10 0 0 0 0 0 0\ncpu1 1 0 1 10 0 0 0 0 0 0\ncpu2 1 0 1 10 0 0 0 0 0 0\ncpu3 1 0 1 10 0 0 0 0 0 0\nintr 1\nctxt 2\n";
+        assert_eq!(super::online_cpus_from_proc_stat(stat), Some(4));
+        assert_eq!(super::online_cpus_from_proc_stat("intr 1\n"), None);
     }
 
     #[test]
