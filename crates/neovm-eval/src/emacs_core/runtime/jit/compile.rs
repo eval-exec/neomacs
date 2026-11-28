@@ -4446,6 +4446,10 @@ mod osr_entry_guard_tests;
 mod osr_raw_tests;
 
 #[cfg(test)]
+#[path = "tests/generic_call_shim_test.rs"]
+mod generic_call_shim_tests;
+
+#[cfg(test)]
 #[path = "tests/native_frame_detach_test.rs"]
 mod native_frame_detach_tests;
 #[cfg(test)]
