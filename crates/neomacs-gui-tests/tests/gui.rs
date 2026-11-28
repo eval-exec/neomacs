@@ -89,6 +89,8 @@ mod font_xwayland_parity;
 #[path = "cursor_geometry_telemetry.rs"]
 mod cursor_geometry_telemetry;
 
+#[path = "ctl_char_posn_gui_oracle.rs"]
+mod ctl_char_posn_gui_oracle;
 #[path = "cursor_row_walk_gui_oracle.rs"]
 mod cursor_row_walk_gui_oracle;
 

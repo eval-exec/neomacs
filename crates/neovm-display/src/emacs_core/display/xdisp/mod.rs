@@ -10334,6 +10334,100 @@ fn take_position_query_flow(
     Ok(())
 }
 
+/// Where GNU `pos_visible_p` (xdisp.c) takes the X of a character displayed
+/// from a display vector.  Its walk stops on the vector's LAST glyph, so it
+/// re-walks from window start to the previous position and reports the x
+/// reached after consuming that character (the "Hack alert" branch).  That
+/// re-walk has not produced the line-number glyphs when the previous
+/// character starts its row, so the gutter is not in that x, and at a row
+/// start it takes the glyph row's x.  `posn-at-point' inherits the result
+/// through `posn-at-x-y'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DisplayVectorRewalk {
+    /// The position starts its line or the window: GNU reports the row's x.
+    RowStart,
+    /// GNU reports the x reached after this previous position.
+    AfterPrevious(LispCharPos1),
+}
+
+impl DisplayVectorRewalk {
+    /// `None` unless POS shows a character through a non-empty display
+    /// vector: an entry of the active display table (`buffer-display-table',
+    /// else `standard-display-table'), or a C0 control other than TAB and
+    /// newline, or DEL, which GNU displays as a `^X' or `\ooo' escape
+    /// vector.  An EMPTY vector displays nothing; GNU's walk does not stop
+    /// on it, so it keeps its own glyph's x.
+    fn for_position(
+        buffer: &neovm_edit::buffer::Buffer,
+        window_start: LispCharPos1,
+        pos: LispCharPos1,
+    ) -> Option<Self> {
+        let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
+        let ch = buffer.char_after_emacs_byte_pos(byte)?;
+        let table_entry = ["buffer-display-table", "standard-display-table"]
+            .into_iter()
+            .filter_map(|name| buffer.get_buffer_local(name))
+            .find(|table| table.is_char_table())
+            .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
+            .filter(|entry| entry.is_vector());
+        let displayed_by_vector = match table_entry {
+            Some(entry) => entry
+                .as_vector_data()
+                .is_some_and(|glyphs| !glyphs.is_empty()),
+            None => (ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7f}',
+        };
+        if !displayed_by_vector {
+            return None;
+        }
+        if pos.as_i64() < 2
+            || window_start >= pos
+            || buffer.char_before_emacs_byte_pos(byte) == Some('\n')
+        {
+            return Some(Self::RowStart);
+        }
+        Some(Self::AfterPrevious(LispCharPos1::new(pos.as_i64() - 1)))
+    }
+
+    /// The x GNU reports, from the previous position's `(x width col)`.
+    fn reported_x(
+        self,
+        glyph_x: i64,
+        previous_point: impl FnOnce(LispCharPos1) -> Option<(i64, i64, i64)>,
+    ) -> i64 {
+        match self {
+            Self::RowStart => 0,
+            Self::AfterPrevious(previous) => previous_point(previous).map_or(
+                glyph_x,
+                |(x, width, col)| {
+                    if col == 0 { width } else { x + width }
+                },
+            ),
+        }
+    }
+}
+
+/// The display-vector rewalk for POS in WINDOW_ID's buffer, if any.
+fn posn_display_vector_rewalk(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    window_id: WindowId,
+    pos: LispCharPos1,
+) -> Option<DisplayVectorRewalk> {
+    let frames = eval.frame_manager();
+    let (buffer_id, window_start) = frames.frame_list().into_iter().find_map(|fid| match frames
+        .get(fid)?
+        .find_window(window_id)?
+    {
+        Window::Leaf {
+            buffer_id,
+            window_start,
+            ..
+        } => Some((*buffer_id, *window_start)),
+        _ => None,
+    })?;
+    let buffer = eval.edit.buffers.get(buffer_id)?;
+    DisplayVectorRewalk::for_position(buffer, window_start, pos)
+}
+
 fn live_position_visibility(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     window: Option<&Value>,
@@ -10391,6 +10485,7 @@ fn live_position_visibility(
     if start < beg || start > end || pos.is_some_and(|pos| pos < start || pos < beg || pos > end) {
         return Ok(Some(PositionVisibility::NotVisible));
     }
+    let rewalk = pos.and_then(|pos| DisplayVectorRewalk::for_position(buffer, start, pos));
     let measure = |snapshot: &WindowDisplaySnapshot| {
         let pos = pos.or_else(|| {
             snapshot
@@ -10402,6 +10497,13 @@ fn live_position_visibility(
         let Some(point) = pos.and_then(|pos| snapshot.point_for_buffer_pos(pos)) else {
             return PositionVisibility::NotVisible;
         };
+        let x = rewalk.map_or(point.x, |rewalk| {
+            rewalk.reported_x(point.x, |previous| {
+                snapshot
+                    .point_for_buffer_pos(previous)
+                    .map(|point| (point.x, point.width, point.col))
+            })
+        });
         let (row, y) = snapshot.text_body_position(point.row, point.y);
         let row_height = snapshot
             .row_metrics(point.row)
@@ -10417,10 +10519,10 @@ fn live_position_visibility(
         if height == 0 {
             PositionVisibility::NotVisible
         } else if top == 0 && bottom == 0 {
-            PositionVisibility::Fully { x: point.x, y }
+            PositionVisibility::Fully { x, y }
         } else {
             PositionVisibility::Partially {
-                x: point.x,
+                x,
                 y: y.max(0),
                 top,
                 bottom,
@@ -11934,6 +12036,24 @@ pub fn builtin_posn_at_point(
     // `max(top_y, window_top_y)` for top-vscrolled rows, so `(posn-at-point)`
     // reports `0` while `(cursor-info)` preserves the raw negative vscroll `y`.
     metrics.y = metrics.y.max(0);
+    // GNU takes posn-at-point's X from `pos-visible-in-window-p', whose walk
+    // reports a display-vector character at the previous character's end
+    // (see `DisplayVectorRewalk').  The POINT and object geometry stay this
+    // glyph's until posn-at-point is built through `posn-at-x-y' as GNU's
+    // does.
+    if let Some(rewalk) = posn_display_vector_rewalk(eval, window_id, metrics.point) {
+        let window = args.get(1).copied();
+        metrics.x = rewalk.reported_x(metrics.x, |previous| {
+            resolve_exact_visible_metrics_with_layout(
+                eval,
+                window.as_ref(),
+                Some(&Value::fixnum(previous.as_i64())),
+            )
+            .ok()
+            .flatten()
+            .map(|(_, previous)| (previous.x, previous.width, previous.col))
+        });
+    }
     // GNU `Fposn_at_point` (src/keyboard.c:13073-13097) builds the posn from
     // `pos-visible-in-window-p's (X Y): "Point invisible due to hscrolling?
     // X can be -1 when a newline in a R2L line overflows into the left
