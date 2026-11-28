@@ -1064,8 +1064,11 @@ fn reconstruct_evaluator_after_symbol_table_with_decoder_and_value_fixups(
 
     decoder.discard_restored_file_object_descriptors();
     // Late forwarder/native reconstruction belongs to the image baseline;
-    // only births after this complete activation join the runtime GC row.
+    // only births and allocations after this complete activation join the
+    // runtime GC row and pacing budget (matching GNU `lisp/loadup.el`'s
+    // pre-dump `(garbage-collect)` and direct pdump load).
     eval.capture_gc_symbol_census_after_activation();
+    eval.tagged_heap.reset_bytes_since_gc();
     Ok(eval)
 }
 

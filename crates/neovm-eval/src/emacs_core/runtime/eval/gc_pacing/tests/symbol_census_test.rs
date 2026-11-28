@@ -73,3 +73,69 @@ fn gc_rows_symbols_exclude_image_births_after_pdump_reconstruction() {
     }
     assert_eq!(collect_symbol_row(&mut restored) - before, 3);
 }
+
+#[test]
+fn pdump_reconstruction_does_not_charge_runtime_bytes_since_gc() {
+    let mut source = Context::new(crate::test_utils::unit_runtime());
+    let restored = crate::emacs_core::pdump::clone_active_evaluator(&mut source)
+        .expect("pdump snapshot reconstruction");
+    drop(source);
+    let restored = restored.resume().expect("resume restored evaluator");
+    assert_eq!(
+        restored.tagged_heap.bytes_since_gc_exact(),
+        0,
+        "pdump reconstruction must not charge image-baseline objects to bytes_since_gc"
+    );
+}
+
+#[test]
+fn hash_user_callback_suppresses_allocation_and_explicit_gc_even_under_in_flight_mark() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Bootstrap one completed STW cycle so concurrent marking is eligible, then
+    // arm a tight threshold and drive an allocation-triggered concurrent mark.
+    ctx.gc_collect_exact();
+    ctx.set_gc_threshold(64 * 1024);
+    ctx.eval_str(
+        r#"
+(progn
+  (defvar gp-inhibit-inside nil)
+  (let ((table nil)
+        (burn nil)
+        (i 0))
+    ;; Cross threshold to start a background concurrent mark if admitted.
+    (while (< i 4000)
+      (setq burn (cons (cons i i) burn)
+            i (1+ i)))
+    (define-hash-table-test
+     'gp-inhibit-alloc-test
+     (lambda (a b) (equal a b))
+     (lambda (_k)
+       (let ((before gcs-done)
+             (explicit-res (garbage-collect))
+             (heavy nil)
+             (j 0))
+         ;; Allocate well past 4x threshold inside the user-test guard.
+         (while (< j 16000)
+           (setq heavy (cons (cons j j) heavy)
+                 j (1+ j)))
+         (setq gp-inhibit-inside
+               (list (null explicit-res)
+                     (garbage-collect-maybe 1)
+                     (= before gcs-done)))
+         0)))
+    (setq table (make-hash-table :test 'gp-inhibit-alloc-test))
+    (puthash "k" 'v table)
+    (setq gp-inhibit-inside nil)
+    (gethash (copy-sequence "k") table)))
+"#,
+    )
+    .expect("hash callback eval succeeds");
+    let inside = ctx
+        .eval_str("gp-inhibit-inside")
+        .expect("read gp-inhibit-inside");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&inside),
+        "(t nil t)",
+        "inside user hash-test guard, explicit GC returns nil, inhibited garbage-collect-maybe 1 returns nil (GNU HI_THRESHOLD countdown), and gcs-done must not advance even under heavy allocation"
+    );
+}

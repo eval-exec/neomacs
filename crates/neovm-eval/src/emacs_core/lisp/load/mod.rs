@@ -5986,6 +5986,12 @@ fn finish_cached_bootstrap_eval_env(
     crate::emacs_core::eval::lifecycle::apply_post_image_init(eval);
     eval.processes.ensure_wait_backend();
     eval.clear_top_level_eval_state();
+    // Post-image activation re-materializes core subrs, BUFFER_OBJFWD
+    // forwarders, paths, and post-image init values on TaggedHeap; GNU loads
+    // its pdump as-is with static C subrs and does not charge those baseline
+    // allocations against `consing_until_gc`. Reset `bytes_since_gc` here so
+    // startup enters `normal-top-level` with the full post-dump GC budget.
+    eval.tagged_heap.reset_bytes_since_gc();
 
     Ok(())
 }
