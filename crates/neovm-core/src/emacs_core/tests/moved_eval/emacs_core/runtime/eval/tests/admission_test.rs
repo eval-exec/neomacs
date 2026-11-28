@@ -65,7 +65,8 @@ fn legacy_lets(ev: &Context) -> usize {
 
 #[test]
 fn admission_needs_a_green_world_and_is_sticky() {
-    let mut sim = crate::test_utils::new_context();
+    // S3: the default dispatch is Green, so the non-Green world is named.
+    let mut sim = crate::test_utils::new_sim_context();
     assert!(matches!(
         admit_threads_refusal_for_test(&mut sim),
         Err(AdmissionRefusal::NotGreen)

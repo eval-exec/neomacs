@@ -721,7 +721,12 @@ fn parked_caller_specpdl_remains_gc_rooted_while_worker_runs() {
 #[test]
 fn failed_sim_thread_entry_discards_registered_thread() {
     crate::test_utils::init_test_tracing();
-    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // S3 made the Green runtime the default dispatch; this row exercises the
+    // deferred SIM thread entry, so the simulated world is explicit.
+    let mut eval = Context::new_with_threading(
+        crate::emacs_core::eval::ThreadingMode::Sim,
+        crate::test_utils::unit_runtime(),
+    );
     let symbol = neovm_value::intern::intern("undo-limit");
     let specpdl_depth = eval.specpdl.len();
     let outer_default = super::super::data::default_value_by_id(&eval, symbol)

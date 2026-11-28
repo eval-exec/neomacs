@@ -1102,6 +1102,18 @@ impl Context {
         crate::emacs_core::eval::process_hooks::wait_notifier(self)
     }
 
+    /// Whether a display or input host is attached to this Context (S3a).
+    ///
+    /// This is THE predicate for "can the Green runtime run here": a hosted
+    /// world cannot start it until S2 cut 4c lifts the ThreadAffineHost
+    /// refusal, so `green_world` (the `make-thread` dispatch decision) and
+    /// `start_green_runtime` (the start refusal) both consult it rather than
+    /// each remembering its own field checks.
+    #[inline]
+    pub(crate) fn has_attached_host(&self) -> bool {
+        self.display_host.is_some() || self.input_rx.as_ref().is_some()
+    }
+
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
         let _ = host.set_visual_config(self.visual_config.clone());
         // A dump or an earlier init form can set the variable before the
@@ -1112,9 +1124,13 @@ impl Context {
                 .is_truthy(),
         );
         self.display_host = Some(host);
-        // Cut-4 flip. Only a Green World activates, so the default GUI/TTY
-        // path stays on the serial installer until S3. A re-attach keeps the
-        // installed arm and uses the current host; a worker is refused.
+        // Cut-4 flip. Only a Green World activates. S3 made Green the default
+        // dispatch, so the GUI/TTY path now takes the owned local arm:
+        // activation is cut-4b's hosted wiring and is independent of whether
+        // the Green *runtime* can start, because a hosted World cannot start
+        // it until S2 cut 4c (its `make-thread` stays on the simulated engine
+        // through `green_start_refusal`). A re-attach keeps the installed arm
+        // and uses the current host; a worker is refused.
         match self.activate_host_session() {
             Ok(()) => {}
             Err(super::activation_owner::HostSessionActivationError::NotGreen) => {}

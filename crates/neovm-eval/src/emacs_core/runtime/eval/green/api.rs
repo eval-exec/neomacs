@@ -357,9 +357,38 @@ pub fn green_make_thread(ctx: &mut Context, args: &[Value]) -> EvalResult {
     ctx.green_spawn(args)
 }
 
-/// Whether `make-thread` takes the Green path: the World is Green.
+/// THE predicate for "the Green runtime can run in this Context": Green mode,
+/// no display/input host attached (a hosted world cannot start it until S2
+/// cut 4c; S3's default flip must not turn a hosted `make-thread` into a
+/// ThreadAffineHost error), and collection not inhibited. `None` means it can
+/// run.
+///
+/// `green_world` (the `make-thread` dispatch decision) and
+/// `start_green_runtime` (the start refusal) both consult this one function,
+/// so the two can never remember the conditions differently.
+#[doc(hidden)]
+#[inline]
+pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartError> {
+    if ctx.threading_mode() != super::super::ThreadingMode::Green {
+        return Some(super::GreenStartError::NotGreen);
+    }
+    // The host refusal is about STARTING the runtime: a hosted world cannot
+    // start Green threads until S2 cut 4c. A runtime that is already seated
+    // keeps dispatching Green regardless (cut-4b's hosted harness starts it
+    // first, then attaches the host).
+    if !ctx.green_runtime_started() && ctx.has_attached_host() {
+        return Some(super::GreenStartError::ThreadAffineHost);
+    }
+    if ctx.gc_inhibit_depth != 0 {
+        return Some(super::GreenStartError::GcInhibited);
+    }
+    None
+}
+
+/// Whether `make-thread` takes the Green path: the World can start the Green
+/// runtime here (see [`green_start_refusal`]) and native admission readiness
+/// holds.
 #[doc(hidden)]
 pub fn green_world(ctx: &Context) -> bool {
-    ctx.threading_mode() == super::super::ThreadingMode::Green
-        && ctx.green_admission_readiness().is_ok()
+    green_start_refusal(ctx).is_none() && ctx.green_admission_readiness().is_ok()
 }

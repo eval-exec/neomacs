@@ -37,7 +37,7 @@ fn each_mode_split(form: &str, sim_expected: &str, green_expected: &str) {
     // body, and the second constructor refuses while the first is still active.
     for mode in ["sim", "green"] {
         let mut ev = if mode == "sim" {
-            crate::test_utils::new_context()
+            crate::test_utils::new_sim_context()
         } else {
             crate::test_utils::new_green_context()
         };

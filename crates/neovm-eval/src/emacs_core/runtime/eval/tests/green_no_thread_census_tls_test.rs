@@ -68,12 +68,17 @@ fn new_context(mode: ThreadingMode) -> Context {
     crate::test_utils::init_test_tracing();
     #[cfg(feature = "jit")]
     crate::emacs_core::jit::force_jit_off_for_test(true);
-    match mode {
-        ThreadingMode::Sim => Context::new(crate::test_utils::unit_runtime()),
-        ThreadingMode::Green => {
-            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime())
-        }
-    }
+    // S3 made Green the default dispatch, so the simulated arm must be built
+    // explicitly; `Context::new` would silently give a Green world and the
+    // two arms would compare Green against Green (gate item 2 becomes
+    // vacuous). Assert the mode this arm actually got.
+    let context = Context::new_with_threading(mode, crate::test_utils::unit_runtime());
+    assert_eq!(
+        context.threading_mode(),
+        mode,
+        "the census/TLS arm must build the threading mode it is named for"
+    );
+    context
 }
 
 fn eval_printed(ctx: &mut Context, src: &str) -> String {

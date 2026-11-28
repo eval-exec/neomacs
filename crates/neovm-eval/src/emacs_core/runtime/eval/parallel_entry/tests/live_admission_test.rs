@@ -158,7 +158,11 @@ fn e6p4_row3_gen0_falls_back_to_baton_with_hint_nil_and_no_era() {
 #[test]
 fn e6p4_row4_sim_mode_falls_back_to_sim_with_hint_nil() {
     with_parallel_admission_enabled_for_test(|| {
-        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+        // S3: the simulated world is explicit; the default is the Green runtime.
+        let mut ctx = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
         // SAFETY: fresh serial fixture before TLS install or worker threads;
         // no young objects or compiled leaves exist under this mode toggle.
         unsafe {

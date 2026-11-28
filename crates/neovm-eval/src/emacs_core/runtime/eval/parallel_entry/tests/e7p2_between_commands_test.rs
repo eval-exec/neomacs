@@ -1414,7 +1414,10 @@ fn green_gen0_context() -> Context {
 fn e7p2_t1_permanent_refusal_falls_back_to_baton_without_reprobe() {
     with_parallel_admission_enabled_for_test(|| {
         // 1. NotGreenWorld (Sim mode with generational enabled).
-        let mut sim_ctx = Context::new(crate::test_utils::unit_runtime());
+        let mut sim_ctx = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
         // SAFETY: fresh serial fixture before TLS install or worker threads.
         unsafe {
             neovm_value::test_support::authority::set_generational_enabled_for_test(

@@ -160,7 +160,20 @@ mod tests {
     use crate::emacs_core::print::print_value;
 
     fn context_in(generational: bool) -> Context {
-        let mut context = Context::new(crate::test_utils::unit_runtime());
+        context_with(
+            crate::emacs_core::eval::ThreadingMode::from_env(),
+            generational,
+        )
+    }
+
+    /// A simulated world, explicitly: S3 made the Green runtime the default,
+    /// so the Sim fallback arm can only be built by naming it.
+    fn sim_context_in(generational: bool) -> Context {
+        context_with(crate::emacs_core::eval::ThreadingMode::Sim, generational)
+    }
+
+    fn context_with(mode: crate::emacs_core::eval::ThreadingMode, generational: bool) -> Context {
+        let mut context = Context::new_with_threading(mode, crate::test_utils::unit_runtime());
         // SAFETY: serial fixture setup. No young objects or compiled leaves
         // exist under the mode this call installs.
         unsafe {
@@ -206,8 +219,14 @@ mod tests {
     }
 
     #[test]
-    fn gen1_opt_in_is_still_baton_with_hint_nil_until_a_route_exists() {
-        let mut context = context_in(true);
+    fn sim_world_opt_in_is_baton_with_hint_nil() {
+        // S3 made the Green runtime the default dispatch and ADMISSION-ON made
+        // the production route live, so an eligible GEN1 heap in a *Green*
+        // world is now admitted (covered by the live-admission rows). What
+        // remains provable here is the simulated fallback: `green_world` is
+        // false, so the creator starts the ordinary Baton thread and the hint
+        // stays nil.
+        let mut context = sim_context_in(true);
         let reason = admit_parallel(&context);
         assert!(matches!(reason, Err(NMutatorEntryError::Unavailable)));
         assert_no_permit(&reason);

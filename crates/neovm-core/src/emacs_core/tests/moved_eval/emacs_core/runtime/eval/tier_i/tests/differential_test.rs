@@ -19,7 +19,30 @@ fn run(mode: TierIMode, src: &str) -> (Vec<String>, Context) {
 }
 
 fn run_with(mode: TierIMode, lazy_frames: bool, src: &str) -> (Vec<String>, Context) {
+    run_with_threading(mode, lazy_frames, src, false)
+}
+
+/// Like [`run_with`], with the bootstrap World fixed to SIMULATED threading.
+///
+/// S3 made the Green runtime the default dispatch. The harness below keeps
+/// one context alive while it constructs the next, and a Green runtime in the
+/// first captures the subr tables, so a later context's construction trips
+/// `debug_assert_native_tables_open`. Rows whose subject is the simulated
+/// engine pin it and avoid that inert capture.
+fn run_sim_with(mode: TierIMode, lazy_frames: bool, src: &str) -> (Vec<String>, Context) {
+    run_with_threading(mode, lazy_frames, src, true)
+}
+
+fn run_with_threading(
+    mode: TierIMode,
+    lazy_frames: bool,
+    src: &str,
+    sim: bool,
+) -> (Vec<String>, Context) {
     let mut eval = crate::test_utils::runtime_startup_context();
+    if sim {
+        neovm_eval::test_support::authority::set_sim_threading_mode_at_construction(&mut eval);
+    }
     configure_tier_i_for_test(&mut eval, mode, 1);
     set_tier_i_lazy_frames_for_test(&mut eval, lazy_frames);
     clear_tier_i_for_test(&mut eval);
@@ -40,20 +63,43 @@ fn run_with(mode: TierIMode, lazy_frames: bool, src: &str) -> (Vec<String>, Cont
 /// SRC prints the same under every mode, and compiled code ran.
 #[track_caller]
 fn assert_same(src: &str) -> Context {
+    assert_same_with_threading(src, false)
+}
+
+/// [`assert_same`] with every context fixed to SIMULATED threading (see
+/// [`run_sim_with`]).
+#[track_caller]
+fn assert_same_sim(src: &str) -> Context {
+    assert_same_with_threading(src, true)
+}
+
+#[track_caller]
+fn assert_same_with_threading(src: &str, sim: bool) -> Context {
+    let run = |mode: TierIMode| {
+        if sim {
+            run_sim_with(mode, true, src)
+        } else {
+            run_with(mode, true, src)
+        }
+    };
     crate::test_utils::init_test_tracing();
-    let (off, _) = run(TierIMode::Off, src);
+    let (off, _) = run(TierIMode::Off);
     if std::env::var("TIER_I_TEST_DUMP").is_ok() {
         tracing::info!(target: "neovm::tier_i", "tree walker results:\n{}", off.join("\n"));
     }
-    let (verify, eval) = run(TierIMode::Verify, src);
+    let (verify, eval) = run(TierIMode::Verify);
     assert_eq!(
         off, verify,
         "verify differs from the tree walker for:\n{src}"
     );
     let parked_eval = eval.park_for_test();
-    let (on, _) = run(TierIMode::On, src);
+    let (on, _) = run(TierIMode::On);
     assert_eq!(off, on, "on differs from the tree walker for:\n{src}");
-    let (eager, _) = run_with(TierIMode::Verify, false, src);
+    let (eager, _) = if sim {
+        run_sim_with(TierIMode::Verify, false, src)
+    } else {
+        run_with(TierIMode::Verify, false, src)
+    };
     assert_eq!(
         off, eager,
         "eager frames differ from the tree walker for:\n{src}"
@@ -529,7 +575,10 @@ fn closures_identity_and_printing() {
 
 #[test]
 fn threads_turn_tiered_code_off() {
-    let eval = assert_same(
+    // The subject is a world where a thread other than main exists; the
+    // simulated engine pins that world without starting a Green runtime (see
+    // run_sim_with).
+    let eval = assert_same_sim(
         r#"
 (defun ti-thr (x) (let ((y x)) (* y 2)))
 (ti-thr 1)

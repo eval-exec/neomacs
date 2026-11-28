@@ -2241,6 +2241,16 @@ pub mod authority {
         ctx.set_green_threading_mode_at_construction_for_test();
     }
 
+    /// Runtime-field write: fix a fresh Context to SIMULATED threading.
+    ///
+    /// S3 made the Green runtime the default dispatch, so a test whose
+    /// subject is the simulated engine (deferred sim thread entry, the sim
+    /// fallback, Tier-I's thread refusal) names it through this seam.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_sim_threading_mode_at_construction(ctx: &mut Context) {
+        ctx.set_sim_threading_mode_at_construction_for_test();
+    }
+
     /// Thread admission. Delegates to `Context::admit_threads` and returns
     /// that function's `Result`, including every refusal. No error path is
     /// skipped.

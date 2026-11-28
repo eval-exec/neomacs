@@ -238,14 +238,8 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn start_green_runtime(&mut self) -> Result<super::world::Baton, GreenStartError> {
-        if self.threading_mode() != ThreadingMode::Green {
-            return Err(GreenStartError::NotGreen);
-        }
-        if self.display_host.is_some() || self.input_rx.as_ref().is_some() {
-            return Err(GreenStartError::ThreadAffineHost);
-        }
-        if self.gc_inhibit_depth != 0 {
-            return Err(GreenStartError::GcInhibited);
+        if let Some(refusal) = api::green_start_refusal(self) {
+            return Err(refusal);
         }
         if !self.threads_admitted() {
             self.admit_threads()?;

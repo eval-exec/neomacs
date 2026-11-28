@@ -845,14 +845,18 @@ mod tests {
         assert_same_batch(set, serial_set);
         assert_same_batch(got, serial_get);
 
-        // Default mode must not activate. The one-authority-stays-untaken
-        // assertion lives in activation_owner::tests::
-        // default_mode_hosted_stays_uninstalled, where the eval-scoped take
-        // accessor is nameable.
+        // The simulated world must not activate (S3 pinned the Green runtime
+        // as the default, so the non-activating arm is now explicit). The
+        // one-authority-stays-untaken assertion lives in
+        // activation_owner::tests::sim_mode_hosted_stays_uninstalled, where
+        // the eval-scoped take accessor is nameable.
         drop(serial);
-        let mut default_mode = Context::new(crate::test_utils::unit_runtime());
-        default_mode.set_display_host(Box::new(RecordingClipboardHost::default()));
-        assert_eq!(default_mode.selection_phase(), SelectionPhase::Uninstalled);
+        let mut sim_mode = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
+        sim_mode.set_display_host(Box::new(RecordingClipboardHost::default()));
+        assert_eq!(sim_mode.selection_phase(), SelectionPhase::Uninstalled);
     }
 
     #[test]

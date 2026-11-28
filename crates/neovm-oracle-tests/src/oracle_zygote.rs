@@ -535,13 +535,36 @@ mod unix_impl {
         })
     }
 
+    /// Environment keys that fix a World at CONSTRUCTION. The zygote parent
+    /// builds its World once, from its own environment; a request's env is
+    /// applied only in the forked child, after that point. A child that
+    /// overrides one of these would silently run with the PARENT's value
+    /// (S3a finding: `NEOVM_THREADS=sim` under a Green-default parent ran
+    /// Green). Such a run falls back to a direct spawn — the fallback this
+    /// module documents for custom pre-boot environment overrides, which the
+    /// sandbox path already triggers; this also covers `cmd.env(...)` callers.
+    const PRE_BOOT_ENV_KEYS: &[&str] = &["NEOVM_THREADS"];
+
+    fn overrides_pre_boot_env(cmd: &PinnedCommand) -> bool {
+        for key in PRE_BOOT_ENV_KEYS {
+            let key = OsStr::new(key);
+            let Some((_, requested)) = cmd.get_envs().find(|(k, _)| *k == key) else {
+                continue;
+            };
+            if requested != std::env::var_os(key).as_deref() {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn try_run_neomacs_via_zygote(
         cmd: &PinnedCommand,
         sandbox: &OracleSandbox,
         rlimit_as: Option<u64>,
         timeout: Option<Duration>,
     ) -> Option<Result<Output, String>> {
-        if !zygote_enabled() || !sandbox.extra_env_is_empty() {
+        if !zygote_enabled() || !sandbox.extra_env_is_empty() || overrides_pre_boot_env(cmd) {
             return None;
         }
 

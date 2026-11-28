@@ -66,22 +66,25 @@ pub(crate) enum ThreadingMode {
 }
 
 impl ThreadingMode {
-    /// The mode `NEOVM_THREADS` selects for a new World: `green`, or `sim`
-    /// (the default, also when unset). Any other value warns once and
-    /// selects `sim`.
+    /// The mode `NEOVM_THREADS` selects for a new World: `green` (the default,
+    /// also when unset), or `sim` (the compatibility escape: simulated threads
+    /// in the one owner). Any other value warns once and selects `green`.
+    ///
+    /// S3 (E-SPINE-PLAN): the default `make-thread` dispatch is the Green
+    /// runtime. This function is the switch; reverting S3 is this one arm.
     pub(crate) fn from_env() -> Self {
         match std::env::var("NEOVM_THREADS").as_deref() {
-            Ok("green") => Self::Green,
-            Ok("sim") | Err(_) => Self::Sim,
+            Ok("sim") => Self::Sim,
+            Ok("green") | Err(_) => Self::Green,
             Ok(other) => {
                 static WARNED: std::sync::Once = std::sync::Once::new();
                 WARNED.call_once(|| {
                     tracing::warn!(
                         value = other,
-                        "NEOVM_THREADS is neither \"sim\" nor \"green\"; using sim"
+                        "NEOVM_THREADS is neither \"sim\" nor \"green\"; using green"
                     );
                 });
-                Self::Sim
+                Self::Green
             }
         }
     }
@@ -244,6 +247,18 @@ impl Context {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_green_threading_mode_at_construction_for_test(&mut self) {
         self.set_threading_mode_at_construction(ThreadingMode::Green);
+    }
+
+    /// Test-support: fix a freshly constructed Context to SIMULATED threading.
+    ///
+    /// S3 made the Green runtime the default `make-thread` dispatch, so a test
+    /// whose subject is the simulated engine (deferred sim thread entry, the
+    /// sim fallback, Tier-I's thread refusal) must name it. Like the Green
+    /// seam above, this keeps the crate-private enum unnameable by re-homed
+    /// tests and is legal only before admission.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_sim_threading_mode_at_construction_for_test(&mut self) {
+        self.set_threading_mode_at_construction(ThreadingMode::Sim);
     }
 
     /// Admit Lisp threads in this Green World: the one-time, sticky move to

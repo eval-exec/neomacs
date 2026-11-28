@@ -1,7 +1,8 @@
 //! GNU-oracle locks for the DEFAULT `make-thread' dispatch (E8-S, package
-//! P2): every case runs GNU once, then Neomacs twice — once under today's
-//! default simulated threads (`NEOVM_THREADS' unset) and once with
-//! `NEOVM_THREADS=green'.  The GNU contract is DESIGN §2 (pentry), seeded by
+//! P2): every case runs GNU once, then Neomacs twice for the two-mode rows —
+//! once with the simulated engine pinned (`NEOVM_THREADS=sim') and once under
+//! the default dispatch, which S3 made the Green runtime. The GNU contract is
+//! DESIGN §2 (pentry), seeded by
 //! `tmp/wt-peer-pentry/tmp/pentry/oracle/{apis,edges,main-event}.el'; the
 //! shapes here are those seeds re-targeted through the default dispatch.
 //!
@@ -18,12 +19,13 @@
 //! dispatch modes: signal to a worker, `thread-yield`, mutex handoff,
 //! condition notify, and the dynamic and buffer-local binding rows.
 //!
-//! The last nine rows (`assert_green_default_threads_oracle`) complete the
-//! 19-case E8-S suite. They match GNU only under Green: a condition wait or a
-//! join interrupted by `thread-signal`, a writer thread releasing main's
-//! blocking `sleep-for' / `accept-process-output' / process wait, and the
-//! killed-current-buffer dispositions. They are the S3 gate's GNU rows and
-//! join the default mode list when the default dispatch becomes Green.
+//! The Green-only rows (`assert_default_only_threads_oracle`) complete the
+//! 19-case E8-S suite. They match GNU only with real Baton-serial threads: a
+//! condition wait or a join interrupted by `thread-signal`, a writer thread
+//! releasing main's blocking `sleep-for' / `accept-process-output' / process
+//! wait, and the killed-current-buffer dispositions. They are the S3 gate's
+//! GNU rows: once the default `make-thread' dispatch is Green they run in the
+//! default mode, with no simulated arm.
 //!
 //! GNU picks which thread runs after a `thread-yield' by OS scheduling, so
 //! every form reaches its answer through joins, mutexes, conditions, or a
@@ -39,24 +41,26 @@ use crate::common;
 
 use common::return_if_neovm_enable_oracle_proptest_not_set;
 
-/// The two dispatch modes under test: today's default (simulated threads,
-/// `NEOVM_THREADS` unset) and the Green runtime.
-const THREAD_MODES: &[&[(&str, &str)]] = &[&[], &[("NEOVM_THREADS", "green")]];
+/// The two dispatch modes under test (S3): an explicit simulated control
+/// (`NEOVM_THREADS=sim`, the compatibility escape) and the default, which is
+/// the Green runtime once S3 lands. The control stays pinned so both engines
+/// are still compared after the default moves.
+const THREAD_MODES: &[&[(&str, &str)]] = &[&[("NEOVM_THREADS", "sim")], &[]];
 
 fn assert_default_threads_oracle(form: &str, expected: expect_test::Expect) {
     common::assert_oracle_parity_under_envs_expect(form, THREAD_MODES, expected);
 }
 
-/// The Green mode alone. The cases below match GNU 31.1 only with real
+/// The default dispatch alone. The cases below match GNU 31.1 only with real
 /// Baton-serial threads: simulated threads cannot release the Baton on a
 /// blocking read, deliver a signal into a wait, or move a thread off a killed
-/// buffer. They pin the S3 qualification gate (pentry DESIGN section 12): when
-/// the default `make-thread' dispatch becomes Green, they move to the default
-/// mode list with the rest of this suite.
-const GREEN_DEFAULT_MODE: &[&[(&str, &str)]] = &[&[("NEOVM_THREADS", "green")]];
+/// buffer. They are the S3 gate's GNU rows (pentry DESIGN section 12); they
+/// moved here when the default `make-thread' dispatch became Green, and they
+/// have no simulated arm because the simulated engine cannot answer them.
+const DEFAULT_ONLY_MODE: &[&[(&str, &str)]] = &[&[]];
 
-fn assert_green_default_threads_oracle(form: &str, expected: expect_test::Expect) {
-    common::assert_oracle_parity_under_envs_expect(form, GREEN_DEFAULT_MODE, expected);
+fn assert_default_only_threads_oracle(form: &str, expected: expect_test::Expect) {
+    common::assert_oracle_parity_under_envs_expect(form, DEFAULT_ONLY_MODE, expected);
 }
 
 #[test]
@@ -609,7 +613,7 @@ fn e8s_binding_buffer_local_across_threads() {
 #[test]
 fn p15_condition_wait_signal_reacquires_before_inner_handler() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    common::assert_oracle_parity_under_envs_expect(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex))
        (ready (make-condition-variable m))
@@ -649,7 +653,6 @@ fn p15_condition_wait_signal_reacquires_before_inner_handler() {
       (error (list 'raised join-error))))
   (list waiting seen joined))
 "##,
-        &[&[("NEOVM_THREADS", "green")]],
         expect_test::expect![[
             r#""OK (t (error nil nil nil released) (raised (error p15-condition-signal)))""#
         ]],
@@ -699,7 +702,7 @@ fn p15_unreferenced_held_mutex_has_no_implicit_root() {
 #[test]
 fn e8s_condition_wait_interrupted_by_thread_signal() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (c (make-condition-variable m)) (ready nil)
        (th (make-thread
@@ -748,7 +751,7 @@ fn e8s_condition_wait_interrupted_by_thread_signal() {
 #[test]
 fn e6p1_make_thread_takes_signals_mutexes_and_last_error() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((creator #'make-thread)
        (m (make-mutex "e6p1-m")) (c (make-condition-variable m)) (ready nil)
@@ -789,7 +792,7 @@ fn e6p1_make_thread_takes_signals_mutexes_and_last_error() {
 #[test]
 fn e8s_thread_signal_to_a_join_waiter_ends_the_join() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((m (make-mutex)) (ready nil) (target nil)
        (blocker (make-thread (lambda () (mutex-lock m) (mutex-unlock m))
@@ -818,7 +821,7 @@ fn e8s_thread_signal_to_a_join_waiter_ends_the_join() {
 #[test]
 fn e8s_blocking_io_writer_thread_releases_main_sleep_for() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let ((ran nil))
   (let ((th (make-thread (lambda () (sleep-for 0.1) (push 'writer-ran ran))
@@ -842,7 +845,7 @@ fn e8s_blocking_io_writer_thread_releases_main_sleep_for() {
 #[test]
 fn e8s_blocking_io_writer_thread_releases_main_sleep_for_after_prior_thread_join() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let ((prior (make-thread (lambda () 42) "e8s-prior")))
   (thread-join prior)
@@ -860,7 +863,7 @@ fn e8s_blocking_io_writer_thread_releases_main_sleep_for_after_prior_thread_join
 #[test]
 fn e8s_blocking_io_writer_thread_releases_accept_process_output() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((filter-out nil)
        (proc (make-process :name "e8s-cat" :command '("cat")
@@ -889,7 +892,7 @@ fn e8s_blocking_io_writer_thread_releases_accept_process_output() {
 #[test]
 fn e8s_blocking_io_writer_thread_releases_any_process_wait() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((filter-out nil)
        (proc (make-process :name "e8s-any-cat" :command '("cat")
@@ -915,7 +918,7 @@ fn e8s_blocking_io_writer_thread_releases_any_process_wait() {
 #[test]
 fn e8s_killed_current_buffer_signals_and_moves_the_thread() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((buffer (get-buffer-create "e8s-killed"))
        (mutex (make-mutex))
@@ -957,7 +960,7 @@ fn e8s_killed_current_buffer_signals_and_moves_the_thread() {
 #[test]
 fn e8s_buffer_disposition_t_keeps_the_buffer() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((kept (get-buffer-create "e8s-kept"))
        (release nil)
@@ -982,7 +985,7 @@ fn e8s_buffer_disposition_t_keeps_the_buffer() {
 #[test]
 fn e8s_buffer_disposition_silently_switches_without_signal() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((quiet (get-buffer-create "e8s-quiet"))
        (release nil)
@@ -1008,7 +1011,7 @@ fn e8s_buffer_disposition_silently_switches_without_signal() {
 #[test]
 fn e8s_buffer_disposition_custom_signal_name() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_green_default_threads_oracle(
+    assert_default_only_threads_oracle(
         r##"
 (let* ((buffer (get-buffer-create "e8s-custom"))
        (mutex (make-mutex))
