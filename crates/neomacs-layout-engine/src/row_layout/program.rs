@@ -1089,6 +1089,18 @@ impl RowProgram {
                 let mut consumed = progress.emitted_glyphs();
                 let mut status = progress.status();
                 while status == DisplayRowAppendStatus::Clipped {
+                    let current_char_count = match &current.kind {
+                        DisplayItemKind::TextRun(run) => run.text.chars().count(),
+                        _ => break,
+                    };
+                    if consumed >= current_char_count {
+                        // The fresh walk advances past a completed text run
+                        // even if the producer marked the final append
+                        // clipped. Do not report another row boundary once
+                        // there is no suffix left to reconsider.
+                        status = DisplayRowAppendStatus::Complete;
+                        break;
+                    }
                     let remainder = match crate::display_row::render_item::
                         clipped_display_item_remainder_after_chars(current, consumed)
                     {
