@@ -23,6 +23,7 @@ use crate::emacs_core::image_catalog::{
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::FRAME_ID_BASE;
+use neomacs_display_protocol::ImageColorSymbols;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::display_vocab::ImageFilenameType;
@@ -617,6 +618,7 @@ pub(crate) fn image_resolve_request_from_spec(
         // zeros here gave the same spec a different key than the one layout
         // builds from the resolved face, so every measured image decoded twice.
         colors,
+        color_symbols: image_color_symbols_from_items(&items),
         mask: image_mask_policy_from_items(&items),
         frame,
         realization: environment.resolve(scale),
@@ -735,12 +737,53 @@ fn image_frame_char_cell_pixels(eval: &Context, frame_arg: Option<&Value>) -> Op
     Some((column_width, line_height))
 }
 
+/// GNU `xpm_valid_color_symbols_p` (`src/image.c:5720-5733`):
+/// `nil` or a proper list of `(STRING . STRING)` conses.
+fn xpm_valid_color_symbols_p(mut value: Value) -> bool {
+    while value.is_cons() {
+        let sym = value.cons_car();
+        if !sym.is_cons() || !sym.cons_car().is_string() || !sym.cons_cdr().is_string() {
+            return false;
+        }
+        value = value.cons_cdr();
+    }
+    value.is_nil()
+}
+
+/// Extract the first `:color-symbols` alist from an image specification's
+/// items (GNU `image_spec_value (img->spec, QCcolor_symbols, NULL)`,
+/// `src/image.c:6432, 6488-6502`).
+pub fn image_color_symbols_from_items(items: &[Value]) -> ImageColorSymbols {
+    let mut index = 1usize;
+    while index + 1 < items.len() {
+        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::ColorSymbols) {
+            let mut entries = Vec::new();
+            let mut tail = items[index + 1];
+            while tail.is_cons() {
+                let sym = tail.cons_car();
+                if sym.is_cons()
+                    && let Some(name) = sym.cons_car().as_utf8_str()
+                    && let Some(color) = sym.cons_cdr().as_utf8_str()
+                {
+                    entries.push((name.to_owned(), color.to_owned()));
+                }
+                tail = tail.cons_cdr();
+            }
+            return ImageColorSymbols::from_entries(entries);
+        }
+        index += 2;
+    }
+    ImageColorSymbols::empty()
+}
+
 /// Validate that a value looks like an image spec.
 /// Oracle-compatible shape:
 /// - list starts with symbol `image`
 /// - plist includes a supported symbolic `:type`
 /// - plist includes exactly one source key: `:file` or `:data`
 /// - source value is a string
+/// - for `:type xpm`, optional `:color-symbols` satisfies GNU
+///   `xpm_valid_color_symbols_p` (`src/image.c:5720-5748`)
 ///
 /// Whether VALUE is an image specification accepted by `imagep`.
 /// Redisplay uses the same validation before accepting a replacement.
@@ -756,10 +799,13 @@ pub fn is_image_spec(value: &Value) -> bool {
 
     let mut type_seen = false;
     let mut type_ok = false;
+    let mut is_xpm = false;
     let mut file_seen = false;
     let mut file_ok = false;
     let mut data_seen = false;
     let mut data_ok = false;
+    let mut color_symbols_seen = false;
+    let mut color_symbols_ok = true;
 
     let mut i = 1usize;
     while i + 1 < items.len() {
@@ -768,9 +814,9 @@ pub fn is_image_spec(value: &Value) -> bool {
             match key {
                 ImageSpecKey::Type if !type_seen => {
                     type_seen = true;
-                    type_ok = val
-                        .as_bare_symbol_name()
-                        .is_some_and(is_supported_image_type);
+                    let name = val.as_bare_symbol_name();
+                    type_ok = name.is_some_and(is_supported_image_type);
+                    is_xpm = name == Some("xpm");
                 }
                 ImageSpecKey::File if !file_seen => {
                     file_seen = true;
@@ -780,6 +826,10 @@ pub fn is_image_spec(value: &Value) -> bool {
                     data_seen = true;
                     data_ok = val.is_string();
                 }
+                ImageSpecKey::ColorSymbols if !color_symbols_seen => {
+                    color_symbols_seen = true;
+                    color_symbols_ok = xpm_valid_color_symbols_p(*val);
+                }
                 _ => {}
             }
         }
@@ -787,6 +837,10 @@ pub fn is_image_spec(value: &Value) -> bool {
     }
 
     if !type_seen || !type_ok {
+        return false;
+    }
+
+    if is_xpm && color_symbols_seen && !color_symbols_ok {
         return false;
     }
 

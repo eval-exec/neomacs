@@ -164,6 +164,7 @@ fn retry_load_file_request(
         size: ImageSizeSpec::new(AxisSize::Native, AxisSize::Native),
         rotation: Default::default(),
         colors: Default::default(),
+        color_symbols: Default::default(),
         mask: Default::default(),
         animation: neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         frame: Default::default(),

@@ -217,3 +217,128 @@ static char * test[] = {
     // (1,1) = white
     assert_eq!(&rgba[12..16], &[255, 255, 255, 255]);
 }
+
+/// #895: exact `gamegrid-xpm` 16x16 cell (from `lisp/play/gamegrid.el:100-125`),
+/// whose palette uses only symbolic `s` keys (`+ s col1`, `. s col2`, `- s col3`)
+/// resolved through `:color-symbols`.
+#[test]
+fn xpm_color_symbols_decodes_gamegrid_tetris_glyph() {
+    let xpm = br#"/* XPM */
+static char *noname[] = {
+"16 16 3 1",
+"+ s col1",
+". s col2",
+"- s col3",
+"---------------+",
+"--------------++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"--............++",
+"-+++++++++++++++",
+"++++++++++++++++"
+};"#;
+
+    let symbols = ImageColorSymbols::from_entries(vec![
+        ("col1".into(), "#999900".into()),
+        ("col2".into(), "#cccc00".into()),
+        ("col3".into(), "#ffff00".into()),
+    ]);
+    let fallback = [0x12, 0x34, 0x56];
+    let (w, h, rgba) =
+        decode_xpm_data_with_symbols(xpm, fallback, &symbols).expect("gamegrid XPM decodes");
+    assert_eq!((w, h), (16, 16));
+    let px = |x: usize, y: usize| -> [u8; 4] {
+        let i = (y * 16 + x) * 4;
+        rgba[i..i + 4].try_into().unwrap()
+    };
+    // Top-left (`-` -> col3), center (`.` -> col2), bottom-right (`+` -> col1).
+    assert_eq!(px(0, 0), [0xff, 0xff, 0x00, 255]);
+    assert_eq!(px(8, 8), [0xcc, 0xcc, 0x00, 255]);
+    assert_eq!(px(15, 15), [0x99, 0x99, 0x00, 255]);
+
+    // Without `:color-symbols`, GNU omits unresolved keys from the color table
+    // and paints them with `FRAME_FOREGROUND_PIXEL` (`fallback`), never white.
+    let (_, _, missing_rgba) = decode_xpm_data(xpm, fallback).expect("decodes with fallback");
+    assert!(
+        missing_rgba
+            .chunks_exact(4)
+            .all(|pixel| pixel == [0x12, 0x34, 0x56, 255]),
+        "missing :color-symbols must paint frame foreground fallback"
+    );
+}
+
+/// #895: GNU `xpm_load_image` (`src/image.c:6473-6538`) `:color-symbols`
+/// precedence, `None` transparency, X11 names, unresolvable fallback to `c`,
+/// duplicate-entry first-wins (`Fassoc`), case sensitivity, multi-word symbol
+/// names, and first-`s`-key precedence.
+#[test]
+fn xpm_color_symbols_override_priority_and_fallbacks() {
+    let xpm = br#"/* XPM */
+static char *prio[] = {
+"8 1 8 1",
+"a s col1 c #ff0000",
+"b s bg c #ff0000",
+"c s named c #ff0000",
+"d s broken c #112233",
+"e s missing c #445566",
+"f s only_missing",
+"g s my bg c #ff0000",
+"h s first s second c #ff0000",
+"abcdefgh"
+};"#;
+
+    let symbols = ImageColorSymbols::from_entries(vec![
+        ("col1".into(), "#00ff00".into()),
+        ("col1".into(), "#0000ff".into()), // duplicate: first Fassoc wins
+        ("Col1".into(), "#ffffff".into()), // wrong case
+        ("bg".into(), "None".into()),
+        ("named".into(), "gray50".into()),
+        ("broken".into(), "not-a-real-color".into()),
+        ("my bg".into(), "#abcdef".into()),
+        ("first".into(), "#102030".into()),
+        ("second".into(), "#405060".into()),
+    ]);
+    let fallback = [0xaa, 0xbb, 0xcc];
+    let (w, h, rgba) =
+        decode_xpm_data_with_symbols(xpm, fallback, &symbols).expect("priority XPM decodes");
+    assert_eq!((w, h), (8, 1));
+    let px = |x: usize| -> [u8; 4] { rgba[x * 4..(x + 1) * 4].try_into().unwrap() };
+
+    // a: `:color-symbols` overrides `c`, first duplicate entry wins.
+    assert_eq!(px(0), [0x00, 0xff, 0x00, 255]);
+    // b: `:color-symbols` "None" overrides `c` to transparent.
+    assert_eq!(px(1), [0x00, 0x00, 0x00, 0]);
+    // c: `:color-symbols` X11 named color resolves via rgb.txt (`gray50` = 127).
+    assert_eq!(px(2), [0x7f, 0x7f, 0x7f, 255]);
+    // d: unresolvable `:color-symbols` value falls through to `c #112233`.
+    assert_eq!(px(3), [0x11, 0x22, 0x33, 255]);
+    // e: symbol absent from `:color-symbols` falls through to `c #445566`.
+    assert_eq!(px(4), [0x44, 0x55, 0x66, 255]);
+    // f: symbol absent and no `c` falls back to frame foreground.
+    assert_eq!(px(5), [0xaa, 0xbb, 0xcc, 255]);
+    // g: multi-word symbol name matches `"my bg"`.
+    assert_eq!(px(6), [0xab, 0xcd, 0xef, 255]);
+    // h: first `s` key wins over second `s` key (`if (NILP (symbol_color))`).
+    assert_eq!(px(7), [0x10, 0x20, 0x30, 255]);
+
+    // Case sensitivity: `"Col1"` does not match `"col1"`.
+    let case_xpm = br#"/* XPM */
+static char *c[] = {
+"1 1 1 1",
+"a s col1 c #ff0000",
+"a"
+};"#;
+    let wrong_case = ImageColorSymbols::from_entries(vec![("Col1".into(), "#00ff00".into())]);
+    let (_, _, case_rgba) =
+        decode_xpm_data_with_symbols(case_xpm, fallback, &wrong_case).expect("decodes");
+    assert_eq!(&case_rgba[..4], &[0xff, 0x00, 0x00, 255]);
+}

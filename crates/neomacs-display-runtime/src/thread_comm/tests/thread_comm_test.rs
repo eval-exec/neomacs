@@ -863,6 +863,7 @@ fn render_command_image_load_file() {
         rotation: neomacs_display_protocol::ImageRotation::None,
         realization: neomacs_display_protocol::ImageRealization::default(),
         colors: neomacs_display_protocol::ImageColorContext::default(),
+        color_symbols: neomacs_display_protocol::ImageColorSymbols::empty(),
         mask: neomacs_display_protocol::ImageMaskPolicy::default(),
         animation: neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         frame: neomacs_display_protocol::ImageFrameIndex::new(3),
@@ -879,6 +880,7 @@ fn render_command_image_load_file() {
             rotation: _,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,
@@ -907,6 +909,7 @@ fn render_command_image_load_file() {
                 colors,
                 neomacs_display_protocol::ImageColorContext::default()
             );
+            assert!(color_symbols.is_empty());
             assert_eq!(mask, neomacs_display_protocol::ImageMaskPolicy::Preserve);
             assert_eq!(frame, neomacs_display_protocol::ImageFrameIndex::new(3));
             assert_eq!(

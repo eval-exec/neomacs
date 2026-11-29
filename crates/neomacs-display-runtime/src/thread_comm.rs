@@ -518,6 +518,8 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         /// Whether the renderer may materialize animation this source
         /// computes itself (SVG SMIL). The disabled default is GNU's
@@ -546,6 +548,8 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         /// See [`AssetCommand::ImageLoadFile::animation`].
         animation: neomacs_display_protocol::ImageAnimationPolicy,

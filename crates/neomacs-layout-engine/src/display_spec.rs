@@ -10,8 +10,8 @@ use neovm_core::emacs_core::eval::{
     ShaderSurfaceLanguage, SurfaceResolveRequest, WebKitResolveRequest, WebKitResolveSource,
 };
 use neovm_core::emacs_core::image::{
-    ImageSpecKey, image_frame_index_from_lisp, image_load_identity, image_mask_policy_from_items,
-    image_resolve_source_from_items,
+    ImageSpecKey, image_color_symbols_from_items, image_frame_index_from_lisp, image_load_identity,
+    image_mask_policy_from_items, image_resolve_source_from_items,
 };
 use neovm_core::emacs_core::image_catalog::{
     AxisSize, ImageAnimationPolicy, ImageColorContext, ImageFrameIndex, ImageLoadIdentity,
@@ -23,7 +23,7 @@ use neovm_core::emacs_core::video::{VideoDisplayReference, parse_video_display_r
 use neovm_core::face::Color as LispColor;
 use strum::{EnumString, IntoStaticStr};
 
-use neomacs_display_protocol::{ImageSourceRect, WebViewId, XwidgetId};
+use neomacs_display_protocol::{ImageColorSymbols, ImageSourceRect, WebViewId, XwidgetId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString, IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
@@ -86,6 +86,7 @@ struct UnresolvedDisplayImageRequest {
     size: DisplayImageSizeSpec,
     rotation: ImageRotation,
     colors: ImageColorContext,
+    color_symbols: ImageColorSymbols,
     mask: ImageMaskPolicy,
     animation: ImageAnimationPolicy,
     frame: ImageFrameIndex,
@@ -350,6 +351,7 @@ impl DisplayImageLayout {
             size: self.request.size.resolve(dimensions),
             rotation: self.request.rotation,
             colors: self.request.colors,
+            color_symbols: self.request.color_symbols,
             mask: self.request.mask,
             animation: self.request.animation,
             frame: self.request.frame,
@@ -593,6 +595,7 @@ pub(crate) fn parse_display_image_layout(
             },
             rotation,
             colors,
+            color_symbols: image_color_symbols_from_items(&items),
             mask: image_mask_policy_from_items(&items),
             animation,
             frame,

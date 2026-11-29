@@ -71,6 +71,9 @@ mod config_env_boot;
 #[path = "distant_foreground_gui_oracle.rs"]
 mod distant_foreground_gui_oracle;
 
+#[path = "tetris_xpm_color_symbols_gui_oracle.rs"]
+mod tetris_xpm_color_symbols_gui_oracle;
+
 #[path = "desktop_font_startup.rs"]
 mod desktop_font_startup;
 

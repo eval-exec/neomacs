@@ -1393,6 +1393,71 @@ fn imagep_matches_image_spec_shape() {
 }
 
 #[test]
+fn xpm_imagep_validates_color_symbols_alist() {
+    crate::test_utils::init_test_tracing();
+    let xpm_with = |color_symbols: Value| {
+        Value::list(vec![
+            Value::symbol("image"),
+            Value::keyword(":type"),
+            Value::symbol("xpm"),
+            Value::keyword(":data"),
+            Value::string("/* XPM */"),
+            Value::keyword(":color-symbols"),
+            color_symbols,
+        ])
+    };
+    let valid = Value::list(vec![Value::cons(
+        Value::string("col1"),
+        Value::string("#999900"),
+    )]);
+    assert!(builtin_imagep(vec![xpm_with(valid)]).unwrap().is_truthy());
+    assert!(
+        builtin_imagep(vec![xpm_with(Value::NIL)])
+            .unwrap()
+            .is_truthy()
+    );
+    assert!(
+        builtin_imagep(vec![xpm_with(Value::string("bad"))])
+            .unwrap()
+            .is_nil()
+    );
+    let bad_cdr = Value::list(vec![Value::cons(Value::string("col1"), Value::fixnum(1))]);
+    assert!(builtin_imagep(vec![xpm_with(bad_cdr)]).unwrap().is_nil());
+    let improper = Value::cons(
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::string("tail"),
+    );
+    assert!(builtin_imagep(vec![xpm_with(improper)]).unwrap().is_nil());
+}
+
+#[test]
+fn xpm_color_symbols_extraction_preserves_order_and_distinguishes_requests() {
+    crate::test_utils::init_test_tracing();
+    let make_spec = |c1: &str, c2: &str| {
+        Value::list(vec![
+            Value::symbol("image"),
+            Value::keyword(":type"),
+            Value::symbol("xpm"),
+            Value::keyword(":data"),
+            Value::string("/* XPM */"),
+            Value::keyword(":color-symbols"),
+            Value::list(vec![
+                Value::cons(Value::string("col1"), Value::string(c1)),
+                Value::cons(Value::string("col2"), Value::string(c2)),
+            ]),
+        ])
+    };
+    let s1 = make_spec("#999900", "#cccc00");
+    let s2 = make_spec("#000099", "#0000cc");
+    let syms1 = image_color_symbols_from_items(&list_to_vec(&s1).unwrap());
+    let syms2 = image_color_symbols_from_items(&list_to_vec(&s2).unwrap());
+    assert_eq!(syms1.lookup("col1"), Some("#999900"));
+    assert_eq!(syms1.lookup("col2"), Some("#cccc00"));
+    assert_eq!(syms2.lookup("col1"), Some("#000099"));
+    assert_ne!(syms1, syms2);
+}
+
+#[test]
 fn image_metadata_non_spec_returns_nil() {
     crate::test_utils::init_test_tracing();
     let result = builtin_image_metadata(vec![Value::fixnum(1)]).unwrap();

@@ -10,9 +10,10 @@ use neomacs_display_protocol::ImageRealization as ResolvedImageRealization;
 use neomacs_display_protocol::image::EncodedBytes;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdentity};
 use neomacs_display_protocol::{
-    FailedImageExtent, ImageAnimationPolicy, ImageColorContext, ImageEmbeddedMetadata,
-    ImageFrameIndex, ImageId, ImageLayoutExtent, ImageLoadToken, ImageMaskKind, ImageMaskPolicy,
-    ImageReportedExtent, ImageRotation, ImageSizeLimit, ImageSizeSpec, ImageStateEvent,
+    FailedImageExtent, ImageAnimationPolicy, ImageColorContext, ImageColorSymbols,
+    ImageEmbeddedMetadata, ImageFrameIndex, ImageId, ImageLayoutExtent, ImageLoadToken,
+    ImageMaskKind, ImageMaskPolicy, ImageReportedExtent, ImageRotation, ImageSizeLimit,
+    ImageSizeSpec, ImageStateEvent,
 };
 use neovm_value::heap_types::{LispString, LispStringStorageKind};
 use neovm_value::image_identity::ImageSpecIdentity;
@@ -157,6 +158,10 @@ pub struct ImageResolveRequest {
     /// Face-sensitive materialization colors. These are part of the cache key,
     /// as in GNU `search_image_cache`, even for intrinsically colored images.
     pub colors: ImageColorContext,
+    /// XPM `:color-symbols` alist (`((NAME . COLOR) ...)`), carried to the XPM
+    /// decoder and included in cache identity so distinct symbol bindings for
+    /// identical XPM `:data` (e.g. `gamegrid-colorize-glyph`) never collide.
+    pub color_symbols: ImageColorSymbols,
     /// Typed GNU `:mask` / `:heuristic-mask` postprocessing intent.
     pub mask: ImageMaskPolicy,
     /// Zero-based GNU `:index` selected from a multi-frame source.
@@ -190,6 +195,7 @@ impl PartialEq for ImageResolveRequest {
             && self.size == other.size
             && self.rotation == other.rotation
             && self.colors == other.colors
+            && self.color_symbols == other.color_symbols
             && self.mask == other.mask
             && self.frame == other.frame
             && self.animation == other.animation
@@ -207,6 +213,7 @@ impl std::hash::Hash for ImageResolveRequest {
         self.size.hash(state);
         self.rotation.hash(state);
         self.colors.hash(state);
+        self.color_symbols.hash(state);
         self.mask.hash(state);
         self.frame.hash(state);
         self.animation.hash(state);
