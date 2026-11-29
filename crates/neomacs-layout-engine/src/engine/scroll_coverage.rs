@@ -1456,7 +1456,10 @@ impl LayoutEngine {
         let context = BufferSourceFaceResolutionContext::new(
             &view,
             &resolver,
-            DisplayRowMeasurementPolicy::for_mode(DisplayRowMeasurementMode::ConcreteFont),
+            DisplayRowMeasurementPolicy::for_mode(DisplayRowMeasurementMode::from_frame_policy(
+                bootstrap.window_system,
+                bootstrap.preserve_fractional_glyph_advances,
+            )),
             resolver.default_face(),
             base_id,
             metrics,
