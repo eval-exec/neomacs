@@ -11264,6 +11264,75 @@ fn read_process_output_carries_split_decode_sequences_between_chunks() {
 }
 
 #[test]
+fn huge_read_process_output_max_delivers_bytes_without_per_read_oversized_scratch() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let out = eval
+        .eval_str(
+            r#"(let ((run-probe
+                      (lambda (kind max)
+                        (let ((received "")
+                              (p nil))
+                          (unwind-protect
+                              (progn
+                                (let ((read-process-output-max max)
+                                      (process-connection-type (eq kind 'pty)))
+                                  (setq p
+                                        (make-process
+                                         :name (format "readmax-896-%s-%d" kind max)
+                                         :buffer nil
+                                         :connection-type kind
+                                         :command (list "/bin/sh" "-c"
+                                                        "for i in $(seq 1 20); do printf 'chunk-%02d\\n' \"$i\"; sleep 0.005; done")
+                                         :noquery t
+                                         :filter (lambda (_ string)
+                                                   (setq received (concat received string))))))
+                                (while (process-live-p p)
+                                  (accept-process-output p 1))
+                                (while (accept-process-output p 0))
+                                received)
+                            (when p
+                              (ignore-errors
+                                (delete-process p))))))))
+                 (let ((pipe-small (funcall run-probe 'pipe 65536))
+                       (pipe-huge  (funcall run-probe 'pipe 10485760000))
+                       (pty-small  (funcall run-probe 'pty 65536))
+                       (pty-huge   (funcall run-probe 'pty 10485760000)))
+                   (list (equal pipe-small pipe-huge)
+                         (equal pty-small pty-huge)
+                         (length pipe-huge)
+                         (length pty-huge)
+                         pipe-huge)))"#,
+        )
+        .expect("huge read-process-output-max pipe+pty probes should succeed");
+    let items = crate::emacs_core::value::list_to_vec(&out).expect("5-element list");
+    assert_eq!(items.len(), 5);
+    assert!(
+        items[0].is_truthy(),
+        "pipe bytes at 65536 and 10485760000 must match"
+    );
+    assert!(
+        items[1].is_truthy(),
+        "pty bytes at 65536 and 10485760000 must match"
+    );
+    assert_eq!(items[2].as_int(), Some(180));
+    assert_eq!(items[3].as_int(), Some(180));
+    let expected: String = (1..=20).map(|i| format!("chunk-{i:02}\n")).collect();
+    assert_eq!(items[4].as_utf8_str(), Some(expected.as_str()));
+
+    let peak = eval.processes().read_scratch_peak_capacity_for_test();
+    assert!(
+        peak > 0,
+        "test must actually exercise process output reads into read_scratch"
+    );
+    assert!(
+        peak <= neovm_eval::emacs_core::eval::data::process_state::READ_SCRATCH_RETAIN_CAP,
+        "peak read_scratch capacity ({peak}) must stay <= READ_SCRATCH_RETAIN_CAP ({}) even at read-process-output-max=10485760000 (#896)",
+        neovm_eval::emacs_core::eval::data::process_state::READ_SCRATCH_RETAIN_CAP
+    );
+}
+
+#[test]
 fn adaptive_read_buffering_updates_delay_with_gnu_thresholds() {
     let _ctx = crate::test_utils::new_context();
     let mut processes = ProcessManager::new();

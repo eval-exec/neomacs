@@ -992,6 +992,21 @@ pub enum ChildOutputReader {
     Injected(pipe_exit_test_support::PipeReader),
 }
 
+impl ChildOutputReader {
+    /// Raw OS file descriptor when backed directly by an OS pipe/file rather
+    /// than a test-injected `Read` wrapper.
+    #[cfg(unix)]
+    pub fn raw_os_fd(&self) -> Option<std::os::unix::io::RawFd> {
+        use std::os::unix::io::AsRawFd;
+        match self {
+            Self::Stdout(file) => Some(file.as_raw_fd()),
+            Self::Shared(pipe) => Some(pipe.as_raw_fd()),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Injected(_) => None,
+        }
+    }
+}
+
 /// Test-only injected reader used by the re-homed system pipe tests.
 ///
 /// The evaluator owns [`ChildOutputReader`], so the injection type must live
@@ -1285,7 +1300,7 @@ pub struct ProcessIdState {
     /// buffer (64 KiB by default, up to 1 MiB+). Kept inside boxed
     /// `ProcessIdState` so `ProcessManager`'s pinned size in `Context` is
     /// unchanged.
-    pub(crate) read_scratch: Vec<u8>,
+    pub(crate) read_scratch: ProcessReadScratch,
 }
 
 /// Opaque, thread-safe handle a cross-thread producer uses to wake the blocked
@@ -3702,7 +3717,7 @@ impl ProcessManager {
                 armed_retired_processes: std::collections::HashSet::new(),
                 must_force_major: std::collections::HashSet::new(),
                 armed_retired_generation: None,
-                read_scratch: Vec::new(),
+                read_scratch: ProcessReadScratch::new(),
             }),
             process_tick: 0,
             default_read_config: ProcessReadConfig::default(),
@@ -4188,8 +4203,20 @@ impl ProcessManager {
     pub fn process_and_read_scratch_mut(
         &mut self,
         id: ProcessId,
-    ) -> Option<(&mut Process, &mut Vec<u8>)> {
+    ) -> Option<(&mut Process, &mut ProcessReadScratch)> {
         Some((self.processes.get_mut(&id)?, &mut self.ids.read_scratch))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn read_scratch_capacity_for_test(&self) -> usize {
+        self.ids.read_scratch.capacity()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn read_scratch_peak_capacity_for_test(&self) -> usize {
+        self.ids.read_scratch.peak_capacity_for_test()
     }
 }
 
@@ -4200,6 +4227,50 @@ impl ProcessManager {
 /// tens of megabytes for the rest of the session.
 pub const READ_SCRATCH_RETAIN_CAP: usize = 1024 * 1024;
 
+/// Reusable process-output read scratch owned by [`ProcessIdState`].
+///
+/// Tracks high-water peak capacity under `test` / `test-support` so regression
+/// tests can verify transient allocations stayed bounded even though
+/// [`ReadScratchGuard`] / [`UninitReadScratchGuard`] shrink oversized buffers
+/// back to [`READ_SCRATCH_RETAIN_CAP`] on drop.
+#[derive(Default)]
+pub struct ProcessReadScratch {
+    buf: Vec<u8>,
+    #[cfg(any(test, feature = "test-support"))]
+    peak_capacity: usize,
+}
+
+impl ProcessReadScratch {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            buf: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            peak_capacity: 0,
+        }
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    #[inline]
+    pub fn peak_capacity_for_test(&self) -> usize {
+        self.peak_capacity
+    }
+
+    #[inline]
+    fn record_peak_capacity(&mut self) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.peak_capacity = self.peak_capacity.max(self.buf.capacity());
+        }
+    }
+}
+
 /// Scoped lease over `ProcessIdState::read_scratch` of exact length `read_len`.
 ///
 /// Reuses the underlying `Vec<u8>` without reallocating for normal reads
@@ -4207,16 +4278,17 @@ pub const READ_SCRATCH_RETAIN_CAP: usize = 1024 * 1024;
 /// back to `READ_SCRATCH_RETAIN_CAP` so one-off huge `read-process-output-max`
 /// spikes cannot remain pinned across early returns or idle periods.
 pub struct ReadScratchGuard<'a> {
-    scratch: &'a mut Vec<u8>,
+    scratch: &'a mut ProcessReadScratch,
     read_len: usize,
 }
 
 impl<'a> ReadScratchGuard<'a> {
     #[inline]
-    pub fn acquire(scratch: &'a mut Vec<u8>, read_len: usize) -> Self {
-        if scratch.len() < read_len {
-            scratch.resize(read_len, 0);
+    pub fn acquire(scratch: &'a mut ProcessReadScratch, read_len: usize) -> Self {
+        if scratch.buf.len() < read_len {
+            scratch.buf.resize(read_len, 0);
         }
+        scratch.record_peak_capacity();
         Self { scratch, read_len }
     }
 }
@@ -4226,23 +4298,88 @@ impl std::ops::Deref for ReadScratchGuard<'_> {
 
     #[inline]
     fn deref(&self) -> &[u8] {
-        &self.scratch[..self.read_len]
+        &self.scratch.buf[..self.read_len]
     }
 }
 
 impl std::ops::DerefMut for ReadScratchGuard<'_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.scratch[..self.read_len]
+        &mut self.scratch.buf[..self.read_len]
     }
 }
 
 impl Drop for ReadScratchGuard<'_> {
     #[inline]
     fn drop(&mut self) {
-        if self.scratch.capacity() > READ_SCRATCH_RETAIN_CAP {
-            self.scratch.truncate(READ_SCRATCH_RETAIN_CAP);
-            self.scratch.shrink_to(READ_SCRATCH_RETAIN_CAP);
+        if self.scratch.buf.capacity() > READ_SCRATCH_RETAIN_CAP {
+            self.scratch.buf.truncate(READ_SCRATCH_RETAIN_CAP);
+            self.scratch.buf.shrink_to(READ_SCRATCH_RETAIN_CAP);
+        }
+    }
+}
+
+/// Scoped uninitialized lease over `ProcessIdState::read_scratch` for raw OS
+/// reads (`read(2)`).
+///
+/// Reserves `capacity_len` bytes without zero-filling them, exposes the
+/// writable buffer as `&mut [MaybeUninit<u8>]`, and only exposes initialized
+/// bytes via [`Self::assume_init_prefix`] after the OS syscall reports how
+/// many bytes were written (#896). On drop, trims any oversized capacity back
+/// to `READ_SCRATCH_RETAIN_CAP` (#625).
+pub struct UninitReadScratchGuard<'a> {
+    scratch: &'a mut ProcessReadScratch,
+    capacity_len: usize,
+}
+
+impl<'a> UninitReadScratchGuard<'a> {
+    #[inline]
+    pub fn acquire(scratch: &'a mut ProcessReadScratch, capacity_len: usize) -> Self {
+        scratch.buf.clear();
+        if scratch.buf.capacity() < capacity_len {
+            scratch.buf.reserve_exact(capacity_len);
+        }
+        scratch.record_peak_capacity();
+        Self {
+            scratch,
+            capacity_len,
+        }
+    }
+
+    #[inline]
+    pub fn capacity_len(&self) -> usize {
+        self.capacity_len
+    }
+
+    #[inline]
+    pub fn uninit_slice_mut(&mut self) -> &mut [std::mem::MaybeUninit<u8>] {
+        &mut self.scratch.buf.spare_capacity_mut()[..self.capacity_len]
+    }
+
+    /// View the first `written` bytes as an initialized slice.
+    ///
+    /// # Safety
+    /// The caller must guarantee that the OS or writer initialized the first
+    /// `written` bytes of [`Self::uninit_slice_mut`] and `written <= self.capacity_len()`.
+    #[inline]
+    pub unsafe fn assume_init_prefix(&self, written: usize) -> &[u8] {
+        assert!(
+            written <= self.capacity_len,
+            "assume_init_prefix written ({written}) exceeds capacity_len ({})",
+            self.capacity_len
+        );
+        // SAFETY: caller guarantees the first `written` bytes are initialized
+        // and `written <= self.capacity_len <= self.scratch.buf.capacity()`.
+        unsafe { std::slice::from_raw_parts(self.scratch.buf.as_ptr(), written) }
+    }
+}
+
+impl Drop for UninitReadScratchGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        self.scratch.buf.clear();
+        if self.scratch.buf.capacity() > READ_SCRATCH_RETAIN_CAP {
+            self.scratch.buf.shrink_to(READ_SCRATCH_RETAIN_CAP);
         }
     }
 }
@@ -5532,11 +5669,13 @@ mod serial_cancel_order {
 
 #[cfg(test)]
 mod read_scratch_guard_tests {
-    use super::{READ_SCRATCH_RETAIN_CAP, ReadScratchGuard};
+    use super::{
+        ProcessReadScratch, READ_SCRATCH_RETAIN_CAP, ReadScratchGuard, UninitReadScratchGuard,
+    };
 
     #[test]
     fn normal_reads_reuse_scratch_without_shrinking() {
-        let mut scratch = Vec::new();
+        let mut scratch = ProcessReadScratch::new();
         let ptr = {
             let mut buf = ReadScratchGuard::acquire(&mut scratch, 64 * 1024);
             assert_eq!(buf.len(), 64 * 1024);
@@ -5546,6 +5685,7 @@ mod read_scratch_guard_tests {
         let cap_after_first = scratch.capacity();
         assert!(cap_after_first >= 64 * 1024);
         assert!(cap_after_first <= READ_SCRATCH_RETAIN_CAP);
+        assert_eq!(scratch.peak_capacity_for_test(), cap_after_first);
 
         let ptr_second = {
             let buf = ReadScratchGuard::acquire(&mut scratch, 4096);
@@ -5558,7 +5698,7 @@ mod read_scratch_guard_tests {
 
     #[test]
     fn oversized_read_spike_shrinks_back_to_retain_cap_on_drop() {
-        let mut scratch = Vec::new();
+        let mut scratch = ProcessReadScratch::new();
         let spike_len = READ_SCRATCH_RETAIN_CAP * 4;
         {
             let mut buf = ReadScratchGuard::acquire(&mut scratch, spike_len);
@@ -5566,15 +5706,71 @@ mod read_scratch_guard_tests {
             buf[spike_len - 1] = b'z';
         }
         assert!(
+            scratch.peak_capacity_for_test() >= spike_len,
+            "peak_capacity must record the transient spike even after drop shrinks"
+        );
+        assert!(
             scratch.capacity() <= READ_SCRATCH_RETAIN_CAP,
             "expected capacity <= {}, got {}",
             READ_SCRATCH_RETAIN_CAP,
             scratch.capacity()
         );
-        assert!(scratch.len() <= READ_SCRATCH_RETAIN_CAP);
+        assert!(scratch.buf.len() <= READ_SCRATCH_RETAIN_CAP);
 
         // Subsequent normal read works cleanly on the retained buffer.
         let buf = ReadScratchGuard::acquire(&mut scratch, 64 * 1024);
         assert_eq!(buf.len(), 64 * 1024);
+    }
+
+    #[test]
+    fn uninit_guard_skips_zero_fill_and_exposes_only_written_prefix() {
+        let mut scratch = ProcessReadScratch {
+            buf: vec![0xA5u8; 4096],
+            peak_capacity: 4096,
+        };
+        let ptr_before = scratch.buf.as_ptr();
+        {
+            let mut guard = UninitReadScratchGuard::acquire(&mut scratch, 4096);
+            assert_eq!(guard.capacity_len(), 4096);
+            let slot = guard.uninit_slice_mut();
+            assert_eq!(slot.len(), 4096);
+            // Untouched tail must not have been zero-filled on acquire.
+            // SAFETY: all 4096 bytes were initialized to 0xA5 above.
+            assert_eq!(unsafe { slot[4095].assume_init() }, 0xA5);
+            for (dst, &byte) in slot.iter_mut().zip(b"hello") {
+                dst.write(byte);
+            }
+            // SAFETY: first 5 bytes were just written above.
+            let prefix = unsafe { guard.assume_init_prefix(5) };
+            assert_eq!(prefix, b"hello");
+        }
+        assert_eq!(scratch.buf.len(), 0);
+        assert_eq!(scratch.buf.as_ptr(), ptr_before);
+        assert_eq!(scratch.capacity(), 4096);
+        assert_eq!(scratch.peak_capacity_for_test(), 4096);
+    }
+
+    #[test]
+    fn uninit_guard_shrinks_oversized_spike_back_to_retain_cap_on_drop() {
+        let mut scratch = ProcessReadScratch::new();
+        let spike_len = READ_SCRATCH_RETAIN_CAP * 4;
+        {
+            let mut guard = UninitReadScratchGuard::acquire(&mut scratch, spike_len);
+            assert_eq!(guard.capacity_len(), spike_len);
+            guard.uninit_slice_mut()[0].write(b'q');
+            // SAFETY: byte 0 was just initialized.
+            assert_eq!(unsafe { guard.assume_init_prefix(1) }, b"q");
+        }
+        assert_eq!(scratch.buf.len(), 0);
+        assert!(
+            scratch.peak_capacity_for_test() >= spike_len,
+            "peak_capacity must capture oversized transient allocations"
+        );
+        assert!(
+            scratch.capacity() <= READ_SCRATCH_RETAIN_CAP,
+            "expected capacity <= {}, got {}",
+            READ_SCRATCH_RETAIN_CAP,
+            scratch.capacity()
+        );
     }
 }

@@ -1456,6 +1456,86 @@ pub(super) fn process_read_buffer_len(proc: &Process) -> usize {
     proc.readmax.clamp(1, READ_PROCESS_OUTPUT_MAX_CEILING)
 }
 
+/// Choose the uninitialized buffer size for a raw-fd Unix read of up to
+/// `read_len` bytes.
+///
+/// For `read_len <= READ_SCRATCH_RETAIN_CAP` (1 MiB), returns `read_len`
+/// directly so normal reads incur no extra syscall and reuse the retained
+/// scratch buffer in place. For huge `read-process-output-max` settings
+/// (`read_len > READ_SCRATCH_RETAIN_CAP`, up to `i32::MAX`), queries
+/// `FIONREAD` so small/normal chunks reuse the retained 1 MiB scratch instead
+/// of mapping/unmapping up to 2 GiB on every read, while a genuine multi-MiB
+/// burst still drains up to `avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)`
+/// in a single `read(2)` syscall (#896).
+#[cfg(unix)]
+fn raw_fd_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
+    if read_len <= READ_SCRATCH_RETAIN_CAP {
+        return read_len;
+    }
+    let mut avail: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
+    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
+    if rc == 0 {
+        let avail = avail.max(0) as usize;
+        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
+    } else {
+        read_len
+    }
+}
+
+/// Choose the initialized buffer size for a Unix datagram `recv_from`.
+///
+/// Unlike [`raw_fd_read_target_len`] (which feeds uninitialized `libc::read`),
+/// `UnixDatagram::recv_from` takes an initialized `&mut [u8]` from
+/// `ReadScratchGuard::acquire`. If `FIONREAD` fails, fall back to
+/// `READ_SCRATCH_RETAIN_CAP` rather than zero-filling `read_len` (up to 2 GiB).
+#[cfg(unix)]
+fn unix_datagram_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
+    if read_len <= READ_SCRATCH_RETAIN_CAP {
+        return read_len;
+    }
+    let mut avail: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
+    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
+    if rc == 0 {
+        let avail = avail.max(0) as usize;
+        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
+    } else {
+        READ_SCRATCH_RETAIN_CAP
+    }
+}
+
+/// Read up to `buf.len()` bytes from `fd` into uninitialized memory via `libc::read`.
+///
+/// Retries on `EINTR` to match GNU `emacs_read` (`src/sysdep.c:2764-2790`) so
+/// signals (`SIGCHLD`, `SIGALRM`, `SIGWINCH`, `SIGPROF`) cannot be misclassified
+/// as terminal read errors that retire the process and drop unread bytes.
+///
+/// On `Ok(n)`, the OS initialized the first `n <= buf.len()` bytes of `buf`.
+#[cfg(unix)]
+fn read_raw_fd_uninit(
+    fd: std::os::unix::io::RawFd,
+    buf: &mut [std::mem::MaybeUninit<u8>],
+) -> std::io::Result<usize> {
+    #[cfg(target_os = "macos")]
+    let max_count = (i32::MAX as usize).min(buf.len());
+    #[cfg(not(target_os = "macos"))]
+    let max_count = (isize::MAX as usize).min(buf.len());
+    loop {
+        // SAFETY: `buf.as_mut_ptr()` is valid for writes of `max_count` bytes and
+        // `libc::read` never reads uninitialized buffer memory.
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), max_count) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(n as usize);
+    }
+}
+
 /// GNU `create_process` enlarges the child's stdout pipe to the process's
 /// `readmax` (`src/process.c:2223-2227`) so that a single `read_process_output`
 /// read can fill the whole `read-process-output-max` buffer.
@@ -5493,32 +5573,114 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        let mut buf = ReadScratchGuard::acquire(scratch, read_len);
-        let full_read_len = buf.len();
-        #[cfg(windows)]
-        let result = {
-            match peek_child_output_readiness(stdout) {
-                Ok(Some(0)) => Err(std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "child pipe has no data available",
-                )),
-                Ok(Some(available)) => stdout.read(&mut buf[..available.min(read_len)]),
-                Ok(None) => Ok(0),
-                Err(error) => Err(error),
+        #[cfg(unix)]
+        {
+            if let Some(fd) = stdout.raw_os_fd() {
+                let target_len = raw_fd_read_target_len(fd, read_len);
+                let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+                let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+                let outcome = ProcessReadOutcome::from_stream_read(&result);
+                let bytes = match outcome {
+                    ProcessReadOutcome::Bytes(n) => {
+                        // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                        // initialized the first `n <= buf.capacity_len()` bytes.
+                        unsafe { buf.assume_init_prefix(n) }
+                    }
+                    _ => &[],
+                };
+                return process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    outcome,
+                    bytes,
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                );
             }
-        };
-        #[cfg(not(windows))]
-        let result = stdout.read(&mut buf);
-        process_output_read_from_io_result(
-            proc,
-            coding_systems,
-            destination,
-            ProcessReadOutcome::from_stream_read(&result),
-            &buf,
-            full_read_len,
-            mode,
-            global_null_inhibition,
-        )
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = stdout.read(&mut buf);
+            return process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            );
+        }
+
+        #[cfg(windows)]
+        {
+            match peek_child_output_readiness(stdout) {
+                Ok(Some(0)) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::WouldBlock,
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+                Ok(Some(available)) => {
+                    let target_len = available.min(read_len);
+                    let mut buf = ReadScratchGuard::acquire(scratch, target_len);
+                    let result = stdout.read(&mut buf);
+                    process_output_read_from_io_result(
+                        proc,
+                        coding_systems,
+                        destination,
+                        ProcessReadOutcome::from_stream_read(&result),
+                        &buf,
+                        read_len,
+                        mode,
+                        global_null_inhibition,
+                    )
+                }
+                Ok(None) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::EndOfStream,
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+                Err(error) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::from_stream_read(&Err(error)),
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+            }
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = stdout.read(&mut buf);
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
+        }
     }
 
     /// Read available output from a serial process's device.
@@ -5543,19 +5705,50 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        let mut buf = ReadScratchGuard::acquire(scratch, read_len);
-        let full_read_len = buf.len();
-        let result = port.read(&mut buf);
-        process_output_read_from_io_result(
-            proc,
-            coding_systems,
-            destination,
-            ProcessReadOutcome::from_stream_read(&result),
-            &buf,
-            full_read_len,
-            mode,
-            global_null_inhibition,
-        )
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let fd = port.0.fd.as_raw_fd();
+            let target_len = raw_fd_read_target_len(fd, read_len);
+            let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+            let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+            let outcome = ProcessReadOutcome::from_stream_read(&result);
+            let bytes = match outcome {
+                ProcessReadOutcome::Bytes(n) => {
+                    // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                    // initialized the first `n <= buf.capacity_len()` bytes.
+                    unsafe { buf.assume_init_prefix(n) }
+                }
+                _ => &[],
+            };
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                outcome,
+                bytes,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
+        }
+
+        #[cfg(not(unix))]
+        {
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = port.read(&mut buf);
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
+        }
     }
 
     /// Read available output from a PTY master reader.
@@ -5573,12 +5766,12 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
         let read_len = process_read_buffer_len(proc);
+        let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
         let Some(reader) = proc.pty_reader_mut() else {
             return ProcessBytesRead::NoSource;
         };
 
-        let mut buf = ReadScratchGuard::acquire(scratch, read_len);
-        let full_read_len = buf.len();
+        let mut buf = ReadScratchGuard::acquire(scratch, init_len);
         let result = reader.read(&mut buf);
         process_output_read_from_io_result(
             proc,
@@ -5586,7 +5779,7 @@ impl SystemProcessExt for ProcessManager {
             destination,
             ProcessReadOutcome::from_pty_read(&result),
             &buf,
-            full_read_len,
+            read_len,
             mode,
             global_null_inhibition,
         )
@@ -5609,8 +5802,8 @@ impl SystemProcessExt for ProcessManager {
         }
         let read_len = process_read_buffer_len(proc);
         if let Some(tls) = proc.live_io_mut().tls_stream_mut() {
-            let mut buf = ReadScratchGuard::acquire(scratch, read_len);
-            let full_read_len = buf.len();
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
             let result = tls.read_process_output(&mut buf);
             let read = process_output_read_from_io_result(
                 proc,
@@ -5618,7 +5811,7 @@ impl SystemProcessExt for ProcessManager {
                 destination,
                 ProcessReadOutcome::from_stream_read(&result),
                 &buf,
-                full_read_len,
+                read_len,
                 mode,
                 global_null_inhibition,
             );
@@ -5626,6 +5819,41 @@ impl SystemProcessExt for ProcessManager {
         }
 
         if proc.live_io().network_socket().is_some() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::io::AsRawFd;
+                let stream_fd = match &**proc.live_io().network_socket().expect("checked above") {
+                    NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
+                    NetworkSocket::SeqpacketStream(socket) => Some(socket.as_raw_fd()),
+                    NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
+                    _ => None,
+                };
+                if let Some(fd) = stream_fd {
+                    let target_len = raw_fd_read_target_len(fd, read_len);
+                    let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+                    let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+                    let outcome = ProcessReadOutcome::from_stream_read(&result);
+                    let bytes = match outcome {
+                        ProcessReadOutcome::Bytes(n) => {
+                            // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                            // initialized the first `n <= buf.capacity_len()` bytes.
+                            unsafe { buf.assume_init_prefix(n) }
+                        }
+                        _ => &[],
+                    };
+                    return process_output_read_from_io_result(
+                        proc,
+                        coding_systems,
+                        destination,
+                        outcome,
+                        bytes,
+                        read_len,
+                        mode,
+                        global_null_inhibition,
+                    );
+                }
+            }
+
             enum RawNetworkRead {
                 Stream(std::io::Result<usize>),
                 Udp(std::io::Result<(usize, SocketAddr)>),
@@ -5634,8 +5862,24 @@ impl SystemProcessExt for ProcessManager {
                 Unsupported,
             }
 
-            let mut buf = ReadScratchGuard::acquire(scratch, read_len);
-            let full_read_len = buf.len();
+            let init_len = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::io::AsRawFd;
+                    match &**proc.live_io().network_socket().expect("checked above") {
+                        NetworkSocket::UnixDatagram(socket) => {
+                            unix_datagram_read_target_len(socket.as_raw_fd(), read_len)
+                        }
+                        _ => read_len.min(READ_SCRATCH_RETAIN_CAP),
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    read_len.min(READ_SCRATCH_RETAIN_CAP)
+                }
+            };
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let full_read_len = read_len;
             let raw_read = {
                 let socket = proc.live_io().network_socket().expect("checked above");
                 match socket.read_stream_output(&mut buf) {
@@ -9935,5 +10179,123 @@ mod borrowed_fd_tests {
             "B5 poller-registration soundness violations:\n{}",
             violations.join("\n")
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod raw_fd_uninit_read_tests {
+    use super::{
+        ProcessReadScratch, READ_SCRATCH_RETAIN_CAP, UninitReadScratchGuard, read_raw_fd_uninit,
+        unix_datagram_read_target_len,
+    };
+    use std::io::Write;
+    use std::os::unix::io::AsRawFd;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    static SIGUSR1_DELIVERIES: AtomicUsize = AtomicUsize::new(0);
+    static READER_READY: AtomicBool = AtomicBool::new(false);
+    static READER_DONE: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn record_sigusr1(_sig: libc::c_int) {
+        SIGUSR1_DELIVERIES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn read_raw_fd_uninit_retries_after_real_eintr_signal() {
+        let (reader, mut writer) = os_pipe::pipe().expect("create pipe");
+        SIGUSR1_DELIVERIES.store(0, Ordering::SeqCst);
+        READER_READY.store(false, Ordering::SeqCst);
+        READER_DONE.store(false, Ordering::SeqCst);
+
+        // Install a SIGUSR1 handler WITHOUT SA_RESTART so pthread_kill
+        // genuinely interrupts the blocked libc::read with EINTR.
+        let mut prev_action: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut new_action: libc::sigaction = unsafe { std::mem::zeroed() };
+        new_action.sa_sigaction = record_sigusr1 as *const () as usize;
+        new_action.sa_flags = 0;
+        // SAFETY: installing a minimal async-signal-safe handler (single atomic
+        // increment) for SIGUSR1 in this isolated test process and restoring
+        // `prev_action` only after the sender thread has joined.
+        assert_eq!(
+            unsafe { libc::sigemptyset(&mut new_action.sa_mask) },
+            0,
+            "sigemptyset failed"
+        );
+        assert_eq!(
+            unsafe { libc::sigaction(libc::SIGUSR1, &new_action, &mut prev_action) },
+            0,
+            "sigaction install failed"
+        );
+
+        let reader_tid = unsafe { libc::pthread_self() } as usize;
+        let sender = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            // Bounded ready-handshake: wait until the reader thread is about to
+            // enter read(2) instead of sleeping a fixed duration.
+            while !READER_READY.load(Ordering::Acquire) && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            // Re-send SIGUSR1 in a bounded loop until at least two deliveries
+            // have been observed (guaranteeing at least one lands while the
+            // reader is blocked inside read(2), since the pipe remains empty
+            // until write_all below) or the reader exits early.
+            let mut sent = 0usize;
+            while !READER_DONE.load(Ordering::Acquire)
+                && SIGUSR1_DELIVERIES.load(Ordering::Acquire) < 2
+                && sent < 64
+                && Instant::now() < deadline
+            {
+                // SAFETY: `reader_tid` is the live parent thread until after
+                // `sender.join()` below.
+                let rc =
+                    unsafe { libc::pthread_kill(reader_tid as libc::pthread_t, libc::SIGUSR1) };
+                assert_eq!(rc, 0, "pthread_kill(SIGUSR1) failed");
+                sent += 1;
+                let spin_until = Instant::now() + Duration::from_millis(2);
+                while !READER_DONE.load(Ordering::Acquire)
+                    && SIGUSR1_DELIVERIES.load(Ordering::Acquire) < sent
+                    && Instant::now() < spin_until
+                {
+                    std::thread::yield_now();
+                }
+            }
+            let _ = writer.write_all(b"after-eintr");
+        });
+
+        let mut scratch = ProcessReadScratch::new();
+        let mut guard = UninitReadScratchGuard::acquire(&mut scratch, 64);
+        READER_READY.store(true, Ordering::Release);
+        let result = read_raw_fd_uninit(reader.as_raw_fd(), guard.uninit_slice_mut());
+        READER_DONE.store(true, Ordering::Release);
+
+        // Join the sender BEFORE restoring the previous SIGUSR1 disposition so
+        // no late pthread_kill can ever hit SIG_DFL.
+        sender.join().expect("sender thread panicked");
+        // SAFETY: `prev_action` was populated by the sigaction call above, and
+        // `sender` has joined so no more SIGUSR1 signals will be sent.
+        unsafe {
+            libc::sigaction(libc::SIGUSR1, &prev_action, std::ptr::null_mut());
+        }
+
+        assert!(
+            SIGUSR1_DELIVERIES.load(Ordering::SeqCst) >= 1,
+            "expected SIGUSR1 to fire during read_raw_fd_uninit"
+        );
+        let n = result.expect("read_raw_fd_uninit must retry EINTR and succeed");
+        // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`.
+        let bytes = unsafe { guard.assume_init_prefix(n) };
+        assert_eq!(bytes, b"after-eintr");
+    }
+
+    #[test]
+    fn unix_datagram_target_len_caps_on_fionread_error() {
+        // An invalid fd (-1) causes ioctl(FIONREAD) to fail with EBADF; the
+        // helper must fall back to READ_SCRATCH_RETAIN_CAP rather than 2 GiB.
+        assert_eq!(
+            unix_datagram_read_target_len(-1, i32::MAX as usize),
+            READ_SCRATCH_RETAIN_CAP
+        );
+        assert_eq!(unix_datagram_read_target_len(-1, 4096), 4096);
     }
 }
