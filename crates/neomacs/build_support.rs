@@ -171,11 +171,12 @@ fn nearest_existing_directory(dir: Option<&Path>) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
-/// The `cargo:rerun-if-changed` line naming `path`.  Cargo splits directives
-/// at line breaks, so a path containing one cannot be watched at all: the
-/// remainder would be read as another instruction.  Leaving such a path out
-/// silently would keep the embedded dirty state stale, so it is an error.
-/// Surrounding whitespace is kept: Cargo does not trim the value.
+/// The `cargo:rerun-if-changed` line naming `path`.  Two kinds of path cannot
+/// be named at all, and each is an error rather than a path silently left out
+/// of the dirty state: one containing a line break, which Cargo would read as
+/// another instruction, and one ending in whitespace, which Cargo trims from
+/// the end of the directive so the file would be watched under another name.
+/// Leading and interior whitespace is kept verbatim.
 pub(crate) fn rerun_if_changed_directive(path: &Path) -> io::Result<String> {
     let path = path.to_str().ok_or_else(|| {
         io::Error::new(
@@ -187,6 +188,12 @@ pub(crate) fn rerun_if_changed_directive(path: &Path) -> io::Result<String> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("path {path:?} contains a line break, which would split the cargo directive"),
+        ));
+    }
+    if path.ends_with(char::is_whitespace) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("path {path:?} ends in whitespace, which Cargo trims from the directive"),
         ));
     }
     Ok(format!("cargo:rerun-if-changed={path}"))

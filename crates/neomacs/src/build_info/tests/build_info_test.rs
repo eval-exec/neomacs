@@ -343,12 +343,21 @@ fn rerun_directive_refuses_paths_cargo_would_misread() {
             .is_err()
     );
     assert!(build_support::rerun_if_changed_directive(Path::new("/repo/a\rb")).is_err());
-    // Cargo does not trim the value (verified on 1.96.1: touching " lead.txt"
-    // reruns, creating "lead.txt" does not), so surrounding whitespace names
-    // the file it spells and is emitted verbatim.
+    // Cargo trims the end of the directive (verified on 1.96.1: a watched
+    // "end.txt " is watched as "end.txt", which reran the script on every
+    // build while that name did not exist), so a path ending in whitespace
+    // would be watched under another name.
+    assert!(build_support::rerun_if_changed_directive(Path::new("/repo/lisp/end.el ")).is_err());
+    // Leading and interior whitespace are not trimmed (touching " lead.txt"
+    // reruns, creating "lead.txt" does not), so they name the file they spell
+    // and are emitted verbatim.
     assert_eq!(
         build_support::rerun_if_changed_directive(Path::new("/repo/lisp/ lead.el")).unwrap(),
         "cargo:rerun-if-changed=/repo/lisp/ lead.el"
+    );
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/a b.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/a b.el"
     );
 }
 
