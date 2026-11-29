@@ -1395,17 +1395,20 @@ fn imagep_matches_image_spec_shape() {
 #[test]
 fn xpm_imagep_validates_color_symbols_alist() {
     crate::test_utils::init_test_tracing();
-    let xpm_with = |color_symbols: Value| {
+    let spec_with = |kind: &'static str, color_symbols: Value| {
         Value::list(vec![
             Value::symbol("image"),
             Value::keyword(":type"),
-            Value::symbol("xpm"),
+            Value::symbol(kind),
             Value::keyword(":data"),
             Value::string("/* XPM */"),
             Value::keyword(":color-symbols"),
             color_symbols,
         ])
     };
+    let xpm_with = |color_symbols: Value| spec_with("xpm", color_symbols);
+    let png_with = |color_symbols: Value| spec_with("png", color_symbols);
+
     let valid = Value::list(vec![Value::cons(
         Value::string("col1"),
         Value::string("#999900"),
@@ -1416,45 +1419,282 @@ fn xpm_imagep_validates_color_symbols_alist() {
             .unwrap()
             .is_truthy()
     );
+    // Non-list atom, non-string car, non-string cdr, non-cons element, improper list.
     assert!(
         builtin_imagep(vec![xpm_with(Value::string("bad"))])
             .unwrap()
             .is_nil()
     );
+    let bad_car = Value::list(vec![Value::cons(
+        Value::fixnum(1),
+        Value::string("#999900"),
+    )]);
+    assert!(builtin_imagep(vec![xpm_with(bad_car)]).unwrap().is_nil());
     let bad_cdr = Value::list(vec![Value::cons(Value::string("col1"), Value::fixnum(1))]);
     assert!(builtin_imagep(vec![xpm_with(bad_cdr)]).unwrap().is_nil());
+    let non_cons = Value::list(vec![Value::string("col1")]);
+    assert!(builtin_imagep(vec![xpm_with(non_cons)]).unwrap().is_nil());
     let improper = Value::cons(
         Value::cons(Value::string("col1"), Value::string("#999900")),
         Value::string("tail"),
     );
     assert!(builtin_imagep(vec![xpm_with(improper)]).unwrap().is_nil());
+
+    // Circular `:color-symbols` on XPM must fail without hanging.
+    let circular = Value::cons(
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::NIL,
+    );
+    circular.set_cdr(circular);
+    assert!(
+        builtin_imagep(vec![xpm_with(circular)]).unwrap().is_nil(),
+        "circular :color-symbols on XPM must return nil"
+    );
+
+    // Duplicate `:color-symbols` on XPM must fail (GNU `parse_image_spec`).
+    let xpm_dup = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("xpm"),
+        Value::keyword(":data"),
+        Value::string("/* XPM */"),
+        Value::keyword(":color-symbols"),
+        Value::NIL,
+        Value::keyword(":color-symbols"),
+        Value::NIL,
+    ]);
+    assert!(
+        builtin_imagep(vec![xpm_dup]).unwrap().is_nil(),
+        "duplicate :color-symbols on XPM must return nil"
+    );
+    let xpm_dup_bad = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("xpm"),
+        Value::keyword(":data"),
+        Value::string("/* XPM */"),
+        Value::keyword(":color-symbols"),
+        Value::NIL,
+        Value::keyword(":color-symbols"),
+        Value::string("bad"),
+    ]);
+    assert!(
+        builtin_imagep(vec![xpm_dup_bad]).unwrap().is_nil(),
+        "duplicate :color-symbols on XPM (nil + invalid) must return nil"
+    );
+
+    // Non-XPM specs ignore `:color-symbols` (invalid, improper, circular, duplicate all return t).
+    assert!(
+        builtin_imagep(vec![png_with(Value::string("bad"))])
+            .unwrap()
+            .is_truthy()
+    );
+    let png_improper = Value::cons(
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::string("tail"),
+    );
+    assert!(
+        builtin_imagep(vec![png_with(png_improper)])
+            .unwrap()
+            .is_truthy()
+    );
+    let png_circular_before_type = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":color-symbols"),
+        circular,
+        Value::keyword(":type"),
+        Value::symbol("png"),
+        Value::keyword(":data"),
+        Value::string("x"),
+    ]);
+    assert!(
+        builtin_imagep(vec![png_with(circular)])
+            .unwrap()
+            .is_truthy(),
+        "circular :color-symbols on PNG must return t without hanging"
+    );
+    assert!(
+        builtin_imagep(vec![png_circular_before_type])
+            .unwrap()
+            .is_truthy(),
+        "circular :color-symbols before :type png must return t without hanging"
+    );
+    let png_dup = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("png"),
+        Value::keyword(":data"),
+        Value::string("x"),
+        Value::keyword(":color-symbols"),
+        Value::NIL,
+        Value::keyword(":color-symbols"),
+        Value::NIL,
+    ]);
+    assert!(builtin_imagep(vec![png_dup]).unwrap().is_truthy());
+
+    // Unibyte non-UTF-8 string cdr is still a valid Lisp string for GNU `xpm_valid_color_symbols_p`.
+    let unibyte_cdr = Value::list(vec![Value::cons(
+        Value::string("col1"),
+        Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
+            0xff,
+        ])),
+    )]);
+    assert!(
+        builtin_imagep(vec![xpm_with(unibyte_cdr)])
+            .unwrap()
+            .is_truthy()
+    );
 }
 
 #[test]
 fn xpm_color_symbols_extraction_preserves_order_and_distinguishes_requests() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
     crate::test_utils::init_test_tracing();
-    let make_spec = |c1: &str, c2: &str| {
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let hash_of = |req: &ImageResolveRequest| -> u64 {
+        let mut h = DefaultHasher::new();
+        req.hash(&mut h);
+        h.finish()
+    };
+    let make_spec = |entries: Vec<Value>| {
         Value::list(vec![
             Value::symbol("image"),
             Value::keyword(":type"),
             Value::symbol("xpm"),
             Value::keyword(":data"),
-            Value::string("/* XPM */"),
+            Value::string("/* XPM */\nstatic char *g[] = {\"1 1 1 1\", \"+ s col1\", \"+\"};"),
             Value::keyword(":color-symbols"),
-            Value::list(vec![
-                Value::cons(Value::string("col1"), Value::string(c1)),
-                Value::cons(Value::string("col2"), Value::string(c2)),
-            ]),
+            Value::list(entries),
         ])
     };
-    let s1 = make_spec("#999900", "#cccc00");
-    let s2 = make_spec("#000099", "#0000cc");
-    let syms1 = image_color_symbols_from_items(&list_to_vec(&s1).unwrap());
-    let syms2 = image_color_symbols_from_items(&list_to_vec(&s2).unwrap());
-    assert_eq!(syms1.lookup("col1"), Some("#999900"));
-    assert_eq!(syms1.lookup("col2"), Some("#cccc00"));
-    assert_eq!(syms2.lookup("col1"), Some("#000099"));
-    assert_ne!(syms1, syms2);
+
+    // 1. Duplicate keys preserve first-wins `Fassoc` order, and reversed order differs.
+    let dup_spec = make_spec(vec![
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::cons(Value::string("col1"), Value::string("#00ff00")),
+        Value::cons(Value::string("col2"), Value::string("#cccc00")),
+    ]);
+    let dup_syms = image_color_symbols_from_items(&list_to_vec(&dup_spec).unwrap());
+    assert_eq!(dup_syms.lookup("col1"), Some("#999900"));
+    assert_eq!(dup_syms.lookup("col2"), Some("#cccc00"));
+
+    let rev_spec = make_spec(vec![
+        Value::cons(Value::string("col2"), Value::string("#cccc00")),
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+    ]);
+    let fwd_spec = make_spec(vec![
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::cons(Value::string("col2"), Value::string("#cccc00")),
+    ]);
+    assert_ne!(
+        image_color_symbols_from_items(&list_to_vec(&fwd_spec).unwrap()),
+        image_color_symbols_from_items(&list_to_vec(&rev_spec).unwrap()),
+    );
+
+    // 2. Non-UTF-8 unibyte cdr on first entry shadows later entry (GNU `Fassoc`
+    //    stops at the first key and fails color resolution instead of hitting #00ff00).
+    let shadow_spec = make_spec(vec![
+        Value::cons(
+            Value::string("col1"),
+            Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
+                0xff,
+            ])),
+        ),
+        Value::cons(Value::string("col1"), Value::string("#00ff00")),
+    ]);
+    let shadow_syms = image_color_symbols_from_items(&list_to_vec(&shadow_spec).unwrap());
+    assert_eq!(
+        shadow_syms.lookup("col1"),
+        Some(""),
+        "non-UTF-8 first cdr must shadow later entry with empty unresolvable string"
+    );
+
+    // 3. Real `ImageResolveRequest`s with identical XPM `:data` and distinct
+    //    `:color-symbols` (the `gamegrid-colorize-glyph` per-cell contract)
+    //    must compare unequal and hash distinctly.
+    let yellow_spec = make_spec(vec![
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::cons(Value::string("col2"), Value::string("#cccc00")),
+    ]);
+    let yellow_spec_copy = make_spec(vec![
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::cons(Value::string("col2"), Value::string("#cccc00")),
+    ]);
+    let blue_spec = make_spec(vec![
+        Value::cons(Value::string("col1"), Value::string("#000099")),
+        Value::cons(Value::string("col2"), Value::string("#0000cc")),
+    ]);
+    let req_yellow =
+        image_resolve_request_from_spec(&yellow_spec, ImageScaleEnvironment::default(), (0, 0))
+            .expect("yellow XPM request");
+    let req_yellow_copy = image_resolve_request_from_spec(
+        &yellow_spec_copy,
+        ImageScaleEnvironment::default(),
+        (0, 0),
+    )
+    .expect("yellow copy XPM request");
+    let req_blue =
+        image_resolve_request_from_spec(&blue_spec, ImageScaleEnvironment::default(), (0, 0))
+            .expect("blue XPM request");
+
+    assert_eq!(req_yellow, req_yellow_copy);
+    assert_eq!(hash_of(&req_yellow), hash_of(&req_yellow_copy));
+    assert_ne!(req_yellow, req_blue);
+    assert_ne!(hash_of(&req_yellow), hash_of(&req_blue));
+    assert_eq!(req_yellow.color_symbols.lookup("col1"), Some("#999900"));
+    assert_eq!(req_blue.color_symbols.lookup("col1"), Some("#000099"));
+
+    // 4. Non-XPM specs ignore `:color-symbols` (even valid or circular) and
+    //    circular `:color-symbols` on XPM terminates safely with empty symbols.
+    let circular = Value::cons(
+        Value::cons(Value::string("col1"), Value::string("#999900")),
+        Value::NIL,
+    );
+    circular.set_cdr(circular);
+    let png_valid_syms = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("png"),
+        Value::keyword(":data"),
+        Value::string("x"),
+        Value::keyword(":color-symbols"),
+        Value::list(vec![Value::cons(
+            Value::string("col1"),
+            Value::string("#999900"),
+        )]),
+    ]);
+    assert!(
+        image_color_symbols_from_items(&list_to_vec(&png_valid_syms).unwrap()).is_empty(),
+        "non-XPM specs must not populate color_symbols"
+    );
+    let png_circular_syms = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("png"),
+        Value::keyword(":data"),
+        Value::string("x"),
+        Value::keyword(":color-symbols"),
+        circular,
+    ]);
+    assert!(
+        image_color_symbols_from_items(&list_to_vec(&png_circular_syms).unwrap()).is_empty(),
+        "non-XPM circular :color-symbols must return empty without hanging"
+    );
+    let xpm_circular_syms = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("xpm"),
+        Value::keyword(":data"),
+        Value::string("/* XPM */"),
+        Value::keyword(":color-symbols"),
+        circular,
+    ]);
+    assert!(
+        image_color_symbols_from_items(&list_to_vec(&xpm_circular_syms).unwrap()).is_empty(),
+        "XPM circular :color-symbols must return empty without hanging"
+    );
 }
 
 #[test]
