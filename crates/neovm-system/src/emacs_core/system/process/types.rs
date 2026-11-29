@@ -1505,6 +1505,27 @@ fn unix_datagram_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) 
     }
 }
 
+/// Non-blocking readiness check (`poll(fd, POLLIN, 0)`) matching GNU's
+/// `FD_ISSET(channel, &Available)` gate (`src/process.c:5993`) before
+/// allocating/acquiring the read scratch or invoking `accept`/`read` on an
+/// idle descriptor (#897).
+///
+/// Returns `false` only when `poll` returns `0` (definitively idle). Any
+/// readiness/hangup/error bit (`revents != 0`) or a `poll` error (e.g.
+/// `EINTR`) returns `true` so real data, EOF, or errors are never suppressed.
+#[cfg(unix)]
+fn fd_poll_ready_for_read(fd: std::os::unix::io::RawFd) -> bool {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
+    // never blocks.
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc != 0
+}
+
 /// Read up to `buf.len()` bytes from `fd` into uninitialized memory via `libc::read`.
 ///
 /// Retries on `EINTR` to match GNU `emacs_read` (`src/sysdep.c:2764-2790`) so
@@ -5576,6 +5597,9 @@ impl SystemProcessExt for ProcessManager {
         #[cfg(unix)]
         {
             if let Some(fd) = stdout.raw_os_fd() {
+                if !fd_poll_ready_for_read(fd) {
+                    return ProcessBytesRead::WouldBlock;
+                }
                 let target_len = raw_fd_read_target_len(fd, read_len);
                 let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
                 let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
@@ -5709,6 +5733,9 @@ impl SystemProcessExt for ProcessManager {
         {
             use std::os::unix::io::AsRawFd;
             let fd = port.0.fd.as_raw_fd();
+            if !fd_poll_ready_for_read(fd) {
+                return ProcessBytesRead::WouldBlock;
+            }
             let target_len = raw_fd_read_target_len(fd, read_len);
             let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
             let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
@@ -5819,6 +5846,18 @@ impl SystemProcessExt for ProcessManager {
         }
 
         if proc.live_io().network_socket().is_some() {
+            // GNU src/process.c:6006-6011: a listening server socket accepts
+            // connections and is never read via read_process_output. Return
+            // before touching the read scratch (#897).
+            if proc
+                .live_io()
+                .network_socket()
+                .expect("checked above")
+                .is_listener()
+            {
+                return ProcessBytesRead::WouldBlock;
+            }
+
             #[cfg(unix)]
             {
                 use std::os::unix::io::AsRawFd;
@@ -5829,6 +5868,9 @@ impl SystemProcessExt for ProcessManager {
                     _ => None,
                 };
                 if let Some(fd) = stream_fd {
+                    if !fd_poll_ready_for_read(fd) {
+                        return ProcessBytesRead::WouldBlock;
+                    }
                     let target_len = raw_fd_read_target_len(fd, read_len);
                     let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
                     let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
@@ -5851,6 +5893,17 @@ impl SystemProcessExt for ProcessManager {
                         mode,
                         global_null_inhibition,
                     );
+                }
+
+                let datagram_fd = match &**proc.live_io().network_socket().expect("checked above") {
+                    NetworkSocket::UdpSocket(socket) => Some(socket.as_raw_fd()),
+                    NetworkSocket::UnixDatagram(socket) => Some(socket.as_raw_fd()),
+                    _ => None,
+                };
+                if let Some(fd) = datagram_fd
+                    && !fd_poll_ready_for_read(fd)
+                {
+                    return ProcessBytesRead::WouldBlock;
                 }
             }
 
@@ -7244,6 +7297,23 @@ impl SystemProcessExt for ProcessManager {
         }
 
         let mut accepted = Vec::new();
+
+        #[cfg(unix)]
+        {
+            let listener_fd = self.get(id).and_then(|server| {
+                match server.live_io().network_socket().map(|s| &**s) {
+                    Some(NetworkSocket::TcpListener(listener)) => Some(listener.as_raw_fd()),
+                    Some(NetworkSocket::SeqpacketListener(listener)) => Some(listener.as_raw_fd()),
+                    Some(NetworkSocket::UnixListener(listener)) => Some(listener.as_raw_fd()),
+                    _ => None,
+                }
+            });
+            match listener_fd {
+                Some(fd) if !fd_poll_ready_for_read(fd) => return Ok(accepted),
+                None => return Ok(accepted),
+                Some(_) => {}
+            }
+        }
 
         loop {
             let accepted_socket = {
@@ -9642,52 +9712,64 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 continue;
             }
 
-            self.sync_process_read_config_from_visible_variables();
-            let (processes, mut buffers) = self.processes_and_buffer_view_mut();
-            let accepted = processes.accept_network_server_connections(&mut buffers, pid)?;
-            for event in &accepted {
-                self.setup_process_output_descriptor(event.client_id)?;
-            }
-            // The events' log/sentinel closures live only in this Rust Vec
-            // while earlier callbacks run arbitrary Lisp; a log function
-            // that set-process-sentinel's or delete-process's a connection
-            // unlinks a later event's closure from the process table (its
-            // only root), and a GC frees it before its dispatch. Thread the
-            // Values onto one rooted heap list for the loop's span.
-            let mut accepted_holder = Value::NIL;
-            for event in accepted.iter().rev() {
-                accepted_holder =
-                    Value::cons(event.log, Value::cons(event.sentinel, accepted_holder));
-            }
-            let accepted_root_scope = self.save_specpdl_roots();
-            self.push_specpdl_root(accepted_holder);
-            let accepted_result = (|| -> Result<(), Flow> {
-                for event in accepted {
-                    // GNU `server_accept_connection` runs inside the wait; the
-                    // accept (and its "open from" sentinel) never terminates it.
-                    outcome.record_serviced();
-                    self.run_process_log_callback(
-                        event.log,
-                        event.server_id,
-                        event.client_id,
-                        &event.log_message,
-                    )?;
-                    let sentinel = self
-                        .processes()
-                        .get(event.client_id)
-                        .map(|process| process.sentinel)
-                        .unwrap_or(event.sentinel);
-                    self.run_process_sentinel_callback(
-                        event.client_id,
-                        sentinel,
-                        &event.sentinel_message,
-                    )?;
+            // GNU `wait_reading_process_output` (src/process.c:6006-6011):
+            // a listening server socket (`Qlisten`) accepts incoming
+            // connections and `continue`s without calling `read_process_output`.
+            let is_listener = self.processes().get(pid).is_some_and(|p| {
+                p.live_io()
+                    .network_socket()
+                    .is_some_and(|socket| socket.is_listener())
+            });
+            if is_listener {
+                self.sync_process_read_config_from_visible_variables();
+                let (processes, mut buffers) = self.processes_and_buffer_view_mut();
+                let accepted = processes.accept_network_server_connections(&mut buffers, pid)?;
+                for event in &accepted {
+                    self.setup_process_output_descriptor(event.client_id)?;
                 }
-                Ok(())
-            })();
-            self.restore_specpdl_roots(accepted_root_scope);
-            accepted_result?;
+                // The events' log/sentinel closures live only in this Rust Vec
+                // while earlier callbacks run arbitrary Lisp; a log function
+                // that set-process-sentinel's or delete-process's a connection
+                // unlinks a later event's closure from the process table (its
+                // only root), and a GC frees it before its dispatch. Thread the
+                // Values onto one rooted heap list for the loop's span.
+                let mut accepted_holder = Value::NIL;
+                for event in accepted.iter().rev() {
+                    accepted_holder =
+                        Value::cons(event.log, Value::cons(event.sentinel, accepted_holder));
+                }
+                let accepted_root_scope = self.save_specpdl_roots();
+                self.push_specpdl_root(accepted_holder);
+                let accepted_result = (|| -> Result<(), Flow> {
+                    for event in accepted {
+                        // GNU `server_accept_connection` runs inside the wait; the
+                        // accept (and its "open from" sentinel) never terminates it.
+                        outcome.record_serviced();
+                        self.run_process_log_callback(
+                            event.log,
+                            event.server_id,
+                            event.client_id,
+                            &event.log_message,
+                        )?;
+                        let sentinel = self
+                            .processes()
+                            .get(event.client_id)
+                            .map(|process| process.sentinel)
+                            .unwrap_or(event.sentinel);
+                        self.run_process_sentinel_callback(
+                            event.client_id,
+                            sentinel,
+                            &event.sentinel_message,
+                        )?;
+                    }
+                    Ok(())
+                })();
+                self.restore_specpdl_roots(accepted_root_scope);
+                accepted_result?;
+                continue;
+            }
 
+            self.sync_process_read_config_from_visible_variables();
             let is_network = self
                 .processes()
                 .get(pid)

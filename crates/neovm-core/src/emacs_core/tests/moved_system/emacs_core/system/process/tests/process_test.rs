@@ -11333,6 +11333,106 @@ fn huge_read_process_output_max_delivers_bytes_without_per_read_oversized_scratc
 }
 
 #[test]
+fn idle_network_server_poll_allocates_zero_read_scratch_and_still_accepts_clients() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    // Create an idle IPv4 listener with huge read-process-output-max and poll it 10 times.
+    let port_val = eval
+        .eval_str(
+            r#"(progn
+                 (setq read-process-output-max 10485760000)
+                 (setq test-897-log nil)
+                 (setq test-897-received "")
+                 (setq test-897-srv
+                       (make-network-process
+                        :name "idle-srv-897"
+                        :server t
+                        :host "127.0.0.1"
+                        :service t
+                        :family 'ipv4
+                        :noquery t
+                        :log (lambda (_server client _msg)
+                               (push (process-name client) test-897-log))
+                        :filter (lambda (_proc string)
+                                  (setq test-897-received
+                                        (concat test-897-received string)))))
+                 (dotimes (_ 10)
+                   (accept-process-output nil 0.005))
+                 (process-contact test-897-srv :service))"#,
+        )
+        .expect("idle network server polls should succeed");
+    assert_eq!(
+        eval.processes().read_scratch_peak_capacity_for_test(),
+        0,
+        "polling an idle Qlisten network server must never allocate read_scratch (#897)"
+    );
+
+    // Now connect a real client, send bytes, and verify accept + read still work.
+    let port = port_val.as_int().expect("server port integer") as u16;
+    let mut client =
+        std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect to test-897-srv");
+    use std::io::Write;
+    client
+        .write_all(b"hello-897")
+        .expect("write payload to server");
+    drop(client);
+
+    let log_and_data = eval
+        .eval_str(
+            r#"(progn
+                 (let ((deadline (+ (float-time) 2.0)))
+                   (while (and (< (float-time) deadline)
+                               (not (equal test-897-received "hello-897")))
+                     (accept-process-output nil 0.02)))
+                 (delete-process test-897-srv)
+                 (list (length test-897-log) test-897-received))"#,
+        )
+        .expect("server should accept client and receive payload");
+    let items = crate::emacs_core::value::list_to_vec(&log_and_data).expect("2-element list");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].as_int(), Some(1));
+    assert_eq!(items[1].as_utf8_str(), Some("hello-897"));
+    assert!(
+        eval.processes().read_scratch_peak_capacity_for_test()
+            <= neovm_eval::emacs_core::eval::data::process_state::READ_SCRATCH_RETAIN_CAP,
+        "peak read_scratch capacity must stay bounded after client read"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_subprocess_poll_allocates_zero_read_scratch() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.eval_str(
+        r#"(let ((p nil))
+             (unwind-protect
+                 (progn
+                   (let ((read-process-output-max 10485760000)
+                         (process-connection-type nil))
+                     (setq p
+                           (make-process
+                            :name "idle-sub-897"
+                            :buffer nil
+                            :connection-type 'pipe
+                            :command (list "/bin/sh" "-c" "sleep 5")
+                            :noquery t
+                            :filter (lambda (_proc _string) nil))))
+                   (dotimes (_ 5)
+                     (accept-process-output p 0.005)))
+               (when p
+                 (ignore-errors
+                   (delete-process p)))))"#,
+    )
+    .expect("idle subprocess poll should succeed");
+    assert_eq!(
+        eval.processes().read_scratch_peak_capacity_for_test(),
+        0,
+        "polling an idle subprocess pipe must never allocate read_scratch (#897)"
+    );
+}
+
+#[test]
 fn adaptive_read_buffering_updates_delay_with_gnu_thresholds() {
     let _ctx = crate::test_utils::new_context();
     let mut processes = ProcessManager::new();
