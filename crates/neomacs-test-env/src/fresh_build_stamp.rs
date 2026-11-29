@@ -17,10 +17,13 @@
 //! the binary it built:
 //!
 //! ```text
-//! NEOMACS-FRESH-BUILD-STAMP v1
+//! NEOMACS-FRESH-BUILD-STAMP v2
 //! binary_sha256 <hex>
 //! lisp_manifest_sha256 <hex>
 //! lisp_files <count>
+//! bootstrap_inputs_sha256 <hex>
+//! bootstrap_inputs_files <count>
+//! bootstrap_input <file-sha256> <relpath>   (one per line)
 //! ```
 //!
 //! * `binary_sha256` is the SHA-256 of the binary the recipe points
@@ -76,11 +79,9 @@ mod compile_main_rule;
 /// Suffix appended to the binary path to name its stamp.
 pub const STAMP_SUFFIX: &str = ".fresh-build-stamp";
 
-/// First line of a v1 stamp file (binary + generated-Lisp manifest only).
-pub const STAMP_MAGIC_V1: &str = "NEOMACS-FRESH-BUILD-STAMP v1";
-
-/// First line of a v2 stamp file (v1 fields + bootstrap-sensitive input
-/// fingerprint for automatic incremental-vs-bootstrap escalation).
+/// First line of a fresh-build stamp file: the binary + generated-Lisp manifest
+/// plus the bootstrap-sensitive input fingerprint used for automatic
+/// incremental-vs-bootstrap escalation.
 pub const STAMP_MAGIC: &str = "NEOMACS-FRESH-BUILD-STAMP v2";
 
 /// The one documented override.  See the module docs.
@@ -153,9 +154,8 @@ pub struct Stamp {
     pub lisp_manifest_sha256: String,
     /// Number of Lisp files the manifest covered; a diagnostic.
     pub lisp_files: usize,
-    /// Content fingerprint of the bootstrap-sensitive input set (`v2` stamps),
-    /// or `None` for legacy `v1` stamps and runs that did not record one.
-    pub bootstrap_inputs: Option<BootstrapInputsFingerprint>,
+    /// Content fingerprint of the bootstrap-sensitive input set.
+    pub bootstrap_inputs: BootstrapInputsFingerprint,
 }
 
 /// The outcome of a successful attestation.
@@ -295,40 +295,34 @@ fn collect_lisp_files(
 fn render_stamp(stamp: &Stamp) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let magic = if stamp.bootstrap_inputs.is_some() {
-        STAMP_MAGIC
-    } else {
-        STAMP_MAGIC_V1
-    };
-    let _ = writeln!(out, "{magic}");
+    let _ = writeln!(out, "{STAMP_MAGIC}");
     let _ = writeln!(out, "binary_sha256 {}", stamp.binary_sha256);
     let _ = writeln!(out, "lisp_manifest_sha256 {}", stamp.lisp_manifest_sha256);
     let _ = writeln!(out, "lisp_files {}", stamp.lisp_files);
-    if let Some(inputs) = &stamp.bootstrap_inputs {
-        let _ = writeln!(out, "bootstrap_inputs_sha256 {}", inputs.sha256);
-        let _ = writeln!(out, "bootstrap_inputs_files {}", inputs.file_count());
-        for (relative, digest) in &inputs.entries {
-            let _ = writeln!(out, "bootstrap_input {digest} {relative}");
-        }
+    let inputs = &stamp.bootstrap_inputs;
+    let _ = writeln!(out, "bootstrap_inputs_sha256 {}", inputs.sha256);
+    let _ = writeln!(out, "bootstrap_inputs_files {}", inputs.file_count());
+    for (relative, digest) in &inputs.entries {
+        let _ = writeln!(out, "bootstrap_input {digest} {relative}");
     }
     out
 }
 
-/// Parse a stamp file (`v1` or `v2`).  Unknown keys are rejected: a stamp this
-/// code does not understand cannot attest anything.
+/// Parse a stamp file.  Only the current format is accepted: an unknown or
+/// legacy header is rejected, so the caller treats it as unreadable (stale) and
+/// re-bootstraps rather than trusting a stamp this code cannot interpret.
 pub fn parse_stamp(contents: &str) -> Result<Stamp, String> {
     let mut lines = contents.lines();
-    let is_v2 = match lines.next() {
-        Some(line) if line.trim() == STAMP_MAGIC_V1 => false,
-        Some(line) if line.trim() == STAMP_MAGIC => true,
+    match lines.next() {
+        Some(line) if line.trim() == STAMP_MAGIC => {}
         Some(other) => {
             return Err(format!(
-                "fresh-build stamp has an unknown header line {other:?}; expected {STAMP_MAGIC:?} \
-                 or {STAMP_MAGIC_V1:?}. Re-run `cargo xtask fresh-build --release`."
+                "fresh-build stamp has an unknown header line {other:?}; expected {STAMP_MAGIC:?}. \
+                 Re-run `cargo xtask fresh-build --release`."
             ));
         }
         None => return Err("fresh-build stamp is empty".to_string()),
-    };
+    }
     let mut binary = None;
     let mut manifest = None;
     let mut files = None;
@@ -351,17 +345,17 @@ pub fn parse_stamp(contents: &str) -> Result<Stamp, String> {
                     format!("fresh-build stamp has a non-numeric lisp_files value {value:?}")
                 })?)
             }
-            "bootstrap_inputs_sha256" if is_v2 => {
+            "bootstrap_inputs_sha256" => {
                 bootstrap_sha256 = Some(value.trim().to_string());
             }
-            "bootstrap_inputs_files" if is_v2 => {
+            "bootstrap_inputs_files" => {
                 bootstrap_files = Some(value.trim().parse::<usize>().map_err(|_| {
                     format!(
                         "fresh-build stamp has a non-numeric bootstrap_inputs_files value {value:?}"
                     )
                 })?);
             }
-            "bootstrap_input" if is_v2 => {
+            "bootstrap_input" => {
                 let Some((digest, relpath)) = value.trim_start().split_once(' ') else {
                     return Err(format!(
                         "fresh-build stamp has a malformed bootstrap_input line {line:?}"
@@ -393,30 +387,25 @@ pub fn parse_stamp(contents: &str) -> Result<Stamp, String> {
     let lisp_manifest_sha256 =
         manifest.ok_or("fresh-build stamp is missing lisp_manifest_sha256")?;
     let lisp_files = files.ok_or("fresh-build stamp is missing lisp_files")?;
-    let bootstrap_inputs = if is_v2 {
-        let recorded_sha256 =
-            bootstrap_sha256.ok_or("fresh-build v2 stamp is missing bootstrap_inputs_sha256")?;
-        let recorded_files =
-            bootstrap_files.ok_or("fresh-build v2 stamp is missing bootstrap_inputs_files")?;
-        if bootstrap_entries.len() != recorded_files {
-            return Err(format!(
-                "fresh-build v2 stamp declares {recorded_files} bootstrap_inputs_files but \
-                 contains {} bootstrap_input entries",
-                bootstrap_entries.len()
-            ));
-        }
-        let fingerprint = BootstrapInputsFingerprint::from_entries(bootstrap_entries);
-        if fingerprint.sha256 != recorded_sha256 {
-            return Err(format!(
-                "fresh-build v2 stamp bootstrap_inputs_sha256 mismatch: header records \
-                 {recorded_sha256}, entries hash to {}",
-                fingerprint.sha256
-            ));
-        }
-        Some(fingerprint)
-    } else {
-        None
-    };
+    let recorded_sha256 =
+        bootstrap_sha256.ok_or("fresh-build stamp is missing bootstrap_inputs_sha256")?;
+    let recorded_files =
+        bootstrap_files.ok_or("fresh-build stamp is missing bootstrap_inputs_files")?;
+    if bootstrap_entries.len() != recorded_files {
+        return Err(format!(
+            "fresh-build stamp declares {recorded_files} bootstrap_inputs_files but \
+             contains {} bootstrap_input entries",
+            bootstrap_entries.len()
+        ));
+    }
+    let bootstrap_inputs = BootstrapInputsFingerprint::from_entries(bootstrap_entries);
+    if bootstrap_inputs.sha256 != recorded_sha256 {
+        return Err(format!(
+            "fresh-build stamp bootstrap_inputs_sha256 mismatch: header records \
+             {recorded_sha256}, entries hash to {}",
+            bootstrap_inputs.sha256
+        ));
+    }
     Ok(Stamp {
         binary_sha256,
         lisp_manifest_sha256,
@@ -442,15 +431,21 @@ pub fn read_stamp(binary: &Path) -> Result<Option<Stamp>, String> {
     parse_stamp(&contents).map(Some)
 }
 
-/// Write a `v1` fresh-build stamp beside `binary` (binary + Lisp manifest).
+/// Write a fresh-build stamp beside `binary` recording an empty
+/// bootstrap-input fingerprint (binary + Lisp manifest only).
 ///
-/// Use [`write_stamp_with_bootstrap_inputs`] when recording the
-/// bootstrap-sensitive input fingerprint (`v2`).
+/// Convenience for tests and tooling that attest a binary/tree without the
+/// bootstrap-input escalation set.  Production builds call
+/// [`write_stamp_with_bootstrap_inputs`] with the audited fingerprint.
 pub fn write_stamp(binary: &Path, lisp_root: &Path) -> io::Result<PathBuf> {
-    write_stamp_with_bootstrap_inputs(binary, lisp_root, None)
+    write_stamp_with_bootstrap_inputs(
+        binary,
+        lisp_root,
+        &BootstrapInputsFingerprint::from_entries(BTreeMap::new()),
+    )
 }
 
-/// Write the fresh-build stamp beside `binary`, optionally recording a `v2`
+/// Write the fresh-build stamp beside `binary`, recording the
 /// bootstrap-sensitive input fingerprint.
 ///
 /// Called by `cargo xtask fresh-build` after the final dump and the
@@ -460,7 +455,7 @@ pub fn write_stamp(binary: &Path, lisp_root: &Path) -> io::Result<PathBuf> {
 pub fn write_stamp_with_bootstrap_inputs(
     binary: &Path,
     lisp_root: &Path,
-    bootstrap_inputs: Option<&BootstrapInputsFingerprint>,
+    bootstrap_inputs: &BootstrapInputsFingerprint,
 ) -> io::Result<PathBuf> {
     let binary_sha256 = sha256_file(binary)?;
     let (lisp_manifest_sha256, lisp_files) = lisp_manifest(lisp_root)?;
@@ -468,7 +463,7 @@ pub fn write_stamp_with_bootstrap_inputs(
         binary_sha256,
         lisp_manifest_sha256,
         lisp_files,
-        bootstrap_inputs: bootstrap_inputs.cloned(),
+        bootstrap_inputs: bootstrap_inputs.clone(),
     };
     let path = stamp_path(binary);
     let temporary = path.with_extension("fresh-build-stamp.tmp");
@@ -1057,12 +1052,9 @@ mod tests {
             sha256_bytes(b"pdump v1"),
         );
         let fingerprint = BootstrapInputsFingerprint::from_entries(entries);
-        let path = write_stamp_with_bootstrap_inputs(
-            &fixture.binary,
-            &fixture.lisp_root,
-            Some(&fingerprint),
-        )
-        .expect("write v2 stamp");
+        let path =
+            write_stamp_with_bootstrap_inputs(&fixture.binary, &fixture.lisp_root, &fingerprint)
+                .expect("write v2 stamp");
 
         let raw = fs::read_to_string(&path).expect("read v2 stamp");
         assert!(raw.starts_with(STAMP_MAGIC), "expected v2 magic:\n{raw}");
@@ -1070,7 +1062,7 @@ mod tests {
         let parsed = read_stamp(&fixture.binary)
             .expect("read_stamp")
             .expect("stamp must exist");
-        assert_eq!(parsed.bootstrap_inputs, Some(fingerprint));
+        assert_eq!(parsed.bootstrap_inputs, fingerprint);
 
         verify_with(&fixture.binary, &fixture.lisp_root, None, None)
             .expect("v2 stamp must verify binary and lisp tree");
@@ -1105,12 +1097,9 @@ mod tests {
         entries.insert("a.rs".to_string(), sha256_bytes(b"a"));
         entries.insert("b.rs".to_string(), sha256_bytes(b"b"));
         let fingerprint = BootstrapInputsFingerprint::from_entries(entries);
-        let path = write_stamp_with_bootstrap_inputs(
-            &fixture.binary,
-            &fixture.lisp_root,
-            Some(&fingerprint),
-        )
-        .expect("write v2 stamp");
+        let path =
+            write_stamp_with_bootstrap_inputs(&fixture.binary, &fixture.lisp_root, &fingerprint)
+                .expect("write v2 stamp");
         let raw = fs::read_to_string(&path).expect("read");
 
         // Truncate the last bootstrap_input line.
@@ -1139,15 +1128,29 @@ mod tests {
     }
 
     #[test]
-    fn v1_stamp_rejects_v2_bootstrap_keys() {
-        let malformed = format!(
-            "{STAMP_MAGIC_V1}\n\
+    fn legacy_stamp_header_is_rejected() {
+        // A pre-v2 (legacy) stamp header is not understood and must be rejected,
+        // so a stale stamp of the old format is treated as unreadable and the
+        // next default fresh-build escalates to bootstrap-clean.
+        let legacy = "NEOMACS-FRESH-BUILD-STAMP v1\n\
+                      binary_sha256 abc\n\
+                      lisp_manifest_sha256 def\n\
+                      lisp_files 1\n";
+        let err = parse_stamp(legacy).expect_err("legacy v1 header must be rejected");
+        assert!(err.contains("unknown header"), "{err}");
+    }
+
+    #[test]
+    fn a_v2_stamp_missing_the_bootstrap_input_section_is_rejected() {
+        // Even with the correct header, a stamp without the bootstrap-input
+        // fingerprint cannot drive escalation and must be rejected.
+        let missing = format!(
+            "{STAMP_MAGIC}\n\
              binary_sha256 abc\n\
              lisp_manifest_sha256 def\n\
-             lisp_files 1\n\
-             bootstrap_inputs_sha256 123\n"
+             lisp_files 1\n"
         );
-        let err = parse_stamp(&malformed).expect_err("v1 stamp must reject v2 keys");
-        assert!(err.contains("unknown key"), "{err}");
+        let err = parse_stamp(&missing).expect_err("missing bootstrap section must be rejected");
+        assert!(err.contains("bootstrap_inputs_sha256"), "{err}");
     }
 }

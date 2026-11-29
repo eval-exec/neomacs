@@ -60,8 +60,6 @@ pub(crate) enum BootstrapInputDrift {
     StampMissing { stamp_path: PathBuf },
     /// The stamp exists, but could not be read or parsed.
     StampUnreadable { stamp_path: PathBuf, reason: String },
-    /// The stamp predates `v2` (no recorded bootstrap-input fingerprint).
-    StampMissingFingerprint { stamp_path: PathBuf },
     /// One or more bootstrap-sensitive input paths were added, modified, or
     /// removed since the last stamp.
     InputsChanged { changed_paths: Vec<String> },
@@ -95,11 +93,6 @@ impl BootstrapInputDrift {
                 "auto-escalated to bootstrap-clean: fresh-build stamp unreadable ({}: {reason})",
                 display_relative(repo_root, stamp_path)
             )),
-            Self::StampMissingFingerprint { stamp_path } => Some(format!(
-                "auto-escalated to bootstrap-clean: fresh-build stamp predates \
-                 bootstrap-input fingerprint ({})",
-                display_relative(repo_root, stamp_path)
-            )),
             Self::InputsChanged { changed_paths } => Some(format!(
                 "auto-escalated to bootstrap-clean: {} changed since last stamp",
                 format_inline_paths(changed_paths)
@@ -118,10 +111,6 @@ impl BootstrapInputDrift {
             )),
             Self::StampUnreadable { stamp_path, reason } => Some(format!(
                 "fresh-build stamp unreadable ({}: {reason})",
-                display_relative(repo_root, stamp_path)
-            )),
-            Self::StampMissingFingerprint { stamp_path } => Some(format!(
-                "fresh-build stamp predates bootstrap-input fingerprint ({})",
                 display_relative(repo_root, stamp_path)
             )),
             Self::InputsChanged { changed_paths } => Some(format!(
@@ -160,27 +149,21 @@ pub(crate) fn audit(
             previous: None,
             drift: BootstrapInputDrift::StampUnreadable { stamp_path, reason },
         }),
-        Ok(Some(stamp)) => match stamp.bootstrap_inputs {
-            None => Ok(BootstrapInputAudit {
+        Ok(Some(stamp)) => {
+            let previous = stamp.bootstrap_inputs;
+            let drift = if current.sha256 == previous.sha256 && current.entries == previous.entries
+            {
+                BootstrapInputDrift::Clean
+            } else {
+                let changed_paths = current.changed_paths_since(&previous);
+                BootstrapInputDrift::InputsChanged { changed_paths }
+            };
+            Ok(BootstrapInputAudit {
                 current,
-                previous: None,
-                drift: BootstrapInputDrift::StampMissingFingerprint { stamp_path },
-            }),
-            Some(previous) => {
-                let drift =
-                    if current.sha256 == previous.sha256 && current.entries == previous.entries {
-                        BootstrapInputDrift::Clean
-                    } else {
-                        let changed_paths = current.changed_paths_since(&previous);
-                        BootstrapInputDrift::InputsChanged { changed_paths }
-                    };
-                Ok(BootstrapInputAudit {
-                    current,
-                    previous: Some(previous),
-                    drift,
-                })
-            }
-        },
+                previous: Some(previous),
+                drift,
+            })
+        }
     }
 }
 

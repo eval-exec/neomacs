@@ -102,7 +102,7 @@ struct FreshBuildOptions {
 enum BootstrapCleanMode {
     /// Default: incremental when bootstrap-sensitive inputs match the stamp,
     /// auto-escalating to a full `Bootstrap` sweep when they drifted or the
-    /// stamp is missing / predates the v2 fingerprint.
+    /// stamp is missing / unreadable.
     #[default]
     Auto,
     /// Explicit `--incremental`: opt out of auto-escalation (warn on drift,
@@ -239,7 +239,7 @@ enum BootstrapPlanDecision {
     /// `--bootstrap-clean` passed explicitly.
     ExplicitBootstrapClean,
     /// Default (`Auto`) promoted to `Bootstrap` because bootstrap-sensitive
-    /// inputs drifted or the stamp was missing / unreadable / legacy `v1`.
+    /// inputs drifted or the stamp was missing / unreadable.
     AutoEscalatedBootstrapClean(bootstrap_inputs::BootstrapInputDrift),
     /// Default (`Auto`) stayed `Incremental` because all bootstrap-sensitive
     /// inputs matched the stamp.
@@ -1687,8 +1687,11 @@ fn apply_bootstrap_clean_sweep(
 }
 
 /// Write the fresh-build stamp beside `paths.final_bin`, recording the current
-/// bootstrap-sensitive input fingerprint unless this run opted out of a needed
-/// bootstrap sweep (`--incremental` opt-out or `--no-byte-compile`).
+/// bootstrap-sensitive input fingerprint.  A run that opted out of a needed
+/// bootstrap sweep (`--incremental` opt-out or `--no-byte-compile`) records the
+/// prior fingerprint so the drift persists; if it has no prior fingerprint to
+/// preserve, it writes no stamp, leaving the binary unattested so the next
+/// default run escalates and `verify` refuses to oracle-attest a drifted build.
 fn finalize_fresh_build_stamp(
     paths: &PipelinePaths,
     resolution: &BootstrapPlanResolution,
@@ -1696,12 +1699,16 @@ fn finalize_fresh_build_stamp(
     print_synthetic_step(
         "write the fresh-build stamp (binary sha256 + generated-Lisp manifest + bootstrap-input fingerprint)",
     );
-    let stamp = neomacs_test_env::fresh_build_stamp::write_stamp_with_bootstrap_inputs(
+    if let Some(fingerprint) = resolution.stamp_inputs_to_write() {
+        neomacs_test_env::fresh_build_stamp::write_stamp_with_bootstrap_inputs(
+            &paths.final_bin,
+            &paths.lisp_root,
+            fingerprint,
+        )?;
+    }
+    Ok(neomacs_test_env::fresh_build_stamp::stamp_path(
         &paths.final_bin,
-        &paths.lisp_root,
-        resolution.stamp_inputs_to_write(),
-    )?;
-    Ok(stamp)
+    ))
 }
 
 // R2-B1: dump-time AOT preload (resolution B). The producer lives ENTIRELY in
