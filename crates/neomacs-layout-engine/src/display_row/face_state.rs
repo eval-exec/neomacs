@@ -636,6 +636,11 @@ mod glyph_quantization_tests {
             Quantization::SnapToIntegerPixels
         );
     }
+
+    #[test]
+    fn preserve_policy_keeps_subpixel_measured_advances() {
+        assert_eq!(Quantization::PreserveLogicalPixels.quantize(0.5, 1.0), 0.5);
+    }
 }
 
 fn realized_selection<'face>(

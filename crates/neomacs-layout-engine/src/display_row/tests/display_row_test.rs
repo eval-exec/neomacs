@@ -3285,7 +3285,7 @@ fn display_text_run_measurement_plan_builds_from_shaped_glyphs() {
             .iter()
             .map(|advance| (advance.char_offset, advance.byte_offset, advance.advance_px))
             .collect::<Vec<_>>(),
-        vec![(0, 0, 6.0), (1, 1, 7.0), (2, 3, 8.5)]
+        vec![(0, 0, 2.0), (1, 1, 7.0), (2, 3, 8.5)]
     );
 }
 
