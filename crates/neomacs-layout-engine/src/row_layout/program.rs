@@ -493,6 +493,7 @@ impl RowProgram {
         faces: Vec<DisplayRowFace>,
         fonts: std::sync::Arc<super::font_measurement::FontMeasurementSnapshot>,
         limits: RowProgramLimits,
+        quantization: crate::glyph_advance::GlyphAdvanceQuantization,
     ) -> Result<Self, RowProgramError> {
         if !Self::supports_deferred_text(&items) {
             return Err(RowProgramError::Unsupported);
@@ -505,7 +506,7 @@ impl RowProgram {
             Some(fonts),
             limits,
             false,
-            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
+            quantization,
         )
     }
 

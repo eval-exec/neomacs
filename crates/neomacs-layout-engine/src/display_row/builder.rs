@@ -2860,7 +2860,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         self.glyph_measurer
             .as_deref()
             .map(DisplayGlyphMeasurer::glyph_advance_quantization)
-            .unwrap_or(crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels)
+            .unwrap_or(crate::glyph_advance::GlyphAdvanceQuantization::SnapToIntegerPixels)
     }
 
     fn area_index(&self) -> usize {
@@ -3379,11 +3379,16 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         } else {
             natural_advance_px
         };
-        DisplayItemLayout {
+        let advance = DisplayItemLayout {
             space_width: applied_space_width,
             ..item_layout
         }
-        .horizontal_advance_px(ch, natural_advance_px)
+        .horizontal_advance_px(ch, natural_advance_px);
+        if ch == ' ' && applied_space_width.is_some() {
+            self.glyph_advance_quantization().quantize(advance, 1.0)
+        } else {
+            advance
+        }
     }
 
     fn text_char_state(&self, ch: char) -> DisplayRowTextCharState {
