@@ -531,7 +531,10 @@ where
                 face_resolver.resolver(),
                 buffer,
                 font_metrics,
-                DisplayRowMeasurementMode::from_frame_window_system(frame_params.window_system),
+                DisplayRowMeasurementMode::from_frame_policy(
+                    frame_params.window_system,
+                    frame_params.preserve_fractional_glyph_advances,
+                ),
                 window_metrics,
             )
         });

@@ -574,6 +574,10 @@ impl FixedTerminalCellAdvances {
 }
 
 pub(crate) trait DisplayGlyphMeasurer {
+    fn glyph_advance_quantization(&self) -> crate::glyph_advance::GlyphAdvanceQuantization {
+        crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels
+    }
+
     fn glyph_advance_px(
         &mut self,
         ch: char,

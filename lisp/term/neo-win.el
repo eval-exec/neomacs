@@ -57,6 +57,22 @@
 (require 'menu-bar)
 (require 'fontset)
 
+(defcustom neomacs-glyph-advance-quantization 'snap
+  "How Neomacs positions glyphs on window-system frames.
+The value `snap' rounds each measured glyph advance to an integer pixel.
+The value `preserve' keeps the fractional font advance.  Terminal frames
+always use integer pixel advances."
+  :type '(choice (const :tag "Round each glyph to whole pixels" snap)
+                 (const :tag "Preserve fractional advances" preserve))
+  :group 'display)
+
+(defun neomacs--glyph-advance-quantization-changed (&rest _ignored)
+  "Invalidate displayed layouts after glyph advance policy changes."
+  (force-window-update))
+
+(add-variable-watcher 'neomacs-glyph-advance-quantization
+                      #'neomacs--glyph-advance-quantization-changed)
+
 ;;; NS modifier policy (issue #442).
 
 ;; GNU's macOS backend is AppKit, and it reads seven C variables at every

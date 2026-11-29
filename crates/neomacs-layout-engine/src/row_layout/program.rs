@@ -398,6 +398,7 @@ pub(crate) struct RowProgram {
     measurements: Measurements,
     faces: Vec<DisplayRowFace>,
     limits: RowProgramLimits,
+    glyph_advance_quantization: crate::glyph_advance::GlyphAdvanceQuantization,
 }
 
 /// Source consumption at a visual-row boundary. A continuation consumes no
@@ -427,13 +428,24 @@ pub(crate) struct ComputedRow {
 
 pub(crate) enum RowMeasurements<'a> {
     Captured(&'a mut dyn DisplayGlyphMeasurer),
-    Deferred(std::sync::Arc<super::font_measurement::FontMeasurementSnapshot>),
+    Deferred(
+        std::sync::Arc<super::font_measurement::FontMeasurementSnapshot>,
+        crate::glyph_advance::GlyphAdvanceQuantization,
+    ),
 }
 
 mod assembly;
 mod continuation;
 
 impl RowProgram {
+    fn glyph_measurement_mode(&self) -> DisplayRowMeasurementMode {
+        DisplayRowMeasurementMode::from_frame_policy(
+            self.measurements.backend == DisplayGeometryBackend::WindowSystemPixels,
+            self.glyph_advance_quantization
+                == crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
+        )
+    }
+
     /// The iterator must be bounded at acquisition, before it allocates an
     /// item. These limits additionally bound everything retained in the job.
     pub(crate) fn capture(
@@ -443,7 +455,17 @@ impl RowProgram {
         measurer: &mut dyn DisplayGlyphMeasurer,
         limits: RowProgramLimits,
     ) -> Result<Self, RowProgramError> {
-        Self::capture_inner(geometry, items, faces, Some(measurer), None, limits, false)
+        let quantization = measurer.glyph_advance_quantization();
+        Self::capture_inner(
+            geometry,
+            items,
+            faces,
+            Some(measurer),
+            None,
+            limits,
+            false,
+            quantization,
+        )
     }
 
     pub(crate) fn supports_deferred_text(items: &[DisplayItem]) -> bool {
@@ -470,7 +492,16 @@ impl RowProgram {
         if !Self::supports_deferred_text(&items) {
             return Err(RowProgramError::Unsupported);
         }
-        Self::capture_inner(geometry, items, faces, None, Some(fonts), limits, false)
+        Self::capture_inner(
+            geometry,
+            items,
+            faces,
+            None,
+            Some(fonts),
+            limits,
+            false,
+            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
+        )
     }
 
     pub(crate) fn capture_fragment(
@@ -480,16 +511,28 @@ impl RowProgram {
         measurements: RowMeasurements<'_>,
         limits: RowProgramLimits,
     ) -> Result<Self, RowProgramError> {
-        let (measurer, fonts) = match measurements {
-            RowMeasurements::Captured(measurer) => (Some(measurer), None),
-            RowMeasurements::Deferred(fonts) => {
+        let (measurer, fonts, quantization) = match measurements {
+            RowMeasurements::Captured(measurer) => {
+                let quantization = measurer.glyph_advance_quantization();
+                (Some(measurer), None, quantization)
+            }
+            RowMeasurements::Deferred(fonts, quantization) => {
                 if !Self::supports_deferred_text(&items) {
                     return Err(RowProgramError::Unsupported);
                 }
-                (None, Some(fonts))
+                (None, Some(fonts), quantization)
             }
         };
-        Self::capture_inner(geometry, items, faces, measurer, fonts, limits, true)
+        Self::capture_inner(
+            geometry,
+            items,
+            faces,
+            measurer,
+            fonts,
+            limits,
+            true,
+            quantization,
+        )
     }
 
     fn capture_inner(
@@ -500,6 +543,7 @@ impl RowProgram {
         deferred_fonts: Option<std::sync::Arc<super::font_measurement::FontMeasurementSnapshot>>,
         limits: RowProgramLimits,
         permit_fragment: bool,
+        glyph_advance_quantization: crate::glyph_advance::GlyphAdvanceQuantization,
     ) -> Result<Self, RowProgramError> {
         if faces.len() > limits.items
             || !geometry.width.is_finite()
@@ -612,6 +656,7 @@ impl RowProgram {
             measurements,
             faces,
             limits,
+            glyph_advance_quantization,
         })
     }
 
@@ -667,8 +712,8 @@ impl RowProgram {
             &self.faces,
             Some(&mut *fonts),
             self.geometry.metrics.char_width(),
-            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
-            DisplayRowMeasurementMode::ConcreteFont,
+            self.glyph_advance_quantization,
+            self.glyph_measurement_mode(),
         );
         for (operation, plan) in &mut self.operations {
             if cancelled() {
@@ -769,10 +814,7 @@ impl RowProgram {
         if row_limit == 0 {
             return Err(RowProgramError::Budget);
         }
-        let measurement_mode = match self.measurements.backend {
-            DisplayGeometryBackend::WindowSystemPixels => DisplayRowMeasurementMode::ConcreteFont,
-            DisplayGeometryBackend::TerminalCells => DisplayRowMeasurementMode::LogicalCells,
-        };
+        let measurement_mode = self.glyph_measurement_mode();
         // Buffer text may wrap around owned strings. A string that itself
         // overflows still needs a resumable string-stack row entry point.
         let can_wrap = self.geometry.character_wrap
@@ -785,6 +827,8 @@ impl RowProgram {
                 });
         let physical_complete = self.is_complete();
         let layout = self.geometry.layout();
+        let glyph_advance_quantization = self.glyph_advance_quantization;
+        let glyph_measurement_mode = self.glyph_measurement_mode();
         let mut row = new_display_row(&layout);
         let mut position = DisplayRowPosition::new(self.geometry.text_origin.frame_x(), 0);
         let mut slots = Vec::new();
@@ -875,8 +919,8 @@ impl RowProgram {
                             &self.faces,
                             Some(&mut **fonts),
                             self.geometry.metrics.char_width(),
-                            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
-                            DisplayRowMeasurementMode::ConcreteFont,
+                            glyph_advance_quantization,
+                            glyph_measurement_mode,
                         );
                     let plan = measure_item_text_run(
                         &item,

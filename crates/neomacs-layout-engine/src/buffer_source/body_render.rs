@@ -639,7 +639,10 @@ impl BufferSourceWalkSetup {
         let source_render = output.source_render_state(
             &mut output_emitter,
             font_metrics,
-            DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
+            DisplayRowMeasurementMode::from_frame_policy(
+                params.window_system,
+                params.preserve_fractional_glyph_advances,
+            ),
             FrameFaces::new(face_resolver).for_window(buffer),
         );
         let post_loop = self.render_body_and_tail(

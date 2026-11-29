@@ -348,7 +348,7 @@ fn layout_var_capture_honours_a_live_let_on_the_alias_alist() {
 
 #[test]
 fn test_frame_params_from_neovm() {
-    let runtime = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut runtime = neovm_core::emacs_core::eval_hook_installers::new_context();
 
     let mut buf_mgr = BufferManager::new();
     let buf_id = buf_mgr.create_buffer("*scratch*");
@@ -361,6 +361,18 @@ fn test_frame_params_from_neovm() {
     assert_eq!(fp.width, 1024.0);
     assert_eq!(fp.height, 768.0);
     assert_eq!(fp.tab_bar_height, 0.0);
+    eval_lisp(
+        &mut runtime,
+        "(setq neomacs-glyph-advance-quantization 'preserve)",
+    );
+    let fp = frame_params_from_neovm(frame, &face_table, runtime.variables());
+    assert!(fp.preserve_fractional_glyph_advances);
+    eval_lisp(
+        &mut runtime,
+        "(setq neomacs-glyph-advance-quantization 'snap)",
+    );
+    let fp = frame_params_from_neovm(frame, &face_table, runtime.variables());
+    assert!(!fp.preserve_fractional_glyph_advances);
 }
 
 /// The window-params builder must resolve the special-display face colors from

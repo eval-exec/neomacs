@@ -51,6 +51,7 @@ fn window_params() -> WindowParams {
         char_width: 8.0,
         char_height: 16.0,
         window_system: true,
+        preserve_fractional_glyph_advances: false,
         glyph_matrix_row_scale: std::num::NonZeroU32::MIN,
         glyph_matrix_rows: None,
         smallest_opened_font_height: Some(16),
