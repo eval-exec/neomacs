@@ -7433,34 +7433,23 @@ pub fn builtin_recenter(
     }
 
     // GNU Frecenter (src/window.c:7293-7296) uses the display-code path only
-    // when the buffer's long-line flag is nil; the fallback at :7400-7434 is
+    // when the buffer's long-line flag is nil; the fallback at :7420-7437 is
     // line-based: center -> ht/2, negative -> += ht, clip to the scroll
-    // margins, then vmotion (PT, -iarg).  Point itself is not moved.
+    // margins (computed in `recenter_backward_origin`), then vmotion (PT, -iarg).
+    // Point itself is not moved.
     if eval
         .edit
         .buffers
         .get(buffer_id)
         .is_some_and(|buffer| buffer.long_line_optimizations_p())
     {
-        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        let body_height = window_body_height_impl(frames, &mut buffers, vec![])
-            .ok()
-            .and_then(|value| value.as_fixnum())
-            .unwrap_or(1)
-            .max(1);
-        let margin = crate::window::ScrollMargin::from_lisp_values(
-            eval.visible_variable_value_or_nil("scroll-margin")
-                .as_fixnum()
-                .unwrap_or(0),
-            eval.visible_variable_value_or_nil("maximum-scroll-margin")
-                .as_float(),
-        )
-        .lines(body_height);
-        let iarg = placement
-            .canonical_rows(body_height)
-            .clamp(margin, (body_height - margin - 1).max(margin));
-        let (pos, _) =
-            neovm_edit::emacs_core::indent::vmotion_target(eval, buffer_id, pt, None, -iarg)?;
+        let (pos, _) = neovm_edit::emacs_core::indent::vmotion_target(
+            eval,
+            buffer_id,
+            pt,
+            None,
+            -target_line,
+        )?;
         {
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
             let Some(buf) = buffers.get(buffer_id) else {
@@ -7614,50 +7603,73 @@ fn recenter_backward_origin(
     args: &[Value],
 ) -> Result<Option<RecenterOrigin>, Flow> {
     use crate::emacs_core::xdisp::motion::recenter::RecenterPlacement;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-
-    let wh = window_body_height_impl(frames, &mut buffers, vec![])
-        .ok()
-        .and_then(|v| v.as_fixnum())
-        .unwrap_or(24);
-
-    // Determine target line from top of window where point should appear.
     let placement = RecenterPlacement::from_argument(args.first());
-    let target_line = placement.canonical_rows(wh);
 
-    // Compute new window-start by moving backward target_line lines from point.
-    let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
-    let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, None)?;
-    let (buffer_id, window_point) = match get_leaf(frames, fid, wid)? {
-        Window::Leaf {
-            buffer_id, point, ..
-        } => {
-            if buffers.current_buffer_id() != Some(*buffer_id) {
-                let quoting_style = neovm_text::emacs_core::coding::effective_text_quoting_style(
-                    eval.variables(),
-                    eval.symbol_mode(),
-                );
-                let message = neovm_text::emacs_core::coding::requote_c_error_message(
-                    "`recenter'ing a window that does not display current-buffer",
-                    quoting_style,
-                );
-                return Err(signal("error", vec![Value::string(message)]));
+    // Resolve target window, verify it displays `current-buffer`, and read
+    // its canonical body height and point before looking up buffer-local
+    // `scroll-margin` / `maximum-scroll-margin` (GNU `Frecenter`,
+    // src/window.c:7247-7288).
+    let (wh, fid, wid, buffer_id, pt) = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+
+        let wh = window_body_height_impl(frames, &mut buffers, vec![])
+            .ok()
+            .and_then(|v| v.as_fixnum())
+            .unwrap_or(24)
+            .max(1);
+
+        let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
+        let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, None)?;
+        let (buffer_id, window_point) = match get_leaf(frames, fid, wid)? {
+            Window::Leaf {
+                buffer_id, point, ..
+            } => {
+                if buffers.current_buffer_id() != Some(*buffer_id) {
+                    let quoting_style =
+                        neovm_text::emacs_core::coding::effective_text_quoting_style(
+                            eval.variables(),
+                            eval.symbol_mode(),
+                        );
+                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
+                        "`recenter'ing a window that does not display current-buffer",
+                        quoting_style,
+                    );
+                    return Err(signal("error", vec![Value::string(message)]));
+                }
+                let point = buffers
+                    .get(*buffer_id)
+                    .map(|buf| {
+                        lisp_char_pos_from_one_based_usize(
+                            buf.point_char_pos().get().saturating_add(1),
+                        )
+                    })
+                    .unwrap_or(*point);
+                (*buffer_id, point)
             }
-            let point = buffers
-                .get(*buffer_id)
-                .map(|buf| {
-                    lisp_char_pos_from_one_based_usize(buf.point_char_pos().get().saturating_add(1))
-                })
-                .unwrap_or(*point);
-            (*buffer_id, point)
-        }
-        _ => return Ok(None),
+            _ => return Ok(None),
+        };
+        let Some(buf) = buffers.get(buffer_id) else {
+            return Ok(None);
+        };
+        let accessible = buf.accessible_emacs_byte_region();
+        let pt = accessible.clamp(buf.lisp_pos_to_emacs_byte_pos(window_point));
+        (wh, fid, wid, buffer_id, pt)
     };
-    let Some(buf) = buffers.get(buffer_id) else {
-        return Ok(None);
-    };
-    let accessible = buf.accessible_emacs_byte_region();
-    let pt = accessible.clamp(buf.lisp_pos_to_emacs_byte_pos(window_point));
+
+    // GNU `Frecenter` (src/window.c:7288, 7396, 7431): clip canonical target
+    // line to `[this_scroll_margin, ht - this_scroll_margin - 1]` so point
+    // does not land inside either scroll margin (or outside the window).
+    let margin = crate::window::ScrollMargin::from_lisp_values(
+        eval.visible_variable_value_or_nil("scroll-margin")
+            .as_fixnum()
+            .unwrap_or(0),
+        eval.visible_variable_value_or_nil("maximum-scroll-margin")
+            .as_float(),
+    )
+    .lines(wh);
+    let target_line = placement
+        .canonical_rows(wh)
+        .clamp(margin, (wh - margin - 1).max(margin));
 
     Ok(Some(RecenterOrigin {
         frame: fid,

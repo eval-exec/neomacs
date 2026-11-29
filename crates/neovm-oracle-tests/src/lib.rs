@@ -450,6 +450,7 @@ mod when;
 mod when_unless_comprehensive;
 mod r#while;
 mod window_operations_comprehensive;
+mod window_recenter_scroll_margin;
 mod window_system_common_preload;
 mod window_tree_generative;
 mod window_tree_primitive_semantics;
