@@ -1034,10 +1034,13 @@ pub fn builtin_set_frame_height(
             (cols, text_lines)
         };
         resize_live_top_level_tty_frame(ctx, fid, cols, text_lines, pretend)?;
-    } else if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+    } else {
         // Non-displayed (--batch) initial frame: GNU keeps delayed initial
         // width/height parameters unchanged while laying out windows to the
-        // requested text size.
+        // requested text size.  Fset_frame_height and Fset_frame_width call
+        // adjust_frame_size exactly as Fset_frame_size does (frame.c), so the
+        // windows are resized here whatever the redisplay-hook policy, as
+        // set-frame-size's batch path already does.
         let frame = ctx
             .frame_manager_mut()
             .get_mut(fid)
@@ -1166,10 +1169,13 @@ pub fn builtin_set_frame_width(
             (cols, text_lines)
         };
         resize_live_top_level_tty_frame(ctx, fid, cols, text_lines, pretend)?;
-    } else if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+    } else {
         // Non-displayed (--batch) initial frame: GNU keeps delayed initial
         // width/height parameters unchanged while laying out windows to the
-        // requested text size.
+        // requested text size.  Fset_frame_height and Fset_frame_width call
+        // adjust_frame_size exactly as Fset_frame_size does (frame.c), so the
+        // windows are resized here whatever the redisplay-hook policy, as
+        // set-frame-size's batch path already does.
         let frame = ctx
             .frame_manager_mut()
             .get_mut(fid)
