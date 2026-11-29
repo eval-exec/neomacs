@@ -3471,22 +3471,30 @@ mod tests {
     }
 
     /// `expand-file-name` removes `missing/..` although `missing` is not in
-    /// the tree.  A path read as it is written would be found absent.
+    /// the tree, under `~` as elsewhere.  A path read as it is written would
+    /// be found absent.
     #[test]
     fn an_org_include_path_is_simplified_without_looking_at_the_tree() {
         let fixture = Fixture::new();
         let misc = fixture.docs().join("misc");
         put(&misc.join("chapter.org"), "* Chapter\n");
         put(&misc.join("again.org"), "Again.\n");
+        put(&fixture.home.join("second.org"), "* Second\n");
         put(
             &misc.join("org.org"),
-            &format!("{ORG}#+include: \"missing/../chapter.org\"\n#+include: \"././again.org\"\n"),
+            &format!(
+                "{ORG}#+include: \"missing/../chapter.org\"\n#+include: \"././again.org\"\n#+include: \"~/missing/../second.org\"\n"
+            ),
         );
         let docs = fixture.docs();
         let manuals = inventory(&docs, INVENTORY).unwrap();
         let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
         let org = keys(&plan, fixture.repo(), "org");
-        for key in ["docs/misc/chapter.org", "docs/misc/again.org"] {
+        for key in [
+            "docs/misc/chapter.org",
+            "docs/misc/again.org",
+            "home/second.org",
+        ] {
             assert!(
                 org.contains(key),
                 "{key} is not a prerequisite of org: {org:?}"
