@@ -8,7 +8,12 @@
 ;; GNU paints the near row's glyphs #1b2229: `load_face_colors' swaps in the
 ;; distant color when `color_distance' (bg, fg) is under
 ;; `face-near-same-color-threshold' (src/xfaces.c:1417-1424).  The plain and
-;; far rows keep their own foreground.
+;; far rows keep their own foreground at the default threshold (30000).
+;;
+;; Optional environment knobs (#879):
+;;   NEOMACS_DISTANT_THRESHOLD             set before initial redisplay
+;;   NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR set after an initial redisplay plus
+;;                                         `(clear-face-cache)'
 ;;
 ;; After a redisplay has held for 1 s the fixture exits.  GNU writes its frame
 ;; to NEOMACS_DEBUG_SURFACE_READBACK_PNG with `x-export-frames'; Neomacs's
@@ -18,6 +23,9 @@
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
 (blink-cursor-mode -1)
 (setq-default cursor-type nil)
+(let ((raw (getenv "NEOMACS_DISTANT_THRESHOLD")))
+  (when raw
+    (setq face-near-same-color-threshold (string-to-number raw))))
 ;; A large font paints solid stems, so each glyph color has many exact pixels.
 (set-face-attribute 'default nil :foreground "#383a42" :background "#fafafa"
                     :height 300)
@@ -36,6 +44,13 @@
     (overlay-put (make-overlay start (point)) 'face (cadr row))
     (insert "\n")))
 (goto-char (point-max))
+
+(let ((after-clear (getenv "NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR")))
+  (when after-clear
+    (redisplay t)
+    (setq face-near-same-color-threshold (string-to-number after-clear))
+    (clear-face-cache)
+    (redisplay t)))
 
 (defun neo-distant-finish ()
   (condition-case err

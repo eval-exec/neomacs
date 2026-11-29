@@ -357,6 +357,7 @@ fn frame_params_construction() {
         divider_fg: 0x00444444,
         divider_first_fg: 0x00555555,
         divider_last_fg: 0x00333333,
+        face_near_same_color_threshold: 30_000,
     };
     assert_eq!(fp.width, 1920.0);
     assert_eq!(fp.height, 1080.0);
@@ -391,6 +392,7 @@ fn frame_params_no_dividers() {
         divider_fg: 0,
         divider_first_fg: 0,
         divider_last_fg: 0,
+        face_near_same_color_threshold: 30_000,
     };
     assert_eq!(fp.right_divider_width, 0);
     assert_eq!(fp.bottom_divider_width, 0);
@@ -419,6 +421,7 @@ fn frame_params_clone() {
         divider_fg: 0x00BBBBBB,
         divider_first_fg: 0x00CCCCCC,
         divider_last_fg: 0x00DDDDDD,
+        face_near_same_color_threshold: 30_000,
     };
     let cloned = fp.clone();
     assert_eq!(cloned.width, fp.width);
@@ -450,6 +453,7 @@ fn frame_params_debug() {
         divider_fg: 0,
         divider_first_fg: 0,
         divider_last_fg: 0,
+        face_near_same_color_threshold: 30_000,
     };
     let debug_str = format!("{:?}", fp);
     assert!(debug_str.contains("FrameParams"));

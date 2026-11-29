@@ -17,8 +17,9 @@ enum FaceVideo {
 /// Which GNU realization rule applies to a composed face.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FaceRealization {
-    /// Window-system frames: `load_face_colors` swaps unconditionally.
-    Gui,
+    /// Window-system frames: `load_face_colors` swaps unconditionally and
+    /// applies `:distant-foreground` below `near_same_color_threshold`.
+    Gui { near_same_color_threshold: i64 },
     /// Terminal frames: `realize_tty_face` plus `turn_on_face`.
     Terminal,
 }
@@ -122,8 +123,10 @@ impl FaceColorAttributes {
         attributes
     }
 
-    pub(super) fn realize(self) -> RealizedFaceColors {
-        self.realize_for(FaceRealization::Gui)
+    pub(super) fn realize(self, near_same_color_threshold: i64) -> RealizedFaceColors {
+        self.realize_for(FaceRealization::Gui {
+            near_same_color_threshold,
+        })
     }
 
     /// GNU's terminal realization (`realize_tty_face` plus `turn_on_face`).
@@ -160,9 +163,15 @@ impl FaceColorAttributes {
         // `:distant-foreground` is applied by `load_face_colors`, which only
         // `realize_gui_face` calls (src/xfaces.c:6386); `realize_tty_face`
         // never reads it.
-        if kind == FaceRealization::Gui
+        if let FaceRealization::Gui {
+            near_same_color_threshold,
+        } = kind
             && let Some(distant) = self.distant_foreground
-            && colors_close(foreground.pixel(), background.pixel())
+            && colors_close(
+                foreground.pixel(),
+                background.pixel(),
+                near_same_color_threshold,
+            )
         {
             match self.video {
                 FaceVideo::Normal => foreground = distant,

@@ -1354,13 +1354,14 @@ impl LayoutEngine {
             evaluator.face_table(),
             evaluator.variables(),
         );
-        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing(
+        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
             evaluator.face_table(),
             0xffffff,
             bootstrap.background,
             key.font_pixel_size,
             ws,
             self.font_sizing,
+            bootstrap.face_near_same_color_threshold,
         );
         if let Some(opened) =
             crate::font::frame_metrics::GraphicFontSizePx::new(key.font_pixel_size)

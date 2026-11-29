@@ -2217,13 +2217,14 @@ impl LayoutEngine {
             (bootstrap, window_system)
         };
         let font_sizing = self.font_sizing;
-        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing(
+        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
             evaluator.face_table(),
             0x00FFFFFF,
             bootstrap.background,
             bootstrap.font_pixel_size,
             window_system,
             font_sizing,
+            bootstrap.face_near_same_color_threshold,
         );
         if resolver.is_window_system()
             && let Some(opened) =
@@ -2394,14 +2395,16 @@ impl LayoutEngine {
         }
         // Realize the default face before collecting window params so frame and
         // window geometry use the same default metrics GNU Emacs redisplay does.
-        let mut face_resolver = super::neovm_bridge::FaceResolver::new_with_font_sizing(
-            evaluator.face_table(),
-            0x00FFFFFF,
-            inputs.bootstrap.background,
-            inputs.bootstrap.font_pixel_size,
-            inputs.window_system.clone(),
-            self.font_sizing,
-        );
+        let mut face_resolver =
+            super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
+                evaluator.face_table(),
+                0x00FFFFFF,
+                inputs.bootstrap.background,
+                inputs.bootstrap.font_pixel_size,
+                inputs.window_system.clone(),
+                self.font_sizing,
+                inputs.bootstrap.face_near_same_color_threshold,
+            );
         self.bind_face_composed_sources(&mut face_resolver);
         self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
         let default_resolved = face_resolver.default_face();
@@ -2819,14 +2822,16 @@ impl LayoutEngine {
                         evaluator.face_table(),
                         evaluator.variables(),
                     );
-                    face_resolver = super::neovm_bridge::FaceResolver::new_with_font_sizing(
-                        evaluator.face_table(),
-                        0x00FFFFFF,
-                        bootstrap.background,
-                        frame.font_pixel_size,
-                        None,
-                        self.font_sizing,
-                    );
+                    face_resolver =
+                        super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
+                            evaluator.face_table(),
+                            0x00FFFFFF,
+                            bootstrap.background,
+                            frame.font_pixel_size,
+                            None,
+                            self.font_sizing,
+                            bootstrap.face_near_same_color_threshold,
+                        );
                     self.bind_face_composed_sources(&mut face_resolver);
                     self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
                     resolver_face_change_count = after_sync;

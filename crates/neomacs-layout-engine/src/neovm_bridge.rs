@@ -1056,7 +1056,18 @@ pub fn frame_params_from_neovm(
         divider_fg: face_fg_pixel(face_table, FixedFace::WindowDivider, fg),
         divider_first_fg: face_fg_pixel(face_table, FixedFace::WindowDividerFirstPixel, fg),
         divider_last_fg: face_fg_pixel(face_table, FixedFace::WindowDividerLastPixel, fg),
+        face_near_same_color_threshold: face_near_same_color_threshold_from_vars(vars),
     }
+}
+
+fn face_near_same_color_threshold_from_vars(vars: VariableView<'_>) -> i64 {
+    vars.value_by_name("face-near-same-color-threshold")
+        .and_then(|value| {
+            value
+                .as_fixnum()
+                .or_else(|| value.as_bignum().and_then(|big| i64::try_from(big).ok()))
+        })
+        .unwrap_or(FACE_NEAR_SAME_COLOR_THRESHOLD)
 }
 
 /// Helper: extract an integer buffer-local variable.
@@ -2310,13 +2321,14 @@ pub fn window_params_from_neovm_with_font_sizing(
     // image builtins so a spec keys the image cache identically from Lisp and
     // from layout (GNU: `lookup_image` via `DEFAULT_FACE_ID`).
     let (default_fg, default_bg) = face_table.default_face_colors();
-    let face_resolver = FaceResolver::new_with_font_sizing(
+    let face_resolver = FaceResolver::new_with_font_sizing_and_threshold(
         face_table,
         default_fg,
         default_bg,
         frame.font_pixel_size,
         window_system,
         font_sizing,
+        face_near_same_color_threshold_from_vars(vars),
     );
 
     // Convert neovm-core Rect to display Rect (same fields, different types).
@@ -4477,10 +4489,7 @@ fn color_to_pixel(c: &NeoColor) -> u32 {
 }
 
 /// GNU `face-near-same-color-threshold`'s default (src/xfaces.c:7749).
-///
-/// The layout bridge has no evaluator, so it uses GNU's default rather than
-/// reading the variable.
-const FACE_NEAR_SAME_COLOR_THRESHOLD: i64 = 30_000;
+pub(crate) const FACE_NEAR_SAME_COLOR_THRESHOLD: i64 = 30_000;
 
 /// GNU `color_distance` (src/xfaces.c:4768-4789), Riemersma's metric on the
 /// 16-bit channels of two loaded colors. A packed sRGB channel C loads as
@@ -4500,8 +4509,8 @@ fn color_distance(a: u32, b: u32) -> i64 {
 /// Whether `:distant-foreground` replaces the foreground: GNU
 /// `load_face_colors` swaps when `color_distance (bg, fg)` is below
 /// `face-near-same-color-threshold` (src/xfaces.c:1417-1419).
-fn colors_close(a: u32, b: u32) -> bool {
-    color_distance(a, b) < FACE_NEAR_SAME_COLOR_THRESHOLD
+fn colors_close(a: u32, b: u32, threshold: i64) -> bool {
+    color_distance(a, b) < threshold
 }
 
 /// Resolve a `:stipple` string — a built-in bitmap name (`gray3`, …) or an XBM
@@ -5329,6 +5338,9 @@ pub struct FaceResolver {
     composed_sources: std::rc::Rc<std::cell::RefCell<ComposedSourceCache>>,
     font_sizing: FontSizing,
     frame_font_domain: FrameFontDomain,
+    /// Frame-scoped snapshot of Lisp `face-near-same-color-threshold`
+    /// (`src/xfaces.c:1417-1425, 7737-7749`).
+    near_same_color_threshold: i64,
 }
 
 /// Shared-source interning for face compositions, mirroring GNU's face cache
@@ -5827,6 +5839,26 @@ impl FaceResolver {
         window_system: Option<String>,
         font_sizing: FontSizing,
     ) -> Self {
+        Self::new_with_font_sizing_and_threshold(
+            face_table,
+            default_fg,
+            default_bg,
+            default_font_size,
+            window_system,
+            font_sizing,
+            FACE_NEAR_SAME_COLOR_THRESHOLD,
+        )
+    }
+
+    pub fn new_with_font_sizing_and_threshold(
+        face_table: &FaceTable,
+        default_fg: u32,
+        default_bg: u32,
+        default_font_size: f32,
+        window_system: Option<String>,
+        font_sizing: FontSizing,
+        near_same_color_threshold: i64,
+    ) -> Self {
         let frame_font_domain =
             FrameFontDomain::for_frame(window_system.is_some(), default_font_size);
         let neo_default = FixedFace::Default.resolve(face_table);
@@ -5878,7 +5910,7 @@ impl FaceResolver {
         }
         FaceColorAttributes::from_base(&df)
             .merge(&neo_default)
-            .realize()
+            .realize(near_same_color_threshold)
             .install(&mut df);
         apply_box_border(&mut df, &neo_default.box_border);
 
@@ -5895,6 +5927,7 @@ impl FaceResolver {
             composed_sources: std::rc::Rc::new(std::cell::RefCell::default()),
             font_sizing,
             frame_font_domain,
+            near_same_color_threshold,
         }
     }
 
@@ -6681,7 +6714,7 @@ impl FaceResolver {
         rf.retain_source_over(self, base, face, face_identity);
         FaceColorAttributes::from_base(base)
             .merge(face)
-            .realize()
+            .realize(self.near_same_color_threshold)
             .install(&mut rf);
 
         rf.apply_neo_face_font_style(face);
@@ -7876,7 +7909,7 @@ impl FaceResolver {
 
         FaceColorAttributes::from_base(&self.default_face)
             .merge(face)
-            .realize()
+            .realize(self.near_same_color_threshold)
             .install(&mut rf);
 
         // Font style (family, foundry, weight, slant+italic, width)

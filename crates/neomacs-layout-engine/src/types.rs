@@ -631,6 +631,9 @@ pub struct FrameParams {
     pub divider_first_fg: u32,
     /// Window-divider-last-pixel face foreground color (sRGB pixel)
     pub divider_last_fg: u32,
+    /// Snapshot of Lisp `face-near-same-color-threshold` for GUI
+    /// `:distant-foreground` realization (GNU `src/xfaces.c:1417-1425, 7737-7749`).
+    pub face_near_same_color_threshold: i64,
 }
 
 #[cfg(test)]

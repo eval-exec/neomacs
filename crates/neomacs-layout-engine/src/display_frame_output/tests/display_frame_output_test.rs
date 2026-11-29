@@ -149,6 +149,7 @@ fn frame_params() -> FrameParams {
         divider_fg: 0x303030,
         divider_first_fg: 0x404040,
         divider_last_fg: 0x505050,
+        face_near_same_color_threshold: 30_000,
     }
 }
 

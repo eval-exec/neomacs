@@ -1,4 +1,5 @@
-//! #853: `:distant-foreground` on a GUI frame, GNU vs Neomacs, by painted
+//! #853 / #879: `:distant-foreground` and customized
+//! `face-near-same-color-threshold` on a GUI frame, GNU vs Neomacs, by painted
 //! pixels.
 //!
 //! GNU contract (xfaces.c at the pinned commit): `load_face_colors`, which only
@@ -59,6 +60,7 @@ fn observe(
     backend: GuiBackend,
     binary: &Path,
     session_env: &[(String, String)],
+    extra_env: &[(&str, &str)],
     editor: &str,
 ) -> Vec<(&'static str, bool)> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/distant-foreground.el");
@@ -84,6 +86,9 @@ fn observe(
     for (key, value) in session_env {
         plan = plan.with_env(key, value);
     }
+    for (key, value) in extra_env {
+        plan = plan.with_env(*key, *value);
+    }
     let result = plan
         .run_with(
             &mut ProcessGuiCommandRunner,
@@ -100,11 +105,17 @@ fn observe(
     painted_glyph_colors(&result.artifacts.png, editor)
 }
 
-fn distant_foreground_matches_gnu(neo_backend: GuiBackend) {
+fn distant_foreground_case_matches_gnu(
+    neo_backend: GuiBackend,
+    case_slug: &str,
+    extra_env: &[(&str, &str)],
+    expected_gnu: [bool; 3],
+) {
     let root = neomacs_infra::workspace_root();
     let artifacts = root
         .join("target/neomacs-gui-tests")
         .join("distant-foreground")
+        .join(case_slug)
         .join(neo_backend.slug());
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -124,12 +135,18 @@ fn distant_foreground_matches_gnu(neo_backend: GuiBackend) {
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         &gnu_session.env(),
+        extra_env,
         "gnu",
     );
     drop(gnu_session);
-    assert!(
-        gnu.iter().all(|(_, painted)| *painted),
-        "precondition: GNU paints all three glyph colors: {gnu:?}"
+    let expected: Vec<(&'static str, bool)> = GLYPH_COLORS
+        .iter()
+        .zip(expected_gnu)
+        .map(|((name, _), painted)| (*name, painted))
+        .collect();
+    assert_eq!(
+        gnu, expected,
+        "precondition ({case_slug}): GNU painted {gnu:?}, expected {expected:?}"
     );
     let neo_session = DisplayHarness::for_backend(neo_backend)
         .start_session(&artifacts.join("neo-session"))
@@ -140,11 +157,41 @@ fn distant_foreground_matches_gnu(neo_backend: GuiBackend) {
         neo_backend,
         &neo,
         &neo_session.env(),
+        extra_env,
         "neo",
     );
     assert_eq!(
         actual, gnu,
-        "glyph colors painted [distant own-near own-far] differ from GNU 31.1"
+        "{case_slug}: glyph colors painted [distant own-near own-far] differ from GNU 31.1"
+    );
+}
+
+fn distant_foreground_matches_gnu(neo_backend: GuiBackend) {
+    distant_foreground_case_matches_gnu(neo_backend, "default", &[], [true, true, true]);
+}
+
+fn distant_foreground_custom_threshold_matches_gnu(neo_backend: GuiBackend) {
+    // Threshold 0 disables the distant-foreground swap (distance 15486 >= 0).
+    distant_foreground_case_matches_gnu(
+        neo_backend,
+        "threshold-0",
+        &[("NEOMACS_DISTANT_THRESHOLD", "0")],
+        [false, true, true],
+    );
+    // Threshold 100000 widens the swap so the far row (distance 75282) swaps too.
+    distant_foreground_case_matches_gnu(
+        neo_backend,
+        "threshold-100000",
+        &[("NEOMACS_DISTANT_THRESHOLD", "100000")],
+        [true, true, false],
+    );
+    // Changing threshold to 0 after initial display plus `(clear-face-cache)`
+    // re-realizes faces without the distant swap (`src/xfaces.c:7742-7747`).
+    distant_foreground_case_matches_gnu(
+        neo_backend,
+        "threshold-0-after-clear",
+        &[("NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR", "0")],
+        [false, true, true],
     );
 }
 
@@ -156,4 +203,14 @@ fn distant_foreground_matches_gnu_on_x11() {
 #[test]
 fn distant_foreground_matches_gnu_on_wayland() {
     distant_foreground_matches_gnu(GuiBackend::LinuxWayland);
+}
+
+#[test]
+fn distant_foreground_custom_threshold_matches_gnu_on_x11() {
+    distant_foreground_custom_threshold_matches_gnu(GuiBackend::LinuxX11);
+}
+
+#[test]
+fn distant_foreground_custom_threshold_matches_gnu_on_wayland() {
+    distant_foreground_custom_threshold_matches_gnu(GuiBackend::LinuxWayland);
 }
