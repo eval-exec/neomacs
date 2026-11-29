@@ -1107,12 +1107,18 @@ impl RowProgram {
                             glyph_advance_quantization,
                             glyph_measurement_mode,
                         );
-                    let suffix_plan = measure_item_text_run(
+                    let mut suffix_plan = measure_item_text_run(
                         &remainder,
                         &mut measurer,
                         self.geometry.base_face,
                         self.geometry.metrics.char_width(),
                     );
+                    if scalar_operations.contains(&operation_index) {
+                        let DisplayItemKind::TextRun(run) = &remainder.kind else {
+                            unreachable!("clipped suffix was checked as a text run")
+                        };
+                        suffix_plan = suffix_plan.scalar_fallback(&run.text);
+                    }
                     if fonts.worker_font_policy_missing() {
                         return Err(RowProgramError::MissingMeasurement);
                     }
