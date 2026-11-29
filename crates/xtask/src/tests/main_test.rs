@@ -1171,6 +1171,62 @@ fn bytecode_plan_defaults_to_incremental_and_opts_into_bootstrap_clean() {
     assert!(keep.bootstrap_clean_proof().is_none());
 }
 
+/// GNU's `make bootstrap` removes the Info files before building
+/// (doc/misc/Makefile.in:297), so every manual is compiled again; plain `make`
+/// recompiles only what the prerequisites select.
+#[test]
+fn info_selection_follows_the_resolved_bootstrap_clean_build() {
+    use BytecodePlan::{Bootstrap, Incremental, KeepExisting};
+
+    // An incremental build, and one that keeps the bytecode.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release"]),
+            Incremental(WillRecompileLisp(()))
+        ),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--incremental"]),
+            Incremental(WillRecompileLisp(()))
+        ),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--no-byte-compile"]),
+            KeepExisting
+        ),
+        InfoSelection::Stale
+    );
+
+    // A build that escalated to a bootstrap-clean sweep, with no flag given.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release"]),
+            Bootstrap(WillRecompileLisp(()))
+        ),
+        InfoSelection::All
+    );
+    // One asked for with the flag.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--bootstrap-clean"]),
+            Bootstrap(WillRecompileLisp(()))
+        ),
+        InfoSelection::All
+    );
+    // The flag was asked for, whatever the bytecode plan makes of it.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--bootstrap-clean", "--no-byte-compile"]),
+            KeepExisting
+        ),
+        InfoSelection::All
+    );
+}
+
 #[test]
 fn explicit_bin_dir_overrides_release_default() {
     let options = parse_options(&["--release", "--bin-dir", "out/neomacs-bin"]);
