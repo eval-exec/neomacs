@@ -2200,7 +2200,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         }
         self.writer.row.displays_text = true;
         self.writer
-            .apply_item_layout_since(glyph_start, face_id, item.layout);
+            .apply_item_layout_since(glyph_start, face_id, item.layout, None);
         self.apply_item_box_run_topology(
             glyph_start,
             item.box_run_membership,
@@ -2614,7 +2614,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             );
             let resolved_advance =
                 advance_request.resolve_for_admission(&mut self.writer, fixed_terminal_advances);
-            let advance = self.writer.item_horizontal_advance_px(
+            let (advance, resolved_space_width_px) = self.writer.item_horizontal_advance_px(
                 ch,
                 face_id,
                 resolved_advance.natural_advance_px,
@@ -2648,8 +2648,12 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     .provenance(char_offset),
                 resolved_advance,
             );
-            self.writer
-                .apply_item_layout_since(before_len, face_id, item_layout);
+            self.writer.apply_item_layout_since(
+                before_len,
+                face_id,
+                item_layout,
+                resolved_space_width_px,
+            );
             if overflowing {
                 let available_px = (self.max_x_px - slot_start.x_px()).max(0.0);
                 self.clip_new_glyphs_to_available_width(before_len, available_px);
@@ -2753,7 +2757,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         self.writer
             .push_automatic_composition(text, terminal, face_id, resolved, advance);
         self.writer
-            .apply_item_layout_since(before_len, face_id, item_layout);
+            .apply_item_layout_since(before_len, face_id, item_layout, None);
 
         let glyph_pointer_appearance =
             pointer_appearance.and_then(|appearance| appearance.glyph_metadata());
@@ -2994,7 +2998,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             }
             DisplayItemKind::RowBreak(_) => {}
         }
-        self.apply_item_layout_since(before_len, face_id, item_layout);
+        self.apply_item_layout_since(before_len, face_id, item_layout, None);
         let pointer_appearance = if self.row.glyphs[area_index].len() > before_len {
             pointer_appearance.and_then(|appearance| self.row.intern_pointer_appearance(appearance))
         } else {
@@ -3296,6 +3300,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         before_len: usize,
         face_id: FaceId,
         item_layout: DisplayItemLayout,
+        resolved_space_width_px: Option<f32>,
     ) {
         let geometry_backend = self
             .glyph_measurer
@@ -3306,12 +3311,14 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             DisplayGeometryBackend::TerminalCells => None,
             DisplayGeometryBackend::WindowSystemPixels => item_layout.space_width,
         };
-        let face_space_width = applied_space_width.and_then(|_| {
-            self.glyph_measurer
-                .as_deref_mut()
-                .and_then(|measurer| measurer.face_space_width_px(face_id))
-                .filter(|width| width.is_finite() && *width > 0.0)
-        });
+        let face_space_width = applied_space_width
+            .filter(|_| resolved_space_width_px.is_none())
+            .and_then(|_| {
+                self.glyph_measurer
+                    .as_deref_mut()
+                    .and_then(|measurer| measurer.face_space_width_px(face_id))
+                    .filter(|width| width.is_finite() && *width > 0.0)
+            });
         let face_vertical_metrics = applied_space_width.and_then(|_| {
             self.glyph_measurer
                 .as_deref_mut()
@@ -3326,8 +3333,10 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 // that happens to cover U+0020.
                 if applied_space_width.is_some() {
                     glyph.glyph_type = GlyphType::Stretch { width_cols: 1 };
-                    let natural_width = face_space_width.unwrap_or(glyph.pixel_width);
-                    glyph.pixel_width = item_layout.horizontal_advance_px(' ', natural_width);
+                    glyph.pixel_width = resolved_space_width_px.unwrap_or_else(|| {
+                        let natural_width = face_space_width.unwrap_or(glyph.pixel_width);
+                        item_layout.horizontal_advance_px(' ', natural_width)
+                    });
                     if let Some(metrics) = face_vertical_metrics {
                         glyph.pixel_height = metrics.height_px;
                         glyph.pixel_ascent = metrics.ascent_px;
@@ -3362,7 +3371,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         face_id: FaceId,
         natural_advance_px: f32,
         item_layout: DisplayItemLayout,
-    ) -> f32 {
+    ) -> (f32, Option<f32>) {
         let geometry_backend = self
             .glyph_measurer
             .as_deref()
@@ -3387,9 +3396,10 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         }
         .horizontal_advance_px(ch, natural_advance_px);
         if ch == ' ' && applied_space_width.is_some() {
-            self.glyph_advance_quantization().quantize(advance, 1.0)
+            let advance = self.glyph_advance_quantization().quantize(advance, 1.0);
+            (advance, Some(advance))
         } else {
-            advance
+            (advance, None)
         }
     }
 
