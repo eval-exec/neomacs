@@ -32,7 +32,7 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
@@ -369,8 +369,24 @@ fn export_org(
     generated: &Path,
     manuals: &[Manual],
 ) -> Result<()> {
+    let mut export = export_command(binary, runtime, docs, generated, manuals);
+    checked(&mut export, "export Org manuals with Neomacs")
+}
+
+/// The command GNU's rule runs (doc/misc/Makefile.in:243, 251).  With
+/// `load-prefer-newer` the editor loads the newer of an `.el` and its `.elc`,
+/// which is the source the record of an exported manual names.
+fn export_command(
+    binary: &Path,
+    runtime: &Path,
+    docs: &Path,
+    generated: &Path,
+    manuals: &[Manual],
+) -> Command {
     let mut export = editor_command(binary, runtime, docs);
     export.args([
+        "--eval",
+        "(setq load-prefer-newer t)",
         "-l",
         "ox-texinfo",
         "--eval",
@@ -384,7 +400,7 @@ fn export_org(
                 .arg(manual.exported_texinfo(generated));
         }
     }
-    checked(&mut export, "export Org manuals with Neomacs")
+    export
 }
 
 /// Record what the Texinfo of each manual exported again reads.  The
@@ -536,7 +552,8 @@ struct InfoPlan<'a> {
     /// Files in the published directory that no publish writes.
     foreign: Vec<String>,
     /// The manuals, by inventory position, that read a Texinfo file an export
-    /// generates.
+    /// generates, or name a file by an expression the planner cannot follow,
+    /// which may be one.
     readers: BTreeSet<usize>,
 }
 
@@ -569,8 +586,9 @@ impl<'a> InfoPlan<'a> {
     }
 
     /// The export has to run: for a manual of its own that is compiled again,
-    /// or for another manual that is compiled again and reads what it makes.
-    /// That file exists only while a build runs.
+    /// or for another manual that is compiled again and reads what it makes,
+    /// or may read it through a name the planner cannot follow.  That file
+    /// exists only while a build runs.
     fn needs_export(&self) -> bool {
         self.exports_org() || self.recompiled().any(|index| self.readers.contains(&index))
     }
@@ -615,7 +633,7 @@ fn plan<'a>(
         let index = plan.freshness.len();
         if inputs
             .iter()
-            .any(|input| matches!(input, Input::Generated(_)))
+            .any(|input| matches!(input, Input::Generated(_) | Input::Unresolved(_)))
         {
             plan.readers.insert(index);
         }
@@ -1293,20 +1311,48 @@ fn org_includes(text: &str) -> Vec<OrgInclude> {
 
 /// The file an Org keyword names, as the exporter expands it
 /// (`expand-file-name`, lisp/org/ox.el): relative to the file that names it,
-/// with `~` for the home directory.  The exporter substitutes environment
-/// variables too, which the planner cannot follow.
+/// with `.` and `..` removed without a look at the tree, and `~` for the home
+/// directory.  The exporter substitutes environment variables too, which the
+/// planner cannot follow.
 fn org_expand(path: &str, directory: &Path, home: Option<&Path>) -> Input {
     if let Some(home) = home
         && let Some(rest) = path
             .strip_prefix("~/")
             .or_else(|| (path == "~").then_some(""))
     {
-        return Input::File(home.join(rest));
+        return Input::File(lexically_normalized(&home.join(rest)));
     }
     if path.starts_with('~') || path.contains('$') {
         return Input::Unresolved(path.to_owned());
     }
-    Input::File(directory.join(path))
+    Input::File(lexically_normalized(&directory.join(path)))
+}
+
+/// A path with every `.` dropped and every `..` joined to what precedes it,
+/// as `expand-file-name` does without looking at the tree: `missing/../x.org`
+/// is `x.org` even when `missing` does not exist, and reading the tree
+/// instead would find no file.
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) =>
+            {
+                normalized.pop();
+            }
+            component => normalized.push(component),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        normalized
+    }
 }
 
 /// The first argument of a directive: up to the next whitespace, or a quoted
@@ -1973,8 +2019,12 @@ mod tests {
                 &generated.join("emacsver.texi"),
                 &render_version("@set EMACSVER @version@\n", version),
             );
-            put(&generated.join("org.texi"), exported);
+            // As in the build's private staging directory: an export is
+            // there only when the plan asked for it.
+            let export = generated.join("org.texi");
+            let _ = fs::remove_file(&export);
             if plan.needs_export() {
+                put(&export, exported);
                 record_exports(plan, &generated, self.tree(), version)?;
             }
             compile_and_publish(
@@ -2260,6 +2310,31 @@ mod tests {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
         assert_eq!(args, ["--batch", "-Q"]);
+    }
+
+    /// GNU's rule sets `load-prefer-newer` before it loads the exporter
+    /// (doc/misc/Makefile.in:243), so the editor takes the newer of its `.el`
+    /// and `.elc`: the source the record of an exported manual names.
+    #[test]
+    fn the_export_loads_the_newer_exporter_source() {
+        let fixture = Fixture::new();
+        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let args: Vec<_> = export_command(
+            Path::new("neomacs"),
+            fixture.repo(),
+            &fixture.docs(),
+            &fixture.repo().join("generated"),
+            &manuals,
+        )
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+        let position = |argument: &str| {
+            args.iter()
+                .position(|arg| arg == argument)
+                .unwrap_or_else(|| panic!("{argument} is not passed: {args:?}"))
+        };
+        assert!(position("(setq load-prefer-newer t)") < position("ox-texinfo"));
     }
 
     #[cfg(unix)]
@@ -3393,6 +3468,57 @@ mod tests {
             plan.reasons[&2],
             "includes $MANUAL/chapter.org, which the planner cannot resolve"
         );
+    }
+
+    /// `expand-file-name` removes `missing/..` although `missing` is not in
+    /// the tree.  A path read as it is written would be found absent.
+    #[test]
+    fn an_org_include_path_is_simplified_without_looking_at_the_tree() {
+        let fixture = Fixture::new();
+        let misc = fixture.docs().join("misc");
+        put(&misc.join("chapter.org"), "* Chapter\n");
+        put(&misc.join("again.org"), "Again.\n");
+        put(
+            &misc.join("org.org"),
+            &format!("{ORG}#+include: \"missing/../chapter.org\"\n#+include: \"././again.org\"\n"),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        let org = keys(&plan, fixture.repo(), "org");
+        for key in ["docs/misc/chapter.org", "docs/misc/again.org"] {
+            assert!(
+                org.contains(key),
+                "{key} is not a prerequisite of org: {org:?}"
+            );
+        }
+        assert!(!org.iter().any(|key| key.contains("missing")), "{org:?}");
+    }
+
+    /// A computed name can stand for a file an export generates.  The planner
+    /// cannot know which, so the export is made to run for that manual.
+    #[test]
+    fn a_computed_name_requests_the_export_it_may_read() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        put(
+            &docs.join("misc/a.texi"),
+            &A_TEXI.replace(
+                "@bye",
+                "@set sample org.texi\n@verbatiminclude @value{sample}\n@bye",
+            ),
+        );
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+
+        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert!(plan.needs_export());
+        assert!(!plan.exports_org());
+        // The fixture stages an export only when the plan asks for one, as
+        // the build does: makeinfo finds the file because the plan did.
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
     }
 
     #[test]
