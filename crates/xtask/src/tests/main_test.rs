@@ -4424,7 +4424,7 @@ fn write_matching_bootstrap_stamp(options: &FreshBuildOptions) {
     neomacs_test_env::fresh_build_stamp::write_stamp_with_bootstrap_inputs(
         &paths.final_bin,
         &paths.lisp_root,
-        Some(&fingerprint),
+        &fingerprint,
     )
     .unwrap();
 }
@@ -4695,10 +4695,11 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// TDD case (3): a missing stamp or legacy `v1` stamp escalates once and then
-/// settles back to Incremental once the `v2` stamp is written.
+/// TDD case (3): a missing stamp or an unreadable (legacy/unknown-header) stamp
+/// escalates once and then settles back to Incremental once a valid stamp is
+/// written.
 #[test]
-fn missing_or_v1_stamp_escalates_once_then_settles() {
+fn missing_or_legacy_stamp_escalates_once_then_settles() {
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 
     // Case 3a: stamp missing.
@@ -4725,14 +4726,18 @@ fn missing_or_v1_stamp_escalates_once_then_settles() {
         BootstrapPlanDecision::IncrementalClean
     );
 
-    // Case 3b: legacy v1 stamp (no bootstrap_inputs section).
-    neomacs_test_env::fresh_build_stamp::write_stamp(&paths.final_bin, &paths.lisp_root).unwrap();
+    // Case 3b: a legacy/unknown stamp header is unreadable, so it escalates.
+    fs::write(
+        neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin),
+        "NEOMACS-FRESH-BUILD-STAMP v1\nbinary_sha256 00\nlisp_manifest_sha256 00\nlisp_files 0\n",
+    )
+    .unwrap();
     let (v1_plan, v1_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
     assert!(v1_plan.is_bootstrap_clean());
     assert!(matches!(
         v1_res.decision,
         BootstrapPlanDecision::AutoEscalatedBootstrapClean(
-            bootstrap_inputs::BootstrapInputDrift::StampMissingFingerprint { .. }
+            bootstrap_inputs::BootstrapInputDrift::StampUnreadable { .. }
         )
     ));
     finalize_fresh_build_stamp(&paths, &v1_res).unwrap();
