@@ -832,8 +832,136 @@ fn isolated_native_defaults_preserve_explicit_language_and_dpi() {
             super::raw_pattern_double(borrowed, fontconfig_sys::constants::FC_DPI),
             Some(168.0)
         );
+        // Verify no duplicate fallback entries were appended at slot 1.
+        let mut ignored: std::ffi::c_int = 0;
+        assert_eq!(
+            unsafe {
+                fontconfig_sys::FcPatternGetInteger(
+                    pattern.0,
+                    fontconfig::FC_LANG.as_ptr(),
+                    1,
+                    &mut ignored,
+                )
+            },
+            fontconfig_sys::FcResultNoId
+        );
+        assert_eq!(
+            unsafe {
+                fontconfig_sys::FcPatternGetInteger(
+                    pattern.0,
+                    fontconfig_sys::constants::FC_DPI.as_ptr(),
+                    1,
+                    &mut ignored,
+                )
+            },
+            fontconfig_sys::FcResultNoId
+        );
         assert!(FcPatternGuard(std::ptr::null_mut()).as_ref().is_none());
         assert_eq!(FcFontSetGuard(std::ptr::null_mut()).patterns().count(), 0);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn isolated_native_defaults_preserve_langset_and_integer_dpi_and_fill_absent() {
+    let config = native_fixture();
+    config.with_reference_config(|owner| {
+        // 1. Pre-existing `FcLangSet` language and `c_int` DPI must be preserved
+        //    without appending default `"en"` / `96.0` entries or overflowing the stack.
+        // SAFETY: the returned pattern and langset are owned immediately by guards.
+        let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+        assert!(!pattern.0.is_null());
+        let langset = FcLangSetGuard(unsafe { fontconfig_sys::FcLangSetCreate() });
+        assert!(!langset.0.is_null());
+        assert_ne!(
+            unsafe { fontconfig_sys::FcLangSetAdd(langset.0, c"ja".as_ptr().cast()) },
+            0
+        );
+        assert_ne!(
+            unsafe {
+                fontconfig_sys::FcPatternAddLangSet(
+                    pattern.0,
+                    fontconfig::FC_LANG.as_ptr(),
+                    langset.0,
+                )
+            },
+            0
+        );
+        assert_ne!(
+            unsafe {
+                fontconfig_sys::FcPatternAddInteger(
+                    pattern.0,
+                    fontconfig_sys::constants::FC_DPI.as_ptr(),
+                    144,
+                )
+            },
+            0
+        );
+        owner.apply_defaults(&pattern).expect("fixture defaults");
+
+        let mut stored_langset = std::ptr::null_mut();
+        assert_eq!(
+            unsafe {
+                fontconfig_sys::FcPatternGetLangSet(
+                    pattern.0,
+                    fontconfig::FC_LANG.as_ptr(),
+                    0,
+                    &mut stored_langset,
+                )
+            },
+            fontconfig_sys::FcResultMatch
+        );
+        assert!(!stored_langset.is_null());
+        assert_eq!(
+            unsafe { fontconfig_sys::FcLangSetHasLang(stored_langset, c"ja".as_ptr().cast()) },
+            fontconfig_sys::FcLangEqual
+        );
+        let mut ignored: std::ffi::c_int = 0;
+        assert_eq!(
+            unsafe {
+                fontconfig_sys::FcPatternGetInteger(
+                    pattern.0,
+                    fontconfig::FC_LANG.as_ptr(),
+                    1,
+                    &mut ignored,
+                )
+            },
+            fontconfig_sys::FcResultNoId,
+            "apply_defaults must not append default \"en\" when a LangSet is already set"
+        );
+        let borrowed = pattern.as_ref().expect("live pattern guard");
+        assert_eq!(
+            super::raw_pattern_int(borrowed, fontconfig_sys::constants::FC_DPI),
+            Some(144)
+        );
+        assert_eq!(
+            unsafe {
+                fontconfig_sys::FcPatternGetInteger(
+                    pattern.0,
+                    fontconfig_sys::constants::FC_DPI.as_ptr(),
+                    1,
+                    &mut ignored,
+                )
+            },
+            fontconfig_sys::FcResultNoId,
+            "apply_defaults must not append default 96.0 when an integer DPI is already set"
+        );
+
+        // 2. Absent language and DPI must receive the fixture defaults (`"en"` and `96.0`).
+        let empty = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+        assert!(!empty.0.is_null());
+        owner
+            .apply_defaults(&empty)
+            .expect("fixture defaults on empty pattern");
+        let empty_ref = empty.as_ref().expect("live empty pattern guard");
+        assert_eq!(
+            super::raw_pattern_string(empty_ref, fontconfig::FC_LANG).as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            super::raw_pattern_double(empty_ref, fontconfig_sys::constants::FC_DPI),
+            Some(96.0)
+        );
     });
 }
 

@@ -303,22 +303,37 @@ impl ConfigBorrow<'_> {
         match self {
             Self::System => Ok(()),
             Self::Fixture(_) => {
-                // FcPatternGet is untyped: an explicit LangSet, string, integer
-                // or double remains authoritative regardless of its storage type.
+                // Presence probe: an explicit LangSet, string, integer, or
+                // double remains authoritative regardless of storage type.
+                //
+                // Never pass `fontconfig_sys::FcValue` to `FcPatternGet`:
+                // `yeslogic-fontconfig-sys` declares its `u` union field as
+                // `c_void`, making `size_of::<FcValue>()` 8 bytes instead of
+                // C's 16-byte `struct _FcValue`, so `FcPatternGet` overflows
+                // the Rust stack frame by 8 bytes on any match (#886).
+                // `FcPatternGetInteger` allocates C's real `FcValue` on C's
+                // stack and returns `FcResultMatch` (int/double) or
+                // `FcResultTypeMismatch` (any other stored type) iff slot 0
+                // is already present.
                 for default in [PatternDefault::Language, PatternDefault::Dpi] {
                     let property = default.property();
-                    let mut value = std::mem::MaybeUninit::<fontconfig_sys::FcValue>::uninit();
-                    // SAFETY: live pattern and writable value slot; only the
-                    // return code is read, never uninitialized output data.
+                    let mut ignored_int: std::ffi::c_int = 0;
+                    // SAFETY: `pattern.0` is a live `FcPattern`, `property` is
+                    // NUL-terminated, and `&mut ignored_int` is a writable
+                    // `c_int`; `FcPatternGetInteger` keeps `FcValue` on C's
+                    // stack and only writes `ignored_int` on `FcResultMatch`.
                     let result = unsafe {
-                        fontconfig_sys::FcPatternGet(
+                        fontconfig_sys::FcPatternGetInteger(
                             pattern.0,
                             property.as_ptr(),
                             0,
-                            value.as_mut_ptr(),
+                            &mut ignored_int,
                         )
                     };
-                    if result == fontconfig_sys::FcResultMatch {
+                    if matches!(
+                        result,
+                        fontconfig_sys::FcResultMatch | fontconfig_sys::FcResultTypeMismatch
+                    ) {
                         continue;
                     }
                     let added = match default {
