@@ -5276,14 +5276,18 @@ Options:
   --skip-build        Skip the initial cargo build -p neomacs stage
   --no-byte-compile   Skip byte-compilation steps (5, 9, 11); keep existing .elc
   --bootstrap-clean   GNU bootstrap-like build: remove every .elc and all
-                      generated Lisp sources, then regenerate them. Every Info
-                      manual is compiled again as well (GNU bootstrap-clean
-                      removes them); the previous set stays until the new one
-                      is complete. The default is incremental: keep existing
-                      outputs and rebuild only what each stage's staleness
-                      predicate selects (GNU plain make). An Info manual is
-                      compiled again when a prerequisite is not the one its
-                      published file was built from.
+                      generated Lisp sources, then regenerate them, and compile
+                      every Info manual again (GNU bootstrap-clean removes
+                      both); the previous Info set stays until the new one is
+                      complete. With --no-byte-compile the Lisp files are kept
+                      and every Info manual is still compiled again. The
+                      default is incremental: keep existing outputs and rebuild
+                      only what each stage's staleness predicate selects (GNU
+                      plain make). An Info manual is compiled again when one of
+                      its prerequisites changed or a file published for it is
+                      missing or was altered, and every manual is when the
+                      record of what the published set was built from is
+                      missing or invalid.
   --incremental       Explicit form of the default. Cannot be combined with
                       --bootstrap-clean or --no-byte-compile.
   --no-aot-preload    Disable optional AOT preload production (the default).

@@ -8,19 +8,24 @@
 //! is exported only when `org.org` or `ox-texinfo.el` is newer
 //! (doc/misc/Makefile.in:250).  `make bootstrap` deletes the Info files first
 //! (doc/misc/Makefile.in:297), so it compiles them all.  This module keeps
-//! that contract: [`InfoSelection::Stale`] compiles a manual again when a
-//! prerequisite is not the one its published file was built from, and
-//! [`InfoSelection::All`] is the bootstrap side.  Two details differ:
+//! that contract: [`InfoSelection::Stale`] compiles a manual again when it was
+//! not built from what is in the tree now, and [`InfoSelection::All`] is the
+//! bootstrap side.  Three details differ:
 //!
-//! * A prerequisite is compared by content digest, recorded in
-//!   `.neomacs-info-inputs` beside the published set, not by timestamp.  A
-//!   tree that was copied or synced with other timestamps still recompiles
-//!   exactly what changed, and a checkout that only touches a file
-//!   recompiles nothing.
+//! * A manual is compared by content digest, not by timestamp, and the
+//!   comparison is the manual's own.  `.neomacs-info-inputs` beside the
+//!   published set records, for each manual, its prerequisites and the files
+//!   published for it.  A tree that was copied or synced with other
+//!   timestamps still recompiles exactly what changed, a checkout that only
+//!   touches a file recompiles nothing, and a prerequisite that changed, or a
+//!   published file that was removed or altered, is built again.
 //! * `@include` is followed the way makeinfo resolves it, not read from a
 //!   hand-maintained list.  GNU's list says "FIXME Updating this list
 //!   manually is unreliable" (doc/misc/Makefile.in:188): `gnus.texi` includes
 //!   `emacs-mime.texi`, which the extras for `gnus.info` do not name.
+//! * An exported manual records what the Texinfo of its export reads.  The
+//!   Org source does not show everything the exporter copies into that file,
+//!   so the file itself is read, and the stamp keeps its references.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -35,7 +40,10 @@ use sha2::{Digest, Sha256};
 use crate::Result;
 
 const MANIFEST: &str = ".neomacs-info-manifest";
-/// Digests of the prerequisites the published manuals were built from.
+/// What the published manuals were built from, and as.  Under a version
+/// header: one block per manual, naming its published files and prerequisites
+/// by digest and the references of the Texinfo an export generated; then the
+/// digest of the directory index.
 const INPUTS: &str = ".neomacs-info-inputs";
 const INPUTS_HEADER: &str = "NEOMACS-INFO-INPUTS v1";
 /// The digest of a prerequisite that is not in the tree, such as the file of
@@ -48,6 +56,9 @@ const EMACSVER_TEMPLATE: &str = "emacs/emacsver.texi.in";
 /// GNU's prerequisite of a Texinfo file exported from Org
 /// (doc/misc/Makefile.in:250).
 const ORG_EXPORTER: &str = "lisp/org/ox-texinfo.el";
+/// Read at export time by the `version` macro of `org-setup.org`, which
+/// `org.org` puts in its subtitle.  GNU's rule does not name it.
+const ORG_VERSION_SOURCE: &str = "lisp/org/org.el";
 /// How many recompiled manuals or stray files are listed before a count.
 const MAX_LISTED: usize = 10;
 // GNU INFO_COMMON plus the three principal manuals and efaq-w32.
@@ -148,8 +159,7 @@ fn inventory(docs: &Path, files: &str) -> Result<Vec<Manual>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InfoSelection {
     /// GNU's plain `make`: keep the published set and compile a manual again
-    /// only when a prerequisite is not the one its published file was built
-    /// from.
+    /// only when it was not built from what is in the tree now.
     Stale,
     /// GNU's `make bootstrap`, whose `bootstrap-clean` removed the Info files:
     /// compile the whole inventory.  `--bootstrap-clean` and the explicit
@@ -216,14 +226,14 @@ pub(crate) fn build(
     let docs = repo.join("docs");
     let manuals = inventory(&docs, INFO_FILES)?;
     if dry_run {
-        describe_dry_run(
-            &plan(&manuals, &docs, repo, &output, selection, None)?,
-            binary,
-        );
+        let plan = plan(&manuals, &docs, repo, &output, selection, None)?;
+        for line in dry_run_description(&plan, binary) {
+            println!("{line}");
+        }
         return Ok(());
     }
     let version = editor_version(binary, runtime, &docs)?;
-    let plan = plan(&manuals, &docs, repo, &output, selection, Some(&version))?;
+    let mut plan = plan(&manuals, &docs, repo, &output, selection, Some(&version))?;
     if plan.is_noop() {
         println!(
             "  INFO  {} manuals and info/dir are up to date",
@@ -241,7 +251,7 @@ pub(crate) fn build(
     fs::create_dir(&generated)?;
     if plan.exports_org() {
         export_org(binary, runtime, &docs, &generated, &manuals)?;
-        verify_exports(&manuals, &plan, &docs, repo, &generated)?;
+        record_exports(&mut plan, &generated, &docs, repo, &version)?;
     }
     let template = fs::read_to_string(docs.join(EMACSVER_TEMPLATE))?;
     fs::write(
@@ -251,11 +261,15 @@ pub(crate) fn build(
     compile_and_publish(
         &manuals,
         &generated,
-        &docs,
         &stage.path().join("info"),
         &output,
         &plan,
-        &host_tools()?,
+        &Publication {
+            docs: &docs,
+            repo,
+            version: &version,
+            tools: host_tools()?,
+        },
     )?;
     println!("  INFO  published {} manuals and info/dir", manuals.len());
     Ok(())
@@ -290,7 +304,15 @@ fn editor_version(binary: &Path, runtime: &Path, docs: &Path) -> Result<String> 
             )
         })?;
     if !output.status.success() {
-        return Err(format!("read emacs-version failed: {}", output.status).into());
+        // The editor says on stderr why it failed; that is the useful part.
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        let diagnostic = diagnostic.trim();
+        return Err(if diagnostic.is_empty() {
+            format!("read emacs-version failed: {}", output.status)
+        } else {
+            format!("read emacs-version failed: {}: {diagnostic}", output.status)
+        }
+        .into());
     }
     let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if version.is_empty() || version.contains(['\n', '\r', '@']) {
@@ -331,32 +353,42 @@ fn export_org(
     checked(&mut export, "export Org manuals with Neomacs")
 }
 
-/// Everything the exported Texinfo reads must be a recorded prerequisite of
-/// its manual; otherwise a later change to it would not recompile the manual.
-fn verify_exports(
-    manuals: &[Manual],
-    plan: &InfoPlan<'_>,
+/// Record what the Texinfo of each manual exported again reads.  The
+/// generated file decides what the compiled manual reads: the Org source does
+/// not announce every `@include` the exporter copies into it, a header
+/// keyword or the exporter itself can add one.  The stamp keeps the file's
+/// references, and the next plan resolves them like those of a Texinfo
+/// manual.  The manual's record is made again from this export, because the
+/// plan's record was derived from what the previous export read.
+fn record_exports(
+    plan: &mut InfoPlan<'_>,
+    generated: &Path,
     docs: &Path,
     repo: &Path,
-    generated: &Path,
+    version: &str,
 ) -> Result<()> {
-    let mut prerequisites = Prerequisites::new(docs, repo, None);
-    for manual in manuals.iter().filter(|manual| manual.is_exported()) {
+    let mut prerequisites = Prerequisites::new(docs, repo, Some(version));
+    for index in plan.recompiled().collect::<Vec<_>>() {
+        let manual = &plan.manuals[index];
+        if !manual.is_exported() {
+            continue;
+        }
         let exported = manual.exported_texinfo(generated);
-        let path = IncludePath::new(docs, &manual.directory());
-        for input in prerequisites.texi_inputs(&exported, &path)? {
-            if input != Input::File(exported.clone())
-                && !plan.inputs.contains_key(&input_key(repo, &input))
-            {
-                return Err(format!(
-                    "{} reads {}, which is not a prerequisite recorded for the Org manual {}; add it to the Org prerequisites",
-                    exported.display(),
-                    describe(repo, &input),
-                    manual.name
-                )
-                .into());
+        if !exported.is_file() {
+            return Err(format!("the export wrote no {}", exported.display()).into());
+        }
+        let mut references = prerequisites.scan(&exported)?.texinfo.clone();
+        references.sort();
+        references.dedup();
+        let mut inputs = Vec::new();
+        for input in prerequisites.inputs(manual, &references)? {
+            if let Some(digest) = prerequisites.digest(&input)? {
+                inputs.push((input, digest));
             }
         }
+        let recorded = &mut plan.recorded[index];
+        recorded.inputs = inputs;
+        recorded.exports = references;
     }
     Ok(())
 }
@@ -419,13 +451,25 @@ fn texinfo_command(program: &OsString) -> Result<Command> {
 /// One manual's standing against the published set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Freshness {
-    /// The published file was built from the prerequisites now in the tree.
+    /// The published manual was built from the prerequisites now in the tree.
     Current,
-    /// No published file, or a prerequisite differs: compile again.
+    /// No published manual, or anything that is not as its record says:
+    /// compile again.
     Stale,
     /// Every file prerequisite matches and only `emacsver.texi` is unchecked,
     /// because no editor was asked for its version (`--dry-run`).
     Unverified,
+}
+
+/// What the next publish records for one manual.
+#[derive(Debug)]
+struct Recorded {
+    /// Every prerequisite with its digest.  A digest a dry run cannot know is
+    /// left out; a dry run never publishes.
+    inputs: Vec<(Input, String)>,
+    /// The references of the Texinfo an export generated, kept for the plan
+    /// that follows.
+    exports: Vec<Reference>,
 }
 
 /// What a build does with the published set.
@@ -436,12 +480,12 @@ struct InfoPlan<'a> {
     freshness: Vec<Freshness>,
     /// Why a manual is stale, by inventory position.
     reasons: BTreeMap<usize, String>,
-    /// Digest of every prerequisite, keyed as the stamp records it.
-    inputs: BTreeMap<String, String>,
+    /// Per manual, in inventory order.
+    recorded: Vec<Recorded>,
     /// A published set was compared against.  Without one every manual is
     /// stale for that reason alone, which is an ordinary first build.
     compared: bool,
-    /// `info/dir` is missing or empty.
+    /// `info/dir` is missing, or not the file the last publish wrote.
     index_stale: bool,
     /// Files in the published directory that no publish writes.
     foreign: Vec<String>,
@@ -488,86 +532,127 @@ fn plan<'a>(
 ) -> Result<InfoPlan<'a>> {
     let published = match selection {
         InfoSelection::All => None,
-        InfoSelection::Stale => published_inputs(output, &manifest(manuals)),
+        InfoSelection::Stale => read_published(output, manuals),
     };
     let mut prerequisites = Prerequisites::new(docs, repo, version);
     let mut plan = InfoPlan {
         manuals,
         freshness: Vec::with_capacity(manuals.len()),
         reasons: BTreeMap::new(),
-        inputs: BTreeMap::new(),
+        recorded: Vec::with_capacity(manuals.len()),
         compared: published.is_some(),
         index_stale: false,
         foreign: Vec::new(),
     };
     for manual in manuals {
-        let inputs = prerequisites.inputs(manual)?;
+        let recorded = published
+            .as_ref()
+            .and_then(|published| published.manuals.get(&manual.name));
+        let exports = recorded
+            .map(|recorded| recorded.exports.as_slice())
+            .unwrap_or(&[]);
+        let inputs = prerequisites.inputs(manual, exports)?;
         let digests = inputs
             .iter()
             .map(|input| prerequisites.digest(input))
             .collect::<Result<Vec<_>>>()?;
-        for (input, digest) in inputs.iter().zip(&digests) {
-            if let Some(digest) = digest {
-                plan.inputs.insert(input_key(repo, input), digest.clone());
-            }
-        }
         let index = plan.freshness.len();
-        let (freshness, reason) = match &published {
+        let (freshness, reason) = match recorded {
             None => (Freshness::Stale, None),
-            Some(published) => compare(
-                published,
-                &inputs,
-                &digests,
-                &output.join(manual.info_file()),
-                repo,
-            ),
+            Some(recorded) => compare(recorded, &inputs, &digests, manual, output, repo),
         };
         plan.freshness.push(freshness);
         if let Some(reason) = reason {
             plan.reasons.insert(index, reason);
         }
+        plan.recorded.push(Recorded {
+            inputs: inputs
+                .into_iter()
+                .zip(digests)
+                .filter_map(|(input, digest)| digest.map(|digest| (input, digest)))
+                .collect(),
+            exports: exports.to_vec(),
+        });
     }
-    if published.is_some() {
-        plan.index_stale = !is_nonempty_file(&output.join("dir"));
+    if let Some(published) = &published {
+        plan.index_stale = file_digest(&output.join("dir")).as_deref() != Some(&published.index);
         plan.foreign = foreign_files(output, manuals)?;
     }
     Ok(plan)
 }
 
-/// A published manual against the prerequisites in the tree.  The reason names
-/// the first prerequisite that is not the recorded one.
+/// A published manual against the tree and the files published for it.  The
+/// reason names the first thing that is not as its record says.
 fn compare(
-    published: &BTreeMap<String, String>,
+    recorded: &PublishedManual,
     inputs: &[Input],
     digests: &[Option<String>],
-    file: &Path,
+    manual: &Manual,
+    output: &Path,
     repo: &Path,
 ) -> (Freshness, Option<String>) {
-    if !is_nonempty_file(file) {
-        let name = file
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
+    if let Some(Input::Unresolved(expression)) = inputs
+        .iter()
+        .find(|input| matches!(input, Input::Unresolved(_)))
+    {
         return (
             Freshness::Stale,
-            Some(format!("{} is not published", name.unwrap_or_default())),
+            Some(format!(
+                "includes {expression}, which the planner cannot resolve"
+            )),
+        );
+    }
+    let keys: BTreeSet<String> = inputs.iter().map(|input| input_key(repo, input)).collect();
+    if let Some(key) = recorded.inputs.keys().find(|key| !keys.contains(*key)) {
+        return (
+            Freshness::Stale,
+            Some(format!("{key} is no longer a prerequisite")),
         );
     }
     let mut unverified = false;
     for (input, digest) in inputs.iter().zip(digests) {
+        let Some(published) = recorded.inputs.get(&input_key(repo, input)) else {
+            return (
+                Freshness::Stale,
+                Some(format!("{} is a new prerequisite", describe(repo, input))),
+            );
+        };
         let Some(digest) = digest else {
             unverified = true;
             continue;
         };
-        let key = input_key(repo, input);
-        if published.get(&key) != Some(digest) {
-            let change = if published.contains_key(&key) {
-                "changed"
-            } else {
-                "is a new prerequisite"
-            };
+        if published != digest {
             return (
                 Freshness::Stale,
-                Some(format!("{} {change}", describe(repo, input))),
+                Some(format!("{} changed", describe(repo, input))),
+            );
+        }
+    }
+    // The manual is published as its file and its assets.
+    let mut published_files = vec![(
+        output.join(manual.info_file()),
+        Some(recorded.output.as_str()),
+        manual.info_file(),
+    )];
+    for asset in &manual.assets {
+        let name = asset
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        published_files.push((
+            output.join(&name),
+            recorded.assets.get(&name).map(String::as_str),
+            name,
+        ));
+    }
+    for (path, published, name) in published_files {
+        let Some(digest) = file_digest(&path) else {
+            return (Freshness::Stale, Some(format!("{name} is not published")));
+        };
+        if published != Some(digest.as_str()) {
+            return (
+                Freshness::Stale,
+                Some(format!("{name} was changed after it was published")),
             );
         }
     }
@@ -590,53 +675,211 @@ fn manifest(manuals: &[Manual]) -> String {
     manifest
 }
 
-/// The digests the published set was built from, when `output` holds a
-/// complete set for this inventory.  Anything else -- no directory, a manifest
-/// from another inventory, a missing or unreadable stamp -- leaves nothing to
-/// compare against, and every manual is compiled again.
-fn published_inputs(output: &Path, expected_manifest: &str) -> Option<BTreeMap<String, String>> {
-    if fs::read_to_string(output.join(MANIFEST)).ok()? != expected_manifest {
+/// What the stamp of a published set says.
+#[derive(Debug)]
+struct Published {
+    manuals: BTreeMap<String, PublishedManual>,
+    /// Digest of the published directory index.
+    index: String,
+}
+
+/// What one manual was built from, and as.
+#[derive(Debug)]
+struct PublishedManual {
+    /// Digest of the published Info file.
+    output: String,
+    /// Digest of each published asset, by basename.
+    assets: BTreeMap<String, String>,
+    /// Digest of each prerequisite, keyed as the stamp names it.
+    inputs: BTreeMap<String, String>,
+    /// The references of the Texinfo an export generated.
+    exports: Vec<Reference>,
+}
+
+/// The stamp of a complete published set for this inventory.  Anything else --
+/// no directory, a manifest from another inventory, a missing, irregular or
+/// unreadable stamp -- leaves nothing to compare against, and every manual is
+/// compiled again.
+fn read_published(output: &Path, manuals: &[Manual]) -> Option<Published> {
+    if regular_file_text(&output.join(MANIFEST))? != manifest(manuals) {
         return None;
     }
-    parse_inputs(&fs::read_to_string(output.join(INPUTS)).ok()?)
+    parse_stamp(&regular_file_text(&output.join(INPUTS))?, manuals)
 }
 
-/// `sha256sum` line format under a version header, sorted by key.
-fn inputs_text(inputs: &BTreeMap<String, String>) -> String {
-    let mut text = String::from(INPUTS_HEADER);
-    text.push('\n');
-    for (key, digest) in inputs {
-        let _ = writeln!(text, "{digest}  {key}");
-    }
-    text
-}
-
-/// `None` for any other schema or a line that is not a digest and a key.
-fn parse_inputs(text: &str) -> Option<BTreeMap<String, String>> {
+/// `None` for any other schema, or a line that does not say what it should.
+fn parse_stamp(text: &str, manuals: &[Manual]) -> Option<Published> {
     let mut lines = text.lines();
     if lines.next()? != INPUTS_HEADER {
         return None;
     }
-    let mut inputs = BTreeMap::new();
+    let mut blocks: Vec<(String, Vec<&str>)> = Vec::new();
+    let mut index = None;
     for line in lines {
-        let (digest, key) = line.split_once("  ")?;
-        let digest_is_valid = digest == ABSENT
-            || (digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
-        if !digest_is_valid
-            || key.is_empty()
-            || inputs.insert(key.to_owned(), digest.to_owned()).is_some()
-        {
-            return None;
+        match line.split_once(' ') {
+            Some(("manual", name)) if !name.is_empty() => {
+                blocks.push((name.to_owned(), Vec::new()))
+            }
+            Some(("index", digest)) if index.is_none() => index = Some(digest),
+            _ => blocks.last_mut()?.1.push(line),
         }
     }
-    Some(inputs)
+    let index = index?;
+    if !is_digest(index) || blocks.len() != manuals.len() {
+        return None;
+    }
+    let mut published = BTreeMap::new();
+    for (manual, (name, lines)) in manuals.iter().zip(blocks) {
+        if manual.name != name {
+            return None;
+        }
+        published.insert(name, parse_published_manual(lines, manual)?);
+    }
+    Some(Published {
+        manuals: published,
+        index: index.to_owned(),
+    })
 }
 
-fn is_nonempty_file(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+fn parse_published_manual(lines: Vec<&str>, manual: &Manual) -> Option<PublishedManual> {
+    let mut recorded = PublishedManual {
+        output: String::new(),
+        assets: BTreeMap::new(),
+        inputs: BTreeMap::new(),
+        exports: Vec::new(),
+    };
+    let mut has_output = false;
+    for line in lines {
+        let (tag, rest) = line.split_once(' ')?;
+        match tag {
+            "output" if !has_output && is_digest(rest) => {
+                recorded.output = rest.to_owned();
+                has_output = true;
+            }
+            "asset" => {
+                let (name, digest) = rest.split_once(' ')?;
+                let published = manual
+                    .assets
+                    .iter()
+                    .any(|asset| asset.file_name().is_some_and(|base| base == name));
+                if !published
+                    || !is_digest(digest)
+                    || recorded
+                        .assets
+                        .insert(name.to_owned(), digest.to_owned())
+                        .is_some()
+                {
+                    return None;
+                }
+            }
+            "input" => {
+                let (digest, key) = rest.split_once("  ")?;
+                if (!is_digest(digest) && digest != ABSENT)
+                    || key.is_empty()
+                    || recorded
+                        .inputs
+                        .insert(key.to_owned(), digest.to_owned())
+                        .is_some()
+                {
+                    return None;
+                }
+            }
+            "export" => {
+                let reference = Reference::from_stamp(rest)?;
+                if recorded.exports.contains(&reference) {
+                    return None;
+                }
+                recorded.exports.push(reference);
+            }
+            _ => return None,
+        }
+    }
+    if !has_output || recorded.assets.len() != manual.assets.len() {
+        return None;
+    }
+    Some(recorded)
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The stamp of a staged set: one block per manual, then the index.
+fn write_stamp(output: &Path, plan: &InfoPlan<'_>, repo: &Path) -> Result<()> {
+    let mut text = String::from(INPUTS_HEADER);
+    text.push('\n');
+    for (manual, recorded) in plan.manuals.iter().zip(&plan.recorded) {
+        let info = manual.info_file();
+        let _ = writeln!(
+            text,
+            "manual {}\noutput {}",
+            manual.name,
+            staged_digest(&output.join(&info))?
+        );
+        let mut assets = BTreeMap::new();
+        for asset in &manual.assets {
+            let name = asset
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or("manual asset has no basename")?;
+            let digest = staged_digest(&output.join(&name))?;
+            assets.insert(name, digest);
+        }
+        for (name, digest) in assets {
+            let _ = writeln!(text, "asset {name} {digest}");
+        }
+        let mut inputs: Vec<(String, &str)> = recorded
+            .inputs
+            .iter()
+            .map(|(input, digest)| (input_key(repo, input), digest.as_str()))
+            .collect();
+        inputs.sort();
+        for (key, digest) in inputs {
+            let _ = writeln!(text, "input {digest}  {key}");
+        }
+        let mut exports = recorded.exports.clone();
+        exports.sort();
+        exports.dedup();
+        for reference in &exports {
+            text.push_str(&reference.stamp_line());
+            text.push('\n');
+        }
+    }
+    let _ = writeln!(text, "index {}", staged_digest(&output.join("dir"))?);
+    fs::write(output.join(INPUTS), text)?;
+    Ok(())
+}
+
+/// The digest of a staged file, which a publish never leaves without content.
+fn staged_digest(path: &Path) -> Result<String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("read staged {}: {error}", path.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("the staged {} has no content", path.display()).into());
+    }
+    Ok(sha256_hex(&bytes))
+}
+
+/// The text of a regular file.  A symbolic link is not followed: packaging
+/// rejects one, so the set is published again instead of being trusted.
+fn regular_file_text(path: &Path) -> Option<String> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+/// The digest of a published file: `None` unless it is a regular file with
+/// content.  A symbolic link does not count, for the same reason.
+fn file_digest(path: &Path) -> Option<String> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return None;
+    }
+    Some(sha256_hex(&fs::read(path).ok()?))
 }
 
 /// The published directory holds exactly the files a publish writes.
@@ -694,29 +937,48 @@ fn print_rebuilds(plan: &InfoPlan<'_>) {
     }
 }
 
-fn describe_dry_run(plan: &InfoPlan<'_>, binary: &Path) {
+/// What a real build would do with the plan: each repair on its own line,
+/// and separately what the plan keeps without being able to verify it.
+fn dry_run_description(plan: &InfoPlan<'_>, binary: &Path) -> Vec<String> {
+    let unverified = plan.unverified();
     if plan.is_noop() {
-        let unverified = plan.unverified();
         let note = if unverified == 0 {
             String::new()
         } else {
             format!("; {unverified} include emacsver.texi, whose value --dry-run does not query")
         };
-        println!(
+        return vec![format!(
             "  INFO  {} manuals and info/dir are up to date{note}",
             plan.manuals.len()
-        );
-        return;
+        )];
     }
-    let export = if plan.exports_org() {
-        format!("export Org manuals with {}; ", binary.display())
-    } else {
-        String::new()
-    };
-    println!(
-        "  {export}compile {} unsplit manuals with makeinfo/install-info",
-        plan.recompiled().count()
-    );
+    let mut lines = Vec::new();
+    let recompiled = plan.recompiled().count();
+    if recompiled != 0 {
+        let export = if plan.exports_org() {
+            format!("export Org manuals with {}; ", binary.display())
+        } else {
+            String::new()
+        };
+        lines.push(format!(
+            "  {export}compile {recompiled} unsplit manuals with makeinfo/install-info"
+        ));
+    }
+    if plan.index_stale {
+        lines.push("  INFO  regenerate the directory index".to_owned());
+    }
+    for name in plan.foreign.iter().take(MAX_LISTED) {
+        lines.push(format!("  INFO  remove {name} from the published set"));
+    }
+    if plan.foreign.len() > MAX_LISTED {
+        lines.push(format!("    ... {} more", plan.foreign.len() - MAX_LISTED));
+    }
+    if unverified != 0 {
+        lines.push(format!(
+            "  INFO  {unverified} of the manuals that would be kept include emacsver.texi, whose value --dry-run does not query"
+        ));
+    }
+    lines
 }
 
 /// A prerequisite of an Info manual.
@@ -727,6 +989,10 @@ enum Input {
     /// The generated `emacsver.texi`: the tracked template with the editor's
     /// version, as `doc-emacsver` writes it.
     EmacsVersion,
+    /// The name of an `@include` that makeinfo computes, such as
+    /// `@value{chapter}`.  The planner cannot follow it, so the manual is
+    /// never left as it was published.
+    Unresolved(String),
 }
 
 /// How the stamp names a prerequisite: its repository-relative path, so a
@@ -734,6 +1000,7 @@ enum Input {
 fn input_key(repo: &Path, input: &Input) -> String {
     match input {
         Input::EmacsVersion => EMACSVER.to_owned(),
+        Input::Unresolved(expression) => format!("unresolved {expression}"),
         Input::File(path) => repository_relative(repo, path),
     }
 }
@@ -741,6 +1008,7 @@ fn input_key(repo: &Path, input: &Input) -> String {
 fn describe(repo: &Path, input: &Input) -> String {
     match input {
         Input::EmacsVersion => "emacsver.texi (emacs-version)".to_owned(),
+        Input::Unresolved(expression) => expression.clone(),
         Input::File(path) => repository_relative(repo, path),
     }
 }
@@ -755,25 +1023,57 @@ fn repository_relative(repo: &Path, path: &Path) -> String {
 }
 
 /// A file a Texinfo source reads while makeinfo turns it into Info.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Reference {
-    /// `@include` and `@verbatiminclude`.
+    /// `@include`: the file is Texinfo, and is read for more references.
     Include(String),
+    /// `@verbatiminclude`: the file is inserted as it is, whatever it says.
+    VerbatimInclude(String),
     /// Info output inserts FILENAME.txt verbatim for `@image{FILENAME}` when
     /// that file is on the include path (Texinfo, "Image Syntax"; texi2any's
     /// `txt_image_text`).
     ImageText(String),
 }
 
+impl Reference {
+    /// How the stamp writes the reference, and reads it back.
+    fn stamp_line(&self) -> String {
+        let (kind, name) = match self {
+            Self::Include(name) => ("include", name),
+            Self::VerbatimInclude(name) => ("verbatim", name),
+            Self::ImageText(name) => ("image", name),
+        };
+        format!("export {kind} {name}")
+    }
+
+    fn from_stamp(text: &str) -> Option<Self> {
+        let (kind, name) = text.split_once(' ')?;
+        if name.is_empty() {
+            return None;
+        }
+        match kind {
+            "include" => Some(Self::Include(name.to_owned())),
+            "verbatim" => Some(Self::VerbatimInclude(name.to_owned())),
+            "image" => Some(Self::ImageText(name.to_owned())),
+            _ => None,
+        }
+    }
+}
+
 fn texinfo_references(text: &str) -> Vec<Reference> {
     let mut references = Vec::new();
     for line in text.lines() {
         let line = line.trim_start();
-        for directive in ["@include", "@verbatiminclude"] {
+        for (directive, verbatim) in [("@include", false), ("@verbatiminclude", true)] {
             if let Some(rest) = line.strip_prefix(directive)
                 && rest.starts_with(char::is_whitespace)
             {
-                references.push(Reference::Include(first_argument(rest.trim()).to_owned()));
+                let name = first_argument(rest.trim()).to_owned();
+                references.push(if verbatim {
+                    Reference::VerbatimInclude(name)
+                } else {
+                    Reference::Include(name)
+                });
             }
         }
         for (at, _) in line.match_indices("@image{") {
@@ -787,17 +1087,10 @@ fn texinfo_references(text: &str) -> Vec<Reference> {
     references
 }
 
-/// A file an Org source reads while the editor exports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum OrgReference {
-    /// A `#+setupfile:` or `#+include:` target.
-    File(String),
-    /// `#+texinfo: @include`, which the export copies into the Texinfo file.
-    Include(String),
-}
-
-fn org_references(text: &str) -> Vec<OrgReference> {
-    let mut references = Vec::new();
+/// The files an Org source has the exporter read: the targets of
+/// `#+setupfile:` and `#+include:`.
+fn org_includes(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
     for line in text.lines() {
         let Some((keyword, rest)) = line
             .trim_start()
@@ -806,27 +1099,15 @@ fn org_references(text: &str) -> Vec<OrgReference> {
         else {
             continue;
         };
-        let rest = rest.trim();
-        if rest.is_empty() {
-            continue;
-        }
-        match keyword.to_ascii_lowercase().as_str() {
-            "setupfile" | "include" => {
-                references.push(OrgReference::File(first_argument(rest).to_owned()))
-            }
-            "texinfo" => {
-                if let Some(rest) = rest.strip_prefix("@include")
-                    && rest.starts_with(char::is_whitespace)
-                {
-                    references.push(OrgReference::Include(
-                        first_argument(rest.trim()).to_owned(),
-                    ));
-                }
-            }
-            _ => {}
+        if matches!(
+            keyword.to_ascii_lowercase().as_str(),
+            "setupfile" | "include"
+        ) && !rest.trim().is_empty()
+        {
+            names.push(first_argument(rest.trim()).to_owned());
         }
     }
-    references
+    names
 }
 
 /// The first argument of a directive: up to the next whitespace, or a quoted
@@ -898,7 +1179,7 @@ struct Prerequisites<'a> {
 struct Scanned {
     digest: String,
     texinfo: Vec<Reference>,
-    org: Vec<OrgReference>,
+    org: Vec<String>,
 }
 
 impl<'a> Prerequisites<'a> {
@@ -913,14 +1194,19 @@ impl<'a> Prerequisites<'a> {
     }
 
     /// Everything a manual's published file is built from: what GNU lists as
-    /// the prerequisites of `foo.info`.
-    fn inputs(&mut self, manual: &Manual) -> Result<Vec<Input>> {
+    /// the prerequisites of `foo.info`, and for an exported manual what the
+    /// stamp kept of the Texinfo its last export generated.
+    fn inputs(&mut self, manual: &Manual, exports: &[Reference]) -> Result<Vec<Input>> {
         let path = IncludePath::new(self.docs, &manual.directory());
         let mut inputs = match &manual.source {
             ManualSource::Texi(source) => self.texi_inputs(source, &path)?,
             ManualSource::Org(org) => {
                 let mut inputs = self.org_inputs(org)?;
                 inputs.push(Input::File(self.repo.join(ORG_EXPORTER)));
+                if manual.name == "org" {
+                    inputs.push(Input::File(self.repo.join(ORG_VERSION_SOURCE)));
+                }
+                inputs.extend(self.referenced_inputs(exports, &path)?);
                 inputs
             }
         };
@@ -939,65 +1225,35 @@ impl<'a> Prerequisites<'a> {
     /// `source` and every file it reads, following `@include` recursively.
     fn texi_inputs(&mut self, source: &Path, path: &IncludePath) -> Result<Vec<Input>> {
         let mut inputs = vec![Input::File(source.to_owned())];
-        let mut pending = vec![source.to_owned()];
-        while let Some(file) = pending.pop() {
-            let references = self.scan(&file)?.texinfo.clone();
-            for reference in references {
-                let (included_texinfo, name) = match reference {
-                    Reference::Include(name) => (true, name),
-                    Reference::ImageText(name) => (false, name),
-                };
-                let input = path.resolve(&name);
-                if let Input::File(read) = &input {
-                    self.scan(read)?;
-                    // Only an included Texinfo file is read for more references.
-                    if included_texinfo && !pending.contains(read) {
-                        pending.push(read.clone());
-                    }
-                }
-                if !inputs.contains(&input) {
-                    inputs.push(input);
-                }
-            }
-        }
+        let references = self.scan(source)?.texinfo.clone();
+        inputs.extend(self.referenced_inputs(&references, path)?);
+        inputs.sort();
+        inputs.dedup();
         Ok(inputs)
     }
 
-    /// The Org source, every file it reads while exporting, and the Texinfo
-    /// files its `@include` directives reach.  GNU's prerequisites for these
-    /// are `org_template` and the setup-file rule (doc/misc/Makefile.in:249-265).
-    fn org_inputs(&mut self, org: &Path) -> Result<Vec<Input>> {
+    /// Every file a set of Texinfo directives reads.  Each file is expanded
+    /// once, so an `@include` cycle ends here instead of never terminating.
+    /// Which includes a cycle makes makeinfo read is makeinfo's to report.
+    fn referenced_inputs(
+        &mut self,
+        references: &[Reference],
+        path: &IncludePath,
+    ) -> Result<Vec<Input>> {
         let mut inputs = Vec::new();
-        let mut pending = vec![org.to_owned()];
+        let mut expanded = BTreeSet::new();
+        let mut pending = Vec::new();
+        for reference in references {
+            inputs.extend(self.reference_inputs(reference, path, &mut pending)?);
+        }
         while let Some(file) = pending.pop() {
-            if inputs.contains(&Input::File(file.clone())) {
+            if !expanded.insert(file.clone()) {
                 continue;
             }
-            let references = self.scan(&file)?.org.clone();
             inputs.push(Input::File(file.clone()));
-            let Some(directory) = file.parent() else {
-                continue;
-            };
-            let path = IncludePath::new(self.docs, directory);
-            for reference in references {
-                match reference {
-                    OrgReference::Include(name) => match path.resolve(&name) {
-                        Input::EmacsVersion => inputs.push(Input::EmacsVersion),
-                        Input::File(included) => inputs.extend(self.texi_inputs(&included, &path)?),
-                    },
-                    OrgReference::File(name) => {
-                        let target = directory.join(name);
-                        // The exporter reads an included Org file itself.
-                        if target
-                            .extension()
-                            .is_some_and(|extension| extension == "org")
-                        {
-                            pending.push(target);
-                        } else {
-                            inputs.extend(self.texi_inputs(&target, &path)?);
-                        }
-                    }
-                }
+            let references = self.scan(&file)?.texinfo.clone();
+            for reference in &references {
+                inputs.extend(self.reference_inputs(reference, path, &mut pending)?);
             }
         }
         inputs.sort();
@@ -1005,11 +1261,72 @@ impl<'a> Prerequisites<'a> {
         Ok(inputs)
     }
 
-    /// The digest of a prerequisite.  `None` is `emacsver.texi` with no editor
-    /// asked for its version.
+    /// What one directive reads: the Texinfo file an `@include` reaches, which
+    /// is expanded too, or the one file a verbatim include or an image text
+    /// inserts.  Inserted text is not Texinfo, so it is not read for more.
+    fn reference_inputs(
+        &mut self,
+        reference: &Reference,
+        path: &IncludePath,
+        pending: &mut Vec<PathBuf>,
+    ) -> Result<Vec<Input>> {
+        let name = match reference {
+            Reference::Include(name) if name.contains('@') => {
+                return Ok(vec![Input::Unresolved(name.clone())]);
+            }
+            Reference::Include(name)
+            | Reference::VerbatimInclude(name)
+            | Reference::ImageText(name) => name,
+        };
+        let input = path.resolve(name);
+        match (&reference, &input) {
+            (Reference::Include(_), Input::File(read)) => pending.push(read.clone()),
+            (_, Input::File(read)) => {
+                self.scan(read)?;
+            }
+            _ => {}
+        }
+        Ok(vec![input])
+    }
+
+    /// The Org source and every Org file the exporter reads while exporting
+    /// it, plus what an `#+include:` inserts as it is.  GNU's prerequisites for
+    /// these are `org_template` and the setup-file rule
+    /// (doc/misc/Makefile.in:249-265).
+    fn org_inputs(&mut self, org: &Path) -> Result<Vec<Input>> {
+        let mut inputs = Vec::new();
+        let mut pending = vec![org.to_owned()];
+        while let Some(file) = pending.pop() {
+            if inputs.contains(&Input::File(file.clone())) {
+                continue;
+            }
+            inputs.push(Input::File(file.clone()));
+            let Some(directory) = file.parent() else {
+                continue;
+            };
+            for name in self.scan(&file)?.org.clone() {
+                let target = directory.join(name);
+                // An Org file is read for more references.
+                if target
+                    .extension()
+                    .is_some_and(|extension| extension == "org")
+                {
+                    pending.push(target);
+                } else {
+                    self.scan(&target)?;
+                    inputs.push(Input::File(target));
+                }
+            }
+        }
+        Ok(inputs)
+    }
+
+    /// The digest of a prerequisite.  `None` for `emacsver.texi` with no editor
+    /// asked for its version, and for a name the planner cannot resolve.
     fn digest(&mut self, input: &Input) -> Result<Option<String>> {
         match input {
             Input::File(path) => Ok(Some(self.scan(path)?.digest.clone())),
+            Input::Unresolved(_) => Ok(None),
             Input::EmacsVersion => {
                 let Some(version) = self.version else {
                     return Ok(None);
@@ -1037,7 +1354,7 @@ impl<'a> Prerequisites<'a> {
                     Scanned {
                         digest: sha256_hex(&bytes),
                         texinfo: texinfo_references(&text),
-                        org: org_references(&text),
+                        org: org_includes(&text),
                     }
                 }
                 // Not in the tree: the file of a conditional `@include`, or an
@@ -1063,38 +1380,47 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// What a publish needs besides its plan.
+struct Publication<'a> {
+    docs: &'a Path,
+    repo: &'a Path,
+    version: &'a str,
+    tools: Texinfo,
+}
+
 /// Compile and index every artifact before replacing the installed tree.  A
 /// manual the plan keeps is carried over from `destination` as it was published.
 fn compile_and_publish(
     manuals: &[Manual],
     generated: &Path,
-    docs: &Path,
     output: &Path,
     destination: &Path,
     plan: &InfoPlan<'_>,
-    tools: &Texinfo,
+    publication: &Publication<'_>,
 ) -> Result<()> {
     fs::create_dir(output)?;
+    // The published directory is read first, and once: a build that overlaps
+    // another has as little time as possible to find it moved away.
+    for (manual, freshness) in manuals.iter().zip(&plan.freshness) {
+        if *freshness != Freshness::Stale {
+            let published = destination.join(manual.info_file());
+            fs::copy(&published, output.join(manual.info_file()))
+                .map_err(|error| format!("carry over {}: {error}", published.display()))?;
+        }
+    }
     for (manual, freshness) in manuals.iter().zip(&plan.freshness) {
         let file = output.join(manual.info_file());
-        match freshness {
-            Freshness::Stale => {
-                compile_manual(manual, generated, docs, &file, &tools.makeinfo)?;
-                if fs::metadata(&file)?.len() == 0 {
-                    return Err(
-                        format!("makeinfo produced an empty manual: {}", file.display()).into(),
-                    );
-                }
-            }
-            // Only --dry-run leaves a version unchecked, and it never publishes.
-            Freshness::Current | Freshness::Unverified => {
-                let published = destination.join(manual.info_file());
-                fs::copy(&published, &file)
-                    .map_err(|error| format!("carry over {}: {error}", published.display()))?;
-            }
+        if *freshness == Freshness::Stale {
+            compile_manual(
+                manual,
+                generated,
+                publication.docs,
+                &file,
+                &publication.tools.makeinfo,
+            )?;
         }
         checked(
-            texinfo_command(&tools.install_info)?
+            texinfo_command(&publication.tools.install_info)?
                 .arg("--dir-file")
                 .arg(output.join("dir"))
                 .arg(&file),
@@ -1111,8 +1437,35 @@ fn compile_and_publish(
         return Err("install-info produced an empty directory index".into());
     }
     fs::write(output.join(MANIFEST), manifest(manuals))?;
-    fs::write(output.join(INPUTS), inputs_text(&plan.inputs))?;
+    unchanged_since(plan, publication)?;
+    write_stamp(output, plan, publication.repo)?;
     publish(output, destination)
+}
+
+/// A prerequisite that changed since the plan was made would leave the stamp
+/// describing inputs the manuals were not built from.  Nothing is published
+/// then; the next build plans against the tree as it is.
+fn unchanged_since(plan: &InfoPlan<'_>, publication: &Publication<'_>) -> Result<()> {
+    let mut prerequisites = Prerequisites::new(
+        publication.docs,
+        publication.repo,
+        Some(publication.version),
+    );
+    let mut checked = BTreeSet::new();
+    for recorded in &plan.recorded {
+        for (input, digest) in &recorded.inputs {
+            if checked.insert(input.clone())
+                && prerequisites.digest(input)?.as_deref() != Some(digest)
+            {
+                return Err(format!(
+                    "{} changed while the Info manuals were built; nothing was published. Run the build again.",
+                    describe(publication.repo, input)
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// GNU's `${buildinfodir}/%.info` rule (doc/misc/Makefile.in:155-157), run from
@@ -1247,10 +1600,7 @@ mod tests {
             put(&docs.join("misc/b.texi"), B_TEXI);
             put(&docs.join("misc/org.org"), ORG);
             put(&docs.join("misc/org-setup.org"), "#+options: toc:nil\n");
-            put(
-                &root.path().join("lisp/org/ox-texinfo.el"),
-                ";; ox-texinfo\n",
-            );
+            put(&root.path().join(ORG_EXPORTER), ";; ox-texinfo\n");
             Self(root)
         }
 
@@ -1289,32 +1639,72 @@ mod tests {
                 .collect()
         }
 
+        fn stamp(&self) -> String {
+            read(&self.output().join(INPUTS))
+        }
+
         /// A first build of every manual, with the editor's export and version
         /// file standing in for the editor.
         fn publish_all(&self, version: &str) {
             let manuals = inventory(&self.docs(), INVENTORY).unwrap();
-            let plan = self.plan(&manuals, InfoSelection::All, Some(version));
-            self.publish(&plan, version);
+            let mut plan = self.plan(&manuals, InfoSelection::All, Some(version));
+            self.publish(&mut plan, version);
         }
 
-        fn publish(&self, plan: &InfoPlan<'_>, version: &str) {
+        fn publish(&self, plan: &mut InfoPlan<'_>, version: &str) {
+            self.publish_export(plan, version, EXPORTED_ORG).unwrap();
+        }
+
+        /// What `build` does after planning, with `exported` standing in for
+        /// what the editor exports.
+        fn publish_export(
+            &self,
+            plan: &mut InfoPlan<'_>,
+            version: &str,
+            exported: &str,
+        ) -> Result<()> {
+            let docs = self.docs();
             let generated = self.repo().join("generated");
             put(
                 &generated.join("emacsver.texi"),
                 &render_version("@set EMACSVER @version@\n", version),
             );
-            put(&generated.join("org.texi"), EXPORTED_ORG);
+            put(&generated.join("org.texi"), exported);
+            if plan.exports_org() {
+                record_exports(plan, &generated, &docs, self.repo(), version)?;
+            }
             compile_and_publish(
                 plan.manuals,
                 &generated,
-                &self.docs(),
                 &self.repo().join("stage"),
                 &self.output(),
                 plan,
-                &host_tools().unwrap(),
+                &Publication {
+                    docs: &docs,
+                    repo: self.repo(),
+                    version,
+                    tools: host_tools().unwrap(),
+                },
             )
-            .unwrap();
         }
+    }
+
+    fn recorded<'a>(plan: &'a InfoPlan<'_>, name: &str) -> &'a Recorded {
+        let index = plan
+            .manuals
+            .iter()
+            .position(|manual| manual.name == name)
+            .unwrap();
+        &plan.recorded[index]
+    }
+
+    /// The prerequisites a plan records for a manual, as the stamp names them.
+    fn keys(plan: &InfoPlan<'_>, repo: &Path, name: &str) -> BTreeSet<String> {
+        recorded(plan, name)
+            .inputs
+            .iter()
+            .map(|(input, _)| input_key(repo, input))
+            .collect()
     }
 
     #[test]
@@ -1351,12 +1741,19 @@ mod tests {
         let docs = fixture.docs();
         let manuals = inventory(&docs, INVENTORY).unwrap();
         let mut prerequisites = Prerequisites::new(&docs, fixture.repo(), Some("31.1"));
-        let inputs = |name: &str, prerequisites: &mut Prerequisites| -> BTreeSet<Input> {
+        let inputs = |name: &str,
+                      exports: &[Reference],
+                      prerequisites: &mut Prerequisites|
+         -> BTreeSet<Input> {
             let manual = manuals.iter().find(|manual| manual.name == name).unwrap();
-            prerequisites.inputs(manual).unwrap().into_iter().collect()
+            prerequisites
+                .inputs(manual, exports)
+                .unwrap()
+                .into_iter()
+                .collect()
         };
 
-        let a = inputs("a", &mut prerequisites);
+        let a = inputs("a", &[], &mut prerequisites);
         for expected in [
             "docs/misc/a.texi",
             // The working directory precedes the -I directories.
@@ -1378,18 +1775,19 @@ mod tests {
         assert!(a.contains(&Input::EmacsVersion), "{a:?}");
         assert!(!a.contains(&Input::File(fixture.docs().join("emacs/windows.texi"))));
 
-        let b = inputs("b", &mut prerequisites);
+        let b = inputs("b", &[], &mut prerequisites);
         assert!(b.contains(&Input::File(fixture.docs().join("misc/b.texi"))));
         assert!(!b.contains(&Input::EmacsVersion), "{b:?}");
 
-        let org = inputs("org", &mut prerequisites);
+        // Before an export, and after one whose Texinfo reads no other file.
+        let org = inputs("org", &[], &mut prerequisites);
         for expected in [
             "docs/misc/org.org",
             // doc/misc/Makefile.in:261-265: foo.texi depends on foo-setup.org.
             "docs/misc/org-setup.org",
             // doc/misc/Makefile.in:250.
-            "lisp/org/ox-texinfo.el",
-            // `#+texinfo: @include doclicense.texi` in the Org source.
+            ORG_EXPORTER,
+            ORG_VERSION_SOURCE,
             "docs/misc/doclicense.texi",
             "docs/emacs/docstyle.texi",
         ] {
@@ -1398,6 +1796,26 @@ mod tests {
                 "{expected} is a prerequisite of org: {org:?}"
             );
         }
+        assert!(!org.contains(&Input::EmacsVersion), "{org:?}");
+
+        // What the stamp kept of the export is resolved like any other
+        // reference of a Texinfo file.
+        let org = inputs(
+            "org",
+            &[
+                Reference::Include("windows.texi".to_owned()),
+                Reference::Include("emacsver.texi".to_owned()),
+                Reference::ImageText("hierarchy.txt".to_owned()),
+            ],
+            &mut prerequisites,
+        );
+        for expected in ["docs/misc/windows.texi", "docs/misc/hierarchy.txt"] {
+            assert!(
+                org.contains(&Input::File(fixture.repo().join(expected))),
+                "{expected} is not a prerequisite of org: {org:?}"
+            );
+        }
+        assert!(org.contains(&Input::EmacsVersion), "{org:?}");
     }
 
     #[test]
@@ -1423,10 +1841,34 @@ mod tests {
             path.resolve("./windows.texi"),
             Input::File(fixture.docs().join("misc/./windows.texi"))
         );
+
+        // So an explicit path is not searched for when its target is absent,
+        // even though another directory on the include path has a file of
+        // that name: the absent target is the prerequisite.
+        put(&fixture.docs().join("emacs/absent.texi"), "Elsewhere.\n");
+        let source = fixture.docs().join("misc/explicit.texi");
+        put(&source, "@include ./absent.texi\n");
+        let docs = fixture.docs();
+        let mut prerequisites = Prerequisites::new(&docs, fixture.repo(), Some("31.1"));
+        let inputs = prerequisites.texi_inputs(&source, &path).unwrap();
+        let recorded: BTreeMap<String, String> = inputs
+            .iter()
+            .map(|input| {
+                (
+                    input_key(fixture.repo(), input),
+                    prerequisites.digest(input).unwrap().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(recorded["docs/misc/absent.texi"], ABSENT);
+        assert!(
+            !recorded.contains_key("docs/emacs/absent.texi"),
+            "{recorded:?}"
+        );
     }
 
     #[test]
-    fn texinfo_and_org_references_are_read_from_directive_lines() {
+    fn texinfo_and_org_directives_are_read_for_the_files_they_name() {
         let references = texinfo_references(
             "@include plain.texi @c trailing comment\n   @verbatiminclude quoted.txt\n@example\n@image{hierarchy, 2in, alt}\n@image{ spaced }\n@end example\n",
         );
@@ -1434,27 +1876,37 @@ mod tests {
             references,
             [
                 Reference::Include("plain.texi".to_owned()),
-                Reference::Include("quoted.txt".to_owned()),
+                Reference::VerbatimInclude("quoted.txt".to_owned()),
                 Reference::ImageText("hierarchy.txt".to_owned()),
                 Reference::ImageText("spaced.txt".to_owned()),
             ]
         );
 
-        let references = org_references(
-            "#+SETUPFILE: \"org setup.org\"\n#+include: extra.org src\n#+Texinfo: @include doclicense.texi\n#+texinfo: @noindent\n#+title: not a file\n#+include:\n",
-        );
         assert_eq!(
-            references,
-            [
-                OrgReference::File("org setup.org".to_owned()),
-                OrgReference::File("extra.org".to_owned()),
-                OrgReference::Include("doclicense.texi".to_owned()),
-            ]
+            org_includes(
+                "#+SETUPFILE: \"org setup.org\"\n#+include: extra.org src\n#+Texinfo: @include doclicense.texi\n#+texinfo: @noindent\n#+title: not a file\n#+include:\n"
+            ),
+            ["org setup.org", "extra.org"]
         );
         assert_eq!(
             first_argument("\"two words.org\" minlevel=1"),
             "two words.org"
         );
+
+        // The stamp writes a reference as the same reference reads back.
+        for reference in [
+            Reference::Include("a.texi".to_owned()),
+            Reference::VerbatimInclude("b.txt".to_owned()),
+            Reference::ImageText("c.txt".to_owned()),
+        ] {
+            let line = reference.stamp_line();
+            assert_eq!(
+                Reference::from_stamp(&line["export ".len()..]),
+                Some(reference)
+            );
+        }
+        assert_eq!(Reference::from_stamp("include "), None);
+        assert_eq!(Reference::from_stamp("chapter a.texi"), None);
     }
 
     /// The stage must never open a frame.  An editor started without batch
@@ -1472,6 +1924,27 @@ mod tests {
         assert_eq!(args, ["--batch", "-Q"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_editor_report_its_diagnostic() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = Fixture::new();
+        let editor = fixture.repo().join("failing-editor");
+        put(
+            &editor,
+            "#!/bin/sh\nprintf 'stand-in editor: %s\\n' \"$1\" >&2\nexit 3\n",
+        );
+        let mut permissions = fs::metadata(&editor).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&editor, permissions).unwrap();
+
+        let error = editor_version(&editor, fixture.repo(), &fixture.docs())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("stand-in editor: --batch"), "{error}");
+    }
+
     #[test]
     fn without_a_published_set_every_manual_is_compiled() {
         let fixture = Fixture::new();
@@ -1480,13 +1953,18 @@ mod tests {
         assert_eq!(fixture.recompiled(&plan), ["a", "b", "org"]);
         assert!(!plan.compared);
         assert!(plan.exports_org());
-        for key in [
-            "docs/misc/a.texi",
-            "docs/misc/hierarchy.txt",
-            "lisp/org/ox-texinfo.el",
-            EMACSVER,
-        ] {
-            assert!(plan.inputs.contains_key(key), "{key} is not recorded");
+        let repo = fixture.repo();
+        for key in ["docs/misc/a.texi", "docs/misc/hierarchy.txt", EMACSVER] {
+            assert!(
+                keys(&plan, repo, "a").contains(key),
+                "{key} is not recorded"
+            );
+        }
+        for key in [ORG_EXPORTER, ORG_VERSION_SOURCE] {
+            assert!(
+                keys(&plan, repo, "org").contains(key),
+                "{key} is not recorded"
+            );
         }
     }
 
@@ -1509,27 +1987,34 @@ mod tests {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
         let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
-        let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
         assert_eq!(fixture.recompiled(&plan), ["a", "b", "org"]);
         assert!(plan.exports_org());
+        fixture.publish(&mut plan, "31.1");
+        assert!(
+            fixture
+                .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                .is_noop()
+        );
     }
 
     #[test]
     fn only_the_manuals_whose_prerequisites_changed_are_recompiled() {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
-        let misc = fixture.docs().join("misc");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let misc = docs.join("misc");
 
         put(
             &misc.join("b.texi"),
             &B_TEXI.replace("@top B", "@top B, edited"),
         );
-        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
         assert_eq!(fixture.recompiled(&plan), ["b"]);
         assert_eq!(plan.reasons[&1], "docs/misc/b.texi changed");
         assert!(!plan.exports_org());
-        fixture.publish(&plan, "31.1");
+        fixture.publish(&mut plan, "31.1");
         assert!(
             fixture
                 .plan(&manuals, InfoSelection::Stale, Some("31.1"))
@@ -1543,7 +2028,7 @@ mod tests {
             ["a"]
         );
 
-        // A prerequisite the export reaches from the Org source.
+        // GNU's general rule gives it to every manual in docs/misc.
         put(&misc.join("doclicense.texi"), "License, edited.\n");
         assert_eq!(
             fixture.recompiled(&fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"))),
@@ -1577,26 +2062,496 @@ mod tests {
         );
         assert_eq!(plan.unverified(), 1);
         assert!(plan.is_noop());
-        assert!(!plan.inputs.contains_key(EMACSVER));
+        assert!(
+            recorded(&plan, "a")
+                .inputs
+                .iter()
+                .all(|(input, _)| *input != Input::EmacsVersion)
+        );
     }
 
     #[test]
     fn a_manual_is_recompiled_when_its_prerequisite_or_published_file_is_missing() {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
 
         // `optional.texi` was absent when `b` was published.
-        put(&fixture.docs().join("misc/optional.texi"), "Optional.\n");
+        put(&docs.join("misc/optional.texi"), "Optional.\n");
         let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
         assert_eq!(fixture.recompiled(&plan), ["b"]);
         assert_eq!(plan.reasons[&1], "docs/misc/optional.texi changed");
-        fs::remove_file(fixture.docs().join("misc/optional.texi")).unwrap();
+        fs::remove_file(docs.join("misc/optional.texi")).unwrap();
 
         fs::remove_file(fixture.output().join("a.info")).unwrap();
         let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
         assert_eq!(fixture.recompiled(&plan), ["a"]);
         assert_eq!(plan.reasons[&0], "a.info is not published");
+    }
+
+    /// A manual is compared with its own prerequisites.  Two manuals can
+    /// record the same file, and then a digest that matches for one of them
+    /// says nothing about the other.
+    #[test]
+    fn an_include_that_now_resolves_to_another_file_recompiles_its_manual() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        put(
+            &docs.join("emacs/emacs.texi"),
+            "\\input texinfo\n@setfilename emacs.info\n@dircategory Fixture\n@direntry\n* Emacs: (emacs). Fixture.\n@end direntry\n@node Top\n@top Emacs\n@include deep.texi\n@bye\n",
+        );
+        put(
+            &docs.join("emacs/deep.texi"),
+            "Deep, as the Emacs manual has it.\n",
+        );
+        let manuals = inventory(&docs, "a.info\nemacs.info\n").unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+        assert!(read(&fixture.output().join("a.info")).contains("Deep."));
+        assert!(
+            fixture
+                .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                .is_noop()
+        );
+
+        // `a` reaches docs/misc/deep.texi through nested.texi.  Once that file
+        // is gone, makeinfo takes the one on the include path, which the Emacs
+        // manual already records with an unchanged digest.
+        fs::remove_file(docs.join("misc/deep.texi")).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["a"]);
+        assert_eq!(
+            plan.reasons[&0],
+            "docs/misc/deep.texi is no longer a prerequisite"
+        );
+        fixture.publish(&mut plan, "31.1");
+        assert!(
+            read(&fixture.output().join("a.info")).contains("Deep, as the Emacs manual has it.")
+        );
+        assert!(
+            fixture
+                .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                .is_noop()
+        );
+    }
+
+    /// The export, not the Org source, decides what an exported manual reads.
+    #[test]
+    fn an_exported_manual_records_what_its_texinfo_reads() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        // Another manual records the same file.
+        put(
+            &docs.join("misc/a.texi"),
+            &A_TEXI.replace("@bye", "@include gpl.texi\n@bye"),
+        );
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let stale = || fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+
+        // The export includes a file that the Org source does not announce.
+        let export = EXPORTED_ORG.replace(
+            "@include doclicense.texi",
+            "@include doclicense.texi\n@include gpl.texi",
+        );
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish_export(&mut plan, "31.1", &export).unwrap();
+        let org_keys = keys(&plan, fixture.repo(), "org");
+        assert!(
+            org_keys.contains("docs/emacs/gpl.texi"),
+            "org does not read gpl.texi: {org_keys:?}"
+        );
+        assert_eq!(
+            recorded(&plan, "org").exports,
+            [
+                Reference::Include("doclicense.texi".to_owned()),
+                Reference::Include("gpl.texi".to_owned())
+            ]
+        );
+        assert!(stale().is_noop());
+
+        // So a change to it reaches the exported manual, and only the manuals
+        // that read it.
+        put(
+            &docs.join("emacs/gpl.texi"),
+            "General Public License, edited.\n",
+        );
+        let mut plan = stale();
+        assert_eq!(fixture.recompiled(&plan), ["a", "org"]);
+        assert!(plan.exports_org());
+        fixture.publish(&mut plan, "31.1");
+        assert!(stale().is_noop());
+    }
+
+    #[test]
+    fn cyclic_includes_are_expanded_once() {
+        let fixture = Fixture::new();
+        put(
+            &fixture.docs().join("misc/deep.texi"),
+            "Deep.\n@include nested.texi\n@include deep.texi\n",
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        let a = keys(&plan, fixture.repo(), "a");
+        for key in ["docs/misc/deep.texi", "docs/misc/nested.texi"] {
+            assert!(a.contains(key), "{key} is not a prerequisite of a");
+        }
+        assert_eq!(
+            recorded(&plan, "a").inputs.len(),
+            a.len(),
+            "a prerequisite is recorded twice"
+        );
+    }
+
+    #[test]
+    fn a_verbatim_include_is_recorded_without_being_read_for_directives() {
+        let fixture = Fixture::new();
+        let misc = fixture.docs().join("misc");
+        // Text makeinfo inserts as it is, which happens to look like a
+        // directive naming a directory.
+        put(&misc.join("sample.txt"), "@include examples\n");
+        fs::create_dir(misc.join("examples")).unwrap();
+        put(
+            &misc.join("a.texi"),
+            &A_TEXI.replace("@bye", "@verbatiminclude sample.txt\n@bye"),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        assert!(keys(&plan, fixture.repo(), "a").contains("docs/misc/sample.txt"));
+        fixture.publish(&mut plan, "31.1");
+        assert!(read(&fixture.output().join("a.info")).contains("@include examples"));
+
+        // The inserted text is still a prerequisite.
+        put(&misc.join("sample.txt"), "@include examples, edited\n");
+        assert_eq!(
+            fixture.recompiled(&fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"))),
+            ["a"]
+        );
+    }
+
+    /// makeinfo resolves `@include @value{chapter}`; the planner cannot.
+    #[test]
+    fn an_include_the_planner_cannot_resolve_keeps_its_manual_stale() {
+        let fixture = Fixture::new();
+        put(
+            &fixture.docs().join("misc/a.texi"),
+            &A_TEXI.replace(
+                "@include nested.texi",
+                "@set chapter nested.texi\n@include @value{chapter}",
+            ),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+
+        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["a"]);
+        assert_eq!(
+            plan.reasons[&0],
+            "includes @value{chapter}, which the planner cannot resolve"
+        );
+        assert!(!fixture.stamp().contains("@value"));
+    }
+
+    #[test]
+    fn a_published_file_that_is_missing_or_changed_is_published_again() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        let mut manuals = inventory(&docs, INVENTORY).unwrap();
+        manuals[0].assets.push(docs.join("misc/hierarchy.txt"));
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+        let asset = fixture.output().join("hierarchy.txt");
+        assert_eq!(read(&asset), "hierarchy as text\n");
+        let plan = || fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        let republish = || {
+            let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+            fixture.publish(&mut plan, "31.1");
+            assert!(
+                fixture
+                    .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                    .is_noop()
+            );
+        };
+
+        fs::remove_file(&asset).unwrap();
+        let stale = plan();
+        assert_eq!(fixture.recompiled(&stale), ["a"]);
+        assert_eq!(stale.reasons[&0], "hierarchy.txt is not published");
+        republish();
+
+        let published = fixture.output().join("a.info");
+        let original = read(&published);
+        put(
+            &published,
+            &format!("{original}changed after publication\n"),
+        );
+        let stale = plan();
+        assert_eq!(fixture.recompiled(&stale), ["a"]);
+        assert_eq!(
+            stale.reasons[&0],
+            "a.info was changed after it was published"
+        );
+        republish();
+        assert_eq!(read(&published), original);
+
+        put(&published, "");
+        let stale = plan();
+        assert_eq!(stale.reasons[&0], "a.info is not published");
+        republish();
+
+        // The index alone, without a compilation.
+        put(&fixture.output().join("dir"), "damaged index\n");
+        let stale = plan();
+        assert!(fixture.recompiled(&stale).is_empty());
+        assert!(stale.index_stale);
+        republish();
+        assert!(read(&fixture.output().join("dir")).contains("A: (a)"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_manual_is_published_again_as_a_file() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let link = fixture.output().join("b.info");
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(fixture.output().join("a.info"), &link).unwrap();
+
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["b"]);
+        assert_eq!(plan.reasons[&1], "b.info is not published");
+        fixture.publish(&mut plan, "31.1");
+        assert!(fs::symlink_metadata(&link).unwrap().is_file());
+        assert!(
+            fixture
+                .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                .is_noop()
+        );
+    }
+
+    /// The stamp must describe what the published manuals were built from.
+    #[test]
+    fn prerequisites_changed_after_planning_are_not_published() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let before = read(&fixture.output().join("b.info"));
+        let stamp = fixture.stamp();
+
+        put(
+            &docs.join("misc/b.texi"),
+            &B_TEXI.replace("@top B", "@top B, edited"),
+        );
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["b"]);
+
+        // A prerequisite of a manual the plan keeps changes before the set
+        // is published.
+        put(
+            &docs.join("misc/deep.texi"),
+            "Deep, edited during the build.\n",
+        );
+        let error = fixture
+            .publish_export(&mut plan, "31.1", EXPORTED_ORG)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "docs/misc/deep.texi changed while the Info manuals were built; nothing was published"
+            ),
+            "{error}"
+        );
+        assert_eq!(read(&fixture.output().join("b.info")), before);
+        assert_eq!(fixture.stamp(), stamp);
+
+        // The next build sees both changes.
+        assert_eq!(
+            fixture.recompiled(&fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"))),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn a_stamp_without_the_version_entry_does_not_verify_its_manual() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let version_line = fixture
+            .stamp()
+            .lines()
+            .find(|line| line.ends_with(EMACSVER))
+            .unwrap()
+            .to_owned();
+        let text = fixture
+            .stamp()
+            .lines()
+            .filter(|line| *line != version_line)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        fs::write(fixture.output().join(INPUTS), &text).unwrap();
+
+        // Without a version to compare, the entry itself is still missing.
+        let plan = fixture.plan(&manuals, InfoSelection::Stale, None);
+        assert_eq!(fixture.recompiled(&plan), ["a"]);
+        assert_eq!(
+            plan.reasons[&0],
+            "emacsver.texi (emacs-version) is a new prerequisite"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_stamp_or_manifest_is_not_trusted() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let kept = fixture.repo().join("kept");
+        for name in [MANIFEST, INPUTS] {
+            let path = fixture.output().join(name);
+            fs::rename(&path, &kept).unwrap();
+            std::os::unix::fs::symlink(&kept, &path).unwrap();
+
+            assert!(
+                !fixture
+                    .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                    .compared,
+                "{name} was followed"
+            );
+            let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+            fixture.publish(&mut plan, "31.1");
+            assert!(fs::symlink_metadata(&path).unwrap().is_file());
+            fs::remove_file(&kept).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_dry_run_reports_each_repair_and_what_it_cannot_verify() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let binary = Path::new("neomacs");
+        let describe =
+            |selection| dry_run_description(&fixture.plan(&manuals, selection, None), binary);
+        let cannot_query = "whose value --dry-run does not query";
+
+        assert_eq!(
+            describe(InfoSelection::Stale),
+            [format!(
+                "  INFO  3 manuals and info/dir are up to date; 1 include emacsver.texi, {cannot_query}"
+            )]
+        );
+        assert_eq!(
+            describe(InfoSelection::All),
+            [
+                "  export Org manuals with neomacs; compile 3 unsplit manuals with makeinfo/install-info"
+            ]
+        );
+
+        // Repairs that compile nothing.  What would be kept unverified is
+        // still said.
+        fs::remove_file(fixture.output().join("dir")).unwrap();
+        put(&fixture.output().join("notes.info"), "stray");
+        assert_eq!(
+            describe(InfoSelection::Stale),
+            [
+                "  INFO  regenerate the directory index".to_owned(),
+                "  INFO  remove notes.info from the published set".to_owned(),
+                format!(
+                    "  INFO  1 of the manuals that would be kept include emacsver.texi, {cannot_query}"
+                ),
+            ]
+        );
+
+        // What would be kept is said separately from what would be compiled.
+        put(
+            &docs.join("misc/b.texi"),
+            &B_TEXI.replace("@top B", "@top B, edited"),
+        );
+        assert_eq!(
+            describe(InfoSelection::Stale),
+            [
+                "  compile 1 unsplit manuals with makeinfo/install-info".to_owned(),
+                "  INFO  regenerate the directory index".to_owned(),
+                "  INFO  remove notes.info from the published set".to_owned(),
+                format!(
+                    "  INFO  1 of the manuals that would be kept include emacsver.texi, {cannot_query}"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_org_include_that_is_not_org_is_recorded_as_it_is() {
+        let fixture = Fixture::new();
+        put(
+            &fixture.docs().join("misc/snippet.texi"),
+            "@include elsewhere.texi\n",
+        );
+        put(
+            &fixture.docs().join("misc/org.org"),
+            &format!("{ORG}#+include: \"snippet.texi\" src\n"),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        let org = keys(&plan, fixture.repo(), "org");
+        assert!(org.contains("docs/misc/snippet.texi"), "{org:?}");
+        // Inserted into an example block, so not Texinfo to the exporter.
+        assert!(!org.contains("docs/misc/elsewhere.texi"), "{org:?}");
+    }
+
+    #[test]
+    fn an_exported_manual_follows_its_org_sources_and_the_exporter() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let stale = || fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+
+        put(
+            &docs.join("misc/org.org"),
+            &ORG.replace("Hello", "Hello, edited"),
+        );
+        let mut plan = stale();
+        assert_eq!(fixture.recompiled(&plan), ["org"]);
+        assert_eq!(plan.reasons[&2], "docs/misc/org.org changed");
+        assert!(plan.exports_org());
+        fixture.publish(&mut plan, "31.1");
+
+        // doc/misc/Makefile.in:261-265.
+        put(&docs.join("misc/org-setup.org"), "#+options: toc:t\n");
+        let mut plan = stale();
+        assert_eq!(fixture.recompiled(&plan), ["org"]);
+        assert_eq!(plan.reasons[&2], "docs/misc/org-setup.org changed");
+        fixture.publish(&mut plan, "31.1");
+
+        // doc/misc/Makefile.in:250.
+        put(
+            &fixture.repo().join(ORG_EXPORTER),
+            ";; ox-texinfo, edited\n",
+        );
+        let mut plan = stale();
+        assert_eq!(fixture.recompiled(&plan), ["org"]);
+        assert_eq!(plan.reasons[&2], "lisp/org/ox-texinfo.el changed");
+        assert!(plan.exports_org());
+        fixture.publish(&mut plan, "31.1");
+
+        // The `version` macro of the setup file reads it at export time.
+        put(
+            &fixture.repo().join(ORG_VERSION_SOURCE),
+            ";; Version: 9.9\n",
+        );
+        let plan = stale();
+        assert_eq!(fixture.recompiled(&plan), ["org"]);
+        assert_eq!(plan.reasons[&2], "lisp/org/org.el changed");
     }
 
     #[test]
@@ -1615,16 +2570,43 @@ mod tests {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
         let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let valid = fixture.stamp();
         let digest = "0".repeat(64);
+        let rest = valid.lines().skip(1).collect::<Vec<_>>().join("\n");
+        let without = |prefix: &str| {
+            valid
+                .lines()
+                .filter(|line| !line.starts_with(prefix))
+                .map(String::from)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        let first_input = valid
+            .lines()
+            .find(|line| line.starts_with("input "))
+            .unwrap()
+            .to_owned();
+        let first_input = first_input.as_str();
         for text in [
-            "",
-            "NEOMACS-INFO-INPUTS v2\n",
-            "NEOMACS-INFO-INPUTS v1\nnot-a-digest  docs/misc/a.texi\n",
-            "NEOMACS-INFO-INPUTS v1\nABSENT  docs/misc/a.texi\n",
-            &format!("NEOMACS-INFO-INPUTS v1\n{digest}  \n"),
-            &format!("NEOMACS-INFO-INPUTS v1\n{digest}  a\n{digest}  a\n"),
+            String::new(),
+            format!("NEOMACS-INFO-INPUTS v2\n{rest}"),
+            // The stamp is per manual; a bare list of digests is not one.
+            format!("{INPUTS_HEADER}\n{digest}  docs/misc/a.texi\nindex {digest}\n"),
+            without("index "),
+            without("output "),
+            without("manual org"),
+            valid.replace("manual b", "manual a"),
+            format!("{INPUTS_HEADER}\nmystery x\n{rest}"),
+            valid.replacen(
+                first_input,
+                &format!("input not-a-digest{}", &first_input["input ".len() + 64..]),
+                1,
+            ),
+            format!("{valid}{first_input}\n"),
+            format!("{valid}index {digest}\n"),
         ] {
-            fs::write(fixture.output().join(INPUTS), text).unwrap();
+            fs::write(fixture.output().join(INPUTS), &text).unwrap();
             let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
             assert_eq!(
                 fixture.recompiled(&plan),
@@ -1642,62 +2624,71 @@ mod tests {
     }
 
     #[test]
-    fn the_stamp_round_trips_every_prerequisite() {
-        let digest = "0123456789abcdef".repeat(4);
-        let inputs = BTreeMap::from([
-            ("docs/misc/a.texi".to_owned(), digest.clone()),
-            ("docs/misc/optional.texi".to_owned(), ABSENT.to_owned()),
-            (EMACSVER.to_owned(), digest),
-        ]);
-        assert_eq!(parse_inputs(&inputs_text(&inputs)), Some(inputs));
-        assert_eq!(
-            parse_inputs(&inputs_text(&BTreeMap::new())),
-            Some(BTreeMap::new())
-        );
-    }
-
-    #[test]
-    fn an_exported_manual_follows_its_org_sources_and_the_exporter() {
+    fn the_stamp_round_trips_what_each_manual_was_built_from() {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let repo = fixture.repo();
+        let text = fixture.stamp();
+        let published = parse_stamp(&text, &manuals).unwrap();
+        assert_eq!(published.manuals.len(), manuals.len());
 
-        put(
-            &fixture.docs().join("misc/org.org"),
-            &ORG.replace("Hello", "Hello, edited"),
-        );
+        // Each block names the file published for its manual, and exactly the
+        // prerequisites a plan of the same tree records for it.
         let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
-        assert_eq!(fixture.recompiled(&plan), ["org"]);
-        assert_eq!(plan.reasons[&2], "docs/misc/org.org changed");
-        assert!(plan.exports_org());
-        fixture.publish(&plan, "31.1");
+        for (index, manual) in manuals.iter().enumerate() {
+            let block = &published.manuals[&manual.name];
+            assert_eq!(
+                block.output,
+                sha256_hex(&fs::read(fixture.output().join(manual.info_file())).unwrap()),
+                "{}",
+                manual.name
+            );
+            let planned: BTreeMap<String, String> = plan.recorded[index]
+                .inputs
+                .iter()
+                .map(|(input, digest)| (input_key(repo, input), digest.clone()))
+                .collect();
+            assert_eq!(block.inputs, planned, "{}", manual.name);
+        }
+        assert_eq!(
+            published.index,
+            sha256_hex(&fs::read(fixture.output().join("dir")).unwrap())
+        );
+        assert_eq!(
+            published.manuals["org"].exports,
+            [Reference::Include("doclicense.texi".to_owned())]
+        );
 
-        put(
-            &fixture.docs().join("misc/org-setup.org"),
-            "#+options: toc:t\n",
+        // Fixed order, so a set can be compared by its stamp.
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], INPUTS_HEADER);
+        assert_eq!(lines[1], "manual a");
+        assert_eq!(
+            lines[lines.len() - 1],
+            &format!("index {}", published.index)
         );
-        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
-        assert_eq!(fixture.recompiled(&plan), ["org"]);
-        assert_eq!(plan.reasons[&2], "docs/misc/org-setup.org changed");
-        fixture.publish(&plan, "31.1");
-
-        // Each edit is published, so nothing else is stale: only the exporter
-        // selects the manual here.
-        put(
-            &fixture.repo().join(ORG_EXPORTER),
-            ";; ox-texinfo, edited\n",
-        );
-        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
-        assert_eq!(fixture.recompiled(&plan), ["org"]);
-        assert_eq!(plan.reasons[&2], "lisp/org/ox-texinfo.el changed");
-        assert!(plan.exports_org());
+        assert!(lines.iter().all(|line| !line.is_empty()));
+        let mut previous = String::new();
+        for line in lines {
+            if let Some((_, key)) = line.split_once("input ") {
+                let key = key.split_once("  ").unwrap().1;
+                assert!(previous.as_str() < key, "{key} follows {previous}");
+                previous = key.to_owned();
+            }
+            if line.starts_with("manual ") {
+                previous = String::new();
+            }
+        }
     }
 
     #[test]
     fn a_missing_index_or_a_stray_file_republishes_without_recompiling() {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
 
         put(&fixture.output().join("notes.info"), "stray");
         let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
@@ -1710,24 +2701,31 @@ mod tests {
         assert!(plan.index_stale);
         assert!(!plan.is_noop());
 
-        // The plan keeps every manual, so no compiler is needed and the
-        // sources are no longer read.
-        fs::remove_dir_all(fixture.docs().join("misc")).unwrap();
-        let mut tools = host_tools().unwrap();
-        tools.makeinfo = OsString::from("no-such-makeinfo");
+        // The plan keeps every manual, so no compiler is run.
+        let mut publication = Publication {
+            docs: &docs,
+            repo: fixture.repo(),
+            version: "31.1",
+            tools: host_tools().unwrap(),
+        };
+        publication.tools.makeinfo = OsString::from("no-such-makeinfo");
         compile_and_publish(
             &manuals,
             &fixture.repo().join("generated"),
-            &fixture.docs(),
             &fixture.repo().join("stage"),
             &fixture.output(),
             &plan,
-            &tools,
+            &publication,
         )
         .unwrap();
-        assert!(is_nonempty_file(&fixture.output().join("dir")));
-        assert!(is_nonempty_file(&fixture.output().join("a.info")));
+        assert!(file_digest(&fixture.output().join("dir")).is_some());
+        assert!(file_digest(&fixture.output().join("a.info")).is_some());
         assert!(!fixture.output().join("notes.info").exists());
+        assert!(
+            fixture
+                .plan(&manuals, InfoSelection::Stale, Some("31.1"))
+                .is_noop()
+        );
     }
 
     #[test]
@@ -1735,15 +2733,16 @@ mod tests {
         let fixture = Fixture::new();
         fixture.publish_all("31.1");
         let a = read(&fixture.output().join("a.info"));
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
 
         put(
-            &fixture.docs().join("misc/b.texi"),
+            &docs.join("misc/b.texi"),
             &B_TEXI.replace("@top B", "@top B, edited"),
         );
-        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
         assert_eq!(fixture.recompiled(&plan), ["b"]);
-        fixture.publish(&plan, "31.1");
+        fixture.publish(&mut plan, "31.1");
 
         assert_eq!(read(&fixture.output().join("a.info")), a);
         assert!(read(&fixture.output().join("b.info")).contains("B, edited"));
@@ -1754,28 +2753,6 @@ mod tests {
                 .plan(&manuals, InfoSelection::Stale, Some("31.1"))
                 .is_noop()
         );
-    }
-
-    #[test]
-    fn exported_texinfo_may_only_read_recorded_prerequisites() {
-        let fixture = Fixture::new();
-        let manuals = inventory(&fixture.docs(), INVENTORY).unwrap();
-        let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
-        let generated = fixture.repo().join("generated");
-
-        // The export of the recorded Org source.
-        put(&generated.join("org.texi"), EXPORTED_ORG);
-        verify_exports(&manuals, &plan, &fixture.docs(), fixture.repo(), &generated).unwrap();
-
-        // A source or exporter that starts including another file.
-        put(
-            &generated.join("org.texi"),
-            &EXPORTED_ORG.replace("@include doclicense.texi", "@include gpl.texi"),
-        );
-        let error = verify_exports(&manuals, &plan, &fixture.docs(), fixture.repo(), &generated)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("docs/emacs/gpl.texi"), "{error}");
     }
 
     /// GNU maintains its extra dependencies by hand; the prerequisites here
@@ -1791,7 +2768,10 @@ mod tests {
         let mut prerequisites = Prerequisites::new(&docs, &repo, Some("31.1"));
         let mut inputs = BTreeMap::new();
         for manual in &manuals {
-            inputs.insert(manual.name.as_str(), prerequisites.inputs(manual).unwrap());
+            inputs.insert(
+                manual.name.as_str(),
+                prerequisites.inputs(manual, &[]).unwrap(),
+            );
         }
         let has = |manual: &str, relative: &str| {
             assert!(
@@ -1823,6 +2803,14 @@ mod tests {
             has(name, ORG_EXPORTER);
         }
         has("org", "docs/misc/org-setup.org");
+        // Read at export time by org-setup.org's `version` macro, and by that
+        // manual only: modus-themes.org defines its versions itself.
+        has("org", ORG_VERSION_SOURCE);
+        assert!(
+            !inputs["modus-themes"].contains(&Input::File(repo.join(ORG_VERSION_SOURCE))),
+            "modus-themes reads {}",
+            ORG_VERSION_SOURCE
+        );
         // What the extras for gnus.info do not name.
         has("gnus", "docs/misc/emacs-mime.texi");
         // The text Info output inserts for the image.
@@ -1875,7 +2863,13 @@ mod tests {
             source: ManualSource::Texi(source.clone()),
             assets: vec![image],
         }];
-        let plan = plan(
+        let publication = Publication {
+            docs: root.path(),
+            repo: root.path(),
+            version: "31.1",
+            tools,
+        };
+        let first = plan(
             &manuals,
             root.path(),
             root.path(),
@@ -1887,11 +2881,10 @@ mod tests {
         compile_and_publish(
             &manuals,
             root.path(),
-            root.path(),
             &root.path().join("stage"),
             &output,
-            &plan,
-            &tools,
+            &first,
+            &publication,
         )
         .unwrap();
         let text = read(&output.join("fixture.info"));
@@ -1902,10 +2895,20 @@ mod tests {
         assert!(read(&output.join("dir")).contains("Fixture: (fixture)"));
         assert_eq!(read(&output.join(MANIFEST)), "fixture.info\n");
         // The stamp names the on-disk version file the include resolved to,
-        // and the asset published beside the manual.
+        // the asset published beside the manual, and the files published.
+        let published = parse_stamp(&read(&output.join(INPUTS)), &manuals).unwrap();
+        let fixture = &published.manuals["fixture"];
         assert_eq!(
-            parse_inputs(&read(&output.join(INPUTS))),
-            Some(BTreeMap::from([
+            fixture.output,
+            sha256_hex(&fs::read(output.join("fixture.info")).unwrap())
+        );
+        assert_eq!(
+            fixture.assets,
+            BTreeMap::from([("fixture.jpg".to_owned(), sha256_hex(b"image fixture"))])
+        );
+        assert_eq!(
+            fixture.inputs,
+            BTreeMap::from([
                 (
                     "emacsver.texi".to_owned(),
                     sha256_hex(b"@set EMACSVER 31.1\n")
@@ -1919,13 +2922,29 @@ mod tests {
                     "fixture.texi".to_owned(),
                     sha256_hex(&fs::read(&source).unwrap())
                 ),
-            ]))
+            ])
+        );
+        assert_eq!(
+            published.index,
+            sha256_hex(&fs::read(output.join("dir")).unwrap())
+        );
+        // What was published is what the stamp says it is.
+        assert!(
+            plan(
+                &manuals,
+                root.path(),
+                root.path(),
+                &output,
+                InfoSelection::Stale,
+                Some("31.1")
+            )
+            .unwrap()
+            .is_noop()
         );
     }
 
     #[test]
     fn info_failed_compilation_does_not_replace_existing_manuals() {
-        let tools = host_tools().unwrap();
         let root = tempfile::tempdir().unwrap();
         let old = root.path().join("info");
         fs::create_dir(&old).unwrap();
@@ -1946,15 +2965,20 @@ mod tests {
             Some("31.1"),
         )
         .unwrap();
+        let publication = Publication {
+            docs: root.path(),
+            repo: root.path(),
+            version: "31.1",
+            tools: host_tools().unwrap(),
+        };
         assert!(
             compile_and_publish(
                 &manuals,
                 root.path(),
-                root.path(),
                 &root.path().join("stage"),
                 &old,
                 &plan,
-                &tools
+                &publication,
             )
             .is_err()
         );
