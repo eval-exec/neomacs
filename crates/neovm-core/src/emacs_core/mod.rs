@@ -444,6 +444,10 @@ mod architecture_inline_boundary_test;
 #[path = "tests/architecture/carrier_tls_class_test.rs"]
 mod architecture_carrier_tls_class_test;
 
+#[cfg(test)]
+#[path = "tests/architecture/carrier_reset_funnel_guard_test.rs"]
+mod architecture_carrier_reset_funnel_guard_test;
+
 #[cfg(all(test, feature = "jit"))]
 #[path = "tests/architecture/native_depth_reset_guard_test.rs"]
 mod architecture_native_depth_reset_guard_test;
