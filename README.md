@@ -235,10 +235,12 @@ cargo xtask fresh-build --release
 ```
 
 `fresh-build` is incremental by default, like GNU's plain `make`: it rebuilds
-only what a staleness predicate selects (a warm tree takes seconds). Pass
-`--bootstrap-clean` to remove every `.elc` and generated Lisp source first, as
-GNU's `make bootstrap` does. `fresh-build --check` reports what a build would
-do without writing anything.
+only what a staleness predicate selects (a warm tree takes seconds). That
+includes the Info manuals: a manual is compiled again only when one of its
+prerequisites changed. Pass `--bootstrap-clean` to remove every `.elc` and
+generated Lisp source first and to recompile every manual, as GNU's
+`make bootstrap` does. `fresh-build --check` reports which Lisp files a build
+would recompile, without writing anything.
 
 Run Cargo commands from within the checkout (normally its root). Cargo discovers
 `.cargo/config.toml` from the invocation directory; Neomacs uses that config to

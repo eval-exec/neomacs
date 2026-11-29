@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Instant;
 
+use info_manuals::InfoSelection;
 use production_capabilities::ProductionCapabilities;
 #[cfg(test)]
 use production_capabilities::ProductionVideoBackend;
@@ -235,6 +236,19 @@ impl BytecodePlan {
 
     fn is_bootstrap_clean(self) -> bool {
         matches!(self, Self::Bootstrap(_))
+    }
+}
+
+/// Which manuals the Info stage compiles.  GNU's `make bootstrap` runs
+/// `bootstrap-clean`, which removes the Info files (doc/misc/Makefile.in:297),
+/// so every manual is compiled again; plain `make` recompiles only what the
+/// prerequisites select.  Info is not bytecode, so the flag decides on its own
+/// and `--no-byte-compile` does not turn it into an incremental build.
+fn info_selection(options: &FreshBuildOptions) -> InfoSelection {
+    if options.bootstrap_clean {
+        InfoSelection::All
+    } else {
+        InfoSelection::Stale
     }
 }
 
@@ -1439,11 +1453,16 @@ fn run_fresh_build_pipeline(
         run_compile_main(options, &paths, &envs)?;
     }
 
+    // GNU top-level Makefile.in makes `info` part of `actual-all`, after the
+    // editor that exports the Org manuals exists (`misc-info: lisp`).  Each
+    // `foo.info` is a file target there: only a manual whose prerequisites
+    // changed is compiled again, and `--bootstrap-clean` compiles them all.
     info_manuals::build(
         &options.repo_root,
         &options.runtime_root,
         &paths.final_bin,
         options.dry_run,
+        info_selection(options),
     )?;
 
     // Put the tracked bootstrap autoloads back BEFORE the stamp hashes the
@@ -5196,6 +5215,8 @@ Build the GNU-shaped Neomacs runtime pipeline:
   9. bootstrap-neomacs byte-compiles the GNU src/lisp.mk preloaded Lisp set
  10. neomacs-temacs --temacs=pdump (optional AOT preload production)
  11. neomacs byte-compiles the GNU compile-main Lisp set into .elc files
+ 12. neomacs exports the Org manuals, then makeinfo and install-info build the
+     GNU Info manuals and info/dir (step 12 alone: `build-info`)
 
 Options:
   --bin-dir DIR       Directory containing neomacs and generated role copies
@@ -5233,7 +5254,10 @@ Options:
                                               --no-byte-compile reuses existing .elc.
                       Custom optimized Cargo.toml profiles are also accepted.
                       `debug` and `test` are rejected (use `dev`).
-  --dry-run           Print planned commands without running them
+  --dry-run           Print planned commands without running them. No editor
+                      is asked for emacs-version, so the Info stage leaves
+                      emacsver.texi unchecked and reports how many manuals
+                      include it.
   --check             Read-only staleness query (GNU make -q): report which
                       bytecode and subdirs.el files a byte-preserving build
                       would rebuild, and build nothing. Needs no profile.
@@ -5242,7 +5266,8 @@ Options:
                       closure), subdirs.el, and the leim, semantic grammar and
                       custom/finder generated sources. loaddefs is always
                       scanned by its generator (which writes only when the
-                      content changed) and is not evaluated statically.
+                      content changed) and is not evaluated statically. The
+                      Info manuals are not evaluated.
   --low-memory        Bound every Cargo compile to one job; slower, but avoids
                       the release-link OOM reported on 8 GiB WSL/Nix machines
   --jobs N            Bound every Cargo compile to positive job count N
@@ -5251,10 +5276,14 @@ Options:
   --skip-build        Skip the initial cargo build -p neomacs stage
   --no-byte-compile   Skip byte-compilation steps (5, 9, 11); keep existing .elc
   --bootstrap-clean   GNU bootstrap-like build: remove every .elc and all
-                      generated Lisp sources, then regenerate them. The
-                      default is incremental: keep existing outputs and
-                      rebuild only what each stage's staleness predicate
-                      selects (GNU plain make).
+                      generated Lisp sources, then regenerate them. Every Info
+                      manual is compiled again as well (GNU bootstrap-clean
+                      removes them); the previous set stays until the new one
+                      is complete. The default is incremental: keep existing
+                      outputs and rebuild only what each stage's staleness
+                      predicate selects (GNU plain make). An Info manual is
+                      compiled again when a prerequisite is not the one its
+                      published file was built from.
   --incremental       Explicit form of the default. Cannot be combined with
                       --bootstrap-clean or --no-byte-compile.
   --no-aot-preload    Disable optional AOT preload production (the default).

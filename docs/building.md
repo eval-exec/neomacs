@@ -37,8 +37,19 @@ cargo xtask fresh-build --release --low-memory
 ```
 
 The fresh build also generates all 66 Info manuals and their directory index
-under `info/`, using the built Neomacs to export the Org manuals. To regenerate
-just the manuals with an existing binary, run:
+under `info/`, using the built Neomacs to export the Org manuals.
+
+The manuals are incremental like the rest of the default build, as GNU's
+`make` builds them from file targets: a manual is compiled again only when a
+prerequisite is not the one its published file was built from. That is its
+Texinfo sources with every file they `@include`, the Org source and exporter of
+an exported manual, and `emacs-version` for a manual that includes
+`emacsver.texi`. Prerequisites are compared by content digest (recorded in
+`info/.neomacs-info-inputs`), so a checkout that only touches a file
+recompiles nothing. `--bootstrap-clean` compiles every manual again, as GNU's
+`make bootstrap` does after `bootstrap-clean` removes them.
+
+To regenerate every manual with an existing binary, run:
 
 ```bash
 cargo xtask build-info --binary target/release/neomacs

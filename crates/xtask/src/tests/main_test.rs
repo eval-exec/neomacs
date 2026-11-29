@@ -1165,6 +1165,39 @@ fn bytecode_plan_defaults_to_incremental_and_opts_into_bootstrap_clean() {
     assert!(keep.bootstrap_clean_proof().is_none());
 }
 
+/// GNU's `make bootstrap` removes the Info files before building
+/// (doc/misc/Makefile.in:297), so every manual is compiled again; plain `make`
+/// recompiles only what the prerequisites select.
+#[test]
+fn info_selection_is_incremental_unless_bootstrap_clean() {
+    assert_eq!(
+        info_selection(&parse_options(&["--release"])),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(&parse_options(&["--release", "--incremental"])),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(&parse_options(&["--release", "--no-byte-compile"])),
+        InfoSelection::Stale
+    );
+
+    assert_eq!(
+        info_selection(&parse_options(&["--release", "--bootstrap-clean"])),
+        InfoSelection::All
+    );
+    // The flag was asked for, whatever the bytecode plan makes of it.
+    assert_eq!(
+        info_selection(&parse_options(&[
+            "--release",
+            "--bootstrap-clean",
+            "--no-byte-compile"
+        ])),
+        InfoSelection::All
+    );
+}
+
 #[test]
 fn explicit_bin_dir_overrides_release_default() {
     let options = parse_options(&["--release", "--bin-dir", "out/neomacs-bin"]);
