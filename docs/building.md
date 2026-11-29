@@ -54,7 +54,9 @@ every `@include` the exporter copies into it.
 
 `--bootstrap-clean` compiles every manual again, as GNU's `make bootstrap`
 does after `bootstrap-clean` removes them. Combined with `--no-byte-compile` it
-keeps the Lisp bytecode and still compiles every manual.
+keeps the Lisp bytecode and still compiles every manual. A default build that
+escalates to a bootstrap-clean build because its bootstrap inputs changed
+compiles every manual as well.
 
 To regenerate every manual with an existing binary, run:
 

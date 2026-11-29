@@ -1,3 +1,4 @@
+mod bootstrap_inputs;
 mod canonical_subr_plan_command;
 mod compile_wave;
 mod dependency_coherence;
@@ -75,12 +76,12 @@ struct FreshBuildOptions {
     /// Read-only staleness query: report what a bytecode-preserving build
     /// would recompile, then exit 0 (up to date) or 1 (work needed).
     check: bool,
-    /// Remove every `.elc` and regenerate all generated Lisp sources before
-    /// rebuilding, as GNU's `make bootstrap` does.  The default is the plain
-    /// `make` side: keep existing outputs and rebuild only what each stage's
-    /// staleness predicate selects.  `--incremental` is the explicit spelling
-    /// of the default and conflicts with `--no-byte-compile`.
-    bootstrap_clean: bool,
+    /// How the caller asked `fresh-build` to handle existing `.elc` and
+    /// generated Lisp sources: `Auto` (default: incremental when bootstrap-
+    /// sensitive inputs match the stamp, auto-escalating to `Bootstrap` on
+    /// drift or missing stamp), `ExplicitIncremental` (opt-out: warn on drift
+    /// and stay incremental), or `ForceBootstrapClean` (`--bootstrap-clean`).
+    bootstrap_clean_mode: BootstrapCleanMode,
     native_comp: bool,
     skip_build: bool,
     no_byte_compile: bool,
@@ -93,6 +94,22 @@ struct FreshBuildOptions {
     /// stats (no link/write); an ordinary dry-run only prints the build plan.
     /// xtask itself does not link neovm-core.
     aot_preload: AotPreloadMode,
+}
+
+/// How the caller asked `fresh-build` to choose between incremental rebuild
+/// and a full GNU `bootstrap-clean` sweep.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BootstrapCleanMode {
+    /// Default: incremental when bootstrap-sensitive inputs match the stamp,
+    /// auto-escalating to a full `Bootstrap` sweep when they drifted or the
+    /// stamp is missing / predates the v2 fingerprint.
+    #[default]
+    Auto,
+    /// Explicit `--incremental`: opt out of auto-escalation (warn on drift,
+    /// keep existing bytecode and generated sources).
+    ExplicitIncremental,
+    /// Explicit `--bootstrap-clean`: always perform the full clean sweep.
+    ForceBootstrapClean,
 }
 
 /// Preload production in an immutable, process-owned fresh-build plan.
@@ -214,14 +231,117 @@ enum BytecodePlan {
     KeepExisting,
 }
 
+/// Why a `fresh-build` run chose its [`BytecodePlan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BootstrapPlanDecision {
+    /// `--no-byte-compile`: never deletes bytecode.
+    KeepExisting,
+    /// `--bootstrap-clean` passed explicitly.
+    ExplicitBootstrapClean,
+    /// Default (`Auto`) promoted to `Bootstrap` because bootstrap-sensitive
+    /// inputs drifted or the stamp was missing / unreadable / legacy `v1`.
+    AutoEscalatedBootstrapClean(bootstrap_inputs::BootstrapInputDrift),
+    /// Default (`Auto`) stayed `Incremental` because all bootstrap-sensitive
+    /// inputs matched the stamp.
+    IncrementalClean,
+    /// `--incremental` passed explicitly while bootstrap-sensitive inputs were
+    /// clean.
+    ExplicitIncrementalClean,
+    /// `--incremental` passed explicitly even though bootstrap-sensitive
+    /// inputs drifted (warned and honored).
+    ExplicitIncrementalOptOut(bootstrap_inputs::BootstrapInputDrift),
+}
+
+impl BootstrapPlanDecision {
+    /// Whether this run may advance the stamp's recorded
+    /// `bootstrap_inputs` fingerprint to the current tree.
+    ///
+    /// `--incremental` opt-out and `--no-byte-compile` skip the bootstrap-clean
+    /// sweep, so they must not silently clear un-bootstrapped input drift.
+    fn should_record_current_bootstrap_inputs(&self) -> bool {
+        matches!(
+            self,
+            Self::ExplicitBootstrapClean
+                | Self::AutoEscalatedBootstrapClean(_)
+                | Self::IncrementalClean
+                | Self::ExplicitIncrementalClean
+        )
+    }
+}
+
+/// Resolved bootstrap plan + input fingerprints for one `fresh-build` run.
+#[derive(Debug, Clone)]
+struct BootstrapPlanResolution {
+    decision: BootstrapPlanDecision,
+    current_inputs: neomacs_test_env::fresh_build_stamp::BootstrapInputsFingerprint,
+    previous_inputs: Option<neomacs_test_env::fresh_build_stamp::BootstrapInputsFingerprint>,
+}
+
+impl BootstrapPlanResolution {
+    fn stamp_inputs_to_write(
+        &self,
+    ) -> Option<&neomacs_test_env::fresh_build_stamp::BootstrapInputsFingerprint> {
+        if self.decision.should_record_current_bootstrap_inputs() {
+            Some(&self.current_inputs)
+        } else {
+            self.previous_inputs.as_ref()
+        }
+    }
+}
+
 impl BytecodePlan {
+    /// Flag-only plan (before consulting the fresh-build stamp).
+    #[cfg(test)]
     fn of(options: &FreshBuildOptions) -> Self {
         if options.no_byte_compile {
             Self::KeepExisting
-        } else if options.bootstrap_clean {
+        } else if options.bootstrap_clean_mode == BootstrapCleanMode::ForceBootstrapClean {
             Self::Bootstrap(WillRecompileLisp(()))
         } else {
             Self::Incremental(WillRecompileLisp(()))
+        }
+    }
+
+    /// Resolve the effective plan by combining CLI flags with the audited
+    /// bootstrap-sensitive input drift against the existing stamp.
+    fn resolve(
+        options: &FreshBuildOptions,
+        drift: bootstrap_inputs::BootstrapInputDrift,
+    ) -> (Self, BootstrapPlanDecision) {
+        if options.no_byte_compile {
+            return (Self::KeepExisting, BootstrapPlanDecision::KeepExisting);
+        }
+        match options.bootstrap_clean_mode {
+            BootstrapCleanMode::ForceBootstrapClean => (
+                Self::Bootstrap(WillRecompileLisp(())),
+                BootstrapPlanDecision::ExplicitBootstrapClean,
+            ),
+            BootstrapCleanMode::ExplicitIncremental => {
+                if drift.needs_bootstrap() {
+                    (
+                        Self::Incremental(WillRecompileLisp(())),
+                        BootstrapPlanDecision::ExplicitIncrementalOptOut(drift),
+                    )
+                } else {
+                    (
+                        Self::Incremental(WillRecompileLisp(())),
+                        BootstrapPlanDecision::ExplicitIncrementalClean,
+                    )
+                }
+            }
+            BootstrapCleanMode::Auto => {
+                if drift.needs_bootstrap() {
+                    (
+                        Self::Bootstrap(WillRecompileLisp(())),
+                        BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift),
+                    )
+                } else {
+                    (
+                        Self::Incremental(WillRecompileLisp(())),
+                        BootstrapPlanDecision::IncrementalClean,
+                    )
+                }
+            }
         }
     }
 
@@ -242,10 +362,15 @@ impl BytecodePlan {
 /// Which manuals the Info stage compiles.  GNU's `make bootstrap` runs
 /// `bootstrap-clean`, which removes the Info files (doc/misc/Makefile.in:297),
 /// so every manual is compiled again; plain `make` recompiles only what the
-/// prerequisites select.  Info is not bytecode, so the flag decides on its own
-/// and `--no-byte-compile` does not turn it into an incremental build.
-fn info_selection(options: &FreshBuildOptions) -> InfoSelection {
-    if options.bootstrap_clean {
+/// prerequisites select.  The stage follows the bytecode plan the pipeline
+/// resolved: a build that escalated to a bootstrap-clean sweep compiles every
+/// manual too, as one asked for with the flag does.  `--no-byte-compile` keeps
+/// the Lisp files, and does not make an explicit `--bootstrap-clean` an
+/// incremental build for the manuals.
+fn info_selection(options: &FreshBuildOptions, bytecode_plan: BytecodePlan) -> InfoSelection {
+    if bytecode_plan.is_bootstrap_clean()
+        || options.bootstrap_clean_mode == BootstrapCleanMode::ForceBootstrapClean
+    {
         InfoSelection::All
     } else {
         InfoSelection::Stale
@@ -811,10 +936,17 @@ impl FreshBuildOptions {
                     .into(),
             );
         }
+        let bootstrap_clean_mode = if bootstrap_clean {
+            BootstrapCleanMode::ForceBootstrapClean
+        } else if incremental_explicit {
+            BootstrapCleanMode::ExplicitIncremental
+        } else {
+            BootstrapCleanMode::Auto
+        };
         let profile = match profile {
             Some(profile) => profile,
-            // --check builds nothing, so a profile (and its target/<dir>) is
-            // irrelevant; release only keeps path resolution uniform.
+            // --check builds nothing; when no profile is named it defaults to
+            // `release` so it inspects `target/release/neomacs.fresh-build-stamp`.
             None if check => BuildProfile::Release,
             None => {
                 return Err(
@@ -880,7 +1012,7 @@ impl FreshBuildOptions {
             cargo_jobs,
             dry_run,
             check,
-            bootstrap_clean,
+            bootstrap_clean_mode,
             native_comp,
             skip_build,
             no_byte_compile,
@@ -1148,8 +1280,13 @@ fn run_fresh_build_pipeline(
 
     // Ledger 207.  Every step below that removes a `.elc` is handed this, and
     // can only act on the `Bootstrap` arm -- so "delete bytecode this run will
-    // never rebuild" is not a state the pipeline can reach.
-    let bytecode_plan = BytecodePlan::of(options);
+    // never rebuild" is not a state the pipeline can reach.  On a default run,
+    // `resolve_bootstrap_plan` compares the bootstrap-sensitive input
+    // fingerprint against the fresh-build stamp beside `paths.final_bin` and
+    // promotes `Incremental -> Bootstrap` automatically when inputs drifted or
+    // the stamp is missing.
+    let (bytecode_plan, bootstrap_resolution) = resolve_bootstrap_plan(options, &paths)?;
+    log_bootstrap_plan_decision(options, &bootstrap_resolution.decision);
 
     // Before ANY generator runs, and before the three `remove_stale_*` steps
     // below destroy what it would be compared against: hash and stamp every
@@ -1181,38 +1318,7 @@ fn run_fresh_build_pipeline(
         fs::read(&ldefs_boot).ok()
     };
 
-    // GNU's bootstrap-clean removes Lisp bytecode before building
-    // bootstrap-emacs.  Keep primary loaddefs sources available for
-    // pbootstrap/COMPILE_FIRST; GNU removes loaddefs.el later, in
-    // autoloads-force, immediately before regenerating it.
-    //
-    // The default incremental plan is the plain-make side of that split: no
-    // sweep, so every stage's own predicate decides what to regenerate or
-    // recompile.  `--bootstrap-clean` opts back into the sweep.
-    if let Some(proof) = bytecode_plan.bootstrap_clean_proof() {
-        remove_stale_lisp_bytecode(proof, options, &paths)?;
-    }
-    if bytecode_plan.is_bootstrap_clean() {
-        remove_stale_generated_leim_sources(options, &paths)?;
-        remove_stale_generated_custom_finder_sources(options, &paths)?;
-    }
-    // Unidata outputs are NOT removed here. GNU's bootstrap-clean ritual
-    // deleted them long before regeneration (which needs the bootstrap
-    // binary), so ANY failure in between — a killed build, a crashed
-    // temacs — left the tree with charprop.el/uni-*.el missing: every
-    // unicode-property lookup silently degrades and previously-built
-    // binaries panic on loadup. The outputs are pure functions of tracked
-    // admin/unidata inputs, so the mtime checks in
-    // run_unidata_lisp_generation regenerate exactly when needed, and a
-    // FAILED generation job now deletes its own output rather than the
-    // clean step pre-deleting everything.
-    // GNU admin/grammars/Makefile.in has an intentionally empty
-    // bootstrap-clean (with a comment "IMO this should run gen-clean"),
-    // so stale grammar outputs can survive across rebuilds and cause
-    // hard-to-diagnose bootstrap failures when the engine binary changes.
-    if bytecode_plan.is_bootstrap_clean() {
-        remove_stale_semantic_grammar_outputs(options, &paths)?;
-    }
+    apply_bootstrap_clean_sweep(bytecode_plan, options, &paths)?;
     // GNU src/Makefile.in makes temacs depend on the generated charset
     // translation tables plus the AWK-generated Unicode helpers needed by
     // early loadup.  These are source artifacts in lisp/international/, but
@@ -1276,8 +1382,10 @@ fn run_fresh_build_pipeline(
 
     // GNU src/Makefile.in generates the full Unicode data set with
     // bootstrap-emacs before final dumping and before Lisp files such as
-    // ucs-normalize.el are byte-compiled.
-    run_unidata_lisp_generation(options, &paths, &envs)?;
+    // ucs-normalize.el are byte-compiled.  On a Bootstrap plan, force
+    // regeneration in-place regardless of mtimes so content-drifted unidata
+    // inputs or an updated compiler/dumper cannot leave stale unidata outputs.
+    run_unidata_lisp_generation(options, &paths, &envs, bytecode_plan)?;
 
     // GNU lisp/Makefile.in makes both autoloads and compile-main depend on
     // gen-lisp.  This generates Lisp sources that are intentionally not
@@ -1462,7 +1570,7 @@ fn run_fresh_build_pipeline(
         &options.runtime_root,
         &paths.final_bin,
         options.dry_run,
-        info_selection(options),
+        info_selection(options, bytecode_plan),
     )?;
 
     // Put the tracked bootstrap autoloads back BEFORE the stamp hashes the
@@ -1479,17 +1587,12 @@ fn run_fresh_build_pipeline(
     }
 
     // The fresh-build stamp attests this binary to the Lisp tree it was built
-    // with.  The oracle harnesses and `scripts/oracle-full-run.sh` refuse to
-    // measure an editor whose tree was synced, stripped or regenerated after
-    // the build; a remote lane lost its .elc files that way and every Lisp
-    // file loaded as source.  Written last, after the final dump and the
-    // compile-main pass, so both the binary and every .elc are final.
+    // with and records the bootstrap-sensitive input fingerprint (`v2`) so the
+    // next default run can stay incremental when those inputs did not move.
+    // Written last, after the final dump and the compile-main pass, so both
+    // the binary and every .elc are final.
     if !options.dry_run {
-        print_synthetic_step(
-            "write the fresh-build stamp (binary sha256 + generated-Lisp manifest)",
-        );
-        let stamp =
-            neomacs_test_env::fresh_build_stamp::write_stamp(&paths.final_bin, &paths.lisp_root)?;
+        let stamp = finalize_fresh_build_stamp(&paths, &bootstrap_resolution)?;
         println!("  INFO  stamp {}", stamp.display());
     }
 
@@ -1500,7 +1603,7 @@ fn run_fresh_build_pipeline(
             "  bin      = {bin}\n",
             "  runtime  = {rt}\n",
             "  repo     = {repo}\n",
-            "  options  = skip_build={sb} no_byte_compile={nbc} aot_preload={aot}",
+            "  options  = skip_build={sb} no_byte_compile={nbc} aot_preload={aot} bootstrap_clean={bc}",
         ),
         mode = mode,
         bin = options.bin_dir.display(),
@@ -1509,8 +1612,96 @@ fn run_fresh_build_pipeline(
         sb = options.skip_build,
         nbc = options.no_byte_compile,
         aot = options.aot_preload.enabled(),
+        bc = bytecode_plan.is_bootstrap_clean(),
     );
     Ok(())
+}
+
+/// Audit bootstrap-sensitive inputs against the existing fresh-build stamp and
+/// resolve the effective [`BytecodePlan`] for this run.
+fn resolve_bootstrap_plan(
+    options: &FreshBuildOptions,
+    paths: &PipelinePaths,
+) -> Result<(BytecodePlan, BootstrapPlanResolution)> {
+    let audit = bootstrap_inputs::audit(options, paths)?;
+    let (plan, decision) = BytecodePlan::resolve(options, audit.drift);
+    Ok((
+        plan,
+        BootstrapPlanResolution {
+            decision,
+            current_inputs: audit.current,
+            previous_inputs: audit.previous,
+        },
+    ))
+}
+
+fn log_bootstrap_plan_decision(options: &FreshBuildOptions, decision: &BootstrapPlanDecision) {
+    match decision {
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
+            if let Some(reason) = drift.escalation_reason(&options.repo_root) {
+                print_synthetic_step(&reason);
+            }
+        }
+        BootstrapPlanDecision::ExplicitIncrementalOptOut(drift) => {
+            if let Some(summary) = drift.drift_summary(&options.repo_root) {
+                eprintln!(
+                    "warning: bootstrap needed ({summary}), but --incremental \
+                     was passed explicitly; honoring opt-out (keeping existing bytecode and \
+                     generated sources)"
+                );
+            }
+        }
+        BootstrapPlanDecision::KeepExisting
+        | BootstrapPlanDecision::ExplicitBootstrapClean
+        | BootstrapPlanDecision::IncrementalClean
+        | BootstrapPlanDecision::ExplicitIncrementalClean => {}
+    }
+}
+
+/// Run the bootstrap-clean sweep when `bytecode_plan` is `Bootstrap`.
+///
+/// GNU's bootstrap-clean removes Lisp bytecode before building
+/// bootstrap-emacs while keeping primary loaddefs sources available for
+/// pbootstrap/COMPILE_FIRST (GNU removes loaddefs.el later, in
+/// autoloads-force, immediately before regenerating it).
+///
+/// Unidata outputs are NOT removed here: GNU's bootstrap-clean ritual deleted
+/// them long before regeneration, so any failure in between left
+/// charprop.el/uni-*.el missing. The outputs are pure functions of tracked
+/// admin/unidata inputs, so `run_unidata_lisp_generation` regenerates them
+/// when needed and deletes a failed job's partial output.
+fn apply_bootstrap_clean_sweep(
+    bytecode_plan: BytecodePlan,
+    options: &FreshBuildOptions,
+    paths: &PipelinePaths,
+) -> Result<()> {
+    if let Some(proof) = bytecode_plan.bootstrap_clean_proof() {
+        remove_stale_lisp_bytecode(proof, options, paths)?;
+    }
+    if bytecode_plan.is_bootstrap_clean() {
+        remove_stale_generated_leim_sources(options, paths)?;
+        remove_stale_generated_custom_finder_sources(options, paths)?;
+        remove_stale_semantic_grammar_outputs(options, paths)?;
+    }
+    Ok(())
+}
+
+/// Write the fresh-build stamp beside `paths.final_bin`, recording the current
+/// bootstrap-sensitive input fingerprint unless this run opted out of a needed
+/// bootstrap sweep (`--incremental` opt-out or `--no-byte-compile`).
+fn finalize_fresh_build_stamp(
+    paths: &PipelinePaths,
+    resolution: &BootstrapPlanResolution,
+) -> Result<PathBuf> {
+    print_synthetic_step(
+        "write the fresh-build stamp (binary sha256 + generated-Lisp manifest + bootstrap-input fingerprint)",
+    );
+    let stamp = neomacs_test_env::fresh_build_stamp::write_stamp_with_bootstrap_inputs(
+        &paths.final_bin,
+        &paths.lisp_root,
+        resolution.stamp_inputs_to_write(),
+    )?;
+    Ok(stamp)
 }
 
 // R2-B1: dump-time AOT preload (resolution B). The producer lives ENTIRELY in
@@ -1845,7 +2036,9 @@ fn run_unidata_lisp_generation(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,
     envs: &[(OsString, OsString)],
+    bytecode_plan: BytecodePlan,
 ) -> Result<()> {
+    let force_regenerate = bytecode_plan.is_bootstrap_clean();
     let unidata_gen = paths.admin_unidata_root.join("unidata-gen.el");
     ensure_generation_input(&unidata_gen)?;
 
@@ -1860,28 +2053,31 @@ fn run_unidata_lisp_generation(
     ];
     ensure_generation_inputs(&unifile_deps[..unifile_deps.len() - 1])?;
 
-    let unifiles_need_rebuild = unifiles
-        .iter()
-        .any(|output| generated_file_needs_rebuild(output, &unifile_deps));
+    let unifiles_need_rebuild = force_regenerate
+        || unifiles
+            .iter()
+            .any(|output| generated_file_needs_rebuild(output, &unifile_deps));
     let charprop_output = paths.lisp_root.join("international/charprop.el");
     let mut charprop_deps = Vec::with_capacity(unifiles.len() + 1);
     charprop_deps.push(unidata_gen.clone());
     charprop_deps.extend(unifiles.iter().cloned());
-    let charprop_needs_rebuild =
-        unifiles_need_rebuild || generated_file_needs_rebuild(&charprop_output, &charprop_deps);
+    let charprop_needs_rebuild = force_regenerate
+        || unifiles_need_rebuild
+        || generated_file_needs_rebuild(&charprop_output, &charprop_deps);
 
     let extra_jobs = unidata_extra_lisp_jobs(paths, &unidata_gen)?;
-    let extra_needs_rebuild = extra_jobs
-        .iter()
-        .any(|job| generated_file_needs_rebuild(&job.output, &job.dependencies));
+    let extra_needs_rebuild = force_regenerate
+        || extra_jobs
+            .iter()
+            .any(|job| generated_file_needs_rebuild(&job.output, &job.dependencies));
 
     if !unifiles_need_rebuild && !charprop_needs_rebuild && !extra_needs_rebuild {
         return Ok(());
     }
 
     print_synthetic_step("generate Unicode Lisp data (GNU src/admin unidata)");
-    run_unidata_txt_generation(options, paths)?;
-    if bytecode_needs_rebuild(&unidata_gen) {
+    run_unidata_txt_generation(options, paths, force_regenerate)?;
+    if force_regenerate || bytecode_needs_rebuild(&unidata_gen) {
         let args = vec![
             OsString::from("--batch"),
             OsString::from("--no-site-file"),
@@ -1894,8 +2090,14 @@ fn run_unidata_lisp_generation(
     }
 
     if unifiles_need_rebuild {
-        let unifile_jobs =
-            unidata_gen_file_jobs(options, paths, &unifiles, &unifile_deps, &unidata_txt)?;
+        let unifile_jobs = unidata_gen_file_jobs(
+            options,
+            paths,
+            &unifiles,
+            &unifile_deps,
+            &unidata_txt,
+            force_regenerate,
+        )?;
         if !unifile_jobs.is_empty() {
             let jobs = compile_main_jobs();
             println!(
@@ -1928,7 +2130,7 @@ fn run_unidata_lisp_generation(
         )?;
     }
 
-    let extra_jobs = unidata_extra_jobs_to_run(options, extra_jobs)?;
+    let extra_jobs = unidata_extra_jobs_to_run(options, extra_jobs, force_regenerate)?;
     if !extra_jobs.is_empty() {
         let jobs = compile_main_jobs();
         println!(
@@ -1958,10 +2160,11 @@ fn unidata_gen_file_jobs(
     unifiles: &[PathBuf],
     dependencies: &[PathBuf],
     unidata_txt: &Path,
+    force_regenerate: bool,
 ) -> Result<Vec<GeneratedLispJob>> {
     let mut jobs = Vec::new();
     for output in unifiles {
-        if !generated_file_needs_rebuild(output, dependencies) {
+        if !force_regenerate && !generated_file_needs_rebuild(output, dependencies) {
             continue;
         }
         ensure_output_parent(options, output)?;
@@ -1978,10 +2181,11 @@ fn unidata_gen_file_jobs(
 fn unidata_extra_jobs_to_run(
     options: &FreshBuildOptions,
     jobs: Vec<UnidataExtraJob>,
+    force_regenerate: bool,
 ) -> Result<Vec<GeneratedLispJob>> {
     let mut jobs_to_run = Vec::new();
     for job in jobs {
-        if !generated_file_needs_rebuild(&job.output, &job.dependencies) {
+        if !force_regenerate && !generated_file_needs_rebuild(&job.output, &job.dependencies) {
             continue;
         }
         ensure_output_parent(options, &job.output)?;
@@ -2132,12 +2336,16 @@ fn run_unidata_generator_function(
     result
 }
 
-fn run_unidata_txt_generation(options: &FreshBuildOptions, paths: &PipelinePaths) -> Result<()> {
+fn run_unidata_txt_generation(
+    options: &FreshBuildOptions,
+    paths: &PipelinePaths,
+    force_regenerate: bool,
+) -> Result<()> {
     let unicode_data = paths.admin_unidata_root.join("UnicodeData.txt");
     let output = paths.admin_unidata_root.join("unidata.txt");
     ensure_generation_input(&unicode_data)?;
     let deps = vec![unicode_data.clone()];
-    if !generated_file_needs_rebuild(&output, &deps) {
+    if !force_regenerate && !generated_file_needs_rebuild(&output, &deps) {
         return Ok(());
     }
     ensure_output_parent(options, &output)?;
@@ -5259,15 +5467,19 @@ Options:
                       emacsver.texi unchecked and reports how many manuals
                       include it.
   --check             Read-only staleness query (GNU make -q): report which
-                      bytecode and subdirs.el files a byte-preserving build
-                      would rebuild, and build nothing. Needs no profile.
-                      Exit 0 = up to date, 1 = work needed. Covers COMPILE_FIRST,
-                      preloaded, MAIN_FIRST and compile-main (with its dependency
-                      closure), subdirs.el, and the leim, semantic grammar and
-                      custom/finder generated sources. loaddefs is always
-                      scanned by its generator (which writes only when the
-                      content changed) and is not evaluated statically. The
-                      Info manuals are not evaluated.
+                      bytecode, generated Lisp, subdirs.el files, and
+                      bootstrap-sensitive inputs a build would rebuild, and
+                      build nothing. Defaults to the release profile's stamp
+                      when no --release/--profile is given. Exit 0 = up to date,
+                      1 = work needed (including when bootstrap-sensitive
+                      inputs drifted since the last stamp or the stamp is
+                      missing). Covers COMPILE_FIRST, preloaded, MAIN_FIRST
+                      and compile-main (with its dependency closure),
+                      subdirs.el, the leim, semantic grammar and custom/finder
+                      generated sources, and the bootstrap-input fingerprint.
+                      loaddefs is always scanned by its generator (which writes
+                      only when the content changed) and is not evaluated
+                      statically. The Info manuals are not evaluated.
   --low-memory        Bound every Cargo compile to one job; slower, but avoids
                       the release-link OOM reported on 8 GiB WSL/Nix machines
   --jobs N            Bound every Cargo compile to positive job count N
@@ -5279,17 +5491,24 @@ Options:
                       generated Lisp sources, then regenerate them, and compile
                       every Info manual again (GNU bootstrap-clean removes
                       both); the previous Info set stays until the new one is
-                      complete. With --no-byte-compile the Lisp files are kept
-                      and every Info manual is still compiled again. The
-                      default is incremental: keep existing outputs and rebuild
-                      only what each stage's staleness predicate selects (GNU
-                      plain make). An Info manual is compiled again when one of
-                      its prerequisites changed or a file published for it is
-                      missing or was altered, and every manual is when the
-                      record of what the published set was built from is
-                      missing or invalid.
-  --incremental       Explicit form of the default. Cannot be combined with
-                      --bootstrap-clean or --no-byte-compile.
+                      complete. By default, fresh-build is incremental when
+                      bootstrap-sensitive inputs match the last stamp and
+                      auto-escalates to --bootstrap-clean when those inputs
+                      drifted or the stamp is missing; an escalated build
+                      compiles every Info manual again too. With
+                      --no-byte-compile the Lisp files are kept, and an
+                      explicit --bootstrap-clean still compiles every Info
+                      manual again. The default is incremental: keep existing
+                      outputs and rebuild only what each stage's staleness
+                      predicate selects (GNU plain make). An Info manual is
+                      compiled again when one of its prerequisites changed or a
+                      file published for it is missing or was altered, and
+                      every manual is when the record of what the published set
+                      was built from is missing or invalid.
+  --incremental       Explicitly opt out of auto-escalation (warn if
+                      bootstrap-sensitive inputs drifted, but keep existing
+                      outputs). Cannot be combined with --bootstrap-clean or
+                      --no-byte-compile.
   --no-aot-preload    Disable optional AOT preload production (the default).
   --aot-preload       Opt into preload production:
                       sets NEOVM_AOT_PRELOAD=1 on step (10), emits

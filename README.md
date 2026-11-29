@@ -242,8 +242,10 @@ altered, and every manual is when the record of what the published set was
 built from is missing or invalid. Pass `--bootstrap-clean` to remove every
 `.elc` and generated Lisp source first and to recompile every manual, as GNU's
 `make bootstrap` does; with `--no-byte-compile` it keeps the Lisp bytecode and
-still recompiles every manual. `fresh-build --check` reports which Lisp files a
-build would recompile, without writing anything.
+still recompiles every manual. A default build that escalates to
+`--bootstrap-clean` because its bootstrap inputs changed recompiles every manual
+as well. `fresh-build --check` reports which Lisp files a build would recompile,
+without writing anything.
 
 Run Cargo commands from within the checkout (normally its root). Cargo discovers
 `.cargo/config.toml` from the invocation directory; Neomacs uses that config to
