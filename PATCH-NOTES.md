@@ -51,3 +51,32 @@ window chrome, and captured worker row programs.
 - `cargo nextest run -p neovm-eval` was unavailable because the `nextest`
   cargo subcommand is not installed. `neovm-eval` is not modified by this
   patch.
+
+## Follow-up regression check (2026-11-29)
+
+The reported long Unicode worker/synchronous trace mismatch still reproduces
+under the default `snap` policy. No implementation fix is included in this
+follow-up; the comparison shows the first divergence in Arabic text row
+consumption, but the worker/synchronous difference has not been isolated to a
+verified root cause. The regression test was left unchanged. An exploratory
+run with `neomacs-glyph-advance-quantization` set to `preserve` passed, which
+does not establish compatibility under the default `snap` policy.
+
+Requested runs, each executed alone with `--test-threads=1`:
+
+- `cargo test -p neomacs-layout-engine --lib -- --exact engine::tests::offscreen_row_test::worker_prepares_long_unicode_source_fragments --test-threads=1`
+  — **FAIL**; trace mismatch at `offscreen_row_test.rs:593`.
+- `cargo test -p neomacs-layout-engine --lib glyph_quantization_tests -- --test-threads=1`
+  — **PASS**, 2 passed.
+- `cargo test -p neomacs-layout-engine --lib display_row_gui_renderer_snaps_proportional_glyph_advance_to_integer_pixels -- --test-threads=1`
+  — **PASS**, 1 passed.
+- `cargo test -p neomacs-layout-engine --lib test_frame_params_from_neovm -- --test-threads=1`
+  — **PASS**, 1 passed.
+- `cargo test -p neomacs-layout-engine --lib row_layout:: -- --test-threads=1`
+  — **PASS**, 35 passed.
+- `cargo test -p neomacs-layout-engine --lib engine::tests::chrome_memo_engine_test -- --test-threads=1`
+  — **PASS**, 8 passed.
+- `cargo test -p neomacs-layout-engine --lib engine::tests::offscreen_row_test -- --test-threads=1`
+  — **FAIL**, 141 passed and the reported regression failed.
+- `cargo test -p neomacs-layout-engine --lib engine::tests::row_route_rewind_engine_test -- --test-threads=1`
+  — **PASS**, 2 passed.
