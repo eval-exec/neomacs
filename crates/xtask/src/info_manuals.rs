@@ -358,8 +358,12 @@ fn export_org(
 /// not announce every `@include` the exporter copies into it, a header
 /// keyword or the exporter itself can add one.  The stamp keeps the file's
 /// references, and the next plan resolves them like those of a Texinfo
-/// manual.  The manual's record is made again from this export, because the
-/// plan's record was derived from what the previous export read.
+/// manual.
+///
+/// What the file reads is recorded from it, because the plan's record of that
+/// came from the previous export.  What the tree said before the export keeps
+/// the digest planned then: the editor may have read a file before an edit
+/// made while it was exporting.
 fn record_exports(
     plan: &mut InfoPlan<'_>,
     generated: &Path,
@@ -380,14 +384,20 @@ fn record_exports(
         let mut references = prerequisites.scan(&exported)?.texinfo.clone();
         references.sort();
         references.dedup();
-        let mut inputs = Vec::new();
-        for input in prerequisites.inputs(manual, &references)? {
+        let declared: BTreeSet<Input> =
+            prerequisites.declared_inputs(manual)?.into_iter().collect();
+        let read = prerequisites.read_inputs(manual, &references)?;
+        let recorded = &mut plan.recorded[index];
+        recorded
+            .inputs
+            .retain(|(input, _)| declared.contains(input));
+        for input in read {
             if let Some(digest) = prerequisites.digest(&input)? {
-                inputs.push((input, digest));
+                recorded.inputs.push((input, digest));
             }
         }
-        let recorded = &mut plan.recorded[index];
-        recorded.inputs = inputs;
+        recorded.inputs.sort();
+        recorded.inputs.dedup();
         recorded.exports = references;
     }
     Ok(())
@@ -470,6 +480,9 @@ struct Recorded {
     /// The references of the Texinfo an export generated, kept for the plan
     /// that follows.
     exports: Vec<Reference>,
+    /// The files published for a manual the plan keeps, with the digest the
+    /// plan verified.  The publish copies them, and copies what it verified.
+    kept: Vec<(String, String)>,
 }
 
 /// What a build does with the published set.
@@ -557,9 +570,14 @@ fn plan<'a>(
             .map(|input| prerequisites.digest(input))
             .collect::<Result<Vec<_>>>()?;
         let index = plan.freshness.len();
-        let (freshness, reason) = match recorded {
-            None => (Freshness::Stale, None),
-            Some(recorded) => compare(recorded, &inputs, &digests, manual, output, repo),
+        let (freshness, reason, kept) = match recorded {
+            None => (Freshness::Stale, None, Vec::new()),
+            Some(recorded) => {
+                let (freshness, reason) =
+                    compare(recorded, &inputs, &digests, manual, output, repo);
+                let kept = kept_files(manual, recorded, freshness);
+                (freshness, reason, kept)
+            }
         };
         plan.freshness.push(freshness);
         if let Some(reason) = reason {
@@ -572,6 +590,7 @@ fn plan<'a>(
                 .filter_map(|(input, digest)| digest.map(|digest| (input, digest)))
                 .collect(),
             exports: exports.to_vec(),
+            kept,
         });
     }
     if let Some(published) = &published {
@@ -579,6 +598,26 @@ fn plan<'a>(
         plan.foreign = foreign_files(output, manuals)?;
     }
     Ok(plan)
+}
+
+/// The files published for a manual the plan keeps, with the digests the plan
+/// verified.
+fn kept_files(
+    manual: &Manual,
+    recorded: &PublishedManual,
+    freshness: Freshness,
+) -> Vec<(String, String)> {
+    if freshness == Freshness::Stale {
+        return Vec::new();
+    }
+    std::iter::once((manual.info_file(), recorded.output.clone()))
+        .chain(
+            recorded
+                .assets
+                .iter()
+                .map(|(name, digest)| (name.clone(), digest.clone())),
+        )
+        .collect()
 }
 
 /// A published manual against the tree and the files published for it.  The
@@ -1087,10 +1126,25 @@ fn texinfo_references(text: &str) -> Vec<Reference> {
     references
 }
 
+/// What an `#+include:` or `#+setupfile:` line has the exporter read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OrgInclude {
+    /// The file, without the `::heading` or `::*search term` that may follow
+    /// its name.
+    path: String,
+    /// The file is Org, and is read for more.  A setup file always is.  An
+    /// include is unless it names a block type: then its content is whatever
+    /// the block says, whatever the file is called.
+    org: bool,
+}
+
+/// The block types of `#+include:`, after which the file is not Org.
+const ORG_BLOCKS: [&str; 6] = ["src", "export", "example", "quote", "comment", "verse"];
+
 /// The files an Org source has the exporter read: the targets of
 /// `#+setupfile:` and `#+include:`.
-fn org_includes(text: &str) -> Vec<String> {
-    let mut names = Vec::new();
+fn org_includes(text: &str) -> Vec<OrgInclude> {
+    let mut includes = Vec::new();
     for line in text.lines() {
         let Some((keyword, rest)) = line
             .trim_start()
@@ -1099,15 +1153,32 @@ fn org_includes(text: &str) -> Vec<String> {
         else {
             continue;
         };
-        if matches!(
-            keyword.to_ascii_lowercase().as_str(),
-            "setupfile" | "include"
-        ) && !rest.trim().is_empty()
-        {
-            names.push(first_argument(rest.trim()).to_owned());
-        }
+        let setupfile = match keyword.to_ascii_lowercase().as_str() {
+            "setupfile" => true,
+            "include" => false,
+            _ => continue,
+        };
+        let rest = rest.trim();
+        let argument = first_argument(rest);
+        // What follows the file's name.
+        let after = rest
+            .strip_prefix('"')
+            .and_then(|rest| rest.split_once('"'))
+            .map_or(rest, |(_, after)| after);
+        let block = !setupfile
+            && after
+                .replace('"', " ")
+                .split_whitespace()
+                .any(|word| ORG_BLOCKS.contains(&word));
+        let Some(path) = argument.split("::").next().filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        includes.push(OrgInclude {
+            path: path.to_owned(),
+            org: setupfile || !block,
+        });
     }
-    names
+    includes
 }
 
 /// The first argument of a directive: up to the next whitespace, or a quoted
@@ -1179,7 +1250,7 @@ struct Prerequisites<'a> {
 struct Scanned {
     digest: String,
     texinfo: Vec<Reference>,
-    org: Vec<String>,
+    org: Vec<OrgInclude>,
 }
 
 impl<'a> Prerequisites<'a> {
@@ -1193,20 +1264,35 @@ impl<'a> Prerequisites<'a> {
         }
     }
 
-    /// Everything a manual's published file is built from: what GNU lists as
-    /// the prerequisites of `foo.info`, and for an exported manual what the
-    /// stamp kept of the Texinfo its last export generated.
+    /// Everything a manual's published file is built from: what the tree says
+    /// before anything is exported, and for an exported manual what the stamp
+    /// kept of the Texinfo its last export generated.
     fn inputs(&mut self, manual: &Manual, exports: &[Reference]) -> Result<Vec<Input>> {
-        let path = IncludePath::new(self.docs, &manual.directory());
+        let mut inputs = self.declared_inputs(manual)?;
+        if manual.is_exported() {
+            inputs.extend(self.read_inputs(manual, exports)?);
+            inputs.sort();
+            inputs.dedup();
+        }
+        Ok(inputs)
+    }
+
+    /// What GNU lists as the prerequisites of `foo.info`, read from the tree:
+    /// the source and what it reaches, the two files of the general doc/misc
+    /// rule, the assets, and for an exported manual its Org source, the
+    /// exporter and the file the `version` macro reads.
+    fn declared_inputs(&mut self, manual: &Manual) -> Result<Vec<Input>> {
         let mut inputs = match &manual.source {
-            ManualSource::Texi(source) => self.texi_inputs(source, &path)?,
+            ManualSource::Texi(source) => {
+                self.texi_inputs(source, &IncludePath::new(self.docs, &manual.directory()))?
+            }
             ManualSource::Org(org) => {
                 let mut inputs = self.org_inputs(org)?;
                 inputs.push(Input::File(self.repo.join(ORG_EXPORTER)));
+                // doc/misc/Makefile.in:261-265 and org-setup.org:44-48.
                 if manual.name == "org" {
                     inputs.push(Input::File(self.repo.join(ORG_VERSION_SOURCE)));
                 }
-                inputs.extend(self.referenced_inputs(exports, &path)?);
                 inputs
             }
         };
@@ -1220,6 +1306,11 @@ impl<'a> Prerequisites<'a> {
         inputs.sort();
         inputs.dedup();
         Ok(inputs)
+    }
+
+    /// What the Texinfo of an export reads, which the stamp kept.
+    fn read_inputs(&mut self, manual: &Manual, exports: &[Reference]) -> Result<Vec<Input>> {
+        self.referenced_inputs(exports, &IncludePath::new(self.docs, &manual.directory()))
     }
 
     /// `source` and every file it reads, following `@include` recursively.
@@ -1270,21 +1361,22 @@ impl<'a> Prerequisites<'a> {
         path: &IncludePath,
         pending: &mut Vec<PathBuf>,
     ) -> Result<Vec<Input>> {
-        let name = match reference {
-            Reference::Include(name) if name.contains('@') => {
-                return Ok(vec![Input::Unresolved(name.clone())]);
-            }
-            Reference::Include(name)
-            | Reference::VerbatimInclude(name)
-            | Reference::ImageText(name) => name,
+        let (name, include) = match reference {
+            Reference::Include(name) => (name, true),
+            Reference::VerbatimInclude(name) | Reference::ImageText(name) => (name, false),
         };
+        // A name makeinfo computes.  The planner cannot follow it, so the
+        // manual is never left as it was published.
+        if name.contains('@') {
+            return Ok(vec![Input::Unresolved(name.clone())]);
+        }
         let input = path.resolve(name);
-        match (&reference, &input) {
-            (Reference::Include(_), Input::File(read)) => pending.push(read.clone()),
-            (_, Input::File(read)) => {
+        if let Input::File(read) = &input {
+            if include {
+                pending.push(read.clone());
+            } else {
                 self.scan(read)?;
             }
-            _ => {}
         }
         Ok(vec![input])
     }
@@ -1304,13 +1396,10 @@ impl<'a> Prerequisites<'a> {
             let Some(directory) = file.parent() else {
                 continue;
             };
-            for name in self.scan(&file)?.org.clone() {
-                let target = directory.join(name);
-                // An Org file is read for more references.
-                if target
-                    .extension()
-                    .is_some_and(|extension| extension == "org")
-                {
+            for include in self.scan(&file)?.org.clone() {
+                let target = directory.join(&include.path);
+                // Org content is read for more.
+                if include.org {
                     pending.push(target);
                 } else {
                     self.scan(&target)?;
@@ -1437,29 +1526,52 @@ fn compile_and_publish(
         return Err("install-info produced an empty directory index".into());
     }
     fs::write(output.join(MANIFEST), manifest(manuals))?;
-    unchanged_since(plan, publication)?;
+    unchanged_since(plan, publication, output)?;
     write_stamp(output, plan, publication.repo)?;
     publish(output, destination)
 }
 
-/// A prerequisite that changed since the plan was made would leave the stamp
-/// describing inputs the manuals were not built from.  Nothing is published
-/// then; the next build plans against the tree as it is.
-fn unchanged_since(plan: &InfoPlan<'_>, publication: &Publication<'_>) -> Result<()> {
+/// Nothing may differ between the plan and the publish.  A manual's
+/// prerequisites must still be the ones planned, resolving to the same files
+/// with the same content, and a manual the plan keeps must still be the file
+/// it verified.  Otherwise the stamp would describe a set that was not built
+/// from it.  Nothing is published then; the next build plans against the tree
+/// as it is.
+fn unchanged_since(
+    plan: &InfoPlan<'_>,
+    publication: &Publication<'_>,
+    staged: &Path,
+) -> Result<()> {
     let mut prerequisites = Prerequisites::new(
         publication.docs,
         publication.repo,
         Some(publication.version),
     );
-    let mut checked = BTreeSet::new();
-    for recorded in &plan.recorded {
-        for (input, digest) in &recorded.inputs {
-            if checked.insert(input.clone())
-                && prerequisites.digest(input)?.as_deref() != Some(digest)
-            {
+    for (manual, recorded) in plan.manuals.iter().zip(&plan.recorded) {
+        let mut now = Vec::new();
+        for input in prerequisites.inputs(manual, &recorded.exports)? {
+            if let Some(digest) = prerequisites.digest(&input)? {
+                now.push((input, digest));
+            }
+        }
+        let changed = recorded
+            .inputs
+            .iter()
+            .find(|entry| !now.contains(entry))
+            .or_else(|| now.iter().find(|entry| !recorded.inputs.contains(entry)));
+        if let Some((input, _)) = changed {
+            return Err(format!(
+                "{}: {} changed while the Info manuals were built; nothing was published. Run the build again.",
+                manual.info_file(),
+                describe(publication.repo, input)
+            )
+            .into());
+        }
+        for (name, digest) in &recorded.kept {
+            if staged_digest(&staged.join(name))? != *digest {
                 return Err(format!(
-                    "{} changed while the Info manuals were built; nothing was published. Run the build again.",
-                    describe(publication.repo, input)
+                    "{}: {name} changed while the Info manuals were built; nothing was published. Run the build again.",
+                    manual.info_file()
                 )
                 .into());
             }
@@ -1882,11 +1994,32 @@ mod tests {
             ]
         );
 
+        let include = |path: &str, org: bool| OrgInclude {
+            path: path.to_owned(),
+            org,
+        };
         assert_eq!(
             org_includes(
                 "#+SETUPFILE: \"org setup.org\"\n#+include: extra.org src\n#+Texinfo: @include doclicense.texi\n#+texinfo: @noindent\n#+title: not a file\n#+include:\n"
             ),
-            ["org setup.org", "extra.org"]
+            [include("org setup.org", true), include("extra.org", false)]
+        );
+        // An include is Org content whatever the file is called, unless a
+        // block type follows its name.  Keyword arguments do not make it one,
+        // and a `::` selector is not part of the name.
+        assert_eq!(
+            org_includes(
+                "#+include: \"chapter.inc\"\n#+INCLUDE: chapter.inc example\n#+include: \"a.org\" :lines \"5-10\" src emacs-lisp\n#+include: \"b.org\" :minlevel 2\n#+include: \"chapter.org::*Intro\"\n#+include: \"chapter.org\"::#custom-id\n#+setupfile: \"setup.inc\"\n"
+            ),
+            [
+                include("chapter.inc", true),
+                include("chapter.inc", false),
+                include("a.org", false),
+                include("b.org", true),
+                include("chapter.org", true),
+                include("chapter.org", true),
+                include("setup.inc", true),
+            ]
         );
         assert_eq!(
             first_argument("\"two words.org\" minlevel=1"),
@@ -2256,6 +2389,31 @@ mod tests {
         assert!(!fixture.stamp().contains("@value"));
     }
 
+    /// texi2any resolves `@verbatiminclude @value{sample}` too.
+    #[test]
+    fn a_verbatim_include_the_planner_cannot_resolve_keeps_its_manual_stale() {
+        let fixture = Fixture::new();
+        put(
+            &fixture.docs().join("misc/a.texi"),
+            &A_TEXI.replace(
+                "@bye",
+                "@set sample nested.texi\n@verbatiminclude @value{sample}\n@bye",
+            ),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+
+        let plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["a"]);
+        assert_eq!(
+            plan.reasons[&0],
+            "includes @value{sample}, which the planner cannot resolve"
+        );
+        assert!(!fixture.stamp().contains("@value"));
+    }
+
     #[test]
     fn a_published_file_that_is_missing_or_changed_is_published_again() {
         let fixture = Fixture::new();
@@ -2377,6 +2535,147 @@ mod tests {
         );
     }
 
+    /// The plan verifies a kept manual when it runs; the publish copies it
+    /// later.
+    #[test]
+    fn a_kept_manual_changed_after_planning_is_not_published() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let stamp = fixture.stamp();
+
+        put(
+            &docs.join("misc/b.texi"),
+            &B_TEXI.replace("@top B", "@top B, edited"),
+        );
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["b"]);
+
+        let a = fixture.output().join("a.info");
+        put(&a, &format!("{}\n", read(&a)));
+        let error = fixture
+            .publish_export(&mut plan, "31.1", EXPORTED_ORG)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "a.info: a.info changed while the Info manuals were built; nothing was published"
+            ),
+            "{error}"
+        );
+        assert_eq!(fixture.stamp(), stamp);
+
+        // The next build sees both.
+        assert_eq!(
+            fixture.recompiled(&fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"))),
+            ["a", "b"]
+        );
+    }
+
+    /// The editor reads the Org source during the export, which is after the
+    /// plan and before the export's references are recorded.
+    #[test]
+    fn an_org_source_edited_after_planning_is_not_published() {
+        let fixture = Fixture::new();
+        fixture.publish_all("31.1");
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let before = read(&fixture.output().join("org.info"));
+        let stamp = fixture.stamp();
+
+        put(&docs.join("misc/org-setup.org"), "#+options: toc:t\n");
+        let mut plan = fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"));
+        assert_eq!(fixture.recompiled(&plan), ["org"]);
+
+        // The export stands for what the editor wrote before this edit.
+        put(
+            &docs.join("misc/org.org"),
+            &ORG.replace("Hello", "Hello, saved during the export"),
+        );
+        let error = fixture
+            .publish_export(&mut plan, "31.1", EXPORTED_ORG)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "org.info: docs/misc/org.org changed while the Info manuals were built; nothing was published"
+            ),
+            "{error}"
+        );
+        assert_eq!(read(&fixture.output().join("org.info")), before);
+        assert_eq!(fixture.stamp(), stamp);
+    }
+
+    /// Two manuals can record one file with different digests: one as planned,
+    /// one from an export recorded after an edit.  Both are compared.
+    #[test]
+    fn every_recorded_digest_is_compared_before_publication() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        put(
+            &docs.join("misc/z.texi"),
+            "\\input texinfo\n@setfilename z.info\n@dircategory Fixture\n@direntry\n* Z: (z). Manual Z.\n@end direntry\n@node Top\n@top Z\n@include gpl.texi\n@bye\n",
+        );
+        let manuals = inventory(&docs, "org.info\nz.info\n").unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+
+        put(
+            &docs.join("emacs/gpl.texi"),
+            "General Public License, edited during the build.\n",
+        );
+        let export = EXPORTED_ORG.replace(
+            "@include doclicense.texi",
+            "@include doclicense.texi\n@include gpl.texi",
+        );
+        let error = fixture
+            .publish_export(&mut plan, "31.1", &export)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "z.info: docs/emacs/gpl.texi changed while the Info manuals were built; nothing was published"
+            ),
+            "{error}"
+        );
+        assert!(!fixture.output().exists());
+    }
+
+    /// Which file an include resolves to depends on what is in the tree.
+    #[test]
+    fn an_include_that_resolves_differently_after_planning_is_not_published() {
+        let fixture = Fixture::new();
+        let docs = fixture.docs();
+        put(
+            &docs.join("emacs/extra.texi"),
+            "Extra, as the Emacs directory has it.\n",
+        );
+        put(
+            &docs.join("misc/a.texi"),
+            &A_TEXI.replace("@bye", "@include extra.texi\n@bye"),
+        );
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        assert!(keys(&plan, fixture.repo(), "a").contains("docs/emacs/extra.texi"));
+
+        // A file that now comes first on the include path.
+        put(
+            &docs.join("misc/extra.texi"),
+            "Extra, in the manual's own directory.\n",
+        );
+        let error = fixture
+            .publish_export(&mut plan, "31.1", EXPORTED_ORG)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "a.info: docs/emacs/extra.texi changed while the Info manuals were built; nothing was published"
+            ),
+            "{error}"
+        );
+        assert!(!fixture.output().exists());
+    }
+
     #[test]
     fn a_stamp_without_the_version_entry_does_not_verify_its_manual() {
         let fixture = Fixture::new();
@@ -2489,23 +2788,68 @@ mod tests {
     }
 
     #[test]
-    fn an_org_include_that_is_not_org_is_recorded_as_it_is() {
+    fn an_org_include_is_followed_by_its_mode() {
         let fixture = Fixture::new();
+        let misc = fixture.docs().join("misc");
+        put(&misc.join("chapter.inc"), "#+include: \"details.org\"\n");
+        put(&misc.join("details.org"), "Details.\n");
+        put(&misc.join("literal.org"), "#+include: \"elsewhere.org\"\n");
+        put(&misc.join("elsewhere.org"), "Elsewhere.\n");
+        // An include is Org content whatever the file is called, unless it
+        // names a block type.
         put(
-            &fixture.docs().join("misc/snippet.texi"),
-            "@include elsewhere.texi\n",
-        );
-        put(
-            &fixture.docs().join("misc/org.org"),
-            &format!("{ORG}#+include: \"snippet.texi\" src\n"),
+            &misc.join("org.org"),
+            &format!("{ORG}#+include: \"chapter.inc\"\n#+include: \"literal.org\" example\n"),
         );
         let docs = fixture.docs();
         let manuals = inventory(&docs, INVENTORY).unwrap();
         let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
         let org = keys(&plan, fixture.repo(), "org");
-        assert!(org.contains("docs/misc/snippet.texi"), "{org:?}");
-        // Inserted into an example block, so not Texinfo to the exporter.
-        assert!(!org.contains("docs/misc/elsewhere.texi"), "{org:?}");
+        for key in [
+            "docs/misc/chapter.inc",
+            "docs/misc/details.org",
+            "docs/misc/literal.org",
+        ] {
+            assert!(
+                org.contains(key),
+                "{key} is not a prerequisite of org: {org:?}"
+            );
+        }
+        // Inserted into the block, so not read for more.
+        assert!(!org.contains("docs/misc/elsewhere.org"), "{org:?}");
+    }
+
+    #[test]
+    fn an_org_include_names_its_file_without_its_selector() {
+        let fixture = Fixture::new();
+        let misc = fixture.docs().join("misc");
+        put(
+            &misc.join("chapter.org"),
+            "* Intro\n#+include: \"details.org\"\n",
+        );
+        put(&misc.join("details.org"), "Details.\n");
+        put(
+            &misc.join("org.org"),
+            &format!("{ORG}#+include: \"chapter.org::*Intro\"\n"),
+        );
+        let docs = fixture.docs();
+        let manuals = inventory(&docs, INVENTORY).unwrap();
+        let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+        fixture.publish(&mut plan, "31.1");
+        let org = keys(&plan, fixture.repo(), "org");
+        for key in ["docs/misc/chapter.org", "docs/misc/details.org"] {
+            assert!(
+                org.contains(key),
+                "{key} is not a prerequisite of org: {org:?}"
+            );
+        }
+
+        // A change inside the selected part of the file.
+        put(&misc.join("details.org"), "Details, edited.\n");
+        assert_eq!(
+            fixture.recompiled(&fixture.plan(&manuals, InfoSelection::Stale, Some("31.1"))),
+            ["org"]
+        );
     }
 
     #[test]
