@@ -2557,7 +2557,11 @@ mod tests {
         let docs = fixture.docs();
         let manuals = inventory(&docs, INVENTORY).unwrap();
         let mut plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
-        assert!(keys(&plan, fixture.repo(), "a").contains("docs/misc/sample.txt"));
+        let a = keys(&plan, fixture.repo(), "a");
+        assert!(a.contains("docs/misc/sample.txt"), "{a:?}");
+        // What the inserted text says is not a directive: the directory it
+        // names is not a prerequisite.
+        assert!(!a.contains("docs/misc/examples"), "{a:?}");
         fixture.publish(&mut plan, "31.1");
         assert!(read(&fixture.output().join("a.info")).contains("@include examples"));
 
@@ -3328,22 +3332,37 @@ mod tests {
     }
 
     /// A file can be included as a block and as Org content.  Recording it
-    /// for the block must not keep its own includes from being read.
+    /// for the block must not keep its own includes from being read, in
+    /// either order.
     #[test]
     fn an_org_file_read_both_ways_is_followed() {
         let fixture = Fixture::new();
         let misc = fixture.docs().join("misc");
         put(&misc.join("chapter.org"), "#+include: \"details.org\"\n");
         put(&misc.join("details.org"), "Details.\n");
-        put(
-            &misc.join("org.org"),
-            &format!("{ORG}#+include: \"chapter.org\" example\n#+include: \"chapter.org\"\n"),
-        );
         let docs = fixture.docs();
         let manuals = inventory(&docs, INVENTORY).unwrap();
-        let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
-        let org = keys(&plan, fixture.repo(), "org");
-        assert!(org.contains("docs/misc/details.org"), "{org:?}");
+        let prerequisites = |includes: &str| {
+            put(&misc.join("org.org"), &format!("{ORG}{includes}"));
+            let plan = fixture.plan(&manuals, InfoSelection::All, Some("31.1"));
+            keys(&plan, fixture.repo(), "org")
+        };
+
+        for includes in [
+            "#+include: \"chapter.org\" example\n#+include: \"chapter.org\"\n",
+            "#+include: \"chapter.org\"\n#+include: \"chapter.org\" example\n",
+        ] {
+            let org = prerequisites(includes);
+            assert!(
+                org.contains("docs/misc/details.org"),
+                "{includes:?}: {org:?}"
+            );
+        }
+
+        // Included only as a block, it is hashed and not expanded.
+        let org = prerequisites("#+include: \"chapter.org\" example\n");
+        assert!(org.contains("docs/misc/chapter.org"), "{org:?}");
+        assert!(!org.contains("docs/misc/details.org"), "{org:?}");
     }
 
     #[test]
