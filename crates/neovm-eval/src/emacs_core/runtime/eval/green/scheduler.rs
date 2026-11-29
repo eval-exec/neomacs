@@ -3629,6 +3629,15 @@ impl Control {
     /// owner returns its serial ticket (E5.3 D1/D3/D4/D5/Row 3). Clears any
     /// stale `OwnerWake` flag atomically under the same lock so subsequent
     /// wakes are never lost and stale wakes never fire spuriously.
+    ///
+    /// Lock discipline invariant for `Wait::Join(target)`: because parallel
+    /// owners publish `Wait::Exited` and retire from `Control` concurrently
+    /// without holding `WorldTurn`, checking `Control::exited(target)` before
+    /// parking is a TOCTOU window. Under the same `Control.state` lock that
+    /// `publish_parallel_owner_exit` / `unregister_parallel` acquire, we
+    /// re-check whether `target` has already exited (or been removed) and, if
+    /// so, keep `key` in `Wait::ParallelActive` with `OwnerWake` armed instead
+    /// of parking on an already-exited thread.
     pub(crate) fn begin_parallel_wait(&self, key: ThreadKey, wait: Wait) {
         debug_assert!(
             !matches!(wait, Wait::Runnable | Wait::Exited),
@@ -3636,14 +3645,27 @@ impl Control {
         );
         {
             let mut state = self.state();
+            let join_target_exited = matches!(
+                wait,
+                Wait::Join(target)
+                    if matches!(state.waits.get(&target), Some(Wait::Exited) | None)
+            );
             if let Some(parallel) = state
                 .participants
                 .get(&key)
                 .and_then(Participant::as_parallel)
             {
-                parallel.wake.clear();
+                if join_target_exited {
+                    parallel.wake.wake();
+                } else {
+                    parallel.wake.clear();
+                }
             }
-            Self::set_wait(&mut state, key, wait);
+            if join_target_exited {
+                Self::set_wait(&mut state, key, Wait::ParallelActive);
+            } else {
+                Self::set_wait(&mut state, key, wait);
+            }
         }
         self.notify_select();
     }
@@ -5296,17 +5318,34 @@ impl Control {
             };
             return Err(Handoff::NoRunnable { baton, invariant });
         }
-        {
+        let effective_wait = {
             let mut state = self.state();
             Self::note_continuation_release(&mut state, me);
-            Self::set_wait(&mut state, me, wait);
+            // Lock discipline invariant for `Wait::Join(target)`: a parallel
+            // owner can call `publish_parallel_owner_exit` /
+            // `unregister_parallel` concurrently without holding `WorldTurn`,
+            // between `green_thread_join`'s `!control.exited(target)` check
+            // and `Control::transfer` locking `Control.state`. Re-check under
+            // the same `Control.state` lock so we never park `me` in
+            // `Wait::Join(target)` for an already-exited/removed target (which
+            // could never wake and would trigger a false deadlock error).
+            let effective_wait = match wait {
+                Wait::Join(target)
+                    if matches!(state.waits.get(&target), Some(Wait::Exited) | None) =>
+                {
+                    Wait::Runnable
+                }
+                other => other,
+            };
+            Self::set_wait(&mut state, me, effective_wait);
             state.physical.insert(me, OwnerLocation::Receiving);
-            if wait == Wait::Runnable {
+            if effective_wait == Wait::Runnable {
                 Self::enqueue_ready(&mut state, me);
             }
-        }
+            effective_wait
+        };
         #[cfg(any(test, feature = "test-support"))]
-        if let Wait::Select { wait_end } = wait {
+        if let Wait::Select { wait_end } = effective_wait {
             self.observe_select_park_for_test(me, wait_end);
         }
         if baton.is_era() {
@@ -8487,5 +8526,70 @@ mod tests {
             runtime.carried_holder.set(prev_holder);
         });
         let (_restored, _handle, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// Regression for E8-P.4 #17140 Bug #2a:
+    /// A parallel owner can call `publish_parallel_owner_exit` / `unregister_parallel`
+    /// concurrently without holding `WorldTurn`, between `green_thread_join`'s
+    /// `!control.exited(target)` check and `Control::transfer` locking `Control.state`.
+    /// `Control::transfer` MUST NOT park `me` in `Wait::Join(target)` when `target`
+    /// has already exited (or been removed), or `me` will never wake and deadlock
+    /// detection will raise a spurious `"All threads are blocked"`.
+    #[test]
+    fn transfer_join_on_already_exited_target_stays_runnable_instead_of_deadlocking() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(owner.start_green_runtime().unwrap());
+        let control = owner.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let (_tx, rx) = mpsc::channel::<Wake>();
+
+        let target = ThreadKey::Worker(NonZeroU64::new(91).unwrap());
+        let _ = control.register_parallel(target);
+        // Parallel owner exits concurrently before `Control::transfer` locks `Control.state`.
+        control.unregister_parallel(target);
+        assert!(control.exited(target));
+
+        let result = control.transfer(ThreadKey::Main, Wait::Join(target), baton, &rx);
+        let wake = result.expect(
+            "Control::transfer with Wait::Join on already-exited target must resume instead of returning NoRunnable",
+        );
+        assert!(matches!(wake, Wake::Resume(_)));
+        assert_eq!(control.wait_of(ThreadKey::Main), Some(Wait::Runnable));
+    }
+
+    /// Regression for E8-P.4 #17140 Bug #2b:
+    /// Same TOCTOU race for `parallel_thread_join` -> `Control::begin_parallel_wait`:
+    /// if `target` already exited before `begin_parallel_wait` locks `Control.state`,
+    /// the joiner MUST stay `Wait::ParallelActive` with `wake` armed so
+    /// `wait_parallel_parked` returns `Woken` immediately instead of deadlocking.
+    #[test]
+    fn begin_parallel_wait_join_on_already_exited_target_wakes_immediately() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let _baton = TurnRight::from(owner.start_green_runtime().unwrap());
+        let control = owner.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+        let joiner = ThreadKey::Worker(NonZeroU64::new(92).unwrap());
+        let target = ThreadKey::Worker(NonZeroU64::new(93).unwrap());
+        let (joiner_wake, _hint) = control.register_parallel(joiner);
+        let _ = control.register_parallel(target);
+
+        control.unregister_parallel(target);
+        assert!(control.exited(target));
+
+        control.begin_parallel_wait(joiner, Wait::Join(target));
+        assert_eq!(
+            control.wait_of(joiner),
+            Some(Wait::ParallelActive),
+            "begin_parallel_wait must not park joiner in Wait::Join of an already-exited target"
+        );
+        assert!(
+            joiner_wake.is_pending(),
+            "begin_parallel_wait must arm joiner wake when target already exited"
+        );
     }
 }

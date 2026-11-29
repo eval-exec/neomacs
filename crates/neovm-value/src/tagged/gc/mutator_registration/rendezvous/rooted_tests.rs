@@ -745,6 +745,69 @@ fn native_receipt_outlasts_a_gate_holder_after_the_commit_body<
     });
 }
 
+/// Regression for E8-P.4 #17140 Bug #3:
+/// After `Mutator::publish_native_owner` commits `enter_native` (`EntryPhase::Published`,
+/// `Mode::NativeStopped`, `state.image = Some(...)`) and drops the gate, a concurrent
+/// world-stopped collection (`Phase::Tracing`) runs `ImageSession::take`, temporarily
+/// moving `state.image` out until `ImageSession::restore` puts it back.
+/// `publish_native_owner`'s receipt-read loop MUST treat that transient collection hold
+/// as `Busy` rather than failing the committed publication with `RendezvousError::Publication`.
+fn native_receipt_waits_out_collection_image_hold_body<K: EraKeeper + std::fmt::Debug + 'static>(
+    rooted_era: RootedEraFn<K>,
+) {
+    rooted_era(&mut |era, roots| {
+        let heap = era.heap_identity();
+        let permit = era.register(1939, 1).unwrap();
+        let key = permit.key();
+        let registry = era.registry();
+        let input = vec![roots[0].clone()];
+        thread::scope(|scope| {
+            let (committed_tx, committed_rx) = mpsc::channel();
+            let (taken_tx, taken_rx) = mpsc::channel();
+            let (published_tx, published_rx) = mpsc::channel();
+            let owner = scope.spawn(move || {
+                let mut owner = activate(permit, heap, 1939);
+                owner.protocol.hooks.receipt_hook = Some(Box::new(move || {
+                    committed_tx.send(()).unwrap();
+                    receive(&taken_rx);
+                }));
+                let receipt = owner.publish_native_owner(&input);
+                published_tx
+                    .send(
+                        receipt
+                            .as_ref()
+                            .map(|receipt| receipt.serial_facts().0)
+                            .map_err(|e| *e),
+                    )
+                    .unwrap();
+                drop(receipt);
+                apply(owner.begin_restore_retry(true).unwrap());
+                retire(owner, &input);
+            });
+            receive(&committed_rx);
+            // Enter `Phase::Tracing` and hold `state.image` out via the real
+            // `ImageSession::take` / `ImageSession::restore` while releasing
+            // the owner's receipt-read loop.
+            let mut stopped = retry(|| era.stop());
+            super::super::collection::hold_collection_images_for_test(registry, &stopped, || {
+                taken_tx.send(()).unwrap();
+                thread::sleep(Duration::from_millis(20));
+            })
+            .unwrap();
+            trace_owners(&mut stopped, &[key]);
+            complete(stopped);
+            let published = receive(&published_rx);
+            owner.join().unwrap();
+            assert_eq!(
+                published,
+                Ok(1939),
+                "publish_native_owner must wait out ImageSession::take under Phase::Tracing instead of returning Publication"
+            );
+        });
+        finish_era(era);
+    });
+}
+
 /// The stopped keeper's look at the gate, to bind the stop and to validate
 /// a receipt it is about to consume, waits out a brief holder instead of
 /// refusing `Busy`.
@@ -1779,6 +1842,9 @@ pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
         }
         RootedRendezvousCase::NativeReceiptOutlastsAGateHolderAfterTheCommit => {
             native_receipt_outlasts_a_gate_holder_after_the_commit_body(rooted_era)
+        }
+        RootedRendezvousCase::NativeReceiptWaitsOutCollectionImageHold => {
+            native_receipt_waits_out_collection_image_hold_body(rooted_era)
         }
         RootedRendezvousCase::StoppedKeeperWaitsOutABriefGateHolder => {
             stopped_keeper_waits_out_a_brief_gate_holder_body(rooted_era)

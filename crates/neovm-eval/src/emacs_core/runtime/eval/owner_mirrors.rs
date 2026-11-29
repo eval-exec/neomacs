@@ -107,6 +107,15 @@ impl Context {
     #[inline(never)]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn park_owner(&mut self) -> ParkedOwner {
+        // `lexenv_assq_cache` and `lexenv_special_cache` key on raw cons
+        // addresses (`lexenv.bits()`) and store unrooted binding-cell pointers
+        // (`command_loop.rs`). While this owner is parked or detached, another
+        // thread (Baton worker, parallel-owner serial turn, or stopped era
+        // collection) may run GC and recycle those cons addresses. Clear on
+        // park so no stale raw-pointer entry sits in a parked Context, and on
+        // resume so no stale entry can ever be read after a peer GC.
+        self.lexenv_assq_cache.clear();
+        self.lexenv_special_cache.clear();
         self.swap_host_bindings(HostBindingSwap::Out);
         ParkedOwner {
             generation: self.obarray.generation(),
@@ -128,6 +137,8 @@ impl Context {
             self.obarray.generation(),
             "an owner resumes in its own World"
         );
+        self.lexenv_assq_cache.clear();
+        self.lexenv_special_cache.clear();
         self.obarray.refresh_admission();
         self.setup_owner_thread_locals();
         self.refresh_owner_mirrors();

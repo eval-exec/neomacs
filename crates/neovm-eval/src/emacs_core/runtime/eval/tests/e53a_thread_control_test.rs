@@ -834,15 +834,17 @@ fn e53a_row2_signal_wakes_parallel_owner_in_mutex_condition_and_join_waits() {
             let key = turn
                 .with_world(|ev| create_parallel_thread_handle(ev, "e53a-r2-peer", "e53a-r2-peer"));
             let mut owner = ParallelOwnerControl::register(Arc::clone(control), key);
+            // Register the synthetic join target as live so `begin_parallel_wait`
+            // does not treat it as an already-exited thread (E8-P.4 #17140).
+            let join_target = ThreadKey::Worker(NonZeroU64::new(503).unwrap());
+            let mut join_target_owner =
+                ParallelOwnerControl::register(Arc::clone(control), join_target);
             *peer_key_slot.lock().unwrap() = Some(key);
 
             let waits = [
                 (ParkWait::Mutex(MutexId::new(501)), "sig-mutex"),
                 (ParkWait::Condition(ConditionId::new(502)), "sig-cond"),
-                (
-                    ParkWait::Join(ThreadKey::Worker(NonZeroU64::new(503).unwrap())),
-                    "sig-join",
-                ),
+                (ParkWait::Join(join_target), "sig-join"),
             ];
             let results = with_world_parkable(&mut turn, &mut owner, port, standalone, |ev| {
                 ev.threads.enter_thread(key.id());
@@ -868,6 +870,7 @@ fn e53a_row2_signal_wakes_parallel_owner_in_mutex_condition_and_join_waits() {
                 seen
             });
             turn.end(port).ok().expect("end");
+            join_target_owner.unregister();
             owner.unregister();
             phase.store(99, Ordering::Release);
             assert_eq!(
@@ -1739,6 +1742,12 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
             let key = turn
                 .with_world(|ev| create_parallel_thread_handle(ev, "e53a-b1-peer", "e53a-b1-peer"));
             let mut owner = ParallelOwnerControl::register(Arc::clone(control), key);
+            // Register the synthetic join target as live so `begin_parallel_wait`
+            // does not treat it as an already-exited thread (E8-P.4 #17140).
+            let mut join_target_owner = ParallelOwnerControl::register(
+                Arc::clone(control),
+                ThreadKey::Worker(NonZeroU64::new(8103).unwrap()),
+            );
             *peer_key_slot.lock().unwrap() = Some(key);
 
             let step_result: Result<(), String> = with_world_parkable(
@@ -1869,6 +1878,7 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
                 },
             );
             turn.end(port).ok().expect("end");
+            join_target_owner.unregister();
             owner.unregister();
             done.store(true, Ordering::Release);
             if let Err(msg) = step_result {

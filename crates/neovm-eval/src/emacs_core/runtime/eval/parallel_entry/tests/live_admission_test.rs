@@ -1633,3 +1633,65 @@ fn unregister_parallel_wakes_join_waiters() {
     );
     ctx.green_teardown();
 }
+
+/// Regression for E8-P.4 #17140 Bug #1:
+/// When two admitted parallel owners run `(garbage-collect)` in lexical-binding
+/// bodies while Main parks in `(thread-join ...)` and then evaluates a fresh
+/// `(let ((elapsed ...)) ...)` loop on resume, stale raw-cons entries in
+/// Main's `lexenv_assq_cache` MUST NOT survive across the park/GC/resume and
+/// expose a swept or owner-recycled cons cell as `elapsed`.
+#[test]
+fn e8p4_parallel_owner_gc_does_not_corrupt_main_lexenv_cache() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        let out = eval_printed(
+            &mut ctx,
+            r#"(eval
+                 '(progn
+                    (setq e8p4-lex-m (make-mutex "e8p4-lex-m"))
+                    (setq e8p4-lex-seen nil)
+                    (fset 'e8p4-lex-body
+                          (lambda (id)
+                            (let ((spin 0)
+                                  (acc nil))
+                              (let ((k 0))
+                                (while (< k 64)
+                                  (setq acc (cons (cons k id) acc))
+                                  (setq k (1+ k))))
+                              (garbage-collect)
+                              (mutex-lock e8p4-lex-m)
+                              (setq e8p4-lex-seen (cons id e8p4-lex-seen))
+                              (mutex-unlock e8p4-lex-m)
+                              id)))
+                    (let ((round 0)
+                          (ok t))
+                      (while (< round 30)
+                        (setq e8p4-lex-seen nil)
+                        (let ((t0 (neomacs-make-parallel-thread (lambda () (e8p4-lex-body 0)) "p0"))
+                              (t1 (neomacs-make-parallel-thread (lambda () (e8p4-lex-body 1)) "p1")))
+                          (if (and (neomacs-thread-parallel-p t0)
+                                   (neomacs-thread-parallel-p t1))
+                              nil
+                            (setq ok 'not-admitted))
+                          (thread-join t0)
+                          (thread-join t1))
+                        (if (= (length e8p4-lex-seen) 2)
+                            nil
+                          (error "missing owner execution at round %d: seen=%S" round e8p4-lex-seen))
+                        ;; Fresh lexical binding after resuming from thread-join:
+                        ;; if Main's lexenv_assq_cache retained a stale address
+                        ;; from the previous round, reading `elapsed` either
+                        ;; trips the C1 debug swept-cons assert or reads an
+                        ;; owner's recycled cons cell instead of `round + 100`.
+                        (let ((elapsed (+ round 100)))
+                          (if (and (integerp elapsed) (= elapsed (+ round 100)))
+                              nil
+                            (error "corrupted elapsed: %S (expected %S)" elapsed (+ round 100))))
+                        (setq round (1+ round)))
+                      (list ok round)))
+                 t)"#,
+        );
+        assert_eq!(out, "(t 30)");
+        ctx.green_teardown();
+    });
+}

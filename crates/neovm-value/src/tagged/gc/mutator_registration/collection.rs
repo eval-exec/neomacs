@@ -1124,6 +1124,22 @@ struct ImageSession<'a> {
     restored: bool,
 }
 impl<'a> ImageSession<'a> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn hold_for_test(
+        registry: &'a Registry,
+        stopped: &AllStopped<'_>,
+        run: impl FnOnce(),
+    ) -> Result<(), CollectionError> {
+        let (entries, frozen) = {
+            let gate = registry.lock_blocking()?;
+            let _ = stopped.epoch();
+            (gate.entries.clone(), gate.rendezvous.frozen.clone())
+        };
+        let mut session = Self::take(registry, &entries, &frozen)?;
+        run();
+        session.restore()
+    }
+
     fn take(
         registry: &'a Registry,
         entries: &[Arc<MutatorEntry>],
@@ -1197,6 +1213,15 @@ impl<'a> ImageSession<'a> {
         Ok(())
     }
 }
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn hold_collection_images_for_test(
+    registry: &Registry,
+    stopped: &AllStopped<'_>,
+    run: impl FnOnce(),
+) -> Result<(), CollectionError> {
+    ImageSession::hold_for_test(registry, stopped, run)
+}
+
 impl Drop for ImageSession<'_> {
     fn drop(&mut self) {
         if !self.restored {
