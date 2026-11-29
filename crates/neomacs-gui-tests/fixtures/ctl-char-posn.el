@@ -86,13 +86,14 @@
     ;; straddle the hscroll edge (a TAB, a ^M, a wide character).
     (hscroll-bol "\rabcdefghijklmno" 0 ,(lambda () (ctl-posn-hscroll 3))
                  ,(lambda () (setq auto-hscroll-mode t)) point-only)
-    ;; Point's fields only for the two hidden-previous shapes: without line
-    ;; numbers a click on these hscrolled rows lands one column right of GNU
+    ;; Without line numbers, point's fields only for the two hidden-previous
+    ;; shapes: a click on these hscrolled rows lands one column right of GNU
     ;; (15 vs 14), a posn-at-x-y difference this change does not touch.
+    ;; With line numbers every field is compared.
     (hscroll-prev-hidden "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 1))
-                         ,(lambda () (setq auto-hscroll-mode t)) point-only)
+                         ,(lambda () (setq auto-hscroll-mode t)) point-only-without-lnum)
     (hscroll-prev-hidden-2 "a{\rabcdefghijklmno" 2 ,(lambda () (ctl-posn-hscroll 2))
-                           ,(lambda () (setq auto-hscroll-mode t)) point-only)
+                           ,(lambda () (setq auto-hscroll-mode t)) point-only-without-lnum)
     (hscroll-straddle "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 2))
                       ,(lambda () (setq auto-hscroll-mode t)) point-only)
     (hscroll-prev-tab "\t\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 3))
@@ -121,6 +122,14 @@
      ,(concat "{" (propertize "\r" 'display '((margin left-margin) (raise 0.2)))) 1)
     (display-when-t ,(concat "{" (propertize "\r" 'display '(when t . "CR"))) 1)
     (display-disable-eval ,(concat "{" (propertize "\r" 'display '(disable-eval "CR"))) 1)
+    ;; A string-headed list of specs, and margin specs: GNU walks a list only
+    ;; when its head names no single spec, and never splits a (margin ...)
+    ;; spec from its payload.
+    (display-string-list ,(concat "{" (propertize "\r" 'display '("CR" (raise 0.2)))) 1)
+    (display-string-singleton ,(concat "{" (propertize "\r" 'display '("CR"))) 1)
+    (display-margin-bogus ,(concat "{" (propertize "\r" 'display '((margin bogus) "CR"))) 1)
+    (display-margin-fringe
+     ,(concat "{" (propertize "\r" 'display '((margin left-margin) (left-fringe right-arrow)))) 1)
     ;; `acronym' is a glyphless method only as a string.
     (glyphless-acronym-symbol "{\r" 1
                               ,(lambda ()
@@ -136,8 +145,9 @@
   "(NAME LINE-2 POINT-OFFSET [SETUP [CLEANUP [FIELDS [AFTER-INSERT]]]]):
 line 2, point's offset in it, a function run in the case's buffer before
 the text is inserted, one run after the case is recorded, `point-only' to
-compare only point's own fields or `no-lnum' to run only without line
-numbers, and a function run after the insert.")
+compare only point's own fields, `point-only-without-lnum' to do so only
+without line numbers, or `no-lnum' to run only without them, and a function
+run after the insert.")
 
 (defvar ctl-posn-queue nil "The (SHAPE LNUM) cases still to record.")
 (defvar ctl-posn-cleanup nil "The current case's CLEANUP function.")
@@ -149,7 +159,8 @@ numbers, and a function run after the insert.")
   (let* ((cursor-x (aref (window-cursor-info) 1))
          (visible (pos-visible-in-window-p nil nil t))
          (posn (posn-at-point))
-         (point-only (eq ctl-posn-fields 'point-only))
+         (point-only (or (eq ctl-posn-fields 'point-only)
+                         (and (eq ctl-posn-fields 'point-only-without-lnum) (not lnum))))
          (next-x (if point-only
                      '-
                    (save-excursion

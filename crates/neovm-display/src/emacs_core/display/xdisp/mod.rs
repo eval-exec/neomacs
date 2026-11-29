@@ -10570,11 +10570,34 @@ fn replacing_display_spec_p(spec: Value, graphical: bool) -> bool {
         };
     }
     let symbol = |value: Value, name: &'static str| value == Value::symbol(name);
-    let simple = |spec: Value| {
-        spec.is_cons()
-            && !symbol(spec.cons_car(), "image")
-            && !symbol(spec.cons_car(), "space")
-            && !symbol(spec.cons_car(), "xwidget")
+    // handle_display_spec walks SPEC as a list of specs unless its head
+    // names a single spec (xdisp.c handle_display_spec): `image',
+    // `xwidget', `space', `when', `slice', `space-width', `height', `raise',
+    // a `(margin ...)' cons, `left-fringe', `right-fringe', `min-width', or
+    // nil.  A string head, as in ("CR" (raise 0.2)), is a list.
+    let list_of_specs = |spec: Value| {
+        if !spec.is_cons() {
+            return false;
+        }
+        let head = spec.cons_car();
+        if head.is_nil() || (head.is_cons() && symbol(head.cons_car(), "margin")) {
+            return false;
+        }
+        ![
+            "image",
+            "xwidget",
+            "space",
+            "when",
+            "slice",
+            "space-width",
+            "height",
+            "raise",
+            "left-fringe",
+            "right-fringe",
+            "min-width",
+        ]
+        .into_iter()
+        .any(|name| symbol(head, name))
     };
     let single = |spec: Value| -> bool {
         let mut spec = spec;
@@ -10629,7 +10652,7 @@ fn replacing_display_spec_p(spec: Value, graphical: bool) -> bool {
         return false;
     }
     // A list or vector of specs: GNU walks each element.
-    if spec.is_cons() && simple(spec) && spec.cons_car().is_cons() {
+    if list_of_specs(spec) {
         let mut rest = spec;
         while rest.is_cons() {
             if single(rest.cons_car()) {

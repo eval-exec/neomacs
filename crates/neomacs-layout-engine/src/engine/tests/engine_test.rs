@@ -40309,47 +40309,65 @@ fn layout_frame_rust_display_string_points_count_the_line_number_gutter_once() {
 }
 
 #[test]
-fn zz_probe_gutter_points() {
-    for (text, hs) in [
+fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
+    // Issue #855: `posn-at-point' needs a row's gutter-less x, and derives
+    // the gutter from the row's first DRAWN glyph point.  That holds only
+    // if every cell before that glyph is a whole column: the
+    // left-truncation mark, and the visible part of a character straddling
+    // the hscroll edge.  Pin it on straddle, TAB, ^M and first-visible rows,
+    // with and without line numbers.
+    let row_points = |text: &'static str, hscroll: usize, lnum: bool| {
+        let trace = layout_trace_with_buffer_and_window_setup(
+            text,
+            640,
+            180,
+            move |buffer, _, _| {
+                buffer.set_buffer_local("truncate-lines", Value::T);
+                if lnum {
+                    buffer.set_buffer_local("display-line-numbers", Value::T);
+                }
+                buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+            },
+            move |window| {
+                if let neovm_core::window::Window::Leaf { hscroll: h, .. } = window {
+                    *h = hscroll;
+                }
+            },
+        );
+        trace
+            .points
+            .into_iter()
+            .filter(|point| point.row == 1)
+            .collect::<Vec<_>>()
+    };
+    let column = 8;
+    // The gutter on an unscrolled numbered row is its first glyph's x.
+    let gutter = row_points("a\nxyz\nB\n", 0, true)
+        .iter()
+        .find(|point| point.role.is_position() && point.col == 0)
+        .map(|point| point.x)
+        .expect("first glyph of an unscrolled numbered row");
+    assert!(gutter > 0, "line numbers reserve a gutter");
+    for (text, hscroll) in [
         ("a\n{\rabcdef\nB\n", 1),
         ("a\n{\rabcdef\nB\n", 2),
         ("a\n\t\rabcdef\nB\n", 3),
+        ("a\n\r\rabcdef\nB\n", 1),
         ("a\nabc{\rx\nB\n", 3),
     ] {
-        for lnum in [false, true] {
-            let trace = layout_trace_with_buffer_and_window_setup(
-                text,
-                640,
-                180,
-                move |buffer, _, _| {
-                    buffer.set_buffer_local("truncate-lines", Value::T);
-                    if lnum {
-                        buffer.set_buffer_local("display-line-numbers", Value::T);
-                    }
-                    buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
-                },
-                move |window| {
-                    if let neovm_core::window::Window::Leaf { hscroll, .. } = window {
-                        *hscroll = hs;
-                    }
-                },
-            );
-            let row: Vec<String> = trace
-                .points
+        for (lnum, expected) in [(false, 0), (true, gutter)] {
+            let points = row_points(text, hscroll, lnum);
+            let first = points
                 .iter()
-                .filter(|p| p.row == 1)
-                .map(|p| {
-                    format!(
-                        "{}:{:?}:c{}:x{}:w{}",
-                        p.buffer_pos.as_i64(),
-                        p.role,
-                        p.col,
-                        p.x,
-                        p.width
-                    )
-                })
-                .collect();
-            eprintln!("GPROBE {text:?} hs={hs} lnum={lnum} {}", row.join(" "));
+                .filter(|point| point.role.is_position())
+                .min_by_key(|point| point.col)
+                .expect("a drawn glyph on the hscrolled row");
+            assert_eq!(
+                first.x - first.col * column,
+                expected,
+                "{text:?} hscroll {hscroll} lnum {lnum}: cells before the first drawn \
+                 glyph must be whole columns after the gutter: {points:?}"
+            );
         }
     }
 }

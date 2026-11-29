@@ -40,8 +40,8 @@ use std::{
     time::Duration,
 };
 
-/// Thirty-one shapes, line numbers off and on; one runs without them only.
-const CASES: usize = 61;
+/// Thirty-five shapes, line numbers off and on; one runs without them only.
+const CASES: usize = 69;
 
 fn observe(
     root: &Path,
