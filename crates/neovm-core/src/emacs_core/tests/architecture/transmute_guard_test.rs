@@ -35,7 +35,12 @@ use syn::{Attribute, Expr, Item, ItemMod, Lit, Meta};
 // counts BOTH `transmute` and `transmute_copy` and the total stays 7. A
 // union spelling of the same conversion was rejected because it hides it
 // from this ratchet.
-const TRANSMUTE_CEILING: usize = 7;
+//
+// 2026-11-26 peer-signed exception (E6-P.4-era transmute guard Part 2):
+// 7 -> 8; pre-existing macOS IMP swap in a newly rooted crate, not a new
+// conversion (`neomacs-display-runtime/src/render_thread/macos_quit_redirect.rs`
+// `imp_from_terminate`).
+const TRANSMUTE_CEILING: usize = 8;
 
 /// Whether a cfg predicate can be true with `test` disabled. Other cfg values
 /// vary across production builds, so both possibilities remain in the scan.
@@ -130,22 +135,77 @@ fn item_attributes(item: &Item) -> &[Attribute] {
     }
 }
 
-fn explicit_module_path(module: &ItemMod) -> Option<PathBuf> {
-    module.attrs.iter().find_map(|attribute| {
-        if !attribute.path().is_ident("path") {
-            return None;
+enum ModulePathResolution {
+    Implicit,
+    Explicit(PathBuf),
+    Unanalysable { attr: String, reason: String },
+}
+
+fn resolve_module_path(
+    module: &ItemMod,
+    crate_name: &str,
+    crate_root: &Path,
+) -> ModulePathResolution {
+    let mut explicit = None;
+    for attribute in &module.attrs {
+        if attribute.path().is_ident("path") {
+            let attr_label = format!("#[path] on mod {}", module.ident);
+            let Meta::NameValue(value) = &attribute.meta else {
+                return ModulePathResolution::Unanalysable {
+                    attr: attr_label,
+                    reason: "unsupported #[path] attribute form on production module".to_owned(),
+                };
+            };
+            match include_path(&value.value, crate_name, crate_root) {
+                Ok(path) => explicit = Some(PathBuf::from(path)),
+                Err(reason) => {
+                    return ModulePathResolution::Unanalysable {
+                        attr: attr_label,
+                        reason: format!("unresolvable #[path] expression: {reason}"),
+                    };
+                }
+            }
+        } else if attribute.path().is_ident("cfg_attr") {
+            let attr_label = format!("#[cfg_attr(..., path = ...)] on mod {}", module.ident);
+            let Ok(args) = attribute.parse_args_with(
+                syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated,
+            ) else {
+                // Conservatively inspect the raw attribute tokens if syn cannot
+                // parse cfg_attr arguments as Meta items.
+                let tokens = syn::buffer::TokenBuffer::new2(match &attribute.meta {
+                    Meta::List(list) => list.tokens.clone(),
+                    _ => continue,
+                });
+                if macro_references(tokens.begin(), "path") != 0 {
+                    return ModulePathResolution::Unanalysable {
+                        attr: attr_label,
+                        reason: "unparseable cfg_attr referencing path on production module"
+                            .to_owned(),
+                    };
+                }
+                continue;
+            };
+            let mut iter = args.iter();
+            let Some(predicate) = iter.next() else {
+                continue;
+            };
+            if production_cfg(predicate) == ProductionCfg::Disabled {
+                continue;
+            }
+            if iter.any(|meta| meta.path().is_ident("path")) {
+                return ModulePathResolution::Unanalysable {
+                    attr: attr_label,
+                    reason:
+                        "conditional cfg_attr path on production module cannot be resolved statically"
+                            .to_owned(),
+                };
+            }
         }
-        let Meta::NameValue(value) = &attribute.meta else {
-            return None;
-        };
-        let Expr::Lit(value) = &value.value else {
-            return None;
-        };
-        let Lit::Str(path) = &value.lit else {
-            return None;
-        };
-        Some(PathBuf::from(path.value()))
-    })
+    }
+    match explicit {
+        Some(path) => ModulePathResolution::Explicit(path),
+        None => ModulePathResolution::Implicit,
+    }
 }
 
 /// One production `include!(...)` whose target could not be resolved, read, or
@@ -326,17 +386,20 @@ impl ProductionWalker {
     }
 }
 
-fn is_include_macro(path: &syn::Path) -> bool {
-    if path.is_ident("include") {
-        return true;
-    }
+fn is_std_or_core_macro(path: &syn::Path, name: &str) -> bool {
     let mut segments = path.segments.iter();
     match (segments.next(), segments.next(), segments.next()) {
+        (Some(only), None, None) => only.ident.unraw() == name,
         (Some(first), Some(second), None) => {
-            (first.ident == "core" || first.ident == "std") && second.ident == "include"
+            let root = first.ident.unraw();
+            (root == "core" || root == "std") && second.ident.unraw() == name
         }
         _ => false,
     }
+}
+
+fn is_include_macro(path: &syn::Path) -> bool {
+    is_std_or_core_macro(path, "include")
 }
 
 impl<'ast> Visit<'ast> for ProductionWalker {
@@ -373,8 +436,19 @@ impl<'ast> Visit<'ast> for ProductionWalker {
     }
 
     fn visit_item_mod(&mut self, module: &'ast ItemMod) {
+        let resolution = resolve_module_path(module, &self.crate_name, &self.crate_root);
+        let explicit = match resolution {
+            ModulePathResolution::Implicit => None,
+            ModulePathResolution::Explicit(path) => Some(path),
+            ModulePathResolution::Unanalysable { attr, reason } => {
+                self.record_unanalysable(attr, reason);
+                return;
+            }
+        };
         if let Some((_, items)) = &module.content {
-            let directory = self.module_directory.join(module.ident.to_string());
+            let directory = explicit
+                .map(|path| self.path_directory.join(path))
+                .unwrap_or_else(|| self.module_directory.join(module.ident.to_string()));
             let previous_module = std::mem::replace(&mut self.module_directory, directory.clone());
             let previous_path = std::mem::replace(&mut self.path_directory, directory);
             for item in items {
@@ -383,7 +457,7 @@ impl<'ast> Visit<'ast> for ProductionWalker {
             self.module_directory = previous_module;
             self.path_directory = previous_path;
         } else {
-            let path = explicit_module_path(module)
+            let path = explicit
                 .map(|path| self.path_directory.join(path))
                 .unwrap_or_else(|| {
                     let path = self.module_directory.join(module.ident.to_string());
@@ -461,7 +535,7 @@ fn include_path(expression: &Expr, crate_name: &str, crate_root: &Path) -> Resul
             Lit::Str(path) => Ok(path.value()),
             _ => Err("non-string literal in include! path expression".to_owned()),
         },
-        Expr::Macro(value) if value.mac.path.is_ident("concat") => {
+        Expr::Macro(value) if is_std_or_core_macro(&value.mac.path, "concat") => {
             let parts = value
                 .mac
                 .parse_body_with(
@@ -473,7 +547,7 @@ fn include_path(expression: &Expr, crate_name: &str, crate_root: &Path) -> Resul
                 .map(|part| include_path(part, crate_name, crate_root))
                 .collect::<Result<String, String>>()
         }
-        Expr::Macro(value) if value.mac.path.is_ident("env") => {
+        Expr::Macro(value) if is_std_or_core_macro(&value.mac.path, "env") => {
             let name = value
                 .mac
                 .parse_body::<syn::LitStr>()
@@ -904,4 +978,84 @@ fn transmute_guard_fails_closed_when_asserting_unanalysable_include() {
     .expect("write lib.rs");
     let scan = scan_production_root("foreign-crate", &src, "transmute");
     assert_no_unanalysable(&scan.unanalysable);
+}
+
+#[test]
+fn transmute_guard_fails_closed_on_unresolvable_mod_path_and_cfg_attr_path() {
+    let directory = tempfile::tempdir().expect("create source fixture");
+    let src = directory.path().join("src");
+    std::fs::create_dir(&src).expect("create src dir");
+    std::fs::write(
+        src.join("lib.rs"),
+        "#[path = concat!(env!(\"OUT_DIR\"), \"/hidden.rs\")]\n\
+         mod decoy;\n\
+         #[cfg_attr(not(test), path = \"hidden.rs\")]\n\
+         mod other;\n",
+    )
+    .expect("write lib.rs");
+    // Clean decoy files prove the guard must NOT silently fall back to them.
+    std::fs::write(src.join("decoy.rs"), "pub fn clean() {}\n").expect("write decoy.rs");
+    std::fs::write(src.join("other.rs"), "pub fn clean() {}\n").expect("write other.rs");
+    std::fs::write(
+        src.join("hidden.rs"),
+        "pub fn hidden() { unsafe { core::mem::transmute::<u8, i8>(0); } }\n",
+    )
+    .expect("write hidden.rs");
+
+    let scan = scan_production_root("foreign-crate", &src, "transmute");
+    assert_eq!(
+        scan.unanalysable.len(),
+        2,
+        "unresolvable #[path] and #[cfg_attr(..., path = ...)] must fail closed instead of falling back to decoy modules: {:?}",
+        scan.unanalysable
+    );
+    assert!(
+        scan.unanalysable[0].reason.contains("OUT_DIR"),
+        "first violation must report unresolvable OUT_DIR #[path]: {}",
+        scan.unanalysable[0]
+    );
+    assert!(
+        scan.unanalysable[1].reason.contains("cfg_attr")
+            && scan.unanalysable[1].reason.contains("path"),
+        "second violation must report conditional cfg_attr path: {}",
+        scan.unanalysable[1]
+    );
+}
+
+#[test]
+fn transmute_guard_follows_raw_ident_include_and_fails_closed_if_unresolvable() {
+    let directory = tempfile::tempdir().expect("create source fixture");
+    let src = directory.path().join("src");
+    std::fs::create_dir(&src).expect("create src dir");
+    std::fs::write(
+        src.join("lib.rs"),
+        "r#include!(\"hidden.rs\");\n\
+         core::r#include!(concat!(env!(\"OUT_DIR\"), \"/missing.rs\"));\n",
+    )
+    .expect("write lib.rs");
+    let hidden = src.join("hidden.rs");
+    std::fs::write(
+        &hidden,
+        "fn raw_included() { unsafe { core::mem::transmute::<u8, i8>(0); } }\n",
+    )
+    .expect("write hidden.rs");
+
+    let scan = scan_production_root("foreign-crate", &src, "transmute");
+    assert_eq!(
+        scan.sites.get(&hidden).copied().unwrap_or(0),
+        1,
+        "r#include! target must be scanned and counted: {:?}",
+        scan.sites
+    );
+    assert_eq!(
+        scan.unanalysable.len(),
+        1,
+        "unresolvable core::r#include! must fail closed: {:?}",
+        scan.unanalysable
+    );
+    assert!(
+        scan.unanalysable[0].reason.contains("OUT_DIR"),
+        "{}",
+        scan.unanalysable[0]
+    );
 }

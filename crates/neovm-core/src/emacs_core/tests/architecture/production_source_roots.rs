@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 /// The lower crates that hold production code carved out of neovm-core, in
 /// extraction order. Every scanner walks `neovm-core` plus these trees.
-const LOWER_CRATES: [&str; 7] = [
+const LOWER_CRATES: [&str; 8] = [
     "neovm-value",
     "neovm-display-identity",
     "neovm-edit",
@@ -26,6 +26,7 @@ const LOWER_CRATES: [&str; 7] = [
     "neovm-eval",
     "neovm-display",
     "neovm-system",
+    "neomacs-display-runtime",
 ];
 
 // Crates that are deliberately NOT roots, with the reason each stays out. A
@@ -39,18 +40,10 @@ const LOWER_CRATES: [&str; 7] = [
 //   fixtures, same reason.
 // - `xtask`, `neomacs-perf`, `neomacs-diagnostics`: build and measurement
 //   tooling that runs outside the editor.
-// - `neomacs-display-runtime`: KNOWN OMISSION with a prerequisite, not a
-//   judgement that it is test-only. Measured on 2026-11-26 by adding it here:
-//   the family goes 275 tests / 273 passed / 2 FAILED
-//   (`production_transmute_count_can_only_decrease`,
-//   `production_heap_installers_use_the_allocation_root`), because that crate's
-//   `build.rs` generates `application_identity.rs` into ITS OWN OUT_DIR and the
-//   transmute scanner resolves a macro's generated path against the scanning
-//   crate's OUT_DIR and panics on the io error. PREREQUISITE: first make that
-//   scanner report an unresolvable generated path as a named violation
-//   (crate, file, macro) instead of an io panic; then add the crate and
-//   re-measure, since the transmute ceiling may move once its files can
-//   actually be read.
+//
+// `neomacs-display-runtime` joined `LOWER_CRATES` once its `OUT_DIR` include
+// was replaced by `cargo:rustc-env=` (`7e51dfaade`) and the transmute guard
+// failed closed on unresolvable generated paths (`e413aa2319` + `#221`).
 
 /// The value extraction manifest: pre-split core-relative path -> destination
 /// below `crates/neovm-value/src`. G0 members left `emacs_core/runtime/...` for
