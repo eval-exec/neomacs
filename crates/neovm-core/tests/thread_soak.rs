@@ -215,6 +215,18 @@ const SCENARIOS: &[Scenario] = &[
         gnu: false,
         mem_gb: 8,
     },
+    // E8-P.4 negative-refusal: GEN0 must refuse EVERY owner (a partial
+    // admission would be the dangerous outcome), the fallback Baton thread
+    // must still run and join, and under the parallel arm the same row must
+    // admit every owner. Any other arm makes no admission claim, so a GEN0
+    // result can never be counted as parallel-owner evidence (#17075).
+    Scenario {
+        name: "parallel_refusal",
+        row: "soak_parallel_refusal.el",
+        row_env: &[("SOAK_OWNERS", "2")],
+        gnu: false,
+        mem_gb: 8,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
