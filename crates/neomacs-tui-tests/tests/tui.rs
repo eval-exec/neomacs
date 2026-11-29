@@ -199,6 +199,8 @@ mod p640n1_probe_row_oracle;
 #[cfg(test)]
 #[path = "tty_relay.rs"]
 mod tty_relay;
+#[path = "tty_tab_bar_face.rs"]
+mod tty_tab_bar_face;
 #[path = "window_divider_overlay_arrow.rs"]
 mod window_divider_overlay_arrow;
 #[path = "window_end_oracle.rs"]
@@ -224,3 +226,8 @@ mod mode_line_element_attribution_oracle;
 
 #[path = "r2_real_cn_intervals_oracle.rs"]
 mod r2_real_cn_intervals_oracle;
+
+#[path = "issue_702_collapsed_newline_parity.rs"]
+mod issue_702_collapsed_newline_parity;
+#[path = "issue_702_truncated_margin_parity.rs"]
+mod issue_702_truncated_margin_parity;

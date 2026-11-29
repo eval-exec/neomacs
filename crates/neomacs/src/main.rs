@@ -1083,12 +1083,15 @@ fn startup_dimensions(
             // chrome up front — otherwise the scroll bar/fringes eat into the columns
             // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
             //
-            // Observed GNU `(frame-height)` is one LESS than its nominal geometry
-            // rows — deterministic, not a WM trim: `-g 80x35`->34, `-g 80x36`->35,
-            // `-g 80x40`->39, and the default (== -g 80x36) nets 35. GNU's default
-            // GUI frame is therefore 80x35 of *counted* text; match that observable.
+            // The text grid is 36 lines, minibuffer included: frame.c
+            // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
+            // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
+            // pinned 31.1 oracle under the GUI test harness reports
+            // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
+            // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
+            // run on a live desktop, whose window manager can trim the frame.
             let cols = 80u32;
-            let text_rows = 35u32;
+            let text_rows = 36u32;
             // Side chrome the layout reserves outside the text columns: the
             // default vertical scroll bar plus the two 8px fringes.  GNU's
             // gui_figure_window_size adds FRAME_SCROLL_BAR_AREA_WIDTH, the
@@ -1505,6 +1508,8 @@ struct PrimaryWindowDisplayHost {
     primary_frame: PrimaryFrame,
     gui_startup: Option<GuiStartupParameters>,
     last_window_titles: Mutex<HashMap<neovm_core::window::FrameId, LispString>>,
+    last_geometry_hints:
+        Mutex<HashMap<neovm_core::window::FrameId, neovm_core::window::GuiFrameGeometryHints>>,
     display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     font_metrics: Option<FontMetricsService>,
     font_entities: FontEntityCatalog,
@@ -1991,6 +1996,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame",
             )?;
         }
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         startup.publisher.complete(
             neomacs_display_runtime::render_thread::InitialWindowPreparation {
                 size: neomacs_display_runtime::render_thread::InitialWindowSize {
@@ -2120,6 +2129,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
             .insert(request.frame_id, request.title);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         Ok(())
     }
 
@@ -2243,6 +2256,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| format!("failed to forget GUI frame title: {err}"))?
             .remove(&frame_id);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to forget GUI frame geometry hints: {err}"))?
+            .remove(&frame_id);
         let frame = if self.primary_frame.id() == Some(frame_id) {
             if let Some(startup) = self.gui_startup.as_mut()
                 && startup.publisher.is_waiting()
@@ -2345,10 +2362,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             // Resize requests carry geometry; a staged fullscreen change
             // remains part of this constructor until Lisp finalizes it.
             let fullscreen = request.fullscreen.or(pending.fullscreen);
+            let hints = request.geometry_hints;
+            let frame_id = request.frame_id;
             *pending = GuiFrameHostRequest {
                 fullscreen,
                 ..request
             };
+            self.last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+                .insert(frame_id, hints);
             return Ok(());
         }
         let frame = if self.primary_frame.id() == Some(request.frame_id) {
@@ -2373,6 +2396,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             }),
             "failed to resize GUI frame",
         )?;
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         Ok(())
     }
 
@@ -2383,7 +2410,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     ) -> Result<(), String> {
         if let Some(request) = self.pending_primary_request_mut(frame_id) {
             request.geometry_hints = geometry_hints;
+            self.last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+                .insert(frame_id, geometry_hints);
             return Ok(());
+        }
+        {
+            let mut cached_hints = self
+                .last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?;
+            if cached_hints
+                .get(&frame_id)
+                .is_some_and(|cached| *cached == geometry_hints)
+            {
+                return Ok(());
+            }
+            cached_hints.insert(frame_id, geometry_hints);
         }
         let frame = self.frame_ref_for_gui_frame(frame_id);
         self.send_render_command(
@@ -2952,6 +2996,29 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         request: FontEntityMetricsRequest,
     ) -> Result<Option<ResolvedFontEntityMetrics>, String> {
         let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let fallback_weight = request.weight.map(|weight| weight.css_weight());
+        if let Some(matched) = request
+            .handle
+            .and_then(|handle| self.font_entities.get(handle).cloned())
+            && let Some(metrics) = self
+                .synchronized_font_metrics()
+                .open_platform_entity_metrics(&matched, pixel_size, fallback_weight)
+        {
+            let file = matched.file_path().map(LispString::from_utf8);
+            let capability = match &matched.asset {
+                neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                    .font_otf_capability(file.path(), file.face_index())
+                    .ok()
+                    .flatten(),
+                asset => font_otf_capability_for_asset(asset),
+            };
+            return Ok(Some(ResolvedFontEntityMetrics {
+                metrics: core_font_px_metrics(metrics),
+                file,
+                capability,
+            }));
+        }
+
         let family = request
             .family
             .as_ref()
@@ -2968,8 +3035,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         {
             query = query.with_postscript_name(postscript_name);
         }
-        if let Some(weight) = request.weight {
-            query = query.with_weight(weight.css_weight());
+        if let Some(weight) = fallback_weight {
+            query = query.with_weight(weight);
         }
         if let Some(slant) = request.slant {
             query = query.with_slant(slant);
@@ -3003,22 +3070,25 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(file) = request.file.as_ref().and_then(LispString::as_utf8_str) else {
             return Ok(None);
         };
-        let Some(metrics) = neomacs_layout_engine::font::probe::probe_font_px_metrics(
+        let Some(metrics) = self.synchronized_font_metrics().probe_file_entity_metrics(
             file,
-            0,
             pixel_size,
-            request.weight.map(|weight| f32::from(weight.css_weight())),
+            fallback_weight,
         ) else {
             return Ok(None);
         };
-        self.synchronized_font_metrics()
-            .observe_opened_font_metrics(metrics.ascent, metrics.descent);
         let capability = self.font_otf_capability(file, 0).ok().flatten();
         Ok(Some(ResolvedFontEntityMetrics {
             metrics: core_font_px_metrics(metrics),
             file: request.file,
             capability,
         }))
+    }
+
+    fn clear_font_cache(&mut self) {
+        if let Some(metrics) = self.font_metrics.as_mut() {
+            metrics.clear_font_cache_and_refresh_catalog();
+        }
     }
 
     fn font_otf_capability(
@@ -3163,6 +3233,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 Err("native video support is not compiled into this Neomacs build".to_owned())
             }
         }
+    }
+
+    fn capture_display_debug_state(&self) -> Result<String, String> {
+        let (reply, received) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::CaptureDisplayDebugState { reply }),
+            "failed to request display debug state",
+        )?;
+        let snapshots = received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|error| format!("display debug state reply failed: {error}"))?;
+        serde_json::to_string(&snapshots)
+            .map_err(|error| format!("display debug state JSON encode failed: {error}"))
     }
 
     fn begin_video_measurement_epoch(
@@ -4736,6 +4819,7 @@ fn run_gui_evaluator_worker(
             pending_position: None,
         }),
         last_window_titles: Mutex::new(HashMap::new()),
+        last_geometry_hints: Mutex::new(HashMap::new()),
         display_identity: match &bootstrap_display.kind {
             BootstrapDisplayKind::Gui { identity, .. } => Some(identity.clone()),
             BootstrapDisplayKind::Tty { .. } => None,
@@ -4915,11 +4999,9 @@ fn run_gui_evaluator_worker(
     // Lisp's frame-initialize will create the first GUI frame. Publishing the
     // startup terminal as a GUI scene would expose the same premature frame.
 
-    if let Some(buf) = evaluator.buffer_manager_mut().current_buffer_mut() {
-        let mut ul = buf.get_undo_list();
-        neovm_core::buffer::undo_list_boundary(&mut ul);
-        buf.set_undo_list(ul);
-    }
+    evaluator
+        .buffer_manager_view_mut()
+        .append_undo_list_boundary_to_current();
 
     // R2-C3: native-from-call-1 — mark the AOT preload members before first
     // dispatch, and before `after-pdump-load-hook`: the marks trust the
@@ -5031,6 +5113,8 @@ fn build_metrics_snapshot() -> neomacs_diagnostics::MetricsSnapshot {
             ),
             composite_only_frames: f.composite_only_frames,
             retained_static_builds: f.retained_static_builds,
+            root_glyph_passes: f.root_glyph_passes,
+            retained_composite_queue_submits: f.retained_composite_queue_submits,
             demand_reasons: neomacs_display_runtime::DEMAND_REASON_NAMES
                 .iter()
                 .zip(f.demand_reasons.iter())
@@ -5689,11 +5773,9 @@ pub unsafe fn run(mode: RuntimeMode) {
     );
 
     // Add undo boundary after startup so initial content isn't undoable
-    if let Some(buf) = evaluator.buffer_manager_mut().current_buffer_mut() {
-        let mut ul = buf.get_undo_list();
-        neovm_core::buffer::undo_list_boundary(&mut ul);
-        buf.set_undo_list(ul);
-    }
+    evaluator
+        .buffer_manager_view_mut()
+        .append_undo_list_boundary_to_current();
 
     // 9. Enter GNU's outer command loop. This mirrors src/emacs.c, which
     //     enters recursive-edit and lets the outer command loop evaluate the
@@ -6040,58 +6122,51 @@ fn bootstrap_buffers_with_font(
     let find_or_create_buffer = |eval: &mut Context, name: &str| {
         eval.buffer_manager()
             .find_buffer_by_name(name)
-            .unwrap_or_else(|| eval.buffer_manager_mut().create_buffer(name))
+            .unwrap_or_else(|| eval.buffer_manager_view_mut().create_buffer(name))
     };
 
     // Reuse GNU startup buffers instead of creating duplicate names on top of
     // cached bootstrap state.
     let scratch_id = find_or_create_buffer(eval, "*scratch*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(scratch_id);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(scratch_id) {
-        buf.widen();
-        // Don't insert scratch content here. GNU Emacs populates
-        // *scratch* from startup.el:2948 via
-        //   (insert (substitute-command-keys initial-scratch-message))
-        // which handles \\[...] key-binding expansion and backtick →
-        // curly-quote conversion via text-quoting-style. Hardcoding
-        // the content in Rust bypassed both of those, producing bare
-        // "C-x C-f" instead of quoted "'C-x C-f'".
-        buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
-    }
+    // Don't insert scratch content here. GNU Emacs populates
+    // *scratch* from startup.el:2948 via
+    //   (insert (substitute-command-keys initial-scratch-message))
+    // which handles \\[...] key-binding expansion and backtick →
+    // curly-quote conversion via text-quoting-style. Hardcoding
+    // the content in Rust bypassed both of those, producing bare
+    // "C-x C-f" instead of quoted "'C-x C-f'".
+    let _ = eval
+        .buffer_manager_view_mut()
+        .widen_and_goto_end(scratch_id);
 
     // Set *scratch* as the current buffer
-    eval.buffer_manager_mut().set_current(scratch_id);
+    eval.buffer_manager_view_mut().set_current(scratch_id);
 
     let mini_id = find_or_create_buffer(eval, " *Minibuf-0*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(mini_id);
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .configure_buffer_undo_list(mini_id, Value::NIL);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(mini_id) {
-        buf.widen();
-        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
-    }
+    let _ = eval.buffer_manager_view_mut().widen_buffer(mini_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .goto_buffer_emacs_byte_pos(mini_id, EmacsBytePos::new(0));
 
     let msg_id = find_or_create_buffer(eval, "*Messages*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(msg_id);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(msg_id) {
-        buf.widen();
-        let len = buf.total_emacs_byte_len().get();
-        if len > 0 {
-            buf.delete_emacs_byte_range(EmacsByteRange::new(
-                EmacsBytePos::ZERO,
-                EmacsBytePos::new(len),
-            ));
-        }
-        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
-    }
-    let _ = eval.buffer_manager_mut().note_buffer_order_tail(msg_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .clear_buffer_text_and_reset_point(msg_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .note_buffer_order_tail(msg_id);
 
     let frame_id = {
         let frame_manager = eval.frame_manager();
@@ -6421,7 +6496,7 @@ fn bootstrap_gui_startup_terminal(eval: &mut Context) -> FrameId {
     let frame_id = if let Some(frame) = eval.frame_manager().selected_frame() {
         frame.id
     } else {
-        let buffer = eval.buffer_manager_mut().create_buffer("*scratch*");
+        let buffer = eval.buffer_manager_view_mut().create_buffer("*scratch*");
         eval.frame_manager_mut()
             .create_frame_on_terminal("F1", INITIAL_TERMINAL, 80, 25, buffer)
     };
@@ -6711,7 +6786,7 @@ fn ensure_gnu_startup_terminal_frame(eval: &mut Context, opening_frame_id: Frame
     } else if let Some(id) = eval.buffer_manager().find_buffer_by_name("*scratch*") {
         id
     } else {
-        eval.buffer_manager_mut().create_buffer("*scratch*")
+        eval.buffer_manager_view_mut().create_buffer("*scratch*")
     };
     let (width, height, environment) = eval
         .frame_manager()

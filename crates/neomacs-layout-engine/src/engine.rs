@@ -8,6 +8,7 @@ use neovm_core::emacs_core::image::ImageContextExt;
 use neovm_core::emacs_core::neo::scroll::ScrollContextExt;
 use neovm_core::emacs_core::xdisp::XdispContextExt;
 use neovm_core::window::display::WindowDisplayContextExt;
+mod cursor_geometry_log;
 mod diagnostic_knobs;
 mod leaf_cursor_checkpoint;
 mod window_input_ownership;
@@ -48,7 +49,7 @@ use prepared_viewports::PreparedViewports;
 use super::display_status_line::eval_status_line_format;
 use super::display_status_line::{
     BuiltTabBar, ChromeRowRenderServices, FrameTabBarDisplayRowRender,
-    FrameTabBarDisplayRowRequest, ResizeMiniWindowsMode, ScratchGcRootScope,
+    FrameTabBarDisplayRowRequest, ResizeMiniWindowsMode, ScratchGcRootScope, TabBarBuild,
     TabBarPresentedPointerPlan, build_tab_bar_display, gnu_tab_bar_pointer_appearance_style,
     max_mini_window_lines_from_value, tab_bar_effective_mouse_faces, tab_bar_image_relief_styles,
     tab_bar_pointer_slot_plan, tab_bar_presented_pointer_plan,
@@ -138,7 +139,6 @@ use neomacs_display_protocol::frame_glyphs::PhysCursor;
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::DisplayWindowId;
-#[cfg(test)]
 use neomacs_display_protocol::types::Rect;
 use neomacs_display_protocol::types::{FaceId, Px};
 use neomacs_display_protocol::{MenuBarItem, ToolBarItem};
@@ -1025,7 +1025,7 @@ struct IncrementalWindowPlan {
 /// remains pure positioning and emission.
 struct PreparedGuiChromeSemantics {
     menu_items: Vec<MenuBarItem>,
-    built_tab_bar: Option<BuiltTabBar>,
+    built_tab_bar: Option<TabBarBuild>,
     tool_items: Vec<ToolBarItem>,
 }
 
@@ -3526,8 +3526,10 @@ impl LayoutEngine {
                 }
             }
 
-            if let Some(tab_bar) = built_tab_bar
-                && let Some(actual_tab_bar_height) = self.render_frame_tab_bar_rust(
+            let mut tab_bar_band_emitted = false;
+            let tab_bar_render = built_tab_bar.and_then(|tab_bar| match tab_bar {
+                TabBarBuild::NoItems => Some(TabBarRender::Empty),
+                TabBarBuild::Items(tab_bar) => self.render_frame_tab_bar_rust(
                     evaluator,
                     &face_resolver,
                     &frame_params,
@@ -3535,43 +3537,81 @@ impl LayoutEngine {
                     presentation_id,
                     tab_bar,
                     &face_attempt,
-                )
-                && actual_tab_bar_height != tab_bar_height
-                && attempt_mode == FrameAttemptMode::Converging
-            {
-                let request = FrameRelayoutRequest::FrameTabBar {
-                    assumed_height: tab_bar_height,
-                    measured_height: actual_tab_bar_height,
-                };
-                match self.decide_frame_relayout(
-                    &mut layout_coordinator,
-                    evaluator,
-                    frame_id,
-                    purpose,
-                    attempt_mode,
-                    &mut frame_window_end_attempts,
-                    presentation_id,
-                    request,
-                ) {
-                    RelayoutDecision::Retry => {
-                        if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                            frame.tab_bar_height = actual_tab_bar_height.max(1.0) as u32;
-                            frame.sync_window_area_bounds();
+                ),
+            });
+            // GNU `redisplay_tab_bar` (xdisp.c:15020-15069) measures the
+            // desired tab-bar string; an empty one (`tab-bar-format` nil)
+            // measures 0 px, and unless `auto-resize-tab-bars` is `grow-only`
+            // the GUI hook shrinks the bar to it (`x_change_tab_bar_height`,
+            // xfns.c, also stores `tab-bar-lines` 0). A TTY frame keeps its
+            // reserved row; see the empty-band painter below.
+            let measured_tab_bar_height = match tab_bar_render {
+                Some(TabBarRender::Measured(height)) => {
+                    tab_bar_band_emitted = true;
+                    Some(height)
+                }
+                Some(TabBarRender::Empty)
+                    if window_system.is_some() && !auto_resize_tab_bars_grow_only(evaluator) =>
+                {
+                    Some(0.0)
+                }
+                Some(TabBarRender::Empty) | None => None,
+            };
+            if let Some(actual_tab_bar_height) = measured_tab_bar_height {
+                if actual_tab_bar_height != tab_bar_height
+                    && attempt_mode == FrameAttemptMode::Converging
+                {
+                    let request = FrameRelayoutRequest::FrameTabBar {
+                        assumed_height: tab_bar_height,
+                        measured_height: actual_tab_bar_height,
+                    };
+                    match self.decide_frame_relayout(
+                        &mut layout_coordinator,
+                        evaluator,
+                        frame_id,
+                        purpose,
+                        attempt_mode,
+                        &mut frame_window_end_attempts,
+                        presentation_id,
+                        request,
+                    ) {
+                        RelayoutDecision::Retry => {
+                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
+                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            }
+                            continue 'frame_layout;
                         }
-                        continue 'frame_layout;
-                    }
-                    RelayoutDecision::EnterExhaustionSnapshot => {
-                        if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                            frame.tab_bar_height = actual_tab_bar_height.max(1.0) as u32;
-                            frame.sync_window_area_bounds();
+                        RelayoutDecision::EnterExhaustionSnapshot => {
+                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
+                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            }
+                            attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
+                            continue 'frame_layout;
                         }
-                        attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
-                        continue 'frame_layout;
-                    }
-                    RelayoutDecision::Abort { settle_no_safe } => {
-                        return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                        RelayoutDecision::Abort { settle_no_safe } => {
+                            return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                        }
                     }
                 }
+            }
+            // GNU `display_tab_bar` (`src/xdisp.c:21546-21547,14671-14761`):
+            // on a TTY frame (`!FRAME_WINDOW_P (f)`), a reserved tab-bar row
+            // (`FRAME_TAB_BAR_LINES (f) > 0`) is always painted with
+            // `TAB_BAR_FACE_ID` across `0..FRAME_COLS (f)`, even when
+            // `tab-bar-format` is nil or renders no glyphs. GUI frames keep
+            // their separate `redisplay_tab_bar` path.
+            if !tab_bar_band_emitted
+                && prepared_gui_chrome.is_some()
+                && window_system.is_none()
+                && tab_bar_height > 0.0
+            {
+                self.render_empty_tty_tab_bar_rust(
+                    evaluator,
+                    &face_resolver,
+                    &frame_params,
+                    tab_bar_height,
+                    &face_attempt,
+                );
             }
 
             tracing::debug!(
@@ -5359,6 +5399,12 @@ impl LayoutEngine {
         // CUMULATIVE counters line per accepted frame; aggregation takes the
         // last line per pid.
         crate::buffer_source::row_route::route_stats_append_report();
+        cursor_geometry_log::log_layout_stage(
+            frame_id.0,
+            sealed.state(),
+            || evaluator.input_latency_viewport(frame_id.0),
+            |window| self.layout_stats.window_classes.get(&window).copied(),
+        );
         // Wholesale, and correct because these maps hold exactly this frame's
         // windows -- `load_retained_frame` saw to that. Windows this frame
         // deleted are pruned by the replacement, which is what it is for.
@@ -8405,7 +8451,7 @@ impl LayoutEngine {
                         .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(point_lisp));
                     if let Some(byte_pos) = byte_pos {
                         let _ = evaluator
-                            .buffer_manager_mut()
+                            .buffer_manager_view_mut()
                             .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
                     }
                 }
@@ -8862,7 +8908,7 @@ impl LayoutEngine {
         presentation_id: u64,
         tab_bar: BuiltTabBar,
         face_attempt: &FrameFaceAttempt,
-    ) -> Option<f32> {
+    ) -> Option<TabBarRender> {
         let width = frame_params.width;
         let mut tab_bar_face =
             face_resolver.default_base_face_for_origin_without_buffer(&DisplayOrigin::TabBar);
@@ -8916,7 +8962,7 @@ impl LayoutEngine {
             )
         }?;
         let FrameTabBarDisplayRowRender::Measured(measured) = rendered_tab_bar else {
-            return None;
+            return Some(TabBarRender::Empty);
         };
         let pointer_slots = tab_bar_pointer_slot_plan(
             evaluator,
@@ -8988,7 +9034,77 @@ impl LayoutEngine {
             .with_hit_regions(hit_regions),
         );
         self.pending_tab_bar_pointer = Some(pointer_plan);
-        Some(actual_tab_bar_height)
+        Some(TabBarRender::Measured(actual_tab_bar_height))
+    }
+
+    /// Paint a reserved-but-empty TTY tab-bar band in the realized `tab-bar`
+    /// face across the full frame width, matching GNU `display_tab_bar`
+    /// (`src/xdisp.c:14671-14761`).
+    fn render_empty_tty_tab_bar_rust(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        face_resolver: &super::neovm_bridge::FaceResolver,
+        frame_params: &FrameParams,
+        tab_bar_height: f32,
+        face_attempt: &FrameFaceAttempt,
+    ) {
+        let mut tab_bar_face =
+            face_resolver.default_base_face_for_origin_without_buffer(&DisplayOrigin::TabBar);
+        face_resolver.realize_for_display(&mut tab_bar_face, evaluator);
+        let tab_bar_ascent = frame_params.char_height * 0.8;
+        let fallback_metrics =
+            DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
+        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics)
+            .row_metrics_for_face(&tab_bar_face, fallback_metrics);
+        let mut face_ids = face_attempt.clone();
+        let face_id = crate::display_row::face_state::stable_face_id_for_resolved(
+            &mut face_ids,
+            &tab_bar_face,
+        );
+        tab_bar_face.face_id = face_id.get();
+        let realized = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+            face_id,
+            &tab_bar_face,
+            metrics.char_width(),
+            metrics.ascent(),
+            metrics.row_height(),
+        );
+        let registered = face_ids
+            .import_face(realized.render_face())
+            .expect("empty TTY tab-bar face must preserve its realized identity");
+        self.frame_output.install_frame_chrome_face(&registered);
+
+        let row_height = tab_bar_height.max(1.0);
+        let row_ascent = metrics.ascent().max(0.0).min(row_height);
+        let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(
+            neomacs_display_protocol::GlyphRowRole::TabBar,
+        );
+        row.height_px = row_height;
+        row.ascent_px = row_ascent;
+        crate::display_row::finalizer::RowTrailingFaceFill::new(
+            face_id,
+            frame_params.width,
+            row_height,
+            row_ascent,
+            metrics.char_width(),
+        )
+        .with_box_vertical_edges(neomacs_display_protocol::face::BoxVerticalEdges::Both)
+        .apply_to(&mut row);
+        crate::display_row::finalizer::GlyphRowFinalizationContext::new(
+            crate::output::builder::FRAME_CHROME_WINDOW_ID as u64,
+            0,
+            Rect::new(0.0, 0.0, frame_params.width, tab_bar_height),
+        )
+        .finalize_row(&mut row, 0, None);
+        self.frame_output
+            .add_frame_chrome_band(ChromeBandRequest::new(
+                ProtocolFrameChromeKind::TabBar,
+                tab_bar_height,
+                FrameChromeContent::DisplayRow(
+                    neomacs_display_protocol::frame_chrome::ChromeDisplayRow::new(row),
+                ),
+            ));
+        self.pending_tab_bar_pointer = None;
     }
 
     /// Layout a MockFrameContent into FrameDisplayState snapshots.
@@ -9012,3 +9128,39 @@ mod tests;
 #[cfg(test)]
 #[path = "engine/tests/mode_line_flow_test.rs"]
 mod mode_line_flow_test;
+
+/// What the GUI tab-bar render measured for this attempt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TabBarRender {
+    /// The band was laid out; its height in pixels.
+    Measured(f32),
+    /// The desired tab-bar string is empty, so nothing was laid out.
+    Empty,
+}
+
+/// GNU `auto-resize-tab-bars` is `grow-only`: the bar never shrinks.
+fn auto_resize_tab_bars_grow_only(evaluator: &neovm_core::emacs_core::Context) -> bool {
+    crate::neovm_bridge::visible_value_by_name(evaluator, "auto-resize-tab-bars").is_some_and(
+        |value| {
+            value
+                .as_bare_symbol_name()
+                .is_some_and(|name| name == "grow-only")
+        },
+    )
+}
+
+/// Install a measured tab-bar height the way GNU `x_change_tab_bar_height`
+/// (xfns.c) does for a GUI frame: a zero height also stores
+/// `tab-bar-lines` 0, so the frame stops reserving the row.
+fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: f32) {
+    if height <= 0.0 {
+        frame.set_parameter(
+            neovm_core::window::FrameParam::TabBarLines.symbol(),
+            neovm_core::emacs_core::Value::fixnum(0),
+        );
+        frame.tab_bar_height = 0;
+    } else {
+        frame.tab_bar_height = height.max(1.0) as u32;
+    }
+    frame.sync_window_area_bounds();
+}

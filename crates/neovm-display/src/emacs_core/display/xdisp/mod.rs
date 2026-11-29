@@ -3842,7 +3842,7 @@ pub(crate) fn format_mode_line_from_state(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     frames: &crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
     args: Vec<Value>,
 ) -> Result<Option<Value>, Flow> {
@@ -3875,8 +3875,12 @@ pub(crate) fn format_mode_line_from_state(
         // dynamic `symbols-with-pos-enabled` binding.
         neovm_value::tagged::SymbolMode::Bare,
     );
-    let pctx =
-        build_mode_line_percent_context(frames, &*buffers, args.get(2), StoredTarget::NoProperties);
+    let pctx = build_mode_line_percent_context(
+        frames,
+        &**buffers,
+        args.get(2),
+        StoredTarget::NoProperties,
+    );
     let mut result = ModeLineRendered::default();
     let needs_eval = format_mode_line_recursive_in_state(
         vars,
@@ -4133,9 +4137,9 @@ fn render_mode_line_target<T: mode_line_walk::WalkPolicy>(
         request.target,
     );
     pctx.eval_policy = request.eval_policy;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     pctx.point
-        .enter_context(frames, buffers, request.point_selection);
+        .enter_context(frames, &buffers, request.point_selection);
     let mut rendered = ModeLineRendered::default();
     let _accumulator_roots = mode_line_gc::ScratchRoots::new();
     mode_line_walk::with_root_scope(eval, |eval| {
@@ -4406,7 +4410,7 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     frames: &crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
     args: &[Value],
     mut eval_form: impl FnMut(&Value, &neovm_edit::buffer::BufferManager) -> Result<Value, Flow>,
@@ -4446,7 +4450,7 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
         );
         let pctx = build_mode_line_percent_context(
             frames,
-            &*buffers,
+            &**buffers,
             args.get(2),
             StoredTarget::NoProperties,
         );
@@ -7789,9 +7793,11 @@ fn selected_line_pixel_height(
         .selected_frame()
         .is_some_and(|frame| frame.id == fid)
     {
-        let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
-            frames, buffers, fid,
+            frames,
+            &mut buffers,
+            fid,
         );
     }
     let row_height = |snapshot: &WindowDisplaySnapshot| {
@@ -8580,13 +8586,13 @@ pub fn builtin_pos_visible_in_window_p_ctx(
     if let Some(visibility) = live_position_visibility(eval, args.get(1), args.first())? {
         return Ok(visibility.into_lisp(args.get(2).is_some_and(|value| value.is_truthy())));
     }
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    pos_visible_in_window_p_impl(frames, buffers, args)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    pos_visible_in_window_p_impl(frames, &mut buffers, args)
 }
 
 fn pos_visible_in_window_p_impl(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
@@ -8782,13 +8788,13 @@ pub fn builtin_window_line_height(
             return Ok(Value::NIL);
         }
     }
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    window_line_height_impl(frames, buffers, noninteractive, args)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    window_line_height_impl(frames, &mut buffers, noninteractive, args)
 }
 
 fn window_line_height_impl(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     noninteractive: bool,
     args: &[Value],
 ) -> EvalResult {
@@ -9336,15 +9342,15 @@ pub fn builtin_tool_bar_height_ctx(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = match args.first().filter(|frame| !frame.is_nil()) {
         Some(frame) => super::window_cmds::resolve_frame_id_in_state(
             frames,
-            buffers,
+            &mut buffers,
             Some(frame),
             crate::emacs_core::window_cmds::FrameDomain::Any,
         )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, buffers),
+        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
     };
     let frame = eval
         .frame_manager()
@@ -9380,15 +9386,15 @@ pub fn builtin_tab_bar_height_ctx(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = match args.first().filter(|frame| !frame.is_nil()) {
         Some(frame) => super::window_cmds::resolve_frame_id_in_state(
             frames,
-            buffers,
+            &mut buffers,
             Some(frame),
             crate::emacs_core::window_cmds::FrameDomain::Any,
         )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, buffers),
+        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
     };
     let frame = eval
         .frame_manager()
@@ -11969,8 +11975,8 @@ pub fn builtin_posn_at_x_y(
         }
         None => (None, PositionGeometrySource::Presented),
     };
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    posn_at_x_y_impl(frames, buffers, computed.as_ref(), source, args)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    posn_at_x_y_impl(frames, &mut buffers, computed.as_ref(), source, args)
 }
 
 /// Run the canonical row producer when the live window has no current rows.
@@ -12365,7 +12371,7 @@ fn make_frame_position(frame_id: FrameId, x: i64, y: i64) -> Value {
 
 fn posn_at_x_y_impl(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     computed: Option<&WindowDisplaySnapshot>,
     source: PositionGeometrySource,
     args: Vec<Value>,
@@ -12684,11 +12690,12 @@ fn snapshot_request_from_args(
             Some("text-faces") => SnapshotFormat::TextFaces,
             Some("json") => SnapshotFormat::Json,
             Some("json-geometry") => SnapshotFormat::JsonGeometry,
+            Some("display-debug") => SnapshotFormat::DisplayDebug,
             _ => {
                 return Err(signal(
                     "error",
                     vec![Value::string(format!(
-                        "Invalid frame snapshot format: {value} (use text, text-faces, json or json-geometry)"
+                        "Invalid frame snapshot format: {value} (use text, text-faces, json, json-geometry or display-debug)"
                     ))],
                 ));
             }
@@ -12697,18 +12704,23 @@ fn snapshot_request_from_args(
     Ok(SnapshotRequest { target, format })
 }
 
-/// Force a full redisplay, then run the frontend snapshot hook.
+/// Force a full redisplay (except for `DisplayDebug`, which inspects the live
+/// unhealed state without redisplaying), then run the frontend snapshot hook.
 ///
-/// The redisplay first is essential: `redisplay_with_force` performs the
-/// marker/point syncs, `pre-redisplay-function`, and auto-hscroll that
-/// layout correctness depends on (GNU `redisplay_internal` preamble). The
-/// hook then lays out the target frames on demand and serializes. The
-/// take/call/reinstall dance mirrors `redisplay_fn` (eval.rs).
+/// For layout snapshot formats, redisplay first is essential:
+/// `redisplay_with_force` performs the marker/point syncs,
+/// `pre-redisplay-function`, and auto-hscroll that layout correctness depends
+/// on (GNU `redisplay_internal` preamble). For `DisplayDebug`, forcing a
+/// redisplay would heal stale-frame / cursor-lag bugs before capturing them,
+/// so it is deliberately skipped. The take/call/reinstall dance mirrors
+/// `redisplay_fn` (eval.rs).
 fn run_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: &SnapshotRequest,
 ) -> Result<String, Flow> {
-    eval.redisplay_with_force(true)?;
+    if !matches!(request.format, SnapshotFormat::DisplayDebug) {
+        eval.redisplay_with_force(true)?;
+    }
     let Some(mut hook) = eval.frame_snapshot_fn.take() else {
         return Err(signal(
             "error",

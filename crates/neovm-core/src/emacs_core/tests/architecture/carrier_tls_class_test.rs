@@ -670,12 +670,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "PROBE_RUNNER",
         TlsClass::SourceOnly,
     ),
-    // Invariant flag: the real deferred GC boundary rejects a live mutation
-    // closure before zeroing it; never silently hide a leaked extent.
+    // Phase 0c / GEN-5 release re-entrancy backstop: tracks live `with_*_mut`
+    // extents unconditionally in debug and release builds. The deferred GC
+    // boundary rejects a live mutation closure before zeroing it; never silently
+    // hide a leaked extent.
     // MustReset: gc_thread::reset_carrier_tls calls mutate::reset_carrier_tls
-    // at deferred reuse, asserting GEN-5 before zeroing. Static, reset and call share
-    // cfg(any(test, debug_assertions, feature = "test-support")); plain optimized
-    // production without test-support contains neither the flag nor this reset.
+    // at deferred reuse, asserting GEN-5 before zeroing.
     (
         "neovm-value/src/tagged/mutate.rs",
         "IN_HEAP_MUT_CLOSURE",
@@ -1119,6 +1119,20 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     (
         "neovm-eval/src/emacs_core/runtime/eval/parallel_entry/serial_park.rs",
         "SERIAL_TURN_COLLECT_SCOPE",
+        TlsClass::CarrierIntrinsic,
+    ),
+    // CarrierIntrinsic: value-free lexical RAII park-bridge hook
+    // (`{ owner: ActiveSerialTurn { ctx_addr, heap, context_id }, key, bridge: ErasedParkBridge }`,
+    // zero Lisp Values, zero TaggedHeap pointers). Installed by
+    // `SerialParkScopeGuard::install`, taken out of TLS across
+    // `ErasedParkBridge::call` / `park_carrier_tls` (so parking and carrier
+    // replacement never observe a live park hook), restored only on `Ok` or
+    // `PreDetach`, left cleared on `PostDetach` fail-closed panic
+    // (L6.7c (c) F6.1), and cleared/restored on normal return or unwind by
+    // `SerialParkScopeGuard::drop`.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/parallel_entry/thread_control.rs",
+        "SERIAL_TURN_PARK_SCOPE",
         TlsClass::CarrierIntrinsic,
     ),
     (

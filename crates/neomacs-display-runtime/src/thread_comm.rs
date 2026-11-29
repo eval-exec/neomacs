@@ -594,6 +594,11 @@ pub enum AssetCommand {
         /// Admission ticket of the shared decoder at clear time. Decodes
         /// submitted after it were requested after the clear and survive.
         through: u64,
+        /// Highest presentation ID issued by the evaluator when the clear ran.
+        /// Chrome/toolbar icons remain unrealized until a strictly newer frame
+        /// presentation arrives, so stale or pre-clear queued frames cannot
+        /// repopulate the cleared image cache before the next redisplay.
+        cleared_after_presentation: u64,
     },
     /// Recompute the renderer's retained-image usage and publish it, then
     /// acknowledge.
@@ -615,6 +620,14 @@ pub enum AssetCommand {
     /// a healthy device. Sent by the hidden `neomacs--debug-lose-device`
     /// builtin; never used in production paths.
     DebugSimulateDeviceLoss,
+    /// On-demand diagnostic snapshot of the render thread's last-presented
+    /// cursor, window, and cursor-context row state for every live frame
+    /// (`M-x neomacs-dump-display-state` / `neomacs--frame-snapshot`
+    /// `'display-debug`).
+    CaptureDisplayDebugState {
+        reply:
+            crossbeam_channel::Sender<Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>>,
+    },
     /// Backend-neutral embedded-browser operation.
     WebView(neomacs_webview::WebViewCommand),
     /// Create a shader surface (docs/display-engine/SHADER_SURFACES.md)

@@ -440,13 +440,13 @@ fn test_format_mode_line_in_state_uses_buffer_local_symbols_and_restores_buffer(
         .set_buffer_local_property(other_id, "mode-name", Value::string("Neo"))
         .expect("mode-name local should set");
 
-    let (ml_obarray, ml_owner, ml_frames, ml_buffers, ml_processes) =
+    let (ml_obarray, ml_owner, ml_frames, mut ml_buffers, ml_processes) =
         eval.mode_line_formatting_inputs_mut();
     let rendered = format_mode_line_from_state(
         VariableView::new(ml_obarray, ml_owner),
         &[],
         ml_frames,
-        ml_buffers,
+        &mut ml_buffers,
         ml_processes,
         vec![
             Value::list(vec![
@@ -532,13 +532,13 @@ fn test_format_mode_line_in_state_with_eval_keeps_shared_buffer_context_around_e
         .set_buffer_local_property(other_id, "mode-name", Value::string("Neo"))
         .expect("mode-name local should set");
 
-    let (ml_obarray, ml_owner, ml_frames, ml_buffers, ml_processes) =
+    let (ml_obarray, ml_owner, ml_frames, mut ml_buffers, ml_processes) =
         eval.mode_line_formatting_inputs_mut();
     let rendered = finish_format_mode_line_in_state_with_eval(
         VariableView::new(ml_obarray, ml_owner),
         &[],
         ml_frames,
-        ml_buffers,
+        &mut ml_buffers,
         ml_processes,
         &[
             Value::list(vec![
@@ -629,13 +629,13 @@ fn test_format_mode_line_string_valued_symbols_render_literally() {
         .set_buffer_local_property(other_id, "mode-name", Value::string("%b"))
         .expect("mode-name local should set");
 
-    let (ml_obarray, ml_owner, ml_frames, ml_buffers, ml_processes) =
+    let (ml_obarray, ml_owner, ml_frames, mut ml_buffers, ml_processes) =
         eval.mode_line_formatting_inputs_mut();
     let rendered = format_mode_line_from_state(
         VariableView::new(ml_obarray, ml_owner),
         &[],
         ml_frames,
-        ml_buffers,
+        &mut ml_buffers,
         ml_processes,
         vec![
             Value::list(vec![Value::string("%b "), Value::symbol("mode-name")]),
@@ -656,13 +656,13 @@ fn test_format_mode_line_fixnum_elements_pad_and_truncate_tail() {
     let mut eval = interactive_context();
     let other_id = eval.edit.buffers.create_buffer("xy");
 
-    let (ml_obarray, ml_owner, ml_frames, ml_buffers, ml_processes) =
+    let (ml_obarray, ml_owner, ml_frames, mut ml_buffers, ml_processes) =
         eval.mode_line_formatting_inputs_mut();
     let rendered = format_mode_line_from_state(
         VariableView::new(ml_obarray, ml_owner),
         &[],
         ml_frames,
-        ml_buffers,
+        &mut ml_buffers,
         ml_processes,
         vec![
             Value::list(vec![
@@ -687,13 +687,13 @@ fn test_format_mode_line_percent_specs_keep_gnu_field_width_and_dash_semantics()
     let mut eval = interactive_context();
     let other_id = eval.edit.buffers.create_buffer("xy");
 
-    let (ml_obarray, ml_owner, ml_frames, ml_buffers, ml_processes) =
+    let (ml_obarray, ml_owner, ml_frames, mut ml_buffers, ml_processes) =
         eval.mode_line_formatting_inputs_mut();
     let rendered = format_mode_line_from_state(
         VariableView::new(ml_obarray, ml_owner),
         &[],
         ml_frames,
-        ml_buffers,
+        &mut ml_buffers,
         ml_processes,
         vec![
             Value::string("%5b|%-|%2*"),
@@ -1854,7 +1854,7 @@ fn test_format_mode_line_percent_specs_use_window_buffer_and_completed_window_en
         .expect("frame")
         .selected_window;
     {
-        let (pf_frames, pf_buffers) = eval.frame_manager_and_buffers_mut();
+        let (pf_frames, pf_buffers) = eval.frame_manager_and_buffer_view_mut();
         let target = pf_buffers.get(target_id).expect("target buffer");
         let frame = pf_frames.get_mut(frame_id).expect("frame");
         let window = frame
@@ -11200,3 +11200,39 @@ mod mode_line_min_width_boundary_test;
 
 #[path = "window_text_chrome_test.rs"]
 mod window_text_chrome_test;
+
+#[test]
+fn frame_snapshot_display_debug_skips_forced_redisplay() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let mut eval = interactive_context();
+    let redisplay_calls = Arc::new(AtomicUsize::new(0));
+    let redisplay_calls_cb = Arc::clone(&redisplay_calls);
+    eval.redisplay_fn = Some(Box::new(move |_eval| {
+        redisplay_calls_cb.fetch_add(1, Ordering::SeqCst);
+    }));
+    eval.frame_snapshot_fn = Some(Box::new(|_eval, req| Ok(format!("{:?}", req.format))));
+
+    // `'display-debug` must capture live state without forcing a fresh redisplay.
+    let debug_val =
+        builtin_neomacs_frame_snapshot(&mut eval, vec![Value::NIL, Value::symbol("display-debug")])
+            .expect("display-debug snapshot");
+    assert_eq!(debug_val.as_utf8_str(), Some("DisplayDebug"));
+    assert_eq!(
+        redisplay_calls.load(Ordering::SeqCst),
+        0,
+        "'display-debug must not force redisplay before capturing state"
+    );
+
+    // Control: unknown formats are still rejected.
+    let err =
+        builtin_neomacs_frame_snapshot(&mut eval, vec![Value::NIL, Value::symbol("not-a-format")])
+            .unwrap_err();
+    match err.into_kind() {
+        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "error"),
+        other => panic!("expected error signal, got {:?}", other),
+    }
+}

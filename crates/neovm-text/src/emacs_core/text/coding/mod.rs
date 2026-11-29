@@ -31,6 +31,7 @@ use neovm_value::intern::{SymId, intern, lookup_interned, resolve_sym};
 use neovm_value::tagged::value::SymbolMode;
 use neovm_value::value::*;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
 use strum::{EnumString, IntoStaticStr};
 
@@ -680,7 +681,7 @@ fn left_single_quote_display(table: Value, mode: SymbolMode) -> LeftSingleQuoteD
     let Some(obj) = table.as_char_table_obj() else {
         return LeftSingleQuoteDisplay::NotAsciiBacktick;
     };
-    let purpose = obj.purpose.get();
+    let purpose = obj.purpose();
     if !eq_value_swp(
         &purpose,
         &Value::symbol("display-table"),
@@ -1348,27 +1349,38 @@ impl CodingSystemInfo {
 /// vector, and so does the uncached path.
 #[derive(Default)]
 struct CodingLookupCache {
-    plist: HashMap<SymId, Value>,
-    base: HashMap<SymId, Value>,
-    eol_type: HashMap<SymId, Value>,
-    coding_type: HashMap<SymId, Value>,
+    plist: FxHashMap<SymId, Value>,
+    base: FxHashMap<SymId, Value>,
+    eol_type: FxHashMap<SymId, Value>,
+    coding_type: FxHashMap<SymId, Value>,
 }
 
 /// Central registry for all coding systems and their aliases.
 pub struct CodingSystemManager {
     /// Registered coding systems, keyed by canonical name.
-    pub systems: HashMap<SymId, CodingSystemInfo>,
+    pub systems: FxHashMap<SymId, CodingSystemInfo>,
+    /// Registration order of canonical names in `systems` (oldest-first).
+    /// Preserved across pdump round-trips and used as the deterministic
+    /// fallback when no Lisp `coding-system-list` variable is in scope,
+    /// avoiding `FxHashMap` iteration order.
+    definition_order: Vec<SymId>,
     /// Alias -> canonical name mapping.
-    pub aliases: HashMap<SymId, SymId>,
+    pub aliases: FxHashMap<SymId, SymId>,
     /// GNU stores aliases in each coding-system spec and appends new aliases
     /// at the tail.  Keep the same order for `coding-system-aliases`.
-    pub alias_order: HashMap<SymId, Vec<SymId>>,
+    pub alias_order: FxHashMap<SymId, Vec<SymId>>,
     /// Detection priority list (ordered list of system names).
     pub priority: Vec<SymId>,
     /// Current keyboard coding system.
     keyboard_coding: SymId,
     /// Current terminal coding system.
     terminal_coding: SymId,
+    /// Most recently defined `:coding-type 'shift-jis` coding system
+    /// (mirrors GNU `Vsjis_coding_system`, `src/coding.c:11373`).
+    sjis_coding: Option<SymId>,
+    /// Most recently defined `:coding-type 'big5` coding system
+    /// (mirrors GNU `Vbig5_coding_system`, `src/coding.c:11396`).
+    big5_coding: Option<SymId>,
     /// Memoized accessor answers (see [`CodingLookupCache`]); interior
     /// mutability because the accessors take `&self`.
     lookup_cache: std::cell::RefCell<CodingLookupCache>,
@@ -1378,9 +1390,10 @@ impl CodingSystemManager {
     /// Create a new manager pre-populated with the standard coding systems.
     pub fn new() -> Self {
         let mut mgr = Self {
-            systems: HashMap::new(),
-            aliases: HashMap::new(),
-            alias_order: HashMap::new(),
+            systems: FxHashMap::default(),
+            definition_order: Vec::new(),
+            aliases: FxHashMap::default(),
+            alias_order: FxHashMap::default(),
             priority: Vec::new(),
             // GNU `create_terminal` (terminal.c:309-318) defaults each
             // terminal's keyboard coding to `no-conversion` and its
@@ -1394,6 +1407,10 @@ impl CodingSystemManager {
             // UTF-8 locales, exactly as GNU's does.
             keyboard_coding: intern("no-conversion"),
             terminal_coding: intern("undecided"),
+            // `new()` pre-populates `chinese-big5` below and has no pre-populated
+            // `shift-jis` coding system (loadup registers `japanese-shift-jis*`).
+            sjis_coding: None,
+            big5_coding: Some(intern("chinese-big5")),
             lookup_cache: Default::default(),
         };
 
@@ -1529,30 +1546,16 @@ impl CodingSystemManager {
             'A',
             EolType::Mac,
         ));
-        mgr.register(CodingSystemInfo::new(
-            "raw-text",
-            "raw-text",
-            '=',
-            EolType::Undecided,
-        ));
-        mgr.register(CodingSystemInfo::new(
-            "raw-text-unix",
-            "raw-text",
-            '=',
-            EolType::Unix,
-        ));
-        mgr.register(CodingSystemInfo::new(
-            "raw-text-dos",
-            "raw-text",
-            '=',
-            EolType::Dos,
-        ));
-        mgr.register(CodingSystemInfo::new(
-            "raw-text-mac",
-            "raw-text",
-            '=',
-            EolType::Mac,
-        ));
+        for (name, eol) in [
+            ("raw-text", EolType::Undecided),
+            ("raw-text-unix", EolType::Unix),
+            ("raw-text-dos", EolType::Dos),
+            ("raw-text-mac", EolType::Mac),
+        ] {
+            let mut info = CodingSystemInfo::new(name, "raw-text", '=', eol);
+            info.for_unibyte = true;
+            mgr.register(info);
+        }
         mgr.register(CodingSystemInfo::new(
             "undecided",
             "undecided",
@@ -1601,12 +1604,11 @@ impl CodingSystemManager {
             'U',
             EolType::Mac,
         ));
-        mgr.register(CodingSystemInfo::new(
-            "no-conversion",
-            "raw-text",
-            '=',
-            EolType::Unix,
-        ));
+        {
+            let mut info = CodingSystemInfo::new("no-conversion", "raw-text", '=', EolType::Unix);
+            info.for_unibyte = true;
+            mgr.register(info);
+        }
         for (name, eol) in [
             ("utf-8-auto", EolType::Undecided),
             ("utf-8-auto-unix", EolType::Unix),
@@ -1797,7 +1799,11 @@ impl CodingSystemManager {
     fn register(&mut self, info: CodingSystemInfo) {
         self.invalidate_lookup_cache();
         let name = info.name;
+        let is_new = !self.systems.contains_key(&name);
         self.systems.insert(name, info);
+        if is_new {
+            self.definition_order.push(name);
+        }
         self.alias_order.entry(name).or_insert_with(|| vec![name]);
     }
 
@@ -1847,6 +1853,21 @@ impl CodingSystemManager {
         self.invalidate_lookup_cache();
         let canonical = self.resolve(name)?;
         self.systems.get_mut(&canonical)
+    }
+
+    /// Return the default encoding character (`CODING_ATTR_DEFAULT_CHAR`,
+    /// `src/coding.c:5702`) configured on `name`'s shared coding-system bucket.
+    pub(crate) fn effective_default_char(&self, name: &str) -> Option<u32> {
+        let resolved = resolve_runtime_name(self, name)?;
+        let bucket = runtime_bucket_name(self, &resolved)?;
+        let info = self.get(&bucket)?;
+        if let Some(val) = info.properties.get(&intern(":default-char"))
+            && let Some(code) = val.as_int()
+            && (0..=0x3F_FFFF).contains(&code)
+        {
+            return Some(code as u32);
+        }
+        info.default_char.map(|c| c as u32)
     }
 
     /// Check if a name is a known coding system (or alias).
@@ -1996,6 +2017,22 @@ impl CodingSystemManager {
         self.keyboard_coding
     }
 
+    /// GNU's `CODING_FOR_UNIBYTE` predicate (`src/coding.c:8137`), resolving
+    /// aliases and EOL subsidiaries to their shared base entry.
+    pub(crate) fn is_for_unibyte(&self, coding: &str) -> bool {
+        let Some(resolved) = resolve_runtime_name(self, coding) else {
+            return false;
+        };
+        if let Some(info) = self.get(&resolved)
+            && info.for_unibyte
+        {
+            return true;
+        }
+        runtime_bucket_name(self, &resolved)
+            .and_then(|bucket| self.get(&bucket))
+            .is_some_and(|info| info.for_unibyte)
+    }
+
     /// GNU's `CODING_FOR_UNIBYTE` decision for a conversion destination.
     /// Keep this lookup on the registry so aliases and Lisp-defined coding
     /// systems cannot be reclassified by string matching at call sites.
@@ -2003,11 +2040,7 @@ impl CodingSystemManager {
         &self,
         coding_system: SymId,
     ) -> crate::code_conversion_workspace::ConversionBufferEncoding {
-        let for_unibyte = self
-            .resolve(resolve_sym(coding_system))
-            .and_then(|canonical| self.systems.get(&canonical))
-            .is_some_and(|info| info.for_unibyte);
-        if for_unibyte {
+        if self.is_for_unibyte(resolve_sym(coding_system)) {
             crate::code_conversion_workspace::ConversionBufferEncoding::Unibyte
         } else {
             crate::code_conversion_workspace::ConversionBufferEncoding::Multibyte
@@ -2051,22 +2084,114 @@ impl CodingSystemManager {
     pub fn dump_terminal_coding_sym(&self) -> SymId {
         self.terminal_coding
     }
+    /// Return registered coding systems in deterministic registration order
+    /// (`definition_order`), followed by any keys inserted directly into
+    /// `systems` ordered by `SymId::to_raw()`.
+    #[doc(hidden)]
+    pub fn dump_ordered_systems(&self) -> Vec<(SymId, &CodingSystemInfo)> {
+        let mut out = Vec::with_capacity(self.systems.len());
+        let mut seen = FxHashSet::default();
+        for &id in &self.definition_order {
+            if let Some(info) = self.systems.get(&id)
+                && seen.insert(id)
+            {
+                out.push((id, info));
+            }
+        }
+        if out.len() < self.systems.len() {
+            let mut extras: Vec<(SymId, &CodingSystemInfo)> = self
+                .systems
+                .iter()
+                .filter(|(id, _)| !seen.contains(*id))
+                .map(|(id, info)| (*id, info))
+                .collect();
+            extras.sort_by_key(|(id, _)| id.to_raw());
+            out.extend(extras);
+        }
+        out
+    }
+
+    /// Registration order of canonical coding-system names (oldest-first).
+    #[doc(hidden)]
+    pub fn dump_definition_order(&self) -> &[SymId] {
+        &self.definition_order
+    }
+
+    /// Resolve the active `Vsjis_coding_system` `(ascii_compatible, charset_list)`
+    /// for `decode-sjis-char` / `encode-sjis-char` (`src/coding.c:10546-10606`).
+    pub(crate) fn sjis_coding_system_spec(&self, mode: SymbolMode) -> Option<(bool, Vec<SymId>)> {
+        let name = resolve_sym(self.sjis_coding?);
+        let charsets = coding_system_charset_list_syms(self, name, mode)?;
+        let ascii_compat = self.is_ascii_compatible(name, mode);
+        Some((ascii_compat, charsets))
+    }
+
+    /// Resolve the active `Vbig5_coding_system` `(ascii_compatible, charset_list)`
+    /// for `decode-big5-char` / `encode-big5-char` (`src/coding.c:10627-10677`).
+    pub(crate) fn big5_coding_system_spec(&self, mode: SymbolMode) -> Option<(bool, Vec<SymId>)> {
+        let name = resolve_sym(self.big5_coding?);
+        let charsets = coding_system_charset_list_syms(self, name, mode)?;
+        let ascii_compat = self.is_ascii_compatible(name, mode);
+        Some((ascii_compat, charsets))
+    }
+
     #[doc(hidden)]
     pub fn from_dump(
-        systems: HashMap<SymId, CodingSystemInfo>,
-        aliases: HashMap<SymId, SymId>,
-        alias_order: HashMap<SymId, Vec<SymId>>,
+        systems: impl IntoIterator<Item = (SymId, CodingSystemInfo)>,
+        aliases: impl IntoIterator<Item = (SymId, SymId)>,
+        alias_order: impl IntoIterator<Item = (SymId, Vec<SymId>)>,
         priority: Vec<SymId>,
         keyboard_coding: SymId,
         terminal_coding: SymId,
     ) -> Self {
+        let mut system_map = FxHashMap::default();
+        let mut definition_order = Vec::new();
+        for (id, info) in systems {
+            if !system_map.contains_key(&id) {
+                definition_order.push(id);
+            }
+            system_map.insert(id, info);
+        }
+        // `systems` arrives as an unordered map, so pdump reload cannot recover
+        // GNU's "last defined" order. The preference list names the standard
+        // loadup answers (`japanese-shift-jis-2004`, `chinese-big5`), and the
+        // alphabetical fallback is a stable deterministic guess that can differ
+        // from GNU for a custom dump defining another system of the same type.
+        let find_active = |preferred: &[&str], coding_type: &str| -> Option<SymId> {
+            for &name in preferred {
+                if let Some(id) = lookup_interned(name)
+                    && let Some(info) = system_map.get(&id)
+                    && resolve_sym(info.coding_type) == coding_type
+                {
+                    return Some(id);
+                }
+            }
+            let mut matches: Vec<SymId> = system_map
+                .iter()
+                .filter(|(_, info)| {
+                    resolve_sym(info.coding_type) == coding_type
+                        && EolType::from_suffix(resolve_sym(info.name)).is_none()
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            matches.sort_by(|left, right| resolve_sym(*left).cmp(resolve_sym(*right)));
+            matches.into_iter().next()
+        };
+        let sjis_coding = find_active(
+            &["japanese-shift-jis-2004", "japanese-shift-jis"],
+            "shift-jis",
+        );
+        let big5_coding = find_active(&["chinese-big5"], "big5");
         Self {
-            systems,
-            aliases,
-            alias_order,
+            systems: system_map,
+            definition_order,
+            aliases: aliases.into_iter().collect(),
+            alias_order: alias_order.into_iter().collect(),
             priority,
             keyboard_coding,
             terminal_coding,
+            sjis_coding,
+            big5_coding,
             lookup_cache: Default::default(),
         }
     }
@@ -3112,14 +3237,23 @@ fn builtin_coding_system_plist_uncached(
     {
         plist_push_key(&mut plist, intern(":mime-charset"), mime_charset);
     }
-    if let Some(post_read_conversion) = info.post_read_conversion {
+    let put_overrides = info
+        .int_properties
+        .get(&PUT_OVERRIDES_KEY)
+        .copied()
+        .unwrap_or(Value::NIL);
+    if let Some(post_read_conversion) = info.post_read_conversion
+        && !plist_has_symbol_key(put_overrides, intern(":post-read-conversion"), mode)
+    {
         plist_push_key(
             &mut plist,
             intern(":post-read-conversion"),
             Value::from_sym_id(post_read_conversion),
         );
     }
-    if let Some(pre_write_conversion) = info.pre_write_conversion {
+    if let Some(pre_write_conversion) = info.pre_write_conversion
+        && !plist_has_symbol_key(put_overrides, intern(":pre-write-conversion"), mode)
+    {
         plist_push_key(
             &mut plist,
             intern(":pre-write-conversion"),
@@ -3165,18 +3299,19 @@ pub fn builtin_coding_system_put(
 
     if let Some(prop_id) = args[1].as_symbol_id(mode) {
         let prop_name = resolve_sym(prop_id);
-        // GNU `Fcoding_system_put` validates the conversion hooks with
-        // CHECK_SYMBOL (src/coding.c:11562, 11567): a non-symbol (e.g. a lambda)
-        // is rejected with `wrong-type-argument (symbolp …)`, just as at
-        // definition time.
-        if matches!(
-            prop_name,
-            ":post-read-conversion"
-                | "post-read-conversion"
-                | ":pre-write-conversion"
-                | "pre-write-conversion"
-        ) {
-            check_symbol_hook_arg(&val, mode)?;
+        // GNU `Fcoding_system_put` validates only the keyword conversion hooks
+        // `:post-read-conversion` and `:pre-write-conversion` with
+        // `CHECK_SYMBOL` and updates the typed attributes on the shared spec
+        // (`src/coding.c:11560-11569`). Bare symbols like `post-read-conversion`
+        // are ordinary plist keys and accept any value.
+        match prop_name {
+            ":post-read-conversion" => {
+                info.post_read_conversion = check_symbol_hook_arg(&val, mode)?;
+            }
+            ":pre-write-conversion" => {
+                info.pre_write_conversion = check_symbol_hook_arg(&val, mode)?;
+            }
+            _ => {}
         }
         if matches!(
             prop_name,
@@ -3191,7 +3326,9 @@ pub fn builtin_coding_system_put(
             ));
         }
         // GNU coerces a `:mnemonic` string to its first character (coding.c
-        // `Fcoding_system_put`), and the stored value is the coerced one.
+        // `Fcoding_system_put`), and `:default-char` coerces `nil` to `? `
+        // (32) and validates non-nil values with `CHECK_CHARACTER`
+        // (`src/coding.c:11540-11547`). The stored value is the coerced one.
         let stored_val = if matches!(prop_name, ":mnemonic" | "mnemonic") {
             let Some(code) = first_emacs_char_code(val) else {
                 return Err(signal(
@@ -3200,6 +3337,21 @@ pub fn builtin_coding_system_put(
                 ));
             };
             Value::fixnum(code)
+        } else if prop_name == ":default-char" {
+            if val.is_nil() {
+                info.default_char = Some(' ');
+                Value::fixnum(i64::from(b' '))
+            } else if let ValueKind::Fixnum(code) = val.kind()
+                && (0..=0x3F_FFFF).contains(&code)
+            {
+                info.default_char = char::from_u32(code as u32);
+                val
+            } else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("characterp"), val],
+                ));
+            }
         } else {
             val
         };
@@ -3243,6 +3395,21 @@ fn record_put_override(info: &mut CodingSystemInfo, prop: Value, val: Value, mod
     ) {
         info.int_properties.insert(PUT_OVERRIDES_KEY, updated);
     }
+}
+
+fn plist_has_symbol_key(mut plist: Value, key: SymId, mode: SymbolMode) -> bool {
+    while plist.is_cons() {
+        let prop = plist.cons_car();
+        let rest = plist.cons_cdr();
+        if !rest.is_cons() {
+            return false;
+        }
+        if prop.as_symbol_id(mode) == Some(key) {
+            return true;
+        }
+        plist = rest.cons_cdr();
+    }
+    false
 }
 
 /// `(coding-system-base CODING-SYSTEM)` -- return the base coding system
@@ -3825,7 +3992,25 @@ struct CodingRepertoire {
 
 impl CodingRepertoire {
     fn for_coding_system(mgr: &CodingSystemManager, name: &str, mode: SymbolMode) -> Option<Self> {
-        let charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+        let mut charsets = coding_system_charset_list_syms(mgr, name, mode)?;
+        // GNU `Fdefine_coding_system_internal` (`src/coding.c:11018-11031`)
+        // expands the symbolic `:charset-list` markers `iso-2022` and
+        // `emacs-mule` into `Viso_2022_charset_list` / `Vemacs_mule_charset_list`.
+        if charsets.len() == 1 {
+            match resolve_sym(charsets[0]) {
+                "iso-2022" => {
+                    charsets = resolve_runtime_name(mgr, name)
+                        .and_then(|resolved| runtime_bucket_name(mgr, &resolved))
+                        .and_then(|bucket| mgr.get(&bucket))
+                        .and_then(|info| stored_iso2022_safe_charsets(info, mode))
+                        .unwrap_or_else(super::charset::charset_iso2022_members);
+                }
+                "emacs-mule" => {
+                    charsets = super::charset::charset_emacs_mule_members();
+                }
+                _ => {}
+            }
+        }
         let ascii_compatible = charsets
             .iter()
             .any(|&charset| super::charset::charset_is_ascii_compatible(charset));
@@ -4305,10 +4490,18 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
     // arg[8]: pre-write-conversion (GNU `CHECK_SYMBOL`, coding.c:11087)
     let pre_write_conversion = check_symbol_hook_arg(&args[8], mode)?;
 
-    // arg[9]: default-char
-    let default_char = match args[9].kind() {
-        ValueKind::Fixnum(c) => char::from_u32(c as u32),
-        _ => None,
+    // arg[9]: default-char (GNU `src/coding.c:11090-11096`: nil -> ' ', else CHECK_CHARACTER)
+    let default_char = if args[9].is_nil() {
+        Some(' ')
+    } else if let ValueKind::Fixnum(c) = args[9].kind()
+        && (0..=0x3F_FFFF).contains(&c)
+    {
+        char::from_u32(c as u32)
+    } else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("characterp"), args[9]],
+        ));
     };
 
     // arg[10]: for-unibyte
@@ -4429,7 +4622,16 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
     }
 
     // Register the base coding system.
+    let base_sym = info.name;
     mgr.register(info);
+
+    // Mirror GNU `src/coding.c:11373,11396`: track the most recently defined
+    // `shift-jis` and `big5` coding systems for `decode/encode-{sjis,big5}-char`.
+    match resolve_sym(coding_type) {
+        "shift-jis" => mgr.sjis_coding = Some(base_sym),
+        "big5" => mgr.big5_coding = Some(base_sym),
+        _ => {}
+    }
 
     // Auto-create EOL variants (-unix, -dos, -mac) unless the eol_type
     // is already specific or the name already has an EOL suffix.
@@ -6904,12 +7106,27 @@ fn canonical_runtime_name(mgr: &CodingSystemManager, name: &str) -> Option<Strin
 }
 
 fn runtime_bucket_name(mgr: &CodingSystemManager, resolved_name: &str) -> Option<String> {
-    let base = strip_eol_suffix(resolved_name);
-    let bucket_base = properties_bucket_base(base);
+    let base = if EolType::from_suffix(resolved_name).is_some() {
+        let stripped = strip_eol_suffix(resolved_name);
+        let stripped_bucket = properties_bucket_base(stripped);
+        let is_undecided_base = mgr
+            .resolve(stripped_bucket)
+            .and_then(|id| mgr.systems.get(&id))
+            .is_some_and(|info| matches!(info.eol_type, EolType::Undecided));
+        if is_undecided_base {
+            stripped_bucket
+        } else if mgr.is_known(resolved_name) {
+            resolved_name
+        } else {
+            stripped_bucket
+        }
+    } else {
+        properties_bucket_base(resolved_name)
+    };
     let bucket_name = mgr
-        .resolve(bucket_base)
+        .resolve(base)
         .map(|id| resolve_sym(id).to_string())
-        .unwrap_or_else(|| bucket_base.to_string());
+        .unwrap_or_else(|| base.to_string());
     if mgr.is_known(bucket_name.as_str()) {
         Some(bucket_name)
     } else {
@@ -6932,39 +7149,73 @@ fn coding_exclude_list(exclude: Option<Value>) -> Result<Option<Vec<Value>>, Flo
     }
 }
 
+/// Mirror GNU `EQ (XCAR (tail), CODING_ATTR_BASE_NAME (attrs))`
+/// (`src/coding.c:9141`): true for canonical base coding systems (including
+/// fixed-EOL bases), false for aliases and auto-generated `-unix`/`-dos`/`-mac`
+/// subsidiaries of an `Undecided` base.
+fn is_canonical_base_coding(mgr: &CodingSystemManager, sym: SymId) -> bool {
+    if !mgr.systems.contains_key(&sym) || mgr.aliases.contains_key(&sym) {
+        return false;
+    }
+    let name = resolve_sym(sym);
+    if EolType::from_suffix(name).is_some() {
+        let base = strip_eol_suffix(name);
+        if let Some(base_id) = lookup_interned(base)
+            && let Some(base_info) = mgr.systems.get(&base_id)
+            && matches!(base_info.eol_type, EolType::Undecided)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn raw_coding_candidates(
     mgr: &CodingSystemManager,
+    coding_system_list: Option<Value>,
     exclude: Option<&[Value]>,
     mode: SymbolMode,
-) -> Vec<String> {
-    let excluded: HashSet<String> = exclude
+) -> Vec<SymId> {
+    let excluded: HashSet<SymId> = exclude
         .unwrap_or(&[])
         .iter()
-        .filter_map(|value| value.as_symbol_name(mode).map(|name| name.to_string()))
+        .filter_map(|value| value.as_symbol_id(mode))
         .collect();
 
-    let mut names: Vec<String> = mgr
-        .systems
-        .values()
-        .filter(|info| info.eol_type == EolType::Undecided)
-        .map(|info| display_base_name(strip_eol_suffix(resolve_sym(info.name))).to_string())
-        .filter(|name| {
-            !matches!(
-                name.as_str(),
-                "raw-text" | "no-conversion" | "binary" | "undecided"
-            )
-        })
-        .filter(|name| !excluded.contains(name))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+    let mut candidates = Vec::new();
+    match coding_system_list {
+        Some(mut tail) => {
+            // Walk GNU `Vcoding_system_list` in list order (`src/coding.c:9134-9147`).
+            while tail.is_cons() {
+                let entry = tail.cons_car();
+                tail = tail.cons_cdr();
+                let Some(sym) = entry.as_symbol_id(mode) else {
+                    continue;
+                };
+                if !excluded.contains(&sym) && is_canonical_base_coding(mgr, sym) {
+                    candidates.push(sym);
+                }
+            }
+        }
+        None => {
+            // Deterministic fallback when called outside a Lisp evaluator:
+            // walk `definition_order` newest-first, mirroring `Vcoding_system_list`.
+            for &sym in mgr.definition_order.iter().rev() {
+                if !excluded.contains(&sym) && is_canonical_base_coding(mgr, sym) {
+                    candidates.push(sym);
+                }
+            }
+        }
+    }
+    candidates
 }
 
 /// Safely represent the original Emacs characters, without a Unicode display
 /// projection. LispString owns both the bytes and their multibyte interpretation.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn safe_coding_systems_for_text(
     mgr: &CodingSystemManager,
+    coding_system_list: Option<Value>,
     text: &LispString,
     exclude: Option<Value>,
     mode: SymbolMode,
@@ -6988,12 +7239,13 @@ fn safe_coding_systems_for_text(
     chars.sort_unstable();
     chars.dedup();
     let mut safe_codings = Vec::new();
-    for coding in raw_coding_candidates(mgr, exclude.as_deref(), mode) {
-        let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, &coding, mode) else {
+    for sym in raw_coding_candidates(mgr, coding_system_list, exclude.as_deref(), mode) {
+        let coding = resolve_sym(sym);
+        let Some(repertoire) = CodingRepertoire::for_coding_system(mgr, coding, mode) else {
             continue;
         };
         if chars.iter().all(|&ch| repertoire.encodes(ch)) {
-            safe_codings.push(coding_name_value(&coding));
+            safe_codings.push(Value::from_sym_id(sym));
         }
     }
     safe_codings.push(Value::symbol("raw-text"));
@@ -7022,9 +7274,11 @@ pub fn builtin_find_coding_systems_region_internal<H: TextHost>(
     expect_min_args("find-coding-systems-region-internal", &args, 2)?;
     expect_max_args("find-coding-systems-region-internal", &args, 3)?;
 
+    let coding_system_list = eval.visible_variable_value_or_nil(intern("coding-system-list"));
     if let Some(text) = args[0].as_lisp_string() {
         return safe_coding_systems_for_text(
             eval.coding_systems(),
+            Some(coding_system_list),
             text,
             args.get(2).copied(),
             eval.symbol_mode(),
@@ -7040,6 +7294,7 @@ pub fn builtin_find_coding_systems_region_internal<H: TextHost>(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     safe_coding_systems_for_region(
         eval.coding_systems(),
+        Some(coding_system_list),
         buffer,
         (start, end),
         &args,
@@ -7052,6 +7307,7 @@ pub fn builtin_find_coding_systems_region_internal<H: TextHost>(
 /// `args-out-of-range` data.
 fn safe_coding_systems_for_region(
     mgr: &CodingSystemManager,
+    coding_system_list: Option<Value>,
     buffer: &Buffer,
     (start, end): (i64, i64),
     args: &[Value],
@@ -7080,7 +7336,7 @@ fn safe_coding_systems_for_region(
         return Ok(Value::T);
     }
     let text = buffer.buffer_substring_lisp_string_range(byte_range);
-    safe_coding_systems_for_text(mgr, &text, args.get(2).copied(), mode)
+    safe_coding_systems_for_text(mgr, coding_system_list, &text, args.get(2).copied(), mode)
 }
 
 // ===========================================================================

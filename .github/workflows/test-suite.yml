@@ -1078,7 +1078,7 @@ jobs:
     # The batch entry expands to four identically named jobs, one per hash
     # partition (see the matrix comment); the matrix's `partition` value is
     # what identifies a shard in the UI.  Do not suffix this name: CI
-    # watchers key per-job baselines on it (tmp/v10x/ci/ci-watch.sh), and a
+    # watchers key per-job baselines on it, and a
     # renamed job would lose its baseline.
     name: MELPA ${{ matrix.suite }} compatibility and GNU parity (linux x86_64)
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all') && ((needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success')) }}
@@ -1287,6 +1287,9 @@ jobs:
       - name: Prepare pinned display font fixtures
         run: python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
 
+      - name: Install software OpenGL runtime
+        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+
       - name: Run display stack tests
         run: |
           cargo nextest run \
@@ -1294,27 +1297,6 @@ jobs:
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \
             --workspace-remap "$GITHUB_WORKSPACE" \
-            --no-fail-fast
-
-      - name: Install software OpenGL runtime
-        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
-
-      - name: Render with compute-less OpenGL
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          EGL_PLATFORM: surfaceless
-          MESA_GL_VERSION_OVERRIDE: "3.3"
-          MESA_GLES_VERSION_OVERRIDE: "3.0"
-          MESA_GLSL_VERSION_OVERRIDE: "330"
-          MESA_EXTENSION_OVERRIDE: -GL_ARB_compute_shader
-        run: |
-          cargo nextest run \
-            --archive-file neomacs-workspace-tests.tar.zst \
-            --extract-to "$TMPDIR/nextest" \
-            --extract-overwrite \
-            --workspace-remap "$GITHUB_WORKSPACE" \
-            --run-ignored only \
-            -E 'package(neomacs-renderer-wgpu) and test(compute_less_gl)' \
             --no-fail-fast
 
   neomacs-prefix-face-tui-parity:
@@ -1428,25 +1410,16 @@ jobs:
       - name: Prepare pinned GUI package fixtures
         run: bash scripts/ci/setup-gui-test-packages.sh
 
-      # The standalone Native display contract workflow is disabled. Keep its
-      # display-runtime scroll-input coverage in automatic CI by running it
-      # from the same archive; native_display itself is already part of
-      # package(neomacs-gui-tests).
-      #
-      # Two passes over the same archive.  The remaining serial pass holds
-      # only tests whose assertions are measurements of a live compositor:
-      # the input-to-presentation latency rows, the resize/presentation pixel
-      # rows, the calibrated Wayland font raster rows, and the display-runtime
-      # scroll-input units.  A sibling sharing the runner's cores invalidates
-      # those budgets.
-      #
-      # native_menus and the live desktop-font suites are receipt-gated and
-      # run in the bulk pass: menu input starts only after the primary
-      # surface's first presentation (no fixed settle), and the desktop-font
-      # stages wait for the observed GSettings change plus the native
-      # presentation receipt, capped only by the 60 s process timeout.  They
-      # no longer depend on a 20 s per-stage budget, so concurrency no longer
-      # turns load into a failure.
+      # Single parallel pass over the GUI test archive.  Every Linux GUI row
+      # in this pass owns a private Xvfb/Sway compositor and asserts state
+      # transitions with generous hang-avoidance caps (including stalled
+      # scroll, page-key receipts, resize presentation, Wayland font raster,
+      # native menus, live desktop fonts, and the sustained-stream state
+      # rows); none shares an exclusive desktop resource or enforces a
+      # load-sensitive latency deadline.  (The pure in-memory
+      # `neomacs-display-runtime` `scroll_input` unit tests already run in the
+      # display unit-test job above, and `native_display` is part of
+      # `package(neomacs-gui-tests)`.)
       #
       # The two `continuous_120hz_` scenarios are NOT in this pass. They are
       # calibrated performance gates: native_scrolling/budget.rs judges the
@@ -1463,24 +1436,25 @@ jobs:
       # Both scenarios passed there (2026-11-18, i9-14900K, llvmpipe median
       # 2.9-3.3 ms, tier SoftwareVulkanFast). The dispatch-only
       # scroll120-cohort workflow covers the same scenarios' analysis.
-      - name: Run serialized input and presentation-budget scenarios
-        run: |
-          cargo nextest run \
-            --archive-file neomacs-workspace-tests.tar.zst \
-            --extract-to "$TMPDIR/nextest" \
-            -E '(package(neomacs-gui-tests) and (test(~presents_while_command_is_stalled) or test(~presents_resolved_destination_while_command_is_stalled) or test(~presents_pixels_while_evaluator_is_stalled) or test(~have_confirmed_input_latency) or test(~resize_presentation::) or test(~wayland_font_raster::))) or (package(neomacs-display-runtime) and test(scroll_input))' \
-            --workspace-remap "$GITHUB_WORKSPACE" \
-            --test-threads 1 \
-            --no-fail-fast
-
+      #
+      # Any `gpu_only_` GUI row is ALSO excluded here: this runner builds
+      # Weston with `-Drenderer-gl=false` (pixman-only, no hardware GPU/EGL),
+      # which forces `QualityMode::SoftwareCompatibility` where dynamic cursor
+      # motion is disabled by policy. Excluding `~gpu_only_` keeps CI's green
+      # pass strictly scoped to what software CI actually verifies (e.g.
+      # Phase 1 geometry-hint dedup + wire receipts) so it cannot be misread
+      # as GPU-only Phase 2 cursor-motion verification. Run GPU-only rows on a
+      # hardware GPU host instead:
+      #
+      #   NEOMACS_GUI_TEST_BINARY=target/release/neomacs \
+      #     cargo nextest run -p neomacs-gui-tests -E 'test(gpu_only_)'
       - name: Run real GUI tests
         if: ${{ !cancelled() }}
         run: |
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            --extract-overwrite \
-            -E 'package(neomacs-gui-tests) and not (test(~continuous_120hz_) or test(~presents_while_command_is_stalled) or test(~presents_resolved_destination_while_command_is_stalled) or test(~presents_pixels_while_evaluator_is_stalled) or test(~have_confirmed_input_latency) or test(~resize_presentation::) or test(~wayland_font_raster::))' \
+            -E 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)' \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --test-threads 4 \
             --no-fail-fast

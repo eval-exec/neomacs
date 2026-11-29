@@ -1158,9 +1158,10 @@ impl Context {
         // only the selected window cache from its own buffer; redisplay must
         // not realign `current-buffer` with the selected window here.
         if let Some(frame_id) = self.frames.selected_frame().map(|frame| frame.id) {
+            let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers);
             super::display_query_hooks::remember_selected_window_point(
                 &mut self.frames,
-                &mut self.edit.buffers,
+                &mut buffers,
                 frame_id,
             );
         }
@@ -1599,8 +1600,7 @@ impl Context {
         &mut self,
         force_complete: bool,
     ) -> Result<(), Flow> {
-        #[cfg(debug_assertions)]
-        neovm_value::tagged::mutate::debug_assert_no_heap_mut_closure();
+        neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         // Collection also compacts undo state, materializes thread buffer
         // objects and publishes GC statistics. Those operations can allocate
         // or consult semantic TLS, so activate the collecting Context before

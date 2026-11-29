@@ -264,8 +264,8 @@ fn active_minibuffer_window_tracks_live_minibuffer_state() {
     let buf = ev.edit.buffers.create_buffer("*scratch*");
     ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
 
-    let (ef_frames, ef_buffers) = ev.frame_manager_and_buffers_mut();
-    let fid = super::ensure_selected_frame_id_in_state(ef_frames, ef_buffers);
+    let (ef_frames, mut ef_buffers) = ev.frame_manager_and_buffer_view_mut();
+    let fid = super::ensure_selected_frame_id_in_state(ef_frames, &mut ef_buffers);
     let minibuffer_buffer_id = {
         let frame = ev.frame_manager().get(fid).expect("selected frame");
         let minibuffer_wid = frame.minibuffer_window.expect("minibuffer window");
@@ -553,13 +553,17 @@ fn selected_window_sync_prefers_live_current_buffer_point_before_resync() {
         + 1;
     assert_eq!(pre_buffer_point, 5);
 
-    let (rw_frames, rw_buffers) = ev.frame_manager_and_buffers_mut();
+    let (rw_frames, mut rw_buffers) = ev.frame_manager_and_buffer_view_mut();
     crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
-        rw_frames, rw_buffers, frame_id,
+        rw_frames,
+        &mut rw_buffers,
+        frame_id,
     );
-    let (sw_frames, sw_buffers) = ev.frame_manager_read_and_buffers_mut();
+    let (sw_frames, mut sw_buffers) = ev.frame_manager_read_and_buffer_view_mut();
     crate::emacs_core::window_cmds::sync_selected_window_buffer_in_state(
-        sw_frames, sw_buffers, frame_id,
+        sw_frames,
+        &mut sw_buffers,
+        frame_id,
     );
 
     let selected_point = ev
@@ -1171,8 +1175,8 @@ fn get_buffer_window_finds_selected_window_for_current_buffer() {
 fn get_buffer_window_list_includes_active_minibuffer_by_default() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
-    let (sb_frames, sb_buffers) = ev.frame_manager_and_buffers_mut();
-    let fid = super::seed_batch_startup_frame_in_state(sb_frames, sb_buffers);
+    let (sb_frames, mut sb_buffers) = ev.frame_manager_and_buffer_view_mut();
+    let fid = super::seed_batch_startup_frame_in_state(sb_frames, &mut sb_buffers);
     let minibuffer_buffer = {
         let frame = ev.frame_manager().get(fid).expect("frame should exist");
         let minibuffer_wid = frame.minibuffer_window.expect("minibuffer window");
@@ -2837,10 +2841,10 @@ fn x_create_frame_root_window_positions_follow_buffer_edits() {
     );
     let old_end = LispCharPos1::from_one_based_usize(input.chars().count() + 1);
     {
-        let (cf_frames, cf_buffers) = ev.frame_manager_and_buffers_mut();
+        let (cf_frames, mut cf_buffers) = ev.frame_manager_and_buffer_view_mut();
         let child = cf_frames.get_mut(child_id).expect("child frame");
         crate::window::window_markers::set_window_point_with_marker(
-            cf_buffers,
+            &mut cf_buffers,
             child.root_window_mut(),
             old_end,
         );
@@ -3850,8 +3854,8 @@ fn modify_frame_parameters_resolves_child_fractional_size_before_position() {
         Value::cons(Value::symbol("minibuffer"), Value::symbol("only")),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, xf_buffers, xf_host) = ev.frame_manager_buffers_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, xf_buffers, xf_host, vec![params])
+    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
+    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -5285,6 +5289,97 @@ fn set_frame_size_builtins_leave_top_level_tty_size_unchanged() {
 }
 
 #[test]
+fn set_frame_size_builtins_resize_live_top_level_tty_frame_and_honor_pretend() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    let fid = ev.frame_manager_mut().create_frame("F1", 200, 30, buf);
+    {
+        let frame = ev
+            .frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame should exist");
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        frame.displays_chrome = true;
+        frame.menu_bar_height = 1;
+        frame.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+        frame.resize_pixelwise(200, 30);
+    }
+
+    // GNU `set-frame-size` (`pretend = false`, `src/frame.c:1051-1101`):
+    // updates both frame dimensions (`FRAME_COLS=180`, `FRAME_LINES=30`,
+    // `FRAME_TOTAL_LINES=31`) and TTY device size (`FrameCols=180`,
+    // `FrameRows=31`).
+    let out = ev.eval_str_each("(set-frame-size nil 180 30)");
+    assert!(out[0].is_ok(), "set-frame-size failed: {:?}", out[0]);
+    let frame = ev.frame_manager().get(fid).expect("frame should exist");
+    assert_eq!((frame.width, frame.height), (180, 31));
+    assert_eq!(
+        frame.tty_device_size,
+        Some(crate::window::TtyDeviceSize {
+            cols: 180,
+            rows: 31,
+        })
+    );
+    assert_eq!(frame.parameter("width"), Some(Value::fixnum(180)));
+    assert_eq!(frame.parameter("height"), Some(Value::fixnum(30)));
+    assert_eq!(
+        frame.parameter("neovm--frame-total-cols"),
+        Some(Value::fixnum(180))
+    );
+    assert_eq!(
+        frame.parameter("neovm--frame-total-lines"),
+        Some(Value::fixnum(31))
+    );
+    assert_eq!(
+        *frame.root_window().bounds(),
+        crate::window::Rect::new(0.0, 1.0, 180.0, 29.0)
+    );
+    assert_eq!(
+        *frame.minibuffer_leaf.as_ref().expect("minibuffer").bounds(),
+        crate::window::Rect::new(0.0, 30.0, 180.0, 1.0)
+    );
+
+    // GNU `set-frame-width` / `set-frame-height` with `pretend = t`:
+    // updates frame dimensions and windows, preserves `FrameCols`/`FrameRows`.
+    let out = ev.eval_str_each("(progn (set-frame-width nil 170 t) (set-frame-height nil 28 t))");
+    assert!(out[0].is_ok(), "pretend resize failed: {:?}", out[0]);
+    let frame = ev.frame_manager().get(fid).expect("frame should exist");
+    assert_eq!((frame.width, frame.height), (170, 29));
+    assert_eq!(
+        frame.tty_device_size,
+        Some(crate::window::TtyDeviceSize {
+            cols: 180,
+            rows: 31,
+        })
+    );
+
+    // Non-pretend `set-frame-width` updates only the changed axis on the TTY
+    // device, matching GNU `src/frame.c:1045-1089`.
+    let out = ev.eval_str_each("(set-frame-width nil 160 nil)");
+    assert!(out[0].is_ok(), "set-frame-width failed: {:?}", out[0]);
+    let frame = ev.frame_manager().get(fid).expect("frame should exist");
+    assert_eq!((frame.width, frame.height), (160, 29));
+    assert_eq!(
+        frame.tty_device_size,
+        Some(crate::window::TtyDeviceSize {
+            cols: 160,
+            rows: 31,
+        })
+    );
+
+    // Physical terminal resize clears the explicit TTY device override.
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame should exist")
+        .resize_pixelwise(120, 40);
+    let frame = ev.frame_manager().get(fid).expect("frame should exist");
+    assert_eq!((frame.width, frame.height), (120, 40));
+    assert_eq!(frame.tty_device_size, None);
+}
+
+#[test]
 fn set_frame_size_builtins_resize_live_gui_frames_and_notify_host() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
@@ -5373,8 +5468,8 @@ fn x_create_frame_minibuffer_only_uses_root_as_minibuffer() {
         Value::cons(Value::symbol("child-frame-border-width"), Value::fixnum(3)),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, xf_buffers, xf_host) = ev.frame_manager_buffers_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, xf_buffers, xf_host, vec![params])
+    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
+    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
@@ -5435,8 +5530,8 @@ fn pixelwise_child_frame_resize_preserves_requested_text_pixels() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, xf_buffers, xf_host) = ev.frame_manager_buffers_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, xf_buffers, xf_host, vec![params])
+    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
+    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -5497,8 +5592,8 @@ fn set_frame_size_and_position_pixelwise_resizes_gui_child_frame() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, xf_buffers, xf_host) = ev.frame_manager_buffers_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, xf_buffers, xf_host, vec![params])
+    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
+    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -6237,14 +6332,14 @@ fn scroll_down_page_scans_buffer_once_not_once_per_screen_row() {
         .get(frame_id)
         .expect("scroll frame")
         .selected_window;
-    let (wm_frames, wm_buffers) = ev.frame_manager_and_buffers_mut();
+    let (wm_frames, mut wm_buffers) = ev.frame_manager_and_buffer_view_mut();
     let window = wm_frames
         .get_mut(frame_id)
         .expect("scroll frame")
         .find_window_mut(window_id)
         .expect("scroll window");
-    crate::window::window_markers::set_window_point_with_marker(wm_buffers, window, end);
-    crate::window::window_markers::set_window_start_with_marker(wm_buffers, window, end);
+    crate::window::window_markers::set_window_point_with_marker(&mut wm_buffers, window, end);
+    crate::window::window_markers::set_window_start_with_marker(&mut wm_buffers, window, end);
 
     neovm_edit::test_support::authority::reset_screen_line_scan_steps_for_test();
     neovm_edit::test_support::authority::reset_display_stop_recomputes_for_test();
