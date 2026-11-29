@@ -1526,6 +1526,53 @@ fn fd_poll_ready_for_read(fd: std::os::unix::io::RawFd) -> bool {
     rc != 0
 }
 
+#[cfg(unix)]
+fn fd_poll_ready_for_write(fd: std::os::unix::io::RawFd) -> bool {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
+    // never blocks.
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc > 0 && (pfd.revents & (libc::POLLOUT | libc::POLLERR | libc::POLLHUP)) != 0
+}
+
+fn process_pending_connect_ready_for_poll(proc: &Process) -> bool {
+    let Some(pending) = proc.live_io().pending_network_connect() else {
+        return false;
+    };
+    if matches!(pending, PendingNetworkConnect::Dns(_)) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let fd = if let Some(socket) = proc.live_io().network_socket() {
+            match &**socket {
+                NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
+                NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
+                NetworkSocket::SeqpacketStream(sock) => Some(sock.as_raw_fd()),
+                _ => None,
+            }
+        } else {
+            proc.live_io()
+                .tls_stream()
+                .map(|tls| tls.tcp_stream().as_raw_fd())
+        };
+        fd.is_some_and(fd_poll_ready_for_write)
+    }
+    #[cfg(not(unix))]
+    {
+        // Do not complete `:nowait` connects when nonblocking writability
+        // cannot be probed; calling `complete_pending_network_connect` on an
+        // in-progress connect could observe `SO_ERROR == 0` and mark it open
+        // prematurely.
+        false
+    }
+}
+
 /// Read up to `buf.len()` bytes from `fd` into uninitialized memory via `libc::read`.
 ///
 /// Retries on `EINTR` to match GNU `emacs_read` (`src/sysdep.c:2764-2790`) so
@@ -8114,6 +8161,10 @@ pub trait ProcessContextExt {
         &mut self,
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
+    fn poll_process_output_with_writable_for_service_request(
+        &mut self,
+        request: &ProcessOutputServiceRequest,
+    ) -> Result<ProcessOutputServiceOutcome, Flow>;
     fn notify_processes_with_unnotified_status_change(
         &mut self,
         target_process: Option<ProcessId>,
@@ -9210,6 +9261,93 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         for &pid in &proc_ids {
             match advance_nonblocking_tls_handshake(self, pid)? {
                 NonBlockingTlsAdvance::Inactive | NonBlockingTlsAdvance::StillPending => {}
+                NonBlockingTlsAdvance::BecameReady | NonBlockingTlsAdvance::Failed => {
+                    outcome.record_serviced();
+                }
+            }
+        }
+        outcome.absorb(self.service_process_output_for_ids(
+            proc_ids,
+            target_process,
+            true,
+            ProcessOutputServicePass::Readiness,
+        )?);
+        Ok(outcome)
+    }
+
+    fn poll_process_output_with_writable_for_service_request(
+        &mut self,
+        request: &ProcessOutputServiceRequest,
+    ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let target_process = request.target_process();
+        let proc_ids = request.live_processes(self.processes().live_process_ids());
+        let mut outcome = ProcessOutputServiceOutcome::default();
+        for &pid in &proc_ids {
+            // Post-select fallback when `wait_for_backend_events` could not
+            // borrow the shared OS poller (`NativePollLease` held by another
+            // owner): advance writable-side work (`:nowait` TCP connect
+            // completion, nonblocking TLS handshake, and queued writes) before
+            // the readable-side readiness pass, without altering pre-select
+            // `WaitProcessService::Poll` semantics.
+            if self
+                .processes()
+                .get(pid)
+                .is_some_and(process_pending_connect_ready_for_poll)
+            {
+                match {
+                    let mode = self.symbol_mode();
+                    self.processes_mut()
+                        .complete_pending_network_connect(pid, mode)?
+                } {
+                    PendingNetworkConnectCompletion::None => {}
+                    PendingNetworkConnectCompletion::Retrying => {
+                        outcome.record_serviced();
+                    }
+                    PendingNetworkConnectCompletion::Connected { sentinel } => {
+                        let deferred_async_tls = self.processes().get(pid).is_some_and(|proc| {
+                            proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
+                                && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
+                        });
+                        if deferred_async_tls {
+                            self.setup_process_output_descriptor(pid)?;
+                            outcome.record_serviced();
+                        } else {
+                            self.finish_connected_tls_before_sentinel(pid, sentinel)?;
+                            self.setup_process_output_descriptor(pid)?;
+                            outcome.record_serviced();
+                            self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
+                        }
+                    }
+                    PendingNetworkConnectCompletion::Failed { sentinel, code } => {
+                        outcome.record_serviced();
+                        self.processes_mut().mark_status_change_notified(pid);
+                        self.run_process_sentinel_callback(
+                            pid,
+                            sentinel,
+                            &format!("failed with code {code}\n"),
+                        )?;
+                    }
+                    PendingNetworkConnectCompletion::DnsFailed => {
+                        outcome.record_serviced();
+                    }
+                }
+            }
+            match advance_nonblocking_tls_handshake(self, pid)? {
+                NonBlockingTlsAdvance::Inactive => {
+                    if self
+                        .processes()
+                        .get(pid)
+                        .is_some_and(|proc| !proc.write_queue.is_nil())
+                    {
+                        match self.processes_mut().flush_process_write_queue(pid)? {
+                            ProcessWriteFlush::Drained | ProcessWriteFlush::Blocked => {
+                                outcome.record_serviced();
+                            }
+                            ProcessWriteFlush::NoSource => {}
+                        }
+                    }
+                }
+                NonBlockingTlsAdvance::StillPending => {}
                 NonBlockingTlsAdvance::BecameReady | NonBlockingTlsAdvance::Failed => {
                     outcome.record_serviced();
                 }

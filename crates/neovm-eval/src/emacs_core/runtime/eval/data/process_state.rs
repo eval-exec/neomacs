@@ -3007,6 +3007,35 @@ impl ProcessWaitBackend {
                 return Some(ProcessWaitEvents::notification_wakeup());
             }
 
+            // Serialize every direct `epoll_wait` / `Poller::wait` on the
+            // shared OS poller against `ControlWake`'s `NativePollLease`
+            // (`IdleScheduler` / `NativeMain`) strictly without blocking on
+            // the lease (`NativeMain` reacquires `WorldTurn` while still
+            // holding `NativePollLease`, so blocking here would AB-BA deadlock).
+            // A concurrent poll on Linux steals `EPOLLONESHOT` `timer_fd` /
+            // `ControlWake` reader events and disarms `timer_fd` via
+            // `timerfd_settime(0)`, stranding the leased `epoll_wait(..., -1)`.
+            let _backend_poll_guard = if let Some(wake) = self.notification_pending.control() {
+                match wake.try_acquire_backend_poll() {
+                    Some(guard) => Some(guard),
+                    None => {
+                        // `IdleScheduler` or `NativeMain` currently owns the
+                        // shared poller. Never touch `poller` concurrently and
+                        // never block on the lease: for finite/blocking waits
+                        // (e.g. `switch_refusal` / `gc_inhibit_depth > 0`),
+                        // sleep a bounded slice before returning `None` so the
+                        // caller polls live processes nonblockingly without
+                        // spinning or deadlocking.
+                        if !timeout.is_zero() {
+                            std::thread::sleep(timeout.min(STALE_READINESS_PAUSE));
+                        }
+                        return None;
+                    }
+                }
+            } else {
+                None
+            };
+
             #[cfg(target_os = "linux")]
             if timeout.is_zero()
                 && let Some(events) = self.poll_zero_timeout_linux(poller, processes, interest)

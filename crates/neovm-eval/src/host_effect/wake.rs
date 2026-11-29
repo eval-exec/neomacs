@@ -308,6 +308,18 @@ struct Metadata {
     destinations: [DestinationState; 2],
     closed: Option<HostClosure>,
     poll_owner: Option<NativePollOwner>,
+    /// True while `ProcessWaitBackend::wait_for_events` directly polls the
+    /// shared `polling::Poller`. Mutually exclusive with `poll_owner` so a
+    /// parallel owner in a `SerialTurn` cannot call `epoll_wait`/`Poller::wait`
+    /// concurrently with `IdleScheduler`/`NativeMain` and disarm `timer_fd` or
+    /// steal `EPOLLONESHOT` `ControlWake` reader events.
+    backend_polling: bool,
+    /// Set when `try_native_poll(IdleScheduler)` saw `backend_polling == true`
+    /// and fell back to `registration.wait(deadline)`. Dropping
+    /// `BackendPollGuard` then publishes `ControlNudge::SchedulerReady` to
+    /// `IdleScheduler` so it wakes immediately out of condvar fallback and
+    /// re-enters `Poller::wait` to watch process I/O.
+    backend_poll_contended: bool,
     host_session: Option<Arc<HostSessionIdentity>>,
 }
 
@@ -490,13 +502,39 @@ impl ControlWake {
         owner: NativePollOwner,
     ) -> Result<NativePollLease, NativePollBusy> {
         let mut metadata = self.lock();
-        if let Some(owner) = metadata.poll_owner {
+        if let Some(active) = metadata.poll_owner {
+            return Err(NativePollBusy { owner: active });
+        }
+        if metadata.backend_polling {
+            if owner == NativePollOwner::IdleScheduler {
+                metadata.backend_poll_contended = true;
+            }
             return Err(NativePollBusy { owner });
         }
         metadata.poll_owner = Some(owner);
         Ok(NativePollLease {
             wake: Arc::clone(self),
             owner,
+        })
+    }
+
+    /// Non-blocking exclusion guard for `ProcessWaitBackend::wait_for_events`.
+    ///
+    /// Always non-blocking: `NativeMain` (`BlockingNativeWait::execute` ->
+    /// `handoff.reacquire()`) reacquires `WorldTurn` while still holding
+    /// `NativePollLease(NativeMain)`, so a `WorldTurn` owner calling
+    /// `wait_for_events` must NEVER block waiting for a `NativePollLease` to
+    /// drop (that would form an AB-BA deadlock). Returns `None` when
+    /// `IdleScheduler`, `NativeMain`, or another backend poll already owns the
+    /// shared `polling::Poller`.
+    pub(crate) fn try_acquire_backend_poll(self: &Arc<Self>) -> Option<BackendPollGuard> {
+        let mut metadata = self.lock();
+        if metadata.poll_owner.is_some() || metadata.backend_polling {
+            return None;
+        }
+        metadata.backend_polling = true;
+        Some(BackendPollGuard {
+            wake: Arc::clone(self),
         })
     }
 
@@ -886,6 +924,63 @@ impl Drop for NativePollLease {
             metadata.poll_owner = None;
         }
         self.wake.changed.notify_all();
+    }
+}
+
+/// Exclusive guard held by `ProcessWaitBackend::wait_for_events` across any
+/// direct `epoll_wait` / `Poller::wait` call on the shared OS poller.
+#[derive(Debug)]
+pub(crate) struct BackendPollGuard {
+    wake: Arc<ControlWake>,
+}
+
+impl Drop for BackendPollGuard {
+    fn drop(&mut self) {
+        enum DropAction {
+            NotifyChanged,
+            PublishedNudge,
+            ExhaustedEpoch,
+        }
+        let action = {
+            let mut metadata = self.wake.lock();
+            debug_assert!(metadata.backend_polling);
+            metadata.backend_polling = false;
+            let contended = std::mem::take(&mut metadata.backend_poll_contended);
+            if contended && metadata.closed.is_none() {
+                let state = &mut metadata.destinations[ControlDestination::IdleScheduler.index()];
+                // Only publish `SchedulerReady` under the same lock when no
+                // nudge is already pending for `IdleScheduler`, so we NEVER
+                // downgrade a stronger pending reason (e.g. `HostClosing`,
+                // `HostAttached`, `HostServiceReady`, `Cancellation`).
+                if state.publication.epoch() == state.armed_epoch {
+                    if let Some(next) = state.publication.epoch().0.checked_add(1) {
+                        state.publication = ControlPublication::Published {
+                            epoch: ControlWakeEpoch(next),
+                            reason: ControlNudge::SchedulerReady,
+                        };
+                        DropAction::PublishedNudge
+                    } else {
+                        DropAction::ExhaustedEpoch
+                    }
+                } else {
+                    DropAction::NotifyChanged
+                }
+            } else {
+                DropAction::NotifyChanged
+            }
+        };
+        match action {
+            DropAction::NotifyChanged => self.wake.changed.notify_all(),
+            DropAction::ExhaustedEpoch => self.wake.close(HostClosure::EpochExhausted),
+            DropAction::PublishedNudge => {
+                self.wake.changed.notify_all();
+                if let Some(native) = &self.wake.native
+                    && native.notify().is_err()
+                {
+                    self.wake.close(HostClosure::NativeWakeFailed);
+                }
+            }
+        }
     }
 }
 

@@ -322,6 +322,22 @@ const SCENARIOS: &[Scenario] = &[
         gnu: false,
         mem_gb: 8,
     },
+    // Task #222 / E8-P qualification: admitted parallel owners parking via
+    // `sleep-for` and `accept-process-output` while Main stays runnable.
+    Scenario {
+        name: "parallel_select_sleep",
+        row: "soak_parallel_select.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_KIND", "sleep")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_select_accept",
+        row: "soak_parallel_select.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_KIND", "accept")],
+        gnu: false,
+        mem_gb: 8,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -54,6 +54,10 @@ pub(crate) enum ParkWait {
     Condition(ConditionId),
     /// `(thread-join THREAD)`.
     Join(ThreadKey),
+    /// Bounded `sleep-for` / `select-wait` park (`Wait::ParallelSelect`):
+    /// not interrupted by ordinary `thread-signal` (`src/thread.c:974-982`),
+    /// woken by OS I/O readiness, deadline expiry, or `Control::close()`.
+    Select { wait_end: std::time::Instant },
     /// Placeholder until E5.5 wires `NativePlan`: not interrupted by
     /// `thread-signal` (GNU `thread_select`, `src/thread.c:612-640`; Row 3).
     Native,
@@ -559,6 +563,9 @@ where
             ParkWait::Join(target) => {
                 control.begin_parallel_wait(owner_key, Wait::Join(target));
             }
+            ParkWait::Select { wait_end } => {
+                control.begin_parallel_wait(owner_key, Wait::ParallelSelect { wait_end });
+            }
             ParkWait::Native => control.begin_parallel_wait(owner_key, Wait::Native),
             ParkWait::Host(hk) => {
                 control.begin_parallel_wait(owner_key, Wait::HostRequest(hk));
@@ -601,6 +608,9 @@ where
             }
             ParkWait::Mutex(_) | ParkWait::Condition(_) | ParkWait::Join(_) => {
                 control.wait_parallel_parked(owner_key, &owner_wake, state.port)
+            }
+            ParkWait::Select { wait_end } => {
+                control.wait_parallel_select(owner_key, &owner_wake, wait_end)
             }
             ParkWait::Native | ParkWait::Host(_) => {
                 // Row 3: `thread-signal` does NOT wake `Wait::Native` or
@@ -1069,6 +1079,38 @@ impl Context {
         }
         self.deliver_parallel_turn_signal(key)?;
         Ok(Value::NIL)
+    }
+
+    /// Bounded `sleep-for` / `select-wait` inside a parallel owner's serial
+    /// turn (Task #222; mirrors Baton's `green_select_turn` and GNU's
+    /// `thread_select`, `src/thread.c:613-643`, `974-982`, `141-154`):
+    /// - Zero timeouts or `switch_refusal` return `SelectTurn::Block(wait_time)`
+    ///   without releasing the serial ticket.
+    /// - Positive timeouts park via `ParkWait::Select { wait_end }`, releasing
+    ///   the serial ticket while publishing private Lisp roots for GC, and
+    ///   waking on OS I/O readiness, deadline expiry, or `Control::close()`.
+    /// - Upon reacquiring a serial turn, runs GNU `post_acquire_global_lock`
+    ///   signal delivery (`deliver_parallel_turn_signal`).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn parallel_select_turn(
+        &mut self,
+        wait_time: std::time::Duration,
+    ) -> Result<super::super::SelectTurn, Flow> {
+        if wait_time.is_zero() || super::super::green::switch::switch_refusal(self).is_some() {
+            return Ok(super::super::SelectTurn::Block(wait_time));
+        }
+        let now = std::time::Instant::now();
+        let wait_end = now
+            .checked_add(wait_time)
+            .unwrap_or_else(|| now + std::time::Duration::from_secs(365 * 86_400));
+        let (key, outcome) =
+            self.parallel_park_in_turn("select-wait", ParkWait::Select { wait_end }, None)?;
+        if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
+            return Err(parallel_deadlock_flow(invariant));
+        }
+        self.deliver_parallel_turn_signal(key)?;
+        Ok(super::super::SelectTurn::Switched)
     }
 
     /// `(thread-join THREAD)` inside a parallel owner's serial turn (E5.3b D5,

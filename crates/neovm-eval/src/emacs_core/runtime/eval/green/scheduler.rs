@@ -123,6 +123,14 @@ pub(crate) enum Wait {
     /// A `thread_select` wait, ready on input, a scheduler event, or its
     /// absolute deadline. The scheduler watches I/O while no owner runs.
     Select { wait_end: Instant },
+    /// A parallel owner's bounded `sleep-for` / `select-wait` park
+    /// (`ParkWait::Select`): kept disjoint from Baton's `Wait::Select` so
+    /// Baton's `select_index`/`select_keys`/`pick()` remain Baton-only. Not
+    /// interrupted by ordinary `thread-signal` (`src/thread.c:974-982`), woken
+    /// by OS I/O readiness (`wake_selects_at`), deadline expiry
+    /// (`expire_deadlines`), or `Control::close()` (`E6-P4-I2(a)`), and counts
+    /// as a live progress source for D8 deadlock detection.
+    ParallelSelect { wait_end: Instant },
     /// A parallel owner's blocking native wait (`ParkWait::Native`, E5.3 Q3b /
     /// Row 3): not interrupted by `thread-signal`, and a live progress source
     /// that prevents D8 deadlock detection.
@@ -664,7 +672,11 @@ impl WaitMap {
             Wait::Condition(id) => {
                 self.condition_waiters.entry(id).or_default().insert(key);
             }
-            Wait::ParallelActive | Wait::Native | Wait::HostRequest(_) | Wait::Exited => {}
+            Wait::ParallelActive
+            | Wait::ParallelSelect { .. }
+            | Wait::Native
+            | Wait::HostRequest(_)
+            | Wait::Exited => {}
         }
     }
 
@@ -693,7 +705,11 @@ impl WaitMap {
                 }
                 Self::remove_waiter(&mut self.condition_waiters, id, key)
             }
-            Wait::ParallelActive | Wait::Native | Wait::HostRequest(_) | Wait::Exited => {}
+            Wait::ParallelActive
+            | Wait::ParallelSelect { .. }
+            | Wait::Native
+            | Wait::HostRequest(_)
+            | Wait::Exited => {}
         }
     }
 
@@ -798,7 +814,11 @@ impl WaitMap {
                         ));
                     }
                 }
-                Wait::ParallelActive | Wait::Native | Wait::HostRequest(_) | Wait::Exited => {}
+                Wait::ParallelActive
+                | Wait::ParallelSelect { .. }
+                | Wait::Native
+                | Wait::HostRequest(_)
+                | Wait::Exited => {}
             }
         }
         // Reverse direction: no index entry may name a key whose current wait
@@ -3274,6 +3294,7 @@ impl Control {
                 | Wait::Condition(_)
                 | Wait::Select { .. }
                 | Wait::ParallelActive
+                | Wait::ParallelSelect { .. }
                 | Wait::Native
                 | Wait::Exited,
             )
@@ -3645,23 +3666,24 @@ impl Control {
         );
         {
             let mut state = self.state();
-            let join_target_exited = matches!(
+            let immediate_wake = matches!(
                 wait,
                 Wait::Join(target)
                     if matches!(state.waits.get(&target), Some(Wait::Exited) | None)
-            );
+            ) || (state.closing
+                && matches!(wait, Wait::ParallelSelect { .. }));
             if let Some(parallel) = state
                 .participants
                 .get(&key)
                 .and_then(Participant::as_parallel)
             {
-                if join_target_exited {
+                if immediate_wake {
                     parallel.wake.wake();
                 } else {
                     parallel.wake.clear();
                 }
             }
-            if join_target_exited {
+            if immediate_wake {
                 Self::set_wait(&mut state, key, Wait::ParallelActive);
             } else {
                 Self::set_wait(&mut state, key, wait);
@@ -3719,6 +3741,30 @@ impl Control {
     pub(crate) fn registry_sizes_for_test(&self) -> (usize, usize) {
         let state = self.state();
         (state.waits.len(), state.participants.len())
+    }
+
+    /// Test-only: Baton `select_index` length and `WaitMap::verify()` status.
+    #[cfg(test)]
+    pub(crate) fn baton_select_index_health_for_test(&self) -> (usize, bool) {
+        let state = self.state();
+        (state.waits.select_len(), state.waits.verify().is_ok())
+    }
+
+    /// Test-only: whether `peers(ThreadKey::Main, now)` observes a Baton
+    /// `Peers::Sleeping(_)` peer.
+    #[cfg(test)]
+    pub(crate) fn main_sees_baton_sleeping_peer_for_test(&self, now: Instant) -> bool {
+        matches!(self.peers(ThreadKey::Main, now), Peers::Sleeping(_))
+    }
+
+    /// Test-only: inspect parallel-select tracking without exposing `ControlState`.
+    #[cfg(test)]
+    pub(crate) fn parallel_select_state_for_test(&self) -> (bool, Option<Instant>) {
+        let state = self.state();
+        (
+            Self::has_parallel_select_locked(&state),
+            Self::earliest_parallel_select_locked(&state),
+        )
     }
 
     /// Whether KEY has ended.
@@ -3800,7 +3846,7 @@ impl Control {
             return true;
         }
         Self::expire_deadlines(&mut state, now);
-        if state.waits.select_len() > 0
+        if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
             && let Some(Some(select)) = self.select.get()
             && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
         {
@@ -3970,6 +4016,16 @@ impl Control {
                     wake.wake();
                     false
                 }
+                // Ordinary `thread-signal` / scheduler wakes do NOT interrupt
+                // `Wait::ParallelSelect` early (`src/thread.c:974-982`), but
+                // `Control::close()` during runtime teardown MUST wake sleeping
+                // parallel owners promptly (`E6-P4-I2(a)` retire-by-wake).
+                Some(Wait::ParallelSelect { .. }) if state.closing => {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(state, key, Wait::ParallelActive);
+                    wake.wake();
+                    false
+                }
                 // `Wait::Native` and `Wait::HostRequest` are never interrupted
                 // by `thread-signal` or scheduler wakes (E5.3 Row 3); parallel
                 // owners never enter Baton's `ReadyQueue`.
@@ -3979,6 +4035,7 @@ impl Control {
                 Some(
                     Wait::Runnable
                     | Wait::ParallelActive
+                    | Wait::ParallelSelect { .. }
                     | Wait::Native
                     | Wait::Exited
                     | Wait::HostRequest(_),
@@ -3997,6 +4054,53 @@ impl Control {
         }
     }
 
+    /// Whether any registered parallel owner is currently parked in
+    /// `Wait::ParallelSelect`.
+    pub(crate) fn has_parallel_select_locked(state: &ControlState) -> bool {
+        state.participants.iter().any(|(key, participant)| {
+            participant.is_parallel()
+                && matches!(state.waits.get(key), Some(Wait::ParallelSelect { .. }))
+        })
+    }
+
+    /// Earliest deadline among registered parallel owners parked in
+    /// `Wait::ParallelSelect`, if any.
+    pub(crate) fn earliest_parallel_select_locked(state: &ControlState) -> Option<Instant> {
+        state
+            .participants
+            .iter()
+            .filter_map(|(key, participant)| {
+                participant.is_parallel().then_some(())?;
+                match state.waits.get(key) {
+                    Some(Wait::ParallelSelect { wait_end }) => Some(*wait_end),
+                    _ => None,
+                }
+            })
+            .min()
+    }
+
+    /// Wake parallel owners parked in `Wait::ParallelSelect` whose deadline has
+    /// elapsed (or all of them when `all` is `true`, e.g. on OS I/O readiness).
+    fn wake_parallel_selects_locked(state: &mut ControlState, now: Instant, all: bool) {
+        let keys: Vec<(ThreadKey, OwnerWake)> = state
+            .participants
+            .iter()
+            .filter_map(|(&key, participant)| {
+                let parallel = participant.as_parallel()?;
+                match state.waits.get(&key) {
+                    Some(Wait::ParallelSelect { wait_end }) if all || *wait_end <= now => {
+                        Some((key, parallel.wake.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (key, wake) in keys {
+            Self::set_wait(state, key, Wait::ParallelActive);
+            wake.wake();
+        }
+    }
+
     /// Move threads whose deadline passed into the ready queue, EARLIEST
     /// DEADLINE FIRST. The index is keyed by `(wait_end, ThreadKey)`, so the
     /// expired set comes out in exactly the order the independent per-thread
@@ -4009,6 +4113,7 @@ impl Control {
             }
             Self::wake_locked(state, deadline.key);
         }
+        Self::wake_parallel_selects_locked(state, now, false);
     }
 
     /// Readiness wakes every selecting owner. Expired deadlines admit first
@@ -4026,6 +4131,7 @@ impl Control {
         while let Some(key) = state.waits.select_keys.first().copied() {
             Self::wake_locked(state, key);
         }
+        Self::wake_parallel_selects_locked(state, now, true);
     }
 
     pub(crate) fn pick_acquire(state: &mut ControlState) -> Option<NativeTurn> {
@@ -4129,6 +4235,7 @@ impl Control {
                     Some(
                         Wait::Runnable
                         | Wait::ParallelActive
+                        | Wait::ParallelSelect { .. }
                         | Wait::Native
                         | Wait::Join(_)
                         | Wait::Mutex(_)
@@ -4640,7 +4747,7 @@ impl Control {
     /// immediately eligible to run right now (after polling non-blocking select
     /// readiness and expiring elapsed deadlines).
     pub(super) fn has_eligible_owner_now(&self, state: &mut ControlState) -> bool {
-        if state.waits.select_len() > 0
+        if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
             && crate::emacs_core::eval::process_hooks::select_wait_until(*select, Instant::now())
         {
@@ -4972,6 +5079,44 @@ impl Control {
         }
     }
 
+    /// Wait for a parallel owner parked in `Wait::ParallelSelect { wait_end }`
+    /// after returning its serial ticket. Wakes on OS I/O readiness
+    /// (`wake_selects_at`), deadline expiry (`expire_deadlines` or local
+    /// `wait_end`), or `Control::close()` (`E6-P4-I2(a)` retire-by-wake).
+    ///
+    /// A bounded `Wait::ParallelSelect` owner is a live progress source, never
+    /// deadlock-parked, so this loop does not run D8 deadlock detection.
+    pub(crate) fn wait_parallel_select(
+        &self,
+        key: ThreadKey,
+        wake: &OwnerWake,
+        wait_end: Instant,
+    ) -> ParallelWaitOutcome {
+        loop {
+            if wake.try_take() || self.lifecycle() == Lifecycle::Closing {
+                break;
+            }
+            let now = Instant::now();
+            if now >= wait_end {
+                break;
+            }
+            {
+                let state = self.state();
+                if state.closing
+                    || !matches!(state.waits.get(&key), Some(Wait::ParallelSelect { .. }))
+                {
+                    break;
+                }
+            }
+            let remaining = wait_end.saturating_duration_since(now);
+            if wake.wait_timeout(remaining) {
+                break;
+            }
+        }
+        self.end_parallel_wait(key);
+        ParallelWaitOutcome::Woken
+    }
+
     /// QD1 typed check: validate that `right` matches the scheduler's current
     /// era state (`EraOpen` requires `TurnRight::Era`; `SoloActive` requires
     /// `TurnRight::Solo`).
@@ -5058,7 +5203,7 @@ impl Control {
                 select.map(crate::emacs_core::eval::process_hooks::SelectArmGuard::arm);
             let deadline = {
                 let mut state = self.state();
-                if state.waits.select_len() > 0
+                if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
                     && crate::emacs_core::eval::process_hooks::select_wait_until(
                         *select,
@@ -5651,7 +5796,7 @@ impl Control {
             }
             let action = {
                 let mut state = self.state();
-                if state.waits.select_len() > 0
+                if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
                     && crate::emacs_core::eval::process_hooks::select_wait_until(
                         *select,
@@ -5691,12 +5836,20 @@ impl Control {
                             }
                         } else {
                             let main_excluded = Self::main_excluded(&state);
-                            let next_deadline = state
+                            let baton_deadline = state
                                 .waits
                                 .select_index
                                 .keys()
                                 .find(|d| !(d.key == ThreadKey::Main && main_excluded))
                                 .map(|d| d.wait_end);
+                            let parallel_deadline =
+                                select.and_then(|_| Self::earliest_parallel_select_locked(&state));
+                            let next_deadline = match (baton_deadline, parallel_deadline) {
+                                (Some(a), Some(b)) => Some(a.min(b)),
+                                (Some(a), None) => Some(a),
+                                (None, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
                             if let Some(deadline) = next_deadline {
                                 Action::WaitDeadline(deadline)
                             } else if state.physical.get(&ThreadKey::Main)

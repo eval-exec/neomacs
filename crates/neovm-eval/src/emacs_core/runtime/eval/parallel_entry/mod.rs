@@ -39,3 +39,6 @@ mod legacy_jit_withdrawal_tests;
 #[cfg(test)]
 #[path = "../tests/owner_slab_lease_test.rs"]
 mod owner_slab_lease_tests;
+#[cfg(test)]
+#[path = "tests/parallel_select_wait_test.rs"]
+mod parallel_select_wait_tests;

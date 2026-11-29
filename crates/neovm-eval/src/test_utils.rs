@@ -994,11 +994,17 @@ mod unit_runtime {
                     // global lock before the timeout block, and
                     // `post_acquire_global_lock` (:141-154) delivers a pending
                     // thread-signal when the select returns.
-                    ctx.sim_release_point(crate::emacs_core::threads::SimReleasePoint::Select)?;
+                    if !ctx.in_active_serial_turn() {
+                        ctx.sim_release_point(crate::emacs_core::threads::SimReleasePoint::Select)?;
+                    }
                     if !sleep_for.is_zero() {
                         std::thread::sleep(sleep_for);
                     }
-                    ctx.deliver_pending_sim_signal()?;
+                    if ctx.in_active_serial_turn() {
+                        ctx.deliver_current_turn_signal()?;
+                    } else {
+                        ctx.deliver_pending_sim_signal()?;
+                    }
                 }
                 Ok(())
             }

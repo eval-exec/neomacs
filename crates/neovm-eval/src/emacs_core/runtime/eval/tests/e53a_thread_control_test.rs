@@ -416,12 +416,12 @@ fn e53a_q6a_unbridged_blocking_builtins_fail_loudly_in_serial_turn() {
                 "unbridged (thread-join) in serial turn must fail loudly, got: {join_out}"
             );
             assert!(
-                sleep_out.contains("sleep-for cannot fall through"),
-                "Blocker 3: (sleep-for) in serial turn must fail loudly, got: {sleep_out}"
+                sleep_out.contains("select-wait called in an unbridged parallel serial turn"),
+                "unbridged (sleep-for) in serial turn must fail loudly, got: {sleep_out}"
             );
             assert!(
-                select_out.contains("select wait cannot fall through"),
-                "Blocker 3: green_select_switch in serial turn must fail loudly, got: {select_out}"
+                select_out.contains("select-wait called in an unbridged parallel serial turn"),
+                "unbridged green_select_switch in serial turn must fail loudly, got: {select_out}"
             );
             assert!(
                 sim_out.contains("sim_release_point cannot run"),

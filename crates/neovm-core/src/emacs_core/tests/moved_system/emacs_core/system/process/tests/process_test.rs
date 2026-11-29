@@ -22093,6 +22093,95 @@ fn gnutls_nonblocking_pending_handshake_does_not_busy_spin_command_input_wait() 
     server.finish();
 }
 
+/// Regression (Task #222 r4): a pending `TlsHandshakeOwner::NonBlockingAsync`
+/// handshake serviced ONLY through non-contended `WaitProcessService::Poll`
+/// (`poll_process_output_for_service_request`) must advance to stage 9
+/// (`BecameReady`) and record serviced activity.
+#[cfg(unix)]
+#[test]
+fn task222_nonblocking_tls_handshake_advances_on_noncontended_poll() {
+    use crate::emacs_core::moved_system::tls_tests_runtime_test_rs::loopback;
+    use std::net::TcpListener;
+
+    crate::test_utils::init_test_tracing();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind gated TLS peer");
+    let port = listener.local_addr().expect("local addr").port();
+    let server_cfg = build_loopback_rustls_server_config();
+
+    let server = TestServerHandle::spawn(listener, move |listener, gate| {
+        let (mut stream, _) = listener.accept().expect("accept client");
+        if !gate.wait_for(1) {
+            return;
+        }
+        let mut conn =
+            rustls::ServerConnection::new(std::sync::Arc::clone(&server_cfg)).expect("server conn");
+        drive_rustls_server_handshake(&mut conn, &mut stream);
+        gate.wait_done();
+        drop(conn);
+        drop(stream);
+    });
+
+    let ca_pem = loopback::resources().join("ca.pem");
+    let mut ev = crate::test_utils::runtime_startup_context();
+
+    let boot = ev
+        .eval_str(&format!(
+            r#"
+(progn
+  (setq test-poll-tls-proc
+        (make-network-process :name "poll-tls" :host "127.0.0.1" :service {port}
+                              :nowait t :noquery t :sentinel #'ignore))
+  (while (eq (process-status test-poll-tls-proc) 'connect)
+    (accept-process-output test-poll-tls-proc 0.05))
+  (gnutls-boot test-poll-tls-proc 'gnutls-x509pki
+               '(:hostname "localhost" :trustfiles ("{ca}"))))
+"#,
+            port = port,
+            ca = ca_pem.display()
+        ))
+        .expect("start non-blocking gnutls-boot");
+    assert_eq!(boot, Value::symbol("gnutls-e-again"));
+    assert_eq!(
+        ev.eval_str("(gnutls-get-initstage test-poll-tls-proc)")
+            .expect("initstage before poll"),
+        Value::fixnum(8)
+    );
+
+    // Release server to complete the TLS handshake, then service ONLY through
+    // non-contended `WaitProcessService::Poll` (`service_wait_request_once_outcome`
+    // -> `poll_process_output_for_service_request`).
+    server.advance_to(1);
+    let request = crate::emacs_core::wait::WaitRequest::service_once(false);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut observed_serviced = false;
+    while Instant::now() < deadline {
+        let outcome = ev
+            .service_wait_request_once_outcome(&request)
+            .expect("non-contended WaitProcessService::Poll service_wait_request_once_outcome");
+        if outcome.ran_process_callbacks() {
+            observed_serviced = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let stage_after = ev
+        .eval_str("(gnutls-get-initstage test-poll-tls-proc)")
+        .expect("initstage after poll");
+    let _ = ev.eval_str("(delete-process test-poll-tls-proc)");
+
+    assert!(
+        observed_serviced,
+        "non-contended WaitProcessService::Poll must advance NonBlockingAsync TLS handshake and record serviced activity (stage_after={stage_after:?})"
+    );
+    assert_eq!(
+        stage_after,
+        Value::fixnum(9),
+        "NonBlockingAsync TLS handshake must reach GnutlsInitStage::Ready (9) via non-contended Poll"
+    );
+    server.finish();
+}
+
 /// Regression (#14790 MEDIUM-2): initial non-blocking `gnutls-boot` against a
 /// non-TLS peer returns GNU's protocol error code `-15`
 /// (`GNUTLS_E_UNEXPECTED_PACKET`), leaves the process open at stage 8, and a
