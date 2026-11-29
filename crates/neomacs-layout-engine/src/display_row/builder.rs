@@ -2860,7 +2860,9 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         self.glyph_measurer
             .as_deref()
             .map(DisplayGlyphMeasurer::glyph_advance_quantization)
-            .unwrap_or(crate::glyph_advance::GlyphAdvanceQuantization::SnapToIntegerPixels)
+            // Without a font measurer there is no GUI frame policy to consult;
+            // this logical/terminal path retains its pre-policy pixel widths.
+            .unwrap_or(crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels)
     }
 
     fn area_index(&self) -> usize {
