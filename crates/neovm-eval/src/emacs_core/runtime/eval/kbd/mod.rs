@@ -286,12 +286,19 @@ fn decode_event_modifier_list(list: &Value) -> Result<KeyEvent, String> {
                             modifier.set(&mut mods);
                             cursor = pair_cdr;
                         } else {
-                            // Not a modifier — this symbol IS the base event
-                            // and cdr should be nil.
-                            if pair_cdr.is_nil() {
-                                return Ok(apply_mods_to_event(decode_symbol_event(name)?, mods));
-                            }
-                            return Err(format!("unknown modifier in event list: {name}"));
+                            // Not a modifier — this symbol is the base event.
+                            // A nil cdr is a plain base event `(BASE-EVENT)`.
+                            // A non-nil cdr is a GNU positioned event,
+                            // `(EVENT-SYMBOL . POSITION-DATA)` such as
+                            // `(mouse-1 (WINDOW POS (X . Y) TIMESTAMP))` or
+                            // `(C-mouse-1 (WINDOW POS ...))` (src/keyboard.c
+                            // make_lispy_event). The CAR symbol is the key
+                            // event and the position is not part of the keymap
+                            // lookup, so resolve the base event to the CAR.
+                            // This lets `key-binding` find the base binding
+                            // (e.g. `mouse-1` -> `mouse-set-point`) instead of
+                            // returning nil.
+                            return Ok(apply_mods_to_event(decode_symbol_event(name)?, mods));
                         }
                     }
                     ValueKind::Fixnum(n) => {
