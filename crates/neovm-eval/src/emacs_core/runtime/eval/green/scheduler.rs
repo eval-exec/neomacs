@@ -3535,6 +3535,16 @@ impl Control {
         {
             let mut state = self.state();
             Self::set_wait(&mut state, key, Wait::Exited);
+            state.physical.remove(&key);
+            let joiners: Vec<ThreadKey> = state
+                .waits
+                .join_waiters
+                .get(&key)
+                .map(|set| set.iter().copied().collect())
+                .unwrap_or_default();
+            for joiner in joiners {
+                Self::wake_locked(&mut state, joiner);
+            }
             Self::remove_key(&mut state, key);
             self.sync_parallel_count(&state);
         }

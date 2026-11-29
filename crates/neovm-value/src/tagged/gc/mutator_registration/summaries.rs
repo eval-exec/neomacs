@@ -58,9 +58,11 @@ pub struct StoppedSummaries<'era> {
     registry: &'era Registry,
     gate: RegistryGuard<'era>,
     /// True when minted through `AllStopped::summaries` (`under_stop`), where
-    /// unactivated `StartingStopped` permits outside `gate.rendezvous.frozen`
-    /// have no image and zero debt, matching `verify_stopped` and
-    /// `ImageSession::take`.
+    /// `StartingStopped` entries outside `gate.rendezvous.frozen` (both
+    /// unactivated `EntryPhase::Starting` permits and permits activated during
+    /// a non-`Idle` rendezvous phase as `EntryPhase::Running` +
+    /// `Mode::StartingStopped`) have never run, hold no image, and carry zero
+    /// debt, matching `verify_stopped` and `ImageSession::take`.
     under_stop: bool,
     _thread: PhantomData<Rc<()>>,
 }
@@ -98,14 +100,14 @@ impl<'era> StoppedSummaries<'era> {
         Self::from_gate(registry, gate, true)
     }
 
-    fn is_unactivated_under_stop(
+    fn is_starting_stopped_under_stop(
         gate: &RegistryState,
         entry: &MutatorEntry,
         state: &EntryState,
     ) -> bool {
         entry.key.owner != 0
             && !gate.rendezvous.frozen.contains(&entry.key)
-            && state.phase == EntryPhase::Starting
+            && matches!(state.phase, EntryPhase::Starting | EntryPhase::Running)
             && state.rendezvous.mode == rendezvous::Mode::StartingStopped
             && state.image.is_none()
             && !state.run_loan
@@ -119,16 +121,19 @@ impl<'era> StoppedSummaries<'era> {
         under_stop: bool,
     ) -> Result<Self, RegistrationError> {
         // Outside a stop, do not filter out Running, Starting, loaned or
-        // missing entries. Under a stop, an unactivated `StartingStopped`
-        // permit outside `frozen` has never run, holds no image, and has zero
-        // debt (matching `verify_stopped` and `ImageSession::take`).
+        // missing entries. Under a stop, a `StartingStopped` entry outside
+        // `frozen` (whether still `EntryPhase::Starting` or activated into
+        // `EntryPhase::Running` + `Mode::StartingStopped` while the stop was
+        // active) cannot obtain a run slice or publish until `finish_debt`
+        // opens `Idle`, so it has never run, holds no image, and has zero debt
+        // (matching `verify_stopped` and `ImageSession::take`).
         for entry in &gate.entries {
             if entry.cancelled_start.load(Ordering::Acquire) {
                 continue;
             }
             registry.validate(&gate, entry.key)?;
             let state = lock_entry(registry, entry)?;
-            if under_stop && Self::is_unactivated_under_stop(&gate, entry, &state) {
+            if under_stop && Self::is_starting_stopped_under_stop(&gate, entry, &state) {
                 continue;
             }
             if !matches!(
@@ -185,7 +190,7 @@ impl<'era> StoppedSummaries<'era> {
                 continue;
             }
             let state = lock_entry(self.registry, entry)?;
-            if self.under_stop && Self::is_unactivated_under_stop(&self.gate, entry, &state) {
+            if self.under_stop && Self::is_starting_stopped_under_stop(&self.gate, entry, &state) {
                 continue;
             }
             let image = state

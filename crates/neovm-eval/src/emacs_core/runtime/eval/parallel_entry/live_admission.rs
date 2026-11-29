@@ -1001,6 +1001,18 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
     'service: 'scope,
     'heap: 'scope,
 {
+    // Reap already-finished owner OS threads before spawning new ones so
+    // long-lived eras with repeated spawn/join rounds do not accumulate
+    // unjoined pthread stacks/descriptors and hit EAGAIN (`WouldBlock`).
+    let mut i = 0;
+    while i < owner_handles.len() {
+        if owner_handles[i].is_finished() {
+            let handle = owner_handles.swap_remove(i);
+            let _ = handle.join();
+        } else {
+            i += 1;
+        }
+    }
     let queued: Vec<PendingOwnerSpawn> = {
         let mut guard = pending_spawns
             .lock()
@@ -1012,7 +1024,16 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
             // Dropping `req.registered` calls `control.unregister_parallel(key)`.
             continue;
         }
-        let permit = match era.register(req.owner_id, OWNER_ROOT_CAPACITY) {
+        // `era.register` acquires the registry gate via non-blocking `try_lock`,
+        // which returns transient `RegistrationError::Busy` whenever another
+        // admitted owner briefly holds the gate (activating, publishing,
+        // leaving native, or retiring). Retry transient `Busy` on the keeper
+        // thread (which holds no registry guard here) instead of dropping the
+        // owner spawn on contention.
+        let permit = match super::driver_core::retry_contended(
+            |error| error == RegistrationError::Busy,
+            || era.register(req.owner_id, OWNER_ROOT_CAPACITY),
+        ) {
             Ok(permit) => permit,
             Err(error) => {
                 tracing::error!(
@@ -1020,7 +1041,8 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
                     ?error,
                     "keeper failed to register admitted parallel owner"
                 );
-                // Dropping `req.registered` unregisters the participant cleanly.
+                // Dropping `req.registered` unregisters the participant cleanly
+                // and wakes any joiners waiting on this thread.
                 continue;
             }
         };

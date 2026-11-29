@@ -1601,3 +1601,35 @@ fn e6p4_row16_byte_compiled_subrs_survive_era_open_rollback() {
         }
     });
 }
+
+/// Regression for Bug #2 (E8-P.3 2-owner GEN1 spawn contention):
+/// If `Control::unregister_parallel(key)` runs while another thread is already
+/// parked in `Wait::Join(key)` (e.g. a spawn aborted during `Closing` or after
+/// a non-retryable registration error), `unregister_parallel` MUST wake all
+/// `join_waiters` for `key` rather than stranding them in `Wait::Join(key)`
+/// where deadlock detection raises a spurious `"All threads are blocked"`.
+#[test]
+fn unregister_parallel_wakes_join_waiters() {
+    use crate::emacs_core::eval::green::{ThreadKey, Wait};
+
+    let mut ctx = green_context(true);
+    let control = ctx.green_control();
+    let joiner = ThreadKey::Main;
+    let target = ThreadKey::from_id(77);
+    let _ = control.register_parallel(target);
+
+    // Simulate Main parking in `Wait::Join(target)`.
+    control.set_main_wait_for_test(Wait::Join(target));
+    assert!(!control.exited(target));
+
+    // Unregistering `target` MUST transition `target` to `Exited` AND wake
+    // `joiner` out of `Wait::Join(target)` into `Wait::Runnable`.
+    control.unregister_parallel(target);
+    assert!(control.exited(target));
+    assert_eq!(
+        control.wait_of(joiner),
+        Some(Wait::Runnable),
+        "unregister_parallel must wake Wait::Join(target) joiners"
+    );
+    ctx.green_teardown();
+}

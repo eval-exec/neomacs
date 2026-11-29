@@ -2022,3 +2022,69 @@ fn e7p2_switch_refusal_skips_between_commands_fairness_without_error() {
         ctx.green_teardown();
     });
 }
+
+/// P0 regression (E8-P.3 2-owner GEN1 + GC hang on main 61b6552a73):
+/// Repeatedly spawning 2 admitted GEN1 parallel owners via
+/// `neomacs-make-parallel-thread` with cons allocation, a shared mutex, and
+/// forced collections must complete without stalling when Owner 2 activates
+/// while the keeper is holding a stop for Owner 1.
+#[test]
+fn nmut_two_admitted_owners_with_gc_complete_without_stall() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        ctx.set_variable("noninteractive", Value::T);
+        let result = eval_printed(
+            &mut ctx,
+            r#"(condition-case err
+                   (progn
+                     (setq nmut-reg-m (make-mutex "nmut-reg-m"))
+                     (setq nmut-reg-seen nil)
+                     (setq nmut-reg-all-par t)
+                     (setq nmut-reg-ok t)
+                     (setq nmut-reg-gcs0 gcs-done)
+                     (setq nmut-reg-round 0)
+                     (while (< nmut-reg-round 100)
+                       (setq nmut-reg-seen nil)
+                       (let ((t0 (neomacs-make-parallel-thread
+                                  (lambda ()
+                                    (let ((acc nil) (j 0))
+                                      (while (< j 100)
+                                        (setq acc (cons (cons 1 2) nil))
+                                        (setq j (+ j 1)))
+                                      (mutex-lock nmut-reg-m)
+                                      (setq nmut-reg-seen (cons 0 nmut-reg-seen))
+                                      (mutex-unlock nmut-reg-m)
+                                      0))
+                                  "nmut-reg-0"))
+                             (t1 (neomacs-make-parallel-thread
+                                  (lambda ()
+                                    (let ((acc nil) (j 0))
+                                      (while (< j 100)
+                                        (setq acc (cons (cons 1 2) nil))
+                                        (setq j (+ j 1)))
+                                      (mutex-lock nmut-reg-m)
+                                      (setq nmut-reg-seen (cons 1 nmut-reg-seen))
+                                      (mutex-unlock nmut-reg-m)
+                                      1))
+                                  "nmut-reg-1")))
+                         (if (null (neomacs-thread-parallel-p t0))
+                             (setq nmut-reg-all-par nil))
+                         (if (null (neomacs-thread-parallel-p t1))
+                             (setq nmut-reg-all-par nil))
+                         (let ((r0 (thread-join t0))
+                               (r1 (thread-join t1)))
+                           (if (and (eq nmut-reg-ok t) (null (= (length nmut-reg-seen) 2)))
+                               (setq nmut-reg-ok (list 'bad nmut-reg-round nmut-reg-seen r0 r1 (thread-last-error))))))
+                       (if (= (% nmut-reg-round 10) 0)
+                           (garbage-collect))
+                       (setq nmut-reg-round (+ nmut-reg-round 1)))
+                     (list nmut-reg-all-par nmut-reg-ok (> gcs-done nmut-reg-gcs0)))
+                 (error (list 'caught nmut-reg-round err)))"#,
+        );
+        assert_eq!(
+            result, "(t t t)",
+            "all spawned owners must be admitted parallel, record both ids, and run forced GCs"
+        );
+        ctx.green_teardown();
+    });
+}
