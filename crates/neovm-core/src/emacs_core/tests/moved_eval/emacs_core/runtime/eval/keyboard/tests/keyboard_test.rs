@@ -3223,3 +3223,35 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
         "the double-click modifier precedes the drag modifier"
     );
 }
+
+#[test]
+fn double_down_mouse_fallback_preserves_unstripped_command_keys_for_interactive_e() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let result = eval
+        .eval_str(
+            r#"(let ((map (make-sparse-keymap))
+                     (posn (list (selected-window) 1 '(0 . 0) 0))
+                     (got nil))
+                 (define-key map [down-mouse-1]
+                   (lambda (ev)
+                     (interactive "e")
+                     (setq got
+                           (list (car ev)
+                                 (event-modifiers ev)
+                                 (mapcar #'car-safe (append (this-command-keys-vector) nil))
+                                 (mapcar #'car-safe (append (this-single-command-keys) nil))
+                                 (mapcar #'car-safe (append (this-single-command-raw-keys) nil))
+                                 (car-safe last-command-event)
+                                 (car-safe last-input-event)
+                                 (car-safe last-nonmenu-event)))))
+                 (let ((overriding-local-map map))
+                   (execute-kbd-macro (vector (list 'double-down-mouse-1 posn 2))))
+                 got)"#,
+        )
+        .expect("double-down-mouse-1 fallback eval");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result),
+        "(double-down-mouse-1 (double down) (double-down-mouse-1) (double-down-mouse-1) (double-down-mouse-1) down-mouse-1 double-down-mouse-1 down-mouse-1)"
+    );
+}

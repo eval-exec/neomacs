@@ -1265,21 +1265,63 @@ impl KeyboardRuntime {
     }
 
     pub(crate) fn push_key_sequence_input_event(&mut self, event: Value) {
+        let was_empty = self.kboard.current_key_sequence.raw_events().is_empty();
         self.kboard.current_key_sequence.push_input_event(event);
+        if was_empty {
+            self.kboard.command_keys.clear();
+        }
+        self.kboard.command_keys.push(event);
+        self.kboard.raw_command_keys = self.kboard.current_key_sequence.raw_events().to_vec();
     }
 
     pub(crate) fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
+        let old_translated = self.kboard.current_key_sequence.translated_events();
+        if events == old_translated {
+            return;
+        }
+        // Preserve any prefix elements that diverged from `translated_events`
+        // only because of mouse modifier fallback (`double-down-mouse-1` ->
+        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
+        let shared_prefix = old_translated
+            .iter()
+            .zip(events.iter())
+            .take_while(|(old, new)| old == new)
+            .count()
+            .min(self.kboard.command_keys.len());
+        self.kboard.command_keys.truncate(shared_prefix);
+        self.kboard
+            .command_keys
+            .extend_from_slice(&events[shared_prefix..]);
+        self.kboard
+            .current_key_sequence
+            .replace_translated_events(events);
+    }
+
+    /// Replace only `keybuf` (`translated_events`) after mouse modifier
+    /// reduction (`double`/`triple`/`drag` -> simpler click), keeping
+    /// `command_keys` (`this-command-keys-vector` / `(interactive "e")`)
+    /// unstripped as in GNU `read_key_sequence` (`src/keyboard.c:11654-11673`).
+    pub(crate) fn rewrite_key_sequence_mouse_fallback(&mut self, events: Vec<Value>) {
         self.kboard
             .current_key_sequence
             .replace_translated_events(events);
     }
 
     pub(crate) fn rewrite_key_sequence_events(&mut self, events: Vec<Value>) {
+        self.kboard.command_keys = events.clone();
+        self.kboard.raw_command_keys = events.clone();
         self.kboard.current_key_sequence.replace_events(events);
     }
 
     pub(crate) fn key_sequence_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
         self.kboard.current_key_sequence.snapshot()
+    }
+
+    pub(crate) fn command_keys_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
+        (
+            self.kboard.command_keys.clone(),
+            self.kboard.current_key_sequence.raw_events().to_vec(),
+        )
     }
 
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {

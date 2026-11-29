@@ -2451,8 +2451,9 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn publish_current_key_sequence_as_command_keys(&mut self) {
-        let (translated, raw) = self.command_loop.keyboard.key_sequence_snapshot();
-        self.command_loop.set_command_key_sequences(translated, raw);
+        let (command_keys, raw) = self.command_loop.keyboard.command_keys_snapshot();
+        self.command_loop
+            .set_command_key_sequences(command_keys, raw);
     }
 
     #[doc(hidden)]
@@ -4334,7 +4335,8 @@ impl crate::emacs_core::eval::Context {
             // `last-nonmenu-event` takes the translated event -- matching GNU,
             // where reading an unbound `<return>` yields
             // last-input-event=return but last-nonmenu-event=13.
-            if !menu_event_in_sequence && let Some(translated_last) = translated_events.last() {
+            let was_menu_event_in_sequence = menu_event_in_sequence;
+            if !was_menu_event_in_sequence && let Some(translated_last) = translated_events.last() {
                 self.record_nonmenu_input_event(*translated_last);
             }
             menu_event_in_sequence = false;
@@ -4429,7 +4431,16 @@ impl crate::emacs_core::eval::Context {
                             );
                             self.command_loop
                                 .keyboard
-                                .rewrite_key_sequence_translation(events.clone());
+                                .rewrite_key_sequence_mouse_fallback(events.clone());
+                            // GNU `keyboard.c:11654-11673` stores the
+                            // simplified mouse event in `keybuf` and
+                            // `last_nonmenu_event` while keeping the
+                            // unstripped event in `this_command_keys`.
+                            if !was_menu_event_in_sequence
+                                && let Some(rewritten_last) = events.last()
+                            {
+                                self.record_nonmenu_input_event(*rewritten_last);
+                            }
                             translated_events = events;
                             resolved = rewritten_resolution;
                             binding = ReadCommandBinding::from_resolution(resolved);
@@ -4504,9 +4515,8 @@ impl crate::emacs_core::eval::Context {
                         );
                         self.restore_delayed_selection_event(&mut delayed_selection_event);
                         self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-                        let (translated, raw) = self.command_loop.keyboard.key_sequence_snapshot();
-                        self.command_loop
-                            .set_command_key_sequences(translated.clone(), raw);
+                        let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
+                        self.publish_current_key_sequence_as_command_keys();
                         return Ok((translated, binding));
                     }
                     if self.translate_upper_case_key_bindings_enabled()
@@ -4527,9 +4537,8 @@ impl crate::emacs_core::eval::Context {
                     );
                     self.restore_delayed_selection_event(&mut delayed_selection_event);
                     self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-                    let (translated, raw) = self.command_loop.keyboard.key_sequence_snapshot();
-                    self.command_loop
-                        .set_command_key_sequences(translated.clone(), raw);
+                    let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
+                    self.publish_current_key_sequence_as_command_keys();
                     return Ok((translated, binding));
                 }
             }
@@ -4554,7 +4563,13 @@ impl crate::emacs_core::eval::Context {
                 // command bound under the menu keymap.  Without it, the down
                 // event only selects the keymap and the following mouse-3
                 // release reads as an unbound key -- the M-CTXMENU report.
-                let sequence_snapshot = self.command_loop.keyboard.key_sequence_snapshot();
+                let sequence_snapshot = self
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .current_key_sequence
+                    .clone();
+                let command_keys_snapshot = self.command_loop.keyboard.kboard.command_keys.clone();
                 match self.read_char_x_menu_prompt(prefix_keymap)? {
                     // GNU: the user rejected the menu, so `read_char` returns
                     // Qt and `read_key_sequence` returns -1
@@ -4580,13 +4595,8 @@ impl crate::emacs_core::eval::Context {
                     // passes over the completed sequence without reading
                     // another event.
                     Some(selection) => {
-                        let (translated_snapshot, raw_snapshot) = sequence_snapshot;
-                        self.command_loop
-                            .keyboard
-                            .rewrite_key_sequence_events(raw_snapshot);
-                        self.command_loop
-                            .keyboard
-                            .rewrite_key_sequence_translation(translated_snapshot);
+                        self.command_loop.keyboard.kboard.current_key_sequence = sequence_snapshot;
+                        self.command_loop.keyboard.kboard.command_keys = command_keys_snapshot;
                         self.command_loop
                             .keyboard
                             .push_key_sequence_input_event(selection);
@@ -4620,9 +4630,8 @@ impl crate::emacs_core::eval::Context {
             );
             self.restore_delayed_selection_event(&mut delayed_selection_event);
             self.restore_key_sequence_current_buffer(&mut saved_current_buffer);
-            let (translated, raw) = self.command_loop.keyboard.key_sequence_snapshot();
-            self.command_loop
-                .set_command_key_sequences(translated.clone(), raw);
+            let (translated, _) = self.command_loop.keyboard.key_sequence_snapshot();
+            self.publish_current_key_sequence_as_command_keys();
             return Ok((translated, binding));
         }
     }
