@@ -26,6 +26,11 @@
 //!                fail the row, not pass as N-mutator evidence. GEN1 only:
 //!                GEN0 refuses parallel admission (`GenerationalDisabled`),
 //!                so a `gen0` run of these rows is a negative-refusal check.
+//!   parallelverify
+//!                parallel + `NEOVM_GC_VERIFY_GENERATIONAL=1`: the verified
+//!                N-mutator arm (E8-P.4). Same admission requirement as
+//!                `parallel`, with the collector's generational verification
+//!                on, so a stop the verifier would reject fails the cell.
 //!
 //! Every arm run must print the same `state=` digest as the same-seed Sim
 //! reference; scenarios marked `gnu` additionally run the same row under the
@@ -227,6 +232,96 @@ const SCENARIOS: &[Scenario] = &[
         gnu: false,
         mem_gb: 8,
     },
+    // E8-P.4 stress dimensions: owners {2,4} x workload mix. Each mix targets
+    // a different part of the contract: `cons` is the known-good allocation
+    // baseline, `gc` forces collections inside owners while peers run (the
+    // traced-stop path), and `call` runs interpreter/JIT code in every owner.
+    // Run under `parallel` and `parallelverify` for the gen1/gen1verify
+    // columns; the row asserts admission under either.
+    Scenario {
+        name: "parallel_stress_2_cons",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "cons")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_cons",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "cons")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_gc",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "gc")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_gc",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "gc")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_call",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "call")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_call",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "call")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_prin1",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "prin1")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_prin1",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "prin1")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_backtrace",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "backtrace")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_backtrace",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "backtrace")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_serial",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "serial")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_serial",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "serial")],
+        gnu: false,
+        mem_gb: 8,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -237,6 +332,7 @@ enum Arm {
     Gen0,
     InlineOff,
     Parallel,
+    ParallelVerify,
 }
 
 impl Arm {
@@ -248,9 +344,10 @@ impl Arm {
             "gen0" => Arm::Gen0,
             "inlineoff" => Arm::InlineOff,
             "parallel" => Arm::Parallel,
-            other => {
-                panic!("unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff|parallel)")
-            }
+            "parallelverify" => Arm::ParallelVerify,
+            other => panic!(
+                "unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff|parallel|parallelverify)"
+            ),
         }
     }
 
@@ -262,6 +359,7 @@ impl Arm {
             Arm::Gen0 => "gen0",
             Arm::InlineOff => "inlineoff",
             Arm::Parallel => "parallel",
+            Arm::ParallelVerify => "parallelverify",
         }
     }
 
@@ -304,6 +402,14 @@ impl Arm {
                 // set the GC knob; the row asserts the admission itself.
                 command.env("NEOVM_THREADS", "green");
                 command.env("SOAK_PARALLEL", "1");
+            }
+            Arm::ParallelVerify => {
+                // The verified column of the E8-P.4 grid: admission is
+                // required exactly as in `parallel`, with the collector's
+                // generational verification on.
+                command.env("NEOVM_THREADS", "green");
+                command.env("SOAK_PARALLEL", "1");
+                command.env("NEOVM_GC_VERIFY_GENERATIONAL", "1");
             }
         }
     }
