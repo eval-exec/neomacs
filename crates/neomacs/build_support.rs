@@ -1,4 +1,5 @@
 use std::{
+    io,
     path::{Path, PathBuf},
     str,
 };
@@ -170,12 +171,25 @@ fn nearest_existing_directory(dir: Option<&Path>) -> Option<PathBuf> {
     Some(dir.to_path_buf())
 }
 
-/// The `cargo:rerun-if-changed` line naming `path`, or `None` when the path
-/// cannot be named: Cargo splits directives at line breaks, so the remainder of
-/// such a path would be read as another instruction.
-pub(crate) fn rerun_if_changed_directive(path: &Path) -> Option<String> {
-    let path = path.to_str()?;
-    (!path.contains(['\n', '\r'])).then(|| format!("cargo:rerun-if-changed={path}"))
+/// The `cargo:rerun-if-changed` line naming `path`.  Cargo splits directives
+/// at line breaks, so a path containing one cannot be watched at all: the
+/// remainder would be read as another instruction.  Leaving such a path out
+/// silently would keep the embedded dirty state stale, so it is an error.
+/// Surrounding whitespace is kept: Cargo does not trim the value.
+pub(crate) fn rerun_if_changed_directive(path: &Path) -> io::Result<String> {
+    let path = path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "path is not UTF-8 and cannot be named in a cargo directive",
+        )
+    })?;
+    if path.contains(['\n', '\r']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("path {path:?} contains a line break, which would split the cargo directive"),
+        ));
+    }
+    Ok(format!("cargo:rerun-if-changed={path}"))
 }
 
 /// One line of git output: strict UTF-8 with only the command's terminal line

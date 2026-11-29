@@ -328,22 +328,27 @@ fn packed_nested_branch_watches_the_nearest_existing_ref_directory() {
 }
 
 #[test]
-fn rerun_directive_refuses_paths_with_line_breaks() {
+fn rerun_directive_refuses_paths_cargo_would_misread() {
     use std::path::Path;
 
     assert_eq!(
-        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/subr.el")),
-        Some("cargo:rerun-if-changed=/repo/lisp/subr.el".to_owned())
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/subr.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/subr.el"
     );
     // Cargo splits directives at line breaks, so the remainder of such a path
-    // would be read as another instruction.
-    assert_eq!(
-        build_support::rerun_if_changed_directive(Path::new("/repo/a\ncargo:rustc-env=X=1")),
-        None
+    // would be read as another instruction. Such a path cannot be watched at
+    // all, which is reported rather than silently left out of the dirty state.
+    assert!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/a\ncargo:rustc-env=X=1"))
+            .is_err()
     );
+    assert!(build_support::rerun_if_changed_directive(Path::new("/repo/a\rb")).is_err());
+    // Cargo does not trim the value (verified on 1.96.1: touching " lead.txt"
+    // reruns, creating "lead.txt" does not), so surrounding whitespace names
+    // the file it spells and is emitted verbatim.
     assert_eq!(
-        build_support::rerun_if_changed_directive(Path::new("/repo/a\rb")),
-        None
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/ lead.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/ lead.el"
     );
 }
 

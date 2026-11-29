@@ -188,7 +188,7 @@ fn emit_git_worktree_rerun_inputs(
     };
     let index = git_path(&worktree_root, "index")?;
     for path in git_provenance_watches(head, target, index) {
-        emit_rerun_if_changed(&path);
+        emit_rerun_if_changed(&path)?;
     }
 
     let tracked_paths =
@@ -207,19 +207,17 @@ fn emit_git_worktree_rerun_inputs(
         // `git checkout --` / `git restore` rewrite the index when the file
         // comes back.
         if path.is_file() {
-            emit_rerun_if_changed(&path);
+            emit_rerun_if_changed(&path)?;
         }
     }
     Ok(())
 }
 
-fn emit_rerun_if_changed(path: &Path) {
-    match rerun_if_changed_directive(path) {
-        Some(directive) => println!("{directive}"),
-        None => {
-            println!("cargo:warning=not watching {path:?}: Cargo splits directives at line breaks")
-        }
-    }
+/// A path that cannot be named fails the build: leaving it unwatched would
+/// keep the embedded dirty state stale without a word.
+fn emit_rerun_if_changed(path: &Path) -> io::Result<()> {
+    println!("{}", rerun_if_changed_directive(path)?);
+    Ok(())
 }
 
 /// One line of git output as an `io::Result`; see [`git_output_line`].
