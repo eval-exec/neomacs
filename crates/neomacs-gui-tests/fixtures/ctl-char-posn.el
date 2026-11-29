@@ -75,16 +75,46 @@
     (hscroll-mid "abcdefghij{\r" 11 ,(lambda () (ctl-posn-hscroll 3))
                  ,(lambda () (setq auto-hscroll-mode t)))
     (hscroll-first "abc{\r" 4 ,(lambda () (ctl-posn-hscroll 3))
-                   ,(lambda () (setq auto-hscroll-mode t)))
+                   ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
     ;; Point's fields only: the next character is hidden too, and for a
     ;; hidden position other than the one queried Neomacs still answers the
     ;; row's start marker where GNU answers nil -- a separate difference.
     (hscroll-off "abcdefghij{\rxyz" 11 ,(lambda () (ctl-posn-hscroll 14))
-                 ,(lambda () (setq auto-hscroll-mode t)) point-only))
-  "(NAME LINE-2 POINT-OFFSET [SETUP [CLEANUP [FIELDS]]]): line 2, point's
-offset in it, a function run in the case's buffer before the text is
-inserted, one run after the case is recorded, and `point-only' to compare
-only point's own fields.")
+                 ,(lambda () (setq auto-hscroll-mode t)) point-only)
+    ;; Under hscroll: point at its line start, the previous char hidden, and
+    ;; point's ^X split by the hscroll edge.  `lnum-only' shapes run with line
+    ;; numbers only: without them Neomacs draws the left-truncation `$' over
+    ;; the first visible column of a GUI window that has a left fringe, where
+    ;; GNU's display_line leaves that character visible and marks the
+    ;; truncation in the fringe -- a separate rendering difference.
+    (hscroll-bol "\rabcdefghijklmno" 0 ,(lambda () (ctl-posn-hscroll 3))
+                 ,(lambda () (setq auto-hscroll-mode t)) point-only)
+    (hscroll-prev-hidden "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 1))
+                         ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
+    (hscroll-prev-hidden-2 "a{\rabcdefghijklmno" 2 ,(lambda () (ctl-posn-hscroll 2))
+                           ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
+    (hscroll-straddle "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 2))
+                      ,(lambda () (setq auto-hscroll-mode t)) point-only)
+    ;; `display' specs: one limited to ANOTHER window, and one that does not
+    ;; replace the text.  Both leave the CR to its display vector.
+    (overlay-other-window "{\r" 1 nil
+                          ,(lambda () (delete-other-windows)) nil
+                          ,(lambda ()
+                             (let ((other (split-window-below)))
+                               (overlay-put (make-overlay 13 14) 'display "CR")
+                               (overlay-put (car (overlays-at 13)) 'window other))))
+    (display-raise ,(concat "{" (propertize "\r" 'display '(raise 0.2))) 1)
+    ;; A (GUI . TTY) glyphless entry whose GUI half is nil.
+    (glyphless-tty-only "{\r" 1
+                        ,(lambda ()
+                           (setq ctl-posn-saved-glyphless (aref glyphless-char-display ?\r))
+                           (aset glyphless-char-display ?\r '(nil . hex-code)))
+                        ,(lambda () (aset glyphless-char-display ?\r ctl-posn-saved-glyphless))))
+  "(NAME LINE-2 POINT-OFFSET [SETUP [CLEANUP [FLAG [AFTER-INSERT]]]]):
+line 2, point's offset in it, a function run in the case's buffer before
+the text is inserted, one run after the case is recorded, `point-only' to
+compare only point's own fields or `lnum-only' to run only with line
+numbers, and a function run after the insert.")
 
 (defvar ctl-posn-queue nil "The (SHAPE LNUM) cases still to record.")
 (defvar ctl-posn-cleanup nil "The current case's CLEANUP function.")
@@ -134,7 +164,7 @@ only point's own fields.")
       (if (null ctl-posn-queue)
           (progn (ctl-posn-emit "COMMIT-EDITING-PASS") (kill-emacs 0))
         (pcase-let* ((`(,shape ,lnum) (pop ctl-posn-queue))
-                     (`(,name ,line ,offset ,setup ,cleanup ,fields) shape))
+                     (`(,name ,line ,offset ,setup ,cleanup ,fields ,after-insert) shape))
           (switch-to-buffer (get-buffer-create (format "ctl-posn-%s-%s" name lnum)))
           (delete-other-windows)
           (erase-buffer)
@@ -143,6 +173,7 @@ only point's own fields.")
           (setq ctl-posn-cleanup cleanup
                 ctl-posn-fields fields)
           (insert "first line\n" line "\nlast line\n")
+          (when after-insert (funcall after-insert))
           (goto-char (point-min))
           (forward-line 1)
           (forward-char offset)
@@ -156,7 +187,8 @@ only point's own fields.")
    (condition-case err
        (progn
          (dolist (shape ctl-posn-shapes)
-           (push (list shape nil) ctl-posn-queue)
+           (unless (eq (nth 5 shape) 'lnum-only)
+             (push (list shape nil) ctl-posn-queue))
            (push (list shape t) ctl-posn-queue))
          (setq ctl-posn-queue (nreverse ctl-posn-queue))
          (ctl-posn-next))

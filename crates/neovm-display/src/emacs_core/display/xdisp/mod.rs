@@ -10384,11 +10384,16 @@ impl DisplayVectorRewalk {
         ]
         .into_iter()
         .find(|table| display_table_p(*table));
+        let graphical = eval
+            .frame_manager()
+            .frame_list()
+            .into_iter()
+            .filter_map(|fid| eval.frame_manager().get(fid))
+            .find(|frame| frame.find_window(window_id).is_some())
+            .is_some_and(|frame| frame.effective_window_system().is_some());
         let glyphless = vars
             .value_in_buffer_by_name(Some(buffer), "glyphless-char-display")
-            .filter(|table| table.is_char_table())
-            .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
-            .is_some_and(|entry| !entry.is_nil());
+            .is_some_and(|table| glyphless_method_p(table, ch, graphical));
         let displayed_by_vector = match table
             .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
             .filter(|entry| entry.is_vector())
@@ -10401,7 +10406,9 @@ impl DisplayVectorRewalk {
         if !displayed_by_vector {
             return None;
         }
-        // `get-char-property' in the window's buffer: text property or overlay.
+        // `get-char-property' for WINDOW: text property, or an overlay that
+        // applies to this window (an overlay's `window' property can limit
+        // it to another one).
         let display =
             neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
                 eval.variables(),
@@ -10412,10 +10419,10 @@ impl DisplayVectorRewalk {
                 &[
                     Value::fixnum(pos.as_i64()),
                     Value::symbol("display"),
-                    Value::make_buffer(buffer_id),
+                    Value::make_window(window_id.0),
                 ],
             )
-            .is_ok_and(|value| !value.is_nil());
+            .is_ok_and(replacing_display_spec_p);
         if display {
             return None;
         }
@@ -10425,35 +10432,154 @@ impl DisplayVectorRewalk {
         Some(Self::AfterPrevious(LispCharPos1::new(pos.as_i64() - 1)))
     }
 
-    /// The x GNU reports, from the previous position's `(x width col)`.
+    /// The x GNU reports, given point's own glyph x and the previous
+    /// position's display point.  Every x here is in Neomacs's text-area
+    /// coordinates, which already carry GNU's hscroll subtraction.
     fn reported_x(
         self,
         glyph_x: i64,
-        previous_point: impl FnOnce(LispCharPos1) -> Option<(i64, i64, i64)>,
+        previous_point: impl FnOnce(LispCharPos1) -> Option<PreviousPoint>,
     ) -> i64 {
+        // A position the hscroll hides already carries GNU's x: its own
+        // unscrolled start less the hscroll, with no gutter, because the
+        // walk has not produced the line number while it skips.  That holds
+        // for both variants, so the sign of `glyph_x' is kept.
+        if glyph_x < 0 {
+            return glyph_x;
+        }
         match self {
             Self::RowStart => 0,
-            // The first visible glyph (col 0) is reported without the gutter:
-            // the re-walk had not produced the line number when it stopped
-            // there.  Any later glyph is reported at its end, gutter
-            // included.  GNU then subtracts the hscroll, which these
-            // coordinates already carry, and `posn-at-point' answers nil
-            // below x = -1.
-            // A position the hscroll hides already carries GNU's x: its own
-            // unscrolled start, which is the previous character's end, less
-            // the hscroll, with no gutter.
-            Self::AfterPrevious(_) if glyph_x < 0 => glyph_x,
-            Self::AfterPrevious(previous) => previous_point(previous).map_or(
-                glyph_x,
-                |(x, width, col)| {
-                    if col == 0 { width } else { x + width }
-                },
-            ),
+            Self::AfterPrevious(previous) => match previous_point(previous) {
+                // The re-walk consumed a previous character the hscroll
+                // hides, so it stopped before producing the line number:
+                // GNU reports point's unscrolled start less the hscroll,
+                // which is 0 for the first visible column.  The left
+                // truncation marker drawn there is not that character.
+                Some(PreviousPoint::Hidden) => 0,
+                // The first visible glyph (col 0) is reported without the
+                // gutter, for the same reason; any later glyph at its end,
+                // gutter included.
+                Some(PreviousPoint::Visible { x, width, col }) => {
+                    if col == 0 {
+                        width
+                    } else {
+                        x + width
+                    }
+                }
+                None => glyph_x,
+            },
+        }
+    }
+}
+
+/// The previous position as `DisplayVectorRewalk::reported_x' needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviousPoint {
+    /// Hidden by the hscroll: no glyph of its own is on the row.
+    Hidden,
+    /// Drawn on the row at X with WIDTH, in display column COL.
+    Visible { x: i64, width: i64, col: i64 },
+}
+
+impl PreviousPoint {
+    fn from_display_point(point: &crate::window::DisplayPointSnapshot, hidden: bool) -> Self {
+        // Hidden is decided from the position's column against the hscroll,
+        // not from the marker drawn at the first visible column: that
+        // marker may stand on a visible character.
+        if hidden || point.x < 0 {
+            Self::Hidden
+        } else {
+            Self::Visible {
+                x: point.x,
+                width: point.width,
+                col: point.col,
+            }
         }
     }
 }
 
 /// The display-vector rewalk for POS in WINDOW_ID's buffer, if any.
+/// Whether GNU's `lookup_glyphless_char_display' (xdisp.c) gives CH a
+/// glyphless method in TABLE: the table needs an extra slot, a (GUI . TTY)
+/// entry is split by frame kind, and only a known method or a string
+/// counts; anything else falls back to nil.
+fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
+    if !table.is_char_table()
+        || table
+            .as_char_table_obj()
+            .is_none_or(|obj| obj.extras.is_empty())
+    {
+        return false;
+    }
+    let Ok(mut method) = neovm_value::chartab::ct_lookup(&table, ch as i64) else {
+        return false;
+    };
+    if method.is_cons() {
+        method = if graphical {
+            method.cons_car()
+        } else {
+            method.cons_cdr()
+        };
+    }
+    method.is_string()
+        || [
+            "zero-width",
+            "thin-space",
+            "empty-box",
+            "hex-code",
+            "acronym",
+        ]
+        .into_iter()
+        .any(|name| method == Value::symbol(name))
+}
+
+/// Whether a `display' property value REPLACES the text it covers, which
+/// sends GNU's iterator to a string, image or stretch instead of the
+/// character (handle_display_spec / handle_single_display_spec, xdisp.c):
+/// a string, an `image', `space' or `xwidget' spec, a `(margin ...)' spec,
+/// or a list or vector holding one.  `(raise ...)', `(height ...)',
+/// `(space-width ...)' and the like only modify how the character is
+/// drawn, so its display vector is still what the walk stops on.
+fn replacing_display_spec_p(spec: Value) -> bool {
+    fn single(spec: Value) -> bool {
+        if spec.is_string() {
+            return true;
+        }
+        if !spec.is_cons() {
+            return false;
+        }
+        let head = spec.cons_car();
+        if head.is_cons() {
+            // ((margin ...) SPEC): displayed in the margin, replacing.
+            return head.cons_car() == Value::symbol("margin");
+        }
+        ["image", "space", "xwidget"]
+            .into_iter()
+            .any(|name| head == Value::symbol(name))
+    }
+    if spec.is_nil() {
+        return false;
+    }
+    if let Some(items) = spec.as_vector_data() {
+        return items.iter().any(single);
+    }
+    // A list of specs: its head is itself a spec (a cons or a string).
+    if spec.is_cons() && (spec.cons_car().is_cons() || spec.cons_car().is_string()) {
+        if spec.cons_car().is_cons() && spec.cons_car().cons_car() == Value::symbol("margin") {
+            return true;
+        }
+        let mut rest = spec;
+        while rest.is_cons() {
+            if single(rest.cons_car()) {
+                return true;
+            }
+            rest = rest.cons_cdr();
+        }
+        return false;
+    }
+    single(spec)
+}
+
 /// GNU `DISP_TABLE_P' (disptab.h): a char-table whose purpose is
 /// `display-table' and which has the 18 display-table extra slots.
 fn display_table_p(table: Value) -> bool {
@@ -10553,11 +10679,22 @@ fn live_position_visibility(
         let Some(point) = pos.and_then(|pos| snapshot.point_for_buffer_pos(pos)) else {
             return PositionVisibility::NotVisible;
         };
+        // The left-truncation marker standing on a position the hscroll
+        // hides is not that position's glyph; answer as hidden so the
+        // caller re-walks for the hidden point, as GNU walks every call.
+        if point.role == crate::window::DisplayPointRole::OverlaidMarker
+            && pos.is_some_and(|pos| snapshot.position_hidden_by_hscroll(pos))
+        {
+            return PositionVisibility::NotVisible;
+        }
         let x = rewalk.map_or(point.x, |rewalk| {
             rewalk.reported_x(point.x, |previous| {
-                snapshot
-                    .point_for_buffer_pos(previous)
-                    .map(|point| (point.x, point.width, point.col))
+                snapshot.point_for_buffer_pos(previous).map(|point| {
+                    PreviousPoint::from_display_point(
+                        &point,
+                        snapshot.position_hidden_by_hscroll(previous),
+                    )
+                })
             })
         });
         let (row, y) = snapshot.text_body_position(point.row, point.y);
@@ -12097,18 +12234,18 @@ pub fn builtin_posn_at_point(
     // (see `DisplayVectorRewalk').  The POINT and object geometry stay this
     // glyph's until posn-at-point is built through `posn-at-x-y' as GNU's
     // does.
-    if let Some(rewalk) = posn_display_vector_rewalk(eval, window_id, metrics.point) {
+    if posn_display_vector_rewalk(eval, window_id, metrics.point).is_some() {
+        // One computation of the re-walk, in `pos-visible-in-window-p', as
+        // GNU's posn-at-point takes its X from there.
         let window = args.get(1).copied();
-        metrics.x = rewalk.reported_x(metrics.x, |previous| {
-            resolve_exact_visible_metrics_with_layout(
-                eval,
-                window.as_ref(),
-                Some(&Value::fixnum(previous.as_i64())),
-            )
-            .ok()
-            .flatten()
-            .map(|(_, previous)| (previous.x, previous.width, previous.col))
-        });
+        let position = Value::fixnum(metrics.point.as_i64());
+        match live_position_visibility(eval, window.as_ref(), Some(&position))? {
+            Some(PositionVisibility::Fully { x, .. } | PositionVisibility::Partially { x, .. }) => {
+                metrics.x = x;
+            }
+            Some(PositionVisibility::NotVisible) => return Ok(Value::NIL),
+            None => {}
+        }
     }
     // GNU `Fposn_at_point` (src/keyboard.c:13073-13097) builds the posn from
     // `pos-visible-in-window-p's (X Y): "Point invisible due to hscrolling?
