@@ -394,7 +394,11 @@ struct DisplayTextRunClusterAdvances {
 }
 
 impl DisplayTextRunClusterAdvances {
-    fn from_shaped_glyphs(text_len: usize, glyphs: impl IntoIterator<Item = ShapedGlyph>) -> Self {
+    fn from_shaped_glyphs(
+        text_len: usize,
+        glyphs: impl IntoIterator<Item = ShapedGlyph>,
+        quantization: GlyphAdvanceQuantization,
+    ) -> Self {
         // Aggregate per-cluster advances by byte offset. Each cluster's sum
         // accumulates its glyphs in encounter order exactly as the former
         // linear-scan version did; the map only replaces the O(glyphs *
@@ -404,7 +408,16 @@ impl DisplayTextRunClusterAdvances {
             if glyph.cluster_start > text_len {
                 continue;
             }
-            *advances.entry(glyph.cluster_start).or_insert(0.0) += glyph.x_advance;
+            // A shaped source character can contain multiple glyphs (for
+            // example, a base plus a mark). Snap each glyph before combining
+            // the cluster so row fit and wrap decisions use the same integer
+            // advances as glyph placement. Rounding only the cluster total
+            // gives a different result when fractional glyph widths cancel.
+            let advance = match quantization {
+                GlyphAdvanceQuantization::PreserveLogicalPixels => glyph.x_advance,
+                GlyphAdvanceQuantization::SnapToIntegerPixels => glyph.x_advance.round(),
+            };
+            *advances.entry(glyph.cluster_start).or_insert(0.0) += advance;
         }
         Self { advances }
     }
@@ -533,7 +546,7 @@ impl DisplayTextRunMeasurementPlan {
         standalone_cell_floor: bool,
     ) -> DisplayTextRunMeasurement {
         let cluster_advances =
-            DisplayTextRunClusterAdvances::from_shaped_glyphs(text.len(), glyphs);
+            DisplayTextRunClusterAdvances::from_shaped_glyphs(text.len(), glyphs, quantization);
         let width_policy = DisplayRowCharWidthPolicy::new(fallback_char_width_px);
         let face_char_width_px = width_policy.width(face_char_width_px);
         let fallback_char_width_px = DisplayRowCharWidthPolicy::new(face_char_width_px).fallback();

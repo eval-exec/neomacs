@@ -2852,6 +2852,16 @@ fn display_row_glyph_measurer_can_snap_terminal_advances() {
 }
 
 #[test]
+fn forty_fractional_ascii_glyph_advances_snap_individually() {
+    let snap = GlyphAdvanceQuantization::SnapToIntegerPixels;
+    let advances = (0..40)
+        .map(|_| snap.quantize(7.22, 1.0))
+        .collect::<Vec<_>>();
+    assert_eq!(advances, vec![7.0; 40]);
+    assert_eq!(advances.iter().sum::<f32>(), 280.0);
+}
+
+#[test]
 fn display_row_glyph_measurement_face_measures_single_char_columns() {
     let mut base = base_face();
     base.set_measured_char_width_px(7.2);

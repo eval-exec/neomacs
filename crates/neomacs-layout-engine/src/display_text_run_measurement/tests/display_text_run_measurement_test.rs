@@ -57,12 +57,30 @@ fn cluster_advances_group_shaped_glyphs_by_cluster_start() {
             shaped(3, 5.0),
             shaped(99, 10.0),
         ],
+        GlyphAdvanceQuantization::PreserveLogicalPixels,
     );
 
     assert_eq!(advances.advance_at(0), Some(7.5));
     assert_eq!(advances.advance_at(3), Some(5.0));
     assert_eq!(advances.advance_at(1), None);
     assert_eq!(advances.advance_at(99), None);
+}
+
+#[test]
+fn snap_quantizes_shaped_glyphs_before_cluster_sum() {
+    let measurement = DisplayTextRunMeasurementPlan::from_shaped_glyphs(
+        "س",
+        [shaped(0, 3.4), shaped(0, 3.4)],
+        8.0,
+        8.0,
+        GlyphAdvanceQuantization::SnapToIntegerPixels,
+        false,
+    );
+
+    let DisplayTextRunMeasurement::Measured(advances) = measurement else {
+        panic!("shaped text should produce measured advances");
+    };
+    assert_eq!(advances[0].advance_px, 6.0);
 }
 
 #[test]

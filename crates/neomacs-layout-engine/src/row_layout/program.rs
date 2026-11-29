@@ -229,6 +229,7 @@ impl Operation {
 struct Measurements {
     backend: DisplayGeometryBackend,
     char_width: f32,
+    glyph_advance_quantization: crate::glyph_advance::GlyphAdvanceQuantization,
     advances: FxHashMap<(char, FaceId, u8), Option<f32>>,
     vertical: FxHashMap<(char, FaceId), Option<DisplayRowVerticalMetrics>>,
     faces: FxHashMap<FaceId, (Option<f32>, Option<DisplayRowVerticalMetrics>)>,
@@ -282,6 +283,10 @@ impl Measurements {
 }
 
 impl DisplayGlyphMeasurer for Measurements {
+    fn glyph_advance_quantization(&self) -> crate::glyph_advance::GlyphAdvanceQuantization {
+        self.glyph_advance_quantization
+    }
+
     fn glyph_advance_px(
         &mut self,
         ch: char,
@@ -576,6 +581,7 @@ impl RowProgram {
                     m.display_geometry_backend()
                 }),
             char_width: geometry.metrics.char_width(),
+            glyph_advance_quantization,
             advances: Default::default(),
             vertical: Default::default(),
             faces: Default::default(),
@@ -897,23 +903,15 @@ impl RowProgram {
                     }
                 }
             };
-            let scalar_plan;
-            let original_plan = if scalar_operations.contains(&operation_index) {
-                let DisplayItemKind::TextRun(run) = &original.kind else {
-                    unreachable!()
-                };
-                scalar_plan = original_plan.scalar_fallback(&run.text);
-                &scalar_plan
-            } else {
-                original_plan
-            };
             let plan = match &mut resumed_fonts {
-                ResumedRunFonts::Worker(fonts)
-                    if operation_offset > 0 && !scalar_operations.contains(&operation_index) =>
-                {
+                ResumedRunFonts::Worker(fonts) if operation_offset > 0 => {
                     // A continuation is a fresh source run. Joining scripts
                     // must be shaped from this suffix, not sliced out of a plan
-                    // whose leading context belongs to the previous row.
+                    // whose leading context belongs to the previous row. This
+                    // also applies after whole-run admission refused the first
+                    // glyph and the canonical producer switched to scalar
+                    // emission: that scalar fallback is based on the freshly
+                    // shaped suffix, not the original run's glyph plan.
                     let mut measurer =
                         crate::display_row::face_state::DisplayRowGlyphMeasurer::with_mode(
                             &self.faces,
@@ -954,6 +952,14 @@ impl RowProgram {
                     operation_offset,
                     text_byte_offset(original, operation_offset)?,
                 ),
+            };
+            let plan = if scalar_operations.contains(&operation_index) {
+                let DisplayItemKind::TextRun(run) = &item.kind else {
+                    unreachable!()
+                };
+                plan.scalar_fallback(&run.text)
+            } else {
+                plan
             };
             if cancelled() {
                 return Err(RowProgramError::Cancelled);
@@ -1050,7 +1056,7 @@ impl RowProgram {
                     predecessor_extend,
                 );
             }
-            let progress = DisplayRowProgressWriter::with_text_run_measurement_and_glyph_measurer_for_area_and_start_policy(
+            let mut progress = DisplayRowProgressWriter::with_text_run_measurement_and_glyph_measurer_for_area_and_start_policy(
                 &item_layout, &mut row, plan, &mut self.measurements, position, self.geometry.right_edge(),
                 self.geometry.text_origin, GlyphArea::Text,
                 match render_item.source_item().span.start {
@@ -1058,6 +1064,98 @@ impl RowProgram {
                     DisplaySourcePosition::LispString { .. } | DisplaySourcePosition::Synthetic { .. } => DisplayRowAppendStartPolicy::ReconcileWithRowTail,
                 },
             ).with_buffer_tab_admission().push_item(render_item.row_item_for_write());
+
+            // The canonical buffer producer retries the unconsumed tail as a
+            // fresh source run as soon as a whole-run append is clipped. This
+            // matters for joining scripts: the rejected glyph can have a
+            // different advance when shaped with the remaining suffix as its
+            // context. Mirror that admission-refusal branch on the worker,
+            // before closing the row, using the same measurement seam as row
+            // continuations.
+            if progress.status() == DisplayRowAppendStatus::Clipped
+                && progress.emitted_glyphs() > 0
+                && let ResumedRunFonts::Worker(fonts) = &mut resumed_fonts
+                && let DisplayItemKind::TextRun(run) = &render_item.source_item().kind
+                && run
+                    .text
+                    .chars()
+                    .any(|ch| crate::composition::complex_script(ch).is_some())
+            {
+                let mut appended = progress.slots().to_vec();
+                let start = progress.start();
+                let mut end = progress.end();
+                let mut current = render_item.source_item().clone();
+                let mut consumed = progress.emitted_glyphs();
+                let mut status = progress.status();
+                while status == DisplayRowAppendStatus::Clipped {
+                    let remainder = match crate::display_row::render_item::
+                        clipped_display_item_remainder_after_chars(current, consumed)
+                    {
+                        crate::display_row::render_item::DisplayRowClippedRemainder::Resume(item) => item,
+                        crate::display_row::render_item::DisplayRowClippedRemainder::DeferWhole(_)
+                        | crate::display_row::render_item::DisplayRowClippedRemainder::Nothing => break,
+                    };
+                    if !matches!(&remainder.kind, DisplayItemKind::TextRun(_)) {
+                        break;
+                    }
+                    let mut measurer =
+                        crate::display_row::face_state::DisplayRowGlyphMeasurer::with_mode(
+                            &self.faces,
+                            Some(&mut **fonts),
+                            self.geometry.metrics.char_width(),
+                            glyph_advance_quantization,
+                            glyph_measurement_mode,
+                        );
+                    let suffix_plan = measure_item_text_run(
+                        &remainder,
+                        &mut measurer,
+                        self.geometry.base_face,
+                        self.geometry.metrics.char_width(),
+                    );
+                    if fonts.worker_font_policy_missing() {
+                        return Err(RowProgramError::MissingMeasurement);
+                    }
+                    let suffix =
+                        crate::display_row::render_item::DisplayRowRenderItem::from_source_item(
+                            remainder.clone(),
+                        );
+                    let suffix_progress = DisplayRowProgressWriter::
+                        with_text_run_measurement_and_glyph_measurer_for_area_and_start_policy(
+                            &item_layout,
+                            &mut row,
+                            suffix_plan,
+                            &mut self.measurements,
+                            end,
+                            self.geometry.right_edge(),
+                            self.geometry.text_origin,
+                            GlyphArea::Text,
+                            match remainder.span.start {
+                                DisplaySourcePosition::Buffer { .. } => {
+                                    DisplayRowAppendStartPolicy::SourcePosition
+                                }
+                                DisplaySourcePosition::LispString { .. }
+                                | DisplaySourcePosition::Synthetic { .. } => {
+                                    DisplayRowAppendStartPolicy::ReconcileWithRowTail
+                                }
+                            },
+                        )
+                        .with_buffer_tab_admission()
+                        .push_item(suffix.row_item_for_write());
+                    let newly_emitted = suffix_progress.emitted_glyphs();
+                    if newly_emitted == 0 {
+                        status = DisplayRowAppendStatus::Clipped;
+                        break;
+                    }
+                    appended.extend_from_slice(suffix_progress.slots());
+                    end = suffix_progress.end();
+                    consumed = newly_emitted;
+                    status = suffix_progress.status();
+                    current = remainder;
+                }
+                progress = crate::display_row::builder::DisplayRowAppendProgress::from_positions(
+                    start, end, status, appended,
+                );
+            }
             if self.measurements.missing {
                 return Err(RowProgramError::MissingMeasurement);
             }

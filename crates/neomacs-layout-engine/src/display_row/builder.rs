@@ -345,10 +345,20 @@ impl<'a> DisplayRowTextCharAdvanceRequest<'a> {
             | DisplayRowTextNaturalAdvanceKind::ComplexRunMember
             | DisplayRowTextNaturalAdvanceKind::StandaloneZeroWidth => None,
         };
+        let natural_advance_px =
+            fixed.unwrap_or_else(|| self.resolve_advance_px_with_writer(writer));
+        let quantization = writer.glyph_advance_quantization();
         DisplayRowResolvedTextCharAdvance {
             request: self,
-            natural_advance_px: fixed
-                .unwrap_or_else(|| self.resolve_advance_px_with_writer(writer)),
+            // Captured run measurements and live measurements meet at this
+            // admission boundary. Apply the selected policy before any row
+            // fit or wrap decision so neither path carries fractional shaped
+            // widths into its pen sum under `snap`.
+            natural_advance_px: if natural_advance_px > 0.0 {
+                quantization.quantize(natural_advance_px, 1.0)
+            } else {
+                natural_advance_px
+            },
         }
     }
 }
@@ -2846,6 +2856,13 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
 }
 
 impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
+    fn glyph_advance_quantization(&self) -> crate::glyph_advance::GlyphAdvanceQuantization {
+        self.glyph_measurer
+            .as_deref()
+            .map(DisplayGlyphMeasurer::glyph_advance_quantization)
+            .unwrap_or(crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels)
+    }
+
     fn area_index(&self) -> usize {
         self.area.index()
     }
