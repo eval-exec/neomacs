@@ -40307,3 +40307,49 @@ fn layout_frame_rust_display_string_points_count_the_line_number_gutter_once() {
     assert!(gutter > 0, "line numbers reserve a gutter");
     assert_eq!(numbered, plain, "every point must move by the gutter once");
 }
+
+#[test]
+fn zz_probe_gutter_points() {
+    for (text, hs) in [
+        ("a\n{\rabcdef\nB\n", 1),
+        ("a\n{\rabcdef\nB\n", 2),
+        ("a\n\t\rabcdef\nB\n", 3),
+        ("a\nabc{\rx\nB\n", 3),
+    ] {
+        for lnum in [false, true] {
+            let trace = layout_trace_with_buffer_and_window_setup(
+                text,
+                640,
+                180,
+                move |buffer, _, _| {
+                    buffer.set_buffer_local("truncate-lines", Value::T);
+                    if lnum {
+                        buffer.set_buffer_local("display-line-numbers", Value::T);
+                    }
+                    buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+                },
+                move |window| {
+                    if let neovm_core::window::Window::Leaf { hscroll, .. } = window {
+                        *hscroll = hs;
+                    }
+                },
+            );
+            let row: Vec<String> = trace
+                .points
+                .iter()
+                .filter(|p| p.row == 1)
+                .map(|p| {
+                    format!(
+                        "{}:{:?}:c{}:x{}:w{}",
+                        p.buffer_pos.as_i64(),
+                        p.role,
+                        p.col,
+                        p.x,
+                        p.width
+                    )
+                })
+                .collect();
+            eprintln!("GPROBE {text:?} hs={hs} lnum={lnum} {}", row.join(" "));
+        }
+    }
+}

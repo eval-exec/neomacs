@@ -10422,7 +10422,7 @@ impl DisplayVectorRewalk {
                     Value::make_window(window_id.0),
                 ],
             )
-            .is_ok_and(replacing_display_spec_p);
+            .is_ok_and(|spec| replacing_display_spec_p(spec, graphical));
         if display {
             return None;
         }
@@ -10432,44 +10432,55 @@ impl DisplayVectorRewalk {
         Some(Self::AfterPrevious(LispCharPos1::new(pos.as_i64() - 1)))
     }
 
-    /// The x GNU reports, given point's own glyph x and the previous
+    /// The x GNU reports, given point's own glyph x, the x where its row's
+    /// text starts after the line-number gutter, and the previous
     /// position's display point.  Every x here is in Neomacs's text-area
     /// coordinates, which already carry GNU's hscroll subtraction.
+    ///
+    /// GNU's re-walk stops after the previous character.  It has produced
+    /// the line number only once it has emitted a glyph past the row's
+    /// first column.  So the gutter is in the reported x only when the
+    /// previous character is a visible glyph past column 0.  In every
+    /// other case GNU reports point's own gutter-less x, which is the
+    /// previous character's unscrolled end less the hscroll:
+    /// - the previous character starts the row;
+    /// - it is hidden by the hscroll;
+    /// - it straddles the hscroll edge;
+    /// - it is under the left-truncation mark;
+    /// - point starts its line.
     fn reported_x(
         self,
         glyph_x: i64,
+        gutter_x: i64,
         previous_point: impl FnOnce(LispCharPos1) -> Option<PreviousPoint>,
     ) -> i64 {
         // A position the hscroll hides already carries GNU's x: its own
-        // unscrolled start less the hscroll, with no gutter, because the
-        // walk has not produced the line number while it skips.  That holds
-        // for both variants, so the sign of `glyph_x' is kept.
+        // unscrolled start less the hscroll, with no gutter.
         if glyph_x < 0 {
             return glyph_x;
         }
         match self {
-            Self::RowStart => 0,
+            Self::RowStart => glyph_x - gutter_x,
             Self::AfterPrevious(previous) => match previous_point(previous) {
-                // The re-walk consumed a previous character the hscroll
-                // hides, so it stopped before producing the line number:
-                // GNU reports point's unscrolled start less the hscroll,
-                // which is 0 for the first visible column.  The left
-                // truncation marker drawn there is not that character.
-                Some(PreviousPoint::Hidden) => 0,
-                // The first visible glyph (col 0) is reported without the
-                // gutter, for the same reason; any later glyph at its end,
-                // gutter included.
-                Some(PreviousPoint::Visible { x, width, col }) => {
-                    if col == 0 {
-                        width
-                    } else {
-                        x + width
-                    }
+                Some(PreviousPoint::Visible { x, width, col }) if col > 0 => x + width,
+                Some(PreviousPoint::Visible { .. } | PreviousPoint::Hidden) | None => {
+                    glyph_x - gutter_x
                 }
-                None => glyph_x,
             },
         }
     }
+}
+
+/// The x where ROW's text starts after the line-number gutter: the first
+/// drawn glyph's x less the columns before it.  Cells before the first
+/// drawn glyph -- the left-truncation mark and the visible part of a
+/// character straddling the hscroll edge -- are whole columns.
+fn row_gutter_x(snapshot: &WindowDisplaySnapshot, row: i64, column_width: i64) -> i64 {
+    snapshot
+        .iter_row_points(row)
+        .filter(|point| point.role.is_position())
+        .min_by_key(|point| point.col)
+        .map_or(0, |point| point.x - point.col * column_width)
 }
 
 /// The previous position as `DisplayVectorRewalk::reported_x' needs it.
@@ -10486,7 +10497,7 @@ impl PreviousPoint {
         // Hidden is decided from the position's column against the hscroll,
         // not from the marker drawn at the first visible column: that
         // marker may stand on a visible character.
-        if hidden || point.x < 0 {
+        if hidden || point.x < 0 || !point.role.is_position() {
             Self::Hidden
         } else {
             Self::Visible {
@@ -10502,7 +10513,7 @@ impl PreviousPoint {
 /// Whether GNU's `lookup_glyphless_char_display' (xdisp.c) gives CH a
 /// glyphless method in TABLE: the table needs an extra slot, a (GUI . TTY)
 /// entry is split by frame kind, and only a known method or a string
-/// counts; anything else falls back to nil.
+/// counts (`acronym' only as a string); anything else falls back to nil.
 fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
     if !table.is_char_table()
         || table
@@ -10521,53 +10532,104 @@ fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
             method.cons_cdr()
         };
     }
+    // `acronym' is a method only as a string (GLYPHLESS_DISPLAY_ACRONYM,
+    // xdisp.c); the bare symbol is not one of the accepted methods.
     method.is_string()
-        || [
-            "zero-width",
-            "thin-space",
-            "empty-box",
-            "hex-code",
-            "acronym",
-        ]
-        .into_iter()
-        .any(|name| method == Value::symbol(name))
+        || ["zero-width", "thin-space", "empty-box", "hex-code"]
+            .into_iter()
+            .any(|name| method == Value::symbol(name))
 }
 
 /// Whether a `display' property value REPLACES the text it covers, which
-/// sends GNU's iterator to a string, image or stretch instead of the
-/// character (handle_display_spec / handle_single_display_spec, xdisp.c):
-/// a string, an `image', `space' or `xwidget' spec, a `(margin ...)' spec,
-/// or a list or vector holding one.  `(raise ...)', `(height ...)',
-/// `(space-width ...)' and the like only modify how the character is
-/// drawn, so its display vector is still what the walk stops on.
-fn replacing_display_spec_p(spec: Value) -> bool {
-    fn single(spec: Value) -> bool {
-        if spec.is_string() {
+/// sends GNU's iterator to a string, image, stretch or fringe instead of the
+/// character.  This follows handle_display_spec and
+/// handle_single_display_spec (xdisp.c):
+/// - `(disable-eval SPEC)' is SPEC with evaluation off;
+/// - a list or vector of specs replaces when one of them does;
+/// - `(when FORM . SPEC)' applies SPEC when FORM is `t'.  When FORM is nil,
+///   or evaluation is disabled, it does not apply.  A FORM that needs
+///   evaluating is NOT evaluated here, so such a spec is treated as not
+///   applying; GNU would `dsafe_eval' it;
+/// - `(left-fringe ...)' and `(right-fringe ...)' always replace;
+/// - `((margin LOCATION) VALUE)' with LOCATION nil, `left-margin' or
+///   `right-margin', or a bare VALUE, replaces when VALUE is valid: a
+///   string, an image spec on a graphical frame, a `(space ...)' spec, or
+///   an `xwidget' spec.
+/// `(raise ...)', `(height ...)', `(space-width ...)', `(slice ...)' and
+/// the like only modify how the character is drawn.
+fn replacing_display_spec_p(spec: Value, graphical: bool) -> bool {
+    // `(disable-eval SPEC)' only stops evaluation, and nothing is evaluated
+    // here, so it is SPEC.
+    let mut spec = spec;
+    if spec.is_cons() && spec.cons_car() == Value::symbol("disable-eval") {
+        let rest = spec.cons_cdr();
+        spec = if rest.is_cons() {
+            rest.cons_car()
+        } else {
+            Value::NIL
+        };
+    }
+    let symbol = |value: Value, name: &'static str| value == Value::symbol(name);
+    let simple = |spec: Value| {
+        spec.is_cons()
+            && !symbol(spec.cons_car(), "image")
+            && !symbol(spec.cons_car(), "space")
+            && !symbol(spec.cons_car(), "xwidget")
+    };
+    let single = |spec: Value| -> bool {
+        let mut spec = spec;
+        if spec.is_cons() && symbol(spec.cons_car(), "when") {
+            let rest = spec.cons_cdr();
+            if !rest.is_cons() {
+                return false;
+            }
+            let form = rest.cons_car();
+            spec = rest.cons_cdr();
+            // Only a literal `t' applies without evaluation; see above.
+            if !form.is_t() {
+                return false;
+            }
+        }
+        if spec.is_cons()
+            && (symbol(spec.cons_car(), "left-fringe") || symbol(spec.cons_car(), "right-fringe"))
+            && spec.cons_cdr().is_cons()
+        {
             return true;
         }
-        if !spec.is_cons() {
-            return false;
+        let mut value = spec;
+        if spec.is_cons() && spec.cons_car().is_cons() {
+            let head = spec.cons_car();
+            if symbol(head.cons_car(), "margin") {
+                let location = head.cons_cdr();
+                let location = if location.is_cons() {
+                    location.cons_car()
+                } else {
+                    Value::NIL
+                };
+                if location.is_nil()
+                    || symbol(location, "left-margin")
+                    || symbol(location, "right-margin")
+                {
+                    let rest = spec.cons_cdr();
+                    value = if rest.is_cons() {
+                        rest.cons_car()
+                    } else {
+                        rest
+                    };
+                }
+            }
         }
-        let head = spec.cons_car();
-        if head.is_cons() {
-            // ((margin ...) SPEC): displayed in the margin, replacing.
-            return head.cons_car() == Value::symbol("margin");
-        }
-        ["image", "space", "xwidget"]
-            .into_iter()
-            .any(|name| head == Value::symbol(name))
-    }
+        value.is_string()
+            || (value.is_cons()
+                && ((graphical && symbol(value.cons_car(), "image"))
+                    || symbol(value.cons_car(), "space")
+                    || symbol(value.cons_car(), "xwidget")))
+    };
     if spec.is_nil() {
         return false;
     }
-    if let Some(items) = spec.as_vector_data() {
-        return items.iter().any(single);
-    }
-    // A list of specs: its head is itself a spec (a cons or a string).
-    if spec.is_cons() && (spec.cons_car().is_cons() || spec.cons_car().is_string()) {
-        if spec.cons_car().is_cons() && spec.cons_car().cons_car() == Value::symbol("margin") {
-            return true;
-        }
+    // A list or vector of specs: GNU walks each element.
+    if spec.is_cons() && simple(spec) && spec.cons_car().is_cons() {
         let mut rest = spec;
         while rest.is_cons() {
             if single(rest.cons_car()) {
@@ -10576,6 +10638,9 @@ fn replacing_display_spec_p(spec: Value) -> bool {
             rest = rest.cons_cdr();
         }
         return false;
+    }
+    if let Some(items) = spec.as_vector_data() {
+        return items.iter().any(single);
     }
     single(spec)
 }
@@ -10668,6 +10733,7 @@ fn live_position_visibility(
     }
     let rewalk =
         pos.and_then(|pos| DisplayVectorRewalk::for_position(eval, wid, buffer_id, start, pos));
+    let column_width = frame.char_width.round().max(1.0) as i64;
     let measure = |snapshot: &WindowDisplaySnapshot| {
         let pos = pos.or_else(|| {
             snapshot
@@ -10688,14 +10754,18 @@ fn live_position_visibility(
             return PositionVisibility::NotVisible;
         }
         let x = rewalk.map_or(point.x, |rewalk| {
-            rewalk.reported_x(point.x, |previous| {
-                snapshot.point_for_buffer_pos(previous).map(|point| {
-                    PreviousPoint::from_display_point(
-                        &point,
-                        snapshot.position_hidden_by_hscroll(previous),
-                    )
-                })
-            })
+            rewalk.reported_x(
+                point.x,
+                row_gutter_x(snapshot, point.row, column_width),
+                |previous| {
+                    snapshot.point_for_buffer_pos(previous).map(|point| {
+                        PreviousPoint::from_display_point(
+                            &point,
+                            snapshot.position_hidden_by_hscroll(previous),
+                        )
+                    })
+                },
+            )
         });
         let (row, y) = snapshot.text_body_position(point.row, point.y);
         let row_height = snapshot

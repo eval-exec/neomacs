@@ -75,26 +75,35 @@
     (hscroll-mid "abcdefghij{\r" 11 ,(lambda () (ctl-posn-hscroll 3))
                  ,(lambda () (setq auto-hscroll-mode t)))
     (hscroll-first "abc{\r" 4 ,(lambda () (ctl-posn-hscroll 3))
-                   ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
+                   ,(lambda () (setq auto-hscroll-mode t)))
     ;; Point's fields only: the next character is hidden too, and for a
     ;; hidden position other than the one queried Neomacs still answers the
     ;; row's start marker where GNU answers nil -- a separate difference.
     (hscroll-off "abcdefghij{\rxyz" 11 ,(lambda () (ctl-posn-hscroll 14))
                  ,(lambda () (setq auto-hscroll-mode t)) point-only)
     ;; Under hscroll: point at its line start, the previous char hidden, and
-    ;; point's ^X split by the hscroll edge.  `lnum-only' shapes run with line
-    ;; numbers only: without them Neomacs draws the left-truncation `$' over
-    ;; the first visible column of a GUI window that has a left fringe, where
-    ;; GNU's display_line leaves that character visible and marks the
-    ;; truncation in the fringe -- a separate rendering difference.
+    ;; point's ^X split by the hscroll edge, and previous characters that
+    ;; straddle the hscroll edge (a TAB, a ^M, a wide character).
     (hscroll-bol "\rabcdefghijklmno" 0 ,(lambda () (ctl-posn-hscroll 3))
                  ,(lambda () (setq auto-hscroll-mode t)) point-only)
+    ;; Point's fields only for the two hidden-previous shapes: without line
+    ;; numbers a click on these hscrolled rows lands one column right of GNU
+    ;; (15 vs 14), a posn-at-x-y difference this change does not touch.
     (hscroll-prev-hidden "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 1))
-                         ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
+                         ,(lambda () (setq auto-hscroll-mode t)) point-only)
     (hscroll-prev-hidden-2 "a{\rabcdefghijklmno" 2 ,(lambda () (ctl-posn-hscroll 2))
-                           ,(lambda () (setq auto-hscroll-mode t)) lnum-only)
+                           ,(lambda () (setq auto-hscroll-mode t)) point-only)
     (hscroll-straddle "{\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 2))
                       ,(lambda () (setq auto-hscroll-mode t)) point-only)
+    (hscroll-prev-tab "\t\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 3))
+                      ,(lambda () (setq auto-hscroll-mode t)))
+    ;; A ^M straddling the edge, without line numbers only: with them
+    ;; Neomacs draws the point's ^M 8 px right of GNU (48 vs 40), and a wide
+    ;; character straddling the edge is padded to whole columns where GNU
+    ;; clips it (point drawn at 8 vs 6).  Both are drawing differences, not
+    ;; the re-walk, and are recorded with their measurements.
+    (hscroll-prev-cr "\r\rabcdefghijklmno" 1 ,(lambda () (ctl-posn-hscroll 1))
+                     ,(lambda () (setq auto-hscroll-mode t)) no-lnum)
     ;; `display' specs: one limited to ANOTHER window, and one that does not
     ;; replace the text.  Both leave the CR to its display vector.
     (overlay-other-window "{\r" 1 nil
@@ -104,16 +113,30 @@
                                (overlay-put (make-overlay 13 14) 'display "CR")
                                (overlay-put (car (overlays-at 13)) 'window other))))
     (display-raise ,(concat "{" (propertize "\r" 'display '(raise 0.2))) 1)
+    ;; Which display specs replace: a fringe spec does; a margin spec only
+    ;; with a valid payload; `(when t . SPEC)' and `(disable-eval SPEC)' are
+    ;; SPEC.
+    (display-fringe ,(concat "{" (propertize "\r" 'display '(left-fringe right-arrow))) 1)
+    (display-margin-raise
+     ,(concat "{" (propertize "\r" 'display '((margin left-margin) (raise 0.2)))) 1)
+    (display-when-t ,(concat "{" (propertize "\r" 'display '(when t . "CR"))) 1)
+    (display-disable-eval ,(concat "{" (propertize "\r" 'display '(disable-eval "CR"))) 1)
+    ;; `acronym' is a glyphless method only as a string.
+    (glyphless-acronym-symbol "{\r" 1
+                              ,(lambda ()
+                                 (setq ctl-posn-saved-glyphless (aref glyphless-char-display ?\r))
+                                 (aset glyphless-char-display ?\r 'acronym))
+                              ,(lambda () (aset glyphless-char-display ?\r ctl-posn-saved-glyphless)))
     ;; A (GUI . TTY) glyphless entry whose GUI half is nil.
     (glyphless-tty-only "{\r" 1
                         ,(lambda ()
                            (setq ctl-posn-saved-glyphless (aref glyphless-char-display ?\r))
                            (aset glyphless-char-display ?\r '(nil . hex-code)))
                         ,(lambda () (aset glyphless-char-display ?\r ctl-posn-saved-glyphless))))
-  "(NAME LINE-2 POINT-OFFSET [SETUP [CLEANUP [FLAG [AFTER-INSERT]]]]):
+  "(NAME LINE-2 POINT-OFFSET [SETUP [CLEANUP [FIELDS [AFTER-INSERT]]]]):
 line 2, point's offset in it, a function run in the case's buffer before
 the text is inserted, one run after the case is recorded, `point-only' to
-compare only point's own fields or `lnum-only' to run only with line
+compare only point's own fields or `no-lnum' to run only without line
 numbers, and a function run after the insert.")
 
 (defvar ctl-posn-queue nil "The (SHAPE LNUM) cases still to record.")
@@ -187,9 +210,9 @@ numbers, and a function run after the insert.")
    (condition-case err
        (progn
          (dolist (shape ctl-posn-shapes)
-           (unless (eq (nth 5 shape) 'lnum-only)
-             (push (list shape nil) ctl-posn-queue))
-           (push (list shape t) ctl-posn-queue))
+           (push (list shape nil) ctl-posn-queue)
+           (unless (eq (nth 5 shape) 'no-lnum)
+             (push (list shape t) ctl-posn-queue)))
          (setq ctl-posn-queue (nreverse ctl-posn-queue))
          (ctl-posn-next))
      (error (ctl-posn-fail err)))))
