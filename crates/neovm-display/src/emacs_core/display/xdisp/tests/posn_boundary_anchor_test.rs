@@ -88,13 +88,16 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
     };
     {
         let _off = PosnExtentFixtureGuard::set(PosnObjectExtentMode::Off);
+        // `TextAreaClick::apply` now always computes GNU `buffer_posn_from_coords`
+        // `(dx . dy)` offsets (`src/dispnew.c:6347-6348`): EOL x=6 -> click 39
+        // gives `(33 . 0)`, empty EOB x=0 -> click 1 gives `(1 . 0)`.
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)),
-            "(#<window 1> 7 (39 . 0) 0 nil 7 (39 . 0) nil (0 . 0) (1 . 1))"
+            "(#<window 1> 7 (39 . 0) 0 nil 7 (39 . 0) nil (33 . 0) (1 . 1))"
         );
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)),
-            "(#<window 1> 8 (1 . 1) 0 nil 8 (1 . 1) nil (0 . 0) (1 . 1))"
+            "(#<window 1> 8 (1 . 1) 0 nil 8 (1 . 1) nil (1 . 0) (1 . 1))"
         );
     }
     let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);

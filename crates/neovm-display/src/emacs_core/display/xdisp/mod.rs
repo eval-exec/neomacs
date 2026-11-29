@@ -12634,10 +12634,34 @@ impl TextAreaClick {
         self,
         metrics: ExactVisibleMetrics,
         point: &crate::window::DisplayPointSnapshot,
+        tty_cell_grid: bool,
     ) -> ExactVisibleMetrics {
+        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`):
+        // `*dx = to_x - it.current_x; *dy = *y - it.current_y;`.
+        // On a terminal cell grid (`column_width == 1`), multi-cell glyphs such
+        // as TAB emit one 1-column glyph per cell, so a click within the
+        // glyph's horizontal span lands on `it.current_x == click_x` (`dx = 0`)
+        // while clicks left of the glyph (e.g. in the line-number gutter) or on
+        // EOL/EOB boundaries still report `click_x - glyph_x`.
+        let dx = if self.x == 0 && metrics.x > 0 {
+            // GNU `move_it_in_display_line` exits at `it.current_x >= to_x`
+            // before producing the line-number prefix when `to_x == 0`, so
+            // clicking column 0 of a line-numbered row reports `dx = 0`.
+            0
+        } else if tty_cell_grid
+            && point.role == crate::window::DisplayPointRole::Glyph
+            && self.x >= metrics.x
+            && self.x < metrics.x.saturating_add(point.width.max(1))
+        {
+            0
+        } else {
+            self.x.saturating_sub(metrics.x)
+        };
         ExactVisibleMetrics {
             x: self.x,
             y: self.y,
+            dx,
+            dy: self.y.saturating_sub(metrics.y),
             col: point.column_for_click(self.x, self.column_width),
             ..metrics
         }
@@ -12648,9 +12672,18 @@ impl TextAreaClick {
         metrics: ExactVisibleMetrics,
         point: crate::window::geometry::SnapshotPointGeometry,
     ) -> ExactVisibleMetrics {
+        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`):
+        // `*dx = to_x - it.current_x; *dy = *y - it.current_y;`.
+        let dx = if self.x == 0 && metrics.x > 0 {
+            0
+        } else {
+            self.x.saturating_sub(metrics.x)
+        };
         ExactVisibleMetrics {
             x: self.x,
             y: self.y,
+            dx,
+            dy: self.y.saturating_sub(metrics.y),
             col: point.column_for_click(self.x, self.column_width),
             ..metrics
         }
@@ -13030,8 +13063,13 @@ fn posn_at_x_y_impl(
             if let Some(snapshot) = snapshot {
                 let click = TextAreaClick::new(report_x, report_y, column_width);
                 if let Some(point) = snapshot.point_at_coords(at) {
-                    let mut metrics =
-                        click.apply(exact_metrics_from_redisplay_point(snapshot, &point), &point);
+                    let tty_cell_grid =
+                        frame.effective_window_system().is_none() && column_width == 1;
+                    let mut metrics = click.apply(
+                        exact_metrics_from_redisplay_point(snapshot, &point),
+                        &point,
+                        tty_cell_grid,
+                    );
                     if part == crate::window::WindowPart::Text
                         && frame.effective_window_system().is_none()
                         && frame.posn_object_extent_mode().enabled()

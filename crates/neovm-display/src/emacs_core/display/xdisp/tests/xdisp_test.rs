@@ -5537,9 +5537,12 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
     // stays `(3 . 1)`: GNU's after-EOL column count adds
     // `(to_x - x1) / WINDOW_FRAME_COLUMN_WIDTH` (src/dispnew.c:6428-6430), and
     // 6 pixels short of a 21-pixel glyph is no extra column.
+    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`) sets
+    // `*dx = to_x - it.current_x` and `*dy = *y - it.current_y`, so clicking
+    // `(30, 20)` inside a glyph rooted at `(24, 18)` reports `(6 . 2)`.
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&text_relative),
-        "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (0 . 0) (21 . 30))"
+        "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (21 . 30))"
     );
 
     let whole_window = builtin_posn_at_x_y(
@@ -5559,7 +5562,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
     // same click.
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&whole_window),
-        "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (0 . 0) (21 . 30))"
+        "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (21 . 30))"
     );
 
     let _tty_extent = PosnExtentFixtureGuard::set(crate::window::PosnObjectExtentMode::On);
@@ -5577,7 +5580,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
         .expect("TTY accepted click extent");
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&tty),
-            "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (0 . 0) (1 . 0))"
+            "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (1 . 0))"
         );
     }
 }
@@ -5979,9 +5982,12 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
         ],
     )
     .expect("posn-at-x-y");
+    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`) reports
+    // `*dy = *y - it.current_y`, so clicking `y = 352` below row 0 (`y = 0`)
+    // reports `(0 . 352)`.
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&inside_the_body),
-        "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 0) (8 . 16))"
+        "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 352) (8 . 16))"
     );
 
     let _tty_extent = PosnExtentFixtureGuard::set(crate::window::PosnObjectExtentMode::On);
@@ -6014,7 +6020,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     .expect("TTY origin window extent");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&inside),
-        "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 0) (1 . 0))"
+        "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 352) (1 . 0))"
     );
 }
 
@@ -6379,6 +6385,11 @@ fn posn_at_point_on_display_vector_rewalk_hits_previous_glyph_and_keeps_rewalk_x
         "posn-x-y preserves the re-walk coordinate verbatim"
     );
     assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&elems[8]),
+        "(-24 . 0)",
+        "dx = 8 - 32 = -24 matches GNU 31.1 buffer_posn_from_coords on gui-cr-lnum"
+    );
+    assert_eq!(
         neovm_eval::emacs_core::print::print_value(&elems[9]),
         "(8 . 17)",
         "object width/height comes from the hit glyph '{{' (width 8), not ^M (width 16)"
@@ -6521,6 +6532,10 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
         neovm_eval::emacs_core::print::print_value(&tab_elems[6]),
         "(0 . 0)"
     );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&tab_elems[8]),
+        "(32 . 4)"
+    );
 
     // Past EOL newline (x=128 past newline at x=72, col=9 -> +7 cols = 16).
     let after_eol = builtin_posn_at_x_y(
@@ -6543,6 +6558,10 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
         neovm_eval::emacs_core::print::print_value(&eol_elems[6]),
         "(16 . 0)"
     );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eol_elems[8]),
+        "(56 . 0)"
+    );
 
     // Below last text row (y=120): resolves to EOB (pos 4), col=2, row=1.
     let below_eob = builtin_posn_at_x_y(
@@ -6564,6 +6583,10 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&eob_elems[6]),
         "(2 . 1)"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eob_elems[8]),
+        "(16 . 103)"
     );
 }
 

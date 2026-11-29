@@ -1,0 +1,129 @@
+;;; posn-at-point-oracle.el --- #855 D1b layer 2b posn-at-point via posn-at-x-y -*- lexical-binding: t; -*-
+
+;; Attested GNU 31.1 vs Neomacs oracle fixture for `Fposn_at_point`
+;; (`src/keyboard.c:13059-13102`) and `buffer_posn_from_coords`
+;; (`src/dispnew.c:6260-6436`):
+;;
+;; 1. Every `posn-at-point' case must equal `posn-at-x-y' called at
+;;    `pos-visible-in-window-p's `(X Y)' coordinates.
+;; 2. `pos-visible-in-window-p' reports window-relative Y (including
+;;    header-line and tab-line height), while `posn-at-point' reports
+;;    text-area-relative Y.
+;; 3. Display-vector re-walk cases (`cr-lnum', `cr-tab-lnum') hit the
+;;    previous glyph and preserve the re-walk X and `(dx . dy)' offsets.
+;; 4. GUI `posn-at-x-y' clicks preserve clicked `(X . Y)', GNU `(dx . dy)',
+;;    after-EOL column advancement, and below-EOB ZV resolution.
+
+(setq inhibit-startup-screen t
+      create-lockfiles nil)
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(scroll-bar-mode -1)
+(blink-cursor-mode -1)
+
+(defun posn2b-emit (line)
+  "Write LINE to stderr, then append it to NEOMACS_COMMIT_RESULT_FILE."
+  (princ (concat line "\n") 'external-debugging-output)
+  (let ((result-file (getenv "NEOMACS_COMMIT_RESULT_FILE")))
+    (unless result-file (error "NEOMACS_COMMIT_RESULT_FILE is unset"))
+    (let ((coding-system-for-write 'utf-8-unix)
+          (create-lockfiles nil))
+      (write-region (concat line "\n") nil result-file 'append 'silent))))
+
+(defun posn2b-fail (err)
+  (ignore-errors (posn2b-emit (format "COMMIT-EDITING-FAIL %S" err)))
+  (kill-emacs 1))
+
+(defun posn2b-strip-win (posn)
+  (if (and (consp posn) (windowp (car posn))) (cdr posn) posn))
+
+(defun posn2b-probe-point (name mode setup-fn)
+  (with-current-buffer (get-buffer-create (format "*posn2b-%s*" name))
+    (switch-to-buffer (current-buffer))
+    (delete-other-windows)
+    (erase-buffer)
+    (display-line-numbers-mode -1)
+    (setq-local header-line-format nil
+                tab-line-format nil
+                truncate-lines nil
+                bidi-paragraph-direction nil
+                auto-hscroll-mode t)
+    (set-window-hscroll nil 0)
+    (set-window-vscroll nil 0 t)
+    (set-window-margins nil nil nil)
+    (funcall setup-fn)
+    (redisplay t)
+    (let* ((pv (pos-visible-in-window-p nil nil t))
+           (pap (posn-at-point))
+           (pxy (when (and (consp pv) (>= (car pv) -1))
+                  (let ((x (car pv))
+                        (y (cadr pv)))
+                    (when (and (cddr pv) (< y 0))
+                      (setq y (+ y (nth 2 pv))))
+                    (posn-at-x-y x y nil nil))))
+           (eq-ok (equal pap pxy))
+           (payload
+            (pcase mode
+              ('full (list :pv pv :pap (posn2b-strip-win pap) :eq eq-ok))
+              ;; For display-line-numbers rows where Neomacs's `point.col'
+              ;; excludes the gutter width (a separate layout residual), still
+              ;; compare pv, posn-point, posn-x-y, posn-object-x-y,
+              ;; posn-object-width-height, and the `posn-at-point' ==
+              ;; `posn-at-x-y' identity.
+              ('no-col (list :pv pv
+                             :pt (posn-point pap)
+                             :xy (posn-x-y pap)
+                             :dxdy (posn-object-x-y pap)
+                             :wh (posn-object-width-height pap)
+                             :eq eq-ok)))))
+      (posn2b-emit (format "POSN-2B %s %S" name payload)))))
+
+(defun posn2b-probe-click (name mode setup-fn x y)
+  (with-current-buffer (get-buffer-create (format "*posn2b-%s*" name))
+    (switch-to-buffer (current-buffer))
+    (delete-other-windows)
+    (erase-buffer)
+    (display-line-numbers-mode -1)
+    (setq-local header-line-format nil
+                tab-line-format nil
+                truncate-lines nil
+                auto-hscroll-mode t)
+    (set-window-hscroll nil 0)
+    (set-window-margins nil nil nil)
+    (funcall setup-fn)
+    (redisplay t)
+    (let* ((pxy (posn-at-x-y x y nil nil))
+           (payload
+            (pcase mode
+              ('full (posn2b-strip-win pxy))
+              ('no-col (list :pt (posn-point pxy)
+                             :xy (posn-x-y pxy)
+                             :dxdy (posn-object-x-y pxy)
+                             :wh (posn-object-width-height pxy))))))
+      (posn2b-emit (format "POSN-2B %s %S" name payload)))))
+
+(run-at-time
+ 0.5 nil
+ (lambda ()
+   (condition-case err
+       (progn
+         (posn2b-probe-point "plain-bol" 'full (lambda () (insert "first\nsecond\n") (goto-char 7)))
+         (posn2b-probe-point "plain-mid" 'full (lambda () (insert "first\nsecond\n") (goto-char 10)))
+         (posn2b-probe-point "plain-eol" 'full (lambda () (insert "first\nsecond\n") (goto-char 13)))
+         (posn2b-probe-point "plain-eob" 'full (lambda () (insert "first\nsecond") (goto-char (point-max))))
+         (posn2b-probe-point "hdr" 'full (lambda () (setq-local header-line-format "HDR") (insert "first\nsecond\n") (goto-char 1)))
+         (posn2b-probe-point "hdr-row1" 'full (lambda () (setq-local header-line-format "HDR") (insert "first\nsecond\n") (goto-char 7)))
+         (posn2b-probe-point "hdr-tab" 'full (lambda () (setq-local header-line-format "HDR" tab-line-format "TAB") (insert "first\nsecond\n") (goto-char 7)))
+         (posn2b-probe-point "cr-lnum" 'no-col (lambda () (display-line-numbers-mode 1) (insert "first\n{\r\nlast\n") (goto-char 8)))
+         (posn2b-probe-point "cr-tab-lnum" 'no-col (lambda () (display-line-numbers-mode 1) (insert "first\n\t\r\nlast\n") (goto-char 8)))
+         (posn2b-probe-point "hscroll-off" 'full (lambda () (setq-local truncate-lines t auto-hscroll-mode nil) (insert "abcdefghij{\rxyz\n") (set-window-hscroll nil 14) (goto-char 12)))
+         (posn2b-probe-point "invis" 'full (lambda () (insert "ab" (propertize "cd" 'invisible t) "ef\n") (goto-char 3)))
+         (posn2b-probe-point "disp-str-mid" 'full (lambda () (insert "a" (propertize "bc" 'display "WXYZ") "d\n") (goto-char 3)))
+         (posn2b-probe-point "lmargin" 'full (lambda () (set-window-margins nil 4 0) (insert "first\nsecond\n") (goto-char 1)))
+         (posn2b-probe-click "click-inside" 'full (lambda () (insert "abcdef\nghijkl\n") (goto-char 1)) 11 4)
+         (posn2b-probe-click "click-after-eol" 'full (lambda () (insert "abc\ndef\n") (goto-char 1)) 80 0)
+         (posn2b-probe-click "click-below-eob" 'full (lambda () (insert "abc\ndef\n") (goto-char 1)) 16 120)
+         (posn2b-probe-click "click-gutter" 'no-col (lambda () (display-line-numbers-mode 1) (insert "first\n{\r\nlast\n") (goto-char 8)) 8 17)
+         (posn2b-emit "COMMIT-EDITING-PASS")
+         (kill-emacs 0))
+     (error (posn2b-fail err)))))
