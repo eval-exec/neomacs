@@ -5503,7 +5503,7 @@ Options:
                       auto-escalates to --bootstrap-clean when those inputs
                       drifted or the stamp is missing; an escalated build
                       compiles every Info manual again too. With
-                      --no-byte-compile the Lisp files are kept, and an
+                      --no-byte-compile the Lisp bytecode is kept, and an
                       explicit --bootstrap-clean still compiles every Info
                       manual again. The default is incremental: keep existing
                       outputs and rebuild only what each stage's staleness
