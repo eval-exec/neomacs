@@ -175,64 +175,165 @@ fn commit_identity_watch_follows_the_branch_ref_or_packed_refs() {
 
     let dir = tempfile::tempdir().expect("temporary git directory");
     let git_dir = dir.path().join(".git");
-    fs::create_dir_all(git_dir.join("refs/heads")).expect("refs/heads");
+    let heads_dir = git_dir.join("refs/heads");
+    fs::create_dir_all(&heads_dir).expect("refs/heads");
     let head = git_dir.join("HEAD");
-    let loose_ref = git_dir.join("refs/heads/main");
+    let loose_ref = heads_dir.join("main");
     let packed_refs = git_dir.join("packed-refs");
+    let reftable = git_dir.join("reftable");
     let index = git_dir.join("index");
     let on_branch = Some("refs/heads/main");
+    use build_support::HeadTarget;
 
     // Detached HEAD holds the commit id itself: a new commit rewrites HEAD.
     assert_eq!(
-        build_support::HeadTarget::resolve(None, loose_ref.clone(), Some(packed_refs.clone())),
-        build_support::HeadTarget::Detached
+        HeadTarget::resolve(
+            None,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Detached
     );
     assert_eq!(
         build_support::git_provenance_watches(
             head.clone(),
-            build_support::HeadTarget::Detached,
+            HeadTarget::Detached,
             Some(index.clone())
         ),
         [head.clone(), index.clone()]
     );
 
-    // On a branch HEAD is only a pointer; the commit rewrites the ref file.
+    // On a branch HEAD is only a pointer; the commit rewrites the loose ref.
     fs::write(&loose_ref, b"0123456789abcdef0123456789abcdef01234567\n").expect("loose ref");
-    let target =
-        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone()));
     assert_eq!(
-        target,
-        build_support::HeadTarget::LooseRef(loose_ref.clone())
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Loose(loose_ref.clone())
     );
     assert_eq!(
-        build_support::git_provenance_watches(head.clone(), target, None),
+        build_support::git_provenance_watches(
+            head.clone(),
+            HeadTarget::Loose(loose_ref.clone()),
+            None
+        ),
         [head.clone(), loose_ref.clone()]
     );
 
-    // A packed branch ref has no loose file; `packed-refs` carries the commit.
+    // A packed branch ref has no loose file, and the next commit creates one
+    // without touching `packed-refs`: watch the directory that will hold it
+    // and the packed value. The missing loose path itself must never be named,
+    // because Cargo reports a missing path as changed on every invocation.
     fs::remove_file(&loose_ref).expect("unpacked");
     fs::write(
         &packed_refs,
         b"# pack-refs with: peeled fully-peeled sorted \n",
     )
     .expect("packed-refs");
-    let target =
-        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone()));
+    let packed = HeadTarget::Packed {
+        loose_dir: Some(heads_dir.clone()),
+        packed_refs: Some(packed_refs.clone()),
+    };
     assert_eq!(
-        target,
-        build_support::HeadTarget::PackedRef(packed_refs.clone())
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        packed
     );
     assert_eq!(
-        build_support::git_provenance_watches(head.clone(), target, None),
-        [head.clone(), packed_refs.clone()]
+        build_support::git_provenance_watches(head.clone(), packed, None),
+        [head.clone(), heads_dir.clone(), packed_refs.clone()]
     );
 
-    // A ref stored nowhere yet: watch where the next commit will create it,
-    // since Cargo treats a watched path appearing as a change.
+    // A ref stored nowhere yet (a branch born after `pack-refs`): the directory
+    // is still where the next commit lands.
     fs::remove_file(&packed_refs).expect("no packed-refs");
     assert_eq!(
-        build_support::HeadTarget::resolve(on_branch, loose_ref.clone(), Some(packed_refs.clone())),
-        build_support::HeadTarget::LooseRef(loose_ref)
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Packed {
+            loose_dir: Some(heads_dir.clone()),
+            packed_refs: None,
+        }
+    );
+
+    // The reftable backend has no loose or packed file at all; git cannot even
+    // report a path for the ref. Every ref update rewrites the tables instead.
+    fs::create_dir_all(&reftable).expect("reftable directory");
+    assert_eq!(
+        HeadTarget::resolve(on_branch, None, None, Some(reftable.clone())),
+        HeadTarget::Reftable(reftable.clone())
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(
+            head.clone(),
+            HeadTarget::Reftable(reftable.clone()),
+            None
+        ),
+        [head.clone(), reftable.clone()]
+    );
+
+    // No location reported and no reftable: only what exists is watched.
+    assert_eq!(
+        HeadTarget::resolve(on_branch, None, Some(packed_refs.clone()), None),
+        HeadTarget::Packed {
+            loose_dir: None,
+            packed_refs: None,
+        }
+    );
+}
+
+#[test]
+fn rerun_directive_refuses_paths_with_line_breaks() {
+    use std::path::Path;
+
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/subr.el")),
+        Some("cargo:rerun-if-changed=/repo/lisp/subr.el".to_owned())
+    );
+    // Cargo splits directives at line breaks, so the remainder of such a path
+    // would be read as another instruction.
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/a\ncargo:rustc-env=X=1")),
+        None
+    );
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/a\rb")),
+        None
+    );
+}
+
+#[test]
+fn git_output_line_strips_only_the_terminal_line_ending() {
+    use build_support::git_output_line;
+
+    // A newline left on a `.git/HEAD` path would make the directive refuse it.
+    assert_eq!(git_output_line(b"/repo/.git/HEAD\n"), Ok("/repo/.git/HEAD"));
+    assert_eq!(
+        git_output_line(b"/repo/.git/index\r\n"),
+        Ok("/repo/.git/index")
+    );
+    assert_eq!(git_output_line(b"/repo/.git/HEAD"), Ok("/repo/.git/HEAD"));
+    // Ref names and paths may contain other whitespace; only git's own line
+    // ending is removed.
+    assert_eq!(
+        git_output_line(b"refs/heads/ main \n"),
+        Ok("refs/heads/ main ")
+    );
+    assert!(
+        git_output_line(b"/repo/\xff\n").is_err(),
+        "non-UTF-8 is reported"
     );
 }
 

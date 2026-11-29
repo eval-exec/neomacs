@@ -68,40 +68,77 @@ impl<'a> CargoProfileName<'a> {
 
 /// Where the commit that `HEAD` names is recorded.  This decides what Cargo
 /// must watch for a new commit to regenerate the embedded provenance: on a
-/// branch `HEAD` is only a symbolic pointer that a commit never touches, so
-/// the ref file it names -- or `packed-refs`, once that ref has been packed --
-/// is the file that changes.
+/// branch `HEAD` is only a symbolic pointer that a commit never touches, and
+/// the file that changes depends on how git stores the ref.
+///
+/// A path that does not exist is never watched: Cargo reports a missing
+/// `rerun-if-changed` path as changed on every invocation, so naming one would
+/// rerun the build script -- and recompile the package -- until it appeared.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HeadTarget {
     /// A detached `HEAD` holds the commit id itself.
     Detached,
-    /// The branch ref is a loose file at this absolute path.
-    LooseRef(PathBuf),
-    /// The branch ref exists only in `packed-refs` at this absolute path.
-    PackedRef(PathBuf),
+    /// The files backend with a loose ref: the file a commit rewrites.
+    Loose(PathBuf),
+    /// The files backend with the ref packed, or not written yet.  The next
+    /// commit creates a loose ref that overrides the packed value without
+    /// touching `packed-refs`, so the directory that will hold it is watched,
+    /// together with `packed-refs` when that file exists.  `loose_dir` is
+    /// `None` when git reported no location for the ref.
+    Packed {
+        loose_dir: Option<PathBuf>,
+        packed_refs: Option<PathBuf>,
+    },
+    /// The reftable backend: no loose or packed file exists, and every ref
+    /// update rewrites the tables in this directory.
+    Reftable(PathBuf),
 }
 
 impl HeadTarget {
     /// `symbolic_ref` is the output of `git symbolic-ref -q HEAD`, `None` for
-    /// a detached `HEAD`.  `loose_ref` and `packed_refs` are the locations
+    /// a detached `HEAD`.  The locations are what
     /// `git rev-parse --path-format=absolute --git-path` reports for the named
-    /// ref and for `packed-refs`.
+    /// ref (which git cannot answer for the reftable backend), `packed-refs`
+    /// and `reftable`.
     pub(crate) fn resolve(
         symbolic_ref: Option<&str>,
-        loose_ref: PathBuf,
+        loose_ref: Option<PathBuf>,
         packed_refs: Option<PathBuf>,
+        reftable: Option<PathBuf>,
     ) -> Self {
         if symbolic_ref.is_none() {
             return Self::Detached;
         }
-        if loose_ref.is_file() {
-            return Self::LooseRef(loose_ref);
+        let packed_refs = packed_refs.filter(|path| path.is_file());
+        if let Some(reftable) = reftable.filter(|path| path.is_dir()) {
+            return Self::Reftable(reftable);
         }
-        match packed_refs.filter(|path| path.is_file()) {
-            Some(packed_refs) => Self::PackedRef(packed_refs),
-            // Stored nowhere yet: watch where the next commit writes the ref.
-            // Cargo treats a watched path that appears as a change.
-            None => Self::LooseRef(loose_ref),
+        let Some(loose_ref) = loose_ref else {
+            return Self::Packed {
+                loose_dir: None,
+                packed_refs,
+            };
+        };
+        if loose_ref.is_file() {
+            return Self::Loose(loose_ref);
+        }
+        Self::Packed {
+            loose_dir: loose_ref.parent().map(Path::to_path_buf),
+            packed_refs,
+        }
+    }
+
+    /// The ref-side watches; `HEAD` and the index are added by
+    /// [`git_provenance_watches`].
+    fn ref_watches(&self) -> Vec<PathBuf> {
+        match self {
+            Self::Detached => Vec::new(),
+            Self::Loose(path) => vec![path.clone()],
+            Self::Packed {
+                loose_dir,
+                packed_refs,
+            } => loose_dir.iter().chain(packed_refs).cloned().collect(),
+            Self::Reftable(directory) => vec![directory.clone()],
         }
     }
 }
@@ -117,12 +154,26 @@ pub(crate) fn git_provenance_watches(
     index: Option<PathBuf>,
 ) -> Vec<PathBuf> {
     let mut paths = vec![head];
-    paths.extend(match target {
-        HeadTarget::Detached => None,
-        HeadTarget::LooseRef(path) | HeadTarget::PackedRef(path) => Some(path),
-    });
+    paths.extend(target.ref_watches());
     paths.extend(index);
     paths
+}
+
+/// The `cargo:rerun-if-changed` line naming `path`, or `None` when the path
+/// cannot be named: Cargo splits directives at line breaks, so the remainder of
+/// such a path would be read as another instruction.
+pub(crate) fn rerun_if_changed_directive(path: &Path) -> Option<String> {
+    let path = path.to_str()?;
+    (!path.contains(['\n', '\r'])).then(|| format!("cargo:rerun-if-changed={path}"))
+}
+
+/// One line of git output: strict UTF-8 with only the command's terminal line
+/// ending removed, since a ref name or path may legitimately contain other
+/// whitespace.
+pub(crate) fn git_output_line(raw: &[u8]) -> Result<&str, str::Utf8Error> {
+    let text = str::from_utf8(raw)?;
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    Ok(text.strip_suffix('\r').unwrap_or(text))
 }
 
 /// The tracked files of a worktree as absolute paths, from `git ls-files -z`.

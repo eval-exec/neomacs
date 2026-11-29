@@ -8,7 +8,8 @@ use vergen_gitcl::{Cargo, Emitter, Gitcl, Rustc};
 mod build_support;
 
 use build_support::{
-    CargoProfileName, HeadTarget, OwnedGitWorktree, git_provenance_watches, tracked_file_paths,
+    CargoProfileName, HeadTarget, OwnedGitWorktree, git_output_line, git_provenance_watches,
+    rerun_if_changed_directive, tracked_file_paths,
 };
 
 // The full `neovm_jit_*` runtime-shim set an AOT preload `.so` imports
@@ -157,10 +158,10 @@ fn discover_owned_git_worktree() -> Result<Option<OwnedGitWorktree>, Box<dyn std
 /// The emitted `VERGEN_GIT_*` values depend on exactly three things: the
 /// commit `HEAD` names (SHA and commit timestamp), the index, and the tracked
 /// files (`git status --porcelain --untracked-files=no`).  Each is named as a
-/// file.  The previous design watched every tracked top-level entry as a
-/// directory, which handed Cargo the mtime of every build output beneath
-/// `lisp/` and `crates/`, so each fresh-build re-armed this package's build
-/// script and recompiled both executables; see [`tracked_file_paths`].
+/// file that exists.  The previous design watched every tracked top-level
+/// entry as a directory, which handed Cargo the mtime of every build output
+/// beneath `lisp/` and `crates/`, so each fresh-build re-armed this package's
+/// build script and recompiled both executables; see [`tracked_file_paths`].
 ///
 /// vergen's own `HEAD`/ref watches never fire from a workspace member: it
 /// checks `.git/HEAD` relative to the crate directory, where the path does not
@@ -169,27 +170,25 @@ fn emit_git_worktree_rerun_inputs(
     owned_worktree: OwnedGitWorktree,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let worktree_root = owned_worktree.into_path_buf();
-    let missing = |what: &str| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            format!("git did not report the {what} path"),
-        )
-    };
-    let head = git_path(&worktree_root, "HEAD")?.ok_or_else(|| missing("HEAD"))?;
+    let head = git_path(&worktree_root, "HEAD")?.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "git did not report the HEAD path")
+    })?;
     let symbolic_ref = git_stdout(&["symbolic-ref", "-q", "HEAD"], Some(&worktree_root))?
-        .map(|raw| String::from_utf8_lossy(&raw).trim().to_string())
+        .map(|raw| Ok::<_, io::Error>(git_line(&raw)?.to_owned()))
+        .transpose()?
         .filter(|name| !name.is_empty());
     let target = match &symbolic_ref {
         Some(ref_name) => HeadTarget::resolve(
             symbolic_ref.as_deref(),
-            git_path(&worktree_root, ref_name)?.ok_or_else(|| missing("branch ref"))?,
+            git_path(&worktree_root, ref_name)?,
             git_path(&worktree_root, "packed-refs")?,
+            git_path(&worktree_root, "reftable")?,
         ),
         None => HeadTarget::Detached,
     };
     let index = git_path(&worktree_root, "index")?;
     for path in git_provenance_watches(head, target, index) {
-        println!("cargo:rerun-if-changed={}", path.display());
+        emit_rerun_if_changed(&path);
     }
 
     let tracked_paths =
@@ -200,9 +199,32 @@ fn emit_git_worktree_rerun_inputs(
             )
         })?;
     for path in tracked_file_paths(&tracked_paths, &worktree_root)? {
-        println!("cargo:rerun-if-changed={}", path.display());
+        // An index entry whose worktree file is gone -- a deletion not yet
+        // staged -- stays unwatched: Cargo reports a missing path as changed on
+        // every invocation, so naming it would rerun this script, and
+        // recompile both executables, until the deletion were staged.  The
+        // deletion itself is still seen (present becomes missing once), and
+        // `git checkout --` / `git restore` rewrite the index when the file
+        // comes back.
+        if path.is_file() {
+            emit_rerun_if_changed(&path);
+        }
     }
     Ok(())
+}
+
+fn emit_rerun_if_changed(path: &Path) {
+    match rerun_if_changed_directive(path) {
+        Some(directive) => println!("{directive}"),
+        None => {
+            println!("cargo:warning=not watching {path:?}: Cargo splits directives at line breaks")
+        }
+    }
+}
+
+/// One line of git output as an `io::Result`; see [`git_output_line`].
+fn git_line(raw: &[u8]) -> io::Result<&str> {
+    git_output_line(raw).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 /// An absolute path inside the repository's git directory, from
@@ -217,9 +239,7 @@ fn git_path(worktree_root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
     else {
         return Ok(None);
     };
-    let path = std::str::from_utf8(&raw)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
-        .trim();
+    let path = git_line(&raw)?;
     Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
