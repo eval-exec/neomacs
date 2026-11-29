@@ -750,11 +750,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::SourceOnly,
     ),
     (
-        "neomacs-layout-engine/src/tty_menu_bar.rs",
-        "MENU_BAR_ITEMS_CACHE",
-        TlsClass::MustReset,
-    ),
-    (
         "neovm-eval/src/emacs_core/runtime/jit/stats.rs",
         "MIR_BAIL_REASONS",
         TlsClass::MustReset,
@@ -1361,11 +1356,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "neovm-system/src/emacs_core/system/timefns/mod.rs",
         "TIME_ZONE_RULE",
         TlsClass::CarrierIntrinsic,
-    ),
-    (
-        "neomacs-layout-engine/src/gui_chrome.rs",
-        "TOOL_BAR_ITEMS_CACHE",
-        TlsClass::MustReset,
     ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/inline_vars.rs",

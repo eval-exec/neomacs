@@ -55,7 +55,8 @@ use super::display_status_line::{
     tab_bar_pointer_slot_plan, tab_bar_presented_pointer_plan,
 };
 use super::gui_chrome::{
-    collect_gui_menu_bar_items_for_frame, collect_gui_tool_bar_items_for_frame,
+    collect_gui_menu_bar_items_for_frame, collect_gui_menu_bar_items_for_frame_cached,
+    collect_gui_tool_bar_items_for_frame, collect_gui_tool_bar_items_for_frame_cached,
     layout_gui_compact_bar_content, layout_gui_menu_bar_content, layout_gui_tool_bar_content,
 };
 use super::types::*;
@@ -979,6 +980,12 @@ pub struct LayoutEngine {
     /// Semantic per-pass records (chrome generation and row fingerprints).
     /// Owned by the whole-pass lease; reset at pass start and read at commit.
     pass_records: crate::pass_records::PassRecords,
+    /// World-scoped bar-item caches (menu, tool). They persist across passes
+    /// and owners and key on World/frame identity, so a later pass retains
+    /// the items an earlier pass collected instead of re-running `:enable`
+    /// forms (C4b-redisplay R2, audit §3a).
+    tool_bar_item_caches: crate::gui_chrome::ToolBarItemsCacheStore,
+    menu_bar_item_caches: crate::tty_menu_bar::MenuBarItemsCacheStore,
 }
 
 /// Ownership of the numeric body observation's read journal.
@@ -1040,6 +1047,8 @@ impl PreparedGuiChromeSemantics {
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         gc_roots: &ScratchGcRootScope,
+        tool_bar_caches: &mut crate::gui_chrome::ToolBarItemsCacheStore,
+        menu_bar_caches: &mut crate::tty_menu_bar::MenuBarItemsCacheStore,
     ) -> Option<Self> {
         let is_root_frame = evaluator
             .frame_manager()
@@ -1059,7 +1068,7 @@ impl PreparedGuiChromeSemantics {
                             .is_some_and(|lines| lines > 0))
             });
         let menu_items = if needs_menu_items {
-            collect_gui_menu_bar_items_for_frame(evaluator, frame_id)
+            collect_gui_menu_bar_items_for_frame_cached(evaluator, frame_id, menu_bar_caches)
         } else {
             Default::default()
         };
@@ -1083,7 +1092,7 @@ impl PreparedGuiChromeSemantics {
                         .is_some_and(|lines| lines > 0)
             });
         let tool_items = if needs_tool_items {
-            collect_gui_tool_bar_items_for_frame(evaluator, frame_id)
+            collect_gui_tool_bar_items_for_frame_cached(evaluator, frame_id, tool_bar_caches)
         } else {
             Default::default()
         };
@@ -2023,6 +2032,8 @@ impl LayoutEngine {
             #[cfg(test)]
             overlay_source_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
+            tool_bar_item_caches: crate::gui_chrome::ToolBarItemsCacheStore::default(),
+            menu_bar_item_caches: crate::tty_menu_bar::MenuBarItemsCacheStore::default(),
         }
     }
 
@@ -2073,6 +2084,8 @@ impl LayoutEngine {
             #[cfg(test)]
             overlay_source_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
+            tool_bar_item_caches: crate::gui_chrome::ToolBarItemsCacheStore::default(),
+            menu_bar_item_caches: crate::tty_menu_bar::MenuBarItemsCacheStore::default(),
         }
     }
 
@@ -2597,7 +2610,15 @@ impl LayoutEngine {
         let gui_chrome_gc_roots = ScratchGcRootScope::new();
         let prepared_gui_chrome = query_window
             .is_none()
-            .then(|| PreparedGuiChromeSemantics::collect(evaluator, frame_id, &gui_chrome_gc_roots))
+            .then(|| {
+                PreparedGuiChromeSemantics::collect(
+                    evaluator,
+                    frame_id,
+                    &gui_chrome_gc_roots,
+                    &mut self.tool_bar_item_caches,
+                    &mut self.menu_bar_item_caches,
+                )
+            })
             .flatten();
 
         // Queries normalize faces inside their dependency observation before

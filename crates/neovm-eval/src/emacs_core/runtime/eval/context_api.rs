@@ -191,6 +191,16 @@ impl Context {
         &self.tagged_heap
     }
 
+    /// Identity of this Context's World heap: one value for every owner of a
+    /// World and distinct across Worlds. A cache keyed by it is World-scoped,
+    /// which is what the display caches use instead of a per-Context id
+    /// (C4b-redisplay R2, audit §3a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn world_identity(&self) -> u64 {
+        self.tagged_heap.tagged_heap_identity() as u64
+    }
+
     /// Mint a shared [`neovm_value::tagged::gc::HeapRef`] tied to `&self`.
     #[inline(always)]
     pub fn heap_ref(&self) -> neovm_value::tagged::gc::HeapRef<'_> {
