@@ -39,15 +39,16 @@ use std::path::{Path, PathBuf};
 
 use strum::IntoEnumIterator;
 
+use crate::bootstrap_inputs::{self, BootstrapInputDrift};
 use crate::{
-    FreshBuildOptions, LEIM_GENERATION_RULES, PipelinePaths, Result, bytecode_needs_rebuild,
-    bytecode_needs_rebuild_with_dependencies, compile_main_dependency_bytecode_newer,
-    compile_main_needs_rebuild, compile_main_sources, custom_dependencies_generation_job,
-    finder_data_generation_job, generated_file_needs_rebuild, generated_outputs_need_rebuild,
-    leim_generated_output_paths, lisp_dirs_for_subdirs_update, parse_compile_first_sources,
-    parse_compile_main_dependencies, parse_main_first_sources, parse_preloaded_lisp_sources,
-    pipeline_paths, preloaded_characters_dependency_sources, semantic_grammar_targets,
-    update_subdirs_contents, update_subdirs_expression,
+    BootstrapCleanMode, FreshBuildOptions, LEIM_GENERATION_RULES, PipelinePaths, Result,
+    bytecode_needs_rebuild, bytecode_needs_rebuild_with_dependencies,
+    compile_main_dependency_bytecode_newer, compile_main_needs_rebuild, compile_main_sources,
+    custom_dependencies_generation_job, finder_data_generation_job, generated_file_needs_rebuild,
+    generated_outputs_need_rebuild, leim_generated_output_paths, lisp_dirs_for_subdirs_update,
+    parse_compile_first_sources, parse_compile_main_dependencies, parse_main_first_sources,
+    parse_preloaded_lisp_sources, pipeline_paths, preloaded_characters_dependency_sources,
+    semantic_grammar_targets, update_subdirs_contents, update_subdirs_expression,
 };
 
 /// How many paths one stage prints before folding the rest into a count.
@@ -196,6 +197,8 @@ impl GeneratedReport {
 
 #[derive(Debug)]
 pub(crate) struct RebuildCheck {
+    pub(crate) bootstrap_drift: BootstrapInputDrift,
+    pub(crate) bootstrap_opt_out: bool,
     pub(crate) compile_first: StageReport,
     pub(crate) preloaded: StageReport,
     pub(crate) main_first: StageReport,
@@ -206,8 +209,15 @@ pub(crate) struct RebuildCheck {
 }
 
 impl RebuildCheck {
+    /// Whether a default `fresh-build` run would auto-escalate to
+    /// `--bootstrap-clean` (false when `--incremental` opted out).
+    pub(crate) fn bootstrap_needed(&self) -> bool {
+        !self.bootstrap_opt_out && self.bootstrap_drift.needs_bootstrap()
+    }
+
     pub(crate) fn has_work(&self) -> bool {
-        self.generated.has_work()
+        self.bootstrap_needed()
+            || self.generated.has_work()
             || !self.subdirs_changed.is_empty()
             || [
                 &self.compile_first,
@@ -233,6 +243,27 @@ impl RebuildCheck {
 
     pub(crate) fn print(&self, repo_root: &Path) {
         println!("fresh-build check (read-only; a byte-preserving build would do):");
+        match self.bootstrap_drift.drift_summary(repo_root) {
+            None => {
+                println!(
+                    "  {:<14} up to date (inputs match fresh-build stamp)",
+                    "bootstrap"
+                );
+            }
+            Some(summary) if self.bootstrap_opt_out => {
+                println!("  {:<14} opt-out (--incremental): {summary}", "bootstrap");
+            }
+            Some(summary) => {
+                println!("  {:<14} bootstrap needed: {summary}", "bootstrap");
+                let changed = self.bootstrap_drift.changed_paths();
+                for path in changed.iter().take(MAX_LISTED) {
+                    println!("    - {path}");
+                }
+                if changed.len() > MAX_LISTED {
+                    println!("    ... {} more", changed.len() - MAX_LISTED);
+                }
+            }
+        }
         for stage in [
             &self.compile_first,
             &self.preloaded,
@@ -255,6 +286,13 @@ impl RebuildCheck {
         }
 
         if self.has_work() {
+            if self.bootstrap_needed() {
+                if let Some(summary) = self.bootstrap_drift.drift_summary(repo_root) {
+                    println!(
+                        "bootstrap needed: {summary} (default fresh-build will auto-escalate to --bootstrap-clean)"
+                    );
+                }
+            }
             println!(
                 "work needed: {} .el file(s), {} generated item(s), {} subdirs.el file(s)",
                 self.bytecode_work(),
@@ -408,7 +446,12 @@ pub(crate) fn check(options: &FreshBuildOptions) -> Result<RebuildCheck> {
         }
     }
 
+    let bootstrap_drift = bootstrap_inputs::audit(options, &paths)?.drift;
+    let bootstrap_opt_out = options.bootstrap_clean_mode == BootstrapCleanMode::ExplicitIncremental;
+
     Ok(RebuildCheck {
+        bootstrap_drift,
+        bootstrap_opt_out,
         compile_first,
         preloaded,
         main_first,
