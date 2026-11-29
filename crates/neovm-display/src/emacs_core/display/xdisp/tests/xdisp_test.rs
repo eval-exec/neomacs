@@ -6090,6 +6090,632 @@ fn posn_at_x_y_outside_every_window_answers_the_frame() {
 }
 
 #[test]
+fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_below_chrome() {
+    // GNU `pos_visible_p` (`src/xdisp.c:1815-1816, 2063-2065`) reports Y
+    // relative to the window's top edge (including tab-line and header-line),
+    // while `Fposn_at_point` (`src/keyboard.c:13059-13102`) passes that Y
+    // directly into `Fposn_at_x_y`, which subtracts chrome height in
+    // `make_lispy_position` (`src/keyboard.c:5883`).
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("xdisp-posn-chrome-chain", 640, 384, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("first\nsecond\n");
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame
+            .prepare_and_activate_display_presentation_for_test(
+                crate::window::geometry::PresentationId::new(1),
+                vec![crate::window::WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id,
+                    regions: crate::window::PresentedWindowRegions {
+                        outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 640.0, 384.0),
+                        tab_line: Some(neomacs_display_protocol::types::Rect::new(
+                            0.0, 0.0, 640.0, 17.0,
+                        )),
+                        header_line: Some(neomacs_display_protocol::types::Rect::new(
+                            0.0, 17.0, 640.0, 17.0,
+                        )),
+                        text_body: neomacs_display_protocol::types::Rect::new(
+                            0.0, 34.0, 640.0, 333.0,
+                        ),
+                        mode_line: Some(neomacs_display_protocol::types::Rect::new(
+                            0.0, 367.0, 640.0, 17.0,
+                        )),
+                        ..Default::default()
+                    },
+                    regions_materialized: true,
+                    tab_line_height: 17,
+                    header_line_height: 17,
+                    mode_line_height: 17,
+                    points: vec![
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(1),
+                            x: 0,
+                            y: 34,
+                            width: 8,
+                            height: 17,
+                            row: 2,
+                            col: 0,
+                        },
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(7),
+                            x: 0,
+                            y: 51,
+                            width: 8,
+                            height: 17,
+                            row: 3,
+                            col: 0,
+                        },
+                    ],
+                    body_rows: vec![
+                        crate::window::PresentedBodyRowSnapshot {
+                            output_row: 2,
+                            body_row: 0,
+                            body_y: 0,
+                        },
+                        crate::window::PresentedBodyRowSnapshot {
+                            output_row: 3,
+                            body_row: 1,
+                            body_y: 17,
+                        },
+                    ],
+                    rows: vec![
+                        crate::window::DisplayRowSnapshot {
+                            row: 2,
+                            y: 34,
+                            height: 17,
+                            start_buffer_pos: Some(LispCharPos1::new(1)),
+                            end_buffer_pos: Some(LispCharPos1::new(6)),
+                            ..Default::default()
+                        },
+                        crate::window::DisplayRowSnapshot {
+                            row: 3,
+                            y: 51,
+                            height: 17,
+                            start_buffer_pos: Some(LispCharPos1::new(7)),
+                            end_buffer_pos: Some(LispCharPos1::new(13)),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                }],
+            )
+            .expect("presented geometry");
+    }
+
+    let pv = builtin_pos_visible_in_window_p_ctx(
+        &mut eval,
+        vec![Value::fixnum(7), Value::make_window(window_id.0), Value::T],
+    )
+    .expect("pos-visible-in-window-p");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&pv),
+        "(0 51)",
+        "pos-visible-in-window-p reports window-relative Y including tab + header lines"
+    );
+
+    let pap = builtin_posn_at_point(
+        &mut eval,
+        vec![Value::fixnum(7), Value::make_window(window_id.0)],
+    )
+    .expect("posn-at-point");
+    let pxy = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(51),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("posn-at-x-y");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&pap),
+        neovm_eval::emacs_core::print::print_value(&pxy),
+        "posn-at-point must equal posn-at-x-y at pos-visible-in-window-p's coordinates"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&pap),
+        format!(
+            "(#<window {}> 7 (0 . 17) 0 nil 7 (0 . 1) nil (0 . 0) (8 . 17))",
+            window_id.0
+        )
+    );
+
+    let on_header = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(17),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("header-line posn-at-x-y");
+    let header_elems =
+        neovm_value::value::list_to_vec(&on_header).expect("header-line posn is a list");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&header_elems[1]),
+        "header-line",
+        "GUI presented posn-at-x-y must classify header-line clicks like GNU"
+    );
+}
+
+#[test]
+fn posn_at_point_on_display_vector_rewalk_hits_previous_glyph_and_keeps_rewalk_x() {
+    // GNU `Fposn_at_point` (`src/keyboard.c:13059-13102`) builds the posn by
+    // calling `Fposn_at_x_y` with `pos_visible_p`'s gutter-less re-walk X.
+    // On `"first\n{\r\nlast\n"` with `display-line-numbers` on (32px gutter),
+    // `pos-visible-in-window-p` reports `(8 17)` for `\r` (pos 8). Hit-testing
+    // `x=8` lands on `"{"` (pos 7, x=32, width=8) while reporting `(8 . 17)`.
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-posn-rewalk", 640, 384, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("first\n{\r\nlast\n");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .set_buffer_local("display-line-numbers", Value::T);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.char_width = 8.0;
+        frame.char_height = 17.0;
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame
+            .prepare_and_activate_display_presentation_for_test(
+                crate::window::geometry::PresentationId::new(1),
+                vec![crate::window::WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id,
+                    regions: crate::window::PresentedWindowRegions {
+                        outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 640.0, 384.0),
+                        text_body: neomacs_display_protocol::types::Rect::new(
+                            0.0, 0.0, 640.0, 367.0,
+                        ),
+                        ..Default::default()
+                    },
+                    regions_materialized: true,
+                    points: vec![
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(7),
+                            x: 32,
+                            y: 17,
+                            width: 8,
+                            height: 17,
+                            row: 1,
+                            col: 0,
+                        },
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(8),
+                            x: 40,
+                            y: 17,
+                            width: 16,
+                            height: 17,
+                            row: 1,
+                            col: 1,
+                        },
+                    ],
+                    body_rows: vec![crate::window::PresentedBodyRowSnapshot {
+                        output_row: 1,
+                        body_row: 1,
+                        body_y: 17,
+                    }],
+                    rows: vec![crate::window::DisplayRowSnapshot {
+                        row: 1,
+                        y: 17,
+                        height: 17,
+                        start_x: 32,
+                        start_col: 0,
+                        end_x: 56,
+                        end_col: 3,
+                        start_buffer_pos: Some(LispCharPos1::new(7)),
+                        end_buffer_pos: Some(LispCharPos1::new(9)),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+            )
+            .expect("presented geometry");
+    }
+
+    let pap = builtin_posn_at_point(
+        &mut eval,
+        vec![Value::fixnum(8), Value::make_window(window_id.0)],
+    )
+    .expect("posn-at-point");
+    let pxy = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(8),
+            Value::fixnum(17),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("posn-at-x-y");
+    let pap_str = neovm_eval::emacs_core::print::print_value(&pap);
+    let pxy_str = neovm_eval::emacs_core::print::print_value(&pxy);
+    assert_eq!(pap_str, pxy_str);
+    let elems = neovm_value::value::list_to_vec(&pap).expect("posn list");
+    assert_eq!(
+        elems[1].as_int(),
+        Some(7),
+        "hit-test lands on '{{' at pos 7"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&elems[2]),
+        "(8 . 17)",
+        "posn-x-y preserves the re-walk coordinate verbatim"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&elems[9]),
+        "(8 . 17)",
+        "object width/height comes from the hit glyph '{{' (width 8), not ^M (width 16)"
+    );
+}
+
+#[test]
+fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("xdisp-gui-click-semantics", 640, 384, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("\ta\n");
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.char_width = 8.0;
+        frame.char_height = 17.0;
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame
+            .prepare_and_activate_display_presentation_for_test(
+                crate::window::geometry::PresentationId::new(1),
+                vec![crate::window::WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id,
+                    regions: crate::window::PresentedWindowRegions {
+                        outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 640.0, 384.0),
+                        text_body: neomacs_display_protocol::types::Rect::new(
+                            0.0, 0.0, 640.0, 367.0,
+                        ),
+                        ..Default::default()
+                    },
+                    regions_materialized: true,
+                    points: vec![
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(1),
+                            x: 0,
+                            y: 0,
+                            width: 64,
+                            height: 17,
+                            row: 0,
+                            col: 0,
+                        },
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::Glyph,
+                            buffer_pos: LispCharPos1::new(2),
+                            x: 64,
+                            y: 0,
+                            width: 8,
+                            height: 17,
+                            row: 0,
+                            col: 8,
+                        },
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::InsertionBoundary,
+                            buffer_pos: LispCharPos1::new(3),
+                            x: 72,
+                            y: 0,
+                            width: 8,
+                            height: 17,
+                            row: 0,
+                            col: 9,
+                        },
+                        crate::window::DisplayPointSnapshot {
+                            role: crate::window::DisplayPointRole::InsertionBoundary,
+                            buffer_pos: LispCharPos1::new(4),
+                            x: 0,
+                            y: 17,
+                            width: 8,
+                            height: 17,
+                            row: 1,
+                            col: 0,
+                        },
+                    ],
+                    body_rows: vec![
+                        crate::window::PresentedBodyRowSnapshot {
+                            output_row: 0,
+                            body_row: 0,
+                            body_y: 0,
+                        },
+                        crate::window::PresentedBodyRowSnapshot {
+                            output_row: 1,
+                            body_row: 1,
+                            body_y: 17,
+                        },
+                    ],
+                    rows: vec![
+                        crate::window::DisplayRowSnapshot {
+                            row: 0,
+                            y: 0,
+                            height: 17,
+                            start_buffer_pos: Some(LispCharPos1::new(1)),
+                            end_buffer_pos: Some(LispCharPos1::new(3)),
+                            ..Default::default()
+                        },
+                        crate::window::DisplayRowSnapshot {
+                            row: 1,
+                            y: 17,
+                            height: 17,
+                            start_buffer_pos: Some(LispCharPos1::new(4)),
+                            end_buffer_pos: Some(LispCharPos1::new(4)),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                }],
+            )
+            .expect("presented geometry");
+    }
+
+    // Inside wide TAB glyph (x=32 in 0..64): preserves click (32 . 4), col stays 0.
+    let in_tab = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(32),
+            Value::fixnum(4),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("click inside TAB");
+    let tab_elems = neovm_value::value::list_to_vec(&in_tab).expect("tab posn");
+    assert_eq!(tab_elems[1].as_int(), Some(1));
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&tab_elems[2]),
+        "(32 . 4)"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&tab_elems[6]),
+        "(0 . 0)"
+    );
+
+    // Past EOL newline (x=128 past newline at x=72, col=9 -> +7 cols = 16).
+    let after_eol = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(128),
+            Value::fixnum(0),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("click after EOL");
+    let eol_elems = neovm_value::value::list_to_vec(&after_eol).expect("eol posn");
+    assert_eq!(eol_elems[1].as_int(), Some(3));
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eol_elems[2]),
+        "(128 . 0)"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eol_elems[6]),
+        "(16 . 0)"
+    );
+
+    // Below last text row (y=120): resolves to EOB (pos 4), col=2, row=1.
+    let below_eob = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(16),
+            Value::fixnum(120),
+            Value::make_window(window_id.0),
+            Value::NIL,
+        ],
+    )
+    .expect("click below EOB");
+    let eob_elems = neovm_value::value::list_to_vec(&below_eob).expect("eob posn");
+    assert_eq!(eob_elems[1].as_int(), Some(4));
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eob_elems[2]),
+        "(16 . 120)"
+    );
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&eob_elems[6]),
+        "(2 . 1)"
+    );
+}
+
+#[test]
+fn posn_at_point_accepts_t_and_returns_nil_on_initial_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-posn-t", 640, 384, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("first\nsecond\n");
+    {
+        let (p0, r0) = fixture_text_row(0, 0, 1);
+        let (p1, r1) = fixture_text_row(1, 16, 7);
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            point_rows: None,
+            window_id,
+            points: vec![p0, p1],
+            rows: vec![r0, r1],
+            ..Default::default()
+        }]);
+    }
+
+    let last = builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
+        .expect("(posn-at-point t) must not signal wrong-type-argument");
+    let elems = neovm_value::value::list_to_vec(&last).expect("posn list");
+    assert_eq!(elems[1].as_int(), Some(7));
+
+    // Initial frame returns nil (GNU `FRAME_INITIAL_P`), while still validating
+    // invalid POS arguments.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .initial = true;
+    let init = builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
+        .expect("initial frame posn-at-point");
+    assert!(init.is_nil());
+    assert!(
+        builtin_posn_at_point(
+            &mut eval,
+            vec![Value::symbol("foo"), Value::make_window(window_id.0)]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn posn_at_x_y_falls_back_to_window_bounds_when_regions_are_zero_sized() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let scratch = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("scratch buffer");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 960, 640, scratch);
+    let w1 = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .window_list()[0];
+    let other_buffer = eval.edit.buffers.create_buffer("zero-region-target");
+    let w2 = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            w1,
+            crate::window::SplitDirection::Horizontal,
+            other_buffer,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split window");
+    let _ = eval
+        .edit
+        .buffers
+        .replace_buffer_contents(other_buffer, &"x".repeat(96));
+    let bounds = *eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .find_window(w2)
+        .expect("w2")
+        .bounds();
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("mutable frame")
+        .commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id: w2,
+            regions: Default::default(),
+            regions_materialized: true,
+            text_area_left_offset: 5,
+            points: vec![crate::window::DisplayPointSnapshot {
+                role: crate::window::DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(77),
+                x: 20,
+                y: 0,
+                width: 8,
+                height: 16,
+                row: 0,
+                col: 2,
+            }],
+            rows: vec![crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 16,
+                start_buffer_pos: Some(LispCharPos1::new(77)),
+                end_buffer_pos: Some(LispCharPos1::new(77)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]);
+
+    let frame_click_x = (bounds.x + 25.0).round() as i64;
+    let frame_click_y = (bounds.y + 10.0).round() as i64;
+    let hit = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .coordinate_hit_with(frame_click_x, frame_click_y, None)
+        .expect("click inside split window w2 must hit w2, not frame");
+    assert_eq!(hit.window, w2);
+
+    let posn = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(frame_click_x),
+            Value::fixnum(frame_click_y),
+            Value::make_frame(frame_id.0),
+        ],
+    )
+    .expect("frame-relative posn-at-x-y");
+    let slots = list_to_vec(&posn).expect("posn list");
+    assert_eq!(slots[0], Value::make_window(w2.0));
+    assert_eq!(slots[1], Value::fixnum(77));
+    assert_eq!(slots[2], Value::cons(Value::fixnum(20), Value::fixnum(10)));
+}
+
+#[test]
 fn test_posn_at_x_y_batch_uses_selected_window_without_snapshot() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());

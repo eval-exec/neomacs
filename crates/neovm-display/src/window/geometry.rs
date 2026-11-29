@@ -605,6 +605,7 @@ impl<Space> WindowPoint<Space> {
 /// Typed geometry for one visible source position in a window snapshot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SnapshotPointGeometry {
+    role: crate::window::DisplayPointRole,
     buffer_pos: LispCharPos1,
     body_point: WindowPoint<WindowBodySpace>,
     frame_point: FramePoint,
@@ -615,6 +616,10 @@ pub(crate) struct SnapshotPointGeometry {
 }
 
 impl SnapshotPointGeometry {
+    pub const fn role(self) -> crate::window::DisplayPointRole {
+        self.role
+    }
+
     pub const fn buffer_pos(self) -> LispCharPos1 {
         self.buffer_pos
     }
@@ -641,6 +646,22 @@ impl SnapshotPointGeometry {
 
     pub const fn column(self) -> i64 {
         self.column
+    }
+
+    pub fn column_for_click(self, click_x: i64, column_width: i64) -> i64 {
+        let glyph_x = self.body_point.x().get().round() as i64;
+        let glyph_width = self.width.get().round() as i64;
+        let end_x = match self.role {
+            crate::window::DisplayPointRole::Glyph => glyph_x.saturating_add(glyph_width.max(0)),
+            crate::window::DisplayPointRole::InsertionBoundary
+            | crate::window::DisplayPointRole::SyntheticBoundary
+            | crate::window::DisplayPointRole::OverlaidMarker => glyph_x,
+        };
+        if click_x < end_x {
+            return self.column;
+        }
+        let past_end = click_x.saturating_sub(glyph_x).max(0);
+        self.column.saturating_add(past_end / column_width.max(1))
     }
 }
 
@@ -771,6 +792,31 @@ impl<'a> SnapshotWindowGeometry<'a> {
                     && body_y < point.body_y.saturating_add(point.row_height.max(1))
             })
             .collect();
+        if points.is_empty() {
+            // GNU's ZV exit: a click below the last text row resolves to the
+            // end point of that final text row (point-max), matching
+            // `WindowDisplaySnapshot::row_at_y`.
+            let all = self.window_geometry.positions.as_slice();
+            let last_row_bottom = all
+                .iter()
+                .map(|point| point.body_y.saturating_add(point.row_height.max(1)))
+                .max();
+            if last_row_bottom.is_some_and(|bottom| body_y >= bottom)
+                && let Some(last_row) = all.iter().map(|point| point.body_row).max()
+            {
+                let mut last_points: Vec<_> = all
+                    .iter()
+                    .filter(|point| point.body_row == last_row)
+                    .collect();
+                last_points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
+                return last_points
+                    .last()
+                    .copied()
+                    .map(|point| self.materialize_point(point))
+                    .transpose();
+            }
+            return Ok(None);
+        }
         points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
         let point = points
             .iter()
@@ -799,6 +845,7 @@ impl<'a> SnapshotWindowGeometry<'a> {
             )?,
         };
         Ok(SnapshotPointGeometry {
+            role: point.role,
             buffer_pos: point.buffer_pos,
             body_point,
             frame_point,

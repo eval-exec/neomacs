@@ -1704,6 +1704,7 @@ pub struct WindowRegions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct PresentationPosition {
+    pub role: DisplayPointRole,
     pub buffer_pos: LispCharPos1,
     pub x: i64,
     pub body_y: i64,
@@ -4095,6 +4096,15 @@ impl WindowDisplaySnapshot {
         self.points = points;
     }
 
+    /// Whether `regions` carries non-empty materialized geometry rather than a
+    /// zero-sized placeholder (some synthetic fixtures set
+    /// `regions_materialized: true` alongside `regions: Default::default()`).
+    pub fn has_materialized_regions(&self) -> bool {
+        self.regions_materialized
+            && self.regions.outer.width > 0.0
+            && self.regions.outer.height > 0.0
+    }
+
     /// Height of header/tab chrome above the window's text body.
     pub fn top_chrome_height(&self) -> i64 {
         self.header_line_height
@@ -4420,16 +4430,41 @@ impl WindowDisplaySnapshot {
     pub fn point_at_coords(&self, at: TextAreaCoordinate) -> Option<DisplayPointSnapshot> {
         let x = at.text_area_x();
         let y = at.window_y();
-        let row = match self.row_at_y(y) {
-            WindowSnapshotRowAtY::Within(row) => row,
-            // GNU's ZV exit: the walk ran out of buffer above this Y, so the
-            // answer is the last text row's own end, which is point-max.
-            WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
-            WindowSnapshotRowAtY::NoTextRow => return None,
+        let target_row = if self.regions_materialized && !self.body_rows.is_empty() {
+            let body_y = at.text_area_y();
+            self.body_rows
+                .iter()
+                .find(|body_row| {
+                    let row_height = self
+                        .row_metrics(body_row.output_row)
+                        .map(|row| row.height)
+                        .or_else(|| {
+                            self.iter_row_points(body_row.output_row)
+                                .map(|point| point.height)
+                                .max()
+                        })
+                        .unwrap_or(1)
+                        .max(1);
+                    body_y >= body_row.body_y && body_y < body_row.body_y.saturating_add(row_height)
+                })
+                .map(|body_row| body_row.output_row)
+        } else {
+            None
         };
-        let compact = self.point_rows.as_ref().and_then(|rows| rows.row(row.row));
+        let (row_id, fallback_row) = if let Some(row_id) = target_row {
+            (row_id, self.row_metrics(row_id))
+        } else {
+            match self.row_at_y(y) {
+                WindowSnapshotRowAtY::Within(row) => (row.row, Some(row)),
+                // GNU's ZV exit: the walk ran out of buffer above this Y, so the
+                // answer is the last text row's own end, which is point-max.
+                WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
+                WindowSnapshotRowAtY::NoTextRow => return None,
+            }
+        };
+        let compact = self.point_rows.as_ref().and_then(|rows| rows.row(row_id));
         let mut flat_points = if self.point_rows.is_none() {
-            self.iter_row_points(row.row).collect::<Vec<_>>()
+            self.iter_row_points(row_id).collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -4441,19 +4476,21 @@ impl WindowDisplaySnapshot {
             None => flat_points.next(),
         });
         let Some(mut last) = row_points.next() else {
-            return row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
-                role: if self.posn_object_extent_mode().enabled() {
-                    DisplayPointRole::SyntheticBoundary
-                } else {
-                    DisplayPointRole::Glyph
-                },
-                buffer_pos,
-                x: row.start_x,
-                y: row.y,
-                width: 0,
-                height: row.height.max(1),
-                row: row.row,
-                col: row.start_col,
+            return fallback_row.and_then(|row| {
+                row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
+                    role: if self.posn_object_extent_mode().enabled() {
+                        DisplayPointRole::SyntheticBoundary
+                    } else {
+                        DisplayPointRole::Glyph
+                    },
+                    buffer_pos,
+                    x: row.start_x,
+                    y: row.y,
+                    width: 0,
+                    height: row.height.max(1),
+                    row: row.row,
+                    col: row.start_col,
+                })
             });
         };
         if x <= last.x {
@@ -5736,6 +5773,7 @@ pub(crate) fn project_point(
     row_heights: &HashMap<i64, i64>,
 ) -> PresentationPosition {
     PresentationPosition {
+        role: point.role,
         buffer_pos: point.buffer_pos,
         x: point.x,
         body_y: body_row.body_y,
@@ -7299,26 +7337,56 @@ impl Frame {
         snapshot: Option<&WindowDisplaySnapshot>,
     ) -> Option<WindowPartGeometry> {
         let window = self.find_window(id)?;
-        let bounds = *window.bounds();
-        let (tab_line_height, header_line_height, mode_line_height, text_area_left_offset) =
-            snapshot.map_or((0, 0, 0, 0), |snapshot| {
-                (
-                    snapshot.tab_line_height,
-                    snapshot.header_line_height,
-                    snapshot.mode_line_height,
-                    snapshot.text_area_left_offset,
-                )
-            });
-        // GNU takes the horizontal box off the WINDOW, not off the matrix:
-        // `window_box_width (w, TEXT_AREA)` subtracts the fringes, margins,
-        // scroll bars and dividers from `w->pixel_width` (src/window.c:1439-1441).
-        // This port publishes the left part of that subtraction as
-        // `text_area_left_offset` and nothing on the right, which is exact on a
-        // terminal frame: it has no fringes, no scroll bars and no dividers, so
-        // everything between the window's left edge and its text is the LEFT
-        // MARGIN and the text runs to the window's own right edge.
+        let (
+            bounds,
+            tab_line_height,
+            header_line_height,
+            mode_line_height,
+            text_area_left_offset,
+            text_area_width,
+        ) = match snapshot {
+            Some(snapshot) if snapshot.has_materialized_regions() => {
+                let outer = snapshot.regions.outer;
+                let bounds = Rect::new(outer.x, outer.y, outer.width, outer.height);
+                let text_body = snapshot.regions.text_body;
+                let tab_h = snapshot
+                    .regions
+                    .tab_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let explicit_header_h = snapshot
+                    .regions
+                    .header_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let top_offset = (text_body.y - outer.y).round().max(0.0) as i64;
+                let header_h = if explicit_header_h > 0 || tab_h > 0 {
+                    explicit_header_h
+                } else {
+                    top_offset
+                };
+                let mode_h = snapshot
+                    .regions
+                    .mode_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let left_offset = (text_body.x - outer.x).round().max(0.0) as i64;
+                let body_width = text_body.width.round().max(0.0) as i64;
+                (bounds, tab_h, header_h, mode_h, left_offset, body_width)
+            }
+            _ => {
+                let bounds = *window.bounds();
+                let (tab_h, header_h, mode_h, left_offset) =
+                    snapshot.map_or((0, 0, 0, 0), |snapshot| {
+                        (
+                            snapshot.tab_line_height,
+                            snapshot.header_line_height,
+                            snapshot.mode_line_height,
+                            snapshot.text_area_left_offset,
+                        )
+                    });
+                let body_width = (bounds.width.round() as i64 - left_offset).max(0);
+                (bounds, tab_h, header_h, mode_h, left_offset, body_width)
+            }
+        };
         let terminal = self.effective_window_system().is_none();
-        let text_area_width = (bounds.width.round() as i64 - text_area_left_offset).max(0);
         Some(WindowPartGeometry::new(
             bounds,
             tab_line_height,
