@@ -6004,6 +6004,19 @@ impl crate::emacs_core::eval::Context {
             }
             self.refresh_immediate_key_echo();
         }
+        // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
+        // every accepted event — including `executing_kbd_macro` (`from_macro:`),
+        // `unread_command_events`, and live input — regardless of whether a
+        // `SECONDS` timeout was supplied. Macro playback suppresses non-macro
+        // history recording inside `record_input_event`.
+        match read_event.input_history {
+            InputHistoryRecording::BeforeInputMethod | InputHistoryRecording::AfterInputMethod => {
+                self.record_input_event(read_event.event);
+            }
+            InputHistoryRecording::AlreadyRecorded => {
+                self.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
+            }
+        }
         if self.inhibit_quit.is_truthy() && self.event_is_quit_char(&read_event.event) {
             self.clear_quit_flag_after_read_char_under_inhibit_quit();
         }

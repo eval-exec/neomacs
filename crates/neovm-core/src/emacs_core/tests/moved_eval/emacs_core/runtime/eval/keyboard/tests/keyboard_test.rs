@@ -3255,3 +3255,38 @@ fn double_down_mouse_fallback_preserves_unstripped_command_keys_for_interactive_
         "(double-down-mouse-1 (double down) (double-down-mouse-1) (double-down-mouse-1) (double-down-mouse-1) down-mouse-1 double-down-mouse-1 down-mouse-1)"
     );
 }
+
+#[test]
+fn read_event_inside_execute_kbd_macro_updates_last_input_event() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let result = eval
+        .eval_str(
+            r#"(let* ((map (make-sparse-keymap))
+                      (posn (list (selected-window) 1 '(0 . 0) 0))
+                      (in-cmd nil)
+                      (in-post nil)
+                      (post-command-hook
+                       (list (lambda ()
+                               (setq in-post (list (car-safe last-command-event)
+                                                   (car-safe last-input-event)))))))
+                 (define-key map [down-mouse-1]
+                   (lambda (_ev)
+                     (interactive "e")
+                     (let* ((before num-nonmacro-input-events)
+                            (nxt (read-event)))
+                       (setq in-cmd (list (car-safe nxt)
+                                          (car-safe last-command-event)
+                                          (car-safe last-input-event)
+                                          (- num-nonmacro-input-events before))))))
+                 (let ((overriding-local-map map))
+                   (execute-kbd-macro (vector (list 'down-mouse-1 posn)
+                                              (list 'mouse-1 posn))))
+                 (list in-cmd in-post))"#,
+        )
+        .expect("read-event inside execute-kbd-macro eval");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result),
+        "((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1))"
+    );
+}
