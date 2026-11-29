@@ -3951,6 +3951,20 @@ fn normalize_face_attr_for_set_with_eval(
                 ));
             }
         }
+        ":stipple" => {
+            // GNU `internal-set-lisp-face-attribute`, QCstipple arm
+            // (src/xfaces.c:3612-3624): nil or a `bitmap-spec-p` value.
+            // `signal_error` spreads a proper-list value into the data.
+            if !is_reset_like
+                && !normalized.is_nil()
+                && !neovm_eval::emacs_core::builtins::bitmap_spec_p(normalized)
+            {
+                return Err(neovm_value::error::signal_error_with_arg(
+                    "Invalid stipple attribute",
+                    normalized,
+                ));
+            }
+        }
         ":inherit" => {
             // Accept any face_ref: nil / symbol / list of face_refs /
             // plist of attributes. Matches GNU `merge_face_ref`

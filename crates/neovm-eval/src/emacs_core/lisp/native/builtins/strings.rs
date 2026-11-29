@@ -3564,10 +3564,56 @@ pub fn builtin_byte_to_string(args: Vec<Value>) -> EvalResult {
     ))
 }
 
+/// GNU `Fbitmap_spec_p` (src/xfaces.c:812-859): is OBJECT a valid bitmap
+/// specification?
+///
+/// Any string is one: GNU takes it as a bitmap file name and does not look
+/// for the file.  Otherwise OBJECT must be a list whose first three elements
+/// are WIDTH, HEIGHT and DATA.  WIDTH and HEIGHT are fixnums in
+/// `1..=INT_MAX`, and DATA is a string (not a bool-vector) whose `SBYTES`
+/// hold HEIGHT rows of `(WIDTH + 7) / 8` bytes.  Elements after DATA are
+/// ignored.  `internal-set-lisp-face-attribute` runs the same check on a
+/// `:stipple` value.
+pub fn bitmap_spec_p(object: Value) -> bool {
+    if object.is_string() {
+        return true;
+    }
+    if !object.is_cons() {
+        return false;
+    }
+    let width = object.cons_car();
+    let rest = object.cons_cdr();
+    if !rest.is_cons() {
+        return false;
+    }
+    let height = rest.cons_car();
+    let rest = rest.cons_cdr();
+    if !rest.is_cons() {
+        return false;
+    }
+    let data = rest.cons_car();
+    let Some(data) = data.as_lisp_string() else {
+        return false;
+    };
+    // GNU `RANGED_FIXNUMP (1, x, INT_MAX)`.
+    let dimension = |value: Value| {
+        value
+            .as_fixnum()
+            .and_then(|n| u64::try_from(n).ok())
+            .filter(|n| (1..=i32::MAX as u64).contains(n))
+    };
+    let (Some(width), Some(height)) = (dimension(width), dimension(height)) else {
+        return false;
+    };
+    // GNU `(XFIXNUM (width) + CHAR_BIT - 1) / CHAR_BIT`.
+    let bytes_per_row = width.div_ceil(8);
+    height <= data.sbytes() as u64 / bytes_per_row
+}
+
 #[doc(hidden)]
 pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
     expect_args("bitmap-spec-p", &args, 1)?;
-    Ok(Value::NIL)
+    Ok(Value::bool_val(bitmap_spec_p(args[0])))
 }
 
 /// `(clear-face-cache &optional THOROUGHLY)` -- GNU `Fclear_face_cache`

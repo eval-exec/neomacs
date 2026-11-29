@@ -31,6 +31,7 @@ mod beginning_of_line;
 mod bidi_string_semantics;
 mod binding_forms_via_binary_semantics;
 mod binding_scoping_deep_edge_semantics;
+mod bitmap_spec_semantics;
 mod bitwise;
 mod bool;
 mod boolean_helper_semantics;

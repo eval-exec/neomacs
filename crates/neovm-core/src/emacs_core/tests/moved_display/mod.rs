@@ -27,6 +27,9 @@ mod buffer_symbol_properties_test;
 #[path = "face_inheritance_cycle_test.rs"]
 mod face_inheritance_cycle_test;
 #[cfg(test)]
+#[path = "face_stipple_validation_test.rs"]
+mod face_stipple_validation_test;
+#[cfg(test)]
 #[path = "tsb_face_font_validation.rs"]
 mod tsb_face_font_validation;
 
