@@ -123,7 +123,7 @@ impl HeadTarget {
             return Self::Loose(loose_ref);
         }
         Self::Packed {
-            loose_dir: loose_ref.parent().map(Path::to_path_buf),
+            loose_dir: nearest_existing_directory(loose_ref.parent()),
             packed_refs,
         }
     }
@@ -157,6 +157,17 @@ pub(crate) fn git_provenance_watches(
     paths.extend(target.ref_watches());
     paths.extend(index);
     paths
+}
+
+/// The nearest ancestor of `dir` that exists.  git prunes empty ref
+/// directories, so `refs/heads/feature` can be gone while
+/// `refs/heads/feature/foo` is packed -- and a missing path is never watched.
+fn nearest_existing_directory(dir: Option<&Path>) -> Option<PathBuf> {
+    let mut dir = dir?;
+    while !dir.is_dir() {
+        dir = dir.parent()?;
+    }
+    Some(dir.to_path_buf())
 }
 
 /// The `cargo:rerun-if-changed` line naming `path`, or `None` when the path

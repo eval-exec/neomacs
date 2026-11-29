@@ -295,6 +295,39 @@ fn commit_identity_watch_follows_the_branch_ref_or_packed_refs() {
 }
 
 #[test]
+fn packed_nested_branch_watches_the_nearest_existing_ref_directory() {
+    use build_support::HeadTarget;
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("temporary git directory");
+    let git_dir = dir.path().join(".git");
+    let heads_dir = git_dir.join("refs/heads");
+    fs::create_dir_all(&heads_dir).expect("refs/heads");
+    fs::write(
+        git_dir.join("packed-refs"),
+        b"# pack-refs with: peeled fully-peeled sorted \n",
+    )
+    .expect("packed-refs");
+
+    // git prunes the empty `refs/heads/feature` directory once its only ref is
+    // packed. That directory is missing, and a missing path must never be
+    // watched, so the watch moves up to the nearest ancestor that exists.
+    let nested = heads_dir.join("feature/foo");
+    assert_eq!(
+        HeadTarget::resolve(
+            Some("refs/heads/feature/foo"),
+            Some(nested),
+            Some(git_dir.join("packed-refs")),
+            None
+        ),
+        HeadTarget::Packed {
+            loose_dir: Some(heads_dir.clone()),
+            packed_refs: Some(git_dir.join("packed-refs")),
+        }
+    );
+}
+
+#[test]
 fn rerun_directive_refuses_paths_with_line_breaks() {
     use std::path::Path;
 
