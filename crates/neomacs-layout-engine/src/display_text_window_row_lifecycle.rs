@@ -1053,7 +1053,7 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             .map(|fitted| {
                 match self
                     .scroll_policy
-                    .partially_visible_point_row(self.rows.len(), self.scroll_margin)
+                    .partially_visible_point_row(self.window_row_capacity(), self.scroll_margin)
                 {
                     PartiallyVisiblePointRow::FitRow => fitted,
                     // A recenter that would not move the start forward cannot
@@ -1209,6 +1209,42 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         })
     }
 
+    /// Rows the text area holds, for the scroll-margin and recenter
+    /// arithmetic. GNU measures both against the window box: the forced and
+    /// optional start checks compare `w->cursor.y` with `window_box_height (w)
+    /// - margin * frame_line_height` (src/xdisp.c:20829-20856), `try_scrolling`
+    /// stops at `it.last_visible_y - this_scroll_margin` (src/xdisp.c:19440),
+    /// and `window_scroll_margin` caps the margin by `window_box_height (w) /
+    /// frame_line_height` (src/window.c:6207). Blank space below ZV is still
+    /// window height, so when the laid-out rows reach ZV the remaining text
+    /// area counts in rows of the window's default line height (falling back
+    /// to the last row's height when no context is supplied). Rows that stop
+    /// short of ZV already fill the window and are counted as laid out.
+    fn window_row_capacity(&self) -> usize {
+        let laid_out_rows = self.rows.len();
+        let accessible_end = layout_i64_char_pos_to_lisp_char_pos(self.accessible_end);
+        let reached_accessible_end =
+            self.rows.iter().rev().find_map(|row| row.end_buffer_pos) == Some(accessible_end);
+        if !reached_accessible_end {
+            return laid_out_rows;
+        }
+        let Some(last) = self.rows.last() else {
+            return laid_out_rows;
+        };
+        let blank_row_height = self
+            .tall_point_row_context
+            .map(|ctx| ctx.default_line_height)
+            .filter(|&height| height > 0)
+            .unwrap_or(last.height);
+        if blank_row_height <= 0 {
+            return laid_out_rows;
+        }
+        let blank_height = self
+            .text_area_bottom
+            .saturating_sub(last.y.saturating_add(last.height));
+        laid_out_rows.saturating_add(usize::try_from(blank_height / blank_row_height).unwrap_or(0))
+    }
+
     fn scroll_down_from_available_rows(
         &self,
         point_lisp: LispCharPos1,
@@ -1221,7 +1257,8 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         // not say how many display rows are visible. Keep those two measures
         // separate or a before-string at BOL spuriously shrinks the viewport.
         let laid_out_rows = self.rows.len() as i64;
-        let bottom_row = last_usable_row(laid_out_rows as usize, self.scroll_margin);
+        let window_rows = self.window_row_capacity();
+        let bottom_row = last_usable_row(window_rows, self.scroll_margin);
 
         // Which display row point landed on. Inside the laid-out rows this is
         // exact — it accounts for wrapped lines and for text the display hides.
@@ -1264,12 +1301,10 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             ))
         };
 
-        match self.scroll_policy.forward_scroll(
-            dy,
-            bounded,
-            laid_out_rows as usize,
-            self.scroll_margin,
-        ) {
+        match self
+            .scroll_policy
+            .forward_scroll(dy, bounded, window_rows, self.scroll_margin)
+        {
             ForwardScroll::Advance { lines } => advance(lines),
             // `line_start_above` counts BUFFER lines, so on a single logical
             // line wrapped over many rows it walks back to the line start —

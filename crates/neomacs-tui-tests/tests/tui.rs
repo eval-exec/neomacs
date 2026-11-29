@@ -112,6 +112,8 @@ mod issue_656_kill_minibuffer;
 mod issue_658_eval_buffer_shorthands;
 #[path = "issue_660_mouse_position_in_root_frame.rs"]
 mod issue_660_mouse_position_in_root_frame;
+#[path = "issue_898_scroll_margin_eob.rs"]
+mod issue_898_scroll_margin_eob;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]

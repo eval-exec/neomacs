@@ -1611,8 +1611,9 @@ impl RetainedWindowMatrix {
         // and redisplay responds by scrolling. The cursor-only path never
         // re-derives `window_start`, so it must decline and let the full pass
         // run:
-        //   * a row below `last_usable_row` with more buffer below
-        //     (`!ends_at_zv`) → scroll down,
+        //   * a row below `last_usable_row` (even at ZV — GNU's
+        //     `w->cursor.y > last_visible_y - bot_scroll_margin - 1` has no
+        //     ZV exemption, src/xdisp.c:21718) → scroll down,
         //   * a row above the top margin while the window is scrolled off the
         //     buffer start → scroll up.
         // GNU's own top check also requires `CHARPOS (start) > BEGV`
@@ -1674,7 +1675,7 @@ impl RetainedWindowMatrix {
                         return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                     }
                     if let Some(cursor_body_row) = cursor_body_row {
-                        if cursor_body_row > last_usable_row && !cursor_row.ends_at_zv {
+                        if cursor_body_row > last_usable_row {
                             return Err(CursorOnlyDecline::PointMoveMayScrollDown);
                         }
                         if cursor_body_row < scroll_margin && !window_at_buffer_top {
@@ -1697,14 +1698,11 @@ impl RetainedWindowMatrix {
                     return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                 }
                 // Inside the window, GNU still scrolls when point enters the
-                // margin even though the row is on screen (try_window's
-                // `w->cursor.y > last_visible_y - margin - 1` test,
-                // src/xdisp.c:21702).
+                // margin even though the row is on screen, including at ZV
+                // (try_window's `w->cursor.y > last_visible_y - margin - 1`
+                // test, src/xdisp.c:21718).
                 if let Some(cursor_body_row) = cursor_body_row {
-                    if !cursor_row_exact_body_height
-                        && cursor_body_row > last_usable_row
-                        && !cursor_row.ends_at_zv
-                    {
+                    if !cursor_row_exact_body_height && cursor_body_row > last_usable_row {
                         return Err(CursorOnlyDecline::PointMoveMayScrollDown);
                     }
                     if cursor_body_row < scroll_margin && !window_at_buffer_top {
@@ -2128,6 +2126,7 @@ impl RetainedWindowMatrix {
             return None;
         }
         if curr.vscroll != 0
+            || !curr.scroll_margin.is_zero()
             || curr.display_line_numbers.point_motion_body_dependency()
                 == PointMotionBodyDependency::EntireWindow
         {
@@ -2135,6 +2134,11 @@ impl RetainedWindowMatrix {
             // point across the whole window. An edit can change point's line
             // even at the same charpos; neither above nor below row cloning
             // can preserve these numbers (GNU's try_window_id also declines).
+            // A non-zero `scroll-margin` declines for the same reason as
+            // `edit_sync::sync_layout_conditions` (GNU `try_window_id` aborts
+            // when cursor enters either margin, src/xdisp.c:23091-23115):
+            // appending or editing lines can push point into the bottom margin
+            // where full layout must scroll, which localized replay never does.
             return None;
         }
         let mut body: Vec<(usize, &MatrixRow)> = Vec::new();
