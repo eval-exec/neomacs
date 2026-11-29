@@ -977,9 +977,11 @@ impl LispBufferObjFwd {
 /// `Lisp_Kboard_Objfwd`: forward to a keyboard-owned slot.
 ///
 /// GNU data.c:kboard_for_bindings chooses the selected frame's keyboard.
-/// `window-system` parks inactive keyboard values here while retaining one
-/// active atomic word at the existing JIT offset. Other keyboard variables
-/// retain their existing single-word behavior until they need distinct owners.
+/// Selected-keyboard variables (`window-system`, `input-decode-map`,
+/// `local-function-key-map`) park inactive keyboard values here while
+/// retaining one active atomic word at the existing JIT offset. Other
+/// keyboard variables retain their existing single-word behavior until they
+/// need distinct owners.
 ///
 /// Dynamic bindings capture the owning keyboard and its generation, so unwind
 /// restores that keyboard even after frame selection changes, and cannot write
@@ -1002,6 +1004,13 @@ pub struct LispKboardObjFwd {
 pub struct KeyboardBindingOwner {
     terminal: u64,
     generation: u64,
+}
+
+impl KeyboardBindingOwner {
+    #[inline]
+    pub fn terminal(self) -> u64 {
+        self.terminal
+    }
 }
 
 struct ParkedKeyboardSlot {
@@ -1119,19 +1128,86 @@ impl LispKboardObjFwd {
         self.keyboards.lock().unwrap().is_some()
     }
 
+    /// Record the currently loaded value as owned by `terminal` when no
+    /// keyboard owner is active yet, so pre-seeded or pdump-restored
+    /// initial-terminal values (such as `input-decode-map` and
+    /// `local-function-key-map`) are parked rather than lost on the first
+    /// terminal switch.
+    pub(crate) fn claim_initial_keyboard(&self, terminal: u64) {
+        let mut guard = self.keyboards.lock().unwrap();
+        let Some(keyboards) = guard.as_mut() else {
+            return;
+        };
+        if keyboards.active.is_none() && !keyboards.parked.contains_key(&terminal) {
+            let generation = keyboards.next_generation;
+            keyboards.next_generation = generation
+                .checked_add(1)
+                .expect("keyboard generation overflow");
+            keyboards.active = Some(KeyboardBindingOwner {
+                terminal,
+                generation,
+            });
+        }
+    }
+
     /// GNU data.c:kboard_for_bindings uses the selected frame's keyboard,
     /// independently of the keyboard that most recently supplied input.
     #[doc(hidden)]
     pub fn select_keyboard(&self, terminal: u64, initial: Value) {
+        let _ = self.select_keyboard_with(terminal, || initial);
+    }
+
+    /// Switch to `terminal`'s slot, lazily computing `initial` outside the
+    /// lock only when `terminal` has neither an active nor a parked slot.
+    /// Returns the selected terminal's value.
+    #[doc(hidden)]
+    pub fn select_keyboard_with(&self, terminal: u64, initial: impl FnOnce() -> Value) -> Value {
+        {
+            let mut guard = self.keyboards.lock().unwrap();
+            let Some(keyboards) = guard.as_mut() else {
+                return self.get();
+            };
+            if keyboards
+                .active
+                .is_some_and(|owner| owner.terminal == terminal)
+            {
+                return self.get();
+            }
+            if keyboards.parked.contains_key(&terminal) {
+                if let Some(owner) = keyboards.active.take() {
+                    keyboards.parked.insert(
+                        owner.terminal,
+                        ParkedKeyboardSlot {
+                            owner,
+                            value: AtomicValue::new(self.get()),
+                        },
+                    );
+                }
+                let slot = keyboards
+                    .parked
+                    .remove(&terminal)
+                    .expect("parked slot checked above");
+                let value = slot.value.load();
+                crate::tagged::gc::note_root_overwrite(value);
+                keyboards.active = Some(slot.owner);
+                self.set(value);
+                return value;
+            }
+        }
+
+        // Compute/allocate the initial value without holding `self.keyboards`
+        // so GC root tracing (`trace_parked_roots`) cannot deadlock.
+        let initial_value = initial();
+
         let mut guard = self.keyboards.lock().unwrap();
         let Some(keyboards) = guard.as_mut() else {
-            return;
+            return self.get();
         };
         if keyboards
             .active
             .is_some_and(|owner| owner.terminal == terminal)
         {
-            return;
+            return self.get();
         }
         if let Some(owner) = keyboards.active.take() {
             keyboards.parked.insert(
@@ -1156,11 +1232,65 @@ impl LispKboardObjFwd {
                     terminal,
                     generation,
                 },
-                initial,
+                initial_value,
             )
         };
         keyboards.active = Some(owner);
         self.set(value);
+        value
+    }
+
+    /// Look up `terminal`'s slot without changing the active selected-frame
+    /// binding owner (`kboard_for_bindings`). If `terminal` has no slot yet,
+    /// parks a fresh slot initialized from `initial` outside the lock.
+    #[doc(hidden)]
+    pub fn value_for_keyboard_with(&self, terminal: u64, initial: impl FnOnce() -> Value) -> Value {
+        {
+            let guard = self.keyboards.lock().unwrap();
+            let Some(keyboards) = guard.as_ref() else {
+                return self.get();
+            };
+            if keyboards
+                .active
+                .is_some_and(|owner| owner.terminal == terminal)
+            {
+                return self.get();
+            }
+            if let Some(slot) = keyboards.parked.get(&terminal) {
+                return slot.value.load();
+            }
+        }
+
+        let initial_value = initial();
+
+        let mut guard = self.keyboards.lock().unwrap();
+        let Some(keyboards) = guard.as_mut() else {
+            return self.get();
+        };
+        if keyboards
+            .active
+            .is_some_and(|owner| owner.terminal == terminal)
+        {
+            return self.get();
+        }
+        if let Some(slot) = keyboards.parked.get(&terminal) {
+            return slot.value.load();
+        }
+        let generation = keyboards.next_generation;
+        keyboards.next_generation = generation
+            .checked_add(1)
+            .expect("keyboard generation overflow");
+        keyboards.parked.insert(
+            terminal,
+            ParkedKeyboardSlot {
+                owner: KeyboardBindingOwner {
+                    terminal,
+                    generation,
+                },
+                value: AtomicValue::new(initial_value),
+            },
+        );
+        initial_value
     }
 
     #[doc(hidden)]

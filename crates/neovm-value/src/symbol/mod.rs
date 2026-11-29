@@ -3605,6 +3605,9 @@ impl Obarray {
     ) {
         if id == intern("window-system") {
             fwd.use_selected_keyboard();
+        } else if id == intern("input-decode-map") || id == intern("local-function-key-map") {
+            fwd.use_selected_keyboard();
+            fwd.claim_initial_keyboard(0);
         }
         if !self.forward_cell(id, fwd.header()) {
             return;

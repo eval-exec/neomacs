@@ -5230,9 +5230,40 @@ impl Context {
     #[doc(hidden)]
     pub fn sync_keyboard_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
         if sym_id == input_decode_map_symbol() {
-            self.command_loop.keyboard.set_input_decode_map(value);
+            let terminal_id = self
+                .input_decode_map_keyboard_forwarder()
+                .and_then(|forwarder| forwarder.binding_owner())
+                .map(|owner| owner.terminal())
+                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+            self.command_loop
+                .keyboard
+                .set_terminal_input_decode_map(terminal_id, value);
         } else if sym_id == local_function_key_map_symbol() {
-            self.command_loop.keyboard.set_local_function_key_map(value);
+            let terminal_id = self
+                .local_function_key_map_keyboard_forwarder()
+                .and_then(|forwarder| forwarder.binding_owner())
+                .map(|owner| owner.terminal())
+                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+            self.command_loop
+                .keyboard
+                .set_terminal_local_function_key_map(terminal_id, value);
+        }
+    }
+
+    pub(super) fn sync_keyboard_runtime_binding_for_terminal(
+        &mut self,
+        terminal_id: u64,
+        sym_id: SymId,
+        value: Value,
+    ) {
+        if sym_id == input_decode_map_symbol() {
+            self.command_loop
+                .keyboard
+                .set_terminal_input_decode_map(terminal_id, value);
+        } else if sym_id == local_function_key_map_symbol() {
+            self.command_loop
+                .keyboard
+                .set_terminal_local_function_key_map(terminal_id, value);
         }
     }
 

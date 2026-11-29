@@ -1193,12 +1193,28 @@ impl KeyboardRuntime {
         self.kboard.set_input_decode_map(map);
     }
 
+    pub(crate) fn set_terminal_input_decode_map(&mut self, terminal_id: u64, map: Value) {
+        if self.active_terminal_id == terminal_id {
+            self.kboard.set_input_decode_map(map);
+        } else if let Some(kboard) = self.parked_kboards.get_mut(&terminal_id) {
+            kboard.set_input_decode_map(map);
+        }
+    }
+
     pub fn input_decode_map(&self) -> Value {
         self.kboard.input_decode_map()
     }
 
     pub(crate) fn set_local_function_key_map(&mut self, map: Value) {
         self.kboard.set_local_function_key_map(map);
+    }
+
+    pub(crate) fn set_terminal_local_function_key_map(&mut self, terminal_id: u64, map: Value) {
+        if self.active_terminal_id == terminal_id {
+            self.kboard.set_local_function_key_map(map);
+        } else if let Some(kboard) = self.parked_kboards.get_mut(&terminal_id) {
+            kboard.set_local_function_key_map(map);
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

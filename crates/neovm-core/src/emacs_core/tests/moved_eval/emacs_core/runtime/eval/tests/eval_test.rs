@@ -1967,10 +1967,17 @@ fn read_char_switches_active_kboard_to_keypress_source_frame_terminal() {
         ev.read_char().expect("the original key stays queued"),
         Value::fixnum('z' as i64)
     );
-    assert_eq!(
-        ev.command_loop().keyboard.input_decode_map(),
-        Value::NIL,
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_idm = ev.command_loop().keyboard.input_decode_map();
+    assert_ne!(
+        secondary_idm,
+        Value::symbol("primary-map"),
         "raw key ingress should switch to the source frame terminal before key decoding state is used"
+    );
+    assert!(
+        crate::emacs_core::keymap::is_list_keymap(&secondary_idm, ev.symbol_mode()),
+        "new terminal kboard should initialize input-decode-map as a sparse keymap"
     );
 }
 
@@ -2015,10 +2022,107 @@ fn read_char_switches_active_kboard_to_tty_byte_source_frame_terminal() {
     // Nothing acted on the switch-frame, so F1 is still selected; the byte
     // is still read under its own terminal's kboard.
     assert_eq!(ev.command_loop().keyboard.active_terminal_id(), 7);
-    assert_eq!(
-        ev.command_loop().keyboard.input_decode_map(),
-        Value::NIL,
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_idm = ev.command_loop().keyboard.input_decode_map();
+    assert_ne!(
+        secondary_idm,
+        Value::symbol("primary-map"),
         "a byte re-read behind its switch-frame should be read under its source terminal's kboard"
+    );
+    assert!(
+        crate::emacs_core::keymap::is_list_keymap(&secondary_idm, ev.symbol_mode()),
+        "new terminal kboard should initialize input-decode-map as a sparse keymap"
+    );
+}
+
+#[test]
+fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
+    // Issue #894 end-to-end key sequence translation across daemon initial
+    // terminal retirement and subsequent graphical terminal creation.
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let initial_frame = ev.frame_manager_mut().create_frame("F1", 80, 25, buf);
+    ev.frame_manager_mut()
+        .get_mut(initial_frame)
+        .unwrap()
+        .set_window_system(None);
+    crate::emacs_core::terminal::pure::ensure_terminal_runtime_owner(
+        1,
+        "initial_terminal",
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
+    );
+    ev.frame_manager_mut()
+        .get_mut(initial_frame)
+        .unwrap()
+        .terminal_id = 1;
+    crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut ev)
+        .expect("daemon startup retires unattached terminal 0");
+
+    ev.eval_str(
+        "(progn
+           (define-key function-key-map [return] [13])
+           (define-key function-key-map [tab] [9])
+           (define-key function-key-map [backspace] [127])
+           (define-key function-key-map [M-backspace] [134217855]))",
+    )
+    .unwrap();
+
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::anonymous_connection(
+        neomacs_display_protocol::GraphicalBackend::X11,
+    );
+    crate::emacs_core::terminal::pure::configure_terminal_runtime(
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::window_system(identity.clone()),
+    );
+    ev.initialize_graphical_terminal(identity);
+    ev.sync_keyboard_terminal_owner();
+
+    let gui_frame = ev.frame_manager_mut().create_frame("F2", 800, 600, buf);
+    ev.set_variable("issue894-initial", Value::make_frame(initial_frame.0));
+    ev.set_variable("issue894-gui", Value::make_frame(gui_frame.0));
+
+    let translated = ev
+        .eval_str(
+            "(progn
+               (select-frame issue894-gui)
+               (let ((alt (make-sparse-keymap)))
+                 (define-key alt [return] [13])
+                 (define-key alt [tab] [9])
+                 (define-key alt [backspace] [127])
+                 (define-key alt [M-backspace] [134217855])
+                 (define-key alt [f24] [?X])
+                 (set-keymap-parent alt (keymap-parent local-function-key-map))
+                 (set-keymap-parent local-function-key-map alt))
+               (define-key input-decode-map [f23] [?Y])
+               (list
+                 (let ((unread-command-events '(return)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(tab)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(backspace)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(M-backspace)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(f24)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(f23)))
+                   (read-key-sequence-vector nil))
+                 (progn
+                   (select-frame issue894-initial)
+                   (list
+                     (let ((unread-command-events '(f24)))
+                       (read-key-sequence-vector nil))
+                     (let ((unread-command-events '(f23)))
+                       (read-key-sequence-vector nil))
+                     (let ((unread-command-events '(return)))
+                       (read-key-sequence-vector nil))))))",
+        )
+        .unwrap();
+    assert_eq!(
+        format_eval_result(&Ok(translated)),
+        "OK ([13] [9] [127] [134217855] [88] [89] ([f24] [f23] [13]))",
     );
 }
 

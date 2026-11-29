@@ -4654,7 +4654,15 @@ fn select_frame_switches_active_kboard_to_frame_terminal() {
         Value::make_frame(secondary.0)
     );
     assert_eq!(ev.command_loop().keyboard.active_terminal_id(), 7);
-    assert_eq!(ev.command_loop().keyboard.input_decode_map(), Value::NIL);
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_initial_idm = ev.command_loop().keyboard.input_decode_map();
+    assert_ne!(secondary_initial_idm, Value::symbol("primary-map"));
+    assert_eq!(secondary_initial_idm.cons_car(), Value::symbol("keymap"));
+    assert_eq!(
+        secondary_initial_idm,
+        ev.eval_str("input-decode-map").unwrap()
+    );
 
     ev.command_loop_mut()
         .keyboard

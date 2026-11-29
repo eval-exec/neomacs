@@ -1356,7 +1356,7 @@ pub fn retire_unattached_initial_terminal(
         return Err("reserved graphical terminal is not an unused initial terminal".to_owned());
     }
     delete_terminal_record(TERMINAL_ID);
-    eval.forget_window_system_keyboard(TERMINAL_ID);
+    eval.forget_terminal_keyboards(TERMINAL_ID);
     eval.command_loop_mut()
         .keyboard
         .delete_terminal_kboard(TERMINAL_ID);
@@ -2017,7 +2017,7 @@ pub(crate) fn delete_terminal_owned(
         )?;
     }
     delete_terminal_record(terminal_id);
-    eval.forget_window_system_keyboard(terminal_id);
+    eval.forget_terminal_keyboards(terminal_id);
     eval.command_loop_mut()
         .keyboard
         .delete_terminal_kboard(terminal_id);
