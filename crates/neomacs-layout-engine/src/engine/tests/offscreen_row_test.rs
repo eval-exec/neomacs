@@ -2339,6 +2339,7 @@ fn worker_prepares_long_unicode_source_fragments() {
             "á words ",
             "שלום words ",
             "سلام words ",
+            "سلام👩‍💻 words ",
             "👩‍💻 words ",
         ] {
             for wrap in ["nil", "t"] {
