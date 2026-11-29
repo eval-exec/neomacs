@@ -217,7 +217,7 @@ impl ClearedNativeTables {
     }
 
     /// Consume the proof after the tables were reinstalled.
-    pub(in crate::emacs_core::eval) fn consume(mut self) {
+    pub(super) fn consume(mut self) {
         self.consumed = true;
     }
 }
