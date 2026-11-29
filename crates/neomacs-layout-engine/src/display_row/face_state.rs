@@ -636,24 +636,6 @@ mod glyph_quantization_tests {
             Quantization::SnapToIntegerPixels
         );
     }
-
-    #[test]
-    fn run_positions_are_sums_of_quantized_advances() {
-        let positions = |quantization: Quantization| {
-            let advance = quantization.resolve(Some(7.22), 7.0, 1.0);
-            std::iter::successors(Some(0.0), move |x| Some(*x + advance))
-                .take(4)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            positions(Quantization::SnapToIntegerPixels),
-            vec![0.0, 7.0, 14.0, 21.0]
-        );
-        let preserved = positions(Quantization::PreserveLogicalPixels);
-        assert!((preserved[1] - 7.22).abs() < 0.001);
-        assert!((preserved[2] - 14.44).abs() < 0.001);
-        assert!((preserved[3] - 21.66).abs() < 0.001);
-    }
 }
 
 fn realized_selection<'face>(

@@ -2852,16 +2852,6 @@ fn display_row_glyph_measurer_can_snap_terminal_advances() {
 }
 
 #[test]
-fn forty_fractional_ascii_glyph_advances_snap_individually() {
-    let snap = GlyphAdvanceQuantization::SnapToIntegerPixels;
-    let advances = (0..40)
-        .map(|_| snap.quantize(7.22, 1.0))
-        .collect::<Vec<_>>();
-    assert_eq!(advances, vec![7.0; 40]);
-    assert_eq!(advances.iter().sum::<f32>(), 280.0);
-}
-
-#[test]
 fn display_row_glyph_measurement_face_measures_single_char_columns() {
     let mut base = base_face();
     base.set_measured_char_width_px(7.2);
@@ -2989,42 +2979,42 @@ fn display_row_gui_renderer_snaps_proportional_glyph_advance_to_integer_pixels()
     base.font_weight = 400;
     base.set_measured_char_width_px(7.2);
     base.font_ascent = 10.0;
-    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-    let mut renderer = DisplayRowRenderer::new(
-        &mut font_metrics,
-        DisplayRowMeasurementMode::ConcreteFontSnap,
-    );
-    let table = FaceTable::new();
-    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
-    let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
-    let request = display_row_request_from_base_face(
-        DisplayRowGeometry {
-            line_number_width: 0.0,
-            y: 0.0,
-            width: 240.0,
-            height: 17.0,
-            char_width: 7.2,
-            ascent: 10.0,
-            tab_policy: crate::display_row::builder::DisplayTabPolicy::every(8),
-        },
-        &mut face_ids,
-        &base,
-        GlyphRowRole::Text,
-        std::collections::HashMap::new(),
-    );
-    let rendered = render_lisp_string_row(
-        &mut renderer,
-        request,
-        Value::string(".agent-sh"),
-        &resolver,
-        &mut face_ids,
-    )
-    .expect("display source row");
-    let width = rendered.row().glyphs[GlyphArea::Text.index()][0].pixel_width;
-    assert!(
-        width > 0.0 && width.fract() == 0.0,
-        "snapped glyph width should be a whole pixel, got {width}"
-    );
+    let render = |mode| {
+        let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
+        let mut renderer = DisplayRowRenderer::new(&mut font_metrics, mode);
+        let table = FaceTable::new();
+        let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
+        let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
+        let request = display_row_request_from_base_face(
+            DisplayRowGeometry {
+                line_number_width: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 17.0,
+                char_width: 7.2,
+                ascent: 10.0,
+                tab_policy: crate::display_row::builder::DisplayTabPolicy::every(8),
+            },
+            &mut face_ids,
+            &base,
+            GlyphRowRole::Text,
+            std::collections::HashMap::new(),
+        );
+        render_lisp_string_row(
+            &mut renderer,
+            request,
+            Value::string(".agent-sh"),
+            &resolver,
+            &mut face_ids,
+        )
+        .expect("display source row")
+    };
+    let measured = render(DisplayRowMeasurementMode::ConcreteFont);
+    let snapped = render(DisplayRowMeasurementMode::ConcreteFontSnap);
+    let measured_width = measured.row().glyphs[GlyphArea::Text.index()][0].pixel_width;
+    let snapped_width = snapped.row().glyphs[GlyphArea::Text.index()][0].pixel_width;
+    assert!(measured_width > 0.0 && measured_width < 7.2);
+    assert_eq!(snapped_width, measured_width.round());
 }
 
 #[test]

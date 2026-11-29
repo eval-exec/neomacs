@@ -15,6 +15,7 @@ use crate::display_text_run_measurement::{
     DisplayTextRunAdvance, DisplayTextRunByteAdvance, DisplayTextRunMeasurement,
     DisplayTextRunMeasurementPlan,
 };
+use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::string_property_snapshot::StringSourceRootScope;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
@@ -789,6 +790,51 @@ fn append_measured_display_item_to_current_text_row_uses_glyph_measurer() {
             assert_eq!(glyphs[1].pixel_width, 4.0);
         })
         .expect("current row");
+}
+
+#[test]
+fn row_writer_places_fractional_glyphs_with_the_selected_quantization() {
+    struct FixedAdvance(GlyphAdvanceQuantization);
+
+    impl DisplayGlyphMeasurer for FixedAdvance {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(7.22)
+        }
+
+        fn glyph_advance_quantization(&self) -> GlyphAdvanceQuantization {
+            self.0
+        }
+    }
+
+    let text = "x".repeat(40);
+    for (policy, advance, width) in [
+        (GlyphAdvanceQuantization::SnapToIntegerPixels, 7.0, 280.0),
+        (GlyphAdvanceQuantization::PreserveLogicalPixels, 7.22, 288.8),
+    ] {
+        let row_layout = layout();
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        let mut measurer = FixedAdvance(policy);
+        let progress = DisplayRowProgressWriter::with_glyph_measurer(
+            &row_layout,
+            &mut row,
+            &mut measurer,
+            DisplayRowPosition::new(0.0, 0),
+            400.0,
+        )
+        .push_item(independent_text_item(&text));
+
+        assert_eq!(progress.slots().len(), 40);
+        assert!((progress.end().x_px() - width).abs() < 0.01);
+        for (index, slot) in progress.slots().iter().enumerate() {
+            assert!((slot.x_px() - index as f32 * advance).abs() < 0.01);
+        }
+    }
 }
 
 #[test]
