@@ -320,7 +320,7 @@ fn collect_gui_tool_bar_items_for_frame_uses_that_frames_selected_buffer() {
         .expect("secondary buffer")
         .set_buffer_local("tool-bar-map", secondary_map);
 
-    let items = collect_gui_tool_bar_items_for_frame(&mut eval, secondary_frame);
+    let items = BarItemCaches::default().gui_tool_bar_items_for_frame(&mut eval, secondary_frame);
     assert_eq!(
         items
             .iter()

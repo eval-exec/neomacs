@@ -172,10 +172,11 @@ pub struct RedisplayRuntime {
     cosmic_metrics_enabled: Cell<bool>,
     font_sizing: Cell<FontSizing>,
     /// One frontend connection shared by presentation, reentrant queries and
-    /// shaping. The runtime is already boxed behind the existing TLS handle.
+    /// shaping. The runtime is the World's display authority (one per World).
     display_identity: RefCell<Option<GraphicalDisplayIdentity>>,
-    /// Statistics of the last completed presentation attempt, published after
-    /// the pass. A committed read while InPass must not touch the moved engine.
+    /// Statistics of the last finished presentation attempt (accepted or
+    /// aborted), published when the attempt ends. A read while InPass must not
+    /// touch the moved engine.
     last_layout_stats: RefCell<Option<neomacs_layout_engine::incremental_layout::LayoutStats>>,
 }
 
@@ -191,14 +192,22 @@ pub enum AuxiliaryCoverageDelivery {
 impl RedisplayRuntime {
     /// True while exactly one presentation attempt owns the engine. This is
     /// GNU's `redisplaying_p`, derived from the slot rather than a second flag.
+    ///
+    /// A slot that is borrowed (an idle query or a sealed-fontset lookup is
+    /// running a Lisp callback that re-entered redisplay) counts as
+    /// redisplaying: the engine is busy, and GNU's nested redisplay is a no-op.
     pub fn redisplaying_p(&self) -> bool {
-        self.engine.borrow().in_pass()
+        self.engine.try_borrow().map_or(true, |slot| slot.in_pass())
     }
 
     /// Take the idle engine for the whole pass, marking the slot InPass. A
-    /// second attempt while InPass returns `None` (GNU's no-op redisplay).
+    /// second attempt while InPass returns `None` (GNU's no-op redisplay), and
+    /// so does an attempt while the slot is borrowed by an idle query whose
+    /// Lisp callback re-entered redisplay (never a borrow panic).
     fn take_engine(&self) -> Option<EngineLease<'_>> {
-        let mut slot = self.engine.borrow_mut();
+        let Ok(mut slot) = self.engine.try_borrow_mut() else {
+            return None;
+        };
         match &mut *slot {
             EngineSlot::InPass { .. } => None,
             EngineSlot::Idle(_) => {
@@ -217,6 +226,43 @@ impl RedisplayRuntime {
                 })
             }
         }
+    }
+
+    /// Lend the World's retained tool-bar/menu-bar items to `collect` (the GUI
+    /// publish path runs `update_menu_bar`/`update_tool_bar` outside a pass).
+    /// The caches leave the idle engine for the call, so no engine borrow is
+    /// held while item Lisp (`:enable`, `:visible`, filters) runs, and are put
+    /// back afterwards. If the engine is in a pass or borrowed (re-entered from
+    /// a callback), `collect` gets empty caches: a correct rebuild, never a
+    /// stale hit. If a pass owns the engine when the collection returns (only
+    /// possible when item Lisp parked and another owner started a pass), the
+    /// lent caches are dropped: the next collection rebuilds (cache keys carry
+    /// GNU's rebuild generation, so a dropped entry costs work, not
+    /// correctness).
+    pub fn with_bar_item_caches<R>(
+        &self,
+        collect: impl FnOnce(&mut neomacs_layout_engine::gui_chrome::BarItemCaches) -> R,
+    ) -> R {
+        let lent = match self.engine.try_borrow_mut() {
+            Ok(mut slot) => match &mut *slot {
+                EngineSlot::Idle(engine) => Some(engine.take_bar_item_caches()),
+                EngineSlot::InPass { .. } => None,
+            },
+            Err(_) => None,
+        };
+        let Some(mut caches) = lent else {
+            let mut empty = neomacs_layout_engine::gui_chrome::BarItemCaches::default();
+            return collect(&mut empty);
+        };
+        let result = collect(&mut caches);
+        if let Ok(mut slot) = self.engine.try_borrow_mut()
+            && let EngineSlot::Idle(engine) = &mut *slot
+        {
+            engine.restore_bar_item_caches(caches);
+        } else {
+            tracing::debug!("bar-item caches dropped: a pass owns the engine");
+        }
+        result
     }
 
     /// Run one attempt with the engine owned by the pass stack. The authority
@@ -451,9 +497,11 @@ impl RedisplayRuntime {
         }
     }
 
-    /// The presentation engine's layout statistics for its last accepted
-    /// frame (relaid and reused rows, fast-path classes). While a pass is
-    /// InPass, this is the committed statistics of the last completed pass.
+    /// The presentation engine's layout statistics for its last finished
+    /// attempt, accepted or aborted (relaid and reused rows, fast-path
+    /// classes): the same value an idle engine reports. While a pass is
+    /// InPass, this is the snapshot published when the previous attempt
+    /// finished.
     pub fn last_layout_stats(&self) -> neomacs_layout_engine::incremental_layout::LayoutStats {
         if let Ok(slot) = self.engine.try_borrow() {
             if let EngineSlot::Idle(engine) = &*slot {

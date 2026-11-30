@@ -96,8 +96,8 @@ impl Context {
     /// `with_font_driver` call (`shape_gstring` or `realized_fontset`) already
     /// holds the slot; any nested font-driver call (including
     /// `glyph_text_metrics` and `realized_fontset`) observes `None` until the
-    /// outer call finishes. Production `REDISPLAY_RUNTIME` methods do not call
-    /// back into Lisp or into one another.
+    /// outer call finishes. The production driver's display-authority methods
+    /// do not call back into Lisp or into one another.
     pub fn with_font_driver<R>(
         &mut self,
         f: impl FnOnce(&mut Context, &mut dyn FontDriver) -> R,

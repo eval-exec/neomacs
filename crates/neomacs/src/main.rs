@@ -175,10 +175,7 @@ use neomacs_layout_engine::font::metrics::{FontMetricsService, SelectedFontInfo}
 use neomacs_layout_engine::font::sizing::{
     FontSizing, FrameFontScalePolicy, ResolvedFrameFontScale, resolve_frame_font_scale,
 };
-use neomacs_layout_engine::gui_chrome::{
-    collect_gui_menu_bar_items_for_frame, collect_gui_tool_bar_items_for_frame,
-    compact_bar_mode_enabled,
-};
+use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
 #[cfg(feature = "video")]
 use neomacs_video_model::{InitialPlayback, LoopMode, VideoSource};
 use neomacs_video_model::{PlaybackAction, VideoOpenRequest};
@@ -4099,7 +4096,11 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
         .map(|frame| frame.id);
     let menu_items = if menu_enabled {
         selected_gui_frame_id
-            .map(|frame_id| collect_gui_menu_bar_items_for_frame(eval, frame_id))
+            .map(|frame_id| {
+                frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                    caches.gui_menu_bar_items_for_frame(eval, frame_id)
+                })
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -4112,7 +4113,11 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
     let compact_wanted = compact_bar_mode_enabled(eval);
     let tool_items = if tool_enabled && compact_wanted {
         selected_gui_frame_id
-            .map(|frame_id| collect_gui_tool_bar_items_for_frame(eval, frame_id))
+            .map(|frame_id| {
+                frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                    caches.gui_tool_bar_items_for_frame(eval, frame_id)
+                })
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -4202,7 +4207,9 @@ fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
         if !collect {
             return;
         }
-        let items = collect_gui_tool_bar_items_for_frame(eval, frame_id);
+        let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+            caches.gui_tool_bar_items_for_frame(eval, frame_id)
+        });
         neovm_core::emacs_core::frame::note_linux_toolkit_tool_bar_allocation(
             eval,
             frame_id,

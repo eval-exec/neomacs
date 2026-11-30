@@ -437,6 +437,14 @@ impl Context {
     }
 }
 
+/// Whether any Green runtime in this process is driving a host-service turn.
+/// For writers of per-OS-thread display-pass scratch that hold no `Context`
+/// (C4b-redisplay R2 I2). `Context::in_host_service_turn` is the per-World form.
+#[doc(hidden)]
+pub fn host_service_turn_active_anywhere() -> bool {
+    super::scheduler::host_service_turn_active_anywhere()
+}
+
 /// Test-only holder of the host-service marker; leaving drops the depth.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

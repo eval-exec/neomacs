@@ -32,7 +32,7 @@ pub(super) mod switch;
 pub use api::HostServiceTurnForTest;
 pub(crate) use api::mutex_depth_exhausted;
 #[doc(hidden)]
-pub use api::{green_make_thread, green_world};
+pub use api::{green_make_thread, green_world, host_service_turn_active_anywhere};
 #[cfg(debug_assertions)]
 pub(crate) use bootstrap::debug_assert_native_tables_open;
 pub(crate) use bootstrap::{GreenBootstrap, SavedNativeTables};

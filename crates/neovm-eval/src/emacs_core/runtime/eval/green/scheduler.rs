@@ -1532,6 +1532,18 @@ impl std::fmt::Debug for Control {
     }
 }
 
+/// Process-wide count of host-service drives in progress, mirrored from every
+/// runtime's `Control::host_service_depth`. Writers of the display pass's
+/// per-OS-thread observation have no `Context` to ask, so they check this
+/// instead (C4b-redisplay R2 I2). A plain static atomic, not a thread-local.
+static HOST_SERVICE_TURNS_ANYWHERE: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// Whether any runtime in this process is driving a host-service turn.
+pub(crate) fn host_service_turn_active_anywhere() -> bool {
+    HOST_SERVICE_TURNS_ANYWHERE.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// Scope of one native host-service drive on main; see
 /// `Control::host_service_depth`. Restores the depth on every exit, including
 /// unwind.
@@ -1545,6 +1557,7 @@ impl Drop for HostServiceTurnScope<'_> {
         self.control
             .host_service_depth
             .fetch_sub(1, std::sync::atomic::Ordering::Release);
+        HOST_SERVICE_TURNS_ANYWHERE.fetch_sub(1, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -1554,6 +1567,7 @@ impl Control {
     pub(crate) fn enter_host_service_turn(&self) -> HostServiceTurnScope<'_> {
         self.host_service_depth
             .fetch_add(1, std::sync::atomic::Ordering::Acquire);
+        HOST_SERVICE_TURNS_ANYWHERE.fetch_add(1, std::sync::atomic::Ordering::Acquire);
         HostServiceTurnScope { control: self }
     }
 

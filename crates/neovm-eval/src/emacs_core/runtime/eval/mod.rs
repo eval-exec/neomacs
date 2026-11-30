@@ -7685,7 +7685,7 @@ pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]
-pub use green::{SelectTurn, green_make_thread, green_world};
+pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_anywhere};
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};

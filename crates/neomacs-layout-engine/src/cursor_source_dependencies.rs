@@ -50,12 +50,30 @@ struct Observation {
 //  (I2) no other owner's layout runs on a thread while a pass is parked on
 //       it: host-service turns execute with `&mut dyn DisplayHost` only and
 //       never receive a `Context`, so no layout or string read can run there.
-// I2 is enforced: `Capture::begin` refuses to start a walk while main drives
-// a host-service turn (`Context::in_host_service_turn`), and an architecture
-// row keeps every service executor free of `Context`. A change that lets
+// I2 is enforced by the type boundary (service executors receive only
+// `&mut dyn DisplayHost`, never a `Context`) and at runtime: `Capture::begin`
+// refuses to start a walk while main drives a host-service turn
+// (`Context::in_host_service_turn`), and every writer of a live observation
+// checks the process-wide count. The no-`Context` source scan over the
+// service-executor files is a supplement, not the guard (it has known
+// bypasses: aliases, macros, re-exports). A change that lets
 // foreign-owner layout run on a parked pass's thread must replace this slot
 // with an explicit pass handle first.
 thread_local! { static ACTIVE: RefCell<Option<Observation>> = const { RefCell::new(None) }; }
+
+/// I2 tripwire for every writer of a live observation. Writers below
+/// `Capture::begin` (projection reads, string reads, `pause`) hold no
+/// `Context`, so they check the process-wide host-service count instead of
+/// the per-World one. A plain atomic load, taken only when an observation is
+/// actually being written.
+#[inline]
+fn assert_not_in_host_service_turn() {
+    assert!(
+        !neovm_core::emacs_core::eval::host_service_turn_active_anywhere(),
+        "cursor-source observation written inside a host-service turn \
+         (C4b-redisplay R2 invariant I2)"
+    );
+}
 
 /// Whether this thread has no active cursor-source observation: the state
 /// every producer walk must leave behind, normally or by unwinding.
@@ -218,7 +236,13 @@ impl CursorSourceDependencies {
 pub(crate) struct Pause(Option<Observation>);
 /// Suspend only the enclosing window's observation while producing chrome.
 pub(crate) fn pause() -> Pause {
-    Pause(ACTIVE.with(|active| active.borrow_mut().take()))
+    Pause(ACTIVE.with(|active| {
+        let taken = active.borrow_mut().take();
+        if taken.is_some() {
+            assert_not_in_host_service_turn();
+        }
+        taken
+    }))
 }
 impl Drop for Pause {
     fn drop(&mut self) {
@@ -325,6 +349,7 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
     let rooted = ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         let observation = active.as_mut()?;
+        assert_not_in_host_service_turn();
         if !observation
             .owner
             .as_ref()
@@ -398,6 +423,7 @@ pub(crate) fn string_properties(
     if requires_selection {
         ACTIVE.with(|active| {
             if let Some(observation) = active.borrow_mut().as_mut() {
+                assert_not_in_host_service_turn();
                 if observation.state == CaptureState::Ordinary {
                     observation.state = CaptureState::SourceSelectionRequired;
                 }

@@ -76,6 +76,24 @@ fn with_display_runtime<R>(
     display_runtime(evaluator).map(|runtime| use_runtime(&runtime))
 }
 
+/// Run an out-of-pass GNU `update_menu_bar`/`update_tool_bar` collection (the
+/// GUI publish path) against the World's retained bar items, the same caches
+/// the layout pass uses, so neither side re-runs item Lisp the other already
+/// evaluated. Without an installed authority the collection runs uncached.
+pub(super) fn collect_with_bar_item_caches<R>(
+    evaluator: &mut Context,
+    collect: impl FnOnce(&mut Context, &mut neomacs_layout_engine::gui_chrome::BarItemCaches) -> R,
+) -> R {
+    ensure_display_runtime(evaluator);
+    match display_runtime(evaluator) {
+        Some(runtime) => runtime.with_bar_item_caches(|caches| collect(evaluator, caches)),
+        None => {
+            let mut caches = neomacs_layout_engine::gui_chrome::BarItemCaches::default();
+            collect(evaluator, &mut caches)
+        }
+    }
+}
+
 /// Configure the direct GUI owner without exposing its native runtime slot.
 #[inline(always)]
 pub(super) fn configure_gui_runtime(
@@ -171,8 +189,8 @@ pub fn layout_frame_display_state(
 
 /// Lay out the frames a snapshot request covers — freshest state, on
 /// demand — preserving the canonical parent-relative placement published by
-/// layout. Shared by the TTY and GUI frontends (both use the same thread-local
-/// redisplay runtime).
+/// layout. Shared by the TTY and GUI frontends (both use the World's one
+/// display authority).
 pub fn collect_snapshot_states(
     evaluator: &mut Context,
     target: &neovm_core::emacs_core::xdisp::SnapshotTarget,
@@ -665,6 +683,9 @@ impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
 /// `font->driver->text_extents`, and sealed realized-fontset lookup for
 /// `font-at` / positioned `internal-char-font`).
 pub fn install_font_driver(evaluator: &mut Context) {
+    // A font query can arrive before the first layout; the driver must find
+    // the authority instead of tripping `display_runtime`'s debug assertion.
+    ensure_display_runtime(evaluator);
     evaluator.font_driver = Some(Box::new(RedisplayFontDriver));
 }
 
@@ -685,6 +706,9 @@ fn install_window_layout_query_with_policy(
     evaluator: &mut Context,
     policy: neomacs_layout_engine::RowsQueryPolicy,
 ) {
+    // A synchronous query (`window-end` UPDATE, `posn-at-point`) can precede
+    // the first layout; install the authority it reads.
+    ensure_display_runtime(evaluator);
     // The immutable native policy lives in this existing heap allocation.
     // Context and LayoutEngine do not grow.
     evaluator

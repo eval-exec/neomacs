@@ -1128,11 +1128,13 @@ impl OwnerReceive {
 
 static_assertions::assert_not_impl_any!(OwnerReceive: Send, Sync, Clone, Copy);
 
-/// C4b-redisplay R2 invariant I2, structural half: every file that executes a
-/// host request on main's thread while the requester (and main's own pass) are
-/// parked names no `Context` outside comments. Layout and string reads need a
-/// `Context`, so this keeps them out of service turns; the runtime half is
-/// `Control::host_service_depth` checked at `Capture::begin`. Owner-side files
+/// C4b-redisplay R2 invariant I2, a supplementary source scan: every file that
+/// executes a host request on main's thread while the requester (and main's
+/// own pass) are parked names no `Context` outside comments. The guard itself
+/// is the type boundary (executors take `&mut dyn DisplayHost`) plus the
+/// runtime marker checked by every writer of the display pass's observation;
+/// this scan only catches the plain spelling and has known bypasses (aliases,
+/// macros, re-exports, a `//` inside a string literal). Owner-side files
 /// (`owner_steps.rs`, the parent `host_service.rs`) run on the requester and
 /// are deliberately not listed.
 #[cfg(test)]

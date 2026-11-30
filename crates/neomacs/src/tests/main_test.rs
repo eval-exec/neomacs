@@ -1851,6 +1851,82 @@ fn synchronous_window_end_uses_the_final_source_buffer_identity() {
     );
 }
 
+/// R2 bounce B2: a Lisp callback that re-enters redisplay while an idle
+/// synchronous layout query holds the presentation engine must not panic. The
+/// query (`window-end` UPDATE) runs fontification with the engine slot
+/// borrowed; `(redisplay t)` / `(redisplay)` from that callback reach
+/// `take_engine` and `redisplaying_p`, which must treat a borrowed slot as
+/// "redisplaying" (GNU's nested redisplay is a no-op), not hit a RefCell
+/// borrow panic.
+#[test]
+fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
+    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
+    let (mut eval, _buffer_id, frame_id, window_id) = initialized_redisplay_test_frame(
+        "query-reentrant-redisplay",
+        800,
+        320,
+        "query reentrant redisplay fixture\n",
+        80,
+    );
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.visibility = FrameVisibility::Visible;
+    }
+    super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
+    eval.redisplay_fn = Some(Box::new(move |eval| {
+        if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
+            eval,
+            frame_id,
+            super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+        ) {
+            let _ = prepared
+                .activate(eval)
+                .expect("activate frontend redisplay");
+        }
+    }));
+    eval.eval_str("(setq inhibit-redisplay nil)")
+        .expect("permit redisplay");
+    eval.eval_str("(redisplay t)")
+        .expect("warm the real frontend presentation");
+    eval.eval_str(
+        r#"(progn
+             (setq rr-once nil rr-result 'not-called)
+             (set (make-local-variable 'fontification-functions)
+                  (list (lambda (_start)
+                          (if rr-once nil
+                            (setq rr-once t)
+                            (put-text-property (point-min) (point-max) 'fontified t)
+                            (let ((inhibit-redisplay nil))
+                              (setq rr-result
+                                    (condition-case err
+                                        (list 'ok (redisplay t) (redisplay))
+                                      (error (list 'error (error-message-string err))))))))))
+             (goto-char (point-max))
+             (insert "stale query\n")
+             (goto-char (point-min))
+             (put-text-property (point-min) (point-max) 'fontified nil))"#,
+    )
+    .expect("arm a once-only re-entrant redisplay from a fontification callback");
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .and_then(|frame| frame.find_window_mut(window_id))
+        .expect("query window")
+        .invalidate_window_end();
+    let witness = eval
+        .eval_str(
+            r#"(progn
+                 (setq rr-end (condition-case nil (window-end nil t) (error nil)))
+                 (list rr-once rr-result (integerp rr-end)))"#,
+        )
+        .expect("the query and its re-entrant redisplay complete without a panic");
+    let witness = print_value_with_eval(&eval, &witness);
+    assert!(
+        witness.starts_with("(t (ok "),
+        "the fontifier ran and both nested redisplays returned: {witness}"
+    );
+}
+
 #[test]
 fn synchronous_window_end_fontification_message_reenters_geometry_preparation() {
     use neovm_core::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter;
@@ -7381,6 +7457,65 @@ fn sync_selected_gui_chrome_state_uses_compact_bar_as_separate_gui_chrome() {
     assert_eq!(
         frame.compact_bar_height,
         default_gui_tool_bar_line_height(frame.font_pixel_size)
+    );
+}
+
+/// R2 bounce B1: the GUI publish path's `update_tool_bar` must reuse the
+/// World's retained items. Two publishes of an unchanged frame run a tool-bar
+/// item's `:filter` exactly once; the second is a cache hit. Before the fix the
+/// publish-path collector built a fresh empty cache on every call, so every
+/// published frame re-ran item Lisp (GNU retains `f->tool_bar_items` until
+/// `update_tool_bar`'s rebuild predicate crosses).
+#[test]
+fn gui_publish_path_reuses_retained_tool_bar_items_across_publishes() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame after bootstrap")
+        .id;
+    configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
+    eval.set_variable("compact-bar-mode", Value::T);
+    eval.set_variable("b1-filter-count", Value::fixnum(0));
+    eval.eval_str(
+        r#"(setq tool-bar-map
+             (let ((map (make-sparse-keymap)))
+               (define-key map [b1]
+                 '(menu-item "B1" ignore
+                    :filter (lambda (cmd)
+                              (setq b1-filter-count (1+ b1-filter-count))
+                              cmd)))
+               map))"#,
+    )
+    .expect("install a counting tool-bar filter");
+    let window = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    // Acknowledge the window's chrome the way a redisplay pass does, so only
+    // GNU's rebuild predicate (not `w->update_mode_line`) decides.
+    eval.note_chrome_generated(window);
+    let count = |eval: &Context| {
+        eval.default_value_only_by_name("b1-filter-count")
+            .expect("filter counter")
+    };
+
+    sync_selected_gui_chrome_state(&mut eval);
+    let first = count(&eval);
+    assert_eq!(
+        first,
+        Value::fixnum(1),
+        "the first publish builds the tool bar"
+    );
+
+    sync_selected_gui_chrome_state(&mut eval);
+    assert_eq!(
+        count(&eval),
+        first,
+        "an unchanged second publish reuses the retained items"
     );
 }
 

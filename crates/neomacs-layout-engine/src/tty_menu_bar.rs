@@ -176,14 +176,6 @@ pub fn collect_tty_menu_bar_items(eval: &Context) -> Vec<TtyMenuBarItem> {
     items
 }
 
-pub fn collect_tty_menu_bar_items_for_frame(
-    eval: &Context,
-    frame_id: FrameId,
-) -> Vec<TtyMenuBarItem> {
-    let mut cache = MenuBarItemsCacheStore::default();
-    collect_tty_menu_bar_items_for_frame_cached(eval, frame_id, &mut cache)
-}
-
 /// Cache-taking form: the presentation engine passes its World-owned store so
 /// a later pass (any owner) retains the previous pass's collected items.
 pub(crate) fn collect_tty_menu_bar_items_for_frame_cached(
