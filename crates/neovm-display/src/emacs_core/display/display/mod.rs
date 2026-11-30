@@ -2940,6 +2940,49 @@ pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: Vec<Value>) -> E
     Ok(Value::NIL)
 }
 
+/// Map the Lisp `ON` argument of `ns-hide-emacs` (`src/nsfns.m:2171-2201`)
+/// to its typed application visibility action.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn classify_ns_hide_emacs_arg(
+    on: Value,
+) -> neomacs_display_protocol::NsApplicationHideAction {
+    use neomacs_display_protocol::NsApplicationHideAction;
+    if on.is_nil() {
+        NsApplicationHideAction::Unhide
+    } else if on == Value::symbol("activate") {
+        NsApplicationHideAction::Activate
+    } else if on == Value::symbol("activate-front") {
+        NsApplicationHideAction::ActivateFront
+    } else {
+        NsApplicationHideAction::Hide
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("ns-hide-others", &args, 0)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_hide_application(neomacs_display_protocol::NsApplicationHideAction::HideOthers);
+    }
+    Ok(Value::NIL)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("ns-hide-emacs", &args, 1)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    let action = classify_ns_hide_emacs_arg(args[0]);
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_hide_application(action);
+    }
+    Ok(Value::NIL)
+}
+
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,

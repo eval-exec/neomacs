@@ -195,6 +195,9 @@ impl RenderApp {
                     );
                 }
             }
+            WindowCommand::NsHideApplication { action } => {
+                apply_ns_hide_application(action);
+            }
             WindowCommand::SetWindowPosition { frame, x, y } => {
                 let emacs_frame_id = frame.raw_id();
                 if !self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
@@ -410,3 +413,58 @@ impl RenderApp {
         }
     }
 }
+
+/// Apply GNU Emacs's `ns-hide-emacs` / `ns-hide-others` (`src/nsfns.m:2161-2201`)
+/// on the macOS AppKit main thread.
+#[cfg(target_os = "macos")]
+fn apply_ns_hide_application(action: neomacs_display_protocol::NsApplicationHideAction) {
+    use neomacs_display_protocol::NsApplicationHideAction;
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::warn!(
+            ?action,
+            "NsHideApplication skipped: render command was not on AppKit main thread"
+        );
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let sender: &AnyObject = &app;
+    let hidden_before = app.isHidden();
+    let active_before = app.isActive();
+    match action {
+        NsApplicationHideAction::Hide => {
+            app.hide(Some(sender));
+        }
+        NsApplicationHideAction::Unhide => {
+            app.unhide(Some(sender));
+        }
+        NsApplicationHideAction::Activate => {
+            app.unhide(Some(sender));
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+        NsApplicationHideAction::ActivateFront => {
+            app.unhide(Some(sender));
+            #[allow(deprecated)]
+            let _ = NSRunningApplication::currentApplication()
+                .activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+        }
+        NsApplicationHideAction::HideOthers => {
+            app.hideOtherApplications(Some(sender));
+        }
+    }
+    tracing::debug!(
+        ?action,
+        hidden_before,
+        active_before,
+        hidden_after = app.isHidden(),
+        active_after = app.isActive(),
+        "WindowCommand::NsHideApplication applied"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_ns_hide_application(_action: neomacs_display_protocol::NsApplicationHideAction) {}

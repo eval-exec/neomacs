@@ -6424,18 +6424,29 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     // 0. Native bootstrap state matches host system-type before loading term/neo-win.el.
     let native_preload = eval
-        .eval_str(r#"(list (key-binding [?\s-p]) (fboundp 'ns-print-buffer))"#)
+        .eval_str(
+            r#"(list (key-binding [?\s-p])
+                     (key-binding [?\s-h])
+                     (key-binding [?\s-H])
+                     (key-binding [?\M-\s-h])
+                     (fboundp 'ns-print-buffer)
+                     (fboundp 'ns-do-hide-emacs)
+                     (fboundp 'ns-do-hide-others)
+                     (fboundp 'ns-hide-emacs)
+                     (fboundp 'ns-hide-others))"#,
+        )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
     #[cfg(target_os = "macos")]
     assert_eq!(
-        native_preload, "(ns-print-buffer t)",
-        "darwin bootstrap must preload ns-print-buffer and bind s-p",
+        native_preload,
+        "(ns-print-buffer ns-do-hide-emacs ns-do-hide-others ns-do-hide-others t t t t t)",
+        "darwin bootstrap must preload ns-print-buffer, ns-hide-*, and bind s-p/s-h/s-H/M-s-h",
     );
     #[cfg(not(target_os = "macos"))]
     assert_eq!(
-        native_preload, "(nil nil)",
-        "non-darwin bootstrap must leave ns-print-buffer unbound",
+        native_preload, "(nil nil nil nil nil nil nil nil nil)",
+        "non-darwin bootstrap must leave NS commands and bindings unbound",
     );
 
     // 1. Non-darwin (gnu/linux and windows-nt): loading term/neo-win.el into
@@ -6447,7 +6458,9 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
         (let ((results nil)
               (orig-global (current-global-map))
               (orig-ns-prev (and (fboundp 'ns-prev-frame) (symbol-function 'ns-prev-frame)))
-              (orig-ns-print (and (fboundp 'ns-print-buffer) (symbol-function 'ns-print-buffer))))
+              (orig-ns-print (and (fboundp 'ns-print-buffer) (symbol-function 'ns-print-buffer)))
+              (orig-ns-do-hide (and (fboundp 'ns-do-hide-emacs) (symbol-function 'ns-do-hide-emacs)))
+              (orig-ns-do-others (and (fboundp 'ns-do-hide-others) (symbol-function 'ns-do-hide-others))))
           (unwind-protect
               (dolist (sys '(gnu/linux windows-nt))
                 (let ((system-type sys)
@@ -6459,6 +6472,8 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                   (use-global-map global-map)
                   (fmakunbound 'ns-prev-frame)
                   (fmakunbound 'ns-print-buffer)
+                  (fmakunbound 'ns-do-hide-emacs)
+                  (fmakunbound 'ns-do-hide-others)
                   (load "term/neo-win.el" nil t)
                   (push (list sys
                               (key-binding (kbd "s-v"))
@@ -6468,6 +6483,9 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                               (key-binding (kbd "s-s"))
                               (key-binding (kbd "s-f"))
                               (key-binding (kbd "s-g"))
+                              (key-binding (kbd "s-h"))
+                              (key-binding (kbd "s-H"))
+                              (key-binding (kbd "M-s-h"))
                               (key-binding (kbd "s-a"))
                               (key-binding (kbd "s-w"))
                               (key-binding (kbd "s-p"))
@@ -6481,11 +6499,15 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                               (lookup-key minibuffer-local-isearch-map [?\s-f])
                               (lookup-key esc-map [?\s-f])
                               (fboundp 'ns-prev-frame)
-                              (fboundp 'ns-print-buffer))
+                              (fboundp 'ns-print-buffer)
+                              (fboundp 'ns-do-hide-emacs)
+                              (fboundp 'ns-do-hide-others))
                         results)))
             (use-global-map orig-global)
             (when orig-ns-prev (fset 'ns-prev-frame orig-ns-prev))
-            (when orig-ns-print (fset 'ns-print-buffer orig-ns-print)))
+            (when orig-ns-print (fset 'ns-print-buffer orig-ns-print))
+            (when orig-ns-do-hide (fset 'ns-do-hide-emacs orig-ns-do-hide))
+            (when orig-ns-do-others (fset 'ns-do-hide-others orig-ns-do-others)))
           (nreverse results))
         "#,
         )
@@ -6494,7 +6516,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         non_darwin,
-        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
+        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
         "super bindings must stay unbound on non-darwin platforms",
     );
 
@@ -6516,6 +6538,8 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                 (use-global-map global-map)
                 (fmakunbound 'ns-prev-frame)
                 (fmakunbound 'ns-print-buffer)
+                (fmakunbound 'ns-do-hide-emacs)
+                (fmakunbound 'ns-do-hide-others)
                 (load "term/neo-win.el" nil t)
                 (let ((core-bindings
                        (list
@@ -6541,6 +6565,8 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                         (key-binding (kbd "s-F"))
                         (key-binding (kbd "s-g"))
                         (key-binding (kbd "s-h"))
+                        (key-binding (kbd "s-H"))
+                        (key-binding (kbd "M-s-h"))
                         (key-binding (kbd "s-j"))
                         (key-binding (kbd "s-k"))
                         (key-binding (kbd "s-l"))
@@ -6574,7 +6600,11 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                         (lookup-key minibuffer-local-isearch-map [?\s-F])
                         (lookup-key isearch-mode-map [?\s-F])))
                       (ns-prev-ok (commandp 'ns-prev-frame))
-                      (ns-print-ok (commandp 'ns-print-buffer)))
+                      (ns-print-ok (commandp 'ns-print-buffer))
+                      (ns-hide-ok (and (commandp 'ns-do-hide-emacs)
+                                       (commandp 'ns-do-hide-others)
+                                       (null (documentation 'ns-do-hide-emacs t))
+                                       (null (documentation 'ns-do-hide-others t)))))
                   ;; Simulate user init.el overriding s-s, then reloading term/neo-win.el.
                   (global-set-key [?\s-s] #'ignore)
                   (load "term/neo-win.el" nil t)
@@ -6582,6 +6612,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                         isearch-bindings
                         ns-prev-ok
                         ns-print-ok
+                        ns-hide-ok
                         (eq (key-binding [?\s-s]) #'ignore))))
             (use-global-map orig-global)))
         "#,
@@ -6591,8 +6622,128 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         darwin,
-        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward iconify-frame exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file ns-print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t t)",
+        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward ns-do-hide-emacs ns-do-hide-others ns-do-hide-others exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file ns-print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t t t)",
         "darwin neo-win setup must install exact GNU 31.1 super bindings and preserve user overrides on reload",
+    );
+}
+
+#[test]
+fn darwin_ns_do_hide_commands_delegate_to_ns_hide_primitives() {
+    // Issue #903 follow-up Step 2 / GNU 31.1 lisp/term/ns-win.el:131-133, 570-578:
+    // `ns-do-hide-emacs' calls `(ns-hide-emacs t)' and `ns-do-hide-others' calls
+    // `(ns-hide-others)'.
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (let ((system-type 'darwin)
+              (calls nil))
+          (load "term/neo-win.el" nil t)
+          (cl-letf (((symbol-function 'ns-hide-emacs)
+                     (lambda (on) (push (list 'hide-emacs on) calls) nil))
+                    ((symbol-function 'ns-hide-others)
+                     (lambda () (push '(hide-others) calls) nil)))
+            (call-interactively 'ns-do-hide-emacs)
+            (call-interactively 'ns-do-hide-others))
+          (nreverse calls))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "((hide-emacs t) (hide-others))");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_ns_hide_primitives_check_window_system_and_dispatch_actions() {
+    use neomacs_display_protocol::NsApplicationHideAction;
+
+    struct RecordingHideHost {
+        actions: std::sync::Arc<std::sync::Mutex<Vec<NsApplicationHideAction>>>,
+    }
+
+    impl DisplayHost for RecordingHideHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ns_hide_application(&mut self, action: NsApplicationHideAction) {
+            self.actions.lock().unwrap().push(action);
+        }
+    }
+
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    // 1. Surface + non-GUI check_window_system(NULL) error parity with GNU nsfns.m:2161-2201.
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    let batch_surface = eval
+        .eval_str(
+            r#"
+        (list
+         (subrp (symbol-function 'ns-hide-emacs))
+         (subrp (symbol-function 'ns-hide-others))
+         (func-arity 'ns-hide-emacs)
+         (func-arity 'ns-hide-others)
+         (commandp 'ns-hide-emacs)
+         (commandp 'ns-hide-others)
+         (condition-case e (ns-hide-emacs t) (error e))
+         (condition-case e (ns-hide-others) (error e)))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        batch_surface,
+        "(t t (1 . 1) (0 . 0) nil nil (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\"))",
+    );
+
+    // 2. With an active graphical window system, every GNU arm dispatches the exact action.
+    let actions = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(RecordingHideHost {
+        actions: std::sync::Arc::clone(&actions),
+    }));
+    eval.set_variable("window-system", Value::symbol("neo"));
+
+    let gui_results = eval
+        .eval_str(
+            r#"
+        (list
+         (ns-hide-emacs t)
+         (ns-hide-emacs 'anything-else)
+         (ns-hide-emacs nil)
+         (ns-hide-emacs 'activate)
+         (ns-hide-emacs 'activate-front)
+         (ns-hide-others)
+         (call-interactively 'ns-do-hide-emacs)
+         (call-interactively 'ns-do-hide-others))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(gui_results, "(nil nil nil nil nil nil nil nil)");
+    assert_eq!(
+        *actions.lock().unwrap(),
+        vec![
+            NsApplicationHideAction::Hide,
+            NsApplicationHideAction::Hide,
+            NsApplicationHideAction::Unhide,
+            NsApplicationHideAction::Activate,
+            NsApplicationHideAction::ActivateFront,
+            NsApplicationHideAction::HideOthers,
+            NsApplicationHideAction::Hide,
+            NsApplicationHideAction::HideOthers,
+        ]
     );
 }
 

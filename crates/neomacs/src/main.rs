@@ -2020,6 +2020,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.resources.set_ns_resource(name, value);
     }
 
+    #[cfg(target_os = "macos")]
+    fn ns_hide_application(&mut self, action: neomacs_display_protocol::NsApplicationHideAction) {
+        if let Err(err) = self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsHideApplication { action }),
+            "failed to send NS application hide action",
+        ) {
+            tracing::warn!("{err}");
+        }
+    }
+
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);
     }

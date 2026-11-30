@@ -422,6 +422,11 @@ pub enum WindowCommand {
         frame: FrameRef,
         visibility: WindowVisibility,
     },
+    /// Perform a macOS NSApplication hide/unhide/activate/hide-others action
+    /// (`ns-hide-emacs` / `ns-hide-others`, GNU `src/nsfns.m:2161-2201`).
+    NsHideApplication {
+        action: neomacs_display_protocol::NsApplicationHideAction,
+    },
     /// Move a GUI frame's outer window to Emacs pixel coordinates.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetWindowPosition { frame: FrameRef, x: i32, y: i32 },

@@ -5780,3 +5780,34 @@ fn native_menu_result_rejects_a_previous_session_or_revision() {
         Some(super::NativePopupSelection::Entry(1))
     ));
 }
+
+#[test]
+fn classify_ns_hide_emacs_arg_matches_gnu_contract() {
+    crate::test_utils::init_test_tracing();
+    use neomacs_display_protocol::NsApplicationHideAction;
+
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::NIL),
+        NsApplicationHideAction::Unhide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("activate")),
+        NsApplicationHideAction::Activate
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("activate-front")),
+        NsApplicationHideAction::ActivateFront
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::T),
+        NsApplicationHideAction::Hide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::fixnum(1)),
+        NsApplicationHideAction::Hide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("other")),
+        NsApplicationHideAction::Hide
+    );
+}

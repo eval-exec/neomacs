@@ -20,6 +20,8 @@
 (defvar isearch-mode-map)
 (defvar minibuffer-local-isearch-map)
 (declare-function print-buffer "lpr" ())
+(declare-function ns-hide-emacs "nsfns.m" (on))
+(declare-function ns-hide-others "nsfns.m" ())
 
 (defvar neomacs--darwin-super-bindings-installed nil
   "Non-nil once `neomacs--install-darwin-super-bindings' has run.
@@ -46,14 +48,14 @@ NS-only commands from GNU `ns-win.el' are mapped as follows:
 - `ns-prev-frame' (`s-~'): pure Elisp `(other-frame -1)', defined here.
 - `ns-print-buffer' (`s-p'): ported verbatim from GNU `ns-win.el:625-640',
   defined here.
+- `ns-do-hide-emacs' (`s-h'): calls `ns-hide-emacs', defined here.
+- `ns-do-hide-others' (`s-H', `M-s-h'): calls `ns-hide-others', defined here.
 - `ns-copy-including-secondary' (`s-c') -> `kill-ring-save'.
 - `ns-open-file-using-panel' (`s-o') -> `find-file'.
 - `ns-write-file-using-panel' (`s-S') -> `write-file'.
 - `ns-popup-color-panel' (`s-C') -> `list-colors-display'.
-- `ns-do-hide-emacs' (`s-h') -> `iconify-frame'.
 - `ns-do-show-character-palette' (`C-s-SPC') -> `insert-char'.
-- `ns-do-hide-others' (`s-H', `M-s-h') and `ns-paste-secondary' (`s-y')
-  have no Neomacs equivalent and are left unbound."
+- `ns-paste-secondary' (`s-y') has no Neomacs equivalent and is left unbound."
   (unless (fboundp 'ns-prev-frame)
     (fset 'ns-prev-frame
           (lambda ()
@@ -79,6 +81,17 @@ NS-only commands from GNU `ns-win.el' are mapped as follows:
                   (print-buffer)
                 (error "Canceled")))
           (print-buffer)))))
+  ;; Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:570-578'.
+  (unless (fboundp 'ns-do-hide-emacs)
+    (defalias 'ns-do-hide-emacs
+      (lambda ()
+        (interactive)
+        (ns-hide-emacs t))))
+  (unless (fboundp 'ns-do-hide-others)
+    (defalias 'ns-do-hide-others
+      (lambda ()
+        (interactive)
+        (ns-hide-others))))
   ;; Nextstep-like bindings for command key sequences (ns-win.el:101-158).
   (define-key global-map [?\s-,] 'customize)
   (define-key global-map [?\s-'] 'next-window-any-frame)
@@ -104,7 +117,9 @@ NS-only commands from GNU `ns-win.el' are mapped as follows:
   (define-key global-map [?\s-F] 'isearch-backward)
   (define-key esc-map [?\s-F] 'isearch-backward-regexp)
   (define-key global-map [?\s-g] 'isearch-repeat-forward)
-  (define-key global-map [?\s-h] 'iconify-frame)
+  (define-key global-map [?\s-h] 'ns-do-hide-emacs)
+  (define-key global-map [?\s-H] 'ns-do-hide-others)
+  (define-key global-map [?\M-\s-h] 'ns-do-hide-others)
   (define-key global-map [?\s-j] 'exchange-point-and-mark)
   (define-key global-map [?\s-k] 'kill-current-buffer)
   (define-key global-map [?\s-l] 'goto-line)

@@ -99,3 +99,23 @@ pub struct TabBarItem {
     pub selected: bool,
     pub is_separator: bool,
 }
+
+/// Application-level hide/unhide/activate action for macOS Nextstep commands
+/// (`ns-hide-emacs` / `ns-hide-others`, GNU Emacs `src/nsfns.m:2161-2201`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsApplicationHideAction {
+    /// Hide the entire Emacs application (`[NSApp hide: NSApp]`).
+    Hide,
+    /// Unhide Emacs if hidden (`[NSApp unhide: NSApp]`).
+    Unhide,
+    /// Unhide Emacs and make it the active application
+    /// (`[NSApp unhide: NSApp]` + `[NSApp activateIgnoringOtherApps: YES]`).
+    Activate,
+    /// Unhide Emacs and activate only its frontmost frame
+    /// (`[NSApp unhide: NSApp]` +
+    /// `[[NSRunningApplication currentApplication] activateWithOptions: ...]`).
+    ActivateFront,
+    /// Hide all applications other than Emacs
+    /// (`[NSApp hideOtherApplications: NSApp]`).
+    HideOthers,
+}

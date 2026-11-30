@@ -334,6 +334,9 @@ pub trait DisplayHost {
     #[cfg(target_os = "macos")]
     fn set_ns_resource(&mut self, _name: &str, _value: Option<&str>) {}
 
+    #[cfg(target_os = "macos")]
+    fn ns_hide_application(&mut self, _action: neomacs_display_protocol::NsApplicationHideAction) {}
+
     fn set_gui_resource_database(&mut self, _resources: &str) {}
 
     /// Return the identity of the graphical connection hosted by this process.

@@ -1030,6 +1030,8 @@ Primitive	ngettext	World	World	None	None
 Primitive	nlistp	World	Scalar	None	None
 Primitive	nreverse	World	World	None	None
 Primitive	ns-get-resource	World	World	None	None
+Primitive	ns-hide-emacs	World	World	None	None
+Primitive	ns-hide-others	World	World	None	None
 Primitive	ns-set-resource	World	World	None	None
 Primitive	ntake	World	World	None	None
 Primitive	nth	World	World	None	None

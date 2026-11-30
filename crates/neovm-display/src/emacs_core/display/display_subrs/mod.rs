@@ -806,6 +806,20 @@ const SPEC_X_OPEN_CONNECTION_03: SubrSpec =
         NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_set_resource),
         SubrArity::new(3, Some(3)),
     ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_HIDE_OTHERS: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-hide-others",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_hide_others),
+        SubrArity::new(0, Some(0)),
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_HIDE_EMACS: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-hide-emacs",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_hide_emacs),
+        SubrArity::new(1, Some(1)),
+    ));
 const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-list-fonts",
@@ -876,6 +890,10 @@ pub fn register_x_open_connection(ctx: &mut Context) {
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_02);
     #[cfg(target_os = "macos")]
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_03);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_HIDE_OTHERS);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_HIDE_EMACS);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_04);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_05);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_06);
