@@ -19,9 +19,15 @@ use std::{
     thread,
 };
 
-const FIXTURE: &str = "startup::image_catalog::cache_liveness_test::owned_cache_policy_fixture";
 const CASE_ENV: &str = "NEOMACS_TEST_CACHE_POLICY_CASE";
 const RESULT_ENV: &str = "NEOMACS_TEST_CACHE_POLICY_RESULT";
+
+fn fixture_test_path() -> String {
+    match module_path!().split_once("::") {
+        Some((_, rest)) => format!("{rest}::owned_cache_policy_fixture"),
+        None => "owned_cache_policy_fixture".to_owned(),
+    }
+}
 
 #[test]
 fn pre_gpu_cache_query_does_not_wait_for_later_evaluator_readiness() {
@@ -79,10 +85,11 @@ fn run_owned(case: &str) {
         .keep();
     let result_path = directory.join("result.json");
     let output = fs::File::create(directory.join("child.log")).unwrap();
+    let fixture = fixture_test_path();
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            FIXTURE,
+            fixture.as_str(),
             "--ignored",
             "--nocapture",
             "--test-threads=1",
