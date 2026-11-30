@@ -165,6 +165,18 @@ pub enum InputEvent {
         request_id: GuiResizeRequestId,
         emacs_frame_id: u64,
     },
+    /// Native window outer top-left position changed (in Emacs display pixels:
+    /// macOS points on AppKit, physical pixels on X11).
+    WindowMoved {
+        x: i32,
+        y: i32,
+        emacs_frame_id: u64,
+    },
+    /// Native window fullscreen/maximized state changed externally or via WM.
+    WindowFullscreenChanged {
+        mode: WindowFullscreenMode,
+        emacs_frame_id: u64,
+    },
     WindowClose {
         /// Emacs frame_id of the window being closed
         emacs_frame_id: u64,
@@ -1277,6 +1289,8 @@ impl RenderComms {
             event,
             InputEvent::WindowResize { .. }
                 | InputEvent::WindowResizeRequestCompleted { .. }
+                | InputEvent::WindowMoved { .. }
+                | InputEvent::WindowFullscreenChanged { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
@@ -1300,6 +1314,8 @@ impl RenderComms {
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
+            InputEvent::WindowMoved { .. } => "window-moved",
+            InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",

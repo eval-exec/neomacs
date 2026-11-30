@@ -406,6 +406,45 @@ fn gui_resize_completion_serial_follows_the_primary_frame_owner() {
 }
 
 #[test]
+fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
+    let owner = Arc::new(Mutex::new(None));
+    let mut fixture = Fixture::new(InputRoute::gui(Arc::clone(&owner)));
+    let moved = DisplayEvent::WindowMoved {
+        x: 250,
+        y: 190,
+        emacs_frame_id: 0,
+    };
+    let fullscreen = DisplayEvent::WindowFullscreenChanged {
+        mode: neomacs_display_runtime::thread_comm::WindowFullscreenMode::None,
+        emacs_frame_id: 0,
+    };
+
+    // Before primary adoption, frame-id 0 events are withheld.
+    delivered(fixture.publisher.publish_display(&moved));
+    delivered(fixture.publisher.publish_display(&fullscreen));
+    assert!(fixture.take().is_empty());
+
+    // After primary adoption, frame-id 0 events route to the adopted frame id.
+    *owner.lock().unwrap() = Some(FrameId(42));
+    delivered(fixture.publisher.publish_display(&moved));
+    delivered(fixture.publisher.publish_display(&fullscreen));
+    assert!(matches!(
+        fixture.take().as_slice(),
+        [
+            KbInputEvent::WindowMoved {
+                x: 250,
+                y: 190,
+                emacs_frame_id: 42,
+            },
+            KbInputEvent::WindowFullscreenChanged {
+                fullscreen: neovm_core::window::FrameFullscreen::Windowed,
+                emacs_frame_id: 42,
+            },
+        ]
+    ));
+}
+
+#[test]
 fn gui_explicit_resize_delivers_while_primary_is_unassigned() {
     let mut fixture = Fixture::new(InputRoute::gui(Arc::new(Mutex::new(None))));
     delivered(fixture.publisher.publish_display(&resize(

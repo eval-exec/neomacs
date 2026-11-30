@@ -705,3 +705,56 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
         } if paths == &["/tmp/plain.txt"]
     ));
 }
+
+#[test]
+fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
+    let moved = convert_display_event(&DisplayEvent::WindowMoved {
+        x: -1440,
+        y: 120,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        moved,
+        Some(KbInputEvent::WindowMoved {
+            x: -1440,
+            y: 120,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let unmaximized = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::None,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        unmaximized,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Windowed,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let maximized = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::Maximized,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        maximized,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Maximized,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let fullboth = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::Fullboth,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        fullboth,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Fullboth,
+            emacs_frame_id: 42,
+        })
+    ));
+}

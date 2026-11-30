@@ -1550,6 +1550,15 @@ pub enum InputEvent {
         request_id: neovm_value::display_vocab::GuiResizeRequestId,
         emacs_frame_id: u64,
     },
+    /// Native outer window position changed (GNU `MOVE_FRAME_EVENT` /
+    /// `ConfigureNotify` / `windowDidMove:`).
+    WindowMoved { x: i32, y: i32, emacs_frame_id: u64 },
+    /// Native WM fullscreen / maximized state changed (GNU `x_net_wm_state` /
+    /// `windowDidResize:`).
+    WindowFullscreenChanged {
+        fullscreen: neovm_value::display_vocab::FrameFullscreen,
+        emacs_frame_id: u64,
+    },
     /// Window focus change.
     Focus { focused: bool, emacs_frame_id: u64 },
     /// Monitor configuration changed.
@@ -1647,6 +1656,8 @@ impl InputEvent {
             | Self::MenuBarClick { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -1722,6 +1733,8 @@ impl InputEvent {
             | Self::MenuBarClick { emacs_frame_id, .. }
             | Self::Resize { emacs_frame_id, .. }
             | Self::ResizeRequestCompleted { emacs_frame_id, .. }
+            | Self::WindowMoved { emacs_frame_id, .. }
+            | Self::WindowFullscreenChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
             | Self::WindowClose { emacs_frame_id, .. } => {
                 if *emacs_frame_id != 0 {
@@ -1807,6 +1820,8 @@ impl InputEvent {
             | Self::MenuBarClick { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
+            | Self::WindowMoved { .. }
+            | Self::WindowFullscreenChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -1901,6 +1916,89 @@ fn apply_gui_resize_request_completion(
     }
 }
 
+/// Update frame outer position from a native move event.
+///
+/// Returns `Some(fid)` only when a live frame's `(left_pos, top_pos)` actually
+/// changed, matching GNU `src/xterm.c:21660-21684` so no-op notifications do
+/// not emit `(move-frame (FRAME))` or fire `move-frame-functions`.
+fn apply_window_moved_input_event_in_keyboard_runtime(
+    frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
+    x: i32,
+    y: i32,
+    emacs_frame_id: u64,
+) -> Option<neovm_value::display_vocab::FrameId> {
+    let fid = if emacs_frame_id == 0 {
+        frames.selected_frame().map(|frame| frame.id)
+    } else {
+        Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
+    };
+    let fid = fid?;
+    let frame = frames.get_mut(fid)?;
+    let left = i64::from(x);
+    let top = i64::from(y);
+    let changed = frame.left_pos != left || frame.top_pos != top;
+    frame.left_pos = left;
+    frame.top_pos = top;
+    frame.set_parameter(Value::symbol("left"), Value::fixnum(left));
+    frame.set_parameter(Value::symbol("top"), Value::fixnum(top));
+    changed.then_some(fid)
+}
+
+fn apply_window_fullscreen_input_event_in_keyboard_runtime(
+    frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
+    fullscreen: neovm_value::display_vocab::FrameFullscreen,
+    emacs_frame_id: u64,
+) {
+    use neovm_value::display_vocab::{FrameFullscreen, FrameParam};
+
+    let fid = if emacs_frame_id == 0 {
+        frames.selected_frame().map(|frame| frame.id)
+    } else {
+        Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
+    };
+    let Some(frame) = fid.and_then(|fid| frames.get_mut(fid)) else {
+        return;
+    };
+    let current = frame
+        .known_parameter(FrameParam::Fullscreen)
+        .and_then(|value| FrameFullscreen::from_symbol_value(&value));
+    match fullscreen {
+        FrameFullscreen::Windowed => {
+            // Only clear modes that the native window backend tracks
+            // (`maximized`, `fullboth`, `fullscreen`), matching GNU's
+            // `x_net_wm_state` (`src/xterm.c:18005-18032`) without clobbering
+            // partial `fullwidth`/`fullheight` parameters.
+            if matches!(
+                current,
+                Some(
+                    FrameFullscreen::Maximized
+                        | FrameFullscreen::Fullboth
+                        | FrameFullscreen::Fullscreen
+                )
+            ) {
+                frame.set_parameter(Value::symbol("fullscreen"), Value::NIL);
+            }
+        }
+        FrameFullscreen::Maximized => {
+            frame.set_parameter(Value::symbol("fullscreen"), Value::symbol("maximized"));
+        }
+        FrameFullscreen::Fullboth | FrameFullscreen::Fullscreen => {
+            if !matches!(
+                current,
+                Some(FrameFullscreen::Fullboth | FrameFullscreen::Fullscreen)
+            ) {
+                frame.set_parameter(Value::symbol("fullscreen"), Value::symbol("fullboth"));
+            }
+        }
+        FrameFullscreen::Fullwidth => {
+            frame.set_parameter(Value::symbol("fullscreen"), Value::symbol("fullwidth"));
+        }
+        FrameFullscreen::Fullheight => {
+            frame.set_parameter(Value::symbol("fullscreen"), Value::symbol("fullheight"));
+        }
+    }
+}
+
 fn sync_pending_resize_events_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -1923,7 +2021,19 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
                 applied_resize = true;
             }
-            Some(InputEvent::Focus { .. }) => {
+            Some(InputEvent::WindowFullscreenChanged {
+                fullscreen,
+                emacs_frame_id,
+            }) => {
+                let (fullscreen, emacs_frame_id) = (*fullscreen, *emacs_frame_id);
+                pending_input_events.pop_visible_front();
+                apply_window_fullscreen_input_event_in_keyboard_runtime(
+                    frames,
+                    fullscreen,
+                    emacs_frame_id,
+                );
+            }
+            Some(InputEvent::Focus { .. } | InputEvent::WindowMoved { .. }) => {
                 if let Some(event) = pending_input_events.pop_visible_front() {
                     deferred.push_back(event);
                 }
@@ -1977,6 +2087,16 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
                 applied_resize = true;
             }
+            Ok(InputEvent::WindowFullscreenChanged {
+                fullscreen,
+                emacs_frame_id,
+            }) => {
+                apply_window_fullscreen_input_event_in_keyboard_runtime(
+                    frames,
+                    fullscreen,
+                    emacs_frame_id,
+                );
+            }
             Ok(InputEvent::Resize {
                 width,
                 height,
@@ -1996,7 +2116,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 }
                 applied_resize = true;
             }
-            Ok(event @ InputEvent::Focus { .. }) => {
+            Ok(event @ (InputEvent::Focus { .. } | InputEvent::WindowMoved { .. })) => {
                 deferred.push_back(event);
             }
             Ok(event) => {
@@ -3557,6 +3677,43 @@ impl crate::emacs_core::eval::Context {
                     );
                     outcome = outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
                 }
+                InputEvent::WindowMoved {
+                    x,
+                    y,
+                    emacs_frame_id,
+                } => {
+                    idle_policy.resume_idle(self);
+                    if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                        &mut self.frames,
+                        x,
+                        y,
+                        emacs_frame_id,
+                    ) {
+                        outcome = outcome
+                            .merge(SpecialInputServiceOutcome::any_activity().after_callback());
+                        // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                        // dispatched via `special-event-map` to `handle-move-frame`.
+                        let event = Value::list(vec![
+                            Value::symbol("move-frame"),
+                            Value::list(vec![Value::make_frame(fid.0)]),
+                        ]);
+                        let _ = self.execute_special_event_if_bound(event)?;
+                    } else {
+                        outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    }
+                }
+                InputEvent::WindowFullscreenChanged {
+                    fullscreen,
+                    emacs_frame_id,
+                } => {
+                    outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    apply_window_fullscreen_input_event_in_keyboard_runtime(
+                        &mut self.frames,
+                        fullscreen,
+                        emacs_frame_id,
+                    );
+                    idle_policy.resume_idle(self);
+                }
                 InputEvent::Resize {
                     width,
                     height,
@@ -5109,6 +5266,44 @@ impl crate::emacs_core::eval::Context {
                 emacs_frame_id,
             } => {
                 apply_gui_resize_request_completion(&mut self.frames, request_id, emacs_frame_id);
+                idle_policy.resume_idle(self);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::WindowMoved {
+                x,
+                y,
+                emacs_frame_id,
+            } => {
+                idle_policy.resume_idle(self);
+                if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                    &mut self.frames,
+                    x,
+                    y,
+                    emacs_frame_id,
+                ) {
+                    // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                    // dispatched via `special-event-map` to `handle-move-frame`,
+                    // or surfaced to Lisp if unbound.
+                    let event = Value::list(vec![
+                        Value::symbol("move-frame"),
+                        Value::list(vec![Value::make_frame(fid.0)]),
+                    ]);
+                    if self.execute_special_event_if_bound(event)? {
+                        return Ok(ReadCharInputOutcome::Consumed);
+                    }
+                    return Ok(ReadCharInputOutcome::Event(event));
+                }
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::WindowFullscreenChanged {
+                fullscreen,
+                emacs_frame_id,
+            } => {
+                apply_window_fullscreen_input_event_in_keyboard_runtime(
+                    &mut self.frames,
+                    fullscreen,
+                    emacs_frame_id,
+                );
                 idle_policy.resume_idle(self);
                 Ok(ReadCharInputOutcome::Consumed)
             }

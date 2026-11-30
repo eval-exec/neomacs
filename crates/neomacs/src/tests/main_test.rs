@@ -6058,6 +6058,79 @@ fn gui_startup_ediff_window_parameters_use_live_display_pixels() {
 }
 
 #[test]
+fn frame_monitor_workarea_selects_monitor_containing_frame() {
+    // Issue #904 / GNU src/xfns.c:6124-6210 (x_get_monitor_for_frame /
+    // x_make_monitor_attribute_list) & lisp/frame.el:2417-2503:
+    // display-monitor-attributes-list must assign each frame to the monitor
+    // with the largest intersection area (or nearest monitor if off-screen),
+    // not unconditionally monitor 0.
+    let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
+        .expect("cached bootstrap evaluator");
+    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
+        neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1440,
+            height: 900,
+            scale: 1.0,
+            width_mm: 300,
+            height_mm: 190,
+            name: Some("Built-in".into()),
+        },
+        neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
+            x: 1440,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            scale: 1.0,
+            width_mm: 600,
+            height_mm: 340,
+            name: Some("External".into()),
+        },
+    ]);
+
+    let result = eval
+        .eval_str(
+            r#"
+        (let* ((f1 (selected-frame))
+               (buf (current-buffer)))
+          (set-frame-size f1 600 400 t)
+          (set-frame-position f1 100 100)
+          (let ((on-mon0-work (frame-monitor-workarea f1))
+                (on-mon0-name (alist-get 'name (frame-monitor-attributes f1))))
+            ;; Move frame fully onto monitor 1.
+            (set-frame-position f1 1600 120)
+            (let ((on-mon1-work (frame-monitor-workarea f1))
+                  (on-mon1-name (alist-get 'name (frame-monitor-attributes f1))))
+              ;; Straddle boundary: 100px on mon0 (1340..1440), 500px on mon1 (1440..1940).
+              (set-frame-position f1 1340 120)
+              (let ((straddle-mon1-name (alist-get 'name (frame-monitor-attributes f1))))
+                ;; Straddle boundary: 500px on mon0 (940..1440), 100px on mon1 (1440..1540).
+                (set-frame-position f1 940 120)
+                (let ((straddle-mon0-name (alist-get 'name (frame-monitor-attributes f1))))
+                  ;; Completely off-screen to the right of monitor 1: closest is monitor 1.
+                  (set-frame-position f1 5000 100)
+                  (let ((offscreen-mon1-name (alist-get 'name (frame-monitor-attributes f1))))
+                    (list on-mon0-work
+                          on-mon0-name
+                          on-mon1-work
+                          on-mon1-name
+                          straddle-mon1-name
+                          straddle-mon0-name
+                          offscreen-mon1-name)))))))
+        "#,
+        )
+        .expect("multi-monitor workarea probe should evaluate");
+
+    assert_eq!(
+        print_value_with_eval(&eval, &result),
+        "((0 0 1440 900) \"Built-in\" (1440 0 2560 1440) \"External\" \"External\" \"Built-in\" \"External\")",
+        "frame-monitor-workarea and frame-monitor-attributes must track the monitor dominating the frame",
+    );
+}
+
+#[test]
 fn gui_startup_display_mm_width_accepts_selected_frame() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("cached bootstrap evaluator");

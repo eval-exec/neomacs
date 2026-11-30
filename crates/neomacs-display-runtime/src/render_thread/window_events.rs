@@ -298,6 +298,13 @@ impl RenderApp {
                 self.apply_native_surface_resize(window_id, size);
             }
 
+            WindowEvent::Moved(position) => {
+                let emacs_fid = self.emacs_frame_for_window_event(window_id);
+                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
+                    ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
+                }
+            }
+
             WindowEvent::Focused(focused) => {
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {

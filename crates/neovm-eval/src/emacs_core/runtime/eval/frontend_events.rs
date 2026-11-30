@@ -327,6 +327,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         // Native geometry and host notifications progress without a keystroke.
         InputEvent::Resize { .. }
         | InputEvent::ResizeRequestCompleted { .. }
+        | InputEvent::WindowFullscreenChanged { .. }
         | InputEvent::DisplayReset
         | InputEvent::WebView(..)
         | InputEvent::SurfaceCreateFailed { .. }
@@ -346,6 +347,11 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
             PendingInputPolicy::Focus { focused: *focused },
             false,
             false,
+        ),
+        InputEvent::WindowMoved { .. } => special_input(
+            PendingInputPolicy::Filterable("move-frame"),
+            false,
+            true,
         ),
         InputEvent::MonitorsChanged { .. } => special_input(
             PendingInputPolicy::Filterable("monitors-changed"),

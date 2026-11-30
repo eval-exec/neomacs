@@ -73,9 +73,99 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub scale_factor: f64,
     /// Borderless native-window chrome state for this frame window.
     pub(super) chrome: WindowChrome,
+    /// Last outer top-left position reported to the evaluator (Emacs pixels).
+    pub(super) last_reported_outer_position: Option<(i32, i32)>,
+    /// Last native fullscreen/maximized state observed from the OS window.
+    pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
 }
 
 impl GuiFrameNativeWindowState {
+    pub(super) fn observed_fullscreen_mode(&self) -> WindowFullscreenMode {
+        if self.window.fullscreen().is_some() {
+            WindowFullscreenMode::Fullboth
+        } else if self.window.is_maximized() {
+            WindowFullscreenMode::Maximized
+        } else {
+            WindowFullscreenMode::None
+        }
+    }
+
+    pub(super) fn publish_moved_position(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        physical_x: i32,
+        physical_y: i32,
+    ) {
+        let (x, y) = super::state::emacs_pixels_from_window_position(
+            physical_x,
+            physical_y,
+            self.scale_factor,
+        );
+        if self.last_reported_outer_position == Some((x, y)) {
+            return;
+        }
+        self.last_reported_outer_position = Some((x, y));
+        comms.send_input(crate::thread_comm::InputEvent::WindowMoved {
+            x,
+            y,
+            emacs_frame_id,
+        });
+    }
+
+    pub(super) fn observe_and_publish_outer_position(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let Ok(pos) = self.window.outer_position() {
+            self.publish_moved_position(comms, emacs_frame_id, pos.x, pos.y);
+        }
+    }
+
+    pub(super) fn observe_and_publish_fullscreen(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        let observed = self.observed_fullscreen_mode();
+        self.chrome.is_fullscreen = matches!(
+            observed,
+            WindowFullscreenMode::Fullboth | WindowFullscreenMode::Fullscreen
+        );
+        if self.last_reported_fullscreen == Some(observed) {
+            return;
+        }
+        self.last_reported_fullscreen = Some(observed);
+        comms.send_input(crate::thread_comm::InputEvent::WindowFullscreenChanged {
+            mode: observed,
+            emacs_frame_id,
+        });
+    }
+
+    /// Seed the observed native fullscreen baseline for a newly created or
+    /// adopted window. Only emits an event when the WM already placed the
+    /// window in a maximized/fullscreen state so a default windowed baseline
+    /// cannot race with an initial `fullscreen` frame parameter request.
+    pub(super) fn seed_or_publish_initial_fullscreen(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        let observed = self.observed_fullscreen_mode();
+        self.chrome.is_fullscreen = matches!(
+            observed,
+            WindowFullscreenMode::Fullboth | WindowFullscreenMode::Fullscreen
+        );
+        self.last_reported_fullscreen = Some(observed);
+        if observed != WindowFullscreenMode::None {
+            comms.send_input(crate::thread_comm::InputEvent::WindowFullscreenChanged {
+                mode: observed,
+                emacs_frame_id,
+            });
+        }
+    }
+
     pub(super) fn content_insets(&self) -> neomacs_display_protocol::ContentInsets {
         self.content_insets
     }
@@ -1884,6 +1974,52 @@ impl GuiFrameWindowState {
         self.render.compositor.dirty = true;
     }
 
+    pub(super) fn publish_moved_position(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        physical_x: i32,
+        physical_y: i32,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.publish_moved_position(comms, emacs_frame_id, physical_x, physical_y);
+        }
+    }
+
+    pub(super) fn observe_and_publish_outer_position(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.observe_and_publish_outer_position(comms, emacs_frame_id);
+        }
+    }
+
+    pub(super) fn observe_and_publish_fullscreen(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.observe_and_publish_fullscreen(comms, emacs_frame_id);
+        }
+    }
+
+    pub(super) fn publish_initial_position_and_fullscreen(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            // Re-publish position on adoption even if an earlier pre-adoption
+            // observation ran while emacs_frame_id was still 0.
+            native.last_reported_outer_position = None;
+            native.observe_and_publish_outer_position(comms, emacs_frame_id);
+            native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
+        }
+    }
+
     pub(super) fn request_inner_size(
         &mut self,
         width: u32,
@@ -2692,6 +2828,8 @@ impl GuiFrameWindowManager {
                                     height: phys.height,
                                     scale_factor,
                                     chrome: chrome.clone(),
+                                    last_reported_outer_position: None,
+                                    last_reported_fullscreen: None,
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime_enabled: false,
@@ -2721,6 +2859,8 @@ impl GuiFrameWindowManager {
                                 emacs_frame_id: req.emacs_frame_id,
                             });
                         }
+                        native.observe_and_publish_outer_position(comms, req.emacs_frame_id);
+                        native.seed_or_publish_initial_fullscreen(comms, req.emacs_frame_id);
                     }
                 }
                 Err(e) => {

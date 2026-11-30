@@ -500,16 +500,81 @@ pub(crate) fn builtin_lower_frame(
 
 // --- monitor and pointer entries moved from the evaluator builtins ---
 
-fn monitor_geometry_value(monitor: &NeomacsMonitorInfo) -> Value {
+fn monitor_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
     // A broken scale factor keeps the old device-pixel values rather than
     // signaling, so init files that read monitor attributes keep loading.
-    let rect = display::monitor_rect_in_display_pixels(monitor).unwrap_or([
+    display::monitor_rect_in_display_pixels(monitor).unwrap_or([
         monitor.x as i64,
         monitor.y as i64,
         monitor.width as i64,
         monitor.height as i64,
-    ]);
-    Value::list(rect.map(Value::fixnum).to_vec())
+    ])
+}
+
+fn monitor_geometry_value(monitor: &NeomacsMonitorInfo) -> Value {
+    Value::list(monitor_rect(monitor).map(Value::fixnum).to_vec())
+}
+
+/// Select the monitor containing `frame`, matching GNU's
+/// `x_get_monitor_for_frame` (`src/xfns.c:6124-6183`): prefer the monitor
+/// with the strictly largest intersection area with the frame rectangle,
+/// falling back to the closest monitor by squared rect-to-rect distance when
+/// the frame lies outside all monitors.
+fn dominating_monitor_index_for_frame(
+    frame_rect: [i64; 4],
+    monitor_rects: &[[i64; 4]],
+) -> Option<usize> {
+    if monitor_rects.is_empty() {
+        return None;
+    }
+    let [fx, fy, fw, fh] = frame_rect;
+    let fx2 = fx.saturating_add(fw.max(0));
+    let fy2 = fy.saturating_add(fh.max(0));
+
+    let mut best_overlap_index = None;
+    let mut best_overlap_area: i128 = 0;
+
+    let mut closest_index = 0usize;
+    let mut closest_dist_sq: i128 = i128::MAX;
+
+    for (index, &[mx, my, mw, mh]) in monitor_rects.iter().enumerate() {
+        let mx2 = mx.saturating_add(mw.max(0));
+        let my2 = my.saturating_add(mh.max(0));
+
+        let ix1 = fx.max(mx);
+        let iy1 = fy.max(my);
+        let ix2 = fx2.min(mx2);
+        let iy2 = fy2.min(my2);
+        if ix2 > ix1 && iy2 > iy1 {
+            let area = i128::from(ix2 - ix1) * i128::from(iy2 - iy1);
+            if area > best_overlap_area {
+                best_overlap_area = area;
+                best_overlap_index = Some(index);
+            }
+        }
+
+        let dx = if fx2 < mx {
+            i128::from(mx) - i128::from(fx2)
+        } else if fx > mx2 {
+            i128::from(fx) - i128::from(mx2)
+        } else {
+            0
+        };
+        let dy = if fy2 < my {
+            i128::from(my) - i128::from(fy2)
+        } else if fy > my2 {
+            i128::from(fy) - i128::from(my2)
+        } else {
+            0
+        };
+        let dist_sq = dx * dx + dy * dy;
+        if dist_sq < closest_dist_sq {
+            closest_dist_sq = dist_sq;
+            closest_index = index;
+        }
+    }
+
+    Some(best_overlap_index.unwrap_or(closest_index))
 }
 
 fn monitor_mm_size_value(monitor: &NeomacsMonitorInfo) -> Value {
@@ -561,16 +626,41 @@ fn monitor_alist_value(
     Value::list(attributes)
 }
 
+fn frame_root_screen_rect(
+    eval: &crate::emacs_core::eval::Context,
+    fid: neovm_value::display_vocab::FrameId,
+) -> Option<[i64; 4]> {
+    let frame = eval.frame_manager().get(fid)?;
+    let width = i64::from(frame.width);
+    let height = i64::from(frame.height);
+    let mut x = 0i64;
+    let mut y = 0i64;
+    let mut current = Some(fid);
+    let mut seen = Vec::new();
+    while let Some(id) = current {
+        if seen.contains(&id) {
+            break;
+        }
+        seen.push(id);
+        let Some(current_frame) = eval.frame_manager().get(id) else {
+            break;
+        };
+        x = x.saturating_add(current_frame.left_pos);
+        y = y.saturating_add(current_frame.top_pos);
+        current = current_frame
+            .parent_frame
+            .as_frame_id()
+            .map(neovm_value::display_vocab::FrameId);
+    }
+    Some([x, y, width, height])
+}
+
 pub(crate) fn builtin_neomacs_display_monitor_attributes_list(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("neomacs-display-monitor-attributes-list", &args, 0, 1)?;
     let frame_ids = eval.frame_manager().frame_list();
-    let frames = frame_ids
-        .iter()
-        .map(|fid| Value::make_frame(fid.0))
-        .collect::<Vec<_>>();
     let monitor_values = neomacs_monitor_info_snapshot();
     if monitor_values.is_empty() {
         return Ok(Value::NIL);
@@ -593,12 +683,21 @@ pub(crate) fn builtin_neomacs_display_monitor_attributes_list(
     } else {
         MonitorScaleFactor::Omit
     };
+    let monitor_rects: Vec<[i64; 4]> = monitor_values.iter().map(monitor_rect).collect();
+    let mut frames_by_monitor: Vec<Vec<Value>> = vec![Vec::new(); monitor_values.len()];
+    for fid in &frame_ids {
+        let monitor_index = frame_root_screen_rect(eval, *fid)
+            .and_then(|rect| dominating_monitor_index_for_frame(rect, &monitor_rects))
+            .unwrap_or(0);
+        frames_by_monitor[monitor_index].push(Value::make_frame(fid.0));
+    }
+
     let mut alists = Vec::with_capacity(monitor_values.len());
-    for (index, monitor) in monitor_values.iter().enumerate() {
-        let frame_list = if index == 0 {
-            Value::list(frames.clone())
-        } else {
+    for (monitor, monitor_frames) in monitor_values.iter().zip(frames_by_monitor) {
+        let frame_list = if monitor_frames.is_empty() {
             Value::NIL
+        } else {
+            Value::list(monitor_frames)
         };
         alists.push(monitor_alist_value(monitor, frame_list, scale_factor));
     }
@@ -906,4 +1005,50 @@ pub(crate) fn builtin_set_fontset_font(
         charset_script_alist.as_ref(),
         font_encoding_alist.as_ref(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dominating_monitor_index_for_frame;
+
+    #[test]
+    fn dominating_monitor_prefers_largest_overlap_then_closest_monitor() {
+        // Two monitors: left external at negative X, primary built-in at origin.
+        let monitors = [[0, 0, 1440, 900], [-1920, 0, 1920, 1080]];
+
+        // Fully inside primary monitor.
+        assert_eq!(
+            dominating_monitor_index_for_frame([100, 100, 800, 600], &monitors),
+            Some(0)
+        );
+        // Fully inside left external monitor.
+        assert_eq!(
+            dominating_monitor_index_for_frame([-1500, 100, 800, 600], &monitors),
+            Some(1)
+        );
+        // Spanning boundary: 700px on left external, 100px on primary -> left external wins.
+        assert_eq!(
+            dominating_monitor_index_for_frame([-700, 100, 800, 600], &monitors),
+            Some(1)
+        );
+        // Spanning boundary: 100px on left external, 700px on primary -> primary wins.
+        assert_eq!(
+            dominating_monitor_index_for_frame([-100, 100, 800, 600], &monitors),
+            Some(0)
+        );
+        // Completely off-screen to the far left -> closest monitor is left external.
+        assert_eq!(
+            dominating_monitor_index_for_frame([-3000, 100, 800, 600], &monitors),
+            Some(1)
+        );
+        // Completely off-screen to the far right -> closest monitor is primary.
+        assert_eq!(
+            dominating_monitor_index_for_frame([2500, 100, 800, 600], &monitors),
+            Some(0)
+        );
+        assert_eq!(
+            dominating_monitor_index_for_frame([0, 0, 800, 600], &[]),
+            None
+        );
+    }
 }

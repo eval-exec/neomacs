@@ -174,6 +174,8 @@ impl RenderApp {
                 let emacs_frame_id = frame.raw_id();
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                     window_state.set_fullscreen_mode(mode);
+                    let target_fid = window_state.render.emacs_frame_id;
+                    window_state.observe_and_publish_fullscreen(&self.comms, target_fid);
                 } else {
                     tracing::warn!(
                         "SetWindowFullscreen requested for unknown frame_id=0x{:x}",
@@ -349,6 +351,9 @@ impl RenderApp {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("AdoptPrimaryFrame request: frame_id=0x{:x}", emacs_frame_id);
                 self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
+                if let Some(state) = self.frame_windows.get_mut(emacs_frame_id) {
+                    state.publish_initial_position_and_fullscreen(&self.comms, emacs_frame_id);
+                }
                 if self
                     .frame_windows
                     .get(emacs_frame_id)

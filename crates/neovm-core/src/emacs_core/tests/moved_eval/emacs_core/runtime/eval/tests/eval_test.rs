@@ -30925,3 +30925,151 @@ fn file_drop_uri_encoding_covers_posix_utf8_windows_and_schemed_uris() {
         "file:///tmp/already%20encoded.txt"
     );
 }
+
+#[test]
+fn window_moved_runs_move_frame_functions_once_and_skips_noop_move() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+
+    // GNU `src/keyboard.c:14605-14606` binds `move-frame` to `handle-move-frame`.
+    assert_eq!(
+        eval.eval_str("(lookup-key special-event-map [move-frame])")
+            .unwrap(),
+        Value::symbol("handle-move-frame")
+    );
+
+    eval.eval_str(
+        "(progn
+           (defvar test-move-frame-log nil)
+           (setq test-move-frame-log nil)
+           (add-hook 'move-frame-functions
+                     (lambda (frame)
+                       (push (list frame (frame-position frame))
+                             test-move-frame-log))))",
+    )
+    .unwrap();
+
+    // 1. read_char path: real move runs `move-frame-functions` once with the
+    //    moved frame and updated position.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 250,
+            y: 190,
+            emacs_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should dispatch move-frame then return sentinel key");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    // 2. No-op move (same coordinates): GNU `src/xterm.c:21678-21683` does not
+    //    queue MOVE_FRAME_EVENT when `old_left == left && old_top == top`.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 250,
+            y: 190,
+            emacs_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('b'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("no-op move-frame should be silently consumed");
+    assert_eq!(keys, vec![Value::fixnum('b' as i64)]);
+
+    // 3. Wait-servicing path (timers / sit-for): real move runs hook once;
+    //    subsequent no-op move does not.
+    let tx = crate::host_input::HostInputPublisher::install(&mut eval);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+        x: 300,
+        y: 220,
+        emacs_frame_id: frame_id,
+    })
+    .unwrap();
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+        x: 300,
+        y: 220,
+        emacs_frame_id: frame_id,
+    })
+    .unwrap();
+    eval.service_wait_request_special_input_events().unwrap();
+
+    let recorded = eval
+        .eval_str(
+            "(list (length test-move-frame-log)
+                   (mapcar (lambda (entry)
+                             (list (eq (car entry) (selected-frame))
+                                   (cadr entry)))
+                           (nreverse test-move-frame-log)))",
+        )
+        .unwrap();
+    assert_eq!(
+        recorded,
+        Value::list(vec![
+            Value::fixnum(2),
+            Value::list(vec![
+                Value::list(vec![
+                    Value::T,
+                    Value::cons(Value::fixnum(250), Value::fixnum(190)),
+                ]),
+                Value::list(vec![
+                    Value::T,
+                    Value::cons(Value::fixnum(300), Value::fixnum(220)),
+                ]),
+            ]),
+        ])
+    );
+}
+
+#[test]
+fn window_moved_unbound_in_special_event_map_surfaces_gnu_event_shape() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.eval_str("(define-key special-event-map [move-frame] nil)")
+        .unwrap();
+
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 410,
+            y: 260,
+            emacs_frame_id: frame_id,
+        });
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("unbound move-frame should surface as GNU (move-frame (FRAME))");
+    assert_eq!(
+        keys,
+        vec![Value::list(vec![
+            Value::symbol("move-frame"),
+            Value::list(vec![Value::make_frame(frame_id)]),
+        ])]
+    );
+}

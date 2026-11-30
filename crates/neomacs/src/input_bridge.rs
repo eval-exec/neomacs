@@ -8,13 +8,14 @@ pub(crate) mod publication;
 
 use neomacs_display_runtime::thread_comm::{
     InputEvent as DisplayEvent, MonitorInfo as DisplayMonitorInfo, PointerAction, PointerPosition,
-    PointerTarget, PositionedPointerInput, ScrollDelta,
+    PointerTarget, PositionedPointerInput, ScrollDelta, WindowFullscreenMode,
 };
 use neovm_core::emacs_core::builtins::NeomacsMonitorInfo;
 use neovm_core::keyboard::{
     self, FrontendLoadPhase, FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent,
     InputEvent as KbInputEvent, MouseButton,
 };
+use neovm_core::window::FrameFullscreen;
 
 /// Whether the evaluator still accepts this producer. A native wake failure
 /// happens after publication, and must never cause the event to be replayed.
@@ -549,6 +550,29 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             emacs_frame_id,
         } => Some(KbInputEvent::ResizeRequestCompleted {
             request_id: *request_id,
+            emacs_frame_id: *emacs_frame_id,
+        }),
+        DisplayEvent::WindowMoved {
+            x,
+            y,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowMoved {
+            x: *x,
+            y: *y,
+            emacs_frame_id: *emacs_frame_id,
+        }),
+        DisplayEvent::WindowFullscreenChanged {
+            mode,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: match mode {
+                WindowFullscreenMode::None => FrameFullscreen::Windowed,
+                WindowFullscreenMode::Fullwidth => FrameFullscreen::Fullwidth,
+                WindowFullscreenMode::Fullheight => FrameFullscreen::Fullheight,
+                WindowFullscreenMode::Fullboth => FrameFullscreen::Fullboth,
+                WindowFullscreenMode::Maximized => FrameFullscreen::Maximized,
+                WindowFullscreenMode::Fullscreen => FrameFullscreen::Fullscreen,
+            },
             emacs_frame_id: *emacs_frame_id,
         }),
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {

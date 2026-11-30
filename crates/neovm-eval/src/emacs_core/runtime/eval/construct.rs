@@ -2640,6 +2640,13 @@ impl Context {
             Value::symbol("handle-focus-out"),
             neovm_value::tagged::SymbolMode::Bare,
         );
+        // GNU `src/keyboard.c:14605-14606` binds `move-frame` to `handle-move-frame`.
+        list_keymap_define(
+            special_event_map,
+            Value::symbol("move-frame"),
+            Value::symbol("handle-move-frame"),
+            neovm_value::tagged::SymbolMode::Bare,
+        );
         // GNU's `dbus-event' entry (src/keyboard.c:14576-14579) is inside
         // `#ifdef HAVE_DBUS'.
         std::cfg_select! {
