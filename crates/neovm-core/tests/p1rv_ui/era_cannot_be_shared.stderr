@@ -8,6 +8,9 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
   |
   |   pub const trait Fn<Args: Tuple>: [const] FnMut<Args> {
   |   ---------------------------------------------------- doesn't satisfy `_: Send`
+...
+  |   pub const trait FnMut<Args: Tuple>: FnOnce<Args> {
+  |   ------------------------------------------------ doesn't satisfy `_: Send`
   |
  ::: $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_registration/wrappers.rs
   |
@@ -34,6 +37,11 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
   |
   |   pub struct NonNull<T: PointeeSized> {
   |   ----------------------------------- doesn't satisfy 8 bounds
+  |
+ ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/font_shape.rs
+  |
+  |   pub trait FontDriver {
+  |   -------------------- doesn't satisfy `(dyn FontDriver + 'static): Send`
   |
  ::: $RUST/core/src/any.rs
   |
@@ -86,6 +94,8 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           `Cell<bool>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `NonNull<TaggedHeap>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
@@ -154,6 +164,14 @@ error[E0599]: the associated function or constant `check` exists for struct `Thr
           `NonNull<eval::owner_bindings::OwnerSlab>: Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<CanonicalArm>: std::marker::Sync`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `(dyn for<'a> FnMut(&'a mut neovm_core::Context) + 'static): Send`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `(dyn FontDriver + 'static): Send`
+          which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
+          `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`
           `Cell<usize>: std::marker::Sync`
           which is required by `ParallelHeapEra<'static, Baton>: std::marker::Sync`

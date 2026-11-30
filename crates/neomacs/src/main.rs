@@ -5042,11 +5042,11 @@ fn run_gui_evaluator_worker(
     let frame_tx = emacs_comms.frame_tx;
     let redisplay_waker = render_waker.clone();
     let secondary_ttys_for_redisplay = secondary_ttys.clone();
-    evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
+    evaluator.install_frontend_redisplay(move |eval: &mut Context| {
         if !secondary_ttys_for_redisplay.render_selected(eval) {
             publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
         }
-    }));
+    });
     frame_layout::install_frame_snapshot_fn(&mut evaluator);
     frame_layout::install_window_layout_query_fn(&mut evaluator);
     frame_layout::install_font_driver(&mut evaluator);

@@ -170,10 +170,18 @@ struct World {
     /// once, and obtained only as an owned `Rc` clone under the Baton, so no
     /// World borrow spans a redisplay callback or a park.
     display_authority: RefCell<Option<Rc<dyn Any>>>,
+    /// The frontend's display seams (C4b-redisplay R3): one registration per
+    /// World, reached by every owner through a zero-capture forwarder in its
+    /// `Context` field. A seam is lent out for the length of one call, so no
+    /// borrow of this cell spans a frontend callback or a park.
+    frontend_seams: RefCell<super::frontend_seams::FrontendSeams>,
 }
 
 impl Drop for World {
     fn drop(&mut self) {
+        // Frontend seams go first, while the heap fields still live (fields
+        // drop in declaration order after this body; this one is last).
+        drop(self.frontend_seams.take());
         self.finish_green_registry();
         // The obarray's projection scope names this World's table; it goes
         // with the World, on the World's own thread.
@@ -324,6 +332,17 @@ impl WorldLease {
     /// accessor; the caller holds only the returned owned handle.
     pub(in crate::emacs_core::eval) fn display_authority(&self) -> Option<Rc<dyn Any>> {
         self.0.display_authority.borrow().clone()
+    }
+
+    /// The World's frontend seam registry (R3). Callers borrow it only inside
+    /// the take/restore helpers in `frontend_seams`, never across a call.
+    pub(in crate::emacs_core::eval) fn frontend_seams(
+        &self,
+    ) -> &RefCell<super::frontend_seams::FrontendSeams> {
+        // Same debug invariant as the display authority: a Green owner
+        // reaches the seams only while it holds the Baton.
+        debug_assert!(self.baton_held_here() != Some(false));
+        &self.0.frontend_seams
     }
 
     /// `Some(true/false)` in a Green World (the Baton holder must be the
@@ -1561,6 +1580,7 @@ impl WorldStorageBuilder {
                 super::parallel_entry::between_commands::ParallelActivationState::Inactive,
             ),
             display_authority: RefCell::new(None),
+            frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not
@@ -2032,6 +2052,11 @@ impl Context {
     #[cold]
     pub(crate) fn shutdown_world(mut self: Box<Self>) -> Result<(), ContextShutdownError> {
         self.finish_concurrent_mark()?;
+        // The frontend seams drop while this owner and its heap are still
+        // live, as they did when they were this Context's fields; `finish`
+        // below reclaims the heap before the World itself drops.
+        let seams = self.world_lease().frontend_seams().take();
+        drop(seams);
         let closing = self.obarray.closing_lease();
         // Context Drop retracts owner TLS/registries before its views retire.
         drop(self);

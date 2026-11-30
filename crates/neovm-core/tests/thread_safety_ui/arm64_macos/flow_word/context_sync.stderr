@@ -13,7 +13,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    |   ---------------------------------------------------- doesn't satisfy `_: Send` or `_: Sync`
 ...
    |   pub const trait FnMut<Args: Tuple>: FnOnce<Args> {
-   |   ------------------------------------------------ doesn't satisfy `_: Sync`
+   |   ------------------------------------------------ doesn't satisfy `_: Send` or `_: Sync`
    |
   ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs
    |
@@ -39,7 +39,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/font_shape.rs
    |
    |   pub trait FontDriver {
-   |   -------------------- doesn't satisfy `(dyn FontDriver + 'static): std::marker::Sync`
+   |   -------------------- doesn't satisfy `(dyn FontDriver + 'static): Send` or `(dyn FontDriver + 'static): std::marker::Sync`
    |
   ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/protocol.rs
    |
@@ -259,6 +259,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `UnsafeCell<neovm_core::buffer::buffer::BufferStorage>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): std::marker::Sync`
@@ -338,6 +340,14 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `NonNull<eval::owner_bindings::OwnerSlab>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<CanonicalArm>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `(dyn FontDriver + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<ByteCodeFunction>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

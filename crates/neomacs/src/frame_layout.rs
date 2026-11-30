@@ -26,7 +26,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::StartupOptions;
 use super::tty_init;
-use neovm_core::window::display::WindowDisplayContextExt;
 
 /// One typed downcast site for the World-owned display authority.
 ///
@@ -286,7 +285,7 @@ struct SnapshotGeometryDoc<'a> {
 /// mode installs nothing, so the subr signals "no display attached" there.
 pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
     ensure_display_runtime(evaluator);
-    evaluator.redisplay_prepare_fn = Some(Box::new(|eval, request| {
+    evaluator.install_frontend_redisplay_prepare(|eval, request| {
         let Some(runtime) = display_runtime(eval) else {
             return Err(neovm_core::emacs_core::error::signal(
                 "error",
@@ -296,7 +295,7 @@ pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
             ));
         };
         runtime.prepare_minibuffer_geometry(eval, request)
-    }));
+    });
     use neovm_core::emacs_core::xdisp::SnapshotFormat;
 
     evaluator.frame_snapshot_fn = Some(Box::new(|eval, request| {
@@ -686,7 +685,7 @@ pub fn install_font_driver(evaluator: &mut Context) {
     // A font query can arrive before the first layout; the driver must find
     // the authority instead of tripping `display_runtime`'s debug assertion.
     ensure_display_runtime(evaluator);
-    evaluator.font_driver = Some(Box::new(RedisplayFontDriver));
+    evaluator.install_frontend_font_driver(Box::new(RedisplayFontDriver));
 }
 
 /// Install the synchronous layout-query adapter used by display primitives
@@ -712,7 +711,7 @@ fn install_window_layout_query_with_policy(
     // The immutable native policy lives in this existing heap allocation.
     // Context and LayoutEngine do not grow.
     evaluator
-        .install_window_layout_query(move |eval, frame_id, window_id, scope| {
+        .install_frontend_window_layout_query(move |eval, frame_id, window_id, scope| {
             let Some(runtime) = display_runtime(eval) else {
                 return neovm_core::window::WindowLayoutQueryOutcome::LayoutBusy;
             };
@@ -886,7 +885,7 @@ pub fn run_tty_rif_redisplay_to(
 /// This function wires up:
 /// 1. A `TtyRif` with the current terminal dimensions.
 /// 2. Disables cosmic-text metrics (TTY uses 1×1 char cells).
-/// 3. Sets `evaluator.redisplay_fn` to the layout-tree → rasterize → render
+/// 3. Installs the World redisplay seam (`install_frontend_redisplay`) running the layout-tree → rasterize → render
 ///    pipeline.
 #[cfg(test)]
 pub fn install_tty_redisplay_callback(evaluator: &mut Context, startup: &StartupOptions) {
@@ -909,11 +908,11 @@ pub(crate) fn install_headless_tty_redisplay(
     // and are the only valid destination for this redisplay.
     ensure_display_runtime(evaluator);
     let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
-    evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
+    evaluator.install_frontend_redisplay(move |eval: &mut Context| {
         if let Some(render) = try_render_selected_auxiliary.as_mut() {
             render(eval);
         }
-    }));
+    });
     install_frame_snapshot_fn(evaluator);
     install_window_layout_query_fn(evaluator);
     install_font_driver(evaluator);
@@ -956,7 +955,7 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
     // char-cell grid.
     ensure_display_runtime(evaluator);
     let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
-    evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
+    evaluator.install_frontend_redisplay(move |eval: &mut Context| {
         eval.setup_thread_locals();
         // The selected frame determines the output device.  An explicit
         // `make-terminal-frame' owns a separate TTY, so give its renderer the
@@ -1019,7 +1018,7 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
             let very_visible = very_visible_cursor(eval);
             run_tty_rif_redisplay(&mut tty_rif, &root, &children, very_visible);
         }
-    }));
+    });
     install_frame_snapshot_fn(evaluator);
     install_window_layout_query_with_policy(
         evaluator,

@@ -7620,6 +7620,7 @@ pub mod case_table_adapter;
 pub mod case_tables;
 pub mod display_query_hooks;
 pub mod font_shape;
+pub(crate) mod frontend_seams;
 mod gc_pacing;
 mod green_select;
 pub mod hooks_proof;
