@@ -4,7 +4,7 @@ use super::*;
 use neovm_value::display_vocab::WindowSystemKind;
 
 #[test]
-fn modify_frame_parameters_after_live_font_change_defers_gui_resize_until_geometry_query() {
+fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediately() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let host = RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
@@ -44,12 +44,15 @@ fn modify_frame_parameters_after_live_font_change_defers_gui_resize_until_geomet
     )
     .expect("set live default face font");
 
-    // GNU's new-font hook now requests an implied resize immediately. The
-    // explicit width/height override below must still remain deferred until
-    // the geometry query, and the allocation still awaits a native reply.
+    // GNU's new-font hook requests an implied resize immediately.
     assert_eq!(resized.borrow().len(), 1);
     resized.borrow_mut().clear();
 
+    // GNU `gui_set_frame_parameters` calls `adjust_frame_size` with inhibit 1
+    // (src/frame.c:5307), which stores the new native size and invokes
+    // `set_window_size_hook` immediately before returning (src/frame.c:929-998).
+    // Explicit width/height must therefore be applied and delivered inside
+    // `modify-frame-parameters` without waiting for a geometry query.
     let out = ev
         .eval_str_each("(modify-frame-parameters (selected-frame) '((width . 80) (height . 25)))");
     assert!(
@@ -58,21 +61,34 @@ fn modify_frame_parameters_after_live_font_change_defers_gui_resize_until_geomet
         out[0]
     );
 
-    assert!(
-        resized.borrow().is_empty(),
-        "font-followup resize should stay deferred until geometry query"
-    );
-
-    let expected_width = {
+    let (expected_width, expected_hints) = {
         let frame = ev.frame_manager().get(fid).expect("frame should exist");
-        assert_eq!(frame.width, 800);
-        assert_eq!(frame.height, 600);
+        let expected_width = 80 * 13 + frame.horizontal_non_text_width();
+        assert_eq!(frame.width, expected_width as u32);
+        assert_eq!(frame.height, 775);
         assert_eq!(frame.parameter("width"), Some(Value::fixnum(80)));
         assert_eq!(frame.parameter("height"), Some(Value::fixnum(25)));
         assert_eq!(frame.char_width, 13.0);
         assert_eq!(frame.char_height, 31.0);
-        80 * 13 + frame.horizontal_non_text_width()
+        assert!(
+            frame.pending_gui_resize.is_none(),
+            "explicit width/height must not stay queued after delivery"
+        );
+        (expected_width, frame.gui_geometry_hints())
     };
+
+    {
+        let resize_requests = resized.borrow();
+        assert_eq!(
+            resize_requests.len(),
+            1,
+            "explicit width/height after live font change must deliver resize immediately"
+        );
+        assert_eq!(resize_requests[0].frame_id, fid);
+        assert_eq!(resize_requests[0].width, expected_width as u32);
+        assert_eq!(resize_requests[0].height, 775);
+        assert_eq!(resize_requests[0].geometry_hints, expected_hints);
+    }
 
     let tx = crate::host_input::HostInputPublisher::install(&mut ev);
 
@@ -86,7 +102,7 @@ fn modify_frame_parameters_after_live_font_change_defers_gui_resize_until_geomet
 
     let result = ev
         .eval_str("(list (frame-native-width) (frame-native-height))")
-        .expect("geometry query should flush deferred resize");
+        .expect("geometry query should drain native resize ack");
     let values = neovm_value::value::list_to_vec(&result).expect("result list");
     assert_eq!(
         values,
