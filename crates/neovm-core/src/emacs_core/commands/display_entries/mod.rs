@@ -511,8 +511,35 @@ fn monitor_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
     ])
 }
 
+fn monitor_workarea_rect(monitor: &NeomacsMonitorInfo) -> [i64; 4] {
+    if let Some([wx, wy, ww, wh]) = monitor.workarea {
+        let work = NeomacsMonitorInfo {
+            x: wx,
+            y: wy,
+            width: ww,
+            height: wh,
+            workarea: None,
+            scale: monitor.scale,
+            width_mm: monitor.width_mm,
+            height_mm: monitor.height_mm,
+            name: None,
+        };
+        return display::monitor_rect_in_display_pixels(&work).unwrap_or([
+            i64::from(wx),
+            i64::from(wy),
+            i64::from(ww),
+            i64::from(wh),
+        ]);
+    }
+    monitor_rect(monitor)
+}
+
 fn monitor_geometry_value(monitor: &NeomacsMonitorInfo) -> Value {
     Value::list(monitor_rect(monitor).map(Value::fixnum).to_vec())
+}
+
+fn monitor_workarea_value(monitor: &NeomacsMonitorInfo) -> Value {
+    Value::list(monitor_workarea_rect(monitor).map(Value::fixnum).to_vec())
 }
 
 /// Select the monitor containing `frame`, matching GNU's
@@ -601,7 +628,7 @@ fn monitor_alist_value(
 ) -> Value {
     let mut attributes = vec![
         Value::cons(Value::symbol("geometry"), monitor_geometry_value(monitor)),
-        Value::cons(Value::symbol("workarea"), monitor_geometry_value(monitor)),
+        Value::cons(Value::symbol("workarea"), monitor_workarea_value(monitor)),
         Value::cons(Value::symbol("mm-size"), monitor_mm_size_value(monitor)),
     ];
     // GNU's order: mm-size, scale-factor, frames.
@@ -621,7 +648,14 @@ fn monitor_alist_value(
                 .map(Value::string)
                 .unwrap_or(Value::NIL),
         ),
-        Value::cons(Value::symbol("source"), Value::string("Neomacs")),
+        Value::cons(
+            Value::symbol("source"),
+            Value::string(if cfg!(target_os = "macos") {
+                "NS"
+            } else {
+                "Neomacs"
+            }),
+        ),
     ]);
     Value::list(attributes)
 }

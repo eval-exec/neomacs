@@ -262,6 +262,7 @@ pub(crate) fn convert_monitor_infos(monitors: &[DisplayMonitorInfo]) -> Vec<Neom
             y: monitor.y,
             width: monitor.width,
             height: monitor.height,
+            workarea: monitor.workarea,
             scale: monitor.scale,
             width_mm: monitor.width_mm,
             height_mm: monitor.height_mm,

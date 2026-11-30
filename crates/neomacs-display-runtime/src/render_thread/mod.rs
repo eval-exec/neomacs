@@ -26,6 +26,8 @@ mod input;
 #[path = "tests/input_backpressure_test.rs"]
 mod input_backpressure_test;
 mod lifecycle;
+#[cfg(any(target_os = "macos", test))]
+mod macos_monitors;
 #[cfg(target_os = "macos")]
 mod macos_quit_redirect;
 mod media;

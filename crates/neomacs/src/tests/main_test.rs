@@ -6027,6 +6027,7 @@ fn gui_startup_ediff_window_parameters_use_live_display_pixels() {
             y: 0,
             width: 1280,
             height: 800,
+            workarea: None,
             scale: 1.0,
             width_mm: 0,
             height_mm: 0,
@@ -6073,6 +6074,7 @@ fn frame_monitor_workarea_selects_monitor_containing_frame() {
             y: 0,
             width: 1440,
             height: 900,
+            workarea: None,
             scale: 1.0,
             width_mm: 300,
             height_mm: 190,
@@ -6083,6 +6085,7 @@ fn frame_monitor_workarea_selects_monitor_containing_frame() {
             y: 0,
             width: 2560,
             height: 1440,
+            workarea: None,
             scale: 1.0,
             width_mm: 600,
             height_mm: 340,
@@ -6131,6 +6134,61 @@ fn frame_monitor_workarea_selects_monitor_containing_frame() {
 }
 
 #[test]
+fn published_monitor_list_reaches_monitor_attributes_workarea_mm_and_display_pixels() {
+    // Issue #904 r3: a published monitor snapshot with explicit workarea and
+    // mm-size must flow through one shared source into
+    // `display-monitor-attributes-list`, `frame-monitor-workarea`,
+    // `frame-monitor-attribute` (`mm-size`, `source`, `name`),
+    // `display-pixel-width`/`height`, and `display-mm-width`/`height`.
+    let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
+        .expect("cached bootstrap evaluator");
+    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
+        neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 3840,
+            height: 2160,
+            workarea: Some([0, 60, 3840, 1920]),
+            scale: 2.0,
+            width_mm: 598,
+            height_mm: 340,
+            name: Some("U2790R3B".into()),
+        },
+    ]);
+
+    let result = eval
+        .eval_str(
+            r#"
+        (let* ((dmal (display-monitor-attributes-list))
+               (mon (car dmal)))
+          (list
+           (length dmal)
+           (alist-get 'name mon)
+           (alist-get 'geometry mon)
+           (alist-get 'workarea mon)
+           (frame-monitor-workarea)
+           (alist-get 'mm-size mon)
+           (frame-monitor-attribute 'mm-size)
+           (alist-get 'source mon)
+           (display-pixel-width)
+           (display-pixel-height)
+           (display-mm-width)
+           (display-mm-height)))
+        "#,
+        )
+        .expect("monitor publication probe should evaluate without error");
+
+    let expected = if cfg!(target_os = "macos") {
+        "(1 \"U2790R3B\" (0 0 1920 1080) (0 30 1920 960) (0 30 1920 960) (598 340) (598 340) \"NS\" 1920 1080 598 340)"
+    } else {
+        "(1 \"U2790R3B\" (0 0 3840 2160) (0 60 3840 1920) (0 60 3840 1920) (598 340) (598 340) \"Neomacs\" 3840 2160 598 340)"
+    };
+    assert_eq!(print_value_with_eval(&eval, &result), expected);
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![]);
+}
+
+#[test]
 fn gui_startup_display_mm_width_accepts_selected_frame() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
         .expect("cached bootstrap evaluator");
@@ -6157,6 +6215,7 @@ fn gui_startup_display_queries_and_tetris_use_monitor_mm_dimensions() {
             y: 0,
             width: 1280,
             height: 800,
+            workarea: None,
             scale: 1.0,
             width_mm: 325,
             height_mm: 203,

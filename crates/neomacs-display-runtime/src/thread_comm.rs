@@ -48,6 +48,10 @@ pub struct MonitorInfo {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Optional usable workarea `[x, y, width, height]` in the same coordinate
+    /// convention as `(x, y, width, height)` (for example macOS `visibleFrame`
+    /// excluding menu bar and Dock). Falls back to full monitor geometry when `None`.
+    pub workarea: Option<[i32; 4]>,
     pub scale: f64,
     pub width_mm: i32,
     pub height_mm: i32,

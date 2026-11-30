@@ -168,18 +168,20 @@ fn query_wayland_monitor_mm() -> PhysicalMonitorSizes {
 }
 
 #[cfg(target_os = "macos")]
-fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
+pub(super) fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGDisplayScreenSize(display: u32) -> objc2_core_foundation::CGSize;
     }
     let display_id = u32::try_from(native_id).ok()?;
     // SAFETY: `CGDisplayScreenSize` is a pure CoreGraphics query returning
-    // physical millimeters (same call as GNU `src/nsfns.m:2003`); invalid IDs
-    // return zero size, which is filtered below.
+    // physical millimeters (same call as GNU `src/nsfns.m:2003, 2826-2828`);
+    // invalid IDs return zero size, which is filtered below. Truncation via
+    // `as i32` matches GNU's C `(int)` / `make_fixnum` cast (`598.38 -> 598`,
+    // `340.77 -> 340`).
     let size = unsafe { CGDisplayScreenSize(display_id) };
     if size.width.is_finite() && size.height.is_finite() && size.width > 0.0 && size.height > 0.0 {
-        Some((size.width.round() as i32, size.height.round() as i32))
+        Some((size.width as i32, size.height as i32))
     } else {
         None
     }
@@ -268,6 +270,13 @@ impl RenderApp {
     pub(super) fn collect_monitor_snapshot(
         event_loop: &dyn ActiveEventLoop,
     ) -> Vec<crate::thread_comm::MonitorInfo> {
+        #[cfg(target_os = "macos")]
+        {
+            let monitors = super::macos_monitors::collect_macos_monitors();
+            if !monitors.is_empty() {
+                return monitors;
+            }
+        }
         let handles: Vec<_> = event_loop.available_monitors().collect();
         let monitor_count = handles.len();
         let physical = query_physical_monitor_sizes(event_loop);
@@ -293,6 +302,7 @@ impl RenderApp {
                 y: pos.y,
                 width: size.width as i32,
                 height: size.height as i32,
+                workarea: None,
                 scale,
                 width_mm,
                 height_mm,
@@ -320,23 +330,26 @@ impl RenderApp {
 
         for monitor in &snapshot {
             tracing::info!(
-                "Monitor: {:?} pos=({},{}) size={}x{} scale={} mm={}x{}",
+                "Monitor: {:?} pos=({},{}) size={}x{} workarea={:?} scale={} mm={}x{}",
                 monitor.name,
                 monitor.x,
                 monitor.y,
                 monitor.width,
                 monitor.height,
+                monitor.workarea,
                 monitor.scale,
                 monitor.width_mm,
                 monitor.height_mm
             );
         }
 
-        if let Some(ref shared) = self.shared_monitors {
-            publish_monitor_snapshot(shared, &snapshot);
-        }
+        let shared_was_empty = if let Some(ref shared) = self.shared_monitors {
+            publish_monitor_snapshot(shared, &snapshot)
+        } else {
+            false
+        };
 
-        if emit_change_event && had_snapshot {
+        if (emit_change_event && had_snapshot) || (shared_was_empty && !snapshot.is_empty()) {
             self.comms
                 .send_input(InputEvent::MonitorsChanged { monitors: snapshot });
         }
@@ -1553,14 +1566,19 @@ impl RenderApp {
 }
 
 /// Wake evaluator-side startup metadata readers without requiring a frame.
+/// Returns `true` if the previously stored snapshot was empty.
 pub(super) fn publish_monitor_snapshot(
     shared: &super::SharedMonitorInfo,
     snapshot: &[crate::thread_comm::MonitorInfo],
-) {
+) -> bool {
     let (lock, ready) = &**shared;
     if let Ok(mut monitors) = lock.lock() {
+        let was_empty = monitors.is_empty();
         *monitors = snapshot.to_vec();
         ready.notify_all();
+        was_empty
+    } else {
+        false
     }
 }
 

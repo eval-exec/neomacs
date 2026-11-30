@@ -225,6 +225,8 @@ impl Outcome {
 struct StartingApp<F> {
     phase: Phase<F>,
     shared_monitors: SharedMonitorInfo,
+    #[cfg(target_os = "macos")]
+    screen_parameters_observer: Option<super::macos_monitors::ScreenParametersObserverHandle>,
     can_create_surfaces: bool,
     outcome: Rc<RefCell<Outcome>>,
     evaluator: Option<Receiver<Result<InitialWindowPreparation, String>>>,
@@ -263,6 +265,13 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if self.screen_parameters_observer.is_none() {
+            self.screen_parameters_observer =
+                super::macos_monitors::install_screen_parameters_observer(
+                    event_loop.create_proxy(),
+                );
+        }
         if let Phase::Preparing {
             initial,
             receiver,
@@ -418,6 +427,8 @@ pub(super) fn run(
             commands: PreparingCommands::default(),
         },
         shared_monitors,
+        #[cfg(target_os = "macos")]
+        screen_parameters_observer: None,
         can_create_surfaces: false,
         outcome: Rc::clone(&outcome),
         evaluator: None,

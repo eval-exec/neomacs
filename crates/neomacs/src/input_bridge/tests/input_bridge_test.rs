@@ -502,6 +502,7 @@ fn monitor_changes_convert_to_core_monitor_snapshot() {
             y: 20,
             width: 1920,
             height: 1080,
+            workarea: Some([10, 50, 1920, 1000]),
             scale: 1.5,
             width_mm: 510,
             height_mm: 290,
@@ -516,6 +517,7 @@ fn monitor_changes_convert_to_core_monitor_snapshot() {
             assert_eq!(monitors[0].name.as_deref(), Some("DP-1"));
             assert_eq!(monitors[0].width, 1920);
             assert_eq!(monitors[0].height, 1080);
+            assert_eq!(monitors[0].workarea, Some([10, 50, 1920, 1000]));
             assert_eq!(monitors[0].scale, 1.5);
         }
         other => panic!("unexpected event: {other:?}"),
