@@ -278,3 +278,70 @@ fn a_painted_pass_and_a_painted_retry_record_the_signature_exactly_once() {
         "two painted passes, one signature write per call"
     );
 }
+
+/// Single-owner equivalence with main for the R4 limitation "a recursive edit
+/// inside a frontend pass cannot paint". Main (479a0d81fd) takes
+/// `redisplay_fn` for the whole frontend call (command_loop.rs:1323), so a
+/// nested same-owner redisplay there: legacy runs the hooks, reaches the
+/// None arm (command_loop.rs:1346-1348), paints nothing and still writes the
+/// signature once; GNU-hooks returns at `redisplay_fn.is_none()`
+/// (redisplay_hooks.rs:1452), with no hook and no write. With the World
+/// marker released as a recursive edit does (keyboard.c:739), R4 must give
+/// exactly that.
+#[test]
+fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_session() {
+    for gnu in [false, true] {
+        let _policy = if gnu {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = fixture(|_| ());
+        let paints = Rc::new(Cell::new(0usize));
+        let nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
+        let (painted, observed) = (paints.clone(), nested.clone());
+        eval.install_frontend_redisplay(move |eval| {
+            painted.set(painted.get() + 1);
+            if observed.get().is_none() {
+                // A recursive edit entered inside this pass releases the
+                // marker and redisplays from the same owner.
+                eval.release_world_redisplay_marker();
+                let pre_before = eval
+                    .eval_str("(length r4-pre)")
+                    .ok()
+                    .and_then(|v| v.as_fixnum())
+                    .unwrap_or(0) as usize;
+                let paints_before = painted.get();
+                reset_redisplay_signature_writes_for_test();
+                eval.eval_str("(redisplay t)").expect("nested redisplay");
+                let pre_after = eval
+                    .eval_str("(length r4-pre)")
+                    .ok()
+                    .and_then(|v| v.as_fixnum())
+                    .unwrap_or(0) as usize;
+                observed.set(Some((
+                    pre_after - pre_before,
+                    redisplay_signature_writes_for_test(),
+                    painted.get() - paints_before,
+                )));
+            }
+            accept_selected_frame(eval);
+            RedisplayOutcome::Painted
+        });
+        eval.eval_str("(redisplay t)").expect("outer redisplay");
+        let (hooks, writes, nested_paints) = nested.get().expect("nested redisplay observed");
+        assert_eq!(
+            nested_paints, 0,
+            "gnu={gnu}: the nested redisplay paints nothing (as main)"
+        );
+        if gnu {
+            assert_eq!((hooks, writes), (0, 0), "GNU hooks: early return, as main");
+        } else {
+            assert_eq!(
+                (hooks, writes),
+                (1, 1),
+                "legacy: hooks run and the None arm records once, as main"
+            );
+        }
+    }
+}
