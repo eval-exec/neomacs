@@ -113,7 +113,8 @@ pub(crate) fn position_buffer_rows(
                     DisplayRowTerminatorCell::new(
                         computed.terminator_width,
                         computed.terminator_height,
-                    ),
+                    )
+                    .with_ascent(computed.terminator_ascent),
                 ));
             }
             ComputedRowEnd::Continuation => {}

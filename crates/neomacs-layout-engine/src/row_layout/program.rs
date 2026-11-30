@@ -421,6 +421,7 @@ pub(crate) struct ComputedRow {
     pub end_kind: ComputedRowEnd,
     pub terminator_width: f32,
     pub terminator_height: f32,
+    pub terminator_ascent: f32,
     pub fringe: Option<crate::buffer_source::fringe_arrows::TruncationContinuationFringeRequest>,
     pub continuation: bool,
 }
@@ -793,6 +794,7 @@ impl RowProgram {
         let mut source_end = None;
         let mut terminator_width = self.geometry.metrics.char_width();
         let mut terminator_height = self.geometry.metrics.row_height();
+        let mut terminator_ascent = self.geometry.metrics.ascent();
         let mut rows = Vec::new();
         let mut completed_glyphs = 0usize;
         let mut predecessor_extend = None;
@@ -1188,6 +1190,7 @@ impl RowProgram {
                         continuation: false,
                         terminator_width,
                         terminator_height,
+                        terminator_ascent,
                     });
                     return Ok(rows);
                 }
@@ -1338,6 +1341,7 @@ impl RowProgram {
                     continuation: !rows.is_empty(),
                     terminator_width,
                     terminator_height,
+                    terminator_ascent,
                 });
                 source_start = Some(next_source);
                 if rows.len() == row_limit {
@@ -1369,6 +1373,7 @@ impl RowProgram {
                         .metrics
                         .char_width_for_mode(self.geometry.metrics.char_width(), measurement_mode);
                     terminator_height = realized.metrics.line_height_px();
+                    terminator_ascent = realized.metrics.ascent_px();
                 }
                 let finalizer = DisplayRowLineEndFinalizer::new(
                     value,
@@ -1382,12 +1387,14 @@ impl RowProgram {
                 );
                 let finalizer = if measurement_mode.uses_concrete_font_geometry() {
                     terminator_height = minimum.height_px();
+                    terminator_ascent = minimum.ascent_px();
                     finalizer.with_newline_font_metrics(minimum)
                 } else {
                     finalizer
                 };
                 if let Some(resolved) = finalizer.finalize(&mut row, &self.faces) {
                     terminator_height = resolved.newline_height;
+                    terminator_ascent = resolved.newline_ascent;
                 }
                 // As in the canonical row transition, line spacing contributes
                 // to logical descent after newline fills and hit cells are set.
@@ -1435,6 +1442,7 @@ impl RowProgram {
             continuation: !rows.is_empty(),
             terminator_width,
             terminator_height,
+            terminator_ascent,
         });
         Ok(rows)
     }

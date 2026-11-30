@@ -3132,6 +3132,10 @@ pub struct WindowDisplaySnapshot {
     pub rows: Vec<DisplayRowSnapshot>,
     /// Completion evidence for the virtual display tail at accessible EOB.
     pub eob_overlay_motion: EobOverlayMotionCoverage,
+    /// Font ascent in pixels of the last newline terminator drawn on a text
+    /// row (GNU `it.ascent` carried into the trailing empty EOB row after a
+    /// final newline, `src/xdisp.c:2099, 11206`).
+    pub trailing_newline_ascent: Option<i64>,
     /// The displayed buffer's `modified_tick` when this snapshot was produced.
     /// The snapshot is a redisplay cache; a display primitive that reads it
     /// (e.g. `vertical-motion` with a column target) must treat it as valid
@@ -4690,6 +4694,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.phys_cursor == other.phys_cursor
             && self.rows == other.rows
             && self.eob_overlay_motion == other.eob_overlay_motion
+            && self.trailing_newline_ascent == other.trailing_newline_ascent
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
             && self.window_end_record == other.window_end_record
@@ -4718,6 +4723,7 @@ impl Default for WindowDisplaySnapshot {
             point_rows: None,
             rows: Vec::new(),
             eob_overlay_motion: EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             buffer_modiff: None,
             layout_freshness: None,
             posn_matrix: None,

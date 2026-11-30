@@ -10712,6 +10712,7 @@ fn live_position_visibility_with_snapshot(
         window_start,
         point,
         bounds,
+        hscroll,
         ..
     }) = frame.find_window(wid)
     else {
@@ -10730,6 +10731,12 @@ fn live_position_visibility_with_snapshot(
     let start = *window_start;
     let beg = buffer.point_min_lisp_char_pos();
     let end = buffer.point_max_lisp_char_pos();
+    let ends_with_newline = beg < end
+        && buffer.char_before_emacs_byte_pos(buffer.accessible_emacs_byte_region().end())
+            == Some('\n');
+    let graphical = frame.effective_window_system().is_some();
+    let default_ascent = frame.font_cell_ascent().round() as i64;
+    let window_hscroll = *hscroll as i64;
     let fallback_height = bounds.height.round() as i64;
     let last_row = position.is_some_and(|value| value.is_t());
     let pos = if last_row {
@@ -10773,13 +10780,6 @@ fn live_position_visibility_with_snapshot(
     let measure = |snapshot: &WindowDisplaySnapshot,
                    publication: Option<&crate::window::geometry::PresentationGeometry>|
      -> Result<PositionVisibility, Flow> {
-        let target_pos = pos.or_else(|| {
-            snapshot
-                .rows
-                .iter()
-                .rev()
-                .find_map(|row| row.start_buffer_pos)
-        });
         let top_chrome = if snapshot.has_materialized_regions() {
             (snapshot.regions.text_body.y - snapshot.regions.outer.y)
                 .round()
@@ -10792,6 +10792,79 @@ fn live_position_visibility_with_snapshot(
         } else {
             fallback_height - snapshot.top_chrome_height() - snapshot.mode_line_height
         };
+        if pos.is_none() {
+            // GNU `pos_visible_p (w, -1, ...)` (`src/xdisp.c:1773, 2075-2114`):
+            // `move_it_to` with `MOVE_TO_Y` stops at whichever comes first:
+            //   1. EOB (`IT_EOB`), either at the end of a non-newline-terminated
+            //      final row or on the trailing empty row after a final `\n`;
+            //   2. the start (`to_x = 0`) of the last visible screen line.
+            let last_visible = snapshot.rows.iter().rev().find(|row| {
+                row.start_buffer_pos.is_some() && {
+                    let (_, row_body_y) = snapshot.text_body_position(row.row, row.y);
+                    row_body_y < body_height
+                }
+            });
+            let Some(last_row) = last_visible else {
+                return Ok(PositionVisibility::NotVisible);
+            };
+            let (body_row, last_body_y) = snapshot.text_body_position(last_row.row, last_row.y);
+            let hscroll_px = window_hscroll.saturating_mul(column_width);
+            if beg == end {
+                return Ok(PositionVisibility::Fully {
+                    x: -hscroll_px,
+                    y: top_chrome + last_body_y.max(0),
+                });
+            }
+            if ends_with_newline && last_row.start_buffer_pos == Some(end) {
+                // GNU resets `it.max_ascent = 0` after the final `\n`
+                // (`src/xdisp.c:11206`) while leaving `it.ascent` at that `\n`
+                // glyph's ascent (0 on TTY, font ascent on GUI), so line 2099
+                // reports `current_y + 0 - it.ascent` with `x = -hscroll_px`
+                // (before line-number prefix production).
+                let ascent = if graphical {
+                    snapshot.trailing_newline_ascent.unwrap_or(default_ascent)
+                } else {
+                    0
+                };
+                return Ok(PositionVisibility::Fully {
+                    x: -hscroll_px,
+                    y: top_chrome + last_body_y - ascent,
+                });
+            }
+            let report_x = if !ends_with_newline
+                && last_row
+                    .end_buffer_pos
+                    .is_some_and(|row_end| row_end >= end)
+                && let Some(eob_point) = snapshot.point_for_buffer_pos(end)
+                && eob_point.row == last_row.row
+            {
+                eob_point.x
+            } else {
+                -hscroll_px
+            };
+            let top = (-last_body_y).max(0);
+            let bottom = (last_body_y + last_row.height - body_height).max(0);
+            let height = (last_row.height - top - bottom).max(0);
+            let window_y = top_chrome + last_body_y.max(0);
+            return if height == 0 {
+                Ok(PositionVisibility::NotVisible)
+            } else if top == 0 && bottom == 0 {
+                Ok(PositionVisibility::Fully {
+                    x: report_x,
+                    y: window_y,
+                })
+            } else {
+                Ok(PositionVisibility::Partially {
+                    x: report_x,
+                    y: window_y,
+                    top,
+                    bottom,
+                    height,
+                    row: body_row,
+                })
+            };
+        }
+        let target_pos = pos;
         let point = target_pos.and_then(|pos| snapshot.point_for_buffer_pos(pos));
         let (x, row, body_y, row_height) = if let Some(point) = point {
             // The left-truncation marker standing on a position the hscroll

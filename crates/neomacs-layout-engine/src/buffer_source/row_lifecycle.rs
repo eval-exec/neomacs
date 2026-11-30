@@ -2771,6 +2771,11 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                     .as_ref()
                     .map_or(metrics.row_height(), |height| height.newline_height),
             )
+            .with_ascent(
+                resolved_height
+                    .as_ref()
+                    .map_or(metrics.ascent(), |height| height.newline_ascent),
+            )
         };
         line_break_action.apply_before_row_transition(
             row_build.row_geometry,

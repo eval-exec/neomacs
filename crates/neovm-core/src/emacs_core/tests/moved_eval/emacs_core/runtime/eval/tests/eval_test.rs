@@ -5279,6 +5279,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -5418,6 +5419,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -5557,6 +5559,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -6259,6 +6262,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -6394,6 +6398,7 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
             test_posn_object_extent_mode: None,
             points: Vec::new(),
             rows: Vec::new(),

@@ -120,11 +120,21 @@ impl RowMetricsSnapshot {
 pub(crate) struct DisplayRowTerminatorCell {
     width: f32,
     height: f32,
+    ascent: f32,
 }
 
 impl DisplayRowTerminatorCell {
     pub(crate) fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
+        Self {
+            width,
+            height,
+            ascent: 0.0,
+        }
+    }
+
+    pub(crate) fn with_ascent(mut self, ascent: f32) -> Self {
+        self.ascent = ascent;
+        self
     }
 }
 
@@ -2314,6 +2324,7 @@ impl WindowOutputEmitter {
             point_rows: prepared_rows.point_rows,
             rows: prepared_rows.rows,
             eob_overlay_motion,
+            trailing_newline_ascent: prepared_rows.trailing_newline_ascent,
             buffer_modiff,
             layout_freshness,
             window_end_record: None,

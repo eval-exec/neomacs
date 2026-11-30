@@ -102,6 +102,44 @@
                              :wh (posn-object-width-height pxy))))))
       (posn2b-emit (format "POSN-2B %s %S" name payload)))))
 
+(defun posn2b-probe-last (name mode setup-fn)
+  (with-current-buffer (get-buffer-create (format "*posn2b-%s*" name))
+    (switch-to-buffer (current-buffer))
+    (delete-other-windows)
+    (erase-buffer)
+    (display-line-numbers-mode -1)
+    (setq-local header-line-format nil
+                tab-line-format nil
+                truncate-lines nil
+                bidi-paragraph-direction nil
+                auto-hscroll-mode t)
+    (set-window-hscroll nil 0)
+    (set-window-vscroll nil 0 t)
+    (set-window-margins nil nil nil)
+    (funcall setup-fn)
+    (goto-char (point-min))
+    (set-window-start (selected-window) (point-min))
+    (redisplay t)
+    (let* ((pv (pos-visible-in-window-p t nil t))
+           (pap (posn-at-point t))
+           (pxy (when (and (consp pv) (>= (car pv) -1))
+                  (let ((x (car pv))
+                        (y (cadr pv)))
+                    (when (and (cddr pv) (< y 0))
+                      (setq y (+ y (nth 2 pv))))
+                    (posn-at-x-y x y nil nil))))
+           (eq-ok (equal pap pxy))
+           (payload
+            (pcase mode
+              ('full (list :pv pv :pap (posn2b-strip-win pap) :eq eq-ok))
+              ('no-col (list :pv pv
+                             :pt (posn-point pap)
+                             :xy (posn-x-y pap)
+                             :dxdy (posn-object-x-y pap)
+                             :wh (posn-object-width-height pap)
+                             :eq eq-ok)))))
+      (posn2b-emit (format "POSN-2B %s %S" name payload)))))
+
 (run-at-time
  0.5 nil
  (lambda ()
@@ -124,6 +162,24 @@
          (posn2b-probe-click "click-after-eol" 'full (lambda () (insert "abc\ndef\n") (goto-char 1)) 80 0)
          (posn2b-probe-click "click-below-eob" 'full (lambda () (insert "abc\ndef\n") (goto-char 1)) 16 120)
          (posn2b-probe-click "click-gutter" 'no-col (lambda () (display-line-numbers-mode 1) (insert "first\n{\r\nlast\n") (goto-char 8)) 8 17)
+         ;; R5: hscroll + display-line-numbers hit-test parity
+         (posn2b-probe-point "hscroll-lnum-first-cr" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789\rZ\n") (set-window-hscroll nil 10) (goto-char 11)))
+         (posn2b-probe-point "hscroll-lnum-prevhid-cr" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "a\rZ\n") (set-window-hscroll nil 1) (goto-char 2)))
+         (posn2b-probe-click "hscroll-lnum-plain-c0" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789abcdefghij\n") (set-window-hscroll nil 5) (goto-char 6)) 0 0)
+         (posn2b-probe-click "hscroll-lnum-plain-c4" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789abcdefghij\n") (set-window-hscroll nil 5) (goto-char 6)) 4 0)
+         (posn2b-probe-click "hscroll-lnum-plain-c24" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789abcdefghij\n") (set-window-hscroll nil 5) (goto-char 6)) 24 0)
+         (posn2b-probe-click "hscroll-lnum-plain-c32" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789abcdefghij\n") (set-window-hscroll nil 5) (goto-char 6)) 32 0)
+         (posn2b-probe-click "hscroll-lnum-cr-c24" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789\rZ\n") (set-window-hscroll nil 10) (goto-char 11)) 24 0)
+         (posn2b-probe-point "hscroll-lnum-eol" 'no-col (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "01234\nnext\n") (set-window-hscroll nil 5) (goto-char 6)))
+         ;; R6: pos-visible-in-window-p(t) / (posn-at-point t) at EOB and last row
+         (posn2b-probe-last "eob-trailing-nl" 'full (lambda () (insert "first\nsecond\nthird\n")))
+         (posn2b-probe-last "eob-no-trailing-nl" 'full (lambda () (insert "first\nsecond\nthird")))
+         (posn2b-probe-last "eob-empty" 'full (lambda () nil))
+         (posn2b-probe-last "eob-only-nl" 'full (lambda () (insert "\n")))
+         (posn2b-probe-last "eob-hdr-trailing-nl" 'full (lambda () (setq-local header-line-format "HDR") (insert "first\nsecond\nthird\n")))
+         (posn2b-probe-last "eob-lnum-trailing-nl" 'no-col (lambda () (display-line-numbers-mode 1) (insert "first\nsecond\nthird\n")))
+         (posn2b-probe-last "eob-tall-nl" 'full (lambda () (insert (propertize "big\n" 'face '(:height 2.0)))))
+         (posn2b-probe-last "eob-mixed-nl" 'full (lambda () (insert (propertize "big" 'face '(:height 2.0)) "\n")))
          (posn2b-emit "COMMIT-EDITING-PASS")
          (kill-emacs 0))
      (error (posn2b-fail err)))))

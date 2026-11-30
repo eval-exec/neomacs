@@ -6951,6 +6951,195 @@ fn hscrolled_line_numbered_row_posn_hit_test_matches_gnu_line_number_pending() {
 }
 
 #[test]
+fn pos_visible_and_posn_at_point_t_match_gnu_eob_and_trailing_newline_rules() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-posn-t-r6", 640, 384, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    // 1. Non-newline-terminated buffer ("first\nsecond\nthird"): EOB (pos 19) is
+    //    on row 2 at x=40, so (pos-visible-in-window-p t nil t) returns (40 34)
+    //    and (posn-at-point t) hits pos 19 (not row 2 start pos 14).
+    let _ = eval
+        .edit
+        .buffers
+        .replace_buffer_contents(buf_id, "first\nsecond\nthird");
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id,
+            points: vec![
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(14),
+                    x: 0,
+                    y: 34,
+                    width: 8,
+                    height: 17,
+                    row: 2,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::InsertionBoundary,
+                    buffer_pos: LispCharPos1::new(19),
+                    x: 40,
+                    y: 34,
+                    width: 8,
+                    height: 17,
+                    row: 2,
+                    col: 5,
+                },
+            ],
+            rows: vec![
+                crate::window::DisplayRowSnapshot {
+                    row: 0,
+                    y: 0,
+                    height: 17,
+                    start_buffer_pos: Some(LispCharPos1::new(1)),
+                    end_buffer_pos: Some(LispCharPos1::new(6)),
+                    ..Default::default()
+                },
+                crate::window::DisplayRowSnapshot {
+                    row: 1,
+                    y: 17,
+                    height: 17,
+                    start_buffer_pos: Some(LispCharPos1::new(7)),
+                    end_buffer_pos: Some(LispCharPos1::new(13)),
+                    ..Default::default()
+                },
+                crate::window::DisplayRowSnapshot {
+                    row: 2,
+                    y: 34,
+                    height: 17,
+                    start_buffer_pos: Some(LispCharPos1::new(14)),
+                    end_buffer_pos: Some(LispCharPos1::new(19)),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }]);
+    let pv_no_nl = builtin_pos_visible_in_window_p_ctx(
+        &mut eval,
+        vec![Value::T, Value::make_window(window_id.0), Value::T],
+    )
+    .expect("pv(t) no-nl");
+    assert_eq!(
+        list_to_vec(&pv_no_nl).expect("pv list"),
+        vec![Value::fixnum(40), Value::fixnum(34)]
+    );
+    let pap_no_nl =
+        builtin_posn_at_point(&mut eval, vec![Value::T, Value::make_window(window_id.0)])
+            .expect("posn-at-point(t) no-nl");
+    let slots = list_to_vec(&pap_no_nl).expect("posn list");
+    assert_eq!(slots[1], Value::fixnum(19));
+    assert_eq!(slots[2], Value::cons(Value::fixnum(40), Value::fixnum(34)));
+
+    // 2. Trailing-newline buffer ("first\nsecond\nthird\n") with empty EOB row at y=51:
+    //    - On TTY (window_system = None): ascent=0 -> (0 51).
+    //    - On GUI with trailing_newline_ascent = Some(13): y = 51 - 13 = 38.
+    let _ = eval
+        .edit
+        .buffers
+        .replace_buffer_contents(buf_id, "first\nsecond\nthird\n");
+    let trailing_snapshot = crate::window::WindowDisplaySnapshot {
+        window_id,
+        trailing_newline_ascent: Some(13),
+        points: vec![
+            crate::window::DisplayPointSnapshot {
+                role: crate::window::DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(14),
+                x: 0,
+                y: 34,
+                width: 8,
+                height: 17,
+                row: 2,
+                col: 0,
+            },
+            crate::window::DisplayPointSnapshot {
+                role: crate::window::DisplayPointRole::InsertionBoundary,
+                buffer_pos: LispCharPos1::new(20),
+                x: 0,
+                y: 51,
+                width: 8,
+                height: 17,
+                row: 3,
+                col: 0,
+            },
+        ],
+        rows: vec![
+            crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(1)),
+                end_buffer_pos: Some(LispCharPos1::new(6)),
+                ..Default::default()
+            },
+            crate::window::DisplayRowSnapshot {
+                row: 1,
+                y: 17,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(7)),
+                end_buffer_pos: Some(LispCharPos1::new(13)),
+                ..Default::default()
+            },
+            crate::window::DisplayRowSnapshot {
+                row: 2,
+                y: 34,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(14)),
+                end_buffer_pos: Some(LispCharPos1::new(19)),
+                ..Default::default()
+            },
+            crate::window::DisplayRowSnapshot {
+                row: 3,
+                y: 51,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(20)),
+                end_buffer_pos: Some(LispCharPos1::new(20)),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![trailing_snapshot.clone()]);
+    let pv_tty = builtin_pos_visible_in_window_p_ctx(
+        &mut eval,
+        vec![Value::T, Value::make_window(window_id.0), Value::T],
+    )
+    .expect("pv(t) tty trailing-nl");
+    assert_eq!(
+        list_to_vec(&pv_tty).expect("pv list"),
+        vec![Value::fixnum(0), Value::fixnum(51)]
+    );
+
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("x")));
+    let pv_gui = builtin_pos_visible_in_window_p_ctx(
+        &mut eval,
+        vec![Value::T, Value::make_window(window_id.0), Value::T],
+    )
+    .expect("pv(t) gui trailing-nl");
+    assert_eq!(
+        list_to_vec(&pv_gui).expect("pv list"),
+        vec![Value::fixnum(0), Value::fixnum(38)]
+    );
+}
+
+#[test]
 fn test_posn_at_x_y_batch_uses_selected_window_without_snapshot() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());

@@ -59,6 +59,7 @@ pub(super) struct WindowRowGeometry {
     /// closing the row is the only thing that can publish it.
     current_row_terminator: Option<DisplayRowTerminator>,
     current_row_progress: Option<CurrentRowProgress>,
+    last_newline_ascent: Option<i64>,
 }
 
 impl WindowRowGeometry {
@@ -83,6 +84,7 @@ impl WindowRowGeometry {
             truncated_end_buffer_pos: None,
             current_row_terminator: None,
             current_row_progress: None,
+            last_newline_ascent: None,
         }
     }
 
@@ -143,13 +145,15 @@ impl WindowRowGeometry {
     }
 
     pub(super) fn finish(self, body_origin_y: i64) -> PreparedWindowRows {
-        PreparedWindowRows::with_point_rows(
+        let mut prepared = PreparedWindowRows::with_point_rows(
             self.points,
             self.point_rows,
             self.rows,
             self.text_row_base,
             body_origin_y,
-        )
+        );
+        prepared.trailing_newline_ascent = self.last_newline_ascent;
+        prepared
     }
 
     /// Seed the body half of this emitter from a prior clean pass (Phase 1
@@ -517,6 +521,9 @@ impl WindowRowGeometry {
     /// be closed having recorded a terminator and published no slot for it.
     pub(super) fn note_row_terminator(&mut self, terminator: DisplayRowTerminator) {
         self.note_display_buffer_pos(terminator.pos);
+        if terminator.cell.ascent > 0.0 {
+            self.last_newline_ascent = Some(terminator.cell.ascent.round() as i64);
+        }
         self.current_row_terminator = Some(terminator);
     }
 
