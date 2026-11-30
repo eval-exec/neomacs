@@ -400,6 +400,52 @@ fn display_progress_sink_merges_contiguous_slots_for_same_buffer_position() {
 }
 
 #[test]
+fn display_progress_sink_preserves_per_glyph_slots_for_same_buffer_position() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("output-emitter-per-glyph-slots", 320, 120, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let mut emitter = WindowOutputEmitter::new(frame_id, window_id, 0, 0.0, 0.0);
+    emitter.begin_update(&mut eval);
+    emitter.begin_text_row(&mut eval, 0, 0, 0.0, 0.0);
+    let source = DisplaySourcePosition::buffer(BufferId(7), CharPos0::new(0), EmacsBytePos::new(0));
+    emitter.emit_text_progress(
+        &mut eval,
+        TextRowOutput::new(0, 0.0, 0.0, 16.0),
+        &DisplayRowAppendProgress::from_positions(
+            DisplayRowPosition::new(8.0, 1),
+            DisplayRowPosition::new(24.0, 3),
+            DisplayRowAppendStatus::Complete,
+            vec![
+                DisplayRowGlyphSlot::new(source.clone(), 8.0, 1, 8.0, 1).with_grouping(
+                    crate::display_row::builder::DisplayRowGlyphSlotGrouping::PerGlyph,
+                ),
+                DisplayRowGlyphSlot::new(source, 16.0, 2, 8.0, 1).with_grouping(
+                    crate::display_row::builder::DisplayRowGlyphSlotGrouping::PerGlyph,
+                ),
+            ],
+        ),
+    );
+
+    let point = emitter
+        .point_for_buffer_pos(LispCharPos1::ONE)
+        .expect("first per-glyph display point");
+    assert_eq!(emitter.display_point_len(), 2);
+    assert_eq!((point.x, point.col, point.width), (8, 1, 8));
+}
+
+#[test]
 fn display_progress_sink_advances_without_points_for_non_buffer_slots() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval

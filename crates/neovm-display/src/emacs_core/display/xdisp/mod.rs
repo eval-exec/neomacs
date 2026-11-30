@@ -10880,12 +10880,31 @@ fn live_position_visibility_with_snapshot(
                     point.x,
                     row_gutter_x(snapshot, point.row, column_width),
                     |previous| {
-                        snapshot.point_for_buffer_pos(previous).map(|point| {
-                            PreviousPoint::from_display_point(
-                                &point,
-                                snapshot.position_hidden_by_hscroll(previous),
-                            )
-                        })
+                        let hidden = snapshot.position_hidden_by_hscroll(previous);
+                        // Multi-glyph items (`^M`, display-table vectors,
+                        // display strings) publish one point per glyph with
+                        // the same `buffer_pos`: GNU's re-walk checks whether
+                        // `previous` started past column 0 and ends at its
+                        // final glyph's right edge.
+                        let mut first_on_row: Option<crate::window::DisplayPointSnapshot> = None;
+                        let mut last_on_row: Option<crate::window::DisplayPointSnapshot> = None;
+                        for candidate in snapshot.iter_row_points(point.row) {
+                            if candidate.buffer_pos == previous && candidate.role.is_position() {
+                                if first_on_row.is_none() {
+                                    first_on_row = Some(candidate.clone());
+                                }
+                                last_on_row = Some(candidate);
+                            }
+                        }
+                        if let (Some(first), Some(last)) = (first_on_row, last_on_row) {
+                            let mut combined = last;
+                            combined.col = first.col;
+                            Some(PreviousPoint::from_display_point(&combined, hidden))
+                        } else {
+                            snapshot
+                                .point_for_buffer_pos(previous)
+                                .map(|prev| PreviousPoint::from_display_point(&prev, hidden))
+                        }
                     },
                 )
             });

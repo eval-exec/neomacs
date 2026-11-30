@@ -40430,3 +40430,44 @@ fn hscrolled_line_number_overlaid_marker_names_first_visible_position() {
         }
     }
 }
+
+#[test]
+fn control_char_and_display_table_vector_emit_per_glyph_display_points() {
+    let cr_trace = layout_trace_with_buffer_setup("a\rb\n", 360, 180, |buffer, _, _| {
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+    });
+    let cr_points: Vec<(i64, i64, i64, i64)> = cr_trace
+        .points
+        .iter()
+        .filter(|p| p.row == 0 && p.role.is_position())
+        .map(|p| (p.buffer_pos.as_i64(), p.x, p.col, p.width))
+        .collect();
+    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6396-6414`) reports each
+    // glyph of `^M` individually: `^` at (8, col 1, w 8) and `M` at
+    // (16, col 2, w 8), both naming buffer pos 2.
+    assert_eq!(
+        cr_points,
+        vec![
+            (1, 0, 0, 8),
+            (2, 8, 1, 8),
+            (2, 16, 2, 8),
+            (3, 24, 3, 8),
+            (4, 32, 4, 8),
+        ]
+    );
+
+    let tab_trace = layout_trace_with_buffer_setup("a\tb\n", 360, 180, |buffer, _, _| {
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+    });
+    let tab_points: Vec<(i64, i64, i64, i64)> = tab_trace
+        .points
+        .iter()
+        .filter(|p| p.row == 0 && p.role.is_position())
+        .map(|p| (p.buffer_pos.as_i64(), p.x, p.col, p.width))
+        .collect();
+    // TAB is a single stretch glyph and keeps its full tab-stop width (7 * 8 = 56px).
+    assert_eq!(
+        tab_points,
+        vec![(1, 0, 0, 8), (2, 8, 1, 56), (3, 64, 8, 8), (4, 72, 9, 8)]
+    );
+}

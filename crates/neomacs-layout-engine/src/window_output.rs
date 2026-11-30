@@ -1751,6 +1751,15 @@ impl WindowOutputEmitter {
         self.geometry.point_for_lisp_buffer_pos(pos)
     }
 
+    pub(crate) fn last_point_right_edge_for_lisp_buffer_pos_on_row(
+        &self,
+        row: i64,
+        pos: LispCharPos1,
+    ) -> Option<i64> {
+        self.geometry
+            .last_point_right_edge_for_lisp_buffer_pos_on_row(row, pos)
+    }
+
     pub(crate) fn max_glyph_height_on_row_before_pos(
         &self,
         row: i64,

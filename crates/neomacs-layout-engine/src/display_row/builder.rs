@@ -1376,11 +1376,21 @@ pub(crate) struct DisplayRowGlyphSlot {
     width_px: f32,
     width_cols: usize,
     coverage: DisplayRowGlyphCoverage,
+    grouping: DisplayRowGlyphSlotGrouping,
     default_cell_height: bool,
     // Primitive boundary relative to the start of this text append. Source
     // characters and stored glyphs differ for padding and composition.
     text_glyph_offset: Option<usize>,
     selected_primitive_dimensions: Option<neovm_core::window::LogicalCursorDimensions>,
+}
+
+/// Whether contiguous slots sharing a buffer position merge into one output
+/// span or stay individual glyphs (GNU `row->glyphs[TEXT_AREA][it.hpos]`,
+/// `src/dispnew.c:6396-6414`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayRowGlyphSlotGrouping {
+    MergeContiguous,
+    PerGlyph,
 }
 
 /// Source positions and paint primitives are not one-to-one. Composition
@@ -1424,6 +1434,7 @@ impl DisplayRowGlyphSlot {
             coverage: DisplayRowGlyphCoverage::Primitive {
                 source_chars: std::num::NonZeroUsize::MIN,
             },
+            grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
             default_cell_height: false,
             text_glyph_offset: None,
             selected_primitive_dimensions: None,
@@ -1443,6 +1454,19 @@ impl DisplayRowGlyphSlot {
         } else {
             face_height
         }
+    }
+
+    pub(crate) fn with_grouping(mut self, grouping: DisplayRowGlyphSlotGrouping) -> Self {
+        self.grouping = grouping;
+        self
+    }
+
+    pub(crate) fn set_grouping(&mut self, grouping: DisplayRowGlyphSlotGrouping) {
+        self.grouping = grouping;
+    }
+
+    pub(crate) fn grouping(&self) -> DisplayRowGlyphSlotGrouping {
+        self.grouping
     }
 
     pub(crate) fn with_text_glyph_offset(mut self, offset: usize) -> Self {
@@ -2267,19 +2291,29 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     &mut slots,
                 ),
             },
-            DisplayItemKind::SourceMappedText(text) => self.push_text_item(
-                &span,
-                face,
-                item_layout,
-                text.text.as_ref(),
-                DisplayTextClustering::UnicodeFallback,
-                DisplayTextSourceMapping::SourceMapped {
-                    glyph_string_start: text.glyph_string_start.as_ref(),
-                },
-                pointer_appearance.as_ref(),
-                &mut metrics,
-                &mut slots,
-            ),
+            DisplayItemKind::SourceMappedText(text) => {
+                let slots_before = slots.len();
+                let per_glyph = text.is_per_glyph_expansion();
+                let status = self.push_text_item(
+                    &span,
+                    face,
+                    item_layout,
+                    text.text.as_ref(),
+                    DisplayTextClustering::UnicodeFallback,
+                    DisplayTextSourceMapping::SourceMapped {
+                        glyph_string_start: text.glyph_string_start.as_ref(),
+                    },
+                    pointer_appearance.as_ref(),
+                    &mut metrics,
+                    &mut slots,
+                );
+                if per_glyph {
+                    for slot in &mut slots[slots_before..] {
+                        slot.set_grouping(DisplayRowGlyphSlotGrouping::PerGlyph);
+                    }
+                }
+                status
+            }
             kind => {
                 let slot_start = self.position;
                 let slot_source = span.start.clone();
@@ -2465,19 +2499,42 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     }
                 }
                 if !written.is_empty() {
-                    slots.push(
-                        DisplayRowGlyphSlot::with_pointer_appearance(
-                            slot_source,
-                            slot_start.x_px(),
-                            slot_start.col(),
-                            written.width_px(),
-                            written.width_cols(),
-                            pointer_appearance.clone(),
-                        )
-                        .with_selected_primitive(
-                            self.writer.row.glyphs[self.writer.area_index()].get(before_len),
-                        ),
-                    );
+                    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6396-6414`)
+                    // resolves each glyph in `row->glyphs[TEXT_AREA]`
+                    // individually (`^` and `M` for `^M`, each char of an
+                    // acronym, etc.), while a single stretch/image glyph keeps
+                    // its full width.  Emit one slot per non-padding glyph so
+                    // `posn-at-x-y` and `posn-at-point` report single-glyph
+                    // width, `dx`, and `col` for multi-glyph items.
+                    let char_width_px = self.writer.layout.char_width_px;
+                    let appended = &self.writer.row.glyphs[self.writer.area_index()][before_len..];
+                    let mut slot_x = slot_start.x_px();
+                    let mut slot_col = slot_start.col();
+                    for glyph in appended {
+                        if glyph_row_writer::is_run_member_padding(glyph) {
+                            continue;
+                        }
+                        let glyph_cols = glyph_column_width(glyph, char_width_px);
+                        let glyph_px = if glyph.pixel_width > 0.0 {
+                            glyph.pixel_width
+                        } else {
+                            glyph_cols as f32 * char_width_px.max(1.0)
+                        };
+                        slots.push(
+                            DisplayRowGlyphSlot::with_pointer_appearance(
+                                slot_source.clone(),
+                                slot_x,
+                                slot_col,
+                                glyph_px,
+                                glyph_cols,
+                                pointer_appearance.clone(),
+                            )
+                            .with_grouping(DisplayRowGlyphSlotGrouping::PerGlyph)
+                            .with_selected_primitive(Some(glyph)),
+                        );
+                        slot_x += glyph_px;
+                        slot_col += glyph_cols;
+                    }
                 }
                 self.advance(written);
                 metrics.add(written);

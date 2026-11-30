@@ -298,6 +298,36 @@ impl WindowRowGeometry {
         self.point_for_buffer_pos(pos)
     }
 
+    /// Rightmost `x + width` among drawn points at `pos` on `row`, so a cursor
+    /// anchored immediately after a multi-glyph replacement aligns past its
+    /// final glyph rather than its first.
+    pub(super) fn last_point_right_edge_for_lisp_buffer_pos_on_row(
+        &self,
+        row: i64,
+        pos: LispCharPos1,
+    ) -> Option<i64> {
+        let mut right_edge: Option<i64> = None;
+        let mut observe = |point: &DisplayPointSnapshot| {
+            if point.row == row && point.buffer_pos == pos {
+                let end_x = point.x.saturating_add(point.width);
+                right_edge = Some(right_edge.map_or(end_x, |cur| cur.max(end_x)));
+            }
+        };
+        if let Some(frozen) = &self.point_rows {
+            for frozen_row in &frozen.rows {
+                if frozen_row.row() == row {
+                    for point in frozen_row.points() {
+                        observe(&point);
+                    }
+                }
+            }
+        }
+        for point in &self.points {
+            observe(point);
+        }
+        right_edge
+    }
+
     /// Maximum rendered glyph height on `row` strictly before `pos`, matching
     /// GNU `it->max_ascent + it->max_descent` at `PT` in `line_bottom_y`
     /// (`src/xdisp.c:1511-1543`). Returns `None` when `pos` is at BOL (no
