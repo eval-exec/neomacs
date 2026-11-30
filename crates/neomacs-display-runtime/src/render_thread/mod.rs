@@ -12,6 +12,7 @@ mod command_processing;
 mod cursor;
 mod cursor_runtime;
 mod device_loss;
+mod file_drop;
 mod frame_compositor;
 mod frame_ingest;
 mod frame_preparation;

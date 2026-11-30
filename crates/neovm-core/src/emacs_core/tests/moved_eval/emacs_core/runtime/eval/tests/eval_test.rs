@@ -30553,3 +30553,375 @@ fn ns_confirm_quit_rejected_watcher_write_keeps_host_projection() {
         "a rejected pre-store watcher must not publish the proposed value"
     );
 }
+
+struct TempDropDir(std::path::PathBuf);
+
+impl TempDropDir {
+    fn new(tag: &str) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "neomacs-file-drop-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp drop dir");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDropDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn boot_neo_win_context_for_file_drop() -> Context {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.eval_str(
+        "(progn
+           ;; Flush GNU `startup.el' delayed defcustoms (e.g.
+           ;; `insert-directory-program') that run before normal command loop.
+           (dolist (var (prog1 custom-delayed-init-variables
+                          (setq custom-delayed-init-variables nil)))
+             (custom-reevaluate-setting var))
+           (provide 'neomacs)
+           (load \"term/neo-win\" nil t))",
+    )
+    .expect("load term/neo-win");
+    eval
+}
+
+#[test]
+fn file_drop_opens_regular_file_with_special_chars_via_neo_win_and_dnd() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("regular");
+    let file_path = tmp.0.join("hello world %25#.txt");
+    std::fs::write(&file_path, "hello from dropped file\n").expect("write dropped file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize dropped file")
+        .to_string_lossy()
+        .into_owned();
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![file_path.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should run special-event drag-n-drop then return sentinel key");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let visited = eval
+        .eval_str(
+            "(list
+               (let ((f (with-current-buffer (window-buffer (selected-window))
+                          (buffer-file-name))))
+                 (and f (file-truename f)))
+               (with-current-buffer (window-buffer (selected-window))
+                 (buffer-string))
+               (eq (current-buffer) (window-buffer (selected-window))))",
+        )
+        .expect("inspect dropped file buffer");
+    let parts = neovm_value::value::list_to_vec(&visited).expect("list");
+    assert_eq!(
+        parts[0].as_utf8_str(),
+        Some(expected_truename.as_str()),
+        "dropped file must be visited in selected window"
+    );
+    assert_eq!(parts[1].as_utf8_str(), Some("hello from dropped file\n"));
+    assert_eq!(
+        parts[2],
+        Value::T,
+        "current-buffer must track the newly opened dropped buffer"
+    );
+}
+
+#[test]
+fn file_drop_opens_directory_in_dired_mode_via_neo_win_and_dnd() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("dired");
+    std::fs::write(tmp.0.join("inside.txt"), "marker\n").expect("write child file");
+    let mut expected_dir = std::fs::canonicalize(&tmp.0)
+        .expect("canonicalize dropped dir")
+        .to_string_lossy()
+        .into_owned();
+    if !expected_dir.ends_with('/') {
+        expected_dir.push('/');
+    }
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![tmp.0.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should process directory drop");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let info = eval
+        .eval_str(
+            "(with-current-buffer (window-buffer (selected-window))
+               (list major-mode
+                     (file-truename default-directory)
+                     (eq (current-buffer) (window-buffer (selected-window)))))",
+        )
+        .expect("inspect dropped directory buffer");
+    let parts = neovm_value::value::list_to_vec(&info).expect("list");
+    assert_eq!(
+        parts[0],
+        Value::symbol("dired-mode"),
+        "dropping a directory must open it in dired-mode like GNU"
+    );
+    assert_eq!(parts[1].as_utf8_str(), Some(expected_dir.as_str()));
+    assert_eq!(parts[2], Value::T);
+}
+
+#[test]
+fn file_drop_emits_gnu_shaped_drag_n_drop_event_when_unbound() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec!["/tmp/a b%#.txt".to_string(), "/tmp/second.txt".to_string()],
+            x: 24.0,
+            y: 36.0,
+            target_frame_id: frame_id,
+        });
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("unbound drag-n-drop surfaces as a GNU 3-element event");
+    assert_eq!(keys.len(), 1);
+    let event = neovm_value::value::list_to_vec(&keys[0]).expect("event must be a 3-element list");
+    assert_eq!(
+        event.len(),
+        3,
+        "GNU DRAG_N_DROP_EVENT is (HEAD POSN PAYLOAD)"
+    );
+    assert_eq!(event[0], Value::symbol("drag-n-drop"));
+
+    let posn = neovm_value::value::list_to_vec(&event[1]).expect("posn list");
+    assert!(
+        posn[0].is_window() || posn[0].is_frame(),
+        "posn-window must be a live window or frame, got {:?}",
+        posn[0]
+    );
+
+    let urls = neovm_value::value::list_to_vec(&event[2]).expect("urls list");
+    assert_eq!(urls.len(), 2);
+    assert_eq!(urls[0].as_utf8_str(), Some("file:///tmp/a%20b%25%23.txt"));
+    assert_eq!(urls[1].as_utf8_str(), Some("file:///tmp/second.txt"));
+}
+
+#[test]
+fn file_drop_targets_dropped_split_window_and_on_deleted_frame_is_ignored() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("split");
+    let file_path = tmp.0.join("split-drop.txt");
+    std::fs::write(&file_path, "right-pane\n").expect("write split file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize split file")
+        .to_string_lossy()
+        .into_owned();
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let coords = eval
+        .eval_str(
+            "(let* ((left (selected-window))
+                    (right (split-window-right))
+                    (edges (window-pixel-edges right)))
+               (set-window-buffer left (get-buffer-create \"*left-keep*\"))
+               (set-window-buffer right (get-buffer-create \"*right-orig*\"))
+               (select-window left)
+               (list (+ (nth 0 edges) 8) (+ (nth 1 edges) 8)))",
+        )
+        .expect("split window");
+    let xy = neovm_value::value::list_to_vec(&coords).expect("xy list");
+    let rx = xy[0].as_fixnum().expect("rx") as f32;
+    let ry = xy[1].as_fixnum().expect("ry") as f32;
+
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+
+    // 1. Drop onto the non-selected right split window.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![file_path.to_string_lossy().into_owned()],
+            x: rx,
+            y: ry,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+    let (keys, _) = eval.read_key_sequence().expect("drop onto right split");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let split_state = eval
+        .eval_str(
+            "(list
+               (let ((f (with-current-buffer (window-buffer (selected-window))
+                          (buffer-file-name))))
+                 (and f (file-truename f)))
+               (buffer-name (window-buffer (previous-window))))",
+        )
+        .expect("inspect split state");
+    let parts = neovm_value::value::list_to_vec(&split_state).expect("list");
+    assert_eq!(parts[0].as_utf8_str(), Some(expected_truename.as_str()));
+    assert_eq!(parts[1].as_utf8_str(), Some("*left-keep*"));
+
+    // 2. Drop targeting a deleted frame is ignored like GNU `keyboard.c:7214`.
+    let dead_frame_id = eval.frame_manager_mut().create_frame(
+        "dead-drop-frame",
+        400,
+        300,
+        neovm_edit::buffer::BufferId(1),
+    );
+    let _ = eval.frame_manager_mut().delete_frame(dead_frame_id);
+    assert!(eval.frame_manager().get(dead_frame_id).is_none());
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![tmp.0.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: dead_frame_id.0,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('b'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("deleted-frame drop ignored");
+    assert_eq!(keys, vec![Value::fixnum('b' as i64)]);
+    let still_file = eval
+        .eval_str(
+            "(let ((f (with-current-buffer (window-buffer (selected-window))
+                        (buffer-file-name))))
+               (and f (file-truename f)))",
+        )
+        .expect("still on split file");
+    assert_eq!(still_file.as_utf8_str(), Some(expected_truename.as_str()));
+}
+
+#[test]
+fn neomacs_drag_n_drop_handles_frame_posn_target_without_error() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("frame-posn");
+    let file_path = tmp.0.join("frame-fallback.txt");
+    std::fs::write(&file_path, "from-frame-posn\n").expect("write file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize")
+        .to_string_lossy()
+        .into_owned();
+    let uri = format!("file://{}", file_path.to_string_lossy());
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let result = eval
+        .eval_str(&format!(
+            "(progn
+               (neomacs-drag-n-drop
+                 (list 'drag-n-drop
+                       (list (selected-frame) nil '(0 . 0) 0)
+                       (list {uri:?})))
+               (list
+                 (let ((f (with-current-buffer (window-buffer (selected-window))
+                            (buffer-file-name))))
+                   (and f (file-truename f)))
+                 (eq (current-buffer) (window-buffer (selected-window)))))"
+        ))
+        .expect("neomacs-drag-n-drop must tolerate a frame in posn-window");
+    let parts = neovm_value::value::list_to_vec(&result).expect("list");
+    assert_eq!(parts[0].as_utf8_str(), Some(expected_truename.as_str()));
+    assert_eq!(parts[1], Value::T);
+}
+
+#[test]
+fn file_drop_uri_encoding_covers_posix_utf8_windows_and_schemed_uris() {
+    use crate::emacs_core::eval::keyboard::dropped_path_to_dnd_uri;
+
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/hello world %25#?.txt"),
+        "file:///tmp/hello%20world%20%2525%23%3F.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/日本語.txt"),
+        "file:///tmp/%E6%97%A5%E6%9C%AC%E8%AA%9E.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/a:b/c.txt"),
+        "file:///tmp/a:b/c.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri(r"C:\Users\My File\doc.txt"),
+        "file:C:/Users/My%20File/doc.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("https://example.com/a%20b"),
+        "https://example.com/a%20b"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("file:///tmp/already%20encoded.txt"),
+        "file:///tmp/already%20encoded.txt"
+    );
+}

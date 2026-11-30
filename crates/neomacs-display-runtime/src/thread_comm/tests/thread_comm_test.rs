@@ -734,24 +734,48 @@ fn input_event_menu_selection_construction() {
 }
 
 #[test]
-fn a_file_drop_reports_the_dropped_paths_and_nothing_that_stands_in_for_a_posn() {
+fn a_file_drop_carries_dropped_paths_and_presentation_qualified_position() {
     // A drop's position is GNU's `make_lispy_position` posn, resolved against
-    // the presentation the way `PresentedPointer` resolves a click. If this
-    // variant regained a bare coordinate pair, the day drops are wired to a
-    // window position the nearest thing to hand would be the pointer's raw
-    // surface coordinates, which name a different pixel for the length of a
-    // pane morph.
+    // the presentation the same way `PositionedPointer` resolves a click.
     let event = InputEvent::FileDrop {
         paths: vec![
             "/home/user/file.txt".to_string(),
             "/tmp/image.png".to_string(),
         ],
+        position: PointerPosition {
+            x: 120.0,
+            y: 45.0,
+            target_frame_id: 7,
+        },
+        target: PointerTarget::Presented {
+            presentation: 11,
+            hit: None,
+        },
     };
     match event {
-        InputEvent::FileDrop { paths } => {
+        InputEvent::FileDrop {
+            paths,
+            position,
+            target,
+        } => {
             assert_eq!(paths.len(), 2);
             assert_eq!(paths[0], "/home/user/file.txt");
             assert_eq!(paths[1], "/tmp/image.png");
+            assert_eq!(
+                position,
+                PointerPosition {
+                    x: 120.0,
+                    y: 45.0,
+                    target_frame_id: 7,
+                }
+            );
+            assert_eq!(
+                target,
+                PointerTarget::Presented {
+                    presentation: 11,
+                    hit: None,
+                }
+            );
         }
         _ => panic!("Wrong variant"),
     }

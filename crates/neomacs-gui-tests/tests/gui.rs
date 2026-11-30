@@ -386,3 +386,7 @@ mod timing_assertion_ratchet;
 #[cfg(target_os = "linux")]
 #[path = "wayland_drag_selection.rs"]
 mod wayland_drag_selection;
+
+#[cfg(target_os = "linux")]
+#[path = "file_drop_gui_oracle.rs"]
+mod file_drop_gui_oracle;

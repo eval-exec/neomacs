@@ -638,3 +638,70 @@ fn tracked_pointer_receipt_wraps_the_action_after_its_position_observation() {
     drop(progress.begin_command());
     assert!(receipt.acknowledged_by(&progress.checkpoint()));
 }
+
+#[test]
+fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
+    let presented = DisplayEvent::FileDrop {
+        paths: vec!["/tmp/dropped.txt".to_string(), "/tmp/my folder".to_string()],
+        position: PointerPosition {
+            x: 64.0,
+            y: 92.0,
+            target_frame_id: 42,
+        },
+        target: PointerTarget::Presented {
+            presentation: 9,
+            hit: None,
+        },
+    };
+    let events: Vec<_> = super::convert_display_event(&presented)
+        .into_iter()
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[0],
+        KbInputEvent::PresentedRegion {
+            presentation: 9,
+            hit: None,
+            x: 64.0,
+            y: 92.0,
+            target_frame_id: 42,
+        }
+    ));
+    match &events[1] {
+        KbInputEvent::FileDrop {
+            paths,
+            x,
+            y,
+            target_frame_id,
+        } => {
+            assert_eq!(paths, &["/tmp/dropped.txt", "/tmp/my folder"]);
+            assert_eq!(*x, 64.0);
+            assert_eq!(*y, 92.0);
+            assert_eq!(*target_frame_id, 42);
+        }
+        other => panic!("expected KbInputEvent::FileDrop, got {other:?}"),
+    }
+
+    let unpresented = DisplayEvent::FileDrop {
+        paths: vec!["/tmp/plain.txt".to_string()],
+        position: PointerPosition {
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7,
+        },
+        target: PointerTarget::Unpresented,
+    };
+    let events: Vec<_> = super::convert_display_event(&unpresented)
+        .into_iter()
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        KbInputEvent::FileDrop {
+            paths,
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7,
+        } if paths == &["/tmp/plain.txt"]
+    ));
+}

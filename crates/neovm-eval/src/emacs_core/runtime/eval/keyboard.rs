@@ -1491,6 +1491,13 @@ pub enum InputEvent {
         index: i32,
         token: Option<neomacs_display_protocol::menu::MenuToken>,
     },
+    /// File(s) dropped onto a GUI frame (GNU `DRAG_N_DROP_EVENT`).
+    FileDrop {
+        paths: Vec<String>,
+        x: f32,
+        y: f32,
+        target_frame_id: u64,
+    },
     /// Tool-bar item click.  The display layer reports the zero-based
     /// index in the current rendered tool-bar item vector.
     ToolBarClick { index: i32, emacs_frame_id: u64 },
@@ -1631,6 +1638,7 @@ impl InputEvent {
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -1737,6 +1745,9 @@ impl InputEvent {
             }
             | Self::PixelScroll {
                 target_frame_id, ..
+            }
+            | Self::FileDrop {
+                target_frame_id, ..
             } => {
                 if *target_frame_id != 0 {
                     out.push(*target_frame_id);
@@ -1787,6 +1798,7 @@ impl InputEvent {
             | Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
+            | Self::FileDrop { .. }
             | Self::ToolBarClick { .. }
             | Self::PresentedPointer { .. }
             | Self::PresentationActivated { .. }
@@ -5465,6 +5477,38 @@ impl crate::emacs_core::eval::Context {
                 let event = Value::list(parts);
                 Ok(ReadCharInputOutcome::Event(event))
             }
+            InputEvent::FileDrop {
+                paths,
+                x,
+                y,
+                target_frame_id,
+            } => {
+                if paths.is_empty() {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                // GNU `make_lispy_event` (`src/keyboard.c:7203-7225`,
+                // `DRAG_N_DROP_EVENT`) ignores drops on deleted frames and
+                // builds `(drag-n-drop POSITION PAYLOAD)`.
+                let Some(frame_id) = self.event_frame_id(target_frame_id) else {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                };
+                if self.frames.get(frame_id).is_none() {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                self.clear_current_message_for_keyboard_input();
+                let position = Self::make_mouse_position(x, y, frame_id.0, self);
+                let urls = Value::list(
+                    paths
+                        .iter()
+                        .map(|path| Value::string(dropped_path_to_dnd_uri(path)))
+                        .collect(),
+                );
+                let event = Value::list(vec![Value::symbol("drag-n-drop"), position, urls]);
+                if self.execute_special_event_if_bound(event)? {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                Ok(ReadCharInputOutcome::Event(event))
+            }
             InputEvent::ToolBarClick {
                 index,
                 emacs_frame_id,
@@ -8148,6 +8192,57 @@ pub(crate) fn key_sequence_translation_events(
     }
 
     Some(vec![translation])
+}
+
+/// Convert a dropped filesystem path (or already-schemed URI) into a GNU
+/// `dnd.el`-compatible URI string (`file:///...` on POSIX, `file:...` on
+/// Windows drive paths). Percent-encodes spaces, `%`, `#`, `?`, and all
+/// non-ASCII UTF-8 bytes so `dnd-get-local-file-name` -> `dnd--unescape-uri`
+/// -> `decode-coding-string` recovers the exact path.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn dropped_path_to_dnd_uri(path: &str) -> String {
+    if has_uri_scheme(path) {
+        return path.to_owned();
+    }
+    let normalized;
+    let (prefix, body) = if let Some(rest) = path.strip_prefix('/') {
+        ("file:///", rest)
+    } else if path.as_bytes().get(1) == Some(&b':')
+        && path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    {
+        // Mirror GNU `w32-dropped-file-to-url` (`lisp/term/w32-win.el:127-131`):
+        // `"file:"` prefix lets `dnd-get-local-file-name` strip `"file:"` and
+        // recover `C:/...`.
+        normalized = path.replace('\\', "/");
+        ("file:", normalized.as_str())
+    } else {
+        ("file:", path)
+    };
+    let mut out = String::with_capacity(prefix.len() + body.len());
+    out.push_str(prefix);
+    for &byte in body.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/' | b':') {
+            out.push(byte as char);
+        } else {
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn has_uri_scheme(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once(':') else {
+        return false;
+    };
+    scheme.len() >= 2
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        && (rest.starts_with("//") || scheme.eq_ignore_ascii_case("file"))
 }
 
 // ===========================================================================

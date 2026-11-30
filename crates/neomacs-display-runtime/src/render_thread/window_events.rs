@@ -766,34 +766,65 @@ impl RenderApp {
                 }
             },
 
-            WindowEvent::DragEntered { id, .. } => {
+            WindowEvent::DragEntered { id, position } => {
+                use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
                 use winit::data_transfer::TypeHint;
                 use winit::event_loop::DndAction;
-                if event_loop
+
+                let has_uri_list = event_loop
                     .data_transfer(id)
-                    .is_ok_and(|data| data.has_type(&TypeHint::UriList))
-                {
+                    .is_ok_and(|data| data.has_type(&TypeHint::UriList));
+                let mut prefetch_serial = None;
+                if has_uri_list {
                     let _ = event_loop.set_valid_dnd_actions(id, &[DndAction::Copy]);
+                    // On Wayland, winit destroys `receive_drag` in
+                    // `drop_performed` before `WindowEvent::DragDropped` runs
+                    // (`winit-wayland/src/dnd.rs`), so pre-fetch `UriList`
+                    // while the offer is live (matching GNU
+                    // `lisp/pgtk-dnd.el:378-387`).
+                    let is_wayland = event_loop.display_handle().is_ok_and(|handle| {
+                        matches!(handle.as_raw(), RawDisplayHandle::Wayland(_))
+                    });
+                    if is_wayland {
+                        prefetch_serial =
+                            event_loop.fetch_data_transfer(id, &TypeHint::UriList).ok();
+                    }
                 }
+                self.file_drops
+                    .on_drag_entered(id, window_id, position, prefetch_serial);
+            }
+            WindowEvent::DragPosition { id, position, .. } => {
+                self.file_drops.on_drag_position(id, window_id, position);
+            }
+            WindowEvent::DragLeft { id } => {
+                self.file_drops.on_drag_left(id);
             }
             WindowEvent::DragDropped { id, .. } => {
-                if let Ok(serial) =
-                    event_loop.fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
-                {
-                    self.pending_file_drops.insert(serial);
+                let physical_pos = self.file_drops.drag_position(id, window_id);
+                let Some(drop_target) = self.resolve_file_drop_target(window_id, physical_pos)
+                else {
+                    self.file_drops.on_drag_left(id);
+                    return;
+                };
+                match self.file_drops.on_drag_dropped(id, drop_target) {
+                    super::file_drop::DropResolution::Ready(Some(event)) => {
+                        self.comms.send_input(event);
+                    }
+                    super::file_drop::DropResolution::Ready(None)
+                    | super::file_drop::DropResolution::WaitingOnPrefetch => {}
+                    super::file_drop::DropResolution::FetchNow => {
+                        if let Ok(serial) = event_loop
+                            .fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
+                        {
+                            self.file_drops.register_drop_fetch(serial, drop_target);
+                        }
+                    }
                 }
             }
             WindowEvent::DataTransferReceived { serial, value, .. } => {
-                if self.pending_file_drops.remove(&serial)
-                    && let Ok(paths) = value.try_as_file_paths()
-                {
-                    let paths = paths
-                        .into_iter()
-                        .filter_map(|path| path.to_str().map(str::to_owned))
-                        .collect::<Vec<_>>();
-                    if !paths.is_empty() {
-                        self.comms.send_input(InputEvent::FileDrop { paths });
-                    }
+                let paths = super::file_drop::extract_dropped_paths(value.as_ref());
+                if let Some(event) = self.file_drops.on_data_transfer_received(serial, paths) {
+                    self.comms.send_input(event);
                 }
             }
 
@@ -813,5 +844,42 @@ impl RenderApp {
 
             _ => {}
         }
+    }
+
+    fn resolve_file_drop_target(
+        &self,
+        window_id: WindowId,
+        physical_pos: Option<winit::dpi::PhysicalPosition<f64>>,
+    ) -> Option<super::file_drop::ResolvedDropTarget> {
+        let window_state = self.frame_windows.get_by_winit(window_id)?;
+        let scale = window_state.scale_factor();
+        let (lx, ly) = match physical_pos {
+            Some(pos) => ((pos.x / scale) as f32, (pos.y / scale) as f32),
+            None => window_state.render.mouse_pos,
+        };
+        let owner = Self::pointer_owner(window_state, lx, ly);
+        let (x, y, target_frame_id) =
+            owner
+                .target()
+                .unwrap_or((lx, ly, window_state.render.emacs_frame_id));
+        let position = crate::thread_comm::PointerPosition {
+            x,
+            y,
+            target_frame_id,
+        };
+        let target = match Self::positioned_pointer_target(&window_state.render, owner, position) {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::error!(
+                    ?error,
+                    target_frame_id,
+                    x,
+                    y,
+                    "rejecting incoherent presented file-drop hit"
+                );
+                crate::thread_comm::PointerTarget::Unpresented
+            }
+        };
+        Some(super::file_drop::ResolvedDropTarget { position, target })
     }
 }

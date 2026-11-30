@@ -228,20 +228,17 @@ pub enum InputEvent {
         index: i32,
         token: Option<neomacs_display_protocol::menu::MenuToken>,
     },
-    /// File(s) dropped onto the window.
+    /// File(s) dropped onto a frame window.
     ///
-    /// Carries no position. GNU builds a drop's position with
-    /// `make_lispy_position` (src/keyboard.c, `DRAG_N_DROP_EVENT`) — the same
-    /// posn a mouse click gets, naming the window, the part of it, and the
-    /// buffer position under the pointer — so the eventual target here is the
-    /// presentation-qualified route `PresentedPointer` already takes, not a
-    /// pair of surface coordinates. A pair sitting here would be the wrong
-    /// answer waiting to be used: it is the pointer's position on the root
-    /// surface, while everything a drop has to be resolved against belongs to
-    /// the presentation, and the two are different pixels for the length of a
-    /// pane morph.
+    /// Carries the same presentation-qualified `(position, target)` pair as
+    /// [`PositionedPointerInput`] so the evaluator resolves the drop location
+    /// against the immutable displayed presentation (mirroring GNU's
+    /// `make_lispy_position` in `src/keyboard.c`, `DRAG_N_DROP_EVENT`) rather
+    /// than bare root-surface coordinates.
     FileDrop {
         paths: Vec<String>,
+        position: PointerPosition,
+        target: PointerTarget,
     },
     /// Toolbar button clicked (index into toolbar items)
     ToolBarClick {
