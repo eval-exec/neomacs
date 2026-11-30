@@ -226,19 +226,22 @@ fn exhausted_sparse_fontifier_settles_idle_and_preserves_new_work() {
     let observed = requests.clone();
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     crate::font::metrics::test_catalog::enable_metrics(&mut engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        observed.set(observed.get() + 1);
-        let FrameLayoutAttempt::Prepared(output) = engine.redisplay_frame_attempt(eval, frame)
-        else {
-            panic!("complete sparse exhaustion must yield ordinary output");
-        };
-        let id = neovm_core::window::geometry::PresentationId::new(output.presentation_id.get());
-        eval.frame_manager_mut()
-            .get_mut(frame)
-            .unwrap()
-            .activate_display_presentation(id)
-            .unwrap();
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            observed.set(observed.get() + 1);
+            let FrameLayoutAttempt::Prepared(output) = engine.redisplay_frame_attempt(eval, frame)
+            else {
+                panic!("complete sparse exhaustion must yield ordinary output");
+            };
+            let id =
+                neovm_core::window::geometry::PresentationId::new(output.presentation_id.get());
+            eval.frame_manager_mut()
+                .get_mut(frame)
+                .unwrap()
+                .activate_display_presentation(id)
+                .unwrap();
+        },
+    ));
     eval.redisplay_with_force(false).unwrap();
     assert_eq!(requests.get(), 1);
     let callbacks = sparse_count(&mut eval, "sparse-font-count");

@@ -4147,16 +4147,18 @@ fn call_process_display_requests_redisplay_after_buffer_insert() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let current_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
-        calls_in_cb.borrow_mut().push(
-            ev.edit
-                .buffers
-                .get(current_id)
-                .expect("current buffer")
-                .buffer_string(),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let current_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
+            calls_in_cb.borrow_mut().push(
+                ev.edit
+                    .buffers
+                    .get(current_id)
+                    .expect("current buffer")
+                    .buffer_string(),
+            );
+        },
+    ));
 
     crate::emacs_core::callproc::builtin_call_process(
         &mut ev,
@@ -4387,16 +4389,18 @@ fn call_process_region_display_requests_redisplay_after_buffer_insert() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let current_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
-        calls_in_cb.borrow_mut().push(
-            ev.edit
-                .buffers
-                .get(current_id)
-                .expect("current buffer")
-                .buffer_string(),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let current_id = ev.edit.buffers.current_buffer_id().expect("current buffer");
+            calls_in_cb.borrow_mut().push(
+                ev.edit
+                    .buffers
+                    .get(current_id)
+                    .expect("current buffer")
+                    .buffer_string(),
+            );
+        },
+    ));
 
     crate::emacs_core::callproc::builtin_call_process_region(
         &mut ev,
@@ -6530,7 +6534,7 @@ fn command_input_preempts_self_rescheduling_zero_idle_timer_between_batches() {
     let (input_sent_tx, input_sent_rx) = std::sync::mpsc::sync_channel(1);
     let mut first_batch_tx = Some(first_batch_tx);
     let mut input_sent_rx = Some(input_sent_rx);
-    ev.redisplay_fn = Some(Box::new(move |_| {
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         if let Some(tx) = first_batch_tx.take() {
             tx.send(()).expect("announce first serviced timer batch");
             input_sent_rx

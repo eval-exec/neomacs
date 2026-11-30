@@ -38,7 +38,32 @@ use neovm_value::display_vocab::{FrameId, GlyphTextMetrics};
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 
-type RedisplayCallback = Box<dyn FnMut(&mut Context)>;
+/// What one redisplay seam call did. Readers record the displayed state
+/// (the redisplay signature, the exact echo-resize flag) only for `Painted`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedisplayOutcome {
+    /// The frontend laid out and published (or had nothing it must show).
+    Painted,
+    /// The display is held by another owner's pass, query or seam call:
+    /// nothing was laid out; the state stays due for the next redisplay.
+    Busy,
+    /// The pass started and stopped without publishing (a non-local exit
+    /// carried by the Context's flow slots, or an aborted attempt).
+    Aborted,
+}
+
+type RedisplayCallback = Box<dyn FnMut(&mut Context) -> RedisplayOutcome>;
+
+/// Wrap a callback that always paints (tests, frontends with no busy state).
+#[doc(hidden)]
+pub fn redisplay_painting(
+    mut paint: impl FnMut(&mut Context) + 'static,
+) -> Box<dyn FnMut(&mut Context) -> RedisplayOutcome> {
+    Box::new(move |context| {
+        paint(context);
+        RedisplayOutcome::Painted
+    })
+}
 type RedisplayPrepareCallback =
     Box<dyn FnMut(&mut Context, RedisplayMiniGeometryRequest) -> EvalResult>;
 
@@ -71,8 +96,9 @@ impl<T> Seam<T> {
 }
 
 /// The World's frontend seam registry. Held in a cold `RefCell` on the World
-/// and borrowed only inside [`lend`], [`register`], [`installed`] and
-/// [`SeamLoan::drop`]; a seam is never dropped while the cell is borrowed.
+/// and borrowed only inside [`lend`], [`register`], [`installed`],
+/// [`SeamLoan::drop`] and [`WorldRedisplayScope`]; a seam is never dropped
+/// while the cell is borrowed.
 #[derive(Default)]
 pub(crate) struct FrontendSeams {
     redisplay: Seam<RedisplayCallback>,
@@ -81,6 +107,11 @@ pub(crate) struct FrontendSeams {
     layout_query: Seam<WindowLayoutQueryCallback>,
     /// The last loan id minted for this World.
     last_loan: u64,
+    /// GNU's global `redisplaying_p` (xdisp.c:1069, set at :17405 and cleared
+    /// by `unwind_redisplay` at :18264) for the owners of one World: the
+    /// `context_instance_id` of the owner whose redisplay is in progress,
+    /// including while that owner is parked in a redisplay callback.
+    redisplaying: Option<u64>,
 }
 
 impl FrontendSeams {
@@ -88,6 +119,18 @@ impl FrontendSeams {
         self.last_loan += 1;
         LoanId(self.last_loan)
     }
+}
+
+/// How a redisplay entry relates to the World's redisplay in progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RedisplayEntry {
+    /// No redisplay is in progress; this owner now holds the marker.
+    Outermost,
+    /// This owner's own redisplay is in progress (a hook re-entered it).
+    Nested,
+    /// Another owner's redisplay is in progress: GNU's `redisplaying_p`
+    /// early return (xdisp.c:17369), before any hook runs.
+    OtherOwner,
 }
 
 type Select<T> = fn(&mut FrontendSeams) -> &mut Seam<T>;
@@ -184,7 +227,8 @@ fn installed(context: &Context, probe: fn(&FrontendSeams) -> bool) -> bool {
 
 fn redisplay_forwarder() -> RedisplayCallback {
     Box::new(|context: &mut Context| {
-        let _ = lend(context, redisplay, |context, callback| callback(context));
+        lend(context, redisplay, |context, callback| callback(context))
+            .unwrap_or(RedisplayOutcome::Busy)
     })
 }
 
@@ -250,14 +294,126 @@ impl FontDriver for FontDriverForwarder {
     }
 }
 
+/// The World redisplay marker held by one owner's outermost redisplay.
+/// Dropping it clears the marker on return or unwind (GNU `unwind_redisplay`).
+#[must_use]
+pub(crate) struct WorldRedisplayScope<'context> {
+    pub(crate) context: &'context mut Context,
+    entry: RedisplayEntry,
+}
+
+impl<'context> WorldRedisplayScope<'context> {
+    /// Enter a redisplay on CONTEXT. `None` when another owner's redisplay
+    /// is in progress.
+    pub(crate) fn enter(context: &'context mut Context) -> Option<Self> {
+        let owner = context.context_instance_id();
+        let entry = {
+            let mut seams = context.world_lease().frontend_seams().borrow_mut();
+            match seams.redisplaying {
+                None => {
+                    seams.redisplaying = Some(owner);
+                    RedisplayEntry::Outermost
+                }
+                Some(current) if current == owner => RedisplayEntry::Nested,
+                Some(_) => RedisplayEntry::OtherOwner,
+            }
+        };
+        (entry != RedisplayEntry::OtherOwner).then_some(Self { context, entry })
+    }
+}
+
+impl Drop for WorldRedisplayScope<'_> {
+    fn drop(&mut self) {
+        if self.entry == RedisplayEntry::Outermost {
+            let owner = self.context.context_instance_id();
+            let mut seams = self.context.world_lease().frontend_seams().borrow_mut();
+            // A recursive edit or the debugger may have released the marker
+            // (GNU keyboard.c:739, eval.c:305), and another owner may hold it
+            // now: clear only our own.
+            if seams.redisplaying == Some(owner) {
+                seams.redisplaying = None;
+            }
+        }
+    }
+}
+
+/// Test-support count of redisplay-signature writes: the "displayed state"
+/// record must be written once per redisplay call, never per retried pass
+/// (C4b-redisplay R4). Process-global; nextest runs one row per process.
+#[cfg(any(test, feature = "test-support"))]
+static REDISPLAY_SIGNATURE_WRITES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// Signature writes since the last [`reset_redisplay_signature_writes_for_test`].
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn redisplay_signature_writes_for_test() -> u64 {
+    REDISPLAY_SIGNATURE_WRITES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn reset_redisplay_signature_writes_for_test() {
+    REDISPLAY_SIGNATURE_WRITES.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+impl Context {
+    /// Record SIGNATURE as the displayed state (the only writer of
+    /// `last_redisplay_signature`).
+    pub(super) fn record_redisplay_signature(&mut self, signature: super::RedisplaySignature) {
+        #[cfg(any(test, feature = "test-support"))]
+        REDISPLAY_SIGNATURE_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.last_redisplay_signature = Some(signature);
+    }
+
+    /// Whether ANOTHER owner's redisplay is in progress in this World (it
+    /// holds the World redisplay marker, possibly parked between passes).
+    /// Display queries and the echo resize of a non-holder then use only
+    /// committed state, never the presentation engine, so the holder's next
+    /// pass is not refused mid-call (GNU echo_area_display updates no frame
+    /// while `redisplaying_p`, xdisp.c:13768).
+    #[doc(hidden)]
+    pub fn world_redisplay_held_by_other(&self) -> bool {
+        let owner = self.context_instance_id();
+        self.world_lease()
+            .frontend_seams()
+            .borrow()
+            .redisplaying
+            .is_some_and(|holder| holder != owner)
+    }
+
+    /// GNU `redisplaying_p = 0` at `recursive_edit_1` (keyboard.c:739) and
+    /// `call_debugger` (eval.c:305): a recursive edit or debugger entered
+    /// from inside a redisplay may redisplay. Not restored on exit, as in GNU.
+    #[doc(hidden)]
+    pub fn release_world_redisplay_marker(&self) {
+        self.world_lease()
+            .frontend_seams()
+            .borrow_mut()
+            .redisplaying = None;
+    }
+}
+
 impl Context {
     /// Register the frontend's redisplay callback for this World and route
     /// this owner's `redisplay_fn` to it.
     #[doc(hidden)]
-    pub fn install_frontend_redisplay(&mut self, callback: impl FnMut(&mut Context) + 'static) {
+    pub fn install_frontend_redisplay(
+        &mut self,
+        callback: impl FnMut(&mut Context) -> RedisplayOutcome + 'static,
+    ) {
         let replaced = register(self, redisplay, Box::new(callback));
         self.redisplay_fn = Some(redisplay_forwarder());
         drop(replaced);
+    }
+
+    /// [`Self::install_frontend_redisplay`] for a callback that always paints.
+    #[doc(hidden)]
+    pub fn install_frontend_redisplay_painting(
+        &mut self,
+        callback: impl FnMut(&mut Context) + 'static,
+    ) {
+        self.install_frontend_redisplay(redisplay_painting(callback));
     }
 
     /// Register the frontend's mini/echo geometry preparation for this World
@@ -309,32 +465,61 @@ impl Context {
         Ok(())
     }
 
-    /// Route every seam this World's frontend registered into this owner's
-    /// empty fields. A field the owner already holds is left alone.
+    /// Route every seam this World's frontend registered into a freshly
+    /// built owner. Only owner construction calls this: on a running owner an
+    /// empty field may be one a redisplay transaction or a query has taken,
+    /// and filling it would hand that owner a second route to the seam.
     ///
-    /// R3 adds this for a second owner of the World; admitting that owner's
-    /// redisplay is R4, so no production path calls it yet.
-    #[allow(dead_code)]
-    pub(crate) fn adopt_frontend_seams(&mut self) {
-        if self.redisplay_fn.is_none() && installed(self, |seams| seams.redisplay.is_installed()) {
+    /// Every Green owner adopts at construction (C4b-redisplay R4), so a
+    /// worker's redisplay, display queries and font driver reach the World's
+    /// frontend on the worker's own thread under the Baton.
+    pub(crate) fn adopt_frontend_seams_at_construction(&mut self) {
+        debug_assert!(
+            self.redisplay_fn.is_none()
+                && self.redisplay_prepare_fn.is_none()
+                && self.font_driver.is_none()
+                && matches!(
+                    self.window_layout_query_adapter,
+                    WindowLayoutQueryAdapter::Unavailable
+                ),
+            "a freshly built owner holds no display seam"
+        );
+        if installed(self, |seams| seams.redisplay.is_installed()) {
             self.redisplay_fn = Some(redisplay_forwarder());
         }
-        if self.redisplay_prepare_fn.is_none()
-            && installed(self, |seams| seams.prepare.is_installed())
-        {
+        if installed(self, |seams| seams.prepare.is_installed()) {
             self.redisplay_prepare_fn = Some(prepare_forwarder());
         }
-        if self.font_driver.is_none() && installed(self, |seams| seams.font_driver.is_installed()) {
+        if installed(self, |seams| seams.font_driver.is_installed()) {
             self.font_driver = Some(Box::new(FontDriverForwarder));
         }
-        if matches!(
-            self.window_layout_query_adapter,
-            WindowLayoutQueryAdapter::Unavailable
-        ) && installed(self, |seams| seams.layout_query.is_installed())
-        {
+        if installed(self, |seams| seams.layout_query.is_installed()) {
             self.window_layout_query_adapter =
                 WindowLayoutQueryAdapter::Ready(layout_query_forwarder());
         }
+    }
+
+    /// Whether this owner's redisplay would reach a display seam another
+    /// owner's call holds: its redisplay or its mini/echo preparation is
+    /// routed to the World and that seam is lent. Readers return before any
+    /// follow-on work then (no hooks, no signature, no echo state), the same
+    /// way GNU's `redisplay_internal` returns at once while another thread
+    /// displays (xdisp.c:17369). This owner's own nested calls find their
+    /// field taken instead and keep their existing path.
+    pub(crate) fn frontend_display_lent_elsewhere(&self) -> bool {
+        let seams = self.world_lease().frontend_seams().borrow();
+        (self.redisplay_fn.is_some() && matches!(seams.redisplay, Seam::Lent(_)))
+            || self.prepare_lent_elsewhere_in(&seams)
+    }
+
+    /// [`Self::frontend_display_lent_elsewhere`] for the mini/echo
+    /// preparation alone (the message-time echo resize reads only it).
+    pub(crate) fn frontend_prepare_lent_elsewhere(&self) -> bool {
+        self.prepare_lent_elsewhere_in(&self.world_lease().frontend_seams().borrow())
+    }
+
+    fn prepare_lent_elsewhere_in(&self, seams: &FrontendSeams) -> bool {
+        self.redisplay_prepare_fn.is_some() && matches!(seams.prepare, Seam::Lent(_))
     }
 }
 

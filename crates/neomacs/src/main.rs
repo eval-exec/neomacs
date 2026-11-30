@@ -5158,10 +5158,23 @@ fn run_gui_evaluator_worker(
     let frame_tx = emacs_comms.frame_tx;
     let redisplay_waker = render_waker.clone();
     let secondary_ttys_for_redisplay = secondary_ttys.clone();
+    let display_thread = std::thread::current().id();
     evaluator.install_frontend_redisplay(move |eval: &mut Context| {
-        if !secondary_ttys_for_redisplay.render_selected(eval) {
-            publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
+        // A secondary TTY selected on another owner's thread has the same
+        // per-thread terminal runtime problem as the primary TTY path.
+        if frame_layout::tty_pass_off_display_thread(display_thread)
+            && eval
+                .frame_manager()
+                .selected_frame()
+                .is_some_and(|frame| frame.effective_window_system().is_none())
+        {
+            return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
+        frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            if !secondary_ttys_for_redisplay.render_selected(eval) {
+                publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
+            }
+        })
     });
     frame_layout::install_frame_snapshot_fn(&mut evaluator);
     frame_layout::install_window_layout_query_fn(&mut evaluator);

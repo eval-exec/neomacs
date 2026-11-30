@@ -63,13 +63,13 @@ thread_local! { static ACTIVE: RefCell<Option<Observation>> = const { RefCell::n
 
 /// I2 tripwire for every writer of a live observation. Writers below
 /// `Capture::begin` (projection reads, string reads, `pause`) hold no
-/// `Context`, so they check the process-wide host-service count instead of
-/// the per-World one. A plain atomic load, taken only when an observation is
-/// actually being written.
+/// `Context`, so they ask whether THIS thread drives a host-service turn in
+/// any World. A plain atomic load when no thread does (the common case),
+/// taken only when an observation is actually being written.
 #[inline]
 fn assert_not_in_host_service_turn() {
     assert!(
-        !neovm_core::emacs_core::eval::host_service_turn_active_anywhere(),
+        !neovm_core::emacs_core::eval::host_service_turn_active_here(),
         "cursor-source observation written inside a host-service turn \
          (C4b-redisplay R2 invariant I2)"
     );

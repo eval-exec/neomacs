@@ -32,7 +32,7 @@ pub(super) mod switch;
 pub use api::HostServiceTurnForTest;
 pub(crate) use api::mutex_depth_exhausted;
 #[doc(hidden)]
-pub use api::{green_make_thread, green_world, host_service_turn_active_anywhere};
+pub use api::{green_make_thread, green_world, host_service_turn_active_here};
 #[cfg(debug_assertions)]
 pub(crate) use bootstrap::debug_assert_native_tables_open;
 pub(crate) use bootstrap::{GreenBootstrap, SavedNativeTables};
@@ -609,6 +609,9 @@ impl Context {
         );
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
+        // The World's frontend seams: this owner's redisplay and display
+        // queries run here, on its own thread, under the Baton (R4).
+        owner.adopt_frontend_seams_at_construction();
         owner
     }
 

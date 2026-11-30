@@ -414,11 +414,13 @@ pub fn green_world(ctx: &Context) -> bool {
 }
 
 impl Context {
-    /// Whether main is driving a native host-service turn for this World's
-    /// Green runtime (`MainNativePump::run`). Layout must never run then: a
-    /// display pass parked on main's stack keeps its cursor-source observation
-    /// in per-OS-thread dynamic scope, and a foreign walk there would corrupt
-    /// it (C4b-redisplay R2 invariant I2). False when no Green runtime exists.
+    /// Whether this OS thread is driving a native host-service turn for this
+    /// World's Green runtime (`MainNativePump::run`). Layout must never run
+    /// then: a display pass parked on main's stack keeps its cursor-source
+    /// observation in per-OS-thread dynamic scope, and a foreign walk there
+    /// would corrupt it (C4b-redisplay R2 invariant I2). A worker laying out on
+    /// its own thread while main drives the pump is not inside the turn.
+    /// False when no Green runtime exists.
     #[doc(hidden)]
     pub fn in_host_service_turn(&self) -> bool {
         self.green_runtime_ref()
@@ -433,16 +435,20 @@ impl Context {
     pub fn enter_host_service_turn_for_test(&self) -> Option<HostServiceTurnForTest> {
         let control = std::sync::Arc::clone(&self.green_runtime_ref().as_ref()?.control);
         std::mem::forget(control.enter_host_service_turn());
-        Some(HostServiceTurnForTest { control })
+        Some(HostServiceTurnForTest {
+            control,
+            thread: std::thread::current().id(),
+        })
     }
 }
 
-/// Whether any Green runtime in this process is driving a host-service turn.
-/// For writers of per-OS-thread display-pass scratch that hold no `Context`
-/// (C4b-redisplay R2 I2). `Context::in_host_service_turn` is the per-World form.
+/// Whether this OS thread is driving a host-service turn for any Green
+/// runtime in this process. For writers of per-OS-thread display-pass scratch
+/// that hold no `Context` (C4b-redisplay R2 I2).
+/// `Context::in_host_service_turn` is the per-World form.
 #[doc(hidden)]
-pub fn host_service_turn_active_anywhere() -> bool {
-    super::scheduler::host_service_turn_active_anywhere()
+pub fn host_service_turn_active_here() -> bool {
+    super::scheduler::host_service_turn_active_here()
 }
 
 /// Test-only holder of the host-service marker; leaving drops the depth.
@@ -450,12 +456,13 @@ pub fn host_service_turn_active_anywhere() -> bool {
 #[doc(hidden)]
 pub struct HostServiceTurnForTest {
     control: std::sync::Arc<super::scheduler::Control>,
+    thread: std::thread::ThreadId,
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Drop for HostServiceTurnForTest {
     fn drop(&mut self) {
         // Pair the forgotten scope from `enter_host_service_turn_for_test`.
-        drop(self.control.adopt_host_service_turn());
+        drop(self.control.adopt_host_service_turn(self.thread));
     }
 }

@@ -219,7 +219,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) + 'static): std::marker::Sync`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -343,7 +343,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<CanonicalArm>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) + 'static): Send`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`

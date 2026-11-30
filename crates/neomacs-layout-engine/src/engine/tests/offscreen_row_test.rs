@@ -3195,14 +3195,16 @@ fn idle_worker_prefix_publication_does_not_repeat_logical_redisplay() {
     let producer_calls = Rc::new(Cell::new(0));
     let produced = Rc::clone(&producer_calls);
     let producer = Rc::clone(&fixture.engine);
-    fixture.eval.redisplay_fn = Some(Box::new(move |eval| {
-        produced.set(produced.get() + 1);
-        let mut engine = producer.borrow_mut();
-        // Count the actual renderer-facing frame producer, including its
-        // accepted GNU body state and real native presentation activation.
-        engine.layout_frame_rust(eval, frame);
-        activate_last_engine_presentation(eval, &engine, frame);
-    }));
+    fixture.eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            produced.set(produced.get() + 1);
+            let mut engine = producer.borrow_mut();
+            // Count the actual renderer-facing frame producer, including its
+            // accepted GNU body state and real native presentation activation.
+            engine.layout_frame_rust(eval, frame);
+            activate_last_engine_presentation(eval, &engine, frame);
+        },
+    ));
     fixture.eval.redisplay().expect("initial logical redisplay");
     let pre_count = |eval: &Context| {
         eval.builtin_var_value_by_name("worker-publication-pre-count")

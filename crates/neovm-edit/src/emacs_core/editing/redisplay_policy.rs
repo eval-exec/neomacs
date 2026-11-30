@@ -78,6 +78,26 @@ impl RedisplayHookPolicyGuard {
     }
 }
 
+/// The calling thread's test policy override, carried to another OS thread
+/// (a Green worker the thread starts) so that thread runs under the same
+/// fixture policy.
+#[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+#[derive(Clone, Copy, Debug)]
+pub struct RedisplayHookPolicySnapshot(Option<RedisplayHookPolicy>);
+
+#[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+impl RedisplayHookPolicySnapshot {
+    /// Capture this thread's override (None: the process policy applies).
+    pub fn capture() -> Self {
+        Self(TEST_REDISPLAY_HOOK_POLICY.with(std::cell::Cell::get))
+    }
+
+    /// Make the captured override this thread's override.
+    pub fn install_on_this_thread(self) {
+        TEST_REDISPLAY_HOOK_POLICY.with(|slot| slot.set(self.0));
+    }
+}
+
 #[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
 impl Drop for RedisplayHookPolicyGuard {
     fn drop(&mut self) {

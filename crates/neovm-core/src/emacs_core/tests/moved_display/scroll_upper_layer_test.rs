@@ -53,7 +53,7 @@ fn compositor_pixel_scroll_policy_requires_definition_and_binding_witnesses() {
     assert!(eval.compositor_scrolling_enabled(window));
     let publications = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let observed = publications.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         observed
             .borrow_mut()
             .push(eval.permits_compositor_pixel_scroll(window));
@@ -166,7 +166,7 @@ fn mwheel_filter_click_events_preserves_compositor_pixel_scroll_and_avoids_extra
 
     let redisplays = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let observed = redisplays.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         observed.set(observed.get() + 1);
         crate::test_utils::mock_redisplay::accept_all_frames(eval);
     }));

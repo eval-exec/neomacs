@@ -56,7 +56,7 @@ fn selected_mini_only_fallback_observes_dynamic_policy_and_precedes_hooks() {
         ordinary.redisplay_prepare_fn = Some(Box::new(|_, _| {
             panic!("inactive ordinary mini must stay on the fast path")
         }));
-        ordinary.redisplay_fn = Some(Box::new(|_| {}));
+        ordinary.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
         ordinary
             .redisplay_with_force_flow(true)
             .expect("ordinary redisplay");
@@ -82,7 +82,7 @@ fn selected_mini_only_fallback_observes_dynamic_policy_and_precedes_hooks() {
                          mini-core-dynamic (and resize-mini-frames inhibit-redisplay)
                          mini-core-log (cons 'resize mini-core-log)))))",
     ).expect("mini-only callbacks");
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         let tail = eval
             .obarray()
             .symbol_value_copied("mini-core-log")
@@ -134,7 +134,9 @@ fn mini_only_fallback_throw_restores_transaction_without_paint() {
     .expect("throwing mini callback");
     let paints = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = paints.clone();
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
     let form = crate::emacs_core::value_reader::read_all(
         "(let ((resize-mini-frames t)) (redisplay t))",
         eval.variables(),

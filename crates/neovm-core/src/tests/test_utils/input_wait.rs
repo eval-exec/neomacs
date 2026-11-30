@@ -293,18 +293,20 @@ pub(crate) fn install_after_redisplay(
 ) {
     let mut previous = context.redisplay_fn.take();
     let mut state = SemanticGate::Waiting(gate);
-    context.redisplay_fn = Some(Box::new(move |context| {
-        if let Some(previous) = &mut previous {
-            previous(context);
-        }
-        match std::mem::replace(&mut state, SemanticGate::Armed) {
-            SemanticGate::Waiting(gate) => match readiness(context) {
-                Readiness::Pending => state = SemanticGate::Waiting(gate),
-                Readiness::Ready(witness) => gate.arm(context, witness),
-            },
-            SemanticGate::Armed => {}
-        }
-    }));
+    context.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |context| {
+            if let Some(previous) = &mut previous {
+                previous(context);
+            }
+            match std::mem::replace(&mut state, SemanticGate::Armed) {
+                SemanticGate::Waiting(gate) => match readiness(context) {
+                    Readiness::Pending => state = SemanticGate::Waiting(gate),
+                    Readiness::Ready(witness) => gate.arm(context, witness),
+                },
+                SemanticGate::Armed => {}
+            }
+        },
+    ));
 }
 
 static_assertions::assert_impl_all!(HostInputPublisher: Send, Sync, Clone, std::fmt::Debug);

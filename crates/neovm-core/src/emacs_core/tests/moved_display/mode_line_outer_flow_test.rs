@@ -31,7 +31,7 @@ fn mode_line_outer_binding_signals_preserve_non_error_conditions_and_scopes() {
                  (setq fx2-outer-format '(\"before\" (:eval \"body\") \"after\"))",
             )
             .expect("condition hierarchy and format");
-            eval.redisplay_fn = Some(Box::new(|eval| {
+            eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
                 eval.set_variable("fx2-outer-callback-hit", Value::T);
                 let frame = eval
                     .frame_manager()

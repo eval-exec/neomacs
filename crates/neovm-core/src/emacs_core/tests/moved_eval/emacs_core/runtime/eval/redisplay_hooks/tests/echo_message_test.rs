@@ -67,7 +67,7 @@ fn fixture() -> (Context, FrameId, WindowId, Rc<Cell<f32>>, Rc<Cell<usize>>) {
     }));
     let paints = Rc::new(Cell::new(0));
     let painted = paints.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         painted.set(painted.get() + 1);
         let windows = eval.gnu_window_order(frame);
         eval.note_gnu_frame_display_accepted(frame, windows);

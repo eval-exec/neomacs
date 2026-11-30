@@ -539,6 +539,12 @@ mod emacs_core_runtime_eval_tests_redisplay_mini_source_eligibility_test_rs;
 #[cfg(test)]
 #[path = "emacs_core/runtime/eval/tests/redisplay_transaction_owner_test.rs"]
 mod emacs_core_runtime_eval_tests_redisplay_transaction_owner_test_rs;
+#[cfg(test)]
+#[path = "emacs_core/runtime/eval/tests/worker_redisplay_retry_test.rs"]
+mod emacs_core_runtime_eval_tests_worker_redisplay_retry_test_rs;
+#[cfg(test)]
+#[path = "emacs_core/runtime/eval/tests/worker_redisplay_test.rs"]
+mod emacs_core_runtime_eval_tests_worker_redisplay_test_rs;
 // Admission names no raw specpdl entry. Binding kinds, owner records, and
 // admission refusals are plain copies. ThreadingMode stays crate-private.
 #[cfg(test)]

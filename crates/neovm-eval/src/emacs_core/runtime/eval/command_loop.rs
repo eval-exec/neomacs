@@ -1321,7 +1321,7 @@ impl Context {
                 super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
                     .saturating_sub(garbaged_frame_retries) as u8;
             if let Some(mut f) = eval.redisplay_fn.take() {
-                f(eval);
+                let outcome = f(eval);
                 eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
                 if let Some(flow) = eval.take_mode_line_display_flow() {
                     eval.echo_area_resize_exact_pending = false;
@@ -1342,6 +1342,13 @@ impl Context {
                 }
                 eval.edit.buffers.restore_outermost_restrictions(saved);
                 eval.redisplay_fn = Some(f);
+                if outcome != RedisplayOutcome::Painted {
+                    // Nothing reached the screen (the display was busy in
+                    // another owner's pass or query, or the pass aborted): no
+                    // retry, and nothing is recorded, so the frame stays owed
+                    // to the next redisplay (C4b-redisplay R4).
+                    return Ok(());
+                }
             } else {
                 eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
                 eval.edit.buffers.restore_outermost_restrictions(saved);
@@ -1390,7 +1397,10 @@ impl Context {
                     frame.redisplay_requested = false;
                 }
             }
-            *eval.last_redisplay_signature = Some(eval.redisplay_signature());
+            // The state this pass painted; recorded once per call, by the
+            // pass that ends the loop (C4b-redisplay R4), so a retried pass
+            // never records a frame a later pass repaints.
+            let painted_signature = eval.redisplay_signature();
             // GNU xdisp.c:18158-18177: end-of-pass retry when visible frame
             // count changed (cause 52), a pending resize actually changed frame
             // bounds, or `selected_window` changed after `prepare_menu_bars`.
@@ -1406,6 +1416,7 @@ impl Context {
                 retry_all_windows = visible_frames_changed || pending_resize_applied;
                 continue;
             }
+            eval.record_redisplay_signature(painted_signature);
             return Ok(());
         }
     }

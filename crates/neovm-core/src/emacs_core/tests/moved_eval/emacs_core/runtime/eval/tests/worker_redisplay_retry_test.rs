@@ -1,0 +1,280 @@
+//! C4b-redisplay R4 on top of the GNU retry loop (`redisplay_internal`
+//! `retry:`, xdisp.c:17417-18177): a Busy or Aborted frontend pass ends the
+//! call with no retry and no record; the legacy reader records the painted
+//! state once per call; garbaged frames are consumed by the owner holding the
+//! World redisplay marker.
+
+use crate::emacs_core::eval::*;
+use crate::emacs_core::print::print_value;
+use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use neovm_value::value::Value;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A Green World with one GUI-like frame and a `pre-redisplay-function` that
+/// records `(thread-tag . windows-arg)`; REGISTER runs before Green starts.
+fn fixture(register: impl FnOnce(&mut Context)) -> Context {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_green_context();
+    let buffer = eval
+        .buffer_manager()
+        .current_buffer_id()
+        .expect("current buffer");
+    eval.frame_manager_mut()
+        .create_frame("r4-retry", 80 * 8, 24 * 16, buffer);
+    register(&mut eval);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut eval)
+        .expect("start the Green runtime");
+    eval.eval_str(
+        "(progn (defvar r4-pre nil) (setq r4-pre nil) \
+                (setq pre-redisplay-function \
+                      (lambda (_w) \
+                        (setq r4-pre (cons (if (eq (current-thread) main-thread) 'main 'worker) \
+                                           r4-pre)))))",
+    )
+    .expect("recording hook");
+    eval
+}
+
+fn accept_selected_frame(eval: &mut Context) {
+    if let Some((frame_id, windows)) = eval.frame_manager().selected_frame().map(|f| {
+        let mut ws = f.window_list();
+        if let Some(m) = f.minibuffer_window {
+            ws.push(m);
+        }
+        (f.id, ws)
+    }) {
+        for &w in &windows {
+            eval.note_chrome_generated(w);
+        }
+        eval.note_gnu_frame_display_accepted(frame_id, windows);
+    }
+}
+
+fn selected_frame_id(eval: &Context) -> crate::window::FrameId {
+    eval.frame_manager().selected_frame().expect("frame").id
+}
+
+/// Row 1: a retry pass that hits Busy ends the call: no further retry, no
+/// signature, so the next NON-forced redisplay still paints.
+#[test]
+fn a_retry_pass_that_hits_busy_ends_the_call_unrecorded() {
+    for gnu in [false, true] {
+        let _policy = if gnu {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = fixture(|_| ());
+        let frame = selected_frame_id(&eval);
+        let passes = Rc::new(Cell::new(0usize));
+        let counted = passes.clone();
+        eval.install_frontend_redisplay(move |eval| {
+            let n = counted.get() + 1;
+            counted.set(n);
+            match n {
+                // Pass 1 garbages its frame: GNU retries (xdisp.c:17971).
+                1 => {
+                    eval.set_frame_garbaged(frame);
+                    RedisplayOutcome::Painted
+                }
+                // The retry finds the display held elsewhere, and the frame
+                // is garbaged again: without the Busy stop the loop would
+                // spin into another pass against a busy display.
+                2 => {
+                    eval.set_frame_garbaged(frame);
+                    RedisplayOutcome::Busy
+                }
+                _ => {
+                    accept_selected_frame(eval);
+                    RedisplayOutcome::Painted
+                }
+            }
+        });
+        eval.eval_str("(redisplay t)").expect("redisplay");
+        assert_eq!(
+            passes.get(),
+            2,
+            "gnu={gnu}: Busy ends the loop, no third pass"
+        );
+        eval.eval_str("(redisplay)").expect("non-forced redisplay");
+        assert_eq!(
+            passes.get(),
+            3,
+            "gnu={gnu}: nothing was recorded, so the frame is still owed"
+        );
+    }
+}
+
+/// Row 2 (legacy): the painted state is recorded once per call, by the pass
+/// that ends the loop. Pass 1 paints and an end-of-pass retry follows (the
+/// selected window changed after `prepare_menu_bars`, xdisp.c:18174-18177);
+/// the retry is Busy. Recording per pass would have stored pass 1's state and
+/// the next non-forced redisplay would skip a frame that was never finished.
+#[test]
+fn a_painted_pass_followed_by_a_busy_retry_records_nothing() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let mut eval = fixture(|_| ());
+    let other = eval
+        .eval_str(
+            "(let* ((old (selected-window)) (size (/ (window-pixel-height old) 2))) \
+               (set-window-new-pixel old (- (window-pixel-height old) size)) \
+               (split-window-internal old size nil nil))",
+        )
+        .expect("split");
+    let other =
+        neovm_edit::emacs_core::display_metrics::WindowId(other.as_window_id().expect("window id"));
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        match n {
+            1 => {
+                accept_selected_frame(eval);
+                if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
+                    let _ = frame.select_window(other);
+                }
+                RedisplayOutcome::Painted
+            }
+            2 => RedisplayOutcome::Busy,
+            _ => {
+                accept_selected_frame(eval);
+                RedisplayOutcome::Painted
+            }
+        }
+    });
+    eval.eval_str("(redisplay t)").expect("redisplay");
+    assert_eq!(
+        passes.get(),
+        2,
+        "pass 1 painted, the end-of-pass retry was Busy"
+    );
+    eval.eval_str("(redisplay)").expect("non-forced redisplay");
+    assert_eq!(
+        passes.get(),
+        3,
+        "no per-pass record: the frame is still owed"
+    );
+}
+
+static GARBAGE_FRAME: AtomicU64 = AtomicU64::new(0);
+
+fn garbage_selected_frame(
+    eval: &mut Context,
+    _args: Vec<Value>,
+) -> crate::emacs_core::error::EvalResult {
+    eval.set_frame_garbaged(crate::window::FrameId(GARBAGE_FRAME.load(Ordering::SeqCst)));
+    Ok(Value::T)
+}
+
+/// Row 3: a worker garbages the frame while main's redisplay is parked in its
+/// `pre-redisplay-function`. The worker's own `(redisplay t)` returns at the
+/// World marker (no hook), and main's call, which holds the marker, consumes
+/// the garbaged flag with a retry pass and repaints.
+#[test]
+fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let mut eval = fixture(|eval| {
+        eval.register_subr(SubrSpec::new(
+            "r4-garbage-frame",
+            NativeFn::ContextVec(garbage_selected_frame),
+            SubrArity::new(0, Some(0)),
+        ));
+    });
+    GARBAGE_FRAME.store(selected_frame_id(&eval).0, Ordering::SeqCst);
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        counted.set(counted.get() + 1);
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn (defvar r4-done nil) (setq r4-done nil) \
+                (setq pre-redisplay-function \
+                      (lambda (_w) \
+                        (setq r4-pre (cons (if (eq (current-thread) main-thread) 'main 'worker) r4-pre)) \
+                        (if (and (eq (current-thread) main-thread) (null r4-done)) \
+                            (progn (setq r4-done t) \
+                                   (thread-join (make-thread (lambda () \
+                                                               (r4-garbage-frame) \
+                                                               (redisplay t)))))))))",
+    )
+    .expect("hook");
+    eval.eval_str("(redisplay t)").expect("redisplay");
+    let pre = eval.eval_str("(reverse r4-pre)").expect("pre log");
+    assert_eq!(
+        print_value(&pre),
+        "(main main)",
+        "the worker's redisplay ran no hook; main's call retried once"
+    );
+    assert_eq!(
+        passes.get(),
+        2,
+        "main painted, saw the garbaged frame, retried"
+    );
+    let frame = selected_frame_id(&eval);
+    assert!(
+        !eval.frame_manager().get(frame).expect("frame").garbaged,
+        "the marker holder consumed the garbaged flag"
+    );
+}
+
+/// Row 5 (legacy, the converse of row 2): a call with one end-of-pass retry
+/// where BOTH passes paint writes the displayed-state signature exactly once.
+/// The counter is the neovm-eval test-support write count (no stub: this row
+/// fails to compile if the feature is off).
+#[test]
+fn a_painted_pass_and_a_painted_retry_record_the_signature_exactly_once() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let mut eval = fixture(|_| ());
+    // Wiring check: a plain painted redisplay counts one write.
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    reset_redisplay_signature_writes_for_test();
+    eval.eval_str("(redisplay t)").expect("plain redisplay");
+    assert_eq!(
+        redisplay_signature_writes_for_test(),
+        1,
+        "the counter is wired"
+    );
+
+    let other = eval
+        .eval_str(
+            "(let* ((old (selected-window)) (size (/ (window-pixel-height old) 2))) \
+               (set-window-new-pixel old (- (window-pixel-height old) size)) \
+               (split-window-internal old size nil nil))",
+        )
+        .expect("split");
+    let other =
+        neovm_edit::emacs_core::display_metrics::WindowId(other.as_window_id().expect("window id"));
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        accept_selected_frame(eval);
+        if n == 1
+            && let Some(frame) = eval.frame_manager_mut().selected_frame_mut()
+        {
+            // The selected window changes after prepare_menu_bars: GNU's
+            // end-of-pass retry (xdisp.c:18174-18177).
+            let _ = frame.select_window(other);
+        }
+        RedisplayOutcome::Painted
+    });
+    reset_redisplay_signature_writes_for_test();
+    eval.eval_str("(redisplay t)")
+        .expect("redisplay with one retry");
+    assert_eq!(passes.get(), 2, "one end-of-pass retry");
+    assert_eq!(
+        redisplay_signature_writes_for_test(),
+        1,
+        "two painted passes, one signature write per call"
+    );
+}

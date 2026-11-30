@@ -1874,17 +1874,19 @@ fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
         frame.visibility = FrameVisibility::Visible;
     }
     super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
-            eval,
-            frame_id,
-            super::super::frame_layout::FrameLayoutPurpose::Redisplay,
-        ) {
-            let _ = prepared
-                .activate(eval)
-                .expect("activate frontend redisplay");
-        }
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let _ = prepared
+                    .activate(eval)
+                    .expect("activate frontend redisplay");
+            }
+        },
+    ));
     eval.eval_str("(setq inhibit-redisplay nil)")
         .expect("permit redisplay");
     eval.eval_str("(redisplay t)")
@@ -1949,17 +1951,19 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
     assert!(!eval.noninteractive());
     assert!(eval.gnu_redisplay_hooks_policy_enabled());
     super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
-            eval,
-            frame_id,
-            super::super::frame_layout::FrameLayoutPurpose::Redisplay,
-        ) {
-            let _ = prepared
-                .activate(eval)
-                .expect("activate frontend redisplay");
-        }
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            if let Some(prepared) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let _ = prepared
+                    .activate(eval)
+                    .expect("activate frontend redisplay");
+            }
+        },
+    ));
     eval.eval_str(
         "(setq inhibit-redisplay nil inhibit-message nil
                set-message-function nil clear-message-function nil)",
@@ -8592,9 +8596,11 @@ fn gnu_startup_requests_redisplay_for_echo_area_message() {
 
     let redisplay_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let redisplay_calls_capture = Arc::clone(&redisplay_calls);
-    eval.redisplay_fn = Some(Box::new(move |_eval: &mut Context| {
-        redisplay_calls_capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |_eval: &mut Context| {
+            redisplay_calls_capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        },
+    ));
 
     let result = eval
         .eval_str("(display-startup-echo-area-message)")
@@ -10341,4 +10347,82 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
     neovm_core::emacs_core::DisplayHost::set_gui_frame_geometry_hints(&mut host, frame_id, hints_c)
         .expect("hints after destroy");
     assert_eq!(cmd_rx.try_iter().count(), 1);
+}
+
+/// C4b-redisplay R4 decision (2): while main's redisplay holds the World
+/// marker (here parked in `pre-redisplay-function`), a worker's
+/// `(window-end nil t)` uses only the committed query engine. The worker's
+/// query parks in `fontification-functions` mid-walk; main's frontend pass
+/// then still owns the presentation engine and paints.
+#[test]
+fn a_worker_query_during_main_redisplay_leaves_the_presentation_engine_free() {
+    let (mut eval, _buffer_id, frame_id, _window_id) =
+        initialized_redisplay_test_frame("r4-worker-query", 800, 320, "worker query fixture\n", 40);
+    let outcomes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = outcomes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let outcome = super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let _ = display.discard(eval);
+            }
+        });
+        recorded.borrow_mut().push(outcome);
+        outcome
+    });
+    eval.eval_str(
+        "(progn
+           (defvar r4-parked nil) (defvar r4-release nil) (defvar r4-worker nil)
+           (defvar r4-end nil) (defvar r4-spawned nil)
+           (setq fontification-functions
+                 (list (lambda (_pos)
+                         (if (null (eq (current-thread) main-thread))
+                             (progn (setq r4-parked t)
+                                    (while (null r4-release) (thread-yield)))))))
+           (defvar r4-err nil)
+           (setq pre-redisplay-function
+                 (lambda (_w)
+                   (condition-case err
+                   (if (and (eq (current-thread) main-thread) (null r4-spawned))
+                       (progn
+                         (setq r4-spawned t)
+                         (setq r4-worker
+                               (make-thread (lambda () (setq r4-end (window-end nil t)))))
+                         (let ((n 0))
+                           (while (and (null r4-parked) (< n 100000))
+                             (thread-yield) (setq n (1+ n))))))
+                   (error (setq r4-err err))))))",
+    )
+    .expect("fixture forms");
+    eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
+        .expect("unfontify");
+    eval.eval_str("(redisplay t)").expect("main redisplay");
+    assert_eq!(
+        {
+            let v = eval.eval_str("r4-parked").unwrap();
+            print_value_with_eval(&eval, &v)
+        },
+        "t",
+        "the worker's query was parked in fontification during main's call"
+    );
+    eval.eval_str("(progn (setq r4-release t) (thread-join r4-worker))")
+        .expect("release the worker");
+    let outcomes = outcomes.borrow().clone();
+    assert!(
+        !outcomes.is_empty()
+            && outcomes
+                .iter()
+                .all(|o| *o == neovm_core::emacs_core::eval::RedisplayOutcome::Painted),
+        "main's passes painted while the worker's query was parked: {outcomes:?}"
+    );
+    assert!(
+        {
+            let v = eval.eval_str("r4-end").unwrap();
+            print_value_with_eval(&eval, &v)
+        } != "nil",
+        "the worker's committed query answered"
+    );
 }

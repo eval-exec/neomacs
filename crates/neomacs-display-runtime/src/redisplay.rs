@@ -163,6 +163,14 @@ pub struct RedisplayRuntime {
     /// disjoint is what makes display queries ordinary nested operations
     /// instead of recursive borrows of retained presentation state.
     reentrant_query_engine: RefCell<Option<WindowLayoutQueryEngine>>,
+    /// A pass finished while another owner, parked inside a Lisp callback of
+    /// a reentrant query, held the query engine. The engine takes the new
+    /// seed on its next use instead of the commit borrowing it (R4).
+    reentrant_query_seed_stale: Cell<bool>,
+    /// Passes refused because another holder had the presentation engine
+    /// (C4b-redisplay R4). A redisplay seam call compares it before and after
+    /// to report `RedisplayOutcome::Busy` instead of a painted frame.
+    busy_refusals: Cell<u64>,
     /// Font metrics for the installed font-shaping driver (issue #447): the
     /// driver is invoked DURING the layout walk (auto-composition inside a
     /// redisplay), when the engine's own font metrics are mutably borrowed —
@@ -190,6 +198,17 @@ pub enum AuxiliaryCoverageDelivery {
 }
 
 impl RedisplayRuntime {
+    fn note_busy_refusal(&self) {
+        self.busy_refusals
+            .set(self.busy_refusals.get().wrapping_add(1));
+    }
+
+    /// How many passes found the engine held by another holder (see
+    /// `busy_refusals`); a monotonic counter for before/after comparison.
+    pub fn busy_refusals(&self) -> u64 {
+        self.busy_refusals.get()
+    }
+
     /// True while exactly one presentation attempt owns the engine. This is
     /// GNU's `redisplaying_p`, derived from the slot rather than a second flag.
     ///
@@ -206,10 +225,19 @@ impl RedisplayRuntime {
     /// Lisp callback re-entered redisplay (never a borrow panic).
     fn take_engine(&self) -> Option<EngineLease<'_>> {
         let Ok(mut slot) = self.engine.try_borrow_mut() else {
+            // A query (this owner's or a parked one's) holds the engine.
+            self.note_busy_refusal();
             return None;
         };
         match &mut *slot {
-            EngineSlot::InPass { .. } => None,
+            EngineSlot::InPass { owner } => {
+                // Another owner's pass, parked in a callback, holds it. The
+                // same thread's own nested attempt is not a busy display.
+                if *owner != std::thread::current().id() {
+                    self.note_busy_refusal();
+                }
+                None
+            }
             EngineSlot::Idle(_) => {
                 let engine = match std::mem::replace(
                     &mut *slot,
@@ -283,8 +311,18 @@ impl RedisplayRuntime {
         if publish {
             let seed = engine.window_layout_query_seed();
             *self.query_seed.borrow_mut() = seed.clone();
-            if let Some(query_engine) = self.reentrant_query_engine.borrow_mut().as_mut() {
-                query_engine.synchronize(seed);
+            // An owner parked in a callback of a reentrant query may hold the
+            // query engine across the Baton; never borrow over it.
+            match self.reentrant_query_engine.try_borrow_mut() {
+                Ok(mut query_engine) => {
+                    if let Some(query_engine) = query_engine.as_mut() {
+                        query_engine.synchronize(seed);
+                    }
+                    // The engine has the newest seed now; a deferred resync
+                    // from an earlier parked query is no longer owed.
+                    self.reentrant_query_seed_stale.set(false);
+                }
+                Err(_) => self.reentrant_query_seed_stale.set(true),
             }
             *self.last_layout_stats.borrow_mut() = Some(engine.last_layout_stats().clone());
         }
@@ -409,6 +447,8 @@ impl RedisplayRuntime {
         Self {
             engine: RefCell::new(EngineSlot::Idle(Box::new(engine))),
             reentrant_query_engine: RefCell::new(None),
+            reentrant_query_seed_stale: Cell::new(false),
+            busy_refusals: Cell::new(0),
             query_seed: RefCell::new(query_seed),
             shaping_metrics: RefCell::new(FontMetricsService::new()),
             cosmic_metrics_enabled: Cell::new(false),
@@ -678,6 +718,26 @@ impl RedisplayRuntime {
         )
     }
 
+    /// A query from an owner while ANOTHER owner's redisplay is in progress:
+    /// answered from the disjoint committed engine only, never the
+    /// presentation engine, so the redisplaying owner's next pass (possibly a
+    /// retry after a park between passes) still finds it (C4b-redisplay R4).
+    pub fn query_window_committed(
+        &self,
+        evaluator: &mut Context,
+        frame_id: FrameId,
+        window_id: WindowId,
+        scope: neovm_core::window::WindowLayoutQueryScope,
+    ) -> WindowLayoutQueryOutcome {
+        let Some(mut query_engine) = self.synced_reentrant_query_engine() else {
+            return WindowLayoutQueryOutcome::LayoutBusy;
+        };
+        match query_engine.query_window_layout(evaluator, frame_id, window_id, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
+        }
+    }
+
     /// Immutable admission selection belongs to this query's boxed adapter.
     /// The disjoint reentrant engine retains its explicit disabled wrapper.
     pub fn query_window_with_policy(
@@ -707,26 +767,41 @@ impl RedisplayRuntime {
         // this engine has no renderer presentation state and therefore cannot
         // alias the already-borrowed frame transaction. It is lazy so normal
         // non-reentrant queries keep using the warm presentation engine.
-        let Ok(mut query_engine) = self.reentrant_query_engine.try_borrow_mut() else {
+        let Some(mut query_engine) = self.synced_reentrant_query_engine() else {
             return WindowLayoutQueryOutcome::LayoutBusy;
         };
-        let query_engine = query_engine.get_or_insert_with(|| {
-            let mut engine = if self.cosmic_metrics_enabled.get() {
-                WindowLayoutQueryEngine::new()
-            } else {
-                WindowLayoutQueryEngine::new_without_font_metrics()
-            };
-            if let Some(identity) = self.display_identity.borrow().as_ref() {
-                engine.set_display_identity(identity.clone());
-            }
-            engine.set_font_sizing(self.font_sizing.get());
-            engine.synchronize(self.query_seed.borrow().clone());
-            engine
-        });
         match query_engine.query_window_layout(evaluator, frame_id, window_id, scope) {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
             Err(failure) => WindowLayoutQueryOutcome::Failed(failure),
         }
+    }
+
+    /// The disjoint query engine, built lazily and brought to the newest
+    /// committed seed (including one deferred while a parked query held it).
+    /// `None` while another holder has it.
+    fn synced_reentrant_query_engine(
+        &self,
+    ) -> Option<std::cell::RefMut<'_, WindowLayoutQueryEngine>> {
+        let query_engine = self.reentrant_query_engine.try_borrow_mut().ok()?;
+        let mut query_engine = std::cell::RefMut::map(query_engine, |engine| {
+            engine.get_or_insert_with(|| {
+                let mut engine = if self.cosmic_metrics_enabled.get() {
+                    WindowLayoutQueryEngine::new()
+                } else {
+                    WindowLayoutQueryEngine::new_without_font_metrics()
+                };
+                if let Some(identity) = self.display_identity.borrow().as_ref() {
+                    engine.set_display_identity(identity.clone());
+                }
+                engine.set_font_sizing(self.font_sizing.get());
+                engine.synchronize(self.query_seed.borrow().clone());
+                engine
+            })
+        });
+        if self.reentrant_query_seed_stale.replace(false) {
+            query_engine.synchronize(self.query_seed.borrow().clone());
+        }
+        Some(query_engine)
     }
 }
 

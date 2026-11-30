@@ -2424,15 +2424,17 @@ fn read_char_triggers_redisplay_after_resize_event() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 
@@ -2473,32 +2475,34 @@ fn read_char_redisplays_when_resize_arrives_after_pre_block_redisplay() {
     let injected = Rc::new(RefCell::new(false));
     let injected_in_cb = injected.clone();
 
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
 
-        if !*injected_in_cb.borrow() {
-            *injected_in_cb.borrow_mut() = true;
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
-                    width: 700,
-                    height: 800,
-                    scale_factor: 1.0,
-                    emacs_frame_id: 0,
-                })
-                .expect("enqueue resize after first redisplay");
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
-                    crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
-                ))
-                .expect("enqueue keypress after resize");
-        }
-    }));
+            if !*injected_in_cb.borrow() {
+                *injected_in_cb.borrow_mut() = true;
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
+                        width: 700,
+                        height: 800,
+                        scale_factor: 1.0,
+                        emacs_frame_id: 0,
+                    })
+                    .expect("enqueue resize after first redisplay");
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+                        crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+                    ))
+                    .expect("enqueue keypress after resize");
+            }
+        },
+    ));
 
     let event = ev.read_char().expect("read_char should return a keypress");
     assert_eq!(event, Value::fixnum('a' as i64));
@@ -2515,9 +2519,11 @@ fn read_char_respects_inhibit_redisplay_during_input_wait() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     let input_owner = InputGateOwner::install(&mut ev);
     let (gate, publication) = input_owner.gate(vec![
@@ -2545,9 +2551,11 @@ fn redisplay_skips_callback_when_visible_state_is_unchanged() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     ev.redisplay().expect("redisplay");
@@ -2605,7 +2613,9 @@ fn redisplay_runs_resize_mini_frame_for_minibuffer_only_frame() {
                      (setq neo-resize-mini-frame-arg frame))))"#,
     )
     .expect("resize-mini-frame test setup should evaluate");
-    ev.redisplay_fn = Some(Box::new(|_ev: &mut Context| {}));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        |_ev: &mut Context| {},
+    ));
 
     ev.redisplay_with_force(true).expect("redisplay");
 
@@ -2713,9 +2723,11 @@ fn redisplay_skips_callback_after_unwatched_symbol_value_change() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2734,9 +2746,11 @@ fn set_buffer_redisplay_watcher_invalidates_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2776,9 +2790,11 @@ fn setq_display_var_invalidates_redisplay_without_watcher() {
         let mut ev = crate::test_utils::new_context();
         let redisplay_count = Rc::new(RefCell::new(0usize));
         let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-        ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-            *redisplay_count_in_cb.borrow_mut() += 1;
-        }));
+        ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+            move |_ev: &mut Context| {
+                *redisplay_count_in_cb.borrow_mut() += 1;
+            },
+        ));
 
         ev.redisplay().expect("redisplay");
         assert_eq!(
@@ -2820,9 +2836,11 @@ fn setq_non_display_var_does_not_invalidate_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2846,9 +2864,11 @@ fn set_default_display_var_invalidates_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2913,35 +2933,37 @@ fn read_char_does_not_redisplay_again_when_monitor_change_arrives_after_pre_bloc
     let injected = Rc::new(RefCell::new(false));
     let injected_in_cb = Rc::clone(&injected);
 
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
 
-        if !*injected_in_cb.borrow() {
-            *injected_in_cb.borrow_mut() = true;
-            tx_in_cb
-                .send(
-                    crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
-                        monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
-                            x: 0,
-                            y: 0,
-                            width: 2560,
-                            height: 1440,
-                            workarea: None,
-                            scale: 1.25,
-                            width_mm: 600,
-                            height_mm: 340,
-                            name: Some("DP-1".to_string()),
-                        }],
-                    },
-                )
-                .expect("enqueue monitor change after first redisplay");
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
-                    crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
-                ))
-                .expect("enqueue keypress after monitor change");
-        }
-    }));
+            if !*injected_in_cb.borrow() {
+                *injected_in_cb.borrow_mut() = true;
+                tx_in_cb
+                    .send(
+                        crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
+                            monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
+                                x: 0,
+                                y: 0,
+                                width: 2560,
+                                height: 1440,
+                                workarea: None,
+                                scale: 1.25,
+                                width_mm: 600,
+                                height_mm: 340,
+                                name: Some("DP-1".to_string()),
+                            }],
+                        },
+                    )
+                    .expect("enqueue monitor change after first redisplay");
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+                        crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+                    ))
+                    .expect("enqueue keypress after monitor change");
+            }
+        },
+    ));
 
     let event = ev.read_char().expect("read_char should return a keypress");
     assert_eq!(event, Value::fixnum('a' as i64));
@@ -2962,15 +2984,17 @@ fn redisplay_applies_pending_resize_before_callback() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 
@@ -3001,15 +3025,17 @@ fn redisplay_syncs_opening_gui_frame_size_from_display_host() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     ev.set_display_host(Box::new(RecordingDisplayHost::opening_with_primary_size(
         1500, 1900,
@@ -3513,7 +3539,7 @@ fn input_pending_services_presentation_retirement_without_redisplay() {
         );
     let redisplays = Rc::new(RefCell::new(0));
     let redisplays_in_callback = Rc::clone(&redisplays);
-    ev.redisplay_fn = Some(Box::new(move |_| {
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         *redisplays_in_callback.borrow_mut() += 1;
     }));
 
@@ -3634,7 +3660,7 @@ fn retirement_wakeup_returns_to_same_blocking_read_without_redisplay_loop() {
     let redisplays = Rc::new(RefCell::new(0));
     let redisplays_in_callback = Rc::clone(&redisplays);
     let retirement_tx = input_owner.publisher();
-    ev.redisplay_fn = Some(Box::new(move |_| {
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         *redisplays_in_callback.borrow_mut() += 1;
         retirement_tx
             .send(
@@ -3824,15 +3850,17 @@ fn redisplay_applies_resize_already_queued_behind_focus_event() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     ev.command_loop_mut()
         .keyboard
@@ -6742,12 +6770,14 @@ fn fire_pending_timers_requests_redisplay_after_callbacks() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        redisplay_calls_in_cb.borrow_mut().push(
-            ev.eval_symbol("vm-timer-fired")
-                .expect("timer flag during redisplay"),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            redisplay_calls_in_cb.borrow_mut().push(
+                ev.eval_symbol("vm-timer-fired")
+                    .expect("timer flag during redisplay"),
+            );
+        },
+    ));
 
     ev.eval_str(
         r#"(progn
@@ -8137,30 +8167,32 @@ fn redisplay_restores_current_innermost_labeled_restriction_after_callback_mutat
 
     let observed = Rc::new(RefCell::new(Vec::new()));
     let observed_in_callback = observed.clone();
-    eval.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let buf = ev
-            .edit
-            .buffers
-            .get(buffer_id)
-            .expect("buffer visible during redisplay");
-        observed_in_callback.borrow_mut().push((
-            buf.point_min_emacs_byte_pos().get(),
-            buf.point_max_emacs_byte_pos().get(),
-        ));
-        let _ = ev
-            .edit
-            .buffers
-            .internal_labeled_widen(buffer_id, &Value::symbol("inner"));
-        let buf = ev
-            .edit
-            .buffers
-            .get(buffer_id)
-            .expect("buffer after labeled widen");
-        observed_in_callback.borrow_mut().push((
-            buf.point_min_emacs_byte_pos().get(),
-            buf.point_max_emacs_byte_pos().get(),
-        ));
-    }));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let buf = ev
+                .edit
+                .buffers
+                .get(buffer_id)
+                .expect("buffer visible during redisplay");
+            observed_in_callback.borrow_mut().push((
+                buf.point_min_emacs_byte_pos().get(),
+                buf.point_max_emacs_byte_pos().get(),
+            ));
+            let _ = ev
+                .edit
+                .buffers
+                .internal_labeled_widen(buffer_id, &Value::symbol("inner"));
+            let buf = ev
+                .edit
+                .buffers
+                .get(buffer_id)
+                .expect("buffer after labeled widen");
+            observed_in_callback.borrow_mut().push((
+                buf.point_min_emacs_byte_pos().get(),
+                buf.point_max_emacs_byte_pos().get(),
+            ));
+        },
+    ));
 
     eval.redisplay().expect("redisplay");
 
@@ -14875,7 +14907,7 @@ fn redisplay_does_not_copy_unrelated_current_buffer_point_into_selected_window()
         .goto_buffer_emacs_byte_pos(current_buffer, neovm_edit::buffer::EmacsBytePos::new(40))
         .expect("move current buffer point");
 
-    ev.redisplay_fn = Some(Box::new(|_| {}));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     ev.redisplay().expect("redisplay");
 
     let selected_window_point = ev
@@ -14906,14 +14938,16 @@ fn save_window_excursion_defers_restore_redisplay_until_the_next_cycle() {
 
     let redisplayed_points = Rc::new(RefCell::new(Vec::new()));
     let redisplayed_points_in_cb = Rc::clone(&redisplayed_points);
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
-            .expect("window-point during redisplay");
-        let Some(point) = point.as_fixnum() else {
-            panic!("window-point should produce an integer during redisplay, got {point:?}");
-        };
-        redisplayed_points_in_cb.borrow_mut().push(point);
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
+                .expect("window-point during redisplay");
+            let Some(point) = point.as_fixnum() else {
+                panic!("window-point should produce an integer during redisplay, got {point:?}");
+            };
+            redisplayed_points_in_cb.borrow_mut().push(point);
+        },
+    ));
 
     ev.eval_str(
         r#"(let ((wconfig (current-window-configuration)))
@@ -27787,21 +27821,23 @@ fn a_buffer_change_during_redisplay_is_not_recorded_as_already_displayed() {
     // is being laid out.
     let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let painted_in_cb = painted.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
-        painted_in_cb.borrow_mut().push(
-            ev.edit
-                .buffers
-                .get(current)
-                .expect("buffer")
-                .buffer_string(),
-        );
-        // Output arrives mid-paint: it is NOT part of the frame just drawn.
-        ev.edit.buffers.insert_lisp_string_into_buffer(
-            current,
-            &neovm_value::heap_types::LispString::from_utf8("late output\n"),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
+            painted_in_cb.borrow_mut().push(
+                ev.edit
+                    .buffers
+                    .get(current)
+                    .expect("buffer")
+                    .buffer_string(),
+            );
+            // Output arrives mid-paint: it is NOT part of the frame just drawn.
+            ev.edit.buffers.insert_lisp_string_into_buffer(
+                current,
+                &neovm_value::heap_types::LispString::from_utf8("late output\n"),
+            );
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     let after_first = painted.borrow().len();
@@ -29821,9 +29857,11 @@ fn fontset_changes_invalidate_redisplay_skip_signature() {
     let mut ev = crate::test_utils::new_context();
     let calls = Rc::new(RefCell::new(0usize));
     let observed = Rc::clone(&calls);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *observed.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *observed.borrow_mut() += 1;
+        },
+    ));
     ev.redisplay().expect("redisplay");
     ev.redisplay().expect("redisplay");
     assert_eq!(*calls.borrow(), 1);

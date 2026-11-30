@@ -52,10 +52,11 @@ fn input_after_idle_timer_wakes_wait(read: InputRead) {
     let (published_tx, published_rx) = crossbeam_channel::bounded(1);
     let (completed_tx, completed_rx) = crossbeam_channel::bounded(1);
     let mut gate = Some((gate_tx, published_rx));
-    ev.redisplay_fn = Some(Box::new(move |context| {
-        if context.eval_symbol("input-wake-idle-fired").ok() == Some(Value::symbol("done")) {
-            if let Some((gate_tx, published_rx)) = gate.take() {
-                context
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |context| {
+            if context.eval_symbol("input-wake-idle-fired").ok() == Some(Value::symbol("done")) {
+                if let Some((gate_tx, published_rx)) = gate.take() {
+                    context
                     .processes_mut()
                     .before_next_backend_wait_for_test(move |entry| {
                         let timeout = entry.requested_timeout();
@@ -68,9 +69,10 @@ fn input_after_idle_timer_wakes_wait(read: InputRead) {
                             .recv_timeout(Duration::from_secs(5))
                             .expect("publisher acknowledges input");
                     });
+                }
             }
-        }
-    }));
+        },
+    ));
 
     let worker = thread::spawn(move || {
         match gate_rx.recv_timeout(Duration::from_secs(5)) {

@@ -21,7 +21,7 @@ fn transaction_owner_excludes_standalone_scroll_and_restores_nested_and_unwound_
     tracing::info!(target: "d5::owner_layout", hook_size = std::mem::size_of::<RedisplayHookOwnership>(), hook_align = std::mem::align_of::<RedisplayHookOwnership>(), context_size = std::mem::size_of::<Context>(), context_align = std::mem::align_of::<Context>(), "owner layout sizes");
     let mut eval = crate::test_utils::new_context();
     assert!(!actual_transaction_active(&eval));
-    eval.redisplay_fn = Some(Box::new(|_| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
         panic!("committed-scroll reentry must be suppressed")
     }));
     {
@@ -41,7 +41,7 @@ fn transaction_owner_excludes_standalone_scroll_and_restores_nested_and_unwound_
         .create_frame("owner-regression", 80, 24, buffer);
     let called = Rc::new(Cell::new(false));
     let observed = called.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         assert!(actual_transaction_active(eval));
         {
             let guard = eval.gnu_guard_committed_scroll();
@@ -58,7 +58,7 @@ fn transaction_owner_excludes_standalone_scroll_and_restores_nested_and_unwound_
     assert!(called.get());
     assert!(!actual_transaction_active(&eval));
     assert!(eval.redisplay_fn.is_some());
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         assert!(actual_transaction_active(eval));
         panic!("exercise owned frontend unwind");
     }));

@@ -150,6 +150,10 @@ pub(crate) struct GreenBootstrap {
     throw_on_input: Value,
     registries: RegistryHandles,
     native: NativeTables,
+    /// The starting thread's redisplay-hook fixture policy, so a worker's
+    /// redisplay runs under the same policy as the test that started it.
+    #[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+    redisplay_policy: neovm_edit::emacs_core::redisplay_policy::RedisplayHookPolicySnapshot,
 }
 
 impl GreenBootstrap {
@@ -184,12 +188,17 @@ impl GreenBootstrap {
             throw_on_input: owner.throw_on_input,
             registries: RegistryHandles::of(owner),
             native: NativeTables::capture(),
+            #[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+            redisplay_policy:
+                neovm_edit::emacs_core::redisplay_policy::RedisplayHookPolicySnapshot::capture(),
         }
     }
 
     /// Install the startup subr tables on this OS thread.
     pub(crate) fn install_native_tables(&self) {
         self.native.install();
+        #[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+        self.redisplay_policy.install_on_this_thread();
     }
 
     /// Reinstall the startup subr tables after
@@ -198,6 +207,8 @@ impl GreenBootstrap {
     /// satisfy the clear -> install obligation.
     pub(crate) fn reinstall_native_tables(&self, cleared: super::carrier_tls::ClearedNativeTables) {
         self.native.reinstall(cleared);
+        #[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
+        self.redisplay_policy.install_on_this_thread();
     }
 
     /// A further owner's execution state: these values and handles, with

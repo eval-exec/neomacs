@@ -127,33 +127,35 @@ fn mode_line_flow_throws_abort_real_layout_before_publishing() {
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();
         let mut engine = LayoutEngine::new_without_font_metrics();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
-            observed.set(observed.get() + 1);
-            assert!(
-                matches!(
-                    engine.redisplay_frame_attempt(eval, frame),
-                    FrameLayoutAttempt::Aborted
-                ),
-                "{} throw must abort the real frame attempt",
-                line.variable()
-            );
-            assert!(
-                eval.has_mode_line_display_flow(),
-                "callback retains the exit"
-            );
-            assert!(engine.last_frame_display_state.is_none());
-            let frame = eval.frame_manager().get(frame).expect("frame after throw");
-            assert!(!frame.has_prepared_display_presentations());
-            assert!(frame.active_presentation().is_none());
-            assert_eq!(
-                frame
-                    .find_window(selected)
-                    .and_then(neovm_core::window::Window::window_end_state),
-                previous_window_end,
-                "an aborted chrome walk must restore its speculative window end"
-            );
-            assert_original_match_data(eval);
-        }));
+        eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+            move |eval| {
+                observed.set(observed.get() + 1);
+                assert!(
+                    matches!(
+                        engine.redisplay_frame_attempt(eval, frame),
+                        FrameLayoutAttempt::Aborted
+                    ),
+                    "{} throw must abort the real frame attempt",
+                    line.variable()
+                );
+                assert!(
+                    eval.has_mode_line_display_flow(),
+                    "callback retains the exit"
+                );
+                assert!(engine.last_frame_display_state.is_none());
+                let frame = eval.frame_manager().get(frame).expect("frame after throw");
+                assert!(!frame.has_prepared_display_presentations());
+                assert!(frame.active_presentation().is_none());
+                assert_eq!(
+                    frame
+                        .find_window(selected)
+                        .and_then(neovm_core::window::Window::window_end_state),
+                    previous_window_end,
+                    "an aborted chrome walk must restore its speculative window end"
+                );
+                assert_original_match_data(eval);
+            },
+        ));
 
         // A real catch is necessary: GNU treats an unmatched throw as the
         // ordinary no-catch signal, which its safe evaluator suppresses.

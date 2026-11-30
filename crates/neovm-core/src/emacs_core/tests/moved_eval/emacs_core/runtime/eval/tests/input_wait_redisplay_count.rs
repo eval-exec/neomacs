@@ -19,7 +19,7 @@ fn counted_context() -> Context {
     select_visible_fixture(&mut eval, "*idle-wake-pre-redisplay*");
     // This fixture observes the real Lisp callback boundary. It does not
     // impersonate an accepted frontend presentation or count paint callbacks.
-    eval.redisplay_fn = Some(Box::new(|_| {}));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     eval.eval_str(
         "(setq timer-list nil
                timer-idle-list nil
@@ -243,7 +243,7 @@ fn command_input_idle_maintenance_preserves_pending_safe_funcall_redisplay() {
     .expect("define the deferred Lisp callback");
     let calls = install_no_progress_deadlines(&mut eval, 8);
     let mut callback_queued = false;
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         if !callback_queued {
             callback_queued = true;
             // The real producer owns mutable Context after preliminary Lisp
@@ -365,7 +365,7 @@ fn wait_service_pending_safe_funcall_redisplays_without_timer_activity() {
     .expect("define a real deferred callback with visible work");
     let published = Rc::new(Cell::new(false));
     let observed = Rc::clone(&published);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         if eval
             .builtin_var_value_by_name("idle-wake-safe-service-seen")
             .expect("deferred callback state")
@@ -455,7 +455,7 @@ fn gated_wait_socket(
 fn record_wait_callback_redisplay(eval: &mut Context, flag: &'static str) -> Rc<Cell<bool>> {
     let published = Rc::new(Cell::new(false));
     let observed = Rc::clone(&published);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         if eval
             .builtin_var_value_by_name(flag)
             .is_some_and(|value| value.is_truthy())

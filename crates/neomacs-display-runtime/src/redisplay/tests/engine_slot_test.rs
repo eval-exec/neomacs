@@ -54,3 +54,51 @@ fn engine_slot_restores_after_panic() {
         "a later pass succeeds after the owner-death-style abandon"
     );
 }
+
+/// R4: an owner parked inside a Lisp callback of a reentrant query holds the
+/// query engine across the Baton. Another owner's pass that finishes then must
+/// not borrow over it; the parked engine takes the new seed on its next use.
+#[test]
+fn pass_commit_never_borrows_over_a_parked_reentrant_query() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    *runtime.reentrant_query_engine.borrow_mut() =
+        Some(WindowLayoutQueryEngine::new_without_font_metrics());
+    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+
+    let committed = runtime.with_engine(|_| ());
+    assert!(committed.is_some(), "the pass ran and committed");
+    assert!(
+        runtime.reentrant_query_seed_stale.get(),
+        "the held query engine is marked for a resync"
+    );
+
+    drop(parked_query);
+    assert!(runtime.with_engine(|_| ()).is_some());
+    assert!(
+        !runtime.reentrant_query_seed_stale.get(),
+        "a later commit synchronizes the released engine and clears the debt"
+    );
+}
+
+/// The deferred resync is consumed by the query engine's next use: the flag
+/// clears exactly there (fails if the stale flag is never consumed).
+#[test]
+fn a_deferred_query_seed_is_consumed_by_the_next_query() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+    assert!(runtime.with_engine(|_| ()).is_some());
+    assert!(runtime.reentrant_query_seed_stale.get());
+    drop(parked_query);
+    {
+        let engine = runtime.synced_reentrant_query_engine();
+        assert!(engine.is_some(), "the released engine is available");
+    }
+    assert!(
+        !runtime.reentrant_query_seed_stale.get(),
+        "the next use resynchronized from the committed seed"
+    );
+    // While another holder has it, the helper refuses instead of borrowing.
+    let held = runtime.reentrant_query_engine.borrow_mut();
+    assert!(runtime.synced_reentrant_query_engine().is_none());
+    drop(held);
+}

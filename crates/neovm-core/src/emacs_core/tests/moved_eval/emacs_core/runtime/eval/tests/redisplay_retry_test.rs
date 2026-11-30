@@ -107,13 +107,15 @@ fn mid_pass_selected_window_change_retries_in_both_policies() {
         let w2_id = neovm_edit::emacs_core::display_metrics::WindowId(
             w2.as_window_id().expect("window id"),
         );
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
         let switched = Rc::new(Cell::new(false));
         let switched_cb = switched.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !switched_cb.replace(true)
                 && let Some(frame) = eval.frame_manager_mut().selected_frame_mut()
@@ -156,7 +158,9 @@ fn selected_window_change_inside_pre_redisplay_does_not_retry() {
         let mut eval = retry_fixture();
         let w2 = split_selected_window(&mut eval);
         eval.set_variable("retry-w2", w2);
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         eval.eval_str(
             "(progn
@@ -190,7 +194,9 @@ fn selected_window_change_inside_pre_redisplay_does_not_retry() {
 fn mid_pass_window_configuration_change_hook_selwin_retries_in_gnu_policy() {
     let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = retry_fixture();
-    eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+        accept_selected_frame(eval)
+    }));
     eval.eval_str("(redisplay t)").expect("warmup");
     reset_pre_args(&mut eval);
     let w2 = split_selected_window(&mut eval);
@@ -236,12 +242,14 @@ fn continuous_selected_window_flip_stops_at_end_of_pass_cap() {
             neovm_edit::emacs_core::display_metrics::WindowId(w1.as_window_id().expect("w1 id"));
         let w2_id =
             neovm_edit::emacs_core::display_metrics::WindowId(w2.as_window_id().expect("w2 id"));
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
         // Flip selected_window on every single pass: must stop at 1 + 16 = 17.
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
                 let target = if frame.selected_window == w1_id {
@@ -296,13 +304,15 @@ fn mid_pass_new_visible_frame_retries_with_all_windows_scope() {
             hidden.visibility = FrameVisibility::Invisible;
         }
 
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
         let revealed = Rc::new(Cell::new(false));
         let revealed_cb = revealed.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !revealed_cb.replace(true)
                 && let Some(frame) = eval.frame_manager_mut().get_mut(hidden_id)
@@ -383,14 +393,16 @@ fn mid_pass_non_top_tty_and_initial_frames_do_not_trigger_visible_count_retry() 
             .visibility = FrameVisibility::Invisible;
         assert_eq!(eval.visible_redisplay_frame_count(), 1);
 
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
         // Reveal the non-top TTY frame mid-pass: because it is not the
         // terminal's top frame, GNU frame_redisplay_p stays false and
         // number_of_visible_frames stays 1 -> no cause-52 retry.
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if let Some(frame) = eval.frame_manager_mut().get_mut(non_top_tty) {
                 frame.visibility = FrameVisibility::Visible;
@@ -424,7 +436,7 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
 
         let garbaged_once = Rc::new(Cell::new(false));
         let garbaged_cb = garbaged_once.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             if !garbaged_cb.replace(true) {
                 eval.set_frame_garbaged(frame_id);
                 return;
@@ -453,7 +465,7 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
         );
 
         reset_pre_args(&mut eval);
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             eval.set_frame_garbaged(frame_id);
         }));
         eval.eval_str("(progn (insert \"g\") (redisplay t))")
@@ -510,7 +522,7 @@ fn garbaged_cap_presents_all_remaining_frames_and_clears_garbaged() {
         let allocated_cb = allocated.clone();
         let presented_cb = presented.clone();
         let frames_cb = all_frames.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             for &fid in &frames_cb {
                 if allocated_cb.borrow_mut().insert(fid) {
                     eval.set_frame_garbaged(fid);
@@ -578,7 +590,9 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
         let mut eval = retry_fixture();
         eval.eval_str("(progn (insert \"abc\") (goto-char (point-min)))")
             .expect("seed text");
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
@@ -587,7 +601,7 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
         // dispnew.c:3241), triggering GNU xdisp.c:18054-18067 cause 50 retry -> count == 2.
         let redrew = Rc::new(Cell::new(false));
         let redrew_cb = redrew.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !redrew_cb.replace(true) {
                 let _ = eval.eval_str("(redraw-frame)");
@@ -607,7 +621,7 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
         reset_pre_args(&mut eval);
         let redrew2 = Rc::new(Cell::new(false));
         let redrew2_cb = redrew2.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !redrew2_cb.replace(true) {
                 let _ = eval.eval_str("(redraw-frame)");
@@ -642,7 +656,9 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
             let f = eval.frame_manager().get(frame_id).unwrap();
             (f.width, f.height)
         };
-        eval.redisplay_fn = Some(Box::new(|eval| accept_selected_frame(eval)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval)
+        }));
         eval.eval_str("(redisplay t)").expect("warmup");
         reset_pre_args(&mut eval);
 
@@ -652,7 +668,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         let sent_ack = Rc::new(Cell::new(false));
         let sent_ack_cb = sent_ack.clone();
         let tx_ack = tx.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !sent_ack_cb.replace(true) {
                 tx_ack
@@ -678,7 +694,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         let sent_noop = Rc::new(Cell::new(false));
         let sent_noop_cb = sent_noop.clone();
         let tx_noop = tx.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !sent_noop_cb.replace(true) {
                 tx_noop
@@ -703,7 +719,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         reset_pre_args(&mut eval);
         let resized_once = Rc::new(Cell::new(false));
         let resized_cb = resized_once.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
             accept_selected_frame(eval);
             if !resized_cb.replace(true) {
                 tx.send(crate::emacs_core::eval::keyboard::InputEvent::Resize {

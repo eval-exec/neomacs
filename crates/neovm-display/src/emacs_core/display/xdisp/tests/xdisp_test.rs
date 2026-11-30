@@ -12267,9 +12267,11 @@ fn frame_snapshot_display_debug_skips_forced_redisplay() {
     let mut eval = interactive_context();
     let redisplay_calls = Arc::new(AtomicUsize::new(0));
     let redisplay_calls_cb = Arc::clone(&redisplay_calls);
-    eval.redisplay_fn = Some(Box::new(move |_eval| {
-        redisplay_calls_cb.fetch_add(1, Ordering::SeqCst);
-    }));
+    eval.redisplay_fn = Some(neovm_eval::emacs_core::eval::redisplay_painting(
+        move |_eval| {
+            redisplay_calls_cb.fetch_add(1, Ordering::SeqCst);
+        },
+    ));
     eval.frame_snapshot_fn = Some(Box::new(|_eval, req| Ok(format!("{:?}", req.format))));
 
     // `'display-debug` must capture live state without forcing a fresh redisplay.

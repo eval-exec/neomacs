@@ -1130,7 +1130,9 @@ fn layout_invalidation_forces_redisplay_when_evaluator_signature_is_unchanged() 
     let redisplays = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&redisplays);
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
 
     eval.redisplay().expect("redisplay");
     eval.redisplay().expect("redisplay");
@@ -2742,7 +2744,7 @@ fn timed_read_preserves_idle_epoch_while_servicing_async_special_input() {
         delivered.send(()).expect("acknowledge queued delivery");
     });
     let mut release = Some(release);
-    eval.redisplay_fn = Some(Box::new(move |_| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         if let Some(release) = release.take() {
             // Synchronize with actual delivery rather than racing a sleep
             // against the read timeout. This guarantees delivery after the
@@ -2773,7 +2775,9 @@ fn timed_read_expired_deadline_still_runs_preliminary_redisplay() {
     let mut eval = crate::test_utils::new_context();
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&calls);
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
 
     // A zero timeout expires before the initial drain, without relying on
     // scheduling or adding a test hook to the production wait path.
@@ -2796,7 +2800,7 @@ fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
                         (setq vm-test-surface-error (list id error)))))"#,
     )
     .unwrap();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         eval.command_loop_mut()
             .keyboard
             .pending_input_events
@@ -2825,7 +2829,9 @@ fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
 fn timed_read_expired_deadline_pending_input_skips_preliminary_redisplay() {
     let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(Box::new(|_| panic!("pending input must preempt redisplay")));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
+        panic!("pending input must preempt redisplay")
+    }));
     eval.command_loop_mut()
         .keyboard
         .pending_input_events
@@ -2842,7 +2848,9 @@ fn timed_read_expired_deadline_respects_inhibit_redisplay() {
     let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str("(setq inhibit-redisplay t)").unwrap();
-    eval.redisplay_fn = Some(Box::new(|_| panic!("redisplay must remain inhibited")));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
+        panic!("redisplay must remain inhibited")
+    }));
     assert_eq!(
         eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
             .unwrap(),
@@ -2856,7 +2864,7 @@ fn timed_read_preserves_idle_epoch_during_preliminary_redisplay_service() {
     let mut eval = crate::test_utils::new_context();
     let queued = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = std::rc::Rc::clone(&queued);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         if !observed.replace(true) {
             eval.command_loop_mut()
                 .keyboard

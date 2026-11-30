@@ -76,12 +76,14 @@ impl AuxFixture {
 
         let prod_count = Rc::clone(&producer_calls);
         let prod_engine = Rc::clone(&engine);
-        eval.redisplay_fn = Some(Box::new(move |eval| {
-            prod_count.set(prod_count.get() + 1);
-            let mut eng = prod_engine.borrow_mut();
-            eng.layout_frame_rust(eval, frame);
-            activate_last_engine_presentation(eval, &eng, frame);
-        }));
+        eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+            move |eval| {
+                prod_count.set(prod_count.get() + 1);
+                let mut eng = prod_engine.borrow_mut();
+                eng.layout_frame_rust(eval, frame);
+                activate_last_engine_presentation(eval, &eng, frame);
+            },
+        ));
         eval.redisplay().expect("initial redisplay");
 
         let maint_engine = Rc::clone(&engine);
@@ -768,11 +770,13 @@ fn own_late_chrome_base_refuses_auxiliary_and_withdraws_without_dropping_pages()
         crate::font::metrics::test_catalog::layout_engine(),
     ));
     let prod_engine = Rc::clone(&engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        let mut eng = prod_engine.borrow_mut();
-        eng.layout_frame_rust(eval, frame);
-        activate_last_engine_presentation(eval, &eng, frame);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let mut eng = prod_engine.borrow_mut();
+            eng.layout_frame_rust(eval, frame);
+            activate_last_engine_presentation(eval, &eng, frame);
+        },
+    ));
     eval.redisplay().expect("initial own-late-chrome redisplay");
 
     // Prepare a valid worker page on the unmodified sibling window; meanwhile
@@ -967,11 +971,13 @@ fn auxiliary_export_reuses_unchanged_window_surface_and_short_circuits_duplicate
         crate::font::metrics::test_catalog::layout_engine(),
     ));
     let prod_engine = Rc::clone(&engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        let mut eng = prod_engine.borrow_mut();
-        eng.layout_frame_rust(eval, frame);
-        activate_last_engine_presentation(eval, &eng, frame);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let mut eng = prod_engine.borrow_mut();
+            eng.layout_frame_rust(eval, frame);
+            activate_last_engine_presentation(eval, &eng, frame);
+        },
+    ));
     eval.redisplay().expect("initial redisplay");
 
     let owner = DisplayWindowId::new(window.0 as i64);
@@ -1157,11 +1163,13 @@ fn auxiliary_only_window_does_not_renew_after_prepared_page_eviction() {
         crate::font::metrics::test_catalog::layout_engine(),
     ));
     let prod_engine = Rc::clone(&engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        let mut eng = prod_engine.borrow_mut();
-        eng.layout_frame_rust(eval, frame);
-        activate_last_engine_presentation(eval, &eng, frame);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let mut eng = prod_engine.borrow_mut();
+            eng.layout_frame_rust(eval, frame);
+            activate_last_engine_presentation(eval, &eng, frame);
+        },
+    ));
     eval.redisplay().expect("initial redisplay");
 
     let sibling_owner = DisplayWindowId::new(sibling.0 as i64);

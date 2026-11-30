@@ -279,6 +279,38 @@ struct SnapshotGeometryDoc<'a> {
     frames: Vec<SnapshotGeometryFrame<'a>>,
 }
 
+/// Run one frontend redisplay and report what it did (C4b-redisplay R4): a
+/// pass refused because another owner's pass or query held the engine is
+/// `Busy`, so the reader does not record a frame that never reached the
+/// screen; a pending mode-line non-local exit is `Aborted`.
+pub(crate) fn frontend_redisplay_outcome(
+    evaluator: &mut Context,
+    paint: impl FnOnce(&mut Context),
+) -> neovm_core::emacs_core::eval::RedisplayOutcome {
+    use neovm_core::emacs_core::eval::RedisplayOutcome;
+    let busy_before = with_display_runtime(evaluator, |runtime| runtime.busy_refusals());
+    paint(evaluator);
+    if evaluator.has_mode_line_display_flow() {
+        return RedisplayOutcome::Aborted;
+    }
+    let busy_after = with_display_runtime(evaluator, |runtime| runtime.busy_refusals());
+    if busy_after != busy_before {
+        RedisplayOutcome::Busy
+    } else {
+        RedisplayOutcome::Painted
+    }
+}
+
+/// The terminal runtime (capabilities, colour cells, `tty-color-desc`) is
+/// per OS thread and configured only on the thread that installed the TTY
+/// display (main's). A pass on another owner's thread would realize faces
+/// against an unconfigured terminal and write them into the World face table
+/// (C4b-redisplay R4 review S1). Until that runtime is reached through the
+/// World, such a pass reports Busy and main's next redisplay paints.
+pub(crate) fn tty_pass_off_display_thread(display_thread: std::thread::ThreadId) -> bool {
+    std::thread::current().id() != display_thread
+}
+
 /// Install the `neomacs--frame-snapshot` hook (`Context::frame_snapshot_fn`).
 ///
 /// Called by both frontends right where they install `redisplay_fn`; batch
@@ -524,9 +556,11 @@ mod display_debug_tests {
 
         let redisplay_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let rc = std::sync::Arc::clone(&redisplay_count);
-        eval.redisplay_fn = Some(Box::new(move |_| {
-            rc.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }));
+        eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+            move |_| {
+                rc.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
+        ));
 
         eval.eval_str("(progn (insert \"alpha\\nbeta\\ngamma\") (goto-char 9))")
             .expect("populate buffer");
@@ -715,7 +749,11 @@ fn install_window_layout_query_with_policy(
             let Some(runtime) = display_runtime(eval) else {
                 return neovm_core::window::WindowLayoutQueryOutcome::LayoutBusy;
             };
-            runtime.query_window_with_policy(eval, frame_id, window_id, scope, &policy)
+            if eval.world_redisplay_held_by_other() {
+                runtime.query_window_committed(eval, frame_id, window_id, scope)
+            } else {
+                runtime.query_window_with_policy(eval, frame_id, window_id, scope, &policy)
+            }
         })
         .expect("install the layout-query handler");
 }
@@ -908,10 +946,16 @@ pub(crate) fn install_headless_tty_redisplay(
     // and are the only valid destination for this redisplay.
     ensure_display_runtime(evaluator);
     let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
+    let display_thread = std::thread::current().id();
     evaluator.install_frontend_redisplay(move |eval: &mut Context| {
-        if let Some(render) = try_render_selected_auxiliary.as_mut() {
-            render(eval);
+        if tty_pass_off_display_thread(display_thread) {
+            return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
+        frontend_redisplay_outcome(eval, |eval| {
+            if let Some(render) = try_render_selected_auxiliary.as_mut() {
+                render(eval);
+            }
+        })
     });
     install_frame_snapshot_fn(evaluator);
     install_window_layout_query_fn(evaluator);
@@ -955,69 +999,75 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
     // char-cell grid.
     ensure_display_runtime(evaluator);
     let _ = with_display_runtime(evaluator, |runtime| runtime.disable_cosmic_metrics());
+    let display_thread = std::thread::current().id();
     evaluator.install_frontend_redisplay(move |eval: &mut Context| {
-        eval.setup_thread_locals();
-        // The selected frame determines the output device.  An explicit
-        // `make-terminal-frame' owns a separate TTY, so give its renderer the
-        // first opportunity and touch the primary stdout terminal only when
-        // the selected frame belongs there.
-        if try_render_selected_auxiliary
-            .as_mut()
-            .is_some_and(|render| render(eval))
-        {
-            return;
+        if tty_pass_off_display_thread(display_thread) {
+            return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
-        if !tty_init::is_primary_tty_active() {
-            return;
-        }
-        let mut pty_resized = false;
-        if let Some(size) = tty_init::query_terminal_size_cells_with(&terminal_size_query) {
-            let pty_size = (
-                u32::from(size.columns()) as usize,
-                u32::from(size.rows()) as usize,
-            );
-            if pty_size != last_pty_size {
-                last_pty_size = pty_size;
-                pty_resized = true;
+        frontend_redisplay_outcome(eval, |eval| {
+            eval.setup_thread_locals();
+            // The selected frame determines the output device.  An explicit
+            // `make-terminal-frame' owns a separate TTY, so give its renderer the
+            // first opportunity and touch the primary stdout terminal only when
+            // the selected frame belongs there.
+            if try_render_selected_auxiliary
+                .as_mut()
+                .is_some_and(|render| render(eval))
+            {
+                return;
             }
-        }
-        if force_full_redraw
-            .as_ref()
-            .is_some_and(|force| force.swap(false, Ordering::AcqRel))
-        {
-            tty_rif.force_redraw();
-        }
-        if let Some((root, children)) = run_tty_layout_tree(eval) {
-            let root_id = FrameId(root.frame_placement.frame().get());
-            // Mirror GNU `FrameCols(tty)` / `FrameRows(tty)` (`src/frame.c:1053,1088`):
-            // non-`pretend` `set-frame-size`/`width`/`height` updates the TTY
-            // device grid independently of the kernel PTY size until a real
-            // physical terminal resize arrives.
-            let (target_cols, target_rows) = if pty_resized {
-                last_pty_size
-            } else {
-                eval.frame_manager()
-                    .get(root_id)
-                    .and_then(|frame| frame.tty_device_size)
-                    .map_or(last_pty_size, |dev| (dev.cols as usize, dev.rows as usize))
-            };
-            if tty_rif.width() != target_cols || tty_rif.height() != target_rows {
-                tty_rif.resize(target_cols, target_rows);
+            if !tty_init::is_primary_tty_active() {
+                return;
             }
-            // Consume only physically prepared frames, after layout and just
-            // before repaint. Pending requests for unrendered devices remain
-            // Context-owned; no new frontend Lisp cache or TLS is introduced.
-            let mut full_redraw = eval.gnu_take_tty_frame_redraw(root_id);
-            for child in &children {
-                full_redraw |=
-                    eval.gnu_take_tty_frame_redraw(FrameId(child.frame_placement.frame().get()));
+            let mut pty_resized = false;
+            if let Some(size) = tty_init::query_terminal_size_cells_with(&terminal_size_query) {
+                let pty_size = (
+                    u32::from(size.columns()) as usize,
+                    u32::from(size.rows()) as usize,
+                );
+                if pty_size != last_pty_size {
+                    last_pty_size = pty_size;
+                    pty_resized = true;
+                }
             }
-            if full_redraw {
+            if force_full_redraw
+                .as_ref()
+                .is_some_and(|force| force.swap(false, Ordering::AcqRel))
+            {
                 tty_rif.force_redraw();
             }
-            let very_visible = very_visible_cursor(eval);
-            run_tty_rif_redisplay(&mut tty_rif, &root, &children, very_visible);
-        }
+            if let Some((root, children)) = run_tty_layout_tree(eval) {
+                let root_id = FrameId(root.frame_placement.frame().get());
+                // Mirror GNU `FrameCols(tty)` / `FrameRows(tty)` (`src/frame.c:1053,1088`):
+                // non-`pretend` `set-frame-size`/`width`/`height` updates the TTY
+                // device grid independently of the kernel PTY size until a real
+                // physical terminal resize arrives.
+                let (target_cols, target_rows) = if pty_resized {
+                    last_pty_size
+                } else {
+                    eval.frame_manager()
+                        .get(root_id)
+                        .and_then(|frame| frame.tty_device_size)
+                        .map_or(last_pty_size, |dev| (dev.cols as usize, dev.rows as usize))
+                };
+                if tty_rif.width() != target_cols || tty_rif.height() != target_rows {
+                    tty_rif.resize(target_cols, target_rows);
+                }
+                // Consume only physically prepared frames, after layout and just
+                // before repaint. Pending requests for unrendered devices remain
+                // Context-owned; no new frontend Lisp cache or TLS is introduced.
+                let mut full_redraw = eval.gnu_take_tty_frame_redraw(root_id);
+                for child in &children {
+                    full_redraw |= eval
+                        .gnu_take_tty_frame_redraw(FrameId(child.frame_placement.frame().get()));
+                }
+                if full_redraw {
+                    tty_rif.force_redraw();
+                }
+                let very_visible = very_visible_cursor(eval);
+                run_tty_rif_redisplay(&mut tty_rif, &root, &children, very_visible);
+            }
+        })
     });
     install_frame_snapshot_fn(evaluator);
     install_window_layout_query_with_policy(
@@ -1033,6 +1083,10 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
 #[cfg(test)]
 #[path = "tests/tty_mode_line_flow_test.rs"]
 mod tty_mode_line_flow_test;
+
+#[cfg(test)]
+#[path = "tests/worker_tty_redisplay_test.rs"]
+mod worker_tty_redisplay_test;
 
 // The display authority now lives in the World, not in carrier TLS: it holds
 // the layout caches and the font metrics service, never a Lisp `Value`, and is

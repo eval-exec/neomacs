@@ -82,7 +82,6 @@ impl FontDriver for YieldingDriver {
 }
 
 fn worker_shape(context: &mut Context) -> EvalResult {
-    context.adopt_frontend_seams();
     let outcome = context
         .with_font_driver(|eval, driver| driver.shape_gstring(eval, Value::NIL, Value::NIL))
         .expect("the worker's adopted driver");
@@ -94,12 +93,10 @@ fn worker_shape(context: &mut Context) -> EvalResult {
 }
 
 fn worker_query(context: &mut Context) -> EvalResult {
-    context.adopt_frontend_seams();
     Ok(Value::symbol(outcome_name(&query_once(context))))
 }
 
 fn worker_prepare(context: &mut Context) -> EvalResult {
-    context.adopt_frontend_seams();
     prepare_once(context)
 }
 
@@ -110,8 +107,7 @@ static Y_RUNS: AtomicUsize = AtomicUsize::new(0);
 /// redisplay seam as Y, then lend Y and park inside it until main's loan of
 /// the old seam has returned.
 fn worker_reregister_and_lend(context: &mut Context) -> EvalResult {
-    context.adopt_frontend_seams();
-    context.install_frontend_redisplay(|eval| {
+    context.install_frontend_redisplay_painting(|eval| {
         Y_RUNS.fetch_add(1, Ordering::SeqCst);
         eval.eval_str("(progn (setq r3-in-y t) (while (null r3-a-returned) (thread-yield)))")
             .unwrap();
@@ -133,6 +129,10 @@ fn green() -> Context {
     context.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "r3-worker-redisplay",
         worker_redisplay
+    )));
+    context.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
+        "r3-worker-without-frontend",
+        worker_without_frontend
     )));
     context.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "r3-worker-shape",
@@ -158,7 +158,7 @@ fn green() -> Context {
 }
 
 fn install_counting_frontend(context: &mut Context) {
-    context.install_frontend_redisplay(|_| {
+    context.install_frontend_redisplay_painting(|_| {
         REDISPLAYS.fetch_add(1, Ordering::SeqCst);
     });
     context.install_frontend_redisplay_prepare(|_, _| {
@@ -232,17 +232,17 @@ fn outcome_name(outcome: &WindowLayoutQueryOutcome) -> &'static str {
     }
 }
 
-/// A Green worker owns a fresh `Context` with every seam field empty. It
-/// adopts the World's seams and calls each once.
+/// A Green worker's `Context` holds forwarders to the World's seams from
+/// construction. It calls each once.
 fn worker_adopt_and_call(context: &mut Context) -> EvalResult {
-    assert!(context.redisplay_fn.is_none());
-    assert!(context.redisplay_prepare_fn.is_none());
-    assert!(context.font_driver.is_none());
+    // A Green owner adopts the World's seams at construction (R4).
+    assert!(context.redisplay_fn.is_some());
+    assert!(context.redisplay_prepare_fn.is_some());
+    assert!(context.font_driver.is_some());
     assert!(matches!(
         context.window_layout_query_adapter,
-        WindowLayoutQueryAdapter::Unavailable
+        WindowLayoutQueryAdapter::Ready(_)
     ));
-    context.adopt_frontend_seams();
 
     let before = REDISPLAYS.load(Ordering::SeqCst);
     redisplay_once(context);
@@ -271,7 +271,6 @@ fn worker_adopt_and_call(context: &mut Context) -> EvalResult {
 /// A worker's redisplay while main's seam is lent: report whether the real
 /// callback ran.
 fn worker_redisplay(context: &mut Context) -> EvalResult {
-    context.adopt_frontend_seams();
     let before = REDISPLAYS.load(Ordering::SeqCst);
     redisplay_once(context);
     Ok(Value::fixnum(
@@ -312,7 +311,7 @@ fn a_lent_seam_is_busy_to_another_owner_and_runs_once() {
     // Main's real redisplay yields the Baton to a worker mid-call, as a
     // fontification or hook running Lisp may. The worker's forwarder finds
     // the seam lent and does not run it.
-    main.install_frontend_redisplay(|eval| {
+    main.install_frontend_redisplay_painting(|eval| {
         REDISPLAYS.fetch_add(1, Ordering::SeqCst);
         let worker = eval
             .eval_str("(thread-join (make-thread (lambda () (r3-worker-redisplay))))")
@@ -362,7 +361,7 @@ fn a_lent_seam_is_busy_to_another_owner_and_runs_once() {
 #[test]
 fn a_seam_comes_back_after_its_call_unwinds() {
     let mut main = green();
-    main.install_frontend_redisplay(|_| {
+    main.install_frontend_redisplay_painting(|_| {
         if REDISPLAYS.fetch_add(1, Ordering::SeqCst) == 0 {
             panic!("first redisplay unwinds");
         }
@@ -378,9 +377,9 @@ fn a_seam_comes_back_after_its_call_unwinds() {
 #[test]
 fn installing_while_lent_replaces_the_seam() {
     let mut main = green();
-    main.install_frontend_redisplay(|eval| {
+    main.install_frontend_redisplay_painting(|eval| {
         REDISPLAYS.fetch_add(1, Ordering::SeqCst);
-        eval.install_frontend_redisplay(|_| {
+        eval.install_frontend_redisplay_painting(|_| {
             REDISPLAYS.fetch_add(100, Ordering::SeqCst);
         });
     });
@@ -392,24 +391,33 @@ fn installing_while_lent_replaces_the_seam() {
     assert_eq!(REDISPLAYS.load(Ordering::SeqCst), 101);
 }
 
-#[test]
-fn adopt_leaves_an_owner_without_a_frontend_untouched() {
-    let mut main = green();
-    main.adopt_frontend_seams();
-    assert!(main.redisplay_fn.is_none());
-    assert!(main.redisplay_prepare_fn.is_none());
-    assert!(main.font_driver.is_none());
+/// A Green owner built in a World without a frontend holds no display seam.
+fn worker_without_frontend(context: &mut Context) -> EvalResult {
+    assert!(context.redisplay_fn.is_none());
+    assert!(context.redisplay_prepare_fn.is_none());
+    assert!(context.font_driver.is_none());
     assert!(matches!(
-        main.window_layout_query_adapter,
+        context.window_layout_query_adapter,
         WindowLayoutQueryAdapter::Unavailable
     ));
+    Ok(Value::T)
+}
+
+#[test]
+fn a_worker_in_a_world_without_a_frontend_has_no_display() {
+    let mut main = green();
+    let value = main
+        .eval_str("(thread-join (make-thread (lambda () (r3-worker-without-frontend))))")
+        .unwrap();
+    assert_eq!(print_value(&value), "t");
+    assert!(main.redisplay_fn.is_none());
 }
 
 #[test]
 fn a_loan_returning_after_re_registration_never_overwrites_the_new_seam() {
     let mut main = green();
     // 1-2. Main lends X and parks inside it while a worker runs.
-    main.install_frontend_redisplay(|eval| {
+    main.install_frontend_redisplay_painting(|eval| {
         X_RUNS.fetch_add(1, Ordering::SeqCst);
         eval.eval_str(
             "(progn (setq r3-worker (make-thread (lambda () (r3-worker-reregister-and-lend)))) \
@@ -461,17 +469,17 @@ fn a_replaced_seam_drops_outside_the_registry_borrow() {
 
     // Replaced while Ready: `register` hands the old seam back to drop.
     let probe = RegistryProbe(cell);
-    main.install_frontend_redisplay(move |_| {
+    main.install_frontend_redisplay_painting(move |_| {
         let _ = &probe;
     });
-    main.install_frontend_redisplay(|_| {});
+    main.install_frontend_redisplay_painting(|_| {});
     assert_eq!(PROBE_DROPS.load(Ordering::SeqCst), 1);
 
     // Replaced while lent: the returning loan drops the superseded seam.
     let probe = RegistryProbe(cell);
-    main.install_frontend_redisplay(move |eval| {
+    main.install_frontend_redisplay_painting(move |eval| {
         let _ = &probe;
-        eval.install_frontend_redisplay(|_| {});
+        eval.install_frontend_redisplay_painting(|_| {});
     });
     redisplay_once(&mut main);
     assert_eq!(PROBE_DROPS.load(Ordering::SeqCst), 2);
@@ -500,9 +508,31 @@ fn shutdown_drops_the_seams_before_the_heap_is_reclaimed() {
     let mut context =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     let probe = HeapProbe;
-    context.install_frontend_redisplay(move |_| {
+    context.install_frontend_redisplay_painting(move |_| {
         let _ = &probe;
     });
     Box::new(context).shutdown().expect("orderly shutdown");
     assert_eq!(HEAP_PROBE_DROPS.load(Ordering::SeqCst), 1);
+}
+
+// C4b-redisplay R4. The redisplay rows need the display layer and live in
+// neovm-core (`worker_redisplay_test.rs`).
+
+#[test]
+fn the_host_service_marker_belongs_to_the_thread_that_drives_the_turn() {
+    let main = green();
+    let held = main
+        .enter_host_service_turn_for_test()
+        .expect("a started Green runtime");
+    assert!(main.in_host_service_turn(), "the driving thread is inside");
+    assert!(crate::emacs_core::eval::host_service_turn_active_here());
+    // A worker laying out on its own thread meanwhile is not inside the turn
+    // (R2 invariant I2 is a same-thread property).
+    let elsewhere = std::thread::spawn(crate::emacs_core::eval::host_service_turn_active_here)
+        .join()
+        .unwrap();
+    assert!(!elsewhere, "another OS thread is not inside main's turn");
+    drop(held);
+    assert!(!main.in_host_service_turn());
+    assert!(!crate::emacs_core::eval::host_service_turn_active_here());
 }

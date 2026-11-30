@@ -879,7 +879,8 @@ impl Context {
                 self.gnu_redisplay_hooks.mode_lines = PendingScope::None;
             }
         }
-        *self.last_redisplay_signature = Some(self.redisplay_signature());
+        let signature = self.redisplay_signature();
+        self.record_redisplay_signature(signature);
     }
 
     /// Whether a frame-level redisplay request is pending for `frame`
@@ -1441,6 +1442,22 @@ impl Context {
         if let Some(flow) = self.take_mode_line_display_flow() {
             return Err(flow);
         }
+        // GNU `redisplay_internal` returns at once while any thread's
+        // redisplay is in progress (xdisp.c:17369), before
+        // `pre-redisplay-function` or any other hook runs. The marker is
+        // World-wide and survives the owner's park inside a callback. A
+        // display seam another owner's call holds (an echo preparation parked
+        // in Lisp) is the same "display busy" state.
+        if self.frontend_display_lent_elsewhere() {
+            return Ok(Value::NIL);
+        }
+        let Some(scope) = super::frontend_seams::WorldRedisplayScope::enter(self) else {
+            return Ok(Value::NIL);
+        };
+        scope.context.redisplay_with_force_flow_marked(force)
+    }
+
+    fn redisplay_with_force_flow_marked(&mut self, force: bool) -> EvalResult {
         if !gnu_redisplay_hooks_enabled() {
             self.redisplay_with_force_legacy(force)?;
             return Ok(Value::NIL);
@@ -1473,7 +1490,7 @@ impl Context {
 struct RedisplayTransaction<'a> {
     eval: &'a mut Context,
     restrictions: Option<neovm_edit::buffer::buffer::OutermostRestrictionResetState>,
-    callback: Option<Box<dyn FnMut(&mut Context)>>,
+    callback: Option<Box<dyn FnMut(&mut Context) -> RedisplayOutcome>>,
     preparation: Option<Box<dyn FnMut(&mut Context, RedisplayMiniGeometryRequest) -> EvalResult>>,
     binding_count: usize,
 }
@@ -1633,9 +1650,10 @@ impl RedisplayTransaction<'_> {
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget =
                 MAX_GARBAGED_FRAME_RETRIES.saturating_sub(garbaged_frame_retries) as u8;
             self.callback = self.eval.redisplay_fn.take();
-            if let Some(callback) = self.callback.as_mut() {
-                callback(self.eval);
-            }
+            let outcome = self
+                .callback
+                .as_mut()
+                .map_or(RedisplayOutcome::Painted, |callback| callback(self.eval));
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
             if let Some(callback) = self.callback.take() {
                 self.eval.redisplay_fn = Some(callback);
@@ -1650,6 +1668,14 @@ impl RedisplayTransaction<'_> {
             if let Some(flow) = self.eval.gnu_redisplay_hooks.layout_flow.take() {
                 self.eval.no_safe_handled_frame = None;
                 return Err(flow);
+            }
+            if outcome != RedisplayOutcome::Painted {
+                // Busy (another owner holds the display) or aborted: end the
+                // call like an unaccepted pass, with no retry.
+                if let Some(frame) = self.eval.no_safe_handled_frame.take() {
+                    self.eval.settle_no_safe_handled_frame(frame);
+                }
+                return Ok(Value::NIL);
             }
             // GNU xdisp.c:17971-17973: if a redisplayable frame became garbaged
             // during the pass (e.g. toolkit toolbar/scrollbar realization or
@@ -1687,7 +1713,8 @@ impl RedisplayTransaction<'_> {
                 self.eval.echo_area_resize_exact_pending = false;
                 self.eval.gnu_redisplay_hooks.windows = PendingScope::None;
                 self.eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
-                *self.eval.last_redisplay_signature = Some(self.eval.redisplay_signature());
+                let signature = self.eval.redisplay_signature();
+                self.eval.record_redisplay_signature(signature);
             } else if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                 self.eval.settle_no_safe_handled_frame(frame);
             }

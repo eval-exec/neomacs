@@ -68,7 +68,7 @@ fn fixture() -> (Context, FrameId, WindowId, neovm_edit::buffer::BufferId) {
     eval.gnu_mark_frame_window_change(frame);
     crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(&mut eval)
         .expect("record inactive minibuffer");
-    eval.redisplay_fn = Some(Box::new(
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
         crate::test_utils::mock_redisplay::accept_all_frames,
     ));
     (eval, frame, mini, inactive)

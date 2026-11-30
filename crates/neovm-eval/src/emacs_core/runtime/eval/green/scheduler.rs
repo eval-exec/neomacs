@@ -1510,11 +1510,16 @@ pub(crate) struct Control {
     era_waiter_reused: std::sync::atomic::AtomicBool,
     /// Nesting depth of main's native host-service driver (`MainNativePump::run`).
     /// Non-zero exactly while main executes a host request for another owner
-    /// with its own Context parked. Layout must never run then: the display
-    /// pass's cursor-source observation is per-OS-thread dynamic scope and a
-    /// foreign walk on a parked pass's thread would corrupt it
-    /// (C4b-redisplay R2 invariant I2). Read by `Context::in_host_service_turn`.
+    /// with its own Context parked. Layout must never run then ON MAIN'S
+    /// THREAD: the display pass's cursor-source observation is per-OS-thread
+    /// dynamic scope and a foreign walk on a parked pass's thread would
+    /// corrupt it (C4b-redisplay R2 invariant I2). Workers holding the Baton
+    /// meanwhile lay out on their own threads. Read, with the driving thread,
+    /// by `Context::in_host_service_turn`.
     host_service_depth: std::sync::atomic::AtomicU32,
+    /// The OS thread that drives this runtime's host-service turns (main's),
+    /// recorded at its first turn.
+    host_service_driver: std::sync::OnceLock<std::thread::ThreadId>,
     /// Counts Acquire loads of the keeper's ring-waiter word at Green switch
     /// points (QB2 condition: stays 0 on a Baton-only World).
     #[cfg(test)]
@@ -1533,15 +1538,77 @@ impl std::fmt::Debug for Control {
 }
 
 /// Process-wide count of host-service drives in progress, mirrored from every
-/// runtime's `Control::host_service_depth`. Writers of the display pass's
-/// per-OS-thread observation have no `Context` to ask, so they check this
-/// instead (C4b-redisplay R2 I2). A plain static atomic, not a thread-local.
+/// runtime's `Control::host_service_depth`. The fast path of
+/// [`host_service_turn_active_here`]: zero means no thread is driving one.
 static HOST_SERVICE_TURNS_ANYWHERE: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
-/// Whether any runtime in this process is driving a host-service turn.
-pub(crate) fn host_service_turn_active_anywhere() -> bool {
-    HOST_SERVICE_TURNS_ANYWHERE.load(std::sync::atomic::Ordering::Acquire) != 0
+/// The OS threads driving a host-service turn: a lock-free table of
+/// `(thread token, nesting depth)` slots, read only while
+/// [`HOST_SERVICE_TURNS_ANYWHERE`] is non-zero. Only the thread named by a
+/// slot changes that slot's depth; other threads only claim empty slots. No
+/// new TLS: the token is derived from `ThreadId` on demand.
+const HOST_SERVICE_SLOTS: usize = 16;
+#[allow(clippy::declare_interior_mutable_const)]
+const EMPTY_SLOT: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU32) = (
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU32::new(0),
+);
+static HOST_SERVICE_THREADS: [(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU32);
+    HOST_SERVICE_SLOTS] = [EMPTY_SLOT; HOST_SERVICE_SLOTS];
+
+/// A non-zero token for THREAD. `DefaultHasher::new()` has fixed keys, so
+/// the token is stable for the process; `ThreadId`s are never reused.
+fn host_service_thread_token(thread: std::thread::ThreadId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    thread.hash(&mut hasher);
+    hasher.finish() | 1
+}
+
+/// Whether THIS OS thread is driving a host-service turn.
+///
+/// I2 is a same-thread property: a display pass parked on main's stack keeps
+/// its cursor-source observation in main's thread-local scope, so only layout
+/// on that thread could corrupt it. A Green worker lays out on its own thread
+/// while main drives the pump and hands the Baton out, so a World-wide marker
+/// would refuse a sound worker pass (C4b-redisplay R4).
+pub(crate) fn host_service_turn_active_here() -> bool {
+    use std::sync::atomic::Ordering;
+    if HOST_SERVICE_TURNS_ANYWHERE.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let token = host_service_thread_token(std::thread::current().id());
+    HOST_SERVICE_THREADS.iter().any(|(slot, depth)| {
+        slot.load(Ordering::Acquire) == token && depth.load(Ordering::Acquire) != 0
+    })
+}
+
+fn note_host_service_thread(thread: std::thread::ThreadId, entering: bool) {
+    use std::sync::atomic::Ordering;
+    let token = host_service_thread_token(thread);
+    if let Some((slot, depth)) = HOST_SERVICE_THREADS
+        .iter()
+        .find(|(slot, _)| slot.load(Ordering::Acquire) == token)
+    {
+        if entering {
+            depth.fetch_add(1, Ordering::AcqRel);
+        } else if depth.fetch_sub(1, Ordering::AcqRel) == 1 {
+            slot.store(0, Ordering::Release);
+        }
+        return;
+    }
+    assert!(entering, "a host-service scope leaves a thread it entered");
+    for (slot, depth) in &HOST_SERVICE_THREADS {
+        if slot
+            .compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            depth.store(1, Ordering::Release);
+            return;
+        }
+    }
+    panic!("more than {HOST_SERVICE_SLOTS} OS threads drive host-service turns at once");
 }
 
 /// Scope of one native host-service drive on main; see
@@ -1550,10 +1617,14 @@ pub(crate) fn host_service_turn_active_anywhere() -> bool {
 #[must_use]
 pub(crate) struct HostServiceTurnScope<'control> {
     control: &'control Control,
+    /// The OS thread that entered; the scope leaves it even when a
+    /// test-support holder drops the scope elsewhere.
+    thread: std::thread::ThreadId,
 }
 
 impl Drop for HostServiceTurnScope<'_> {
     fn drop(&mut self) {
+        note_host_service_thread(self.thread, false);
         self.control
             .host_service_depth
             .fetch_sub(1, std::sync::atomic::Ordering::Release);
@@ -1565,23 +1636,43 @@ impl Control {
     /// Enter main's native host-service drive. Nested drives (a pump wake that
     /// carries another service turn) stack.
     pub(crate) fn enter_host_service_turn(&self) -> HostServiceTurnScope<'_> {
+        let thread = std::thread::current().id();
+        let driver = *self.host_service_driver.get_or_init(|| thread);
+        debug_assert_eq!(
+            driver, thread,
+            "one OS thread drives this runtime's host service"
+        );
+        note_host_service_thread(thread, true);
         self.host_service_depth
             .fetch_add(1, std::sync::atomic::Ordering::Acquire);
         HOST_SERVICE_TURNS_ANYWHERE.fetch_add(1, std::sync::atomic::Ordering::Acquire);
-        HostServiceTurnScope { control: self }
+        HostServiceTurnScope {
+            control: self,
+            thread,
+        }
     }
 
-    /// Re-adopt a scope whose guard was forgotten (test-support holder only).
+    /// Re-adopt a scope whose guard was forgotten on THREAD (test-support
+    /// holder only).
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn adopt_host_service_turn(&self) -> HostServiceTurnScope<'_> {
-        HostServiceTurnScope { control: self }
+    pub(crate) fn adopt_host_service_turn(
+        &self,
+        thread: std::thread::ThreadId,
+    ) -> HostServiceTurnScope<'_> {
+        HostServiceTurnScope {
+            control: self,
+            thread,
+        }
     }
 
-    /// Whether main is currently driving a host-service turn for this runtime.
+    /// Whether this OS thread is driving a host-service turn for this
+    /// runtime: the depth is non-zero and this is the thread that drives it
+    /// (stored per runtime; only main drives one).
     pub(crate) fn in_host_service_turn(&self) -> bool {
         self.host_service_depth
             .load(std::sync::atomic::Ordering::Acquire)
             != 0
+            && self.host_service_driver.get() == Some(&std::thread::current().id())
     }
 
     #[cfg(test)]

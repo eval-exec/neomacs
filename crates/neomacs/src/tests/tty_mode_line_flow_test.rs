@@ -68,7 +68,7 @@ fn tty_child_mode_line_throw_discards_staged_presentations_before_activation() {
              (set-buffer original)))",
     )
     .expect("install and invalidate the throwing child mode line");
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(|eval| {
         assert!(
             run_tty_layout_tree(eval).is_none(),
             "a child exit aborts the tree"

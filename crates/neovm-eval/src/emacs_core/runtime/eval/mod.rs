@@ -3740,10 +3740,12 @@ pub struct Context {
     /// `neomacs-bin` sets this callback to run the layout engine and send
     /// the resulting `FrameGlyphBuffer` to the render thread.
     ///
-    /// `None` in batch mode (no display).
+    /// `None` in batch mode (no display). The callback reports whether it
+    /// painted ([`RedisplayOutcome`]); readers record the displayed state
+    /// only for a painted frame (C4b-redisplay R4).
     #[allow(clippy::type_complexity)]
     // frontend callback seam avoids a core/layout dependency cycle
-    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self)>>,
+    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self) -> RedisplayOutcome>>,
     /// First non-local mode-line exit deferred across the frontend's void
     /// redisplay callback. Each Context belongs to one mutator at a time;
     /// independent mutators own independent slots. Flow owns its payload's
@@ -7621,6 +7623,11 @@ pub mod case_tables;
 pub mod display_query_hooks;
 pub mod font_shape;
 pub(crate) mod frontend_seams;
+pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
+#[cfg(any(test, feature = "test-support"))]
+pub use frontend_seams::{
+    redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,
+};
 mod gc_pacing;
 mod green_select;
 pub mod hooks_proof;
@@ -7686,7 +7693,7 @@ pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]
-pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_anywhere};
+pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_here};
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};

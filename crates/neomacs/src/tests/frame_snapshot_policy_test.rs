@@ -78,7 +78,7 @@ fn fixture(gnu: bool) -> SnapshotFixture {
     }
     // This is the production Context transaction's native frontend callback:
     // it visits only the selected visible frame tree and accepts its output.
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(|eval| {
         let _ = run_tty_layout_tree(eval);
     }));
     install_frame_snapshot_fn(&mut eval);

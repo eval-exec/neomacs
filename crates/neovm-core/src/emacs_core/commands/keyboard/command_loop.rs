@@ -139,6 +139,13 @@ impl CommandLoopHost for Context {
             self.command_loop_mut().running = true;
         }
 
+        // GNU `recursive_edit_1` (keyboard.c:729-739): a recursive edit or
+        // minibuffer read entered from inside redisplay (Edebug of a
+        // fontification function, a `read-string` in a redisplay hook) must
+        // be able to redisplay, so `redisplaying_p` is cleared and not
+        // restored; the interrupted redisplay unwinds through `exit`.
+        self.release_world_redisplay_marker();
+
         if increment_depth {
             self.command_loop_mut().recursive_depth += 1;
             // GNU Frecursive_edit raises update_mode_lines after entering.

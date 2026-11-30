@@ -104,7 +104,7 @@ fn check_old_selected_window_after_gui_startup() {
     eval.set_display_host(Box::new(initial_host()));
     // Supply the frontend callback so public redisplay enters its ordinary
     // window-change pass. This test checks Lisp observations, not hook records.
-    eval.redisplay_fn = Some(Box::new(|_| {}));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
 
     let before = eval.eval_str(
         r#"(progn
