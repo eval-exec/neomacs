@@ -1934,6 +1934,14 @@ impl WindowOutputEmitter {
         self.geometry.note_row_terminator(terminator)
     }
 
+    pub(crate) fn note_current_row_line_number_cols(&mut self, cols: usize) {
+        self.geometry.note_current_row_line_number_cols(cols)
+    }
+
+    pub(crate) fn note_window_line_number_cols(&mut self, cols: i64) {
+        self.geometry.note_window_line_number_cols(cols)
+    }
+
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_display_point(
@@ -2174,10 +2182,11 @@ impl WindowOutputEmitter {
         y: f32,
         x: f32,
     ) {
+        let output_col = col.saturating_add(self.geometry.current_row_line_number_cols());
         self.move_output_to(
             evaluator,
             self.geometry.text_row_base + row as i64,
-            col as i64,
+            output_col as i64,
             (y - self.geometry.window_top).round() as i64,
             (x - self.geometry.text_x).round() as i64,
         );
@@ -2334,6 +2343,7 @@ impl WindowOutputEmitter {
             rows: prepared_rows.rows,
             eob_overlay_motion,
             trailing_newline_ascent: prepared_rows.trailing_newline_ascent,
+            line_number_cols: prepared_rows.line_number_cols,
             buffer_modiff,
             layout_freshness,
             window_end_record: None,

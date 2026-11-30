@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-const CASES: usize = 41;
+const CASES: usize = 47;
 
 fn observe(
     root: &Path,

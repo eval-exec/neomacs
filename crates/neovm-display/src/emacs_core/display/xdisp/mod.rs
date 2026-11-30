@@ -10476,11 +10476,14 @@ impl DisplayVectorRewalk {
 /// drawn glyph -- the left-truncation mark and the visible part of a
 /// character straddling the hscroll edge -- are whole columns.
 fn row_gutter_x(snapshot: &WindowDisplaySnapshot, row: i64, column_width: i64) -> i64 {
+    let lnum_cols = snapshot.line_number_cols;
     snapshot
         .iter_row_points(row)
         .filter(|point| point.role.is_position())
         .min_by_key(|point| point.col)
-        .map_or(0, |point| point.x - point.col * column_width)
+        .map_or(0, |point| {
+            point.x - point.col.saturating_sub(lnum_cols) * column_width
+        })
 }
 
 /// The previous position as `DisplayVectorRewalk::reported_x' needs it.
@@ -10898,12 +10901,13 @@ fn live_position_visibility_with_snapshot(
                         }
                         if let (Some(first), Some(last)) = (first_on_row, last_on_row) {
                             let mut combined = last;
-                            combined.col = first.col;
+                            combined.col = first.col.saturating_sub(snapshot.line_number_cols);
                             Some(PreviousPoint::from_display_point(&combined, hidden))
                         } else {
-                            snapshot
-                                .point_for_buffer_pos(previous)
-                                .map(|prev| PreviousPoint::from_display_point(&prev, hidden))
+                            snapshot.point_for_buffer_pos(previous).map(|mut prev| {
+                                prev.col = prev.col.saturating_sub(snapshot.line_number_cols);
+                                PreviousPoint::from_display_point(&prev, hidden)
+                            })
                         }
                     },
                 )
@@ -12735,10 +12739,12 @@ impl TextAreaClick {
         // glyph's horizontal span lands on `it.current_x == click_x` (`dx = 0`)
         // while clicks left of the glyph (e.g. in the line-number gutter) or on
         // EOL/EOB boundaries still report `click_x - glyph_x`.
-        let dx = if self.x == 0 && metrics.x > 0 {
-            // GNU `move_it_in_display_line` exits at `it.current_x >= to_x`
-            // before producing the line-number prefix when `to_x == 0`, so
-            // clicking column 0 of a line-numbered row reports `dx = 0`.
+        // GNU `move_it_in_display_line_to` (`src/xdisp.c:10185`) skips
+        // `maybe_produce_line_number` when `to_x == it->first_visible_x`
+        // (`self.x == 0`), so clicking x=0 of a line-numbered row stops before
+        // the gutter with both `dx = 0` and `col = 0`.
+        let at_gutter_col0 = self.x == 0 && metrics.x > 0;
+        let dx = if at_gutter_col0 {
             0
         } else if tty_cell_grid
             && point.role == crate::window::DisplayPointRole::Glyph
@@ -12749,12 +12755,17 @@ impl TextAreaClick {
         } else {
             self.x.saturating_sub(metrics.x)
         };
+        let col = if at_gutter_col0 {
+            0
+        } else {
+            point.column_for_click(self.x, self.column_width)
+        };
         ExactVisibleMetrics {
             x: self.x,
             y: self.y,
             dx,
             dy: self.y.saturating_sub(metrics.y),
-            col: point.column_for_click(self.x, self.column_width),
+            col,
             ..metrics
         }
     }
@@ -12764,19 +12775,27 @@ impl TextAreaClick {
         metrics: ExactVisibleMetrics,
         point: crate::window::geometry::SnapshotPointGeometry,
     ) -> ExactVisibleMetrics {
-        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`):
-        // `*dx = to_x - it.current_x; *dy = *y - it.current_y;`.
-        let dx = if self.x == 0 && metrics.x > 0 {
+        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`) and
+        // `move_it_in_display_line_to` (`src/xdisp.c:10185`): when `to_x == 0`
+        // (`self.x == 0`) on a line-numbered row, GNU skips
+        // `maybe_produce_line_number`, so both `dx` and `col` are 0.
+        let at_gutter_col0 = self.x == 0 && metrics.x > 0;
+        let dx = if at_gutter_col0 {
             0
         } else {
             self.x.saturating_sub(metrics.x)
+        };
+        let col = if at_gutter_col0 {
+            0
+        } else {
+            point.column_for_click(self.x, self.column_width)
         };
         ExactVisibleMetrics {
             x: self.x,
             y: self.y,
             dx,
             dy: self.y.saturating_sub(metrics.y),
-            col: point.column_for_click(self.x, self.column_width),
+            col,
             ..metrics
         }
     }

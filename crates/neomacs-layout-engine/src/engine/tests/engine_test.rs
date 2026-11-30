@@ -40239,25 +40239,33 @@ fn layout_frame_rust_control_char_points_count_the_line_number_gutter_once() {
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(3));
         };
         let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
-        let gutter = trace
+        let (gutter, gutter_cols) = trace
             .points
             .iter()
             .find(|point| point.row == 1)
-            .map(|point| point.x)
+            .map(|point| (point.x, point.col))
             .expect("first point of row 1");
         let points: Vec<(i64, i64, i64)> = trace
             .points
             .iter()
             .filter(|point| point.row == 1)
-            .map(|point| (point.x - gutter, point.col, point.width))
+            .map(|point| (point.x - gutter, point.col - gutter_cols, point.width))
             .collect();
-        (gutter, points)
+        (gutter, gutter_cols, points)
     };
     for text in ["a\n{\rx\nB\n", "a\n{\u{1}\tx\nB\n"] {
-        let (plain_gutter, plain) = row_points(text, false);
-        let (gutter, numbered) = row_points(text, true);
+        let (plain_gutter, plain_cols, plain) = row_points(text, false);
+        let (gutter, gutter_cols, numbered) = row_points(text, true);
         assert_eq!(plain_gutter, 0, "{text:?}: no gutter without line numbers");
+        assert_eq!(
+            plain_cols, 0,
+            "{text:?}: no gutter cols without line numbers"
+        );
         assert!(gutter > 0, "{text:?}: line numbers reserve a gutter");
+        assert!(
+            gutter_cols > 0,
+            "{text:?}: line numbers advance col by gutter cols"
+        );
         assert_eq!(
             numbered, plain,
             "{text:?}: with line numbers every point must move by the gutter once"
@@ -40287,24 +40295,26 @@ fn layout_frame_rust_display_string_points_count_the_line_number_gutter_once() {
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(3));
         };
         let trace = layout_trace_with_buffer_setup("a\n{Zx\nB\n", 360, 180, setup);
-        let gutter = trace
+        let (gutter, gutter_cols) = trace
             .points
             .iter()
             .find(|point| point.row == 1)
-            .map(|point| point.x)
+            .map(|point| (point.x, point.col))
             .expect("first point of row 1");
         let points: Vec<(i64, i64, i64)> = trace
             .points
             .iter()
             .filter(|point| point.row == 1)
-            .map(|point| (point.x - gutter, point.col, point.width))
+            .map(|point| (point.x - gutter, point.col - gutter_cols, point.width))
             .collect();
-        (gutter, points)
+        (gutter, gutter_cols, points)
     };
-    let (plain_gutter, plain) = row_points(false);
-    let (gutter, numbered) = row_points(true);
+    let (plain_gutter, plain_cols, plain) = row_points(false);
+    let (gutter, gutter_cols, numbered) = row_points(true);
     assert_eq!(plain_gutter, 0);
+    assert_eq!(plain_cols, 0);
     assert!(gutter > 0, "line numbers reserve a gutter");
+    assert!(gutter_cols > 0, "line numbers advance col by gutter cols");
     assert_eq!(numbered, plain, "every point must move by the gutter once");
 }
 
@@ -40341,13 +40351,15 @@ fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
             .collect::<Vec<_>>()
     };
     let column = 8;
-    // The gutter on an unscrolled numbered row is its first glyph's x.
-    let gutter = row_points("a\nxyz\nB\n", 0, true)
+    // The gutter on an unscrolled numbered row is its first glyph's (x, col).
+    let (gutter, gutter_cols) = row_points("a\nxyz\nB\n", 0, true)
         .iter()
-        .find(|point| point.role.is_position() && point.col == 0)
-        .map(|point| point.x)
+        .filter(|point| point.role.is_position())
+        .min_by_key(|point| point.col)
+        .map(|point| (point.x, point.col))
         .expect("first glyph of an unscrolled numbered row");
     assert!(gutter > 0, "line numbers reserve a gutter");
+    assert_eq!(gutter_cols, gutter / column, "gutter col matches gutter px");
     for (text, hscroll) in [
         ("a\n{\rabcdef\nB\n", 1),
         ("a\n{\rabcdef\nB\n", 2),
@@ -40355,7 +40367,7 @@ fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
         ("a\n\r\rabcdef\nB\n", 1),
         ("a\nabc{\rx\nB\n", 3),
     ] {
-        for (lnum, expected) in [(false, 0), (true, gutter)] {
+        for (lnum, expected, lnum_cols) in [(false, 0, 0), (true, gutter, gutter_cols)] {
             let points = row_points(text, hscroll, lnum);
             let first = points
                 .iter()
@@ -40363,7 +40375,7 @@ fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
                 .min_by_key(|point| point.col)
                 .expect("a drawn glyph on the hscrolled row");
             assert_eq!(
-                first.x - first.col * column,
+                first.x - (first.col - lnum_cols) * column,
                 expected,
                 "{text:?} hscroll {hscroll} lnum {lnum}: cells before the first drawn \
                  glyph must be whole columns after the gutter: {points:?}"
@@ -40424,8 +40436,8 @@ fn hscrolled_line_number_overlaid_marker_names_first_visible_position() {
                 "newline slot should sit right after the 24px line-number gutter: {row0:?}"
             );
             assert_eq!(
-                newline_slot.col, 0,
-                "newline slot should start at body col 0 after the gutter: {row0:?}"
+                newline_slot.col, 3,
+                "newline slot should include the 3-column line-number gutter (GNU it.hpos): {row0:?}"
             );
         }
     }

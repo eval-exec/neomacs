@@ -732,28 +732,11 @@ impl CursorVisualColumnResolutionRequest {
             .fold(0_u16, |cols, glyph| {
                 cols.saturating_add(glyph.materialized_slot_span())
             });
-        // Depending on the output backend, GNU's structural line-number prefix
-        // can be materialized at the front of TEXT_AREA instead of in the
-        // separate LeftMargin area. These leading redisplay marks advance the
-        // matrix slot but not the live row-output cursor captured from buffer
-        // text.
-        let mut leading_mark_cols = 0_u16;
-        for glyph in &row.glyphs[GlyphArea::Text.index()] {
-            match glyph {
-                glyph if glyph.padding => continue,
-                glyph if matches!(glyph.provenance, GlyphProvenance::Mark) => {
-                    leading_mark_cols =
-                        leading_mark_cols.saturating_add(glyph.materialized_slot_span());
-                }
-                _ => break,
-            }
-        }
-        // A truncation marker replacing a buffer glyph keeps its column and
-        // advance: unlike structural Mark glyphs it is not an inserted prefix.
-        let output_col = display_slot
-            .col()
-            .saturating_sub(left_margin_cols)
-            .saturating_sub(leading_mark_cols);
+        // `output_col` is the column within `TEXT_AREA` (GNU `it.hpos`), so it
+        // excludes `LeftMargin` while keeping `TEXT_AREA` prefixes such as
+        // `display-line-numbers` (`maybe_produce_line_number`,
+        // `src/xdisp.c:25717-25730`) and `DisplayPointSnapshot::col` aligned.
+        let output_col = display_slot.col().saturating_sub(left_margin_cols);
         let row = u32::try_from(self.row).ok()?;
         Some(ResolvedCursorCoordinatePair {
             window_id: DisplayWindowId::new(self.window_id),

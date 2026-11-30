@@ -289,7 +289,12 @@ fn snapshot_target_pos_on_row(
     cols: Option<i64>,
     wrap: LineWrap,
 ) -> Option<LispCharPos1> {
-    let Some(target_col) = cols.map(|col| col.max(0)) else {
+    // GNU `vertical-motion` (`src/indent.c:2463-2466`) adds `lnum_pixel_width`
+    // to `to_x` so Lisp column 0 targets the first text column after the
+    // line-number gutter, whereas `DisplayPointSnapshot::col` includes the
+    // gutter (`it.hpos`).
+    let Some(target_col) = cols.map(|col| col.max(0).saturating_add(snapshot.line_number_cols))
+    else {
         return row.start_buffer_pos;
     };
     row_goal_stops(snapshot, row, wrap)

@@ -60,6 +60,8 @@ pub(super) struct WindowRowGeometry {
     current_row_terminator: Option<DisplayRowTerminator>,
     current_row_progress: Option<CurrentRowProgress>,
     last_newline_ascent: Option<i64>,
+    current_row_line_number_cols: usize,
+    line_number_cols: i64,
 }
 
 impl WindowRowGeometry {
@@ -85,6 +87,8 @@ impl WindowRowGeometry {
             current_row_terminator: None,
             current_row_progress: None,
             last_newline_ascent: None,
+            current_row_line_number_cols: 0,
+            line_number_cols: 0,
         }
     }
 
@@ -153,6 +157,7 @@ impl WindowRowGeometry {
             body_origin_y,
         );
         prepared.trailing_newline_ascent = self.last_newline_ascent;
+        prepared.line_number_cols = self.line_number_cols;
         prepared
     }
 
@@ -248,7 +253,11 @@ impl WindowRowGeometry {
             if row.start_buffer_pos.is_none() {
                 continue;
             }
-            row.start_col = 0;
+            row.start_col = if row.start_x > 0 {
+                self.line_number_cols
+            } else {
+                0
+            };
             if row.end_x == row.start_x {
                 row.end_col = row.start_col;
             }
@@ -425,6 +434,7 @@ impl WindowRowGeometry {
         y: i64,
         x: i64,
     ) {
+        self.current_row_line_number_cols = 0;
         self.current_row_progress = Some(CurrentRowProgress {
             display_row_index,
             row,
@@ -434,6 +444,29 @@ impl WindowRowGeometry {
             start_col: col,
             start_x: x,
         });
+    }
+
+    pub(super) fn current_row_line_number_cols(&self) -> usize {
+        self.current_row_line_number_cols
+    }
+
+    pub(super) fn note_window_line_number_cols(&mut self, cols: i64) {
+        self.line_number_cols = self.line_number_cols.max(cols.max(0));
+    }
+
+    /// Record the glyph column count of the line-number prefix rendered in
+    /// `TEXT_AREA` for the current row (GNU `maybe_produce_line_number`,
+    /// `src/xdisp.c:25717-25730`).
+    pub(super) fn note_current_row_line_number_cols(&mut self, cols: usize) {
+        self.current_row_line_number_cols = cols;
+        self.line_number_cols = self.line_number_cols.max(cols as i64);
+        if let Some(progress) = self.current_row_progress.as_mut()
+            && progress.col == 0
+        {
+            let gutter = cols as i64;
+            progress.start_col = gutter;
+            progress.col = gutter;
+        }
     }
 
     pub(super) fn update_current_row_progress(&mut self, row: i64, col: i64, y: i64, x: i64) {
@@ -639,7 +672,7 @@ impl WindowRowGeometry {
             width,
             height,
             self.text_row_base + row as i64,
-            col,
+            col.saturating_add(self.current_row_line_number_cols),
         );
     }
 

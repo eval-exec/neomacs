@@ -3136,6 +3136,13 @@ pub struct WindowDisplaySnapshot {
     /// row (GNU `it.ascent` carried into the trailing empty EOB row after a
     /// final newline, `src/xdisp.c:2099, 11206`).
     pub trailing_newline_ascent: Option<i64>,
+    /// Number of glyph columns reserved in `TEXT_AREA` for the line-number
+    /// prefix on rows that render one (GNU `maybe_produce_line_number`,
+    /// `src/xdisp.c:25717-25730`).  `DisplayPointSnapshot::col` includes this
+    /// prefix so `posn-actual-col-row` and `TEXT_AREA` matrix lookups match
+    /// GNU `it.hpos`, while body-relative queries (`vertical-motion`,
+    /// display-vector rewalk) subtract it.
+    pub line_number_cols: i64,
     /// The displayed buffer's `modified_tick` when this snapshot was produced.
     /// The snapshot is a redisplay cache; a display primitive that reads it
     /// (e.g. `vertical-motion` with a column target) must treat it as valid
@@ -4695,6 +4702,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.rows == other.rows
             && self.eob_overlay_motion == other.eob_overlay_motion
             && self.trailing_newline_ascent == other.trailing_newline_ascent
+            && self.line_number_cols == other.line_number_cols
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
             && self.window_end_record == other.window_end_record
@@ -4724,6 +4732,7 @@ impl Default for WindowDisplaySnapshot {
             rows: Vec::new(),
             eob_overlay_motion: EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
+            line_number_cols: 0,
             buffer_modiff: None,
             layout_freshness: None,
             posn_matrix: None,
