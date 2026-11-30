@@ -10864,8 +10864,18 @@ fn process_network_interface_and_signal_runtime_surface() {
            ;; the host's first IPv4 interface stands in for the old
            ;; hard-coded "lo", a Linux-only name.  On a host with no IPv4
            ;; interface the dependent probes are skipped rather than failing.
+           ;; Pick the SHORTEST IPv4 interface name, not the first: the
+           ;; NUL-truncation probe below appends two bytes, and GNU's
+           ;; Fnetwork_interface_info signals "Interface name too long" once
+           ;; SBYTES >= sizeof ifr_name (IFNAMSIZ = 16).  A docker bridge
+           ;; (`br-' + 12 hex = 15 bytes) listed first made the probe signal
+           ;; on GNU 31.1 too (2026-11-30), so the choice was host-dependent.
            (let* ((ifname (and (fboundp 'network-interface-list)
-                               (car (car (network-interface-list nil 'ipv4))))))
+                               (let ((best nil))
+                                 (dolist (entry (network-interface-list nil 'ipv4) best)
+                                   (when (or (null best)
+                                             (< (length (car entry)) (length best)))
+                                     (setq best (car entry))))))))
              (list
               (format-network-address [127 0 0 1 80])
               (format-network-address [127 0 0 1 80] t)
@@ -10990,6 +11000,9 @@ fn process_network_interface_and_signal_runtime_surface() {
                     (and (= (length addr) (length bc))
                          (= (length addr) (length mask)))))
               (or (null ifname)
+                  ;; IFNAME + NUL + "x" must stay below IFNAMSIZ bytes, else
+                  ;; GNU signals "Interface name too long" before truncating.
+                  (>= (string-bytes ifname) 14)
                   (equal (network-interface-info (concat ifname (string 0) "x"))
                          (network-interface-info ifname)))
               (condition-case err (network-interface-info nil) (error err))
