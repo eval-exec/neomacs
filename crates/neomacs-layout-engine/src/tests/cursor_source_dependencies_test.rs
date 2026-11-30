@@ -570,3 +570,36 @@ fn capture_and_pause_leave_no_observation_after_unwind() {
     assert!(sealed.unchanged());
     assert!(no_active_observation());
 }
+
+/// R2 amendment §8, invariant I2 tripwire: a producer walk refuses to start
+/// while main drives a host-service turn, and starts normally once the turn
+/// ends. Without the check a foreign walk on main's thread would nest its
+/// observation over a display pass parked there.
+#[test]
+fn capture_refuses_to_begin_inside_a_host_service_turn() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    context
+        .eval_str("(thread-join (make-thread (lambda () nil)))")
+        .expect("start the Green runtime");
+    assert!(!context.in_host_service_turn());
+    let turn = context
+        .enter_host_service_turn_for_test()
+        .expect("a started Green runtime");
+    assert!(context.in_host_service_turn());
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _capture = Capture::begin(&context);
+    }));
+    assert!(
+        refused.is_err(),
+        "a walk must not start inside a service turn"
+    );
+    assert!(
+        no_active_observation(),
+        "the refused walk installed nothing"
+    );
+    drop(turn);
+    assert!(!context.in_host_service_turn());
+    let capture = Capture::begin(&context);
+    assert!(capture.finish().is_some());
+    assert!(no_active_observation());
+}

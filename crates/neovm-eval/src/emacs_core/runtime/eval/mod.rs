@@ -7679,6 +7679,9 @@ pub(crate) enum MainNativeWaitObservation {
 
 pub(crate) use admission::ThreadingMode;
 pub(crate) use green::GreenStartError;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]

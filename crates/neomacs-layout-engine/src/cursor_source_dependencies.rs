@@ -50,8 +50,11 @@ struct Observation {
 //  (I2) no other owner's layout runs on a thread while a pass is parked on
 //       it: host-service turns execute with `&mut dyn DisplayHost` only and
 //       never receive a `Context`, so no layout or string read can run there.
-// A change that lets foreign-owner layout run on a parked pass's thread must
-// replace this slot with an explicit pass handle first.
+// I2 is enforced: `Capture::begin` refuses to start a walk while main drives
+// a host-service turn (`Context::in_host_service_turn`), and an architecture
+// row keeps every service executor free of `Context`. A change that lets
+// foreign-owner layout run on a parked pass's thread must replace this slot
+// with an explicit pass handle first.
 thread_local! { static ACTIVE: RefCell<Option<Observation>> = const { RefCell::new(None) }; }
 
 /// Whether this thread has no active cursor-source observation: the state
@@ -235,6 +238,15 @@ impl Capture {
     /// Start an original owner-world witness and a weak evaluator root factory.
     /// A nested walk replaces, rather than merges into, its caller's capture.
     pub(crate) fn begin(context: &Context) -> Self {
+        // Invariant I2 tripwire (see `ACTIVE`): a producer walk must never
+        // start while main drives a host-service turn, or its observation
+        // would nest over a pass parked on this thread. Always on: one atomic
+        // load per walk, and a violation is a silently wrong cursor proof.
+        assert!(
+            !context.in_host_service_turn(),
+            "layout producer walk started inside a host-service turn \
+             (C4b-redisplay R2 invariant I2)"
+        );
         let (_, owner) = collection_reads::capture(|| ());
         let previous = ACTIVE.with(|active| {
             active.replace(Some(Observation {

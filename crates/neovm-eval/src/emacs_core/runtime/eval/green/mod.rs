@@ -28,6 +28,8 @@ mod root_registry;
 mod scheduler;
 pub(super) mod switch;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use api::HostServiceTurnForTest;
 pub(crate) use api::mutex_depth_exhausted;
 #[doc(hidden)]
 pub use api::{green_make_thread, green_world};

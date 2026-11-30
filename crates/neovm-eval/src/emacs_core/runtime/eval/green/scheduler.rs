@@ -1508,6 +1508,13 @@ pub(crate) struct Control {
     /// re-opens a second era on the same `Control`.
     era_waiter_fast: OnceLock<Arc<RingWaiter>>,
     era_waiter_reused: std::sync::atomic::AtomicBool,
+    /// Nesting depth of main's native host-service driver (`MainNativePump::run`).
+    /// Non-zero exactly while main executes a host request for another owner
+    /// with its own Context parked. Layout must never run then: the display
+    /// pass's cursor-source observation is per-OS-thread dynamic scope and a
+    /// foreign walk on a parked pass's thread would corrupt it
+    /// (C4b-redisplay R2 invariant I2). Read by `Context::in_host_service_turn`.
+    host_service_depth: std::sync::atomic::AtomicU32,
     /// Counts Acquire loads of the keeper's ring-waiter word at Green switch
     /// points (QB2 condition: stays 0 on a Baton-only World).
     #[cfg(test)]
@@ -1525,7 +1532,44 @@ impl std::fmt::Debug for Control {
     }
 }
 
+/// Scope of one native host-service drive on main; see
+/// `Control::host_service_depth`. Restores the depth on every exit, including
+/// unwind.
+#[must_use]
+pub(crate) struct HostServiceTurnScope<'control> {
+    control: &'control Control,
+}
+
+impl Drop for HostServiceTurnScope<'_> {
+    fn drop(&mut self) {
+        self.control
+            .host_service_depth
+            .fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
 impl Control {
+    /// Enter main's native host-service drive. Nested drives (a pump wake that
+    /// carries another service turn) stack.
+    pub(crate) fn enter_host_service_turn(&self) -> HostServiceTurnScope<'_> {
+        self.host_service_depth
+            .fetch_add(1, std::sync::atomic::Ordering::Acquire);
+        HostServiceTurnScope { control: self }
+    }
+
+    /// Re-adopt a scope whose guard was forgotten (test-support holder only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn adopt_host_service_turn(&self) -> HostServiceTurnScope<'_> {
+        HostServiceTurnScope { control: self }
+    }
+
+    /// Whether main is currently driving a host-service turn for this runtime.
+    pub(crate) fn in_host_service_turn(&self) -> bool {
+        self.host_service_depth
+            .load(std::sync::atomic::Ordering::Acquire)
+            != 0
+    }
+
     #[cfg(test)]
     pub(crate) fn ring_waiter_loads_for_test(&self) -> usize {
         self.ring_waiter_loads

@@ -412,3 +412,42 @@ pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartErro
 pub fn green_world(ctx: &Context) -> bool {
     green_dispatch_refusal(ctx).is_none() && ctx.green_admission_readiness().is_ok()
 }
+
+impl Context {
+    /// Whether main is driving a native host-service turn for this World's
+    /// Green runtime (`MainNativePump::run`). Layout must never run then: a
+    /// display pass parked on main's stack keeps its cursor-source observation
+    /// in per-OS-thread dynamic scope, and a foreign walk there would corrupt
+    /// it (C4b-redisplay R2 invariant I2). False when no Green runtime exists.
+    #[doc(hidden)]
+    pub fn in_host_service_turn(&self) -> bool {
+        self.green_runtime_ref()
+            .as_ref()
+            .is_some_and(|runtime| runtime.control.in_host_service_turn())
+    }
+
+    /// Hold the host-service marker as if main were driving a service turn.
+    /// `None` when this World has no Green runtime yet.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn enter_host_service_turn_for_test(&self) -> Option<HostServiceTurnForTest> {
+        let control = std::sync::Arc::clone(&self.green_runtime_ref().as_ref()?.control);
+        std::mem::forget(control.enter_host_service_turn());
+        Some(HostServiceTurnForTest { control })
+    }
+}
+
+/// Test-only holder of the host-service marker; leaving drops the depth.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub struct HostServiceTurnForTest {
+    control: std::sync::Arc<super::scheduler::Control>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for HostServiceTurnForTest {
+    fn drop(&mut self) {
+        // Pair the forgotten scope from `enter_host_service_turn_for_test`.
+        drop(self.control.adopt_host_service_turn());
+    }
+}
