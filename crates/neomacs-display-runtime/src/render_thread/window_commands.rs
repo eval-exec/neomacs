@@ -198,6 +198,13 @@ impl RenderApp {
             WindowCommand::NsHideApplication { action } => {
                 apply_ns_hide_application(action);
             }
+            WindowCommand::NsRunFilePanel { request, reply } => {
+                let selected = apply_ns_file_panel(&request);
+                let _ = reply.send(selected);
+            }
+            WindowCommand::NsShowPanel { panel } => {
+                apply_ns_show_panel(panel);
+            }
             WindowCommand::SetWindowPosition { frame, x, y } => {
                 let emacs_frame_id = frame.raw_id();
                 if !self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
@@ -413,7 +420,6 @@ impl RenderApp {
         }
     }
 }
-
 /// Apply GNU Emacs's `ns-hide-emacs` / `ns-hide-others` (`src/nsfns.m:2161-2201`)
 /// on the macOS AppKit main thread.
 #[cfg(target_os = "macos")]
@@ -468,3 +474,111 @@ fn apply_ns_hide_application(action: neomacs_display_protocol::NsApplicationHide
 
 #[cfg(not(target_os = "macos"))]
 fn apply_ns_hide_application(_action: neomacs_display_protocol::NsApplicationHideAction) {}
+
+/// Run macOS `NSOpenPanel` / `NSSavePanel` (`ns-read-file-name`, GNU `src/nsfns.m:1758-1883`)
+/// on the AppKit main thread and return the selected absolute path, or `None` on cancel.
+#[cfg(target_os = "macos")]
+fn apply_ns_file_panel(request: &neomacs_display_protocol::NsFilePanelRequest) -> Option<String> {
+    use neomacs_display_protocol::NsFilePanelKind;
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
+    use objc2_foundation::{NSString, NSURL};
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::warn!(
+            ?request,
+            "NsRunFilePanel skipped: render command was not on AppKit main thread"
+        );
+        return None;
+    };
+
+    let panel: Retained<NSSavePanel> = match request.kind {
+        NsFilePanelKind::Save => NSSavePanel::savePanel(mtm),
+        NsFilePanelKind::OpenFile => {
+            let open = NSOpenPanel::openPanel(mtm);
+            open.setCanChooseDirectories(false);
+            open.setCanChooseFiles(true);
+            open.setAllowsMultipleSelection(false);
+            Retained::into_super(open)
+        }
+        NsFilePanelKind::OpenDirectory => {
+            let open = NSOpenPanel::openPanel(mtm);
+            open.setCanChooseDirectories(true);
+            open.setCanChooseFiles(false);
+            open.setAllowsMultipleSelection(false);
+            Retained::into_super(open)
+        }
+    };
+
+    if let Some(prompt) = request.prompt.as_deref() {
+        panel.setTitle(Some(&NSString::from_str(prompt)));
+    }
+    panel.setAllowsOtherFileTypes(true);
+    panel.setTreatsFilePackagesAsDirectories(true);
+    if let Some(dir) = request.directory.as_deref() {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(dir));
+        panel.setDirectoryURL(Some(&url));
+    }
+    panel.setNameFieldStringValue(&NSString::from_str(
+        request.initial_name.as_deref().unwrap_or(""),
+    ));
+
+    let response = panel.runModal();
+    let selected = if response == NSModalResponseOK {
+        panel
+            .URL()
+            .and_then(|url| url.path())
+            .map(|path| path.to_string())
+    } else {
+        None
+    };
+    tracing::debug!(
+        kind = ?request.kind,
+        accepted = selected.is_some(),
+        "WindowCommand::NsRunFilePanel finished"
+    );
+    selected
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_ns_file_panel(_request: &neomacs_display_protocol::NsFilePanelRequest) -> Option<String> {
+    None
+}
+
+/// Show a modeless macOS AppKit panel (`ns-popup-color-panel`, `ns-show-character-palette`,
+/// GNU `src/nsfns.m:1705-1713, 3745-3756`) on the AppKit main thread.
+#[cfg(target_os = "macos")]
+fn apply_ns_show_panel(panel: neomacs_display_protocol::NsPanelKind) {
+    use neomacs_display_protocol::NsPanelKind;
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        tracing::warn!(
+            ?panel,
+            "NsShowPanel skipped: render command was not on AppKit main thread"
+        );
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let sender: &AnyObject = &app;
+    match panel {
+        NsPanelKind::ColorPanel => {
+            // SAFETY: Executing on AppKit's main thread (proven by `MainThreadMarker`)
+            // with a live shared `NSApplication` receiver and sender
+            // (`[NSApp orderFrontColorPanel: NSApp]`).
+            unsafe {
+                app.orderFrontColorPanel(Some(sender));
+            }
+        }
+        NsPanelKind::CharacterPalette => {
+            app.orderFrontCharacterPalette(Some(sender));
+        }
+    }
+    tracing::debug!(?panel, "WindowCommand::NsShowPanel applied");
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_ns_show_panel(_panel: neomacs_display_protocol::NsPanelKind) {}

@@ -2030,6 +2030,33 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn ns_read_file_name(
+        &mut self,
+        request: &neomacs_display_protocol::NsFilePanelRequest,
+    ) -> Result<Option<String>, String> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsRunFilePanel {
+                request: request.clone(),
+                reply: reply_tx,
+            }),
+            "failed to open NS file panel",
+        )?;
+        reply_rx
+            .recv()
+            .map_err(|err| format!("failed to receive NS file panel result: {err}"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_show_panel(&mut self, panel: neomacs_display_protocol::NsPanelKind) {
+        if let Err(err) = self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsShowPanel { panel }),
+            "failed to show NS panel",
+        ) {
+            tracing::warn!("{err}");
+        }
+    }
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);
     }

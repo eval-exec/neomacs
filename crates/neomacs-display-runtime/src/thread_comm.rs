@@ -427,6 +427,18 @@ pub enum WindowCommand {
     NsHideApplication {
         action: neomacs_display_protocol::NsApplicationHideAction,
     },
+    /// Run a modal macOS `NSOpenPanel` / `NSSavePanel` (`ns-read-file-name`,
+    /// GNU `src/nsfns.m:1758-1883`) on the AppKit main thread and send back
+    /// the chosen path (`Some(path)`) or `None` if cancelled.
+    NsRunFilePanel {
+        request: neomacs_display_protocol::NsFilePanelRequest,
+        reply: crossbeam_channel::Sender<Option<String>>,
+    },
+    /// Show a modeless macOS panel (`ns-popup-color-panel` /
+    /// `ns-show-character-palette`, GNU `src/nsfns.m:1705-1713, 3745-3756`).
+    NsShowPanel {
+        panel: neomacs_display_protocol::NsPanelKind,
+    },
     /// Move a GUI frame's outer window to Emacs pixel coordinates.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetWindowPosition { frame: FrameRef, x: i32, y: i32 },

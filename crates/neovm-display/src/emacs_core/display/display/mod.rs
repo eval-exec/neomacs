@@ -2983,6 +2983,141 @@ pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> Eva
     Ok(Value::NIL)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn expand_leading_tilde(path: &str) -> String {
+    if path == "~" {
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return home;
+        }
+    } else if let Some(rest) = path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return format!("{}/{}", home.trim_end_matches('/'), rest);
+    }
+    path.to_owned()
+}
+
+/// Build the typed [`neomacs_display_protocol::NsFilePanelRequest`] from
+/// `ns-read-file-name` Lisp arguments, matching GNU `src/nsfns.m:1758-1840`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn build_ns_file_panel_request(
+    prompt: Value,
+    dir: Option<Value>,
+    mustmatch: Option<Value>,
+    init: Option<Value>,
+    dir_only_p: Option<Value>,
+    default_directory: Option<&str>,
+) -> neomacs_display_protocol::NsFilePanelRequest {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest};
+
+    let dir_only = dir_only_p.is_some_and(|v| !v.is_nil());
+    let must_match = mustmatch.is_some_and(|v| !v.is_nil());
+    let kind = if dir_only {
+        NsFilePanelKind::OpenDirectory
+    } else if must_match {
+        NsFilePanelKind::OpenFile
+    } else {
+        NsFilePanelKind::Save
+    };
+
+    let prompt_str = prompt
+        .is_string()
+        .then(|| display_string_text(&prompt))
+        .flatten();
+
+    let raw_dir = dir
+        .filter(|v| v.is_string())
+        .and_then(|v| display_string_text(&v))
+        .or_else(|| default_directory.map(str::to_owned));
+    let directory = raw_dir.map(|d| expand_leading_tilde(&d));
+
+    let initial_name = init
+        .filter(|v| v.is_string())
+        .and_then(|v| display_string_text(&v))
+        .and_then(|raw_init| {
+            let expanded = expand_leading_tilde(&raw_init);
+            let check_path = if std::path::Path::new(&expanded).is_absolute() {
+                std::path::PathBuf::from(&expanded)
+            } else if let Some(ref base) = directory {
+                std::path::Path::new(base).join(&expanded)
+            } else {
+                std::path::PathBuf::from(&expanded)
+            };
+            if check_path.is_dir() {
+                None
+            } else {
+                std::path::Path::new(&raw_init)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+            }
+        });
+
+    NsFilePanelRequest {
+        kind,
+        prompt: prompt_str,
+        directory,
+        initial_name,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args_range("ns-read-file-name", &args, 1, 5)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    let default_dir = eval
+        .eval_symbol_by_id(neovm_value::intern::intern("default-directory"))
+        .ok()
+        .and_then(|v| display_string_text(&v));
+    let request = build_ns_file_panel_request(
+        args[0],
+        args.get(1).copied(),
+        args.get(2).copied(),
+        args.get(3).copied(),
+        args.get(4).copied(),
+        default_dir.as_deref(),
+    );
+    let result = match eval.display_host.as_mut() {
+        Some(host) => host
+            .ns_read_file_name(&request)
+            .map_err(|msg| signal("error", vec![Value::string(msg)]))?,
+        None => None,
+    };
+    Ok(result.map_or(Value::NIL, Value::string))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_max_args("ns-popup-color-panel", &args, 1)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel);
+    }
+    Ok(Value::NIL)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_show_character_palette(
+    eval: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("ns-show-character-palette", &args, 0)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette);
+    }
+    Ok(Value::NIL)
+}
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,

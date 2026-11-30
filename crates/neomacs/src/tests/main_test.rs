@@ -6429,24 +6429,41 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                      (key-binding [?\s-h])
                      (key-binding [?\s-H])
                      (key-binding [?\M-\s-h])
+                     (key-binding [?\s-o])
+                     (key-binding [?\s-S])
+                     (key-binding [?\s-C])
+                     (key-binding [?\C-\s- ])
+                     (key-binding [?\s-c])
+                     (key-binding [?\s-y])
                      (fboundp 'ns-print-buffer)
                      (fboundp 'ns-do-hide-emacs)
                      (fboundp 'ns-do-hide-others)
                      (fboundp 'ns-hide-emacs)
-                     (fboundp 'ns-hide-others))"#,
+                     (fboundp 'ns-hide-others)
+                     (fboundp 'ns-read-file-name)
+                     (fboundp 'ns-open-file-using-panel)
+                     (fboundp 'ns-write-file-using-panel)
+                     (fboundp 'ns-popup-color-panel)
+                     (fboundp 'ns-show-character-palette)
+                     (fboundp 'ns-do-show-character-palette)
+                     (fboundp 'ns-copy-including-secondary)
+                     (fboundp 'ns-paste-secondary)
+                     (boundp 'ns-input-file)
+                     (boundp 'ns-pop-up-frames))"#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
     #[cfg(target_os = "macos")]
     assert_eq!(
         native_preload,
-        "(ns-print-buffer ns-do-hide-emacs ns-do-hide-others ns-do-hide-others t t t t t)",
-        "darwin bootstrap must preload ns-print-buffer, ns-hide-*, and bind s-p/s-h/s-H/M-s-h",
+        "(ns-print-buffer ns-do-hide-emacs ns-do-hide-others ns-do-hide-others ns-open-file-using-panel ns-write-file-using-panel ns-popup-color-panel ns-do-show-character-palette ns-copy-including-secondary ns-paste-secondary t t t t t t t t t t t t t t t)",
+        "darwin bootstrap must preload all NS commands, subrs, vars, and bindings",
     );
     #[cfg(not(target_os = "macos"))]
     assert_eq!(
-        native_preload, "(nil nil nil nil nil nil nil nil nil)",
-        "non-darwin bootstrap must leave NS commands and bindings unbound",
+        native_preload,
+        "(nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil)",
+        "non-darwin bootstrap must leave NS commands, subrs, vars, and bindings unbound",
     );
 
     // 1. Non-darwin (gnu/linux and windows-nt): loading term/neo-win.el into
@@ -6460,7 +6477,12 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
               (orig-ns-prev (and (fboundp 'ns-prev-frame) (symbol-function 'ns-prev-frame)))
               (orig-ns-print (and (fboundp 'ns-print-buffer) (symbol-function 'ns-print-buffer)))
               (orig-ns-do-hide (and (fboundp 'ns-do-hide-emacs) (symbol-function 'ns-do-hide-emacs)))
-              (orig-ns-do-others (and (fboundp 'ns-do-hide-others) (symbol-function 'ns-do-hide-others))))
+              (orig-ns-do-others (and (fboundp 'ns-do-hide-others) (symbol-function 'ns-do-hide-others)))
+              (orig-ns-open (and (fboundp 'ns-open-file-using-panel) (symbol-function 'ns-open-file-using-panel)))
+              (orig-ns-write (and (fboundp 'ns-write-file-using-panel) (symbol-function 'ns-write-file-using-panel)))
+              (orig-ns-char (and (fboundp 'ns-do-show-character-palette) (symbol-function 'ns-do-show-character-palette)))
+              (orig-ns-copy (and (fboundp 'ns-copy-including-secondary) (symbol-function 'ns-copy-including-secondary)))
+              (orig-ns-paste (and (fboundp 'ns-paste-secondary) (symbol-function 'ns-paste-secondary))))
           (unwind-protect
               (dolist (sys '(gnu/linux windows-nt))
                 (let ((system-type sys)
@@ -6474,13 +6496,23 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                   (fmakunbound 'ns-print-buffer)
                   (fmakunbound 'ns-do-hide-emacs)
                   (fmakunbound 'ns-do-hide-others)
+                  (fmakunbound 'ns-open-file-using-panel)
+                  (fmakunbound 'ns-write-file-using-panel)
+                  (fmakunbound 'ns-do-show-character-palette)
+                  (fmakunbound 'ns-copy-including-secondary)
+                  (fmakunbound 'ns-paste-secondary)
                   (load "term/neo-win.el" nil t)
                   (push (list sys
                               (key-binding (kbd "s-v"))
                               (key-binding (kbd "s-c"))
                               (key-binding (kbd "s-x"))
+                              (key-binding (kbd "s-y"))
                               (key-binding (kbd "s-z"))
                               (key-binding (kbd "s-s"))
+                              (key-binding (kbd "s-S"))
+                              (key-binding (kbd "s-o"))
+                              (key-binding (kbd "s-C"))
+                              (key-binding [?\C-\s- ])
                               (key-binding (kbd "s-f"))
                               (key-binding (kbd "s-g"))
                               (key-binding (kbd "s-h"))
@@ -6501,13 +6533,23 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                               (fboundp 'ns-prev-frame)
                               (fboundp 'ns-print-buffer)
                               (fboundp 'ns-do-hide-emacs)
-                              (fboundp 'ns-do-hide-others))
+                              (fboundp 'ns-do-hide-others)
+                              (fboundp 'ns-open-file-using-panel)
+                              (fboundp 'ns-write-file-using-panel)
+                              (fboundp 'ns-do-show-character-palette)
+                              (fboundp 'ns-copy-including-secondary)
+                              (fboundp 'ns-paste-secondary))
                         results)))
             (use-global-map orig-global)
             (when orig-ns-prev (fset 'ns-prev-frame orig-ns-prev))
             (when orig-ns-print (fset 'ns-print-buffer orig-ns-print))
             (when orig-ns-do-hide (fset 'ns-do-hide-emacs orig-ns-do-hide))
-            (when orig-ns-do-others (fset 'ns-do-hide-others orig-ns-do-others)))
+            (when orig-ns-do-others (fset 'ns-do-hide-others orig-ns-do-others))
+            (when orig-ns-open (fset 'ns-open-file-using-panel orig-ns-open))
+            (when orig-ns-write (fset 'ns-write-file-using-panel orig-ns-write))
+            (when orig-ns-char (fset 'ns-do-show-character-palette orig-ns-char))
+            (when orig-ns-copy (fset 'ns-copy-including-secondary orig-ns-copy))
+            (when orig-ns-paste (fset 'ns-paste-secondary orig-ns-paste)))
           (nreverse results))
         "#,
         )
@@ -6516,7 +6558,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         non_darwin,
-        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
+        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
         "super bindings must stay unbound on non-darwin platforms",
     );
 
@@ -6540,6 +6582,11 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                 (fmakunbound 'ns-print-buffer)
                 (fmakunbound 'ns-do-hide-emacs)
                 (fmakunbound 'ns-do-hide-others)
+                (fmakunbound 'ns-open-file-using-panel)
+                (fmakunbound 'ns-write-file-using-panel)
+                (fmakunbound 'ns-do-show-character-palette)
+                (fmakunbound 'ns-copy-including-secondary)
+                (fmakunbound 'ns-paste-secondary)
                 (load "term/neo-win.el" nil t)
                 (let ((core-bindings
                        (list
@@ -6581,6 +6628,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                         (key-binding (kbd "s-v"))
                         (key-binding (kbd "s-w"))
                         (key-binding (kbd "s-x"))
+                        (key-binding (kbd "s-y"))
                         (key-binding (kbd "s-z"))
                         (key-binding (kbd "s-+"))
                         (key-binding (kbd "s-="))
@@ -6604,7 +6652,14 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                       (ns-hide-ok (and (commandp 'ns-do-hide-emacs)
                                        (commandp 'ns-do-hide-others)
                                        (null (documentation 'ns-do-hide-emacs t))
-                                       (null (documentation 'ns-do-hide-others t)))))
+                                       (null (documentation 'ns-do-hide-others t))))
+                      (ns-panels-ok (and (commandp 'ns-open-file-using-panel)
+                                         (commandp 'ns-write-file-using-panel)
+                                         (commandp 'ns-find-file)
+                                         (commandp 'ns-do-show-character-palette)
+                                         (commandp 'ns-copy-including-secondary)
+                                         (commandp 'ns-paste-secondary)
+                                         (eq ns-pop-up-frames 'fresh))))
                   ;; Simulate user init.el overriding s-s, then reloading term/neo-win.el.
                   (global-set-key [?\s-s] #'ignore)
                   (load "term/neo-win.el" nil t)
@@ -6613,6 +6668,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                         ns-prev-ok
                         ns-print-ok
                         ns-hide-ok
+                        ns-panels-ok
                         (eq (key-binding [?\s-s]) #'ignore))))
             (use-global-map orig-global)))
         "#,
@@ -6622,7 +6678,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         darwin,
-        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward ns-do-hide-emacs ns-do-hide-others ns-do-hide-others exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file ns-print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t t t)",
+        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer ns-popup-color-panel dired edit-abbrevs shell-command manual-entry ns-write-file-using-panel mark-whole-buffer ns-copy-including-secondary isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward ns-do-hide-emacs ns-do-hide-others ns-do-hide-others exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame ns-open-file-using-panel ns-print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region ns-paste-secondary undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region ns-do-show-character-palette move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t t t t)",
         "darwin neo-win setup must install exact GNU 31.1 super bindings and preserve user overrides on reload",
     );
 }
@@ -6745,6 +6801,300 @@ fn macos_ns_hide_primitives_check_window_system_and_dispatch_actions() {
             NsApplicationHideAction::HideOthers,
         ]
     );
+}
+
+#[test]
+fn darwin_ns_panel_and_secondary_commands_match_gnu_semantics() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (let ((system-type 'darwin)
+              (read-calls nil)
+              (char-calls 0)
+              (sec-val nil)
+              (sec-sets nil))
+          (load "term/neo-win.el" nil t)
+          (let* ((tmp-open (make-temp-file "ns-open-test-"))
+                 (tmp-save (concat tmp-open "-saved")))
+            (unwind-protect
+                (progn
+                  (with-temp-file tmp-open (insert "hello-from-open\n"))
+                  (cl-letf (((symbol-function 'ns-read-file-name)
+                             (lambda (&rest args)
+                               (push args read-calls)
+                               (cond
+                                ((equal (car args) "Select File to Load")
+                                 (if (eq (length read-calls) 1) tmp-open nil))
+                                ((equal (car args) "Save As")
+                                 (if (eq (length read-calls) 3) tmp-save nil))
+                                (t nil))))
+                            ((symbol-function 'ns-show-character-palette)
+                             (lambda () (setq char-calls (1+ char-calls)) nil))
+                            ((symbol-function 'gui-set-selection)
+                             (lambda (sel val)
+                               (when (eq sel 'SECONDARY)
+                                 (push val sec-sets)
+                                 (setq sec-val val))
+                               nil))
+                            ((symbol-function 'gui-get-selection)
+                             (lambda (&optional sel _data-type)
+                               (when (eq sel 'SECONDARY) sec-val))))
+                    ;; 1. ns-open-file-using-panel: accepted path opens file, nil cancels cleanly.
+                    (let ((ns-pop-up-frames nil))
+                      (call-interactively 'ns-open-file-using-panel)
+                      (let ((opened-text (buffer-string)))
+                        (call-interactively 'ns-open-file-using-panel)
+                        ;; 2. ns-write-file-using-panel: accepted path writes buffer, nil cancels cleanly.
+                        (with-temp-buffer
+                          (insert "saved-via-panel\n")
+                          (call-interactively 'ns-write-file-using-panel)
+                          (call-interactively 'ns-write-file-using-panel))
+                        (let ((saved-text (with-temp-buffer
+                                            (insert-file-contents tmp-save)
+                                            (buffer-string))))
+                          ;; 3. ns-do-show-character-palette delegates to ns-show-character-palette.
+                          (call-interactively 'ns-do-show-character-palette)
+                          ;; 4. ns-copy-including-secondary + ns-paste-secondary (both nil and populated).
+                          (let ((paste-nil-err
+                                 (with-temp-buffer
+                                   (condition-case e
+                                       (progn (call-interactively 'ns-paste-secondary) 'ok)
+                                     (error e))))
+                                (copy-and-paste
+                                 (with-temp-buffer
+                                   (insert "alpha beta")
+                                   (goto-char 1)
+                                   (push-mark 6 t t)
+                                   (call-interactively 'ns-copy-including-secondary)
+                                   (goto-char (point-max))
+                                   (insert ":")
+                                   (call-interactively 'ns-paste-secondary)
+                                   (list (car kill-ring) (buffer-string)))))
+                            (list opened-text
+                                  saved-text
+                                  char-calls
+                                  (nreverse read-calls)
+                                  paste-nil-err
+                                  copy-and-paste
+                                  (nreverse sec-sets))))))))
+              (when (get-file-buffer tmp-open) (kill-buffer (get-file-buffer tmp-open)))
+              (when (get-file-buffer tmp-save) (kill-buffer (get-file-buffer tmp-save)))
+              (when (file-exists-p tmp-open) (delete-file tmp-open))
+              (when (file-exists-p tmp-save) (delete-file tmp-save)))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        rendered,
+        concat!(
+            "(",
+            "\"hello-from-open\n\" ",
+            "\"saved-via-panel\n\" ",
+            "1 ",
+            "((\"Select File to Load\" nil t nil) (\"Select File to Load\" nil t nil) (\"Save As\" nil nil nil) (\"Save As\" nil nil nil)) ",
+            "(wrong-type-argument char-or-string-p nil) ",
+            "(\"alpha\" \"alpha beta:alpha\") ",
+            "(\"alpha\")",
+            ")",
+        ),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_ns_panel_primitives_and_display_host_dispatch() {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest, NsPanelKind};
+
+    struct RecordingPanelHost {
+        file_requests: std::sync::Arc<std::sync::Mutex<Vec<NsFilePanelRequest>>>,
+        file_replies: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Option<String>>>>,
+        panels: std::sync::Arc<std::sync::Mutex<Vec<NsPanelKind>>>,
+    }
+
+    impl DisplayHost for RecordingPanelHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ns_read_file_name(
+            &mut self,
+            request: &NsFilePanelRequest,
+        ) -> Result<Option<String>, String> {
+            self.file_requests.lock().unwrap().push(request.clone());
+            Ok(self.file_replies.lock().unwrap().pop_front().flatten())
+        }
+
+        fn ns_show_panel(&mut self, panel: NsPanelKind) {
+            self.panels.lock().unwrap().push(panel);
+        }
+    }
+
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    // 1. Batch surface + check_window_system(NULL) error parity.
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::NIL);
+    let batch_surface = eval
+        .eval_str(
+            r#"
+        (list
+         (subrp (symbol-function 'ns-read-file-name))
+         (subrp (symbol-function 'ns-popup-color-panel))
+         (subrp (symbol-function 'ns-show-character-palette))
+         (func-arity 'ns-read-file-name)
+         (func-arity 'ns-popup-color-panel)
+         (func-arity 'ns-show-character-palette)
+         (commandp 'ns-read-file-name)
+         (commandp 'ns-popup-color-panel)
+         (interactive-form 'ns-popup-color-panel)
+         (commandp 'ns-show-character-palette)
+         (condition-case e (ns-read-file-name "P") (error e))
+         (condition-case e (ns-popup-color-panel) (error e))
+         (condition-case e (ns-show-character-palette) (error e)))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        batch_surface,
+        "(t t t (1 . 5) (0 . 1) (0 . 0) nil t (interactive \"\") nil (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\"))",
+    );
+
+    // 2. Active GUI window system -> DisplayHost dispatch and result mapping back to Lisp.
+    let file_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let file_replies =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            Some("/tmp/opened.el".to_owned()),
+            None,
+            Some("/tmp/chosen-dir".to_owned()),
+        ])));
+    let panels = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(RecordingPanelHost {
+        file_requests: std::sync::Arc::clone(&file_requests),
+        file_replies: std::sync::Arc::clone(&file_replies),
+        panels: std::sync::Arc::clone(&panels),
+    }));
+    eval.set_variable("window-system", Value::symbol("neo"));
+
+    let gui_results = eval
+        .eval_str(
+            r#"
+        (let ((default-directory "/tmp"))
+          (list
+           (ns-read-file-name "Open" nil t "init.el" nil)
+           (ns-read-file-name "Save As" "/var" nil "out.txt" nil)
+           (ns-read-file-name "Dir" "/tmp" nil nil t)
+           (call-interactively 'ns-popup-color-panel)
+           (ns-popup-color-panel nil)
+           (call-interactively 'ns-do-show-character-palette)))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        gui_results,
+        "(\"/tmp/opened.el\" nil \"/tmp/chosen-dir\" nil nil nil)",
+    );
+    assert_eq!(
+        *file_requests.lock().unwrap(),
+        vec![
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenFile,
+                prompt: Some("Open".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: Some("init.el".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::Save,
+                prompt: Some("Save As".to_owned()),
+                directory: Some("/var".to_owned()),
+                initial_name: Some("out.txt".to_owned()),
+            },
+            NsFilePanelRequest {
+                kind: NsFilePanelKind::OpenDirectory,
+                prompt: Some("Dir".to_owned()),
+                directory: Some("/tmp".to_owned()),
+                initial_name: None,
+            },
+        ]
+    );
+    assert_eq!(
+        *panels.lock().unwrap(),
+        vec![
+            NsPanelKind::ColorPanel,
+            NsPanelKind::ColorPanel,
+            NsPanelKind::CharacterPalette,
+        ]
+    );
+
+    // 3. Real PrimaryWindowDisplayHost -> RenderCommand::Window -> reply channel round-trip.
+    let (cmd_tx, cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let mut host = PrimaryWindowDisplayHost {
+        frame_opacity: Default::default(),
+        resources: Default::default(),
+        system_fonts: Default::default(),
+        font_entities: Default::default(),
+        tooltip_client: Default::default(),
+        cmd_tx: cmd_tx.clone(),
+        render_waker: None,
+        font_sizing: FontSizing::gnu_x11_fallback(),
+        primary_frame: PrimaryFrame::Awaiting,
+        gui_startup: None,
+        last_window_titles: Mutex::new(std::collections::HashMap::new()),
+        last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
+        display_identity: None,
+        font_metrics: None,
+        primary_window_size: shared_primary_window_size(1600, 1800),
+        image_catalog: test_image_catalog(&cmd_tx, Arc::new(ImageRenderState::default())),
+        #[cfg(feature = "video")]
+        resolved_videos: Mutex::new(super::super::ResolvedVideoRegistry::default()),
+        resolved_webkits: Mutex::new(std::collections::HashMap::new()),
+        resolved_surfaces: Mutex::new(super::super::ResolvedSurfaceMemo::default()),
+        render_capabilities: Arc::new(SharedRenderCapabilities::default()),
+        requested_frame_shader: Mutex::new(None),
+        #[cfg(feature = "neo-term")]
+        terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+    };
+    let expected_req = NsFilePanelRequest {
+        kind: NsFilePanelKind::Save,
+        prompt: Some("Save As".to_owned()),
+        directory: Some("/tmp".to_owned()),
+        initial_name: Some("roundtrip.txt".to_owned()),
+    };
+    let req_clone = expected_req.clone();
+    let responder = std::thread::spawn(move || {
+        match cmd_rx.recv().expect("NsRunFilePanel") {
+            RenderCommand::Window(WindowCommand::NsRunFilePanel { request, reply }) => {
+                assert_eq!(request, req_clone);
+                reply.send(Some("/tmp/roundtrip.txt".to_owned())).unwrap();
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        match cmd_rx.recv().expect("NsShowPanel") {
+            RenderCommand::Window(WindowCommand::NsShowPanel { panel }) => {
+                assert_eq!(panel, NsPanelKind::ColorPanel);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    });
+
+    let picked = DisplayHost::ns_read_file_name(&mut host, &expected_req)
+        .expect("ns_read_file_name round-trip");
+    assert_eq!(picked.as_deref(), Some("/tmp/roundtrip.txt"));
+    DisplayHost::ns_show_panel(&mut host, NsPanelKind::ColorPanel);
+    responder.join().expect("responder thread");
 }
 
 #[test]

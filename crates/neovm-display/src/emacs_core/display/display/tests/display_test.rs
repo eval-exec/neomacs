@@ -5780,7 +5780,6 @@ fn native_menu_result_rejects_a_previous_session_or_revision() {
         Some(super::NativePopupSelection::Entry(1))
     ));
 }
-
 #[test]
 fn classify_ns_hide_emacs_arg_matches_gnu_contract() {
     crate::test_utils::init_test_tracing();
@@ -5810,4 +5809,53 @@ fn classify_ns_hide_emacs_arg_matches_gnu_contract() {
         super::classify_ns_hide_emacs_arg(Value::symbol("other")),
         NsApplicationHideAction::Hide
     );
+}
+
+#[test]
+fn build_ns_file_panel_request_matches_gnu_contract() {
+    crate::test_utils::init_test_tracing();
+    use neomacs_display_protocol::NsFilePanelKind;
+
+    // 1. Save panel: mustmatch nil, dir-only-p nil; falls back to default-directory.
+    let save = super::build_ns_file_panel_request(
+        Value::string("Save As"),
+        Some(Value::NIL),
+        Some(Value::NIL),
+        Some(Value::string("/nonexistent/dir/report.txt")),
+        Some(Value::NIL),
+        Some("/tmp"),
+    );
+    assert_eq!(save.kind, NsFilePanelKind::Save);
+    assert_eq!(save.prompt.as_deref(), Some("Save As"));
+    assert_eq!(save.directory.as_deref(), Some("/tmp"));
+    assert_eq!(save.initial_name.as_deref(), Some("report.txt"));
+
+    // 2. Open file panel: mustmatch t, dir-only-p nil; init pointing to an existing
+    //    directory produces empty/None initial name (GNU nsfns.m:1836).
+    let open = super::build_ns_file_panel_request(
+        Value::string("Select File to Load"),
+        Some(Value::string("/var")),
+        Some(Value::T),
+        Some(Value::string("/tmp")),
+        Some(Value::NIL),
+        Some("/fallback"),
+    );
+    assert_eq!(open.kind, NsFilePanelKind::OpenFile);
+    assert_eq!(open.prompt.as_deref(), Some("Select File to Load"));
+    assert_eq!(open.directory.as_deref(), Some("/var"));
+    assert_eq!(open.initial_name, None);
+
+    // 3. Open directory panel: dir-only-p t takes precedence over mustmatch; non-string prompt -> None.
+    let dir_only = super::build_ns_file_panel_request(
+        Value::NIL,
+        None,
+        Some(Value::NIL),
+        None,
+        Some(Value::T),
+        Some("/tmp"),
+    );
+    assert_eq!(dir_only.kind, NsFilePanelKind::OpenDirectory);
+    assert_eq!(dir_only.prompt, None);
+    assert_eq!(dir_only.directory.as_deref(), Some("/tmp"));
+    assert_eq!(dir_only.initial_name, None);
 }
