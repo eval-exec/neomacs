@@ -1102,35 +1102,18 @@ impl RowProgram {
             if let DisplayItemKind::SourceMappedText(mapped) = &render_item.source_item().kind
                 && let Some(measurement_face) = mapped.measurement_face
             {
-                // A pushed display string emits one buffer hit span, even
-                // when its own face changes across several measured items.
-                let source = render_item.source_item().span.start.clone();
-                let start = if slots
-                    .last()
-                    .is_some_and(|slot: &DisplayRowGlyphSlot| slot.source() == source)
-                {
-                    slot_heights.pop().ok_or(RowProgramError::Unsupported)?;
-                    let slot = slots.pop().ok_or(RowProgramError::Unsupported)?;
-                    slot.start_position()
-                } else {
-                    progress.start()
-                };
-                slots.push(DisplayRowGlyphSlot::with_pointer_appearance(
-                    source,
-                    start.x_px(),
-                    start.col(),
-                    progress.end().x_px() - start.x_px(),
-                    progress.end().col().saturating_sub(start.col()),
-                    None,
-                ));
-                slot_heights.push(
-                    self.faces
-                        .iter()
-                        .find(|face| face.face_id == measurement_face)
-                        .ok_or(RowProgramError::Unsupported)?
-                        .metrics
-                        .line_height_px(),
-                );
+                // A pushed `'display` string emits per-glyph hit slots (matching
+                // canonical layout and GNU `row->glyphs[TEXT_AREA][it.hpos]`),
+                // using the underlying buffer measurement face's line height.
+                let height = self
+                    .faces
+                    .iter()
+                    .find(|face| face.face_id == measurement_face)
+                    .ok_or(RowProgramError::Unsupported)?
+                    .metrics
+                    .line_height_px();
+                slot_heights.extend(std::iter::repeat_n(height, progress.slots().len()));
+                slots.extend(progress.slots().iter().cloned());
             } else {
                 slot_heights.extend(
                     progress.slots().iter().map(|slot| {

@@ -1382,6 +1382,10 @@ pub(crate) struct DisplayRowGlyphSlot {
     // characters and stored glyphs differ for padding and composition.
     text_glyph_offset: Option<usize>,
     selected_primitive_dimensions: Option<neovm_core::window::LogicalCursorDimensions>,
+    /// For glyphs produced from a `'display` replacement string, the owning
+    /// string `(source_id, charpos)` where `charpos` is the 0-based character
+    /// index inside the Lisp string.
+    display_string_origin: Option<(u32, u32)>,
 }
 
 /// Whether contiguous slots sharing a buffer position merge into one output
@@ -1438,6 +1442,7 @@ impl DisplayRowGlyphSlot {
             default_cell_height: false,
             text_glyph_offset: None,
             selected_primitive_dimensions: None,
+            display_string_origin: None,
         }
     }
 
@@ -1472,6 +1477,22 @@ impl DisplayRowGlyphSlot {
     pub(crate) fn with_text_glyph_offset(mut self, offset: usize) -> Self {
         self.text_glyph_offset = Some(offset);
         self
+    }
+
+    pub(crate) fn with_display_string_origin(mut self, origin: Option<(u32, u32)>) -> Self {
+        self.display_string_origin = origin;
+        self
+    }
+
+    pub(crate) const fn display_string_origin(&self) -> Option<(u32, u32)> {
+        self.display_string_origin
+    }
+
+    pub(crate) const fn display_string_charpos(&self) -> Option<u32> {
+        match self.display_string_origin {
+            Some((_, charpos)) => Some(charpos),
+            None => None,
+        }
     }
 
     /// Preserve both dimensions from one emitted primitive, not the aggregate
@@ -2712,6 +2733,19 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 &self.writer.row.glyphs[self.writer.area_index()],
                 self.writer.layout.char_width_px,
             );
+            let display_string_origin = match source_mapping {
+                DisplayTextSourceMapping::SourceMapped {
+                    glyph_string_start:
+                        Some(DisplaySourcePosition::LispString {
+                            source_id,
+                            char_index,
+                            ..
+                        }),
+                } => u32::try_from(source_id.get())
+                    .ok()
+                    .zip(u32::try_from(char_index.saturating_add(char_offset)).ok()),
+                _ => None,
+            };
             slots.push(
                 DisplayRowGlyphSlot::with_pointer_appearance(
                     source_mapping.slot_source(&span.start, char_offset, byte_offset),
@@ -2725,7 +2759,8 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     ch == '\t' && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                 )
                 .with_text_glyph_offset(before_len - glyph_start)
-                .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len)),
+                .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len))
+                .with_display_string_origin(display_string_origin),
             );
             self.advance(written);
             metrics.add(written);

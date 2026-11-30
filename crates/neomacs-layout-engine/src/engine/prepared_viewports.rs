@@ -451,6 +451,9 @@ impl PreparedViewports {
                 .filter(|point| point.row <= *last_index as i64)
                 .cloned()
                 .collect();
+            snapshot.display_strings = prefix
+                .reused_display_strings
+                .filter_map_glyphs(|glyph| (glyph.row <= *last_index as i64).then_some(glyph));
             for row in &mut candidate.matrix.rows {
                 if !RetainedWindowMatrix::is_chrome_role(row.role) {
                     let mut disabled = neomacs_display_protocol::glyph_matrix::GlyphRow::new(
@@ -489,6 +492,9 @@ impl PreparedViewports {
             snapshot
                 .points
                 .retain(|point| point.row <= placed_index as i64);
+            snapshot.display_strings = snapshot
+                .display_strings
+                .filter_map_glyphs(|glyph| (glyph.row <= placed_index as i64).then_some(glyph));
             let mut index = placed_index + 1;
             let mut y = placed_bottom;
             let bottom = snapshot.regions.text_body.bottom() - snapshot.regions.outer.y;
@@ -568,6 +574,16 @@ impl PreparedViewports {
                             Some(point)
                         }),
                 );
+            let suffix_display_strings = entry
+                .retained
+                .display_snapshot
+                .display_strings
+                .filter_map_glyphs(|mut glyph| {
+                    let &(index, _) = remap.get(&glyph.row)?;
+                    glyph.row = index;
+                    Some(glyph)
+                });
+            snapshot.display_strings = snapshot.display_strings.merge(&suffix_display_strings);
             let sources = CursorSourceDependencies::combine_originals([
                 prefix_sources.clone(),
                 entry.cursor_sources.clone()?,

@@ -1180,6 +1180,7 @@ impl BufferSourceOutputSetup {
                 replay.points,
                 replay.point_rows,
             );
+            output_emitter.reuse_display_strings(replay.display_strings);
             let char_to_byte = |pos: neovm_core::buffer::CharPos0| {
                 neovm_core::buffer::EmacsBytePos::new(
                     buf_access.charpos_to_bytepos(pos.get() as i64) as usize,
@@ -1788,6 +1789,7 @@ impl BufferSourceOutputSetup {
                 scroll.reused_points,
                 scroll.reused_point_rows,
             );
+            output_emitter.push_reused_display_strings(scroll.reused_display_strings);
             output_emitter.normalize_body_start_cols();
 
             let redisplay_positions = scroll_positions.unwrap_or_else(|| {

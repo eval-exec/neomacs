@@ -40483,3 +40483,105 @@ fn control_char_and_display_table_vector_emit_per_glyph_display_points() {
         vec![(1, 0, 0, 8), (2, 8, 1, 56), (3, 64, 8, 8), (4, 72, 9, 8)]
     );
 }
+
+#[test]
+fn display_property_strings_emit_per_glyph_points_and_rooted_string_map() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("display-strings", 360, 180, buf);
+    let win = eval.frame_manager().get(frame).unwrap().selected_window;
+    let replacement = Value::string("AB\nCD");
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf).unwrap();
+        buffer.insert("abcd\n");
+        assert!(buffer.put_text_property(1, 3, Value::symbol("display"), replacement));
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+
+    let mut engine = LayoutEngine::new();
+    engine.layout_frame_rust(&mut eval, frame);
+    let snapshot = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("redisplay snapshot")
+        .clone();
+
+    // Row 0: 'a' (pos 1), 'A' (pos 2, charpos 0), 'B' (pos 2, charpos 1),
+    // embedded '\n' boundary (pos 2, charpos 2).
+    // Row 1: 'C' (pos 2, charpos 3), 'D' (pos 2, charpos 4), 'd' (pos 4), '\n' (pos 5).
+    let row0: Vec<(i64, i64, i64, Option<u32>)> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 0)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(
+                        eval.materialize(root).expect("materialize").value(),
+                        replacement
+                    );
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row0,
+        vec![
+            (1, 0, 0, None),
+            (2, 8, 1, Some(0)),
+            (2, 16, 2, Some(1)),
+            (2, 24, 3, Some(2)),
+        ]
+    );
+
+    let row1: Vec<(i64, i64, i64, Option<u32>)> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 1)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(
+                        eval.materialize(root).expect("materialize").value(),
+                        replacement
+                    );
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row1,
+        vec![
+            (2, 0, 0, Some(3)),
+            (2, 8, 1, Some(4)),
+            (4, 16, 2, None),
+            (5, 24, 3, None),
+        ]
+    );
+
+    // Cursor-only replay must retain display_strings verbatim.
+    eval.buffer_manager_mut()
+        .get_mut(buf)
+        .unwrap()
+        .goto_emacs_byte_pos(EmacsBytePos::new(3));
+    engine.layout_frame_rust(&mut eval, frame);
+    let replayed = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("replayed snapshot");
+    assert_eq!(replayed.display_strings, snapshot.display_strings);
+}

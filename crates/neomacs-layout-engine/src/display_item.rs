@@ -938,13 +938,16 @@ impl DisplaySourceMappedText {
         self.lisp_face_runs.is_some()
     }
 
-    /// True when this mapped text came from a per-glyph expansion of one buffer
-    /// character (a `buffer-display-table` vector segment or an escape/nobreak
-    /// substitution) rather than a replacing `display` string.
+    /// True when this mapped text should emit per-glyph hit slots rather than
+    /// merging contiguous glyphs into one span (a `buffer-display-table` vector
+    /// segment, an escape/nobreak substitution, or a replacing `'display`
+    /// string carrying `glyph_string_start`, matching GNU
+    /// `row->glyphs[TEXT_AREA][it.hpos]` in `src/dispnew.c:6396-6414`).
     pub(crate) const fn is_per_glyph_expansion(&self) -> bool {
         self.lisp_face_runs.is_some()
             || self.dpvec_start_index.is_some()
             || self.semantic_face_overlay.is_some()
+            || self.glyph_string_start.is_some()
     }
 
     pub(crate) const fn dpvec_start_index(&self) -> usize {

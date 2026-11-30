@@ -24,6 +24,7 @@ pub(crate) struct TextOutputSpan {
     start: DisplayRowPosition,
     end: DisplayRowPosition,
     grouping: DisplayRowGlyphSlotGrouping,
+    display_string_charpos: Option<u32>,
 }
 
 impl TextRowOutput {
@@ -73,6 +74,7 @@ impl TextRowOutput {
             slot.start_position(),
             slot.end_position(),
             slot.grouping(),
+            slot.display_string_charpos(),
         ))
     }
 
@@ -117,6 +119,7 @@ impl TextOutputSpan {
             start,
             end,
             DisplayRowGlyphSlotGrouping::MergeContiguous,
+            None,
         )
     }
 
@@ -130,6 +133,7 @@ impl TextOutputSpan {
         start: DisplayRowPosition,
         end: DisplayRowPosition,
         grouping: DisplayRowGlyphSlotGrouping,
+        display_string_charpos: Option<u32>,
     ) -> Self {
         Self {
             buffer_pos,
@@ -140,7 +144,12 @@ impl TextOutputSpan {
             start,
             end,
             grouping,
+            display_string_charpos,
         }
+    }
+
+    pub(crate) fn display_string_charpos(self) -> Option<u32> {
+        self.display_string_charpos
     }
 
     pub(crate) fn buffer_pos(self) -> LispCharPos1 {

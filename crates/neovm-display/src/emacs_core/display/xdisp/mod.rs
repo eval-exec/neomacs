@@ -11054,6 +11054,7 @@ struct ExactVisibleMetrics {
     height: i64,
     row: i64,
     col: i64,
+    posn_string: Value,
 }
 
 impl ExactVisibleMetrics {
@@ -11110,6 +11111,7 @@ fn exact_metrics_from_point(
         height: (point.height().get().round() as i64).max(1),
         row: point.row(),
         col: point.column(),
+        posn_string: Value::NIL,
     }
 }
 
@@ -11129,6 +11131,7 @@ fn exact_metrics_from_redisplay_point(
         height: point.height.max(1),
         row: body_row,
         col: point.col,
+        posn_string: Value::NIL,
     }
 }
 
@@ -11206,6 +11209,7 @@ fn approximate_point_at_coords(
                             height: 0,
                             row: query_row,
                             col: query_col,
+                            posn_string: Value::NIL,
                         },
                         ApproxMatrixPosition {
                             row: query_row,
@@ -11242,6 +11246,7 @@ fn approximate_point_at_coords(
                     height: 0,
                     row: query_row,
                     col: query_col,
+                    posn_string: Value::NIL,
                 },
                 ApproxMatrixPosition {
                     row: query_row,
@@ -11277,6 +11282,7 @@ fn approximate_point_at_coords(
             height: 0,
             row: query_row,
             col: query_col,
+            posn_string: Value::NIL,
         },
         matrix_position,
     ))
@@ -11557,13 +11563,33 @@ fn make_text_area_position(window_id: WindowId, metrics: ExactVisibleMetrics) ->
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(metrics.x), Value::fixnum(metrics.y)),
         Value::fixnum(0),
-        Value::NIL,
+        metrics.posn_string,
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(metrics.col), Value::fixnum(metrics.row)),
         Value::NIL,
         Value::cons(Value::fixnum(metrics.dx), Value::fixnum(metrics.dy)),
         Value::cons(Value::fixnum(object_width), Value::fixnum(object_height)),
     ])
+}
+
+fn materialize_display_string_posn(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    snapshot: &WindowDisplaySnapshot,
+    output_row: i64,
+    x: i64,
+    col: i64,
+    buffer_pos: LispCharPos1,
+) -> Value {
+    let Some((root, charpos)) = snapshot
+        .display_strings
+        .lookup(output_row, x, col, buffer_pos)
+    else {
+        return Value::NIL;
+    };
+    let Ok(materialized) = eval.materialize(root) else {
+        return Value::NIL;
+    };
+    Value::cons(materialized.value(), Value::fixnum(i64::from(charpos)))
 }
 
 fn validate_posn_pixel_coordinate(value: Value) -> Result<i64, Flow> {
@@ -12457,10 +12483,8 @@ pub fn builtin_posn_at_point(
         y = y.saturating_add(rtop);
     }
     let window = args.get(1).copied().unwrap_or(Value::NIL);
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     posn_at_x_y_impl(
-        frames,
-        &mut buffers,
+        eval,
         resolved.computed.as_ref(),
         resolved.source,
         vec![Value::fixnum(x), Value::fixnum(y), window, Value::NIL],
@@ -12493,8 +12517,7 @@ pub fn builtin_posn_at_x_y(
         }
         None => (None, PositionGeometrySource::Presented),
     };
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    posn_at_x_y_impl(frames, &mut buffers, computed.as_ref(), source, args)
+    posn_at_x_y_impl(eval, computed.as_ref(), source, args)
 }
 
 /// Run the canonical row producer when the live window has no current rows.
@@ -12949,8 +12972,7 @@ fn make_frame_position(frame_id: FrameId, x: i64, y: i64) -> Value {
 }
 
 fn posn_at_x_y_impl(
-    frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     computed: Option<&WindowDisplaySnapshot>,
     source: PositionGeometrySource,
     args: Vec<Value>,
@@ -12959,11 +12981,12 @@ fn posn_at_x_y_impl(
     let x = validate_posn_pixel_coordinate(*args.first().unwrap())?;
     let y = validate_posn_pixel_coordinate(*args.get(1).unwrap())?;
     let whole = args.get(3).is_some_and(|v| v.is_truthy());
-    let Some((fid, wid, window_relative_input)) = resolve_posn_at_xy_window(frames, args.get(2))?
+    let Some((fid, wid, window_relative_input)) =
+        resolve_posn_at_xy_window(eval.frame_manager(), args.get(2))?
     else {
         return Ok(Value::NIL);
     };
-    let Some(frame) = frames.get(fid) else {
+    let Some(frame) = eval.frame_manager().get(fid) else {
         return Ok(Value::NIL);
     };
     let Some(window_ref) = frame.find_window(wid) else {
@@ -13060,7 +13083,33 @@ fn posn_at_x_y_impl(
                 match publication.resolve(query) {
                     Ok(point) => {
                         let click = TextAreaClick::new(report_x, report_y, column_width);
-                        let metrics = click.apply_presented(exact_metrics_from_point(point), point);
+                        let mut metrics =
+                            click.apply_presented(exact_metrics_from_point(point), point);
+                        if part == crate::window::WindowPart::Text
+                            && let Some(snapshot) = match source {
+                                PositionGeometrySource::Redisplay => {
+                                    frame.redisplay_snapshot(hit.window)
+                                }
+                                PositionGeometrySource::Presented => frame
+                                    .active_window_presentation(hit.window)
+                                    .map(|presented| presented.display_snapshot()),
+                            }
+                        {
+                            let output_row = snapshot
+                                .body_rows
+                                .iter()
+                                .find(|row| row.body_row == point.row())
+                                .map(|row| row.output_row)
+                                .unwrap_or(point.row());
+                            metrics.posn_string = materialize_display_string_posn(
+                                eval,
+                                snapshot,
+                                output_row,
+                                point.in_text_body().x().get().round() as i64,
+                                point.column(),
+                                point.buffer_pos(),
+                            );
+                        }
                         Ok(make_window_part_position(hit.window, part, metrics))
                     }
                     Err(crate::window::geometry::GeometryQueryError::CoordinateNotVisible {
@@ -13181,6 +13230,16 @@ fn posn_at_x_y_impl(
                         &point,
                         tty_cell_grid,
                     );
+                    if part == crate::window::WindowPart::Text {
+                        metrics.posn_string = materialize_display_string_posn(
+                            eval,
+                            snapshot,
+                            point.row,
+                            point.x,
+                            point.col,
+                            point.buffer_pos,
+                        );
+                    }
                     if part == crate::window::WindowPart::Text
                         && frame.effective_window_system().is_none()
                         && frame.posn_object_extent_mode().enabled()
@@ -13188,7 +13247,7 @@ fn posn_at_x_y_impl(
                         let first_visible_x = frame.find_window(hit.window).map_or(0, |window| {
                             let at_eob = window
                                 .buffer_id()
-                                .and_then(|buffer| buffers.get(buffer))
+                                .and_then(|buffer| eval.buffer_manager().get(buffer))
                                 .is_some_and(|buffer| {
                                     point.buffer_pos == buffer.point_max_lisp_char_pos()
                                 });
@@ -13222,7 +13281,8 @@ fn posn_at_x_y_impl(
             // Use the identity `resolve_posn_at_xy_window` already produced
             // for this call.  Re-resolving `args.get(2)` here would apply the
             // window-only rule to a FRAME-OR-WINDOW argument.
-            let Some(ctx) = live_window_display_context_for(frames, buffers, fid, wid)? else {
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let Some(ctx) = live_window_display_context_for(frames, &mut buffers, fid, wid)? else {
                 return Ok(Value::NIL);
             };
             let (metrics, matrix_position) =
@@ -13231,8 +13291,12 @@ fn posn_at_x_y_impl(
                         (metrics, matrix_position)
                     }
                     Some(ApproxPointAtCoords::NeedsAllText) => {
-                        let Some(ctx) =
-                            live_window_display_context_with_all_text(frames, buffers, fid, wid)?
+                        let Some(ctx) = live_window_display_context_with_all_text(
+                            frames,
+                            &mut buffers,
+                            fid,
+                            wid,
+                        )?
                         else {
                             return Ok(Value::NIL);
                         };
@@ -13253,7 +13317,8 @@ fn posn_at_x_y_impl(
             let matrix_column = matrix_position.column;
             let mut metrics =
                 TextAreaClick::new(report_x, report_y, column_width).apply_to_metrics(metrics);
-            if part == crate::window::WindowPart::Text
+            if let Some(frame) = frames.get(fid)
+                && part == crate::window::WindowPart::Text
                 && frame.effective_window_system().is_none()
                 && frame.posn_object_extent_mode().enabled()
             {

@@ -12,6 +12,7 @@ use neovm_core::buffer::LispCharPos1;
 pub(crate) struct PreparedBody {
     pub glyph_rows: Vec<GlyphRow>,
     pub geometry: PreparedWindowRows,
+    pub display_string_glyphs: Vec<neovm_core::window::PresentedDisplayStringGlyph>,
 }
 
 /// All origins are in frame pixels, except returned row Y, which is relative
@@ -38,6 +39,7 @@ pub(crate) fn position_buffer_rows(
         geometry.test_posn_object_extent_mode = Some(mode);
     }
     let mut glyph_rows = Vec::with_capacity(computed.len());
+    let mut display_string_glyphs = Vec::new();
     let mut y = body_y;
     for (index, mut computed) in computed.into_iter().enumerate() {
         let (
@@ -89,8 +91,9 @@ pub(crate) fn position_buffer_rows(
             if slot_buffer != *buffer_id {
                 return Err(RowProgramError::Unsupported);
             }
+            let buffer_pos = LispCharPos1::from_one_based_usize(char_pos.get() + 1);
             geometry.push_text_display_point(
-                LispCharPos1::from_one_based_usize(char_pos.get() + 1),
+                buffer_pos,
                 text_x + slot.x_px(),
                 y,
                 slot.width_px(),
@@ -98,6 +101,18 @@ pub(crate) fn position_buffer_rows(
                 index,
                 slot.col(),
             );
+            if let Some((source_id, charpos)) = slot.display_string_origin()
+                && let Some(string_index) = source_id.checked_sub(1)
+            {
+                display_string_glyphs.push(neovm_core::window::PresentedDisplayStringGlyph {
+                    row: row_index,
+                    x: slot.x_px().round() as i64,
+                    col: slot.col() as i64,
+                    buffer_pos,
+                    string_index,
+                    charpos,
+                });
+            }
         }
         geometry.update_current_row_progress(
             row_index,
@@ -168,5 +183,6 @@ pub(crate) fn position_buffer_rows(
     Ok(PreparedBody {
         glyph_rows,
         geometry: geometry.finish((body_y - window_top).round() as i64),
+        display_string_glyphs,
     })
 }

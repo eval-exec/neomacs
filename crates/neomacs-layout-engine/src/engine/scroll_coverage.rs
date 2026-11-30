@@ -72,6 +72,7 @@ impl ScrollCoverageProgress {
 
 struct Admission {
     roots: Vec<neovm_core::emacs_core::owned_roots::OwnedRoots>,
+    display_strings: Vec<neovm_core::tagged::transport::SharedRoot>,
     reads: CollectionReads,
     frame: FrameId,
     window: DisplayWindowId,
@@ -84,6 +85,7 @@ struct Admission {
 
 struct Capture {
     roots: Vec<neovm_core::emacs_core::owned_roots::OwnedRoots>,
+    display_strings: Vec<neovm_core::tagged::transport::SharedRoot>,
     reads: Option<CollectionReads>,
     frame: FrameId,
     window: WindowId,
@@ -370,6 +372,10 @@ impl ScrollCoverage {
         snapshot.point_rows = body.geometry.point_rows;
         snapshot.rows = body.geometry.rows;
         snapshot.body_rows = body.geometry.body_rows;
+        snapshot.display_strings = neovm_core::window::PresentedWindowDisplayStrings::new(
+            admission.display_strings,
+            body.display_string_glyphs,
+        );
         snapshot.logical_cursor = None;
         snapshot.logical_cursor_dimensions = None;
         snapshot.phys_cursor = None;
@@ -1137,6 +1143,7 @@ impl LayoutEngine {
         self.scroll_coverage.admission = None;
         self.scroll_coverage.capture = Some(Capture {
             roots: Vec::new(),
+            display_strings: Vec::new(),
             reads: None,
             frame,
             window,
@@ -1300,6 +1307,7 @@ impl LayoutEngine {
                     "submitting early closed prefix");
                 self.scroll_coverage.admission = Some(Admission {
                     roots: capture.roots.clone(),
+                    display_strings: capture.display_strings.clone(),
                     reads,
                     frame: capture.frame,
                     window: DisplayWindowId::new(capture.window.0 as i64),
@@ -1319,6 +1327,7 @@ impl LayoutEngine {
         let ticket = self.scroll_coverage.worker.submit(capture.programs)?;
         self.scroll_coverage.admission = Some(Admission {
             roots: capture.roots,
+            display_strings: capture.display_strings,
             reads: capture.reads.ok_or(RowProgramError::Unsupported)?,
             frame: capture.frame,
             window: DisplayWindowId::new(capture.window.0 as i64),
@@ -1464,6 +1473,7 @@ impl LayoutEngine {
             metrics,
             Default::default(),
         );
+        let display_string_source_base = capture.display_strings.len() as u64 + 1;
         let captured = capture_source_fragment(
             buffer_id,
             window.0,
@@ -1474,11 +1484,19 @@ impl LayoutEngine {
                 .programs
                 .last()
                 .is_some_and(|program| !program.is_complete()),
+            display_string_source_base,
             context,
             &mut capture.attempt,
             || false,
             StringSourceRootScope::Rooted(evaluator.owned_root_retainer()),
         )?;
+        if !captured.display_strings.is_empty() {
+            // SAFETY: captured display-string objects belong to `evaluator`'s
+            // installed mutator and remain rooted by `captured.roots`.
+            let shared = unsafe { evaluator.share_values(&captured.display_strings) }
+                .map_err(|_| RowProgramError::Unsupported)?;
+            capture.display_strings.extend(shared);
+        }
         if !captured.roots.is_empty() {
             capture
                 .roots

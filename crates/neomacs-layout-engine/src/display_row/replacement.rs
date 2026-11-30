@@ -159,6 +159,8 @@ pub(crate) struct DisplayReplacementStringLineBreak {
     line_spacing: DisplayLineSpacingPolicy,
     box_vertical_edges: neomacs_display_protocol::face::BoxVerticalEdges,
     box_run_membership: neomacs_display_protocol::face::BoxRunMembership,
+    string_index: Option<u32>,
+    string_char_index: Option<u32>,
 }
 
 impl DisplayReplacementStringLineBreak {
@@ -205,6 +207,8 @@ impl DisplayReplacementStringLineBreak {
             box_run_membership: neomacs_display_protocol::face::BoxRunMembership::from_boxed(
                 face.box_type > 0,
             ),
+            string_index: None,
+            string_char_index: None,
         }
     }
 
@@ -252,6 +256,10 @@ impl DisplayReplacementStringLineBreak {
     pub(crate) fn box_run_membership(self) -> neomacs_display_protocol::face::BoxRunMembership {
         self.box_run_membership
     }
+
+    pub(crate) fn display_string_pos(self) -> Option<(u32, u32)> {
+        self.string_index.zip(self.string_char_index)
+    }
 }
 
 pub(crate) struct DisplayReplacementStringRowOutcome {
@@ -279,6 +287,7 @@ pub(crate) struct DisplayReplacementStringRowSession {
     source_state: DisplayRowSourceState,
     base_face: DisplayStringBaseFace,
     item_policy: DisplayReplacementStringItemMeasurer,
+    display_string_index: Option<u32>,
 }
 
 impl DisplayReplacementStringRowSession {
@@ -288,6 +297,7 @@ impl DisplayReplacementStringRowSession {
         pointer_appearance: Option<DisplayPointerAppearance>,
         box_boundaries: DisplayStringBoxBoundaries,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        display_string_index: Option<u32>,
     ) -> Option<Self> {
         let face_scope = request.face_scope;
         let source = request
@@ -304,6 +314,7 @@ impl DisplayReplacementStringRowSession {
             source_state: DisplayRowSourceState::with_face_scope(face_scope),
             base_face,
             item_policy,
+            display_string_index,
         })
     }
 
@@ -325,6 +336,9 @@ impl DisplayReplacementStringRowSession {
             fallback_metrics: replacement_append_context.active_face.metrics(),
             produced_row_break: None,
         };
+        let previous_display_string_index = state
+            .output_emitter()
+            .set_active_display_string_index(self.display_string_index);
         let outcome = append_context.single_item.render_source_with_policy(
             state,
             face_ids,
@@ -334,8 +348,14 @@ impl DisplayReplacementStringRowSession {
             DisplayRowAppendKind::DisplayReplacementString,
             &mut render_policy,
             self.base_face.face_id(),
-        )?;
+        );
+        state
+            .output_emitter()
+            .set_active_display_string_index(previous_display_string_index);
+        let outcome = outcome?;
         let stop = if let Some(mut line_break) = render_policy.produced_row_break {
+            line_break.string_index = self.display_string_index;
+            line_break.string_char_index = self.source.take_last_row_break_charpos();
             match line_break.line_height() {
                 DisplayLineHeightPolicy::Default
                     if !state.measurement_mode().uses_concrete_font_geometry()
@@ -1200,12 +1220,14 @@ impl DisplayPropertyReplacementAppendPlan {
         } = self;
         match item {
             DisplayPropertyReplacementAppendPlanItem::String(request) => {
+                let display_string_index = state.register_display_string(request.item.value());
                 let Some(session) = DisplayReplacementStringRowSession::new(
                     request,
                     replacement_source,
                     pointer_appearance,
                     box_boundaries,
                     state.string_source_root_scope(),
+                    display_string_index,
                 ) else {
                     return DisplayPropertyReplacementRowRender::Applied(
                         DisplayPropertyReplacementAppendOutcome::new(

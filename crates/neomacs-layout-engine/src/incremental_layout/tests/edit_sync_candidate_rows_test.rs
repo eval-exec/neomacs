@@ -382,6 +382,7 @@ fn both_phase_a_face_collectors_admit_deferred_candidates_without_materializing(
         reused_row_snapshots: vec![],
         reused_points: vec![],
         reused_point_rows: None,
+        reused_display_strings: Default::default(),
         walk_start: PartialBodyWalkStart::new(90),
         exposed_row_base: 4,
         exposed_row_count: 1,

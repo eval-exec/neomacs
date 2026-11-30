@@ -2838,6 +2838,7 @@ pub(crate) struct BufferDisplayReplacementStringSource<S> {
     replacement_source: BufferDisplayReplacementSource,
     source: S,
     inherited_pointer_appearance: Option<DisplayPointerAppearance>,
+    last_row_break_charpos: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -2908,7 +2909,12 @@ impl<S> BufferDisplayReplacementStringSource<S> {
             replacement_source,
             source,
             inherited_pointer_appearance,
+            last_row_break_charpos: None,
         }
+    }
+
+    pub(crate) fn take_last_row_break_charpos(&mut self) -> Option<u32> {
+        self.last_row_break_charpos.take()
     }
 }
 
@@ -2922,6 +2928,14 @@ impl BufferDisplayReplacementStringSource<LispStringSourceCursor> {
 impl<S: DisplayItemSource> DisplayItemSource for BufferDisplayReplacementStringSource<S> {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem> {
         let mut item = self.source.next_item(context)?;
+        if matches!(item.kind, DisplayItemKind::RowBreak(_)) {
+            self.last_row_break_charpos = match item.span.start {
+                DisplaySourcePosition::LispString { char_index, .. } => {
+                    u32::try_from(char_index).ok()
+                }
+                _ => None,
+            };
+        }
         if item.pointer_appearance.is_none() {
             item.pointer_appearance = self.inherited_pointer_appearance.clone();
         }

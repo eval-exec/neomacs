@@ -2483,7 +2483,10 @@ pub(crate) enum DisplayRowEnd {
     BufferNewline { cell: DisplayRowTerminatorCell },
     /// The row ends where a `display` string's own newline ended the display
     /// line, consuming no buffer character.
-    DisplayStringNewline,
+    DisplayStringNewline {
+        cell: Option<DisplayRowTerminatorCell>,
+        string_pos: Option<(u32, u32)>,
+    },
 }
 
 pub(crate) struct BufferSourceLineBreakRenderRequest<'a> {
@@ -3018,13 +3021,27 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                 },
             );
         }
+        let display_string_pos = self
+            .display_string_line_break
+            .and_then(DisplayReplacementStringLineBreak::display_string_pos);
+        let display_string_cell = display_string_pos.map(|_| {
+            let metrics = self
+                .display_string_line_break
+                .map(DisplayReplacementStringLineBreak::metrics)
+                .unwrap_or_else(|| context.active_face_state.metrics());
+            DisplayRowTerminatorCell::new(metrics.char_width(), metrics.row_height())
+                .with_ascent(metrics.ascent())
+        });
         line_break_action.apply_before_row_transition(
             row_build.row_geometry,
             row_carryover.trailing_whitespace,
             row_build.row_extend,
             row_build.box_face,
             source_render.output_emitter(),
-            DisplayRowEnd::DisplayStringNewline,
+            DisplayRowEnd::DisplayStringNewline {
+                cell: display_string_cell,
+                string_pos: display_string_pos,
+            },
             context.content_x,
             &mut progress,
         );
@@ -3161,8 +3178,8 @@ impl BufferSourceLineBreakSourceAction {
             DisplayRowEnd::BufferNewline { cell } => {
                 output_emitter.note_row_terminator(DisplayRowTerminator::new(row_end_pos, cell))
             }
-            DisplayRowEnd::DisplayStringNewline => {
-                output_emitter.note_display_string_row_end(row_end_pos)
+            DisplayRowEnd::DisplayStringNewline { cell, string_pos } => {
+                output_emitter.note_display_string_row_end(row_end_pos, cell, string_pos)
             }
         }
     }

@@ -516,8 +516,8 @@ pub use neomacs_display_protocol::posn_object_extent::PosnPointRole as DisplayPo
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource, DisplayRowSnapshot,
     EobOverlayMotionCoverage, FringeBitmapIndex, PresentedBodyRowSnapshot,
-    PresentedWindowChromeString, PresentedWindowChromeStrings, RowFringeBitmaps,
-    RowOverlayArrowBitmap,
+    PresentedDisplayStringGlyph, PresentedWindowChromeString, PresentedWindowChromeStrings,
+    PresentedWindowDisplayStrings, RowFringeBitmaps, RowOverlayArrowBitmap,
 };
 
 pub use neovm_eval::emacs_core::eval::data::window_state::WindowSnapshotRowAtY;
@@ -533,6 +533,10 @@ static_assertions::assert_impl_all!(PresentedWindowChromeString: Send, Sync, Clo
 
 static_assertions::assert_impl_all!(PresentedWindowChromeStrings: Send, Sync, Clone, std::fmt::Debug, Eq);
 static_assertions::assert_not_impl_any!(PresentedWindowChromeStrings: Copy);
+
+static_assertions::assert_impl_all!(PresentedDisplayStringGlyph: Send, Sync, Clone, Copy, std::fmt::Debug, Eq);
+static_assertions::assert_impl_all!(PresentedWindowDisplayStrings: Send, Sync, Clone, std::fmt::Debug, Eq);
+static_assertions::assert_not_impl_any!(PresentedWindowDisplayStrings: Copy);
 
 pub use neovm_eval::emacs_core::eval::data::window_state::WindowDisplaySnapshot;
 static_assertions::assert_impl_all!(WindowDisplaySnapshot: Send, Sync, Clone, std::fmt::Debug);

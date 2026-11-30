@@ -1504,6 +1504,37 @@ pub struct PresentedWindowChromeString {
 #[derive(Clone, Debug, Default)]
 pub struct PresentedWindowChromeStrings(pub(crate) Option<Arc<[PresentedWindowChromeString]>>);
 
+/// One visible glyph or embedded-newline terminator produced by a `'display`
+/// string replacement, pairing its display-point coordinate with the owning
+/// Lisp string index and 0-based character index (GNU `buffer_posn_from_coords`
+/// `src/dispnew.c:6350-6353`, `make_lispy_position` `src/keyboard.c:6011-6057`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentedDisplayStringGlyph {
+    pub row: i64,
+    pub x: i64,
+    pub col: i64,
+    pub buffer_pos: LispCharPos1,
+    pub string_index: u32,
+    pub charpos: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PresentedWindowDisplayStringsInner {
+    pub(crate) strings: Box<[neovm_value::tagged::transport::SharedRoot]>,
+    pub(crate) glyphs: Box<[PresentedDisplayStringGlyph]>,
+}
+
+/// Immutable rooted `'display` string objects and sparse glyph-to-string
+/// coordinates shared across redisplay snapshots.
+///
+/// The empty collection allocates nothing (`None`). Cloning shares one `Arc`
+/// and its existing root leases, matching [`PresentedWindowChromeStrings`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct PresentedWindowDisplayStrings(
+    pub(crate) Option<Arc<PresentedWindowDisplayStringsInner>>,
+);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayPointRowsMode {
     Off,
@@ -3113,6 +3144,9 @@ pub struct WindowDisplaySnapshot {
     pub tab_line_height: i64,
     /// Rooted displayed string objects used by window-chrome glyph rows.
     pub chrome_strings: PresentedWindowChromeStrings,
+    /// Rooted `'display` replacement string objects and per-glyph character
+    /// coordinates for visible text-area glyphs.
+    pub display_strings: PresentedWindowDisplayStrings,
     /// Intended cursor position in the redisplay result, even when no physical
     /// cursor was emitted.
     pub logical_cursor: Option<WindowCursorPos>,
@@ -3994,6 +4028,183 @@ impl PartialEq for PresentedWindowChromeStrings {
 
 impl Eq for PresentedWindowChromeStrings {}
 
+impl PresentedWindowDisplayStrings {
+    /// Build a canonical, compacted immutable collection.
+    ///
+    /// Returns `Self::default()` (no allocation) when `glyphs` or `strings` is
+    /// empty, sorts glyphs by `(row, x, col, buffer_pos)` for O(log n) lookup,
+    /// and retains only strings referenced by at least one glyph in first-seen
+    /// order so scrolled-off strings are released and snapshot equality stays
+    /// canonical across full, worker, and incremental paths.
+    pub fn new(
+        strings: Vec<neovm_value::tagged::transport::SharedRoot>,
+        mut glyphs: Vec<PresentedDisplayStringGlyph>,
+    ) -> Self {
+        if strings.is_empty() || glyphs.is_empty() {
+            return Self::default();
+        }
+        glyphs.sort_by_key(|glyph| (glyph.row, glyph.x, glyph.col, glyph.buffer_pos));
+        let mut remap = vec![u32::MAX; strings.len()];
+        let mut compact_strings: Vec<neovm_value::tagged::transport::SharedRoot> = Vec::new();
+        glyphs.retain_mut(|glyph| {
+            let old = glyph.string_index as usize;
+            if old >= strings.len() {
+                return false;
+            }
+            let mapped = if remap[old] == u32::MAX {
+                let candidate = &strings[old];
+                let existing = compact_strings
+                    .iter()
+                    .position(|root| root.is_same_object(candidate));
+                let next = match existing {
+                    Some(idx) => idx as u32,
+                    None => {
+                        let idx = compact_strings.len() as u32;
+                        compact_strings.push(candidate.clone());
+                        idx
+                    }
+                };
+                remap[old] = next;
+                next
+            } else {
+                remap[old]
+            };
+            glyph.string_index = mapped;
+            true
+        });
+        if glyphs.is_empty() || compact_strings.is_empty() {
+            return Self::default();
+        }
+        Self(Some(Arc::new(PresentedWindowDisplayStringsInner {
+            strings: compact_strings.into_boxed_slice(),
+            glyphs: glyphs.into_boxed_slice(),
+        })))
+    }
+
+    /// Share one private vector lease across all `'display` strings of a window
+    /// snapshot, matching [`PresentedWindowChromeString::coalesce_roots`].
+    pub fn coalesce_roots(
+        strings: &mut [neovm_value::tagged::transport::SharedRoot],
+        evaluator: &crate::emacs_core::Context,
+    ) -> Result<(), neovm_value::tagged::transport::SharedRootError> {
+        if strings.is_empty() {
+            return Ok(());
+        }
+        for root in strings.iter() {
+            let _local = evaluator.materialize(root)?;
+        }
+        let roots: Vec<_> = strings.iter().collect();
+        let replacement =
+            neovm_value::tagged::transport::SharedRoot::coalesce_on_current_mutator(&roots)?;
+        if let Some(replacement) = replacement {
+            for (slot, root) in strings.iter_mut().zip(replacement) {
+                *slot = root;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    #[inline]
+    pub fn strings(&self) -> &[neovm_value::tagged::transport::SharedRoot] {
+        self.0.as_deref().map_or(&[], |inner| &inner.strings)
+    }
+
+    #[inline]
+    pub fn glyphs(&self) -> &[PresentedDisplayStringGlyph] {
+        self.0.as_deref().map_or(&[], |inner| &inner.glyphs)
+    }
+
+    /// Look up the `(SharedRoot, charpos)` pair for a resolved text-area
+    /// display point coordinate.
+    pub fn lookup(
+        &self,
+        row: i64,
+        x: i64,
+        col: i64,
+        buffer_pos: LispCharPos1,
+    ) -> Option<(&neovm_value::tagged::transport::SharedRoot, u32)> {
+        let inner = self.0.as_deref()?;
+        let key = (row, x, col, buffer_pos);
+        let idx = inner
+            .glyphs
+            .partition_point(|glyph| (glyph.row, glyph.x, glyph.col, glyph.buffer_pos) < key);
+        let glyph = inner.glyphs.get(idx)?;
+        if (glyph.row, glyph.x, glyph.col, glyph.buffer_pos) != key {
+            return None;
+        }
+        let root = inner.strings.get(glyph.string_index as usize)?;
+        Some((root, glyph.charpos))
+    }
+
+    /// Retain and transform glyphs (for example across scroll row remapping or
+    /// buffer-position shifts), automatically compacting unreferenced strings.
+    pub fn filter_map_glyphs(
+        &self,
+        mut f: impl FnMut(PresentedDisplayStringGlyph) -> Option<PresentedDisplayStringGlyph>,
+    ) -> Self {
+        let Some(inner) = self.0.as_deref() else {
+            return Self::default();
+        };
+        let glyphs: Vec<_> = inner.glyphs.iter().copied().filter_map(&mut f).collect();
+        if glyphs.is_empty() {
+            return Self::default();
+        }
+        Self::new(inner.strings.to_vec(), glyphs)
+    }
+
+    /// Combine two immutable collections (for example a reused prefix and a
+    /// prepared suffix), compacting and canonically sorting the result.
+    pub fn merge(&self, other: &Self) -> Self {
+        match (&self.0, &other.0) {
+            (None, None) => Self::default(),
+            (Some(_), None) => self.clone(),
+            (None, Some(_)) => other.clone(),
+            (Some(left), Some(right)) => {
+                let Ok(base) = u32::try_from(left.strings.len()) else {
+                    return self.clone();
+                };
+                let mut strings = Vec::with_capacity(left.strings.len() + right.strings.len());
+                strings.extend(left.strings.iter().cloned());
+                strings.extend(right.strings.iter().cloned());
+                let mut glyphs = Vec::with_capacity(left.glyphs.len() + right.glyphs.len());
+                glyphs.extend(left.glyphs.iter().copied());
+                glyphs.extend(right.glyphs.iter().copied().map(|mut glyph| {
+                    glyph.string_index = glyph.string_index.saturating_add(base);
+                    glyph
+                }));
+                Self::new(strings, glyphs)
+            }
+        }
+    }
+}
+
+impl PartialEq for PresentedWindowDisplayStrings {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                Arc::ptr_eq(left, right)
+                    || (left.glyphs == right.glyphs
+                        && left.strings.len() == right.strings.len()
+                        && left.strings.iter().zip(&right.strings).all(|(a, b)| {
+                            a.is_same_object(b)
+                                || a.value_on_current_mutator()
+                                    .zip(b.value_on_current_mutator())
+                                    .is_some_and(|(lv, rv)| lv == rv)
+                        }))
+            }
+            (None, Some(_)) | (Some(_), None) => false,
+        }
+    }
+}
+
+impl Eq for PresentedWindowDisplayStrings {}
+
 impl WindowDisplaySnapshotFreshness {
     /// Exact pixel-placement change for a query over the same source rows.
     /// Unlike scroll-surface compatibility, this preserves point, start and
@@ -4696,6 +4907,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.header_line_height == other.header_line_height
             && self.tab_line_height == other.tab_line_height
             && self.chrome_strings == other.chrome_strings
+            && self.display_strings == other.display_strings
             && self.logical_cursor == other.logical_cursor
             && self.logical_cursor_dimensions == other.logical_cursor_dimensions
             && self.phys_cursor == other.phys_cursor
@@ -4724,6 +4936,7 @@ impl Default for WindowDisplaySnapshot {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: PresentedWindowChromeStrings::default(),
+            display_strings: PresentedWindowDisplayStrings::default(),
             logical_cursor: None,
             logical_cursor_dimensions: None,
             phys_cursor: None,
@@ -5942,8 +6155,7 @@ impl Frame {
     /// [`WindowPresentationSnapshot::LiveWindow`]. Keeping the domain attached
     /// to the snapshot prevents a hit and an unrelated boolean from drifting
     /// apart as they pass through interaction code.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn active_window_presentation(
+    pub fn active_window_presentation(
         &self,
         window: WindowId,
     ) -> Option<&WindowPresentationSnapshot> {

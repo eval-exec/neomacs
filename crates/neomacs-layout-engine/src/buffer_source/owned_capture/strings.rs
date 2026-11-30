@@ -223,6 +223,8 @@ pub(super) fn capture_replacement<B: LayoutBufferView>(
     items: &mut Vec<DisplayItem>,
     faces: &mut Vec<PendingDisplaySourceFace>,
     roots: &mut Vec<Value>,
+    display_strings: &mut Vec<Value>,
+    display_string_source_base: u64,
     max_chars: usize,
     max_items: usize,
     cancelled: &impl Fn() -> bool,
@@ -258,6 +260,10 @@ pub(super) fn capture_replacement<B: LayoutBufferView>(
         return Err(RowProgramError::Budget);
     }
     roots.push(value);
+    let source_id = display_string_source_base
+        .checked_add(display_strings.len() as u64)
+        .ok_or(RowProgramError::Budget)?;
+    display_strings.push(value);
     let origin = DisplayOrigin::DisplayPropertyString {
         anchor_charpos: descriptor.anchor_charpos(),
         source: crate::display_origin::DisplayPropertySource::TextProperty,
@@ -270,7 +276,7 @@ pub(super) fn capture_replacement<B: LayoutBufferView>(
         face_ids,
     );
     let mut source = crate::display_source::BufferDisplayReplacementStringRequest::new(
-        1,
+        source_id,
         value,
         descriptor.replacement_source(),
     )

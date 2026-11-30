@@ -7613,8 +7613,33 @@ impl crate::emacs_core::eval::Context {
             y: (y - coordinate_origin.y().get()).round() as i64,
             metrics,
         });
-        let Some(posn_string) = Self::presented_string_position_value(eval, frame, window_id, hit)
-        else {
+        let posn_string = Self::presented_string_position_value(eval, frame, window_id, hit)
+            .or_else(|| {
+                if area.is_some() {
+                    return None;
+                }
+                let point = hit.text_position()?;
+                let snapshot = frame
+                    .active_window_presentation(window_id)?
+                    .display_snapshot();
+                let output_row = snapshot
+                    .body_rows
+                    .iter()
+                    .find(|row| row.body_row == point.row())
+                    .map(|row| row.output_row)
+                    .unwrap_or(point.row());
+                let body_x =
+                    (point.bounds().x() - regions.text_body().origin().x().get()).round() as i64;
+                let (root, charpos) = snapshot.display_strings.lookup(
+                    output_row,
+                    body_x,
+                    point.column(),
+                    neovm_edit::buffer::LispCharPos1::new(point.buffer_position()),
+                )?;
+                let object = eval.materialize(root).ok()?.value();
+                Some(Value::cons(object, Value::fixnum(i64::from(charpos))))
+            });
+        let Some(posn_string) = posn_string else {
             return Some(position);
         };
         let Some(mut parts) = neovm_value::value::list_to_vec(&position) else {

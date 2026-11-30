@@ -2041,6 +2041,12 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         self.output_render.output_emitter()
     }
 
+    pub(crate) fn register_display_string(&mut self, value: neovm_core::Value) -> Option<u32> {
+        self.output_render
+            .output_emitter
+            .register_display_string(self.output_render.evaluator, value)
+    }
+
     pub(crate) fn output_emitter_ref(&self) -> &WindowOutputEmitter {
         self.output_render.output_emitter_ref()
     }

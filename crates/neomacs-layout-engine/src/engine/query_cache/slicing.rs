@@ -106,6 +106,13 @@ pub(super) fn pixels_suffix(
         point.row = point.row.checked_sub(row_delta)?;
         point.y = point.y.checked_sub(y_delta)?;
     }
+    placed.display_strings = snapshot.display_strings.filter_map_glyphs(|mut glyph| {
+        if glyph.row < selected.row {
+            return None;
+        }
+        glyph.row = glyph.row.checked_sub(row_delta)?;
+        Some(glyph)
+    });
     placed
         .body_rows
         .retain(|row| row.output_row >= selected.row);

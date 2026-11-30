@@ -140,6 +140,41 @@
                              :eq eq-ok)))))
       (posn2b-emit (format "POSN-2B %s %S" name payload)))))
 
+(defun posn2b-probe-disp (name mode setup-fn posn-fn)
+  "Probe a `'display' string case.
+SETUP-FN returns the expected Lisp string object (or nil when `posn-string'
+should be nil). POSN-FN is called after redisplay and returns the posn list."
+  (with-current-buffer (get-buffer-create (format "*posn2b-%s*" name))
+    (switch-to-buffer (current-buffer))
+    (delete-other-windows)
+    (erase-buffer)
+    (display-line-numbers-mode -1)
+    (setq-local header-line-format nil
+                tab-line-format nil
+                truncate-lines nil
+                bidi-paragraph-direction nil
+                auto-hscroll-mode t)
+    (set-window-hscroll nil 0)
+    (set-window-vscroll nil 0 t)
+    (set-window-margins nil nil nil)
+    (let ((expected-str (funcall setup-fn)))
+      (redisplay t)
+      (let* ((p (funcall posn-fn))
+             (ps (posn-string p))
+             (str-eq (if expected-str
+                         (and (consp ps) (eq (car ps) expected-str))
+                       (null ps)))
+             (payload
+              (pcase mode
+                ('full (list :posn (posn2b-strip-win p) :str-eq str-eq))
+                ('no-col (list :pt (posn-point p)
+                               :xy (posn-x-y p)
+                               :str ps
+                               :str-eq str-eq
+                               :dxdy (posn-object-x-y p)
+                               :wh (posn-object-width-height p))))))
+        (posn2b-emit (format "POSN-2B %s %S" name payload))))))
+
 (run-at-time
  0.5 nil
  (lambda ()
@@ -214,7 +249,138 @@
                                  (display-line-numbers-mode 1)
                                  (insert (make-string 35 ?a) "Z\n")
                                  (goto-char 36)))
-           (posn2b-probe-click "r2-lnum-hscroll-cr-M" 'full (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789\rZ\n") (set-window-hscroll nil 10) (goto-char 11)) (* 5 cw) 0))
+           (posn2b-probe-click "r2-lnum-hscroll-cr-M" 'full (lambda () (display-line-numbers-mode 1) (setq-local truncate-lines t auto-hscroll-mode nil) (insert "0123456789\rZ\n") (set-window-hscroll nil 10) (goto-char 11)) (* 5 cw) 0)
+           ;; R4: `'display' string OBJECT (STRING . CHARPOS), single-glyph width, per-glyph dx/dy and col
+           (posn2b-probe-disp "r4-disp-pt-start" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 2)
+                                  s))
+                              (lambda () (posn-at-point 2)))
+           (posn2b-probe-disp "r4-disp-click-W" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y cw 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-click-X" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (* 2 cw) 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-click-Y-mid" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (+ (* 3 cw) (/ cw 2)) 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-mb-c1" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "αβγ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (* 2 cw) 0 nil nil)))
+           ;; CJK wide glyph col count on GUI (1 glyph vs 2 terminal columns) is
+           ;; orthogonal to R4; verify exact pt, xy, charpos 1, str-eq, dxdy, wh.
+           (posn2b-probe-disp "r4-disp-cjk-A" 'no-col
+                              (lambda ()
+                                (let ((s (copy-sequence "中A")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda ()
+                                (let ((w0 (car (posn-object-width-height (posn-at-point 2)))))
+                                  (posn-at-x-y (+ cw w0) 0 nil nil))))
+           (posn2b-probe-disp "r4-disp-face-c1" 'full
+                              (lambda ()
+                                (let ((s (propertize "WXYZ" 'face 'bold)))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (* 2 cw) 0 nil nil)))
+           (posn2b-probe-disp "r4-ov-disp-pt" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "OVL")))
+                                  (insert "abcd\n")
+                                  (overlay-put (make-overlay 2 4) 'display s)
+                                  (goto-char 2)
+                                  s))
+                              (lambda () (posn-at-point 2)))
+           (posn2b-probe-disp "r4-ov-disp-c1" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "OVL")))
+                                  (insert "abcd\n")
+                                  (overlay-put (make-overlay 2 4) 'display s)
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (* 2 cw) 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-nl-row1-c1" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "AB\nCD")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda ()
+                                (let ((rh (cdr (posn-object-width-height (posn-at-point 1)))))
+                                  (posn-at-x-y cw rh nil nil))))
+           (posn2b-probe-disp "r4-disp-nl-row0-eol" 'full
+                              (lambda ()
+                                (let ((s (copy-sequence "AB\nCD")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda () (posn-at-x-y (* 6 cw) 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-lnum-c1" 'full
+                              (lambda ()
+                                (display-line-numbers-mode 1)
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda ()
+                                (let ((x0 (car (posn-x-y (posn-at-point 2)))))
+                                  (posn-at-x-y (+ x0 cw) 0 nil nil))))
+           (posn2b-probe-disp "r4-disp-hdr-c1" 'full
+                              (lambda ()
+                                (setq-local header-line-format "HDR")
+                                (let ((s (copy-sequence "WXYZ")))
+                                  (insert "a" (propertize "bc" 'display s) "d\n")
+                                  (goto-char 1)
+                                  s))
+                              (lambda ()
+                                (posn-at-x-y (* 2 cw) (window-header-line-height) nil nil)))
+           (posn2b-probe-disp "r4-disp-space" 'full
+                              (lambda ()
+                                (insert "a" (propertize "bc" 'display '(space :width 4)) "d\n")
+                                (goto-char 2)
+                                nil)
+                              (lambda () (posn-at-point 2)))
+           (posn2b-probe-disp "r4-disp-eol-after" 'full
+                              (lambda ()
+                                (insert "a" (propertize "bc" 'display (copy-sequence "WXYZ")) "\n")
+                                (goto-char 1)
+                                nil)
+                              (lambda () (posn-at-x-y (* 10 cw) 0 nil nil)))
+           ;; After-EOB column step without a trailing newline is orthogonal to R4;
+           ;; verify exact pt, xy, nil posn-string, dxdy, wh.
+           (posn2b-probe-disp "r4-disp-eob-after" 'no-col
+                              (lambda ()
+                                (insert "a" (propertize "bc" 'display (copy-sequence "WXYZ")))
+                                (goto-char 1)
+                                nil)
+                              (lambda () (posn-at-x-y (* 10 cw) 0 nil nil)))
+           (posn2b-probe-disp "r4-disp-lfringe" 'full
+                              (lambda ()
+                                (insert (propertize "bc" 'display (copy-sequence "WXYZ")) "\n")
+                                (goto-char 1)
+                                nil)
+                              (lambda () (posn-at-x-y 1 0 nil t))))
          (posn2b-emit "COMMIT-EDITING-PASS")
          (kill-emacs 0))
      (error (posn2b-fail err)))))

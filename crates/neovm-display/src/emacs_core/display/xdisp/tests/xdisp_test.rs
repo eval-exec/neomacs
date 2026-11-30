@@ -12292,3 +12292,166 @@ fn frame_snapshot_display_debug_skips_forced_redisplay() {
         other => panic!("expected error signal, got {:?}", other),
     }
 }
+
+#[test]
+fn posn_at_x_y_reports_display_string_object_and_charpos_only_in_text_area() {
+    use crate::window::{
+        DisplayPointRole, DisplayPointSnapshot, DisplayRowSnapshot, PresentedDisplayStringGlyph,
+        PresentedWindowDisplayStrings, WindowDisplaySnapshot,
+    };
+
+    let _legacy_extent = PosnExtentFixtureGuard::set(crate::window::PosnObjectExtentMode::Off);
+    let mut eval = interactive_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-posn-display-str", 160, 64, buf_id);
+    let wid = eval.frame_manager().get(fid).unwrap().selected_window;
+    let orig = Value::string("WXYZ");
+    let shared = unsafe { eval.share_values(&[orig]) }.expect("share display string");
+    let display_strings = PresentedWindowDisplayStrings::new(
+        shared,
+        vec![
+            PresentedDisplayStringGlyph {
+                row: 0,
+                x: 8,
+                col: 1,
+                buffer_pos: LispCharPos1::new(2),
+                string_index: 0,
+                charpos: 0,
+            },
+            PresentedDisplayStringGlyph {
+                row: 0,
+                x: 16,
+                col: 2,
+                buffer_pos: LispCharPos1::new(2),
+                string_index: 0,
+                charpos: 1,
+            },
+        ],
+    );
+    let mut snapshot = WindowDisplaySnapshot {
+        window_id: wid,
+        text_area_left_offset: 8,
+        display_strings,
+        rows: vec![DisplayRowSnapshot {
+            row: 0,
+            y: 0,
+            height: 16,
+            extra_line_spacing: 0,
+            start_x: 0,
+            start_col: 0,
+            end_x: 32,
+            end_col: 4,
+            start_buffer_pos: Some(LispCharPos1::new(1)),
+            end_buffer_pos: Some(LispCharPos1::new(4)),
+            ..Default::default()
+        }],
+        points: vec![
+            DisplayPointSnapshot {
+                role: DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(1),
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 16,
+                row: 0,
+                col: 0,
+            },
+            DisplayPointSnapshot {
+                role: DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(2),
+                x: 8,
+                y: 0,
+                width: 8,
+                height: 16,
+                row: 0,
+                col: 1,
+            },
+            DisplayPointSnapshot {
+                role: DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(2),
+                x: 16,
+                y: 0,
+                width: 8,
+                height: 16,
+                row: 0,
+                col: 2,
+            },
+            DisplayPointSnapshot {
+                role: DisplayPointRole::Glyph,
+                buffer_pos: LispCharPos1::new(4),
+                x: 24,
+                y: 0,
+                width: 8,
+                height: 16,
+                row: 0,
+                col: 3,
+            },
+        ],
+        ..Default::default()
+    };
+    snapshot.window_id = wid;
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .commit_redisplay_cache_for_test(vec![snapshot]);
+
+    // Click on second glyph 'X' of "WXYZ": slot 4 must be `(orig . 1)` with `eq` identity.
+    let posn_x = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(18),
+            Value::fixnum(4),
+            Value::make_window(wid.0),
+        ],
+    )
+    .expect("posn-at-x-y on X");
+    let parts = neovm_value::value::list_to_vec(&posn_x).expect("posn list");
+    assert!(
+        parts[4].is_cons(),
+        "expected (STRING . CHARPOS), got {:?}",
+        parts[4]
+    );
+    assert_eq!(
+        parts[4].cons_car(),
+        orig,
+        "must preserve Lisp `eq` string object"
+    );
+    assert_eq!(parts[4].cons_cdr().as_fixnum(), Some(1));
+    assert_eq!(parts[6].cons_car().as_fixnum(), Some(2));
+    assert_eq!(parts[8].cons_car().as_fixnum(), Some(2));
+    assert_eq!(parts[9].cons_car().as_fixnum(), Some(8));
+
+    // Click on ordinary buffer character 'a': slot 4 must be nil.
+    let posn_a = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(2),
+            Value::fixnum(4),
+            Value::make_window(wid.0),
+        ],
+    )
+    .expect("posn-at-x-y on a");
+    let parts_a = neovm_value::value::list_to_vec(&posn_a).expect("posn list");
+    assert!(parts_a[4].is_nil());
+
+    // Click in left fringe (WHOLE = t, x = 1): slot 4 must stay nil per GNU keyboard.c:6022.
+    let posn_fringe = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(1),
+            Value::fixnum(4),
+            Value::make_window(wid.0),
+            Value::T,
+        ],
+    )
+    .expect("posn-at-x-y on left-fringe");
+    let parts_f = neovm_value::value::list_to_vec(&posn_fringe).expect("posn list");
+    assert!(parts_f[4].is_nil());
+}
