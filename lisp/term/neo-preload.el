@@ -17,15 +17,115 @@
 ;; expose the same command even before the GUI terminal layer is loaded.
 (global-set-key [XF86WakeUp] #'ignore)
 
+(defvar isearch-mode-map)
+(defvar minibuffer-local-isearch-map)
+
+(defvar neomacs--darwin-super-bindings-installed nil
+  "Non-nil once `neomacs--install-darwin-super-bindings' has run.
+Prevents reloading `term/neo-preload' from `term/neo-win' after user
+`init.el' from overwriting user rebindings of Cmd (`super') keys.")
+
+(defun neomacs--install-darwin-isearch-super-bindings ()
+  "Install macOS Nextstep-like `super' bindings in isearch keymaps.
+Mirrors GNU 31.1 `lisp/term/ns-win.el:122-129'."
+  (define-key minibuffer-local-isearch-map [?\s-f]
+    'isearch-forward-exit-minibuffer)
+  (define-key isearch-mode-map [?\s-f] 'isearch-repeat-forward)
+  (define-key minibuffer-local-isearch-map [?\s-F]
+    'isearch-reverse-exit-minibuffer)
+  (define-key isearch-mode-map [?\s-F] 'isearch-repeat-backward))
+
+(defun neomacs--install-darwin-super-bindings ()
+  "Install macOS Nextstep-like Cmd (`super') keybindings.
+Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:100-158'.  Called only
+when `system-type' is `darwin' so Linux and Windows keymaps stay
+identical to GNU GTK/X11.
+
+NS-only commands from GNU `ns-win.el' are mapped as follows:
+- `ns-prev-frame' (`s-~'): pure Elisp `(other-frame -1)', defined here.
+- `ns-copy-including-secondary' (`s-c') -> `kill-ring-save'.
+- `ns-open-file-using-panel' (`s-o') -> `find-file'.
+- `ns-write-file-using-panel' (`s-S') -> `write-file'.
+- `ns-popup-color-panel' (`s-C') -> `list-colors-display'.
+- `ns-print-buffer' (`s-p') -> `print-buffer'.
+- `ns-do-hide-emacs' (`s-h') -> `iconify-frame'.
+- `ns-do-show-character-palette' (`C-s-SPC') -> `insert-char'.
+- `ns-do-hide-others' (`s-H', `M-s-h') and `ns-paste-secondary' (`s-y')
+  have no Neomacs equivalent and are left unbound."
+  (unless (fboundp 'ns-prev-frame)
+    (fset 'ns-prev-frame
+          (lambda ()
+            "Switch to previous visible frame."
+            (interactive)
+            (other-frame -1))))
+  ;; Nextstep-like bindings for command key sequences (ns-win.el:101-158).
+  (define-key global-map [?\s-,] 'customize)
+  (define-key global-map [?\s-'] 'next-window-any-frame)
+  (define-key global-map [?\s-`] 'other-frame)
+  (define-key global-map [?\s-~] 'ns-prev-frame)
+  (define-key global-map [?\s--] 'center-line)
+  (define-key global-map [?\s-:] 'ispell)
+  (define-key global-map [?\s-?] 'info)
+  (define-key global-map [?\s-^] 'kill-some-buffers)
+  (define-key global-map [?\s-&] 'kill-current-buffer)
+  (define-key global-map [?\s-C] 'list-colors-display)
+  (define-key global-map [?\s-D] 'dired)
+  (define-key global-map [?\s-E] 'edit-abbrevs)
+  (define-key global-map [?\s-L] 'shell-command)
+  (define-key global-map [?\s-M] 'manual-entry)
+  (define-key global-map [?\s-S] 'write-file)
+  (define-key global-map [?\s-a] 'mark-whole-buffer)
+  (define-key global-map [?\s-c] 'kill-ring-save)
+  (define-key global-map [?\s-d] 'isearch-repeat-backward)
+  (define-key global-map [?\s-e] 'isearch-yank-kill)
+  (define-key global-map [?\s-f] 'isearch-forward)
+  (define-key esc-map [?\s-f] 'isearch-forward-regexp)
+  (define-key global-map [?\s-F] 'isearch-backward)
+  (define-key esc-map [?\s-F] 'isearch-backward-regexp)
+  (define-key global-map [?\s-g] 'isearch-repeat-forward)
+  (define-key global-map [?\s-h] 'iconify-frame)
+  (define-key global-map [?\s-j] 'exchange-point-and-mark)
+  (define-key global-map [?\s-k] 'kill-current-buffer)
+  (define-key global-map [?\s-l] 'goto-line)
+  (define-key global-map [?\s-m] 'iconify-frame)
+  (define-key global-map [?\s-n] 'make-frame)
+  (define-key global-map [?\s-o] 'find-file)
+  (define-key global-map [?\s-p] 'print-buffer)
+  (define-key global-map [?\s-q] 'save-buffers-kill-emacs)
+  (define-key global-map [?\s-s] 'save-buffer)
+  (define-key global-map [?\s-t] 'menu-set-font)
+  (define-key global-map [?\s-u] 'revert-buffer)
+  (define-key global-map [?\s-v] 'yank)
+  (define-key global-map [?\s-w] 'delete-frame)
+  (define-key global-map [?\s-x] 'kill-region)
+  (define-key global-map [?\s-z] 'undo)
+  (define-key global-map [?\s-+] 'text-scale-adjust)
+  (define-key global-map [?\s-=] 'text-scale-adjust)
+  (define-key global-map [?\s--] 'text-scale-adjust)
+  (define-key global-map [?\s-0] 'text-scale-adjust)
+  (define-key global-map [?\s-|] 'shell-command-on-region)
+  (define-key global-map [s-kp-bar] 'shell-command-on-region)
+  (define-key global-map [?\C-\s- ] 'insert-char)
+  (define-key global-map [s-right] 'move-end-of-line)
+  (define-key global-map [s-left] 'move-beginning-of-line)
+  (if (and (boundp 'isearch-mode-map)
+           (boundp 'minibuffer-local-isearch-map))
+      (neomacs--install-darwin-isearch-super-bindings)
+    (eval-after-load 'isearch #'neomacs--install-darwin-isearch-super-bindings))
+  (setq neomacs--darwin-super-bindings-installed t))
+
 ;; GNU's NS port installs separate bindings for the physical Cmd-Q chord
 ;; (`term/ns-win.el:141') and the application's `ns-power-off' non-key event
-;; (`term/ns-win.el:177,195'). Both initially save buffers and quit; rebinding
-;; the chord must preserve the application-menu route. Keep these dump-safe
-;; defaults on Darwin, including batch/TTY sessions, as GNU's NS dump does.
+;; (`term/ns-win.el:177,195'), along with the Nextstep-like Cmd (`super')
+;; keybindings (`term/ns-win.el:101-158').  Both Cmd-Q and `ns-power-off'
+;; initially save buffers and quit; rebinding the chord must preserve the
+;; application-menu route.  Keep these dump-safe defaults on Darwin,
+;; including batch/TTY sessions, as GNU's NS dump does.
 (when (eq system-type 'darwin)
   (make-non-key-event 'ns-power-off)
   (global-set-key [ns-power-off] #'save-buffers-kill-emacs)
-  (global-set-key [?\s-q] #'save-buffers-kill-emacs))
+  (unless neomacs--darwin-super-bindings-installed
+    (neomacs--install-darwin-super-bindings)))
 
 ;; `x-gtk-use-system-tooltips' has no C declaration in any GNU build: it is an
 ;; alias that term/x-win.el installs onto the `use-system-tooltips' DEFVAR_BOOL

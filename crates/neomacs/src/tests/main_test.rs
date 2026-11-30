@@ -6195,6 +6195,142 @@ fn neo_preload_ns_power_off_is_non_key_and_independent_of_super_q() {
 }
 
 #[test]
+fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
+    // Issue #903 / GNU 31.1 lisp/term/ns-win.el:100-158:
+    // On macOS (system-type 'darwin), Nextstep-like Cmd (super) shortcuts
+    // must be bound in global-map, esc-map, minibuffer-local-isearch-map,
+    // and isearch-mode-map; on non-darwin (Linux/Windows), they must stay
+    // unbound so key-binding matches GNU GTK/X11.
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    // 1. Non-darwin (gnu/linux and windows-nt): loading term/neo-win.el must
+    // leave every super shortcut unbound.
+    let non_darwin = eval
+        .eval_str(
+            r#"
+        (let ((results nil))
+          (dolist (sys '(gnu/linux windows-nt))
+            (let ((system-type sys))
+              (load "term/neo-win.el" nil t)
+              (push (list sys
+                          (key-binding (kbd "s-v"))
+                          (key-binding (kbd "s-c"))
+                          (key-binding (kbd "s-x"))
+                          (key-binding (kbd "s-z"))
+                          (key-binding (kbd "s-s"))
+                          (key-binding (kbd "s-f"))
+                          (key-binding (kbd "s-g"))
+                          (key-binding (kbd "s-a"))
+                          (key-binding (kbd "s-w"))
+                          (key-binding (kbd "s-q"))
+                          (key-binding (kbd "s-="))
+                          (key-binding (kbd "s-+"))
+                          (key-binding (kbd "s--"))
+                          (key-binding (kbd "s-0"))
+                          (lookup-key isearch-mode-map [?\s-f])
+                          (lookup-key isearch-mode-map [?\s-F])
+                          (lookup-key minibuffer-local-isearch-map [?\s-f])
+                          (lookup-key esc-map [?\s-f])
+                          (fboundp 'ns-prev-frame))
+                    results)))
+          (nreverse results))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        non_darwin,
+        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
+        "super bindings must stay unbound on non-darwin platforms",
+    );
+
+    // 2. Darwin: loading term/neo-win.el under system-type 'darwin installs
+    // the full GNU 31.1 ns-win.el:101-158 command-key set, and reloading
+    // term/neo-win.el afterwards preserves user init.el overrides.
+    let darwin = eval
+        .eval_str(
+            r#"
+        (let ((system-type 'darwin))
+          (load "term/neo-win.el" nil t)
+          (let ((core-bindings
+                 (list
+                  (key-binding (kbd "s-,"))
+                  (key-binding (kbd "s-'"))
+                  (key-binding (kbd "s-`"))
+                  (key-binding (kbd "s-~"))
+                  (key-binding (kbd "s-:"))
+                  (key-binding (kbd "s-?"))
+                  (key-binding (kbd "s-^"))
+                  (key-binding (kbd "s-&"))
+                  (key-binding (kbd "s-C"))
+                  (key-binding (kbd "s-D"))
+                  (key-binding (kbd "s-E"))
+                  (key-binding (kbd "s-L"))
+                  (key-binding (kbd "s-M"))
+                  (key-binding (kbd "s-S"))
+                  (key-binding (kbd "s-a"))
+                  (key-binding (kbd "s-c"))
+                  (key-binding (kbd "s-d"))
+                  (key-binding (kbd "s-e"))
+                  (key-binding (kbd "s-f"))
+                  (key-binding (kbd "s-F"))
+                  (key-binding (kbd "s-g"))
+                  (key-binding (kbd "s-h"))
+                  (key-binding (kbd "s-j"))
+                  (key-binding (kbd "s-k"))
+                  (key-binding (kbd "s-l"))
+                  (key-binding (kbd "s-m"))
+                  (key-binding (kbd "s-n"))
+                  (key-binding (kbd "s-o"))
+                  (key-binding (kbd "s-p"))
+                  (key-binding (kbd "s-q"))
+                  (key-binding (kbd "s-s"))
+                  (key-binding (kbd "s-t"))
+                  (key-binding (kbd "s-u"))
+                  (key-binding (kbd "s-v"))
+                  (key-binding (kbd "s-w"))
+                  (key-binding (kbd "s-x"))
+                  (key-binding (kbd "s-z"))
+                  (key-binding (kbd "s-+"))
+                  (key-binding (kbd "s-="))
+                  (key-binding (kbd "s--"))
+                  (key-binding (kbd "s-0"))
+                  (key-binding (kbd "s-|"))
+                  (key-binding [s-kp-bar])
+                  (key-binding [?\C-\s- ])
+                  (key-binding [s-right])
+                  (key-binding [s-left])))
+                (isearch-bindings
+                 (list
+                  (lookup-key esc-map [?\s-f])
+                  (lookup-key minibuffer-local-isearch-map [?\s-f])
+                  (lookup-key isearch-mode-map [?\s-f])
+                  (lookup-key esc-map [?\s-F])
+                  (lookup-key minibuffer-local-isearch-map [?\s-F])
+                  (lookup-key isearch-mode-map [?\s-F])))
+                (ns-prev-ok (commandp 'ns-prev-frame)))
+            ;; Simulate user init.el overriding s-s, then reloading term/neo-win.el.
+            (global-set-key [?\s-s] #'ignore)
+            (load "term/neo-win.el" nil t)
+            (list core-bindings
+                  isearch-bindings
+                  ns-prev-ok
+                  (eq (key-binding [?\s-s]) #'ignore))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        darwin,
+        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward iconify-frame exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t)",
+        "darwin neo-win setup must install exact GNU 31.1 super bindings and preserve user overrides on reload",
+    );
+}
+
+#[test]
 fn neo_win_registers_neo_display_format() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
