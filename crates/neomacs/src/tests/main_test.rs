@@ -6422,36 +6422,70 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");
 
-    // 1. Non-darwin (gnu/linux and windows-nt): loading term/neo-win.el must
-    // leave every super shortcut unbound.
+    // 0. Native bootstrap state matches host system-type before loading term/neo-win.el.
+    let native_preload = eval
+        .eval_str(r#"(list (key-binding [?\s-p]) (fboundp 'ns-print-buffer))"#)
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        native_preload, "(ns-print-buffer t)",
+        "darwin bootstrap must preload ns-print-buffer and bind s-p",
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert_eq!(
+        native_preload, "(nil nil)",
+        "non-darwin bootstrap must leave ns-print-buffer unbound",
+    );
+
+    // 1. Non-darwin (gnu/linux and windows-nt): loading term/neo-win.el into
+    // fresh keymaps must leave every super shortcut and NS command unbound,
+    // even when running on a macOS host whose bootstrap preloaded darwin maps.
     let non_darwin = eval
         .eval_str(
             r#"
-        (let ((results nil))
-          (dolist (sys '(gnu/linux windows-nt))
-            (let ((system-type sys))
-              (load "term/neo-win.el" nil t)
-              (push (list sys
-                          (key-binding (kbd "s-v"))
-                          (key-binding (kbd "s-c"))
-                          (key-binding (kbd "s-x"))
-                          (key-binding (kbd "s-z"))
-                          (key-binding (kbd "s-s"))
-                          (key-binding (kbd "s-f"))
-                          (key-binding (kbd "s-g"))
-                          (key-binding (kbd "s-a"))
-                          (key-binding (kbd "s-w"))
-                          (key-binding (kbd "s-q"))
-                          (key-binding (kbd "s-="))
-                          (key-binding (kbd "s-+"))
-                          (key-binding (kbd "s--"))
-                          (key-binding (kbd "s-0"))
-                          (lookup-key isearch-mode-map [?\s-f])
-                          (lookup-key isearch-mode-map [?\s-F])
-                          (lookup-key minibuffer-local-isearch-map [?\s-f])
-                          (lookup-key esc-map [?\s-f])
-                          (fboundp 'ns-prev-frame))
-                    results)))
+        (let ((results nil)
+              (orig-global (current-global-map))
+              (orig-ns-prev (and (fboundp 'ns-prev-frame) (symbol-function 'ns-prev-frame)))
+              (orig-ns-print (and (fboundp 'ns-print-buffer) (symbol-function 'ns-print-buffer))))
+          (unwind-protect
+              (dolist (sys '(gnu/linux windows-nt))
+                (let ((system-type sys)
+                      (global-map (make-sparse-keymap))
+                      (esc-map (make-sparse-keymap))
+                      (isearch-mode-map (make-sparse-keymap))
+                      (minibuffer-local-isearch-map (make-sparse-keymap))
+                      (neomacs--darwin-super-bindings-installed nil))
+                  (use-global-map global-map)
+                  (fmakunbound 'ns-prev-frame)
+                  (fmakunbound 'ns-print-buffer)
+                  (load "term/neo-win.el" nil t)
+                  (push (list sys
+                              (key-binding (kbd "s-v"))
+                              (key-binding (kbd "s-c"))
+                              (key-binding (kbd "s-x"))
+                              (key-binding (kbd "s-z"))
+                              (key-binding (kbd "s-s"))
+                              (key-binding (kbd "s-f"))
+                              (key-binding (kbd "s-g"))
+                              (key-binding (kbd "s-a"))
+                              (key-binding (kbd "s-w"))
+                              (key-binding (kbd "s-p"))
+                              (key-binding (kbd "s-q"))
+                              (key-binding (kbd "s-="))
+                              (key-binding (kbd "s-+"))
+                              (key-binding (kbd "s--"))
+                              (key-binding (kbd "s-0"))
+                              (lookup-key isearch-mode-map [?\s-f])
+                              (lookup-key isearch-mode-map [?\s-F])
+                              (lookup-key minibuffer-local-isearch-map [?\s-f])
+                              (lookup-key esc-map [?\s-f])
+                              (fboundp 'ns-prev-frame)
+                              (fboundp 'ns-print-buffer))
+                        results)))
+            (use-global-map orig-global)
+            (when orig-ns-prev (fset 'ns-prev-frame orig-ns-prev))
+            (when orig-ns-print (fset 'ns-print-buffer orig-ns-print)))
           (nreverse results))
         "#,
         )
@@ -6460,7 +6494,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         non_darwin,
-        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
+        "((gnu/linux nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil) (windows-nt nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil nil))",
         "super bindings must stay unbound on non-darwin platforms",
     );
 
@@ -6470,72 +6504,86 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
     let darwin = eval
         .eval_str(
             r#"
-        (let ((system-type 'darwin))
-          (load "term/neo-win.el" nil t)
-          (let ((core-bindings
-                 (list
-                  (key-binding (kbd "s-,"))
-                  (key-binding (kbd "s-'"))
-                  (key-binding (kbd "s-`"))
-                  (key-binding (kbd "s-~"))
-                  (key-binding (kbd "s-:"))
-                  (key-binding (kbd "s-?"))
-                  (key-binding (kbd "s-^"))
-                  (key-binding (kbd "s-&"))
-                  (key-binding (kbd "s-C"))
-                  (key-binding (kbd "s-D"))
-                  (key-binding (kbd "s-E"))
-                  (key-binding (kbd "s-L"))
-                  (key-binding (kbd "s-M"))
-                  (key-binding (kbd "s-S"))
-                  (key-binding (kbd "s-a"))
-                  (key-binding (kbd "s-c"))
-                  (key-binding (kbd "s-d"))
-                  (key-binding (kbd "s-e"))
-                  (key-binding (kbd "s-f"))
-                  (key-binding (kbd "s-F"))
-                  (key-binding (kbd "s-g"))
-                  (key-binding (kbd "s-h"))
-                  (key-binding (kbd "s-j"))
-                  (key-binding (kbd "s-k"))
-                  (key-binding (kbd "s-l"))
-                  (key-binding (kbd "s-m"))
-                  (key-binding (kbd "s-n"))
-                  (key-binding (kbd "s-o"))
-                  (key-binding (kbd "s-p"))
-                  (key-binding (kbd "s-q"))
-                  (key-binding (kbd "s-s"))
-                  (key-binding (kbd "s-t"))
-                  (key-binding (kbd "s-u"))
-                  (key-binding (kbd "s-v"))
-                  (key-binding (kbd "s-w"))
-                  (key-binding (kbd "s-x"))
-                  (key-binding (kbd "s-z"))
-                  (key-binding (kbd "s-+"))
-                  (key-binding (kbd "s-="))
-                  (key-binding (kbd "s--"))
-                  (key-binding (kbd "s-0"))
-                  (key-binding (kbd "s-|"))
-                  (key-binding [s-kp-bar])
-                  (key-binding [?\C-\s- ])
-                  (key-binding [s-right])
-                  (key-binding [s-left])))
-                (isearch-bindings
-                 (list
-                  (lookup-key esc-map [?\s-f])
-                  (lookup-key minibuffer-local-isearch-map [?\s-f])
-                  (lookup-key isearch-mode-map [?\s-f])
-                  (lookup-key esc-map [?\s-F])
-                  (lookup-key minibuffer-local-isearch-map [?\s-F])
-                  (lookup-key isearch-mode-map [?\s-F])))
-                (ns-prev-ok (commandp 'ns-prev-frame)))
-            ;; Simulate user init.el overriding s-s, then reloading term/neo-win.el.
-            (global-set-key [?\s-s] #'ignore)
-            (load "term/neo-win.el" nil t)
-            (list core-bindings
-                  isearch-bindings
-                  ns-prev-ok
-                  (eq (key-binding [?\s-s]) #'ignore))))
+        (let ((system-type 'darwin)
+              (orig-global (current-global-map))
+              (global-map (make-sparse-keymap))
+              (esc-map (make-sparse-keymap))
+              (isearch-mode-map (make-sparse-keymap))
+              (minibuffer-local-isearch-map (make-sparse-keymap))
+              (neomacs--darwin-super-bindings-installed nil))
+          (unwind-protect
+              (progn
+                (use-global-map global-map)
+                (fmakunbound 'ns-prev-frame)
+                (fmakunbound 'ns-print-buffer)
+                (load "term/neo-win.el" nil t)
+                (let ((core-bindings
+                       (list
+                        (key-binding (kbd "s-,"))
+                        (key-binding (kbd "s-'"))
+                        (key-binding (kbd "s-`"))
+                        (key-binding (kbd "s-~"))
+                        (key-binding (kbd "s-:"))
+                        (key-binding (kbd "s-?"))
+                        (key-binding (kbd "s-^"))
+                        (key-binding (kbd "s-&"))
+                        (key-binding (kbd "s-C"))
+                        (key-binding (kbd "s-D"))
+                        (key-binding (kbd "s-E"))
+                        (key-binding (kbd "s-L"))
+                        (key-binding (kbd "s-M"))
+                        (key-binding (kbd "s-S"))
+                        (key-binding (kbd "s-a"))
+                        (key-binding (kbd "s-c"))
+                        (key-binding (kbd "s-d"))
+                        (key-binding (kbd "s-e"))
+                        (key-binding (kbd "s-f"))
+                        (key-binding (kbd "s-F"))
+                        (key-binding (kbd "s-g"))
+                        (key-binding (kbd "s-h"))
+                        (key-binding (kbd "s-j"))
+                        (key-binding (kbd "s-k"))
+                        (key-binding (kbd "s-l"))
+                        (key-binding (kbd "s-m"))
+                        (key-binding (kbd "s-n"))
+                        (key-binding (kbd "s-o"))
+                        (key-binding (kbd "s-p"))
+                        (key-binding (kbd "s-q"))
+                        (key-binding (kbd "s-s"))
+                        (key-binding (kbd "s-t"))
+                        (key-binding (kbd "s-u"))
+                        (key-binding (kbd "s-v"))
+                        (key-binding (kbd "s-w"))
+                        (key-binding (kbd "s-x"))
+                        (key-binding (kbd "s-z"))
+                        (key-binding (kbd "s-+"))
+                        (key-binding (kbd "s-="))
+                        (key-binding (kbd "s--"))
+                        (key-binding (kbd "s-0"))
+                        (key-binding (kbd "s-|"))
+                        (key-binding [s-kp-bar])
+                        (key-binding [?\C-\s- ])
+                        (key-binding [s-right])
+                        (key-binding [s-left])))
+                      (isearch-bindings
+                       (list
+                        (lookup-key esc-map [?\s-f])
+                        (lookup-key minibuffer-local-isearch-map [?\s-f])
+                        (lookup-key isearch-mode-map [?\s-f])
+                        (lookup-key esc-map [?\s-F])
+                        (lookup-key minibuffer-local-isearch-map [?\s-F])
+                        (lookup-key isearch-mode-map [?\s-F])))
+                      (ns-prev-ok (commandp 'ns-prev-frame))
+                      (ns-print-ok (commandp 'ns-print-buffer)))
+                  ;; Simulate user init.el overriding s-s, then reloading term/neo-win.el.
+                  (global-set-key [?\s-s] #'ignore)
+                  (load "term/neo-win.el" nil t)
+                  (list core-bindings
+                        isearch-bindings
+                        ns-prev-ok
+                        ns-print-ok
+                        (eq (key-binding [?\s-s]) #'ignore))))
+            (use-global-map orig-global)))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
@@ -6543,8 +6591,109 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
 
     assert_eq!(
         darwin,
-        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward iconify-frame exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t)",
+        "((customize next-window-any-frame other-frame ns-prev-frame ispell info kill-some-buffers kill-current-buffer list-colors-display dired edit-abbrevs shell-command manual-entry write-file mark-whole-buffer kill-ring-save isearch-repeat-backward isearch-yank-kill isearch-forward isearch-backward isearch-repeat-forward iconify-frame exchange-point-and-mark kill-current-buffer goto-line iconify-frame make-frame find-file ns-print-buffer save-buffers-kill-emacs save-buffer menu-set-font revert-buffer yank delete-frame kill-region undo text-scale-adjust text-scale-adjust text-scale-adjust text-scale-adjust shell-command-on-region shell-command-on-region insert-char move-end-of-line move-beginning-of-line) (isearch-forward-regexp isearch-forward-exit-minibuffer isearch-repeat-forward isearch-backward-regexp isearch-reverse-exit-minibuffer isearch-repeat-backward) t t t)",
         "darwin neo-win setup must install exact GNU 31.1 super bindings and preserve user overrides on reload",
+    );
+}
+
+#[test]
+fn darwin_ns_print_buffer_prompts_and_honors_confirmation() {
+    // Issue #903 follow-up / GNU 31.1 lisp/term/ns-win.el:625-640:
+    // `ns-print-buffer' asks for confirmation via `y-or-n-p' (with a list
+    // `last-nonmenu-event' so dialog-box prompts work) when called
+    // interactively via a super key or mouse/menu event, signals
+    // `(error "Canceled")' when declined, and delegates directly to
+    // `print-buffer' on non-super interactive or non-interactive calls.
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (let ((system-type 'darwin))
+          (load "term/neo-win.el" nil t)
+          (with-temp-buffer
+            (rename-buffer "*ns-print-test*" t)
+            (let ((print-count 0)
+                  (prompts nil)
+                  (answer nil)
+                  (noninteractive nil)
+                  (executing-kbd-macro nil))
+              (cl-letf (((symbol-function 'print-buffer)
+                         (lambda () (setq print-count (1+ print-count)) 'printed))
+                        ((symbol-function 'y-or-n-p)
+                         (lambda (prompt)
+                           (push (list prompt last-nonmenu-event) prompts)
+                           answer)))
+                ;; 1. Interactive s-p + No -> signals (error "Canceled"), does not print,
+                ;;    fakes list last-nonmenu-event for dialog-box confirmation.
+                (setq answer nil print-count 0 prompts nil)
+                (let ((case1-err
+                       (condition-case err
+                           (let ((last-command-event ?\s-p)
+                                 (last-nonmenu-event ?\s-p))
+                             (call-interactively 'ns-print-buffer)
+                             'no-error)
+                         (error err)))
+                      (case1-prints print-count)
+                      (case1-prompts (nreverse prompts)))
+                  ;; 2. Interactive s-p + Yes -> calls print-buffer.
+                  (setq answer t print-count 0 prompts nil)
+                  (let ((case2-res
+                         (let ((last-command-event ?\s-p)
+                               (last-nonmenu-event ?\s-p))
+                           (call-interactively 'ns-print-buffer)))
+                        (case2-prints print-count)
+                        (case2-prompts (nreverse prompts)))
+                    ;; 3. Interactive mouse/menu event + No -> preserves list last-nonmenu-event.
+                    (setq answer nil print-count 0 prompts nil)
+                    (let ((case3-err
+                           (condition-case err
+                               (let ((last-command-event 'menu-bar)
+                                     (last-nonmenu-event '(mouse-1 (pos) 1)))
+                                 (call-interactively 'ns-print-buffer)
+                                 'no-error)
+                             (error err)))
+                          (case3-prints print-count)
+                          (case3-prompts (nreverse prompts)))
+                      ;; 4. Interactive non-super keyboard event (e.g. M-x) -> prints without prompt.
+                      (setq answer nil print-count 0 prompts nil)
+                      (let ((case4-res
+                             (let ((last-command-event ?\r)
+                                   (last-nonmenu-event ?\r))
+                               (call-interactively 'ns-print-buffer)))
+                            (case4-prints print-count)
+                            (case4-prompts (nreverse prompts)))
+                        ;; 5. Non-interactive call -> prints without prompt even if last-command-event is s-p.
+                        (setq answer nil print-count 0 prompts nil)
+                        (let ((case5-res
+                               (let ((last-command-event ?\s-p)
+                                     (last-nonmenu-event ?\s-p))
+                                 (ns-print-buffer)))
+                              (case5-prints print-count)
+                              (case5-prompts (nreverse prompts)))
+                          (list
+                           (list case1-err case1-prints case1-prompts)
+                           (list case2-res case2-prints case2-prompts)
+                           (list case3-err case3-prints case3-prompts)
+                           (list case4-res case4-prints case4-prompts)
+                           (list case5-res case5-prints case5-prompts)))))))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(
+        rendered,
+        concat!(
+            "(",
+            "((error \"Canceled\") 0 ((\"Print buffer *ns-print-test*? \" (mouse-1 POSITION 1)))) ",
+            "(printed 1 ((\"Print buffer *ns-print-test*? \" (mouse-1 POSITION 1)))) ",
+            "((error \"Canceled\") 0 ((\"Print buffer *ns-print-test*? \" (mouse-1 (pos) 1)))) ",
+            "(printed 1 nil) ",
+            "(printed 1 nil)",
+            ")",
+        ),
     );
 }
 

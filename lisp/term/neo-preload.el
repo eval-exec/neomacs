@@ -19,6 +19,7 @@
 
 (defvar isearch-mode-map)
 (defvar minibuffer-local-isearch-map)
+(declare-function print-buffer "lpr" ())
 
 (defvar neomacs--darwin-super-bindings-installed nil
   "Non-nil once `neomacs--install-darwin-super-bindings' has run.
@@ -43,11 +44,12 @@ identical to GNU GTK/X11.
 
 NS-only commands from GNU `ns-win.el' are mapped as follows:
 - `ns-prev-frame' (`s-~'): pure Elisp `(other-frame -1)', defined here.
+- `ns-print-buffer' (`s-p'): ported verbatim from GNU `ns-win.el:625-640',
+  defined here.
 - `ns-copy-including-secondary' (`s-c') -> `kill-ring-save'.
 - `ns-open-file-using-panel' (`s-o') -> `find-file'.
 - `ns-write-file-using-panel' (`s-S') -> `write-file'.
 - `ns-popup-color-panel' (`s-C') -> `list-colors-display'.
-- `ns-print-buffer' (`s-p') -> `print-buffer'.
 - `ns-do-hide-emacs' (`s-h') -> `iconify-frame'.
 - `ns-do-show-character-palette' (`C-s-SPC') -> `insert-char'.
 - `ns-do-hide-others' (`s-H', `M-s-h') and `ns-paste-secondary' (`s-y')
@@ -58,6 +60,25 @@ NS-only commands from GNU `ns-win.el' are mapped as follows:
             "Switch to previous visible frame."
             (interactive)
             (other-frame -1))))
+  ;; Ask user for confirm before printing.  Due to Kevin Rodgers.
+  ;; Ported verbatim from GNU Emacs 31.1 `lisp/term/ns-win.el:625-640'.
+  (unless (fboundp 'ns-print-buffer)
+    (defalias 'ns-print-buffer
+      (lambda ()
+        "Interactive front-end to `print-buffer': asks for user confirmation first."
+        (interactive)
+        (if (and (called-interactively-p 'interactive)
+                 (or (listp last-nonmenu-event)
+                     (and (char-or-string-p (event-basic-type last-command-event))
+                          (memq 'super (event-modifiers last-command-event)))))
+            (let ((last-nonmenu-event (if (listp last-nonmenu-event)
+                                          last-nonmenu-event
+                                        ;; Fake it:
+                                        '(mouse-1 POSITION 1))))
+              (if (y-or-n-p (format "Print buffer %s? " (buffer-name)))
+                  (print-buffer)
+                (error "Canceled")))
+          (print-buffer)))))
   ;; Nextstep-like bindings for command key sequences (ns-win.el:101-158).
   (define-key global-map [?\s-,] 'customize)
   (define-key global-map [?\s-'] 'next-window-any-frame)
@@ -90,7 +111,7 @@ NS-only commands from GNU `ns-win.el' are mapped as follows:
   (define-key global-map [?\s-m] 'iconify-frame)
   (define-key global-map [?\s-n] 'make-frame)
   (define-key global-map [?\s-o] 'find-file)
-  (define-key global-map [?\s-p] 'print-buffer)
+  (define-key global-map [?\s-p] 'ns-print-buffer)
   (define-key global-map [?\s-q] 'save-buffers-kill-emacs)
   (define-key global-map [?\s-s] 'save-buffer)
   (define-key global-map [?\s-t] 'menu-set-font)
