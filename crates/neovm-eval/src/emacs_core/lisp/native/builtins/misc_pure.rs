@@ -453,6 +453,69 @@ pub(crate) fn stderr_message_ends_with_newline(
     message_is_string || !cursor_in_echo_area
 }
 
+/// GNU `message3_nolog` (`src/xdisp.c:12622`): display a literal message in
+/// the echo area (or stderr in noninteractive mode) without formatting `%`
+/// directives and without logging to `*Messages*`.
+///
+/// Used both by `builtin_message` after logging and by `restore_message`
+/// paths such as `do-auto-save` (`src/fileio.c:6503` -> `src/xdisp.c:13482`).
+#[doc(hidden)]
+pub fn display_message_nolog(
+    ctx: &mut super::eval::Context,
+    msg: Value,
+) -> Result<(), neovm_value::error::Flow> {
+    let root_scope = ctx.save_vm_roots();
+    ctx.push_vm_frame_root(msg);
+    let result = (|| {
+        let lisp_msg = match ctx.lisp_string(msg) {
+            Some(string) => string.clone(),
+            None => neovm_value::heap_types::LispString::from_emacs_bytes(Vec::new()),
+        };
+
+        // GNU xdisp.c `message3_frame_nolog`: when the selected frame is the
+        // initial frame (FRAME_INITIAL_P, i.e. batch / noninteractive), the
+        // message is *only* sent to stderr via `message_to_stderr`.
+        // `set_message` is NOT called (so `set-message-function` never runs), the
+        // echo-area buffer stays empty, and `current-message` (which reads that
+        // buffer) returns nil.  Only the interactive branch
+        // (INTERACTIVE && glyphs_initialized_p) populates the echo area.
+        if ctx.noninteractive() {
+            // GNU `message3`: `if (! inhibit_message) message3_nolog (m);` — an
+            // inhibited message is logged to *Messages* only, never printed.
+            let inhibit_message = ctx
+                .visible_variable_value_or_nil("inhibit-message")
+                .is_truthy();
+            if !inhibit_message {
+                use std::io::Write;
+                let text = neovm_value::emacs_char::to_utf8_lossy(lisp_msg.as_bytes());
+                let _ = std::io::stderr().write_all(text.as_bytes());
+                let _ = std::io::stderr().write_all(b"\n");
+                let _ = std::io::stderr().flush();
+            }
+            return Ok(());
+        }
+
+        // Interactive display path (GNU `set_message`): consult
+        // `set-message-function`, then materialize the echo-area buffers and
+        // store the message so `current-message` can read it back.
+        let displayed_message = message_echo_result(ctx, &lisp_msg)?;
+        match &displayed_message {
+            EchoMessageSetResult::EchoArea(displayed) => {
+                ctx.ensure_echo_area_buffers();
+                ctx.set_current_message(Some(displayed.clone()));
+                if ctx.gnu_redisplay_hooks_policy_enabled() {
+                    ctx.gnu_display_message_geometry_flow()?;
+                }
+            }
+            EchoMessageSetResult::LispHandled => ctx.discard_current_message_without_clear_hook(),
+            EchoMessageSetResult::Inhibited => {}
+        }
+        Ok(())
+    })();
+    ctx.restore_vm_roots(root_scope);
+    result
+}
+
 #[doc(hidden)]
 pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("message", &args, 1)?;
@@ -492,46 +555,7 @@ pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
         // unconditionally (independent of `inhibit-message`).
         message_dolog(ctx, &msg, MessageLogTermination::Line);
         tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(msg.as_bytes()));
-
-        // GNU xdisp.c `message3_frame_nolog`: when the selected frame is the
-        // initial frame (FRAME_INITIAL_P, i.e. batch / noninteractive), the
-        // message is *only* sent to stderr via `message_to_stderr`.
-        // `set_message` is NOT called (so `set-message-function` never runs), the
-        // echo-area buffer stays empty, and `current-message` (which reads that
-        // buffer) returns nil.  Only the interactive branch
-        // (INTERACTIVE && glyphs_initialized_p) populates the echo area.
-        if ctx.noninteractive() {
-            // GNU `message3`: `if (! inhibit_message) message3_nolog (m);` — an
-            // inhibited message is logged to *Messages* only, never printed.
-            let inhibit_message = ctx
-                .visible_variable_value_or_nil("inhibit-message")
-                .is_truthy();
-            if !inhibit_message {
-                use std::io::Write;
-                let text = neovm_value::emacs_char::to_utf8_lossy(msg.as_bytes());
-                let _ = std::io::stderr().write_all(text.as_bytes());
-                let _ = std::io::stderr().write_all(b"\n");
-                let _ = std::io::stderr().flush();
-            }
-            return Ok(());
-        }
-
-        // Interactive display path (GNU `set_message`): consult
-        // `set-message-function`, then materialize the echo-area buffers and
-        // store the message so `current-message` can read it back.
-        let displayed_message = message_echo_result(ctx, &msg)?;
-        match &displayed_message {
-            EchoMessageSetResult::EchoArea(displayed) => {
-                ctx.ensure_echo_area_buffers();
-                ctx.set_current_message(Some(displayed.clone()));
-                if ctx.gnu_redisplay_hooks_policy_enabled() {
-                    ctx.gnu_display_message_geometry_flow()?;
-                }
-            }
-            EchoMessageSetResult::LispHandled => ctx.discard_current_message_without_clear_hook(),
-            EchoMessageSetResult::Inhibited => {}
-        }
-        Ok(())
+        display_message_nolog(ctx, formatted)
     })();
     ctx.restore_vm_roots(root_scope);
     side_effects?;

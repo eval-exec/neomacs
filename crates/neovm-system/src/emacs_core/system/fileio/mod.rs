@@ -4078,11 +4078,20 @@ pub(crate) fn builtin_rename_file(eval: &mut Context, args: Vec<Value>) -> EvalR
     }
     // GNU `Frename_file` expands FROM, applies `directory-file-name` to it (both
     // dispatch their magic handlers), then expands NEWNAME, before the
-    // rename-file handler.
+    // rename-file handler. Keep `from_dfn` and original arguments rooted while
+    // later file-name handlers may run arbitrary Lisp and collect garbage.
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
+    for value in &args {
+        eval.push_specpdl_root(*value);
+    }
     let from_expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    eval.push_specpdl_root(from_expanded);
     let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
     let from_dfn = builtin_directory_file_name(eval, vec![Value::heap_string(from.clone())])?;
+    eval.push_specpdl_root(from_dfn);
     let to_expanded = builtin_expand_file_name(eval, vec![args[1], Value::NIL])?;
+    eval.push_specpdl_root(to_expanded);
     let to = expand_cp_target_lisp_for_eval(
         eval,
         &expect_lisp_string_strict(&from_dfn)?,
@@ -4194,8 +4203,17 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
     }
     // GNU `Fcopy_file` runs `Fexpand_file_name` on both FROM and TO first,
     // dispatching the expand-file-name magic handler before the copy-file one.
+    // Root `from_expanded` and input arguments so a handler on TO cannot
+    // reclaim them during GC.
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
+    for value in &args {
+        eval.push_specpdl_root(*value);
+    }
     let from_expanded = builtin_expand_file_name(eval, vec![args[0], Value::NIL])?;
+    eval.push_specpdl_root(from_expanded);
     let to_expanded = builtin_expand_file_name(eval, vec![args[1], Value::NIL])?;
+    eval.push_specpdl_root(to_expanded);
     let from = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&from_expanded)?);
     let to = expand_cp_target_lisp_for_eval(eval, &from, &expect_lisp_string_strict(&to_expanded)?);
     let mut handler_args = Vec::with_capacity(6);
@@ -7606,6 +7624,11 @@ fn auto_save_disable_for_shrink(
     raise_at_entry: Value,
     raise_after_hook: Value,
 ) -> Result<(), Flow> {
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
+    eval.push_specpdl_root(buffer_name);
+    eval.push_specpdl_root(raise_at_entry);
+    eval.push_specpdl_root(raise_after_hook);
     set_minibuffer_auto_raise(eval, raise_at_entry)?;
     let said = eval.funcall_general(
         Value::symbol("message"),
@@ -7649,6 +7672,8 @@ fn ring_bell(eval: &mut Context) -> Result<(), Flow> {
     // current buffer; a defvar'd variable cannot be lexically shadowed, so no
     // lexical-env lookup applies.
     let symbol = intern("ring-bell-function");
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
     let function = eval
         .visible_runtime_variable_value_by_id(symbol)
         .ok()
@@ -7657,6 +7682,7 @@ fn ring_bell(eval: &mut Context) -> Result<(), Flow> {
     if function.is_nil() {
         return Ok(());
     }
+    eval.push_specpdl_root(function);
     // Set THAT binding to nil, without specbind: a failing function must
     // leave the binding nil so the next auto-save error cannot re-enter it,
     // and the assignment happens even while a let/buffer-local binding is
@@ -7749,6 +7775,8 @@ fn auto_save_error(eval: &mut Context, flow: &Flow) -> Result<(), Flow> {
 /// drop, which runs on every exit from `builtin_do_auto_save` like GNU's
 /// `do_auto_save_unwind`.
 fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs::File>, Flow> {
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
     let name = eval
         .builtin_var_value_by_name("auto-save-list-file-name")
         .and_then(|value| value.as_lisp_string().cloned());
@@ -7757,8 +7785,9 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
     };
     // GNU `Fexpand_file_name (Vauto_save_list_file_name, Qnil)` is NOT under
     // the condition-case: a signaling name propagates out of `do-auto-save`.
-    let listfile = builtin_expand_file_name(eval, vec![Value::heap_string(name), Value::NIL])?;
-    let Some(listfile) = listfile.as_lisp_string().cloned() else {
+    let listfile_val = builtin_expand_file_name(eval, vec![Value::heap_string(name), Value::NIL])?;
+    eval.push_specpdl_root(listfile_val);
+    let Some(listfile) = listfile_val.as_lisp_string().cloned() else {
         return Ok(None);
     };
     // GNU gates the directory creation on `Vrun_hooks' (`fileio.c:6374`):
@@ -7774,6 +7803,9 @@ fn open_auto_save_list_file_stream(eval: &mut Context) -> Result<Option<std::fs:
             )
             .ok()
             .filter(|value| !value.is_nil());
+        if let Some(dir_val) = dir {
+            eval.push_specpdl_root(dir_val);
+        }
         let dir_exists = dir
             .as_ref()
             .map(|dir| {
@@ -7809,6 +7841,13 @@ pub(crate) fn builtin_do_auto_save(
     expect_min_args("do-auto-save", &args, 0)?;
     expect_max_args("do-auto-save", &args, 2)?;
 
+    // Keep saved Lisp values (old echo message, saved quit-flag, saved
+    // minibuffer-auto-raise) GC-rooted across `auto-save-hook`, file-name
+    // handlers, `auto_save_1`, and `sit-for`, with unwind-safe RAII cleanup
+    // matching GNU's `Vmessage_stack` / `pop_message_unwind`.
+    let mut roots = NativeFileRoots::enter(eval);
+    let eval = roots.context();
+
     // GNU `Fdo_auto_save` (`fileio.c:6344-6351`): a live minibuffer forces
     // silence, then `push_message` remembers a non-empty echo message.
     // `auto-save-no-message` is not read here; the command loop passes it
@@ -7820,7 +7859,11 @@ pub(crate) fn builtin_do_auto_save(
     let old_message = if no_message {
         None
     } else {
-        eval.current_message_value()
+        let msg = eval.current_message_value();
+        if let Some(value) = msg {
+            eval.push_specpdl_root(value);
+        }
+        msg
     };
     // File-local stand-in for GNU's `auto_save_error_occurred`. It is
     // cleared at the start of each call and read only to suppress
@@ -7837,6 +7880,7 @@ pub(crate) fn builtin_do_auto_save(
     // auto-save, without making it impossible to quit if hung in I/O. Restored
     // only on normal return (`fileio.c:6512`).
     let saved_quit_flag = eval.quit_flag_value();
+    eval.push_specpdl_root(saved_quit_flag);
     eval.set_quit_flag_value(Value::NIL);
 
     // GNU `Fdo_auto_save` runs this before inspecting or snapshotting any
@@ -7850,8 +7894,10 @@ pub(crate) fn builtin_do_auto_save(
     // and again after it, for the unwind (`:6384`). The shrink message
     // temporarily restores the pre-hook value (`:6466`).
     let raise_at_entry = read_minibuffer_auto_raise(eval);
+    eval.push_specpdl_root(raise_at_entry);
     eval.safe_run_hook_if_bound(AUTO_SAVE_HOOK.id())?;
     let raise_after_hook = read_minibuffer_auto_raise(eval);
+    eval.push_specpdl_root(raise_after_hook);
 
     // GNU6387 enables native auto-save policy only after the normal hook.
     let mut native_scope = AutoSaveNativeScope::enter(eval);
@@ -8086,12 +8132,14 @@ pub(crate) fn builtin_do_auto_save(
     eval.command_loop_mut().last_auto_save_input_events = eval.num_nonmacro_input_events();
 
     // GNU `fileio.c:6496-6509`, after `record_auto_save`. An old echo
-    // message is restored after `sit-for`; otherwise a clean pass prints
-    // the done line. An `auto_save_error` leaves the warning in place.
+    // message is restored after `sit-for` via `restore_message` ->
+    // `message3_nolog` (`xdisp.c:13482`: literal text, no %-formatting, no
+    // duplicate `*Messages*` log); otherwise a clean pass prints the done
+    // line. An `auto_save_error` leaves the warning in place.
     if auto_saved && !no_message {
         if let Some(old) = old_message {
             let _ = eval.funcall_general(Value::symbol("sit-for"), vec![Value::fixnum(1)]);
-            let _ = eval.funcall_general(Value::symbol("message"), vec![old]);
+            let _ = neovm_eval::emacs_core::builtins::display_message_nolog(eval, old);
         } else if !auto_save_error_occurred {
             auto_save_say(eval, "Auto-saving...done");
         }
