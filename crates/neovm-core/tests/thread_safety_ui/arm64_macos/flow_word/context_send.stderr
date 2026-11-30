@@ -72,7 +72,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    | |     T: ?Sized,
    | |     #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global,
    | | > {
-   | |_- doesn't satisfy 17 bounds
+   | |_- doesn't satisfy 18 bounds
 ...
    | / pub struct Weak<
    | |     T: ?Sized,
@@ -230,6 +230,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `Cell<bool>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
+           `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): Send`
@@ -265,6 +267,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `*mut (): Send`
            which is required by `neovm_core::Context: Send`
            `*mut GcHeader: Send`
+           which is required by `neovm_core::Context: Send`
+           `Rc<(dyn std::any::Any + 'static)>: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<eval::tier_i::compile::TierCode>: Send`
            which is required by `neovm_core::Context: Send`
