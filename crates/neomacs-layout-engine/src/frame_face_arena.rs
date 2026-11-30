@@ -281,6 +281,11 @@ pub(crate) struct FrameFaceArena {
     /// merged-lface lookups from the frame face cache the same way
     /// (`lookup_face`, src/xfaces.c:5064-5093).
     resolved_memo: Arc<ResolvedFaceMemo>,
+    /// Realization-time `:distant-foreground` swap verdicts for GUI faces
+    /// realized on this frame during `face_epoch` (`lookup_face`,
+    /// `src/xfaces.c:5064-5093`). Retired only when `face_epoch` advances
+    /// (`clear-face-cache` / `face_change`, `src/xfaces.c:3098-3105`).
+    gui_distant_cache: Arc<crate::neovm_bridge::GuiDistantPaintCache>,
     /// Persistent monotonic id allocator. Never rewinds within an arena
     /// lineage, so a stable id can never be re-minted for different content.
     next_face_id: u32,
@@ -394,6 +399,7 @@ impl FrameFaceSeal {
             faces: Arc::new(presented.clone()),
             realized: FrameFaceAttempt::fold_realized(&self.state),
             resolved_memo: FrameFaceAttempt::fold_resolved_memo(&self.state),
+            gui_distant_cache: FrameFaceAttempt::fold_gui_distant_cache(&self.state),
             next_face_id: self.state.next_face_id,
             face_epoch,
         })
@@ -520,6 +526,8 @@ struct FrameFaceAttemptState {
     /// still returns the stable id — never a wrong one.
     resolved_memo: Arc<ResolvedFaceMemo>,
     fresh_resolved_memo: ResolvedFaceMemo,
+    gui_distant_cache: Arc<crate::neovm_bridge::GuiDistantPaintCache>,
+    fresh_gui_distant_cache: crate::neovm_bridge::GuiDistantPaintCache,
 }
 
 /// Allocation identity, deliberately independent of the presentation counter.
@@ -580,6 +588,16 @@ impl FrameFaceAttemptState {
         self.next_face_id = self.next_face_id.saturating_add(1);
         face_id
     }
+
+    fn record_gui_distant_face(&mut self, resolved: &crate::neovm_bridge::ResolvedFace) {
+        if let Some((key, use_distant)) = resolved.gui_distant_realization()
+            && !self.gui_distant_cache.contains_key(&key)
+        {
+            self.fresh_gui_distant_cache
+                .entry(key)
+                .or_insert(use_distant);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -626,6 +644,7 @@ impl Default for FrameFaceArena {
             faces: Arc::new(HashMap::default()),
             realized: Arc::new(HashMap::default()),
             resolved_memo: Arc::new(HashMap::default()),
+            gui_distant_cache: Arc::new(HashMap::default()),
             next_face_id: BasicFaceId::SENTINEL,
             face_epoch: FaceEpoch::new(0),
         }
@@ -647,6 +666,7 @@ impl FrameFaceArena {
             return Err(FrameFaceReuseError::ForeignSnapshot);
         }
         self.realized = FrameFaceAttempt::fold_realized(&state);
+        self.gui_distant_cache = FrameFaceAttempt::fold_gui_distant_cache(&state);
         self.next_face_id = self.next_face_id.max(state.next_face_id);
         // A second attempt based on the old allocator may have minted the
         // same IDs for different faces. Reservations serialize that lineage
@@ -711,6 +731,10 @@ impl FrameFaceArena {
         self.face_epoch
     }
 
+    pub(crate) fn gui_distant_cache(&self) -> Arc<crate::neovm_bridge::GuiDistantPaintCache> {
+        Arc::clone(&self.gui_distant_cache)
+    }
+
     /// Retire every realized face and memo in this lineage, keeping the owner
     /// and advancing the generation so no retained row or prepared snapshot
     /// from the old definitions can be admitted (`StaleGeneration` /
@@ -723,6 +747,7 @@ impl FrameFaceArena {
             faces: Arc::new(HashMap::default()),
             realized: Arc::new(HashMap::default()),
             resolved_memo: Arc::new(HashMap::default()),
+            gui_distant_cache: Arc::new(HashMap::default()),
             next_face_id: BasicFaceId::SENTINEL,
             face_epoch,
         }
@@ -739,6 +764,8 @@ impl FrameFaceArena {
             fresh_realized: HashMap::default(),
             resolved_memo: Arc::clone(&self.resolved_memo),
             fresh_resolved_memo: HashMap::default(),
+            gui_distant_cache: Arc::clone(&self.gui_distant_cache),
+            fresh_gui_distant_cache: HashMap::default(),
         }
     }
 
@@ -764,6 +791,7 @@ impl FrameFaceArena {
             faces: Arc::new(HashMap::default()),
             realized: Arc::new(HashMap::default()),
             resolved_memo: Arc::new(HashMap::default()),
+            gui_distant_cache: Arc::new(HashMap::default()),
             next_face_id: BasicFaceId::SENTINEL,
             face_epoch: self.face_epoch,
         }
@@ -781,6 +809,7 @@ impl FrameFaceAttempt {
         let face = crate::display_row::face_state::resolved_display_row_face(id, &resolved, None)
             .render_face();
         let realized = self.prepare_face(face)?;
+        self.state.borrow_mut().record_gui_distant_face(&resolved);
         Ok(ResolvedFrameFace { resolved, realized })
     }
 
@@ -794,7 +823,11 @@ impl FrameFaceAttempt {
     ) -> Result<(), FrameFaceConflict> {
         let face = crate::display_row::face_state::resolved_display_row_face(id, &resolved, None)
             .render_face();
-        self.state.borrow().validate_face(&face)?;
+        {
+            let mut state = self.state.borrow_mut();
+            state.validate_face(&face)?;
+            state.record_gui_distant_face(&resolved);
+        }
         *output = Some(ResolvedFrameFace {
             resolved,
             realized: RealizedFrameFace {
@@ -889,6 +922,8 @@ impl FrameFaceAttempt {
                 fresh_realized: HashMap::default(),
                 resolved_memo: Arc::new(HashMap::default()),
                 fresh_resolved_memo: HashMap::default(),
+                gui_distant_cache: Arc::new(HashMap::default()),
+                fresh_gui_distant_cache: HashMap::default(),
             })),
         }
     }
@@ -953,8 +988,9 @@ impl FrameFaceAttempt {
         }
         let route = resolved_face_route_hash(face);
         let face_id = self.stable_face_id(canonical());
-        self.state
-            .borrow_mut()
+        let mut state = self.state.borrow_mut();
+        state.record_gui_distant_face(face);
+        state
             .fresh_resolved_memo
             .entry(route)
             .or_default()
@@ -1131,9 +1167,26 @@ impl FrameFaceAttempt {
             faces: Arc::new(state.faces.clone()),
             realized: Self::fold_realized(&state),
             resolved_memo: Self::fold_resolved_memo(&state),
+            gui_distant_cache: Self::fold_gui_distant_cache(&state),
             next_face_id: state.next_face_id,
             face_epoch: FaceEpoch::new(0),
         }
+    }
+
+    fn fold_gui_distant_cache(
+        state: &FrameFaceAttemptState,
+    ) -> Arc<crate::neovm_bridge::GuiDistantPaintCache> {
+        if state.fresh_gui_distant_cache.is_empty() {
+            return Arc::clone(&state.gui_distant_cache);
+        }
+        let mut folded = (*state.gui_distant_cache).clone();
+        for (key, use_distant) in &state.fresh_gui_distant_cache {
+            folded.entry(key.clone()).or_insert(*use_distant);
+        }
+        if folded.len() > REALIZED_IDENTITY_CAP {
+            folded = state.fresh_gui_distant_cache.clone();
+        }
+        Arc::new(folded)
     }
 
     /// The arena's persistent identity map plus this attempt's fresh

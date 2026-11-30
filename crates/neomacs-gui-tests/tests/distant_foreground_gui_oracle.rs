@@ -1,6 +1,6 @@
-//! #853 / #879: `:distant-foreground` and customized
-//! `face-near-same-color-threshold` on a GUI frame, GNU vs Neomacs, by painted
-//! pixels.
+//! #853 / #879 / #885: `:distant-foreground`, customized
+//! `face-near-same-color-threshold`, and face-cache threshold retention until
+//! `(clear-face-cache)` on a GUI frame, GNU vs Neomacs, by painted pixels.
 //!
 //! GNU contract (xfaces.c at the pinned commit): `load_face_colors`, which only
 //! `realize_gui_face` calls, replaces the foreground with `:distant-foreground`
@@ -195,6 +195,27 @@ fn distant_foreground_custom_threshold_matches_gnu(neo_backend: GuiBackend) {
     );
 }
 
+fn distant_foreground_cache_retention_matches_gnu(neo_backend: GuiBackend) {
+    // #885: Changing threshold to 0 after initial display WITHOUT
+    // `(clear-face-cache)`, followed by an unrelated buffer-edit relayout,
+    // keeps serving the cached realization-time colors (GNU `lookup_face`,
+    // `src/xfaces.c:5064-5093`).
+    distant_foreground_case_matches_gnu(
+        neo_backend,
+        "threshold-0-after-edit-no-clear",
+        &[("NEOMACS_DISTANT_THRESHOLD_AFTER_EDIT", "0")],
+        [true, true, true],
+    );
+    // Same in the upward direction: raising threshold to 100000 WITHOUT
+    // `(clear-face-cache)` keeps `#4078f2` cached across an unrelated relayout.
+    distant_foreground_case_matches_gnu(
+        neo_backend,
+        "threshold-100000-after-edit-no-clear",
+        &[("NEOMACS_DISTANT_THRESHOLD_AFTER_EDIT", "100000")],
+        [true, true, true],
+    );
+}
+
 #[test]
 fn distant_foreground_matches_gnu_on_x11() {
     distant_foreground_matches_gnu(GuiBackend::LinuxX11);
@@ -213,4 +234,14 @@ fn distant_foreground_custom_threshold_matches_gnu_on_x11() {
 #[test]
 fn distant_foreground_custom_threshold_matches_gnu_on_wayland() {
     distant_foreground_custom_threshold_matches_gnu(GuiBackend::LinuxWayland);
+}
+
+#[test]
+fn distant_foreground_cache_retention_matches_gnu_on_x11() {
+    distant_foreground_cache_retention_matches_gnu(GuiBackend::LinuxX11);
+}
+
+#[test]
+fn distant_foreground_cache_retention_matches_gnu_on_wayland() {
+    distant_foreground_cache_retention_matches_gnu(GuiBackend::LinuxWayland);
 }

@@ -669,6 +669,7 @@ fn collect_live_window_layout_inputs(
     font_sizing: FontSizing,
     accepted_chrome: &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
     purpose: WindowLayoutWalkPurpose,
+    gui_distant_cache: &std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache>,
 ) -> Option<LiveWindowLayoutInputs> {
     // Recollect only the target leaf. A checked path costs O(tree depth), while
     // repeating a full-frame bridge walk would cost O(windows) per leaf. The
@@ -712,7 +713,7 @@ fn collect_live_window_layout_inputs(
         let cursor_effect =
             super::neovm_bridge::window_parameter_by_name(live_window, "neomacs-cursor-effect")
                 .unwrap_or(Value::NIL);
-        let window = super::neovm_bridge::window_params_from_neovm_with_font_sizing(
+        let window = super::neovm_bridge::window_params_from_neovm_with_font_sizing_and_cache(
             live_window,
             buffer,
             live_frame,
@@ -734,6 +735,7 @@ fn collect_live_window_layout_inputs(
                 crate::fixed_symbols::X_CURSOR_FORE_PIXEL.id(),
             ),
             font_sizing,
+            Some(gui_distant_cache),
         )?;
         let root_bounds = live_frame.root_window().bounds();
         (
@@ -1724,6 +1726,18 @@ impl Default for LayoutEngine {
 }
 
 impl LayoutEngine {
+    fn committed_gui_distant_cache(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        face_epoch: crate::frame_face_arena::FaceEpoch,
+    ) -> std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache> {
+        self.frame_face_arenas
+            .get(&frame_id)
+            .filter(|arena| arena.face_epoch() == face_epoch)
+            .map(crate::frame_face_arena::FrameFaceArena::gui_distant_cache)
+            .unwrap_or_default()
+    }
+
     /// Attach the previous transaction's composed-source cache to this
     /// transaction's resolver when the face table snapshot still matches, and
     /// re-pin the result for the next transaction.
@@ -2252,6 +2266,7 @@ impl LayoutEngine {
             font_sizing,
             bootstrap.face_near_same_color_threshold,
         );
+        resolver.attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, arena_epoch));
         if resolver.is_window_system()
             && let Some(opened) =
                 crate::font::frame_metrics::GraphicFontSizePx::new(bootstrap.font_pixel_size)
@@ -2431,6 +2446,8 @@ impl LayoutEngine {
                 self.font_sizing,
                 inputs.bootstrap.face_near_same_color_threshold,
             );
+        face_resolver
+            .attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, face_epoch));
         self.bind_face_composed_sources(&mut face_resolver);
         self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
         let default_resolved = face_resolver.default_face();
@@ -2971,6 +2988,7 @@ impl LayoutEngine {
                     self.font_sizing,
                     &window_chrome_metrics,
                     layout_walk_purpose,
+                    face_resolver.gui_distant_cache(),
                 ) else {
                     evaluator.retire_interaction_presentation(presentation_id);
                     self.reset_frame_attempt_state();
@@ -2985,11 +3003,12 @@ impl LayoutEngine {
                     Some(inputs.divider_corner),
                 )
             } else {
-                match super::neovm_bridge::collect_layout_params_with_font_sizing(
+                match super::neovm_bridge::collect_layout_params_with_font_sizing_and_cache(
                     evaluator,
                     frame_id,
                     default_metrics.map(|metrics| metrics.ascent),
                     self.font_sizing,
+                    Some(face_resolver.gui_distant_cache()),
                 ) {
                     Some((frame, windows)) => (frame, windows, None, None),
                     None => {
@@ -3703,6 +3722,7 @@ impl LayoutEngine {
                         self.font_sizing,
                         &window_chrome_metrics,
                         layout_walk_purpose,
+                        face_resolver.gui_distant_cache(),
                     ) else {
                         let request = FrameRelayoutRequest::LogicalInputsChanged {
                             window_id: DisplayWindowId::new(planned_params.window_id),
@@ -4014,6 +4034,7 @@ impl LayoutEngine {
                                     self.font_sizing,
                                     &window_chrome_metrics,
                                     layout_walk_purpose,
+                                    face_resolver.gui_distant_cache(),
                                 ) else {
                                     let request = FrameRelayoutRequest::LogicalInputsChanged {
                                         window_id: DisplayWindowId::new(
@@ -4106,6 +4127,7 @@ impl LayoutEngine {
                                 self.font_sizing,
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
+                                face_resolver.gui_distant_cache(),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -4169,6 +4191,7 @@ impl LayoutEngine {
                                 self.font_sizing,
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
+                                face_resolver.gui_distant_cache(),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),

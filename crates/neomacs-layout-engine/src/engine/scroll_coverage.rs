@@ -1363,6 +1363,11 @@ impl LayoutEngine {
             evaluator.face_table(),
             evaluator.variables(),
         );
+        let epoch = self
+            .frame_face_arenas
+            .get(&frame)
+            .map(|arena| arena.face_epoch().get())
+            .unwrap_or_else(|| evaluator.face_change_count());
         let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
             evaluator.face_table(),
             0xffffff,
@@ -1371,6 +1376,9 @@ impl LayoutEngine {
             ws,
             self.font_sizing,
             bootstrap.face_near_same_color_threshold,
+        );
+        resolver.attach_gui_distant_cache(
+            self.committed_gui_distant_cache(frame, crate::frame_face_arena::FaceEpoch::new(epoch)),
         );
         if let Some(opened) =
             crate::font::frame_metrics::GraphicFontSizePx::new(key.font_pixel_size)
@@ -1385,11 +1393,6 @@ impl LayoutEngine {
         if self.font_metrics.is_none() {
             return Err(RowProgramError::Unsupported);
         }
-        let epoch = self
-            .frame_face_arenas
-            .get(&frame)
-            .map(|arena| arena.face_epoch().get())
-            .unwrap_or_else(|| evaluator.face_change_count());
         if let Some(service) = self.font_metrics.as_mut() {
             service.set_realized_fontset_context(frame.0, epoch);
         }

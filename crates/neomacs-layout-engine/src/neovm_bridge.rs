@@ -2227,6 +2227,37 @@ pub fn window_params_from_neovm_with_font_sizing(
     x_cursor_fore_pixel: Option<Value>,
     font_sizing: FontSizing,
 ) -> Option<WindowParams> {
+    window_params_from_neovm_with_font_sizing_and_cache(
+        window,
+        buffer,
+        frame,
+        vars,
+        face_table,
+        default_font_ascent,
+        display_role,
+        window_cursor_type,
+        window_cursor_effect,
+        x_cursor_fore_pixel,
+        font_sizing,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
+    window: &Window,
+    buffer: &Buffer,
+    frame: &Frame,
+    vars: VariableView<'_>,
+    face_table: &FaceTable,
+    default_font_ascent: Option<f32>,
+    display_role: WindowDisplayRole,
+    window_cursor_type: Value,
+    window_cursor_effect: Value,
+    x_cursor_fore_pixel: Option<Value>,
+    font_sizing: FontSizing,
+    gui_distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>,
+) -> Option<WindowParams> {
     let WindowDisplayRole {
         is_selected,
         cursor_role,
@@ -2321,7 +2352,7 @@ pub fn window_params_from_neovm_with_font_sizing(
     // image builtins so a spec keys the image cache identically from Lisp and
     // from layout (GNU: `lookup_image` via `DEFAULT_FACE_ID`).
     let (default_fg, default_bg) = face_table.default_face_colors();
-    let face_resolver = FaceResolver::new_with_font_sizing_and_threshold(
+    let mut face_resolver = FaceResolver::new_with_font_sizing_and_threshold(
         face_table,
         default_fg,
         default_bg,
@@ -2330,6 +2361,9 @@ pub fn window_params_from_neovm_with_font_sizing(
         font_sizing,
         face_near_same_color_threshold_from_vars(vars),
     );
+    if let Some(cache) = gui_distant_cache {
+        face_resolver.attach_gui_distant_cache(std::sync::Arc::clone(cache));
+    }
 
     // Convert neovm-core Rect to display Rect (same fields, different types).
     let display_bounds = Rect::new(bounds.x, bounds.y, bounds.width, bounds.height);
@@ -2749,6 +2783,22 @@ pub fn collect_layout_params_with_font_sizing(
     default_font_ascent: Option<f32>,
     font_sizing: FontSizing,
 ) -> Option<(FrameParams, Vec<WindowParams>)> {
+    collect_layout_params_with_font_sizing_and_cache(
+        evaluator,
+        frame_id,
+        default_font_ascent,
+        font_sizing,
+        None,
+    )
+}
+
+pub(crate) fn collect_layout_params_with_font_sizing_and_cache(
+    evaluator: &Context,
+    frame_id: FrameId,
+    default_font_ascent: Option<f32>,
+    font_sizing: FontSizing,
+    gui_distant_cache: Option<&std::sync::Arc<GuiDistantPaintCache>>,
+) -> Option<(FrameParams, Vec<WindowParams>)> {
     let frame = evaluator.frame_manager().get(frame_id)?;
     let frame_is_selected = evaluator
         .frame_manager()
@@ -2788,7 +2838,7 @@ pub fn collect_layout_params_with_font_sizing(
             .frame_manager()
             .window_parameter(*win_id, &Value::symbol(&NEOMACS_CURSOR_EFFECT))
             .unwrap_or(Value::NIL);
-        if let Some(wp) = window_params_from_neovm_with_font_sizing(
+        if let Some(wp) = window_params_from_neovm_with_font_sizing_and_cache(
             window,
             buffer,
             frame,
@@ -2805,6 +2855,7 @@ pub fn collect_layout_params_with_font_sizing(
             window_cursor_effect,
             x_cursor_fore_pixel,
             font_sizing,
+            gui_distant_cache,
         ) {
             tracing::debug!(
                 "layout window cursor: win={} selected={} minibuffer={} kind={:?} width={} color=#{:06x} window-cursor-type={:?}",
@@ -2842,7 +2893,7 @@ pub fn collect_layout_params_with_font_sizing(
                 .frame_manager()
                 .window_parameter(mini_leaf.id(), &Value::symbol(&NEOMACS_CURSOR_EFFECT))
                 .unwrap_or(Value::NIL);
-            if let Some(wp) = window_params_from_neovm_with_font_sizing(
+            if let Some(wp) = window_params_from_neovm_with_font_sizing_and_cache(
                 mini_leaf,
                 buffer,
                 frame,
@@ -2859,6 +2910,7 @@ pub fn collect_layout_params_with_font_sizing(
                 window_cursor_effect,
                 x_cursor_fore_pixel,
                 font_sizing,
+                gui_distant_cache,
             ) {
                 tracing::debug!(
                     "layout window cursor: win={} selected={} minibuffer=true kind={:?} width={} color=#{:06x} window-cursor-type={:?}",
@@ -4642,6 +4694,13 @@ pub struct ResolvedFace {
     /// Original color attributes retained across merges; paint colors are
     /// intentionally not reversible (inverse defaults and distant colors).
     color_state: FaceColorState,
+    /// Whether GUI realization swapped `:distant-foreground` (`Some(true)`),
+    /// kept the face's own color (`Some(false)`), or had no GUI distant
+    /// decision (`None`, e.g. TTY or no `:distant-foreground`).
+    gui_distant_applied: Option<bool>,
+    /// Which decoration colors were defaulted from realized `fg` or `bg`
+    /// rather than given an explicit color (`src/xfaces.c:6386-6415`).
+    defaulted_decorations: DefaultedDecorationColors,
     /// Fully merged logical attributes, before terminal color callbacks.
     /// The owning frame/layout attempt confines this immutable snapshot to its
     /// mutator; Arc shares strings and attributes without sharing Lisp mutation.
@@ -4701,6 +4760,8 @@ impl Default for ResolvedFace {
             overstrike: false,
             terminal_inverse_video: false,
             color_state: FaceColorState::Seed,
+            gui_distant_applied: None,
+            defaulted_decorations: DefaultedDecorationColors::default(),
             source_attributes: None,
             canonical_tty_role: None,
             tty_space_identity: TtySpaceIdentity::Unknown,
@@ -4771,6 +4832,111 @@ impl PartialEq for ResolvedFace {
     }
 }
 
+/// Which decoration color slots were defaulted from realized `fg` or `bg`
+/// rather than given an explicit color (GNU `src/xfaces.c:6386-6415`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+struct DefaultedDecorationColors(u8);
+
+impl DefaultedDecorationColors {
+    const UNDERLINE_FG: u8 = 1 << 0;
+    const OVERLINE_FG: u8 = 1 << 1;
+    const STRIKE_THROUGH_FG: u8 = 1 << 2;
+    const BOX_FG: u8 = 1 << 3;
+    const BOX_BG: u8 = 1 << 4;
+
+    fn set(&mut self, bit: u8, active: bool) {
+        if active {
+            self.0 |= bit;
+        } else {
+            self.0 &= !bit;
+        }
+    }
+
+    fn has(self, bit: u8) -> bool {
+        (self.0 & bit) != 0
+    }
+}
+
+/// Logical pre-threshold identity of a GUI face that carries
+/// `:distant-foreground`, mirroring GNU `lookup_face` / `lface_equal_p`
+/// (`src/xfaces.c:4517-4526, 5064-5093`).
+///
+/// Keyed by merged source color attributes and non-color logical attributes
+/// (independent of realized `fg`/`bg` pixels and of `face-near-same-color-threshold`),
+/// so an already-realized face keeps its realization-time swap decision across
+/// unrelated relayouts until `(clear-face-cache)` / `face_change` retires the
+/// frame's face cache.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GuiDistantFaceKey {
+    color_attributes: FaceColorAttributes,
+    font_family: neomacs_display_protocol::face::FaceString,
+    font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    font_weight: u16,
+    font_slant: neovm_core::face::FontSlant,
+    font_width: neovm_core::face::FontWidth,
+    font_size_bits: u32,
+    font_height_tenths: Option<i32>,
+    underline_style: u8,
+    underline_position: NeoUnderlinePosition,
+    underline_explicit_color: Option<u32>,
+    strike_through: bool,
+    strike_through_explicit_color: Option<u32>,
+    overline: bool,
+    overline_explicit_color: Option<u32>,
+    box_type: u8,
+    box_explicit_color: Option<u32>,
+    box_line_width: BoxLineWidth,
+    extend: bool,
+    overstrike: bool,
+    stipple: Option<std::sync::Arc<neomacs_display_protocol::StipplePattern>>,
+}
+
+// `StipplePattern` holds only `(u32, u32, Vec<u8>)`, so `PartialEq` is total.
+impl Eq for GuiDistantFaceKey {}
+
+impl std::hash::Hash for GuiDistantFaceKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.color_attributes.hash(state);
+        self.font_family.hash(state);
+        self.font_foundry.hash(state);
+        self.font_weight.hash(state);
+        self.font_slant.hash(state);
+        self.font_width.hash(state);
+        self.font_size_bits.hash(state);
+        self.font_height_tenths.hash(state);
+        self.underline_style.hash(state);
+        match self.underline_position {
+            NeoUnderlinePosition::FontMetric => 0u8.hash(state),
+            NeoUnderlinePosition::DescentLine { pixels_above } => {
+                1u8.hash(state);
+                pixels_above.hash(state);
+            }
+        }
+        self.underline_explicit_color.hash(state);
+        self.strike_through.hash(state);
+        self.strike_through_explicit_color.hash(state);
+        self.overline.hash(state);
+        self.overline_explicit_color.hash(state);
+        self.box_type.hash(state);
+        self.box_explicit_color.hash(state);
+        self.box_line_width.hash(state);
+        self.extend.hash(state);
+        self.overstrike.hash(state);
+        if let Some(stipple) = &self.stipple {
+            1u8.hash(state);
+            stipple.width.hash(state);
+            stipple.height.hash(state);
+            stipple.bits.hash(state);
+        } else {
+            0u8.hash(state);
+        }
+    }
+}
+
+/// Per-frame realization-time `:distant-foreground` swap verdicts, scoped to
+/// one `FaceEpoch` (`FrameFaceArena`).
+pub(crate) type GuiDistantPaintCache = rustc_hash::FxHashMap<GuiDistantFaceKey, bool>;
+
 impl ResolvedFace {
     pub fn is_italic(&self) -> bool {
         self.font_slant.is_italic()
@@ -4835,6 +5001,116 @@ impl ResolvedFace {
                 CachedFaceSlot::Default => TtySpaceIdentity::CanonicalDefault,
                 CachedFaceSlot::NonDefault => TtySpaceIdentity::OtherRealized,
             };
+    }
+
+    fn sync_defaulted_decoration_colors(&mut self) {
+        if self.underline_style != 0
+            && self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::UNDERLINE_FG)
+        {
+            self.underline_color = self.fg;
+        }
+        if self.overline
+            && self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::OVERLINE_FG)
+        {
+            self.overline_color = self.fg;
+        }
+        if self.strike_through
+            && self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::STRIKE_THROUGH_FG)
+        {
+            self.strike_through_color = self.fg;
+        }
+        if self.box_type != 0 {
+            if self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::BOX_FG)
+            {
+                self.box_color = self.fg;
+            } else if self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::BOX_BG)
+            {
+                self.box_color = self.bg;
+            }
+        }
+    }
+
+    pub(crate) fn gui_distant_face_key(&self) -> Option<GuiDistantFaceKey> {
+        let FaceColorState::Realized(color_attributes) = self.color_state else {
+            return None;
+        };
+        if !color_attributes.has_distant_foreground() {
+            return None;
+        }
+        let underline_explicit_color = (self.underline_style != 0
+            && !self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::UNDERLINE_FG))
+        .then_some(self.underline_color);
+        let overline_explicit_color = (self.overline
+            && !self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::OVERLINE_FG))
+        .then_some(self.overline_color);
+        let strike_through_explicit_color = (self.strike_through
+            && !self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::STRIKE_THROUGH_FG))
+        .then_some(self.strike_through_color);
+        let box_explicit_color = (self.box_type != 0
+            && !self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::BOX_FG)
+            && !self
+                .defaulted_decorations
+                .has(DefaultedDecorationColors::BOX_BG))
+        .then_some(self.box_color);
+        Some(GuiDistantFaceKey {
+            color_attributes,
+            font_family: self.font_family.clone(),
+            font_foundry: self.font_foundry.clone(),
+            font_weight: self.font_weight,
+            font_slant: self.font_slant,
+            font_width: self.font_width,
+            font_size_bits: self.font_size.to_bits(),
+            font_height_tenths: self.font_height_tenths,
+            underline_style: self.underline_style,
+            underline_position: self.underline_position,
+            underline_explicit_color,
+            strike_through: self.strike_through,
+            strike_through_explicit_color,
+            overline: self.overline,
+            overline_explicit_color,
+            box_type: self.box_type,
+            box_explicit_color,
+            box_line_width: self.box_line_width,
+            extend: self.extend,
+            overstrike: self.overstrike,
+            stipple: self.stipple.clone(),
+        })
+    }
+
+    pub(crate) fn gui_distant_realization(&self) -> Option<(GuiDistantFaceKey, bool)> {
+        let applied = self.gui_distant_applied?;
+        Some((self.gui_distant_face_key()?, applied))
+    }
+
+    fn reapply_gui_distant_decision(&mut self, use_distant: bool) {
+        if self.gui_distant_applied == Some(use_distant) {
+            return;
+        }
+        let FaceColorState::Realized(color_attributes) = self.color_state else {
+            return;
+        };
+        color_attributes
+            .realize_with_cached_distant(use_distant)
+            .install(self);
+        self.sync_defaulted_decoration_colors();
     }
 
     fn install_realized_tty_colors(&mut self, realized: &NeoFace) {
@@ -5341,6 +5617,11 @@ pub struct FaceResolver {
     /// Frame-scoped snapshot of Lisp `face-near-same-color-threshold`
     /// (`src/xfaces.c:1417-1425, 7737-7749`).
     near_same_color_threshold: i64,
+    /// Committed per-frame `:distant-foreground` swap verdicts for the current
+    /// `FaceEpoch`, mirroring GNU's `FRAME_FACE_CACHE(f)` (`lookup_face`,
+    /// `src/xfaces.c:5064-5093`). Empty for standalone/unit resolvers or after
+    /// `(clear-face-cache)` / `face_change`.
+    committed_gui_distant_cache: std::sync::Arc<GuiDistantPaintCache>,
 }
 
 /// Shared-source interning for face compositions, mirroring GNU's face cache
@@ -5899,14 +6180,24 @@ impl FaceResolver {
             df.underline_style = underline_style_to_u8(&ul.style);
             df.underline_color = ul.color.as_ref().map(color_to_pixel).unwrap_or(0);
             df.terminal_underline_color = ul.color.as_ref().and_then(|color| color.terminal);
+            df.defaulted_decorations
+                .set(DefaultedDecorationColors::UNDERLINE_FG, ul.color.is_none());
         }
         // Overline
         if neo_default.overline == Some(true) {
             df.overline = true;
+            df.defaulted_decorations.set(
+                DefaultedDecorationColors::OVERLINE_FG,
+                neo_default.overline_color.is_none(),
+            );
         }
         // Strike-through
         if neo_default.strike_through == Some(true) {
             df.strike_through = true;
+            df.defaulted_decorations.set(
+                DefaultedDecorationColors::STRIKE_THROUGH_FG,
+                neo_default.strike_through_color.is_none(),
+            );
         }
         FaceColorAttributes::from_base(&df)
             .merge(&neo_default)
@@ -5928,7 +6219,34 @@ impl FaceResolver {
             font_sizing,
             frame_font_domain,
             near_same_color_threshold,
+            committed_gui_distant_cache: std::sync::Arc::default(),
         }
+    }
+
+    pub(crate) fn attach_gui_distant_cache(&mut self, cache: std::sync::Arc<GuiDistantPaintCache>) {
+        self.committed_gui_distant_cache = cache;
+        if self.is_window_system() && !self.committed_gui_distant_cache.is_empty() {
+            let mut df = (*self.default_face).clone();
+            self.apply_cached_gui_distant_decision(&mut df);
+            self.default_face = std::sync::Arc::new(df);
+        }
+    }
+
+    pub(crate) fn gui_distant_cache(&self) -> &std::sync::Arc<GuiDistantPaintCache> {
+        &self.committed_gui_distant_cache
+    }
+
+    fn apply_cached_gui_distant_decision(&self, rf: &mut ResolvedFace) {
+        if !self.is_window_system() || self.committed_gui_distant_cache.is_empty() {
+            return;
+        }
+        let Some(key) = rf.gui_distant_face_key() else {
+            return;
+        };
+        let Some(&cached_use_distant) = self.committed_gui_distant_cache.get(&key) else {
+            return;
+        };
+        rf.reapply_gui_distant_decision(cached_use_distant);
     }
 
     /// Bind the pure resolver to the real terminal frame. Basic-face colors
@@ -6716,6 +7034,7 @@ impl FaceResolver {
             .merge(face)
             .realize(self.near_same_color_threshold)
             .install(&mut rf);
+        rf.sync_defaulted_decoration_colors();
 
         rf.apply_neo_face_font_style(face);
         if let Some(height) = &face.height {
@@ -6730,6 +7049,8 @@ impl FaceResolver {
                 rf.underline_position = NeoUnderlinePosition::FontMetric;
                 rf.underline_color = 0;
                 rf.terminal_underline_color = None;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::UNDERLINE_FG, false);
             }
             FaceDecoration::Enabled(underline) => {
                 rf.underline_style = underline_style_to_u8(&underline.style);
@@ -6746,6 +7067,10 @@ impl FaceResolver {
                     .as_ref()
                     .map(color_to_pixel)
                     .unwrap_or(rf.fg);
+                rf.defaulted_decorations.set(
+                    DefaultedDecorationColors::UNDERLINE_FG,
+                    underline.color.is_none(),
+                );
                 // GNU does NOT default the terminal slot to the foreground:
                 // `realize_tty_face` leaves `face->underline_color` at 0 for an
                 // underline with no `:color` of its own (src/xfaces.c:6741,
@@ -6762,20 +7087,34 @@ impl FaceResolver {
             // `:overline COLOR` (handled just below) overrides.
             if overline {
                 rf.overline_color = rf.fg;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::OVERLINE_FG, true);
+            } else {
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::OVERLINE_FG, false);
             }
         }
         if let Some(color) = &face.overline_color {
             rf.overline_color = color_to_pixel(color);
+            rf.defaulted_decorations
+                .set(DefaultedDecorationColors::OVERLINE_FG, false);
         }
         if let Some(strike) = face.strike_through {
             rf.strike_through = strike;
             // Same rule for `:strike-through t` -> face foreground.
             if strike {
                 rf.strike_through_color = rf.fg;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, true);
+            } else {
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, false);
             }
         }
         if let Some(color) = &face.strike_through_color {
             rf.strike_through_color = color_to_pixel(color);
+            rf.defaulted_decorations
+                .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, false);
         }
         apply_box_border(&mut rf, &face.box_border);
         if let Some(extend) = face.extend {
@@ -6793,6 +7132,7 @@ impl FaceResolver {
             rf.stipple = Some(std::sync::Arc::new(pat));
         }
 
+        self.apply_cached_gui_distant_decision(&mut rf);
         rf
     }
 
@@ -7911,6 +8251,7 @@ impl FaceResolver {
             .merge(face)
             .realize(self.near_same_color_threshold)
             .install(&mut rf);
+        rf.sync_defaulted_decoration_colors();
 
         // Font style (family, foundry, weight, slant+italic, width)
         rf.apply_neo_face_font_style(face);
@@ -7931,6 +8272,8 @@ impl FaceResolver {
                 rf.underline_position = NeoUnderlinePosition::FontMetric;
                 rf.underline_color = 0;
                 rf.terminal_underline_color = None;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::UNDERLINE_FG, false);
             }
             FaceDecoration::Enabled(underline) => {
                 rf.underline_style = underline_style_to_u8(&underline.style);
@@ -7947,6 +8290,10 @@ impl FaceResolver {
                     .as_ref()
                     .map(color_to_pixel)
                     .unwrap_or(rf.fg);
+                rf.defaulted_decorations.set(
+                    DefaultedDecorationColors::UNDERLINE_FG,
+                    underline.color.is_none(),
+                );
                 // GNU does NOT default the terminal slot to the foreground:
                 // `realize_tty_face` leaves `face->underline_color` at 0 for an
                 // underline with no `:color` of its own (src/xfaces.c:6741,
@@ -7964,10 +8311,17 @@ impl FaceResolver {
             // `:overline COLOR` (just below) overrides.
             if over {
                 rf.overline_color = rf.fg;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::OVERLINE_FG, true);
+            } else {
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::OVERLINE_FG, false);
             }
         }
         if let Some(c) = &face.overline_color {
             rf.overline_color = color_to_pixel(c);
+            rf.defaulted_decorations
+                .set(DefaultedDecorationColors::OVERLINE_FG, false);
         }
         // Strike-through
         if let Some(st) = face.strike_through {
@@ -7975,10 +8329,17 @@ impl FaceResolver {
             // Same rule for `:strike-through t` -> face foreground.
             if st {
                 rf.strike_through_color = rf.fg;
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, true);
+            } else {
+                rf.defaulted_decorations
+                    .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, false);
             }
         }
         if let Some(c) = &face.strike_through_color {
             rf.strike_through_color = color_to_pixel(c);
+            rf.defaulted_decorations
+                .set(DefaultedDecorationColors::STRIKE_THROUGH_FG, false);
         }
         // Box border
         apply_box_border(&mut rf, &face.box_border);
@@ -7998,6 +8359,7 @@ impl FaceResolver {
             rf.stipple = Some(std::sync::Arc::new(pat));
         }
 
+        self.apply_cached_gui_distant_decision(&mut rf);
         rf
     }
 
@@ -8050,21 +8412,39 @@ fn apply_box_border(face: &mut ResolvedFace, border: &FaceDecoration<NeoBoxBorde
         FaceDecoration::Disabled => {
             face.box_type = 0;
             face.box_line_width = BoxLineWidth::default();
+            face.defaulted_decorations
+                .set(DefaultedDecorationColors::BOX_FG, false);
+            face.defaulted_decorations
+                .set(DefaultedDecorationColors::BOX_BG, false);
         }
         FaceDecoration::Enabled(border) => {
             face.box_type = border.style.gnu_code();
-            face.box_color = border
-                .color
-                .as_ref()
-                .map(color_to_pixel)
-                .unwrap_or_else(|| {
-                    match border.style {
-                        NeoBoxStyle::Simple => face.fg,
-                        // GNU flat-button uses the face background directly;
-                        // 3D relief uses it as the base of the shadow colors.
-                        NeoBoxStyle::Flat | NeoBoxStyle::Raised | NeoBoxStyle::Pressed => face.bg,
+            if let Some(color) = &border.color {
+                face.box_color = color_to_pixel(color);
+                face.defaulted_decorations
+                    .set(DefaultedDecorationColors::BOX_FG, false);
+                face.defaulted_decorations
+                    .set(DefaultedDecorationColors::BOX_BG, false);
+            } else {
+                match border.style {
+                    NeoBoxStyle::Simple => {
+                        face.box_color = face.fg;
+                        face.defaulted_decorations
+                            .set(DefaultedDecorationColors::BOX_FG, true);
+                        face.defaulted_decorations
+                            .set(DefaultedDecorationColors::BOX_BG, false);
                     }
-                });
+                    // GNU flat-button uses the face background directly;
+                    // 3D relief uses it as the base of the shadow colors.
+                    NeoBoxStyle::Flat | NeoBoxStyle::Raised | NeoBoxStyle::Pressed => {
+                        face.box_color = face.bg;
+                        face.defaulted_decorations
+                            .set(DefaultedDecorationColors::BOX_FG, false);
+                        face.defaulted_decorations
+                            .set(DefaultedDecorationColors::BOX_BG, true);
+                    }
+                }
+            }
             face.box_line_width = BoxLineWidth::from_gnu_pair(border.vertical_width, border.width);
         }
     }

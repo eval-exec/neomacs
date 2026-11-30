@@ -10,10 +10,14 @@
 ;; `face-near-same-color-threshold' (src/xfaces.c:1417-1424).  The plain and
 ;; far rows keep their own foreground at the default threshold (30000).
 ;;
-;; Optional environment knobs (#879):
+;; Optional environment knobs (#879, #885):
 ;;   NEOMACS_DISTANT_THRESHOLD             set before initial redisplay
 ;;   NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR set after an initial redisplay plus
 ;;                                         `(clear-face-cache)'
+;;   NEOMACS_DISTANT_THRESHOLD_AFTER_EDIT  set after an initial redisplay
+;;                                         WITHOUT `(clear-face-cache)', then
+;;                                         erase/re-insert the buffer to force
+;;                                         an unrelated full relayout
 ;;
 ;; After a redisplay has held for 1 s the fixture exits.  GNU writes its frame
 ;; to NEOMACS_DEBUG_SURFACE_READBACK_PNG with `x-export-frames'; Neomacs's
@@ -32,25 +36,39 @@
 (set-face-attribute 'font-lock-function-name-face nil :foreground "#4078f2")
 (switch-to-buffer (get-buffer-create "*distant-foreground*"))
 (setq-local mode-line-format nil)
-(dolist (row '(("MMMMMMMMMMMMMMMMMMMM"
-                (:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
-               ("WWWWWWWWWWWWWWWWWWWW"
-                (:foreground "#f0f0f0" :background "#c6c7c7"))
-               ("HHHHHHHHHHHHHHHHHHHH"
-                (:foreground "#4078f2" :background "#c6c7c7" :distant-foreground "#1b2229"))))
-  (let ((start (point)))
-    (insert (car row))
-    (put-text-property start (point) 'face 'font-lock-function-name-face)
-    (overlay-put (make-overlay start (point)) 'face (cadr row))
-    (insert "\n")))
-(goto-char (point-max))
 
-(let ((after-clear (getenv "NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR")))
-  (when after-clear
-    (redisplay t)
-    (setq face-near-same-color-threshold (string-to-number after-clear))
-    (clear-face-cache)
-    (redisplay t)))
+(defun neo-distant-populate (suffix)
+  (erase-buffer)
+  (dolist (row `(("MMMMMMMMMMMMMMMMMMMM"
+                  (:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+                 ("WWWWWWWWWWWWWWWWWWWW"
+                  (:foreground "#f0f0f0" :background "#c6c7c7"))
+                 ("HHHHHHHHHHHHHHHHHHHH"
+                  (:foreground "#4078f2" :background "#c6c7c7" :distant-foreground "#1b2229"))))
+    (let ((start (point)))
+      (insert (car row) suffix)
+      (put-text-property start (point) 'face 'font-lock-function-name-face)
+      (overlay-put (make-overlay start (point)) 'face (cadr row))
+      (insert "\n")))
+  (goto-char (point-max)))
+
+(neo-distant-populate "")
+
+(let ((after-clear (getenv "NEOMACS_DISTANT_THRESHOLD_AFTER_CLEAR"))
+      (after-edit (getenv "NEOMACS_DISTANT_THRESHOLD_AFTER_EDIT")))
+  (when (or after-clear after-edit)
+    (run-at-time
+     0.5 nil
+     (lambda ()
+       (redisplay t)
+       (when after-edit
+         (setq face-near-same-color-threshold (string-to-number after-edit))
+         (neo-distant-populate "X")
+         (redisplay t))
+       (when after-clear
+         (setq face-near-same-color-threshold (string-to-number after-clear))
+         (clear-face-cache)
+         (redisplay t))))))
 
 (defun neo-distant-finish ()
   (condition-case err

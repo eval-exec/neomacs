@@ -366,6 +366,7 @@ impl<'run> QueryRun<'run> {
             self.engine.font_sizing,
             &accepted,
             purpose,
+            fonts.resolver.gui_distant_cache(),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
         let geometry = WindowFrameGeometryRequest::new(
@@ -407,6 +408,7 @@ impl<'run> QueryRun<'run> {
             self.engine.font_sizing,
             &accepted,
             purpose,
+            fonts.resolver.gui_distant_cache(),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
         chrome.validate_owner(frame, &inputs.window)?;
