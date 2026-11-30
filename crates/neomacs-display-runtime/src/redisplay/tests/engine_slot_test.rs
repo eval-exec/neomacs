@@ -102,3 +102,39 @@ fn a_deferred_query_seed_is_consumed_by_the_next_query() {
     assert!(runtime.synced_reentrant_query_engine().is_none());
     drop(held);
 }
+
+/// R4 review N7: which refusals count as "display busy" for the calling
+/// thread: a borrow conflict counts; an InPass slot counts only when another
+/// OS thread owns the pass (the same thread's nested attempt is not busy);
+/// and the count is per thread (N1).
+#[test]
+fn take_engine_counts_only_foreign_holders_per_calling_thread() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    // Borrow conflict: a query holds the RefMut.
+    {
+        let _held = runtime.engine.borrow_mut();
+        assert!(runtime.take_engine().is_none());
+    }
+    assert_eq!(runtime.busy_refusals(), 1, "a borrow conflict counts");
+
+    // InPass owned by this thread: a nested attempt, not busy.
+    let nested = runtime.with_engine(|_| runtime.take_engine().is_none());
+    assert_eq!(nested, Some(true));
+    assert_eq!(
+        runtime.busy_refusals(),
+        1,
+        "the same thread's nested attempt does not count"
+    );
+
+    // InPass owned by another thread: busy for this one.
+    *runtime.engine.borrow_mut() = EngineSlot::InPass {
+        owner: std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap(),
+    };
+    assert!(runtime.take_engine().is_none());
+    assert_eq!(runtime.busy_refusals(), 2, "another thread's pass counts");
+    // Restore an idle engine for the runtime's drop.
+    *runtime.engine.borrow_mut() =
+        EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
+}

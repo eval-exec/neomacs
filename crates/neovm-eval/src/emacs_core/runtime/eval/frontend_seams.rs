@@ -47,8 +47,10 @@ pub enum RedisplayOutcome {
     /// The display is held by another owner's pass, query or seam call:
     /// nothing was laid out; the state stays due for the next redisplay.
     Busy,
-    /// The pass started and stopped without publishing (a non-local exit
-    /// carried by the Context's flow slots, or an aborted attempt).
+    /// A pending mode-line non-local exit (the Context's mode-line flow
+    /// slot) stopped the pass before it published. An attempt the layout
+    /// engine aborts without such a flow (`FrameLayoutInnerOutcome::Aborted`)
+    /// is not distinguished and reports `Painted`, as before R4.
     Aborted,
 }
 

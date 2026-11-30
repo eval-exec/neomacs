@@ -345,3 +345,25 @@ fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_sess
         }
     }
 }
+
+/// R4 review N3: a call whose pass is Busy painted nothing, so the garbaged
+/// frames its pass cleared stay garbaged for the next redisplay.
+#[test]
+fn a_busy_pass_leaves_garbaged_frames_garbaged() {
+    for gnu in [false, true] {
+        let _policy = if gnu {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = fixture(|_| ());
+        let frame = selected_frame_id(&eval);
+        eval.install_frontend_redisplay(|_| RedisplayOutcome::Busy);
+        eval.set_frame_garbaged(frame);
+        eval.eval_str("(redisplay t)").expect("busy redisplay");
+        assert!(
+            eval.frame_manager().get(frame).expect("frame").garbaged,
+            "gnu={gnu}: the busy pass painted nothing; the frame is still garbaged"
+        );
+    }
+}

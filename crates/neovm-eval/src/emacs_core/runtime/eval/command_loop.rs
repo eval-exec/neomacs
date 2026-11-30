@@ -1151,7 +1151,8 @@ impl Context {
         loop {
             let visible_frames_before = eval.visible_redisplay_frame_count();
             eval.sync_pending_resize_events();
-            let current_matrices_cleared = eval.clear_garbaged_frames();
+            let cleared_garbaged = eval.take_garbaged_frames();
+            let current_matrices_cleared = !cleared_garbaged.is_empty();
             // Sync window position caches from markers.  After text edits,
             // markers have auto-adjusted but the usize caches on Window::Leaf
             // may be stale.  Refresh them before redisplay reads positions.
@@ -1346,7 +1347,9 @@ impl Context {
                     // Nothing reached the screen (the display was busy in
                     // another owner's pass or query, or the pass aborted): no
                     // retry, and nothing is recorded, so the frame stays owed
-                    // to the next redisplay (C4b-redisplay R4).
+                    // to the next redisplay (C4b-redisplay R4). The frames this
+                    // pass un-garbaged were not painted either.
+                    eval.restore_garbaged_frames(&cleared_garbaged);
                     return Ok(());
                 }
             } else {

@@ -311,13 +311,34 @@ pub(crate) fn tty_pass_off_display_thread(display_thread: std::thread::ThreadId)
     std::thread::current().id() != display_thread
 }
 
+/// [`tty_pass_off_display_thread`] for one frame: a terminal (no window
+/// system) frame reached from another owner's thread. The layout-query and
+/// mini-preparation seams realize faces for the frame they lay out, so they
+/// refuse the same way the redisplay seam does (R4 review SF1).
+pub(crate) fn tty_frame_off_display_thread(
+    evaluator: &Context,
+    frame_id: FrameId,
+    display_thread: std::thread::ThreadId,
+) -> bool {
+    tty_pass_off_display_thread(display_thread)
+        && evaluator
+            .frame_manager()
+            .get(frame_id)
+            .is_some_and(|frame| frame.effective_window_system().is_none())
+}
+
 /// Install the `neomacs--frame-snapshot` hook (`Context::frame_snapshot_fn`).
 ///
 /// Called by both frontends right where they install `redisplay_fn`; batch
 /// mode installs nothing, so the subr signals "no display attached" there.
 pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
     ensure_display_runtime(evaluator);
-    evaluator.install_frontend_redisplay_prepare(|eval, request| {
+    let display_thread = std::thread::current().id();
+    evaluator.install_frontend_redisplay_prepare(move |eval, request| {
+        if tty_frame_off_display_thread(eval, request.frame, display_thread) {
+            // Keep the committed geometry; main's own pass sizes it.
+            return RedisplayRuntime::retain_committed_minibuffer_geometry();
+        }
         let Some(runtime) = display_runtime(eval) else {
             return Err(neovm_core::emacs_core::error::signal(
                 "error",
@@ -744,8 +765,13 @@ fn install_window_layout_query_with_policy(
     ensure_display_runtime(evaluator);
     // The immutable native policy lives in this existing heap allocation.
     // Context and LayoutEngine do not grow.
+    let display_thread = std::thread::current().id();
     evaluator
         .install_frontend_window_layout_query(move |eval, frame_id, window_id, scope| {
+            if tty_frame_off_display_thread(eval, frame_id, display_thread) {
+                // The pre-R4 answer for a worker: no layout from this thread.
+                return neovm_core::window::WindowLayoutQueryOutcome::LayoutBusy;
+            }
             let Some(runtime) = display_runtime(eval) else {
                 return neovm_core::window::WindowLayoutQueryOutcome::LayoutBusy;
             };

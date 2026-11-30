@@ -10358,6 +10358,12 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
 fn a_worker_query_during_main_redisplay_leaves_the_presentation_engine_free() {
     let (mut eval, _buffer_id, frame_id, _window_id) =
         initialized_redisplay_test_frame("r4-worker-query", 800, 320, "worker query fixture\n", 40);
+    // A GUI frame: terminal frames refuse worker queries outright (R4 review
+    // SF1, next row), and this row is about the presentation engine.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .window_system = Some(Value::symbol("x"));
     let outcomes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let recorded = outcomes.clone();
     eval.install_frontend_redisplay(move |eval| {
@@ -10425,4 +10431,111 @@ fn a_worker_query_during_main_redisplay_leaves_the_presentation_engine_free() {
         } != "nil",
         "the worker's committed query answered"
     );
+}
+
+/// R4 review SF1: on a terminal (no window system) frame, a worker's layout
+/// query would realize faces against the worker thread's unconfigured
+/// terminal runtime (0 colour cells) and cache them in the World face table.
+/// It is refused (LayoutBusy, the pre-R4 worker answer) without laying out,
+/// while main's own query on the same frame still answers.
+#[test]
+fn a_worker_query_on_a_terminal_frame_is_refused_without_layout() {
+    let (mut eval, _buffer_id, frame_id, _window_id) =
+        initialized_redisplay_test_frame("r4-tty-query", 800, 320, "terminal query fixture\n", 40);
+    assert!(
+        eval.frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .effective_window_system()
+            .is_none(),
+        "the fixture frame is a terminal frame"
+    );
+    eval.eval_str(
+        "(progn (defvar r4-fontified-on-worker nil)
+                (setq fontification-functions
+                      (list (lambda (_pos)
+                              (if (null (eq (current-thread) main-thread))
+                                  (setq r4-fontified-on-worker t))))))",
+    )
+    .expect("fixture");
+    eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
+        .expect("unfontify");
+    eval.eval_str(
+        "(thread-join (make-thread (lambda ()
+           (condition-case nil (window-end nil t) (error nil)))))",
+    )
+    .expect("worker query");
+    let worker_ran_layout = {
+        let v = eval.eval_str("r4-fontified-on-worker").unwrap();
+        print_value_with_eval(&eval, &v)
+    };
+    assert_eq!(
+        worker_ran_layout, "nil",
+        "no layout walk ran on the worker's thread"
+    );
+    let main_end = eval.eval_str("(window-end nil t)").expect("main query");
+    assert!(
+        main_end.as_fixnum().is_some(),
+        "main's own query still answers"
+    );
+}
+
+/// R4 review N2, the one single-owner observable change: main's own
+/// `(window-end nil t)` holds the presentation engine while a
+/// `fontification-functions` member rebinds `inhibit-redisplay` to nil and
+/// calls `(redisplay t)`. That nested pass cannot
+/// take the engine, reports Busy and records nothing (before R4 it recorded
+/// a signature it never painted), so the next NON-forced redisplay paints.
+#[test]
+fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
+    let (mut eval, _buffer_id, frame_id, _window_id) =
+        initialized_redisplay_test_frame("r4-n2", 800, 320, "n2 fixture\n", 40);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .window_system = Some(Value::symbol("x"));
+    let outcomes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = outcomes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let outcome = super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                let _ = display.discard(eval);
+            }
+        });
+        recorded.borrow_mut().push(outcome);
+        outcome
+    });
+    eval.eval_str(
+        "(progn (defvar r4-n2-done nil)
+                (setq fontification-functions
+                      (list (lambda (_pos)
+                              (if (null r4-n2-done)
+                                  ;; Fontification runs with inhibit-redisplay
+                                  ;; bound (GNU safe_call); Lisp can rebind it.
+                                  (progn (setq r4-n2-done t)
+                                         (let ((inhibit-redisplay nil))
+                                           (redisplay t))))))))",
+    )
+    .expect("fixture");
+    eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
+        .expect("unfontify");
+    eval.eval_str("(window-end nil t)").expect("query");
+    assert_eq!(
+        outcomes.borrow().as_slice(),
+        &[neovm_core::emacs_core::eval::RedisplayOutcome::Busy],
+        "the nested redisplay inside the query was Busy"
+    );
+    eval.eval_str("(setq fontification-functions nil)")
+        .expect("reset");
+    eval.eval_str("(redisplay)").expect("non-forced redisplay");
+    assert_eq!(
+        outcomes.borrow().last().copied(),
+        Some(neovm_core::emacs_core::eval::RedisplayOutcome::Painted),
+        "the frame the Busy pass did not paint is still owed"
+    );
+    assert_eq!(outcomes.borrow().len(), 2);
 }

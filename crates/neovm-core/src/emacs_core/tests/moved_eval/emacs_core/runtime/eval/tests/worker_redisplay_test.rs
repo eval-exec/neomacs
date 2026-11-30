@@ -353,3 +353,38 @@ fn enter_debugger(
 ) -> crate::emacs_core::error::EvalResult {
     context.call_debugger(vec![Value::symbol("debug")])
 }
+
+/// R4 review SF2: the recursive-edit / minibuffer entry
+/// (`run_exit_wrapped_command_loop`, GNU `recursive_edit_1` keyboard.c:739)
+/// releases the World redisplay marker. Main's `pre-redisplay-function`
+/// enters `recursive-edit`; the first command inside it has a worker
+/// redisplay (its hook must run: the marker no longer names main), the
+/// second exits the recursive edit.
+#[test]
+fn a_recursive_edit_inside_main_redisplay_releases_the_marker() {
+    let mut main = started_green(|_| ());
+    main.install_frontend_redisplay_painting(|_| record_frontend_pass());
+    main.eval_str(
+        "(progn
+           (defvar r4-entered nil)
+           (global-set-key [f12]
+             (lambda () (interactive)
+               (thread-join (make-thread (lambda () (let ((r4-v 'worker)) (redisplay t)))))))
+           (setq pre-redisplay-function
+                 (lambda (_w)
+                   (setq r4-seen (cons (list r4-v (eq (current-thread) main-thread)) r4-seen))
+                   (when (and (eq (current-thread) main-thread) (null r4-entered))
+                     (setq r4-entered t)
+                     (setq unread-command-events
+                           (list 'f12 (aref (kbd \"C-M-c\") 0)))
+                     (recursive-edit)))))",
+    )
+    .unwrap();
+    main.eval_str("(redisplay t)").unwrap();
+    let seen = main.eval_str("(reverse r4-seen)").unwrap();
+    assert_eq!(
+        print_value(&seen),
+        "((main t) (worker nil))",
+        "inside main's recursive edit the worker's redisplay ran its hook"
+    );
+}

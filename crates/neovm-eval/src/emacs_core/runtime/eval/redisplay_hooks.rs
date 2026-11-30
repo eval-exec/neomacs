@@ -1074,7 +1074,14 @@ impl Context {
     /// `garbaged` flag on every redisplayable frame (`frame_redisplay_p`) and
     /// reports whether any frame was cleared.
     pub fn clear_garbaged_frames(&mut self) -> bool {
-        let mut cleared = false;
+        !self.take_garbaged_frames().is_empty()
+    }
+
+    /// [`Self::clear_garbaged_frames`], returning the frames it cleared so a
+    /// pass that ends Busy or Aborted (it painted nothing) can mark them
+    /// garbaged again (C4b-redisplay R4 review N3).
+    pub(crate) fn take_garbaged_frames(&mut self) -> Vec<FrameId> {
+        let mut cleared = Vec::new();
         let ids = self.frames.frame_list();
         for id in ids {
             if self.frames.frame_redisplay_p(id)
@@ -1082,10 +1089,19 @@ impl Context {
                 && frame.garbaged
             {
                 frame.garbaged = false;
-                cleared = true;
+                cleared.push(id);
             }
         }
         cleared
+    }
+
+    /// Mark FRAMES garbaged again: the pass that cleared them did not paint.
+    pub(crate) fn restore_garbaged_frames(&mut self, frames: &[FrameId]) {
+        for &id in frames {
+            if let Some(frame) = self.frames.get_mut(id) {
+                frame.garbaged = true;
+            }
+        }
     }
 
     /// Whether any redisplayable frame currently has `garbaged == true`
@@ -1504,7 +1520,8 @@ impl RedisplayTransaction<'_> {
         loop {
             let visible_frames_before = self.eval.visible_redisplay_frame_count();
             self.eval.sync_pending_resize_events();
-            let current_matrices_cleared = self.eval.clear_garbaged_frames();
+            let cleared_garbaged = self.eval.take_garbaged_frames();
+            let current_matrices_cleared = !cleared_garbaged.is_empty();
             self.eval.gnu_prune_dead_owners();
             if let Some(buffer) = self.eval.edit.buffers.current_buffer() {
                 crate::emacs_core::eval::data::window_markers::sync_all_frames_for_buffer(
@@ -1671,7 +1688,9 @@ impl RedisplayTransaction<'_> {
             }
             if outcome != RedisplayOutcome::Painted {
                 // Busy (another owner holds the display) or aborted: end the
-                // call like an unaccepted pass, with no retry.
+                // call like an unaccepted pass, with no retry. The frames this
+                // pass un-garbaged were not painted.
+                self.eval.restore_garbaged_frames(&cleared_garbaged);
                 if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                     self.eval.settle_no_safe_handled_frame(frame);
                 }

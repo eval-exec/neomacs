@@ -167,10 +167,12 @@ pub struct RedisplayRuntime {
     /// a reentrant query, held the query engine. The engine takes the new
     /// seed on its next use instead of the commit borrowing it (R4).
     reentrant_query_seed_stale: Cell<bool>,
-    /// Passes refused because another holder had the presentation engine
-    /// (C4b-redisplay R4). A redisplay seam call compares it before and after
-    /// to report `RedisplayOutcome::Busy` instead of a painted frame.
-    busy_refusals: Cell<u64>,
+    /// Passes refused because another holder had the presentation engine,
+    /// counted per calling OS thread (C4b-redisplay R4). A redisplay seam
+    /// call compares its own thread's count before and after, so a refusal
+    /// another owner meets while this one is parked does not turn this
+    /// owner's paint into `RedisplayOutcome::Busy`.
+    busy_refusals: RefCell<Vec<(ThreadId, u64)>>,
     /// Font metrics for the installed font-shaping driver (issue #447): the
     /// driver is invoked DURING the layout walk (auto-composition inside a
     /// redisplay), when the engine's own font metrics are mutably borrowed —
@@ -199,14 +201,23 @@ pub enum AuxiliaryCoverageDelivery {
 
 impl RedisplayRuntime {
     fn note_busy_refusal(&self) {
-        self.busy_refusals
-            .set(self.busy_refusals.get().wrapping_add(1));
+        let here = std::thread::current().id();
+        let mut counts = self.busy_refusals.borrow_mut();
+        match counts.iter_mut().find(|(thread, _)| *thread == here) {
+            Some((_, count)) => *count = count.wrapping_add(1),
+            None => counts.push((here, 1)),
+        }
     }
 
-    /// How many passes found the engine held by another holder (see
-    /// `busy_refusals`); a monotonic counter for before/after comparison.
+    /// How many passes on THIS OS thread found the engine held by another
+    /// holder (see `busy_refusals`); monotonic, for before/after comparison.
     pub fn busy_refusals(&self) -> u64 {
-        self.busy_refusals.get()
+        let here = std::thread::current().id();
+        self.busy_refusals
+            .borrow()
+            .iter()
+            .find(|(thread, _)| *thread == here)
+            .map_or(0, |(_, count)| *count)
     }
 
     /// True while exactly one presentation attempt owns the engine. This is
@@ -448,7 +459,7 @@ impl RedisplayRuntime {
             engine: RefCell::new(EngineSlot::Idle(Box::new(engine))),
             reentrant_query_engine: RefCell::new(None),
             reentrant_query_seed_stale: Cell::new(false),
-            busy_refusals: Cell::new(0),
+            busy_refusals: RefCell::new(Vec::new()),
             query_seed: RefCell::new(query_seed),
             shaping_metrics: RefCell::new(FontMetricsService::new()),
             cosmic_metrics_enabled: Cell::new(false),

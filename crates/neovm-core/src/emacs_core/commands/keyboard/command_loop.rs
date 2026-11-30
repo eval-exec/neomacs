@@ -139,11 +139,14 @@ impl CommandLoopHost for Context {
             self.command_loop_mut().running = true;
         }
 
-        // GNU `recursive_edit_1` (keyboard.c:729-739): a recursive edit or
+        // GNU `recursive_edit_1` (keyboard.c:739): a recursive edit or
         // minibuffer read entered from inside redisplay (Edebug of a
         // fontification function, a `read-string` in a redisplay hook) must
         // be able to redisplay, so `redisplaying_p` is cleared and not
-        // restored; the interrupted redisplay unwinds through `exit`.
+        // restored. The `exit` that ends the recursive edit is caught by its
+        // own command loop (keyboard.c:1130-1135), so the interrupted
+        // redisplay then RESUMES with the marker clear (GNU's comment at
+        // keyboard.c:733-737 about unwinding it is stale).
         self.release_world_redisplay_marker();
 
         if increment_depth {
