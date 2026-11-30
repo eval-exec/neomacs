@@ -1679,6 +1679,169 @@ fn process_mark_storage_uses_marker_objects() {
 }
 
 #[test]
+fn process_mark_respects_narrowing_and_gnu_update_guard() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = neovm_edit::buffer::BufferManager::new();
+    let first = buffers.create_buffer("*proc-mark-narrow-1*");
+    let second = buffers.create_buffer("*proc-mark-narrow-2*");
+    let multibyte = buffers.create_buffer("*proc-mark-narrow-mb*");
+    let dead = buffers.create_buffer("*proc-mark-dead*");
+    let _ = buffers.insert_into_buffer(first, "PRE\n");
+    let _ = buffers.insert_into_buffer(second, "ABCDEF\n");
+    let _ = buffers.insert_into_buffer(multibyte, "αβγδε\n");
+    // Narrow first to chars 1..4 (bytes 0..3), second to chars 2..5 (bytes 1..4),
+    // and multibyte ("αβγδε\n", 2 bytes per Greek letter) to chars 2..4 (bytes 2..6).
+    buffers.get_mut(first).unwrap().narrow_to_emacs_byte_range(
+        neovm_edit::buffer::EmacsByteRange::new(
+            neovm_edit::buffer::EmacsBytePos::new(0),
+            neovm_edit::buffer::EmacsBytePos::new(3),
+        ),
+    );
+    buffers.get_mut(second).unwrap().narrow_to_emacs_byte_range(
+        neovm_edit::buffer::EmacsByteRange::new(
+            neovm_edit::buffer::EmacsBytePos::new(1),
+            neovm_edit::buffer::EmacsBytePos::new(4),
+        ),
+    );
+    buffers
+        .get_mut(multibyte)
+        .unwrap()
+        .narrow_to_emacs_byte_range(neovm_edit::buffer::EmacsByteRange::new(
+            neovm_edit::buffer::EmacsBytePos::new(2),
+            neovm_edit::buffer::EmacsBytePos::new(6),
+        ));
+    assert!(buffers.kill_buffer(dead));
+
+    let mut pm = ProcessManager::new();
+    let id = pm.create_process(
+        "narrow-proc".into(),
+        Value::make_buffer(first),
+        "prog".into(),
+        vec![],
+        crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
+    );
+    pm.sync_process_mark(&mut crate::buffer::BufferManagerMut::new(&mut buffers), id)
+        .expect("initial sync_process_mark");
+    let mark = builtin_process_mark_impl(&pm, &buffers, vec![Value::make_process(id)])
+        .expect("process-mark");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::builtin_marker_buffer_in_buffers(&buffers, &[mark])
+            .expect("marker-buffer"),
+        Value::make_buffer(first)
+    );
+    // BUF_ZV = 4, not Z = 5.
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position"),
+        4
+    );
+
+    // Detaching buffer with nil leaves process-mark untouched (GNU update_process_mark).
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::NIL],
+    )
+    .expect("detach to nil");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::builtin_marker_buffer_in_buffers(&buffers, &[mark])
+            .expect("marker-buffer after nil"),
+        Value::make_buffer(first)
+    );
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position after nil"),
+        4
+    );
+
+    // Move mark to pos 2 in `first`, then reattach `first`: guard preserves pos 2.
+    neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+        &mut buffers,
+        &[mark, Value::fixnum(2), Value::make_buffer(first)],
+    )
+    .expect("set-marker to 2 in first");
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::make_buffer(first)],
+    )
+    .expect("reattach first");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position preserved by guard"),
+        2
+    );
+
+    // Move mark into `second` at pos 3 while p->buffer is `first`, then rebind to `second`:
+    // guard sees mark is already in `second` and preserves pos 3.
+    neovm_edit::emacs_core::marker::builtin_set_marker_in_buffers(
+        &mut buffers,
+        &[mark, Value::fixnum(3), Value::make_buffer(second)],
+    )
+    .expect("set-marker to 3 in second");
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::make_buffer(second)],
+    )
+    .expect("rebind to second while mark already in second");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::builtin_marker_buffer_in_buffers(&buffers, &[mark])
+            .expect("marker-buffer in second"),
+        Value::make_buffer(second)
+    );
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position preserved in second"),
+        3
+    );
+
+    // Switch to multibyte narrowed buffer -> BUF_ZV = 4 (not Z = 7).
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::make_buffer(multibyte)],
+    )
+    .expect("rebind to multibyte narrowed buffer");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::builtin_marker_buffer_in_buffers(&buffers, &[mark])
+            .expect("marker-buffer in multibyte"),
+        Value::make_buffer(multibyte)
+    );
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position in multibyte"),
+        4
+    );
+
+    // Switch to ASCII narrowed `second` -> BUF_ZV = 5 (not Z = 8).
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::make_buffer(second)],
+    )
+    .expect("rebind to ASCII narrowed second");
+    assert_eq!(
+        neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(&buffers, &mark)
+            .expect("marker-position in narrowed second"),
+        5
+    );
+
+    // Switch to killed buffer -> marker is unchained (nil buffer, nil position).
+    builtin_set_process_buffer_impl(
+        &mut pm,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        vec![Value::make_process(id), Value::make_buffer(dead)],
+    )
+    .expect("rebind to killed buffer");
+    assert!(
+        neovm_edit::emacs_core::marker::builtin_marker_buffer_in_buffers(&buffers, &[mark])
+            .expect("marker-buffer after dead")
+            .is_nil()
+    );
+}
+
+#[test]
 fn internal_default_process_filter_moves_stored_process_mark() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();

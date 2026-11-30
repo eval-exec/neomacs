@@ -4961,19 +4961,29 @@ pub fn update_process_mark(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     proc: &mut Process,
 ) -> EvalResult {
+    // Mirror GNU Emacs `update_process_mark` (src/process.c:1282-1291):
+    //   if (BUFFERP (buffer) && XMARKER (p->mark)->buffer != XBUFFER (buffer))
+    //     set_marker_both (p->mark, buffer, BUF_ZV (b), BUF_ZV_BYTE (b));
     let Some(buffer_id) = proc.buffer.as_buffer_id() else {
-        return neovm_edit::emacs_core::marker::builtin_set_marker_in_view(
-            buffers,
-            &[proc.mark, Value::NIL],
-        );
+        return Ok(Value::NIL);
     };
     let Some(buffer) = buffers.get(buffer_id) else {
+        // Killed buffer object: `BUFFERP (buffer)` is still true in GNU, and
+        // `set_marker_both` unchains the marker when `!BUFFER_LIVE_P (b)`.
         return neovm_edit::emacs_core::marker::builtin_set_marker_in_view(
             buffers,
             &[proc.mark, Value::NIL],
         );
     };
-    let position = Value::fixnum(buffer.z_lisp_char_pos().as_i64());
+    if proc
+        .mark
+        .as_marker_data()
+        .and_then(|marker| marker.buffer_id())
+        == Some(buffer_id)
+    {
+        return Ok(Value::NIL);
+    }
+    let position = Value::fixnum(buffer.point_max_lisp_char_pos().as_i64());
     neovm_edit::emacs_core::marker::builtin_set_marker_in_view(
         buffers,
         &[proc.mark, position, proc.buffer],
