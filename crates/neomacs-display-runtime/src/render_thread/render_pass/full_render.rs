@@ -233,6 +233,31 @@ pub(super) fn place_pane_composition(
     );
 }
 
+/// Whether an `onto_target` commit will be followed by `CompositeOnly` ticks
+/// for the same scene generation (cursor motion, cursor blink, cursor color
+/// cycle, or a full-frame post shader). When true, seeding `RetainedStatic` on
+/// the commit frame avoids a second full root glyph pass on the first
+/// follow-up tick.
+fn onto_target_expects_composite_followup(
+    renderer: &WgpuRenderer,
+    render: &GuiFrameRenderState,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    accept_derived_effects: bool,
+    frame_post_active: bool,
+) -> bool {
+    render.cursor.is_animating()
+        || render.cursor.blink_enabled
+        || frame_post_active
+        || (accept_derived_effects
+            && crate::render_thread::RenderApp::cursor_color_cycle_cadence(
+                frame,
+                &renderer.effects,
+                std::num::NonZeroU16::MIN,
+                true,
+            )
+            .is_some())
+}
+
 /// Draw the frame — content and overlays together — straight onto
 /// `composition_view`.
 ///
@@ -250,22 +275,28 @@ pub(super) fn onto_target(
     inputs: &FrameDrawInputs<'_>,
     cursor_visible: bool,
     accept_derived_effects: bool,
+    frame_post_active: bool,
 ) -> Result<(), super::surface::FrameRenderFailure> {
-    if render.cursor.is_animating()
-        && super::retained_static::can_seed_on_commit(
-            renderer,
-            &[],
-            render,
-            frame,
-            accept_derived_effects,
-        )
-        && let Some(native_size) =
-            neomacs_renderer_wgpu::SnapshotSize::new(native.content_size.0, native.content_size.1)
+    if onto_target_expects_composite_followup(
+        renderer,
+        render,
+        frame,
+        accept_derived_effects,
+        frame_post_active,
+    ) && super::retained_static::can_seed_on_commit(
+        renderer,
+        &[],
+        render,
+        frame,
+        accept_derived_effects,
+    ) && let Some(native_size) =
+        neomacs_renderer_wgpu::SnapshotSize::new(native.content_size.0, native.content_size.1)
     {
         // When offscreen composition is disabled (e.g., transitions and window
-        // animations off) but cursor motion is active, build `RetainedStatic`
-        // once on the commit frame so follow-up `CompositeOnly` ticks reuse it
-        // without a second root glyph pass (#607 Stage 2B).
+        // animations off) but a follow-up `CompositeOnly` tick will arrive for
+        // the same generation (cursor motion, cursor color cycle, blink, or
+        // frame post), build `RetainedStatic` once on the commit frame so
+        // follow-up ticks reuse it without a second root glyph pass.
         super::retained_static::ensure_retained_static_texture(renderer, render, native_size);
         let retained_view = render
             .compositor

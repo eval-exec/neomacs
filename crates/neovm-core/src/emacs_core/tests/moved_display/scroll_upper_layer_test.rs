@@ -137,3 +137,87 @@ fn compositor_pixel_scroll_policy_requires_definition_and_binding_witnesses() {
         .unwrap();
     assert!(!eval.permits_compositor_pixel_scroll(window));
 }
+
+#[test]
+fn mwheel_filter_click_events_preserves_compositor_pixel_scroll_and_avoids_extra_redisplay() {
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("mwheel-scroll-policy");
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("mwheel-scroll-policy", 800, 600, buffer);
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+
+    eval.eval_str("(use-global-map (make-sparse-keymap)) (setq neomacs-compositor-scrolling t pixel-scroll-precision-mode t mouse-wheel-click-event 'mouse-2)").unwrap();
+    for name in [
+        "pixel-scroll-precision",
+        "pixel-scroll-precision-scroll-down",
+        "pixel-scroll-precision-scroll-down-page",
+        "pixel-scroll-precision-scroll-up",
+        "pixel-scroll-precision-scroll-up-page",
+        "pixel-scroll-precision-interpolate",
+        "mwheel-filter-click-events",
+    ] {
+        eval.eval_str(&format!("(fset '{name} (lambda () nil)) (put '{name} 'neomacs--scroll-definition (symbol-function '{name}))")).unwrap();
+    }
+    eval.eval_str("(define-key (current-global-map) [wheel-up] 'pixel-scroll-precision) (define-key (current-global-map) [wheel-down] 'pixel-scroll-precision)").unwrap();
+    assert!(eval.permits_compositor_pixel_scroll(window));
+
+    let redisplays = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let observed = redisplays.clone();
+    eval.redisplay_fn = Some(Box::new(move |eval| {
+        observed.set(observed.get() + 1);
+        crate::test_utils::mock_redisplay::accept_all_frames(eval);
+    }));
+    eval.redisplay().expect("initial redisplay");
+    assert_eq!(redisplays.get(), 1);
+
+    // Simulating `mwheel-scroll` adding `mwheel-filter-click-events` to
+    // `pre-command-hook` and `mwheel-inhibit-click-timeout` removing it 350ms
+    // later must not toggle `compositor_pixel_scroll` or force an extra redisplay.
+    eval.eval_str("(setq pre-command-hook '(mwheel-filter-click-events))")
+        .unwrap();
+    assert!(
+        eval.permits_compositor_pixel_scroll(window),
+        "witnessed mwheel-filter-click-events with mouse-2 must preserve compositor pixel scroll"
+    );
+    eval.redisplay().expect("redisplay with mwheel hook");
+    assert_eq!(
+        redisplays.get(),
+        1,
+        "adding mwheel-filter-click-events must not force an extra redisplay"
+    );
+
+    eval.eval_str("(setq pre-command-hook nil)").unwrap();
+    assert!(eval.permits_compositor_pixel_scroll(window));
+    eval.redisplay()
+        .expect("redisplay after mwheel timeout removes hook");
+    assert_eq!(
+        redisplays.get(),
+        1,
+        "mwheel-inhibit-click-timeout removing mwheel-filter-click-events must not force a second present"
+    );
+
+    // Conservative revocation checks:
+    // 1. If mouse-wheel-click-event matches wheel-up or wheel-down, revoke.
+    eval.eval_str(
+        "(setq pre-command-hook '(mwheel-filter-click-events) mouse-wheel-click-event 'wheel-down)",
+    )
+    .unwrap();
+    assert!(!eval.permits_compositor_pixel_scroll(window));
+    eval.eval_str("(setq mouse-wheel-click-event 'wheel-up)")
+        .unwrap();
+    assert!(!eval.permits_compositor_pixel_scroll(window));
+    // 2. If mouse-wheel-click-event is unbound, revoke.
+    eval.eval_str("(makunbound 'mouse-wheel-click-event)")
+        .unwrap();
+    assert!(!eval.permits_compositor_pixel_scroll(window));
+    // 3. Restoring mouse-2 re-enables; redefining/advising mwheel-filter-click-events revokes.
+    eval.eval_str("(setq mouse-wheel-click-event 'mouse-2)")
+        .unwrap();
+    assert!(eval.permits_compositor_pixel_scroll(window));
+    eval.eval_str("(fset 'mwheel-filter-click-events (lambda () t))")
+        .unwrap();
+    assert!(!eval.permits_compositor_pixel_scroll(window));
+}

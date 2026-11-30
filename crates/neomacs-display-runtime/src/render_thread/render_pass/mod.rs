@@ -603,6 +603,7 @@ fn render_frame_window_contents_reserved(
             &inputs,
             cursor_visible,
             feature_plan.accept_derived_effects,
+            frame_post_active,
         ),
     };
     if let Err(error) = draw_result {

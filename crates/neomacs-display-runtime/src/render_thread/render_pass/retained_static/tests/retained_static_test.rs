@@ -591,6 +591,7 @@ fn commit_then_cursor_motion_reuses_root_glyph_pass_without_second_build() {
             &commit_inputs,
             true,
             true,
+            false,
         )
         .expect("onto_target animating commit draw");
         for step in [40.0_f32, 34.0, 30.0] {
@@ -632,6 +633,166 @@ fn commit_then_cursor_motion_reuses_root_glyph_pass_without_second_build() {
             "onto_target animating commit + 3 cursor-motion ticks must run exactly 1 root glyph pass, got {glyph_passes}"
         );
     }
+}
+
+/// Issue #888: when offscreen composition is disabled (`onto_target`) and the
+/// cursor is not sliding (e.g. `scroll-up` with point at top, or cursor motion
+/// off), an active `cursor_color_cycle` or `blink-cursor-mode` still drives
+/// follow-up `CompositeOnly` ticks for the same generation. `onto_target` must
+/// seed `RetainedStatic` on the commit frame so those follow-up ticks run zero
+/// extra root glyph passes (`root_glyph_passes == 1`, `retained_static_builds == 0`),
+/// while leaving `retained_static` unallocated when no `CompositeOnly` demand
+/// is active.
+#[test]
+fn onto_target_commit_with_static_cursor_and_color_cycle_or_blink_reuses_root_glyph_pass() {
+    use super::super::{FrameDrawInputs, NativeDrawContext, full_render, surface::SurfaceAcquired};
+    use crate::render_thread::frame_sched::RenderWork;
+    use crate::render_thread::frame_stats;
+    use crate::render_thread::frame_windows::GuiFrameRenderState;
+    use crate::render_thread::state::{ChildFrameStyle, ToolbarResources, WindowChrome};
+    use neomacs_renderer_wgpu::WgpuRenderer;
+
+    const W: u32 = 160;
+    const H: u32 = 120;
+    let mut renderer = WgpuRenderer::new(None, W, H).expect("real GPU required");
+    let now = neomacs_display_protocol::frame_time::observe_platform_now();
+
+    for (label, color_cycle_enabled, blink_enabled, frame_post_active) in [
+        ("cursor-color-cycle-default", true, false, false),
+        ("cursor-blink-only", false, true, false),
+        ("color-cycle-and-blink", true, true, false),
+        ("frame-post-only", false, false, true),
+    ] {
+        renderer.effects.cursor_color_cycle.enabled = color_cycle_enabled;
+        let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, now);
+        let mut frame = filled_box_scene_frame(W as f32, H as f32, 13);
+        render.set_current_frame(
+            Some(frame.clone()),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        render.begin_presentable_render(RenderWork::RebuildScene);
+        render.cursor.anim_enabled = false;
+        render.cursor.blink_enabled = blink_enabled;
+        assert!(!render.cursor.is_animating());
+
+        let chrome = WindowChrome::default();
+        let native = NativeDrawContext {
+            content_size: (W, H),
+            scale_factor: 1.0,
+            chrome: &chrome,
+        };
+        let child_style = ChildFrameStyle::default();
+        let toolbar = ToolbarResources::default();
+        let mapping = gpu_mapping(&frame, W, H);
+        let target = gpu_test_target(&renderer, W, H);
+        let target_view = target.create_view(&Default::default());
+        let inputs = FrameDrawInputs {
+            present_mapping: mapping,
+            root_animated_cursor: None,
+            animated_cursor: None,
+            bg_gradient: None,
+            child_frame_style: &child_style,
+            scroll_indicators_enabled: false,
+            retain_scroll_body: true,
+            toolbar: &toolbar,
+        };
+
+        let before = frame_stats::snapshot();
+        full_render::onto_target(
+            &SurfaceAcquired::for_test(),
+            &mut renderer,
+            native,
+            &mut render,
+            &target_view,
+            &mut frame,
+            &inputs,
+            true,
+            true,
+            frame_post_active,
+        )
+        .expect("onto_target static-cursor commit draw");
+        // Follow-up CompositeOnly ticks (e.g. cursor_color_cycle or blink toggle)
+        // must reuse the commit's seeded RetainedStatic with zero second glyph pass.
+        for cursor_visible in [true, false, true] {
+            super::draw(
+                &mut renderer,
+                native,
+                &mut render,
+                &target_view,
+                &frame,
+                &inputs,
+                cursor_visible,
+                None,
+            )
+            .expect("onto_target follow-up composite draw");
+        }
+        let after = frame_stats::snapshot();
+        let glyph_passes = after.root_glyph_passes - before.root_glyph_passes;
+        let retained_builds = after.retained_static_builds - before.retained_static_builds;
+        assert_eq!(
+            glyph_passes, 1,
+            "{label}: onto_target commit + CompositeOnly follow-ups must run 1 root glyph pass, got {glyph_passes}"
+        );
+        assert_eq!(
+            retained_builds, 0,
+            "{label}: onto_target commit must seed RetainedStatic so follow-ups do 0 rebuilds, got {retained_builds}"
+        );
+    }
+
+    // When no CompositeOnly follow-up is active (no motion, no color cycle,
+    // no blink), onto_target must stay direct without allocating RetainedStatic.
+    renderer.effects.cursor_color_cycle.enabled = false;
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0, false, now);
+    let mut frame = filled_box_scene_frame(W as f32, H as f32, 14);
+    render.set_current_frame(
+        Some(frame.clone()),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    render.begin_presentable_render(RenderWork::RebuildScene);
+    render.cursor.anim_enabled = false;
+    render.cursor.blink_enabled = false;
+    let chrome = WindowChrome::default();
+    let native = NativeDrawContext {
+        content_size: (W, H),
+        scale_factor: 1.0,
+        chrome: &chrome,
+    };
+    let child_style = ChildFrameStyle::default();
+    let toolbar = ToolbarResources::default();
+    let mapping = gpu_mapping(&frame, W, H);
+    let target = gpu_test_target(&renderer, W, H);
+    let target_view = target.create_view(&Default::default());
+    let inputs = FrameDrawInputs {
+        present_mapping: mapping,
+        root_animated_cursor: None,
+        animated_cursor: None,
+        bg_gradient: None,
+        child_frame_style: &child_style,
+        scroll_indicators_enabled: false,
+        retain_scroll_body: true,
+        toolbar: &toolbar,
+    };
+    full_render::onto_target(
+        &SurfaceAcquired::for_test(),
+        &mut renderer,
+        native,
+        &mut render,
+        &target_view,
+        &mut frame,
+        &inputs,
+        true,
+        true,
+        false,
+    )
+    .expect("direct onto_target draw");
+    assert!(
+        render.compositor.retained_static.is_none(),
+        "direct onto_target with no CompositeOnly follow-up must not allocate RetainedStatic"
+    );
 }
 
 /// Mechanism B (#607 Stage 2B): `retained_static::draw`'s composite phase
