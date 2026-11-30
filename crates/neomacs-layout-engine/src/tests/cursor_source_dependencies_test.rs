@@ -534,3 +534,39 @@ fn completed_body_seal_restores_nested_capture_without_merging_source_domains() 
         "the restored outer observation retains its origin"
     );
 }
+
+/// R2 amendment §8 invariant: the thread-local observation is pass-scoped. A
+/// producer walk that unwinds out of a nested capture (a Lisp callback error
+/// or panic inside the pass) restores every guard, leaving no observation for
+/// the next pass on this thread to inherit.
+#[test]
+fn capture_and_pause_leave_no_observation_after_unwind() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let source = context
+        .eval_str("(setq neo-unwind-source (copy-sequence \"unwind\"))")
+        .unwrap();
+    assert!(no_active_observation());
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _outer = Capture::begin(&context);
+        string_properties(
+            source,
+            &StringSourceRootScope::Rooted(context.owned_root_retainer()),
+        );
+        let _paused = pause();
+        let _inner = Capture::begin(&context);
+        assert!(!no_active_observation());
+        panic!("a pass unwinding mid-walk");
+    }));
+    assert!(unwound.is_err());
+    assert!(
+        no_active_observation(),
+        "an unwound walk must not leave its observation for the next pass"
+    );
+
+    // A fresh pass after the unwind starts from an empty observation: its
+    // seal contains only what it read, not the unwound walk's source.
+    let fresh = Capture::begin(&context);
+    let sealed = fresh.finish().expect("an empty walk still seals");
+    assert!(sealed.unchanged());
+    assert!(no_active_observation());
+}

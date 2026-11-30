@@ -39,7 +39,27 @@ struct Observation {
     owner: Option<CollectionReads>,
     state: CaptureState,
 }
+// Pass-local scratch, deliberately thread-local (C4b-redisplay R2, peer
+// ruling amendment §8). The observation is dynamic scope for one producer
+// walk: `Capture` installs it and its Drop (and `Pause`) restore the previous
+// value on every exit path, including unwind, so the slot is empty between
+// jobs (census class `CarrierIntrinsic`). Two invariants make a per-OS-thread
+// slot exactly per-pass under the Baton:
+//  (I1) a pass never migrates OS threads: the whole-pass engine lease keeps
+//       the walk on its owner's stack, and a parked pass stays parked there;
+//  (I2) no other owner's layout runs on a thread while a pass is parked on
+//       it: host-service turns execute with `&mut dyn DisplayHost` only and
+//       never receive a `Context`, so no layout or string read can run there.
+// A change that lets foreign-owner layout run on a parked pass's thread must
+// replace this slot with an explicit pass handle first.
 thread_local! { static ACTIVE: RefCell<Option<Observation>> = const { RefCell::new(None) }; }
+
+/// Whether this thread has no active cursor-source observation: the state
+/// every producer walk must leave behind, normally or by unwinding.
+#[cfg(test)]
+pub(crate) fn no_active_observation() -> bool {
+    ACTIVE.with(|active| active.borrow().is_none())
+}
 
 /// Complete original string observations, kept alive by evaluator-owned roots.
 /// Rc clones preserve the original read certificate across unchanged replay.
