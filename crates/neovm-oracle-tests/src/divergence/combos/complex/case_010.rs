@@ -306,7 +306,7 @@ fn div_cx10_set_process_filter_to_nil() {
     (set-process-sentinel p #'ignore)
     (set-process-filter p (lambda (proc msg) (insert "FILTER:" msg)))
     (delete-file ready)
-    (while (process-live-p p) (accept-process-output p 1))
+    (neovm--oracle-settle-process p 600)
     (while (accept-process-output p 0))
     (let ((with-filter (buffer-string)))
       (erase-buffer)
@@ -320,7 +320,7 @@ fn div_cx10_set_process_filter_to_nil() {
                                :buffer (current-buffer))))
         (set-process-sentinel p2 #'ignore)
         (delete-file ready2)
-        (while (process-live-p p2) (accept-process-output p2 1))
+        (neovm--oracle-settle-process p2 600)
         (while (accept-process-output p2 0)))
       (list with-filter (buffer-string)))))
 "##,

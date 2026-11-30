@@ -259,8 +259,7 @@ fn div_cx36_process_output_buffer_with_markers() {
         ;; child waits for READY, deleted below, so its output is produced
         ;; while this form is already in its wait loop.
         (delete-file ready)
-        (while (process-live-p p)
-          (accept-process-output p 1))
+        (neovm--oracle-settle-process p 600)
         (while (accept-process-output p 0)))
       (prog1 (list (marker-position m)
                    (with-current-buffer buf (buffer-string)))

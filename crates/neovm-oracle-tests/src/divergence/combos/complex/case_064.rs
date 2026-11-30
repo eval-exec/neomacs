@@ -237,7 +237,7 @@ fn div_cx64_two_processes_interleaved_buffer_appends() {
                           :buffer buf)))
     (set-process-sentinel p1 #'ignore)
     (delete-file ready1)
-    (while (process-live-p p1) (accept-process-output p1 1))
+    (neovm--oracle-settle-process p1 600)
     (while (accept-process-output p1 0))
     (let ((p2 (make-process :name "neo-cx64-i2"
                             :command (append (list "sh" "-c"
@@ -247,7 +247,7 @@ fn div_cx64_two_processes_interleaved_buffer_appends() {
                             :buffer buf)))
       (set-process-sentinel p2 #'ignore)
       (delete-file ready2)
-      (while (process-live-p p2) (accept-process-output p2 1))
+      (neovm--oracle-settle-process p2 600)
       (while (accept-process-output p2 0))))
   (prog1 (with-current-buffer buf (buffer-string))
     (kill-buffer buf)))
