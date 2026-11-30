@@ -818,6 +818,46 @@ impl<'a> SnapshotWindowGeometry<'a> {
             return Ok(None);
         }
         points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
+        if let [p0, p1, rest @ ..] = points.as_slice()
+            && p0.role == crate::window::DisplayPointRole::OverlaidMarker
+            && p0.x == 0
+            && p1.role.is_position()
+            && p1.buffer_pos == p0.buffer_pos
+            && p1.x > p0.x
+        {
+            // Match GNU `move_it_in_display_line_to` (`src/xdisp.c:10628-10638`):
+            // `[0, p0.width)` hits the first visible position at `x = 0` before
+            // `line_number_pending` inserts the gutter; larger `x` lands past the
+            // gutter on a multi-glyph remainder of `p1` or on `rest`, or stays
+            // on `p0` when the row terminates at `p1`.
+            let first_glyph_w = p0.width.max(1);
+            if body_x < first_glyph_w {
+                return self.materialize_point(p0).map(Some);
+            }
+            if p1.width > first_glyph_w {
+                if body_x < p1.x.saturating_add(p1.width) || rest.is_empty() {
+                    let mut shifted = **p1;
+                    shifted.x = p1.x.saturating_add(first_glyph_w);
+                    shifted.width = p1.width.saturating_sub(first_glyph_w);
+                    return self.materialize_point(&shifted).map(Some);
+                }
+                let point = rest
+                    .iter()
+                    .copied()
+                    .find(|point| body_x < point.x.saturating_add(point.width.max(1)))
+                    .or_else(|| rest.last().copied());
+                return point.map(|point| self.materialize_point(point)).transpose();
+            }
+            if let Some(point) = rest
+                .iter()
+                .copied()
+                .find(|point| body_x < point.x.saturating_add(point.width.max(1)))
+                .or_else(|| rest.last().copied())
+            {
+                return self.materialize_point(point).map(Some);
+            }
+            return self.materialize_point(p0).map(Some);
+        }
         let point = points
             .iter()
             .copied()

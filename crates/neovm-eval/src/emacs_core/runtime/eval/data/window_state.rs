@@ -4475,7 +4475,7 @@ impl WindowDisplaySnapshot {
             Some(points) => points.next(),
             None => flat_points.next(),
         });
-        let Some(mut last) = row_points.next() else {
+        let Some(p0) = row_points.next() else {
             return fallback_row.and_then(|row| {
                 row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
                     role: if self.posn_object_extent_mode().enabled() {
@@ -4493,10 +4493,59 @@ impl WindowDisplaySnapshot {
                 })
             });
         };
-        if x <= last.x {
-            return Some(last);
+        if x <= p0.x {
+            return Some(p0);
         }
-        for point in row_points {
+        let Some(p1) = row_points.next() else {
+            return Some(p0);
+        };
+        // GNU `move_it_in_display_line_to` (`src/xdisp.c:10628-10638`): on an
+        // hscrolled line with `display-line-numbers`, the left-truncation
+        // marker sits at `x == 0` for the first visible position while the
+        // first drawn position `p1` sits after the line-number gutter. GNU
+        // checks `new_x > to_x` on the first glyph before `line_number_pending`
+        // inserts the gutter, so `[0, p0.width)` hits `p0`, and `x >= p0.width`
+        // lands past the gutter on the remainder of a multi-glyph `p1` or on
+        // the following position `p2` (or stays on `p0` when the row ends at
+        // `p1`, such as a newline).
+        let is_hscroll_lnum = p0.role == DisplayPointRole::OverlaidMarker
+            && p0.x == 0
+            && p1.role.is_position()
+            && p1.buffer_pos == p0.buffer_pos
+            && p1.x > p0.x;
+        let (mut last, first_remaining) = if is_hscroll_lnum {
+            let first_glyph_w = p0.width.max(1);
+            if x < first_glyph_w {
+                return Some(p0);
+            }
+            if p1.width > first_glyph_w {
+                if x < p1.x.saturating_add(p1.width) {
+                    let mut shifted = p1;
+                    shifted.x = shifted.x.saturating_add(first_glyph_w);
+                    shifted.width = shifted.width.saturating_sub(first_glyph_w);
+                    return Some(shifted);
+                }
+                match row_points.next() {
+                    Some(p2) => (p2, None),
+                    None => {
+                        let mut shifted = p1;
+                        shifted.x = shifted.x.saturating_add(first_glyph_w);
+                        shifted.width = shifted.width.saturating_sub(first_glyph_w);
+                        return Some(shifted);
+                    }
+                }
+            } else if let Some(p2) = row_points.next() {
+                if x <= p2.x {
+                    return Some(p2);
+                }
+                (p2, None)
+            } else {
+                return Some(p0);
+            }
+        } else {
+            (p0, Some(p1))
+        };
+        for point in first_remaining.into_iter().chain(row_points) {
             let right = last.x.saturating_add(last.width.max(1));
             if x < right {
                 return Some(last);

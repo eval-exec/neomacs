@@ -356,10 +356,20 @@ impl BufferSourceHscrollSkipAction {
             HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => row_progress.x(),
             HorizontalScrollTruncationTarget::LineNumberPrefix => render_context.text_area_left(),
         };
+        let marker_pos = if target == HorizontalScrollTruncationTarget::LineNumberPrefix
+            && visible_remainder == HorizontalScrollVisibleRemainder::None
+        {
+            // When `LineNumberPrefix` lands on an exact hscroll column
+            // boundary, `self` is the last fully hidden character, so the
+            // first visible position is the character immediately after it.
+            LispCharPos1::new(self.end_charpos() + 1)
+        } else {
+            LispCharPos1::new(self.end_charpos())
+        };
         source_render
             .output_emitter()
             .push_text_overlaid_marker_point(
-                LispCharPos1::new(self.end_charpos()),
+                marker_pos,
                 marker_x,
                 row_geometry.y(),
                 metrics.char_width(),
@@ -383,6 +393,7 @@ impl BufferSourceHscrollSkipAction {
             // construction.  Moving it over the prefix must not consume a
             // body column; the next source character starts at `content_x`.
             row_progress.apply_position(body_position);
+            source_render.move_text_output_to(row_geometry, body_position);
         }
         let cursor_anchor = row_progress.row_position();
         if visible_remainder != HorizontalScrollVisibleRemainder::None {
@@ -399,6 +410,7 @@ impl BufferSourceHscrollSkipAction {
                 cursor_anchor,
             );
             row_progress.apply_position(end);
+            source_render.move_text_output_to(row_geometry, end);
         }
         Some(cursor_anchor)
     }

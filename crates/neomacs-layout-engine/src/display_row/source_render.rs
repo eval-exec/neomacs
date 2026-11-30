@@ -853,6 +853,20 @@ impl<'a> TextRowOutputRenderState<'a> {
             .note_query_row_advance(height, line_spacing);
     }
 
+    pub(crate) fn move_text_output_to(
+        &mut self,
+        row_geometry: &DisplayRowGeometryState,
+        position: DisplayRowPosition,
+    ) {
+        self.output_emitter.move_text_output_to(
+            self.evaluator,
+            row_geometry.row(),
+            position.col(),
+            row_geometry.y(),
+            position.x_px(),
+        );
+    }
+
     pub(crate) fn transition_text_row_with_limit(
         self,
         transition: DisplayTextRowGeometryTransition,
@@ -1771,6 +1785,15 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             .current_row_output()
             .apply_current_row_mutation(InstallLeadingHscrollMarkerFromTailMutation)
             .expect("hscroll marker installation requires a current text row");
+    }
+
+    pub(crate) fn move_text_output_to(
+        &mut self,
+        row_geometry: &DisplayRowGeometryState,
+        position: DisplayRowPosition,
+    ) {
+        self.output_render
+            .move_text_output_to(row_geometry, position);
     }
 
     pub(crate) fn append_hscroll_visible_remainder(

@@ -40371,3 +40371,62 @@ fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
         }
     }
 }
+
+#[test]
+fn hscrolled_line_number_overlaid_marker_names_first_visible_position() {
+    for (text, hscroll, expected_first_pos) in [
+        ("0123456789abcdefghij\n", 5usize, 6i64),
+        ("0123456789\rZ\n", 10, 11),
+        ("a\rZ\n", 1, 2),
+        ("01234\nnext\n", 5, 6),
+        ("\tZ\n", 3, 1),
+    ] {
+        let trace = layout_trace_with_buffer_and_window_setup(
+            text,
+            640,
+            180,
+            |buffer, _, _| {
+                buffer.set_buffer_local("truncate-lines", Value::T);
+                buffer.set_buffer_local("display-line-numbers", Value::T);
+                buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+            },
+            move |window| {
+                if let neovm_core::window::Window::Leaf { hscroll: h, .. } = window {
+                    *h = hscroll;
+                }
+            },
+        );
+        let row0: Vec<_> = trace.points.into_iter().filter(|p| p.row == 0).collect();
+        let marker = row0
+            .iter()
+            .find(|p| p.role == neovm_core::window::DisplayPointRole::OverlaidMarker)
+            .unwrap_or_else(|| {
+                panic!("{text:?} hscroll {hscroll}: missing overlaid marker: {row0:?}")
+            });
+        assert_eq!(
+            marker.buffer_pos.as_i64(),
+            expected_first_pos,
+            "{text:?} hscroll {hscroll}: overlaid marker should name first visible pos, got {row0:?}"
+        );
+        if text == "01234\nnext\n" {
+            let newline_slot = row0
+                .iter()
+                .find(|p| p.role.is_position() && p.buffer_pos.as_i64() == expected_first_pos)
+                .unwrap_or_else(|| {
+                    panic!("{text:?}: newline position slot should still publish: {row0:?}")
+                });
+            // The 2-line buffer allocates a 3-column line-number prefix
+            // (`" 1 "`, 24px).  Replacing glyph 0 with `$` must leave the
+            // terminator right at the gutter boundary, not shifted by the
+            // temporary synthetic marker or a double-counted prefix.
+            assert_eq!(
+                newline_slot.x, 24,
+                "newline slot should sit right after the 24px line-number gutter: {row0:?}"
+            );
+            assert_eq!(
+                newline_slot.col, 0,
+                "newline slot should start at body col 0 after the gutter: {row0:?}"
+            );
+        }
+    }
+}

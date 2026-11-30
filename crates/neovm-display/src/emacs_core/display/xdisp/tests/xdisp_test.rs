@@ -6739,6 +6739,218 @@ fn posn_at_x_y_falls_back_to_window_bounds_when_regions_are_zero_sized() {
 }
 
 #[test]
+fn hscrolled_line_numbered_row_posn_hit_test_matches_gnu_line_number_pending() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let scratch = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("scratch buffer");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F-r5", 640, 200, scratch);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let _ = eval
+        .edit
+        .buffers
+        .replace_buffer_contents(scratch, "0123456789abcdefghij\n");
+
+    // Single-glyph first visible char ('5', pos 6) on an hscrolled numbered row:
+    // OverlaidMarker at x=0 (pos 6, w=8), '5' at x=32 (pos 6, w=8), '6' at x=40 (pos 7, w=8), '7' at x=48 (pos 8, w=8).
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id,
+            regions: Default::default(),
+            regions_materialized: false,
+            points: vec![
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::OverlaidMarker,
+                    buffer_pos: LispCharPos1::new(6),
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(6),
+                    x: 32,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(7),
+                    x: 40,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 1,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(8),
+                    x: 48,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 2,
+                },
+            ],
+            rows: vec![crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(1)),
+                end_buffer_pos: Some(LispCharPos1::new(21)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]);
+
+    let query = |eval: &mut Context, x: i64| {
+        let posn = builtin_posn_at_x_y(
+            eval,
+            vec![
+                Value::fixnum(x),
+                Value::fixnum(0),
+                Value::make_window(window_id.0),
+            ],
+        )
+        .expect("posn-at-x-y");
+        let slots = list_to_vec(&posn).expect("posn list");
+        let pt = slots[1].as_fixnum().expect("posn point");
+        let dx = slots[8].cons_car().as_fixnum().expect("posn dx");
+        (pt, dx)
+    };
+    assert_eq!(query(&mut eval, 0), (6, 0));
+    assert_eq!(query(&mut eval, 4), (6, 4));
+    assert_eq!(query(&mut eval, 7), (6, 7));
+    assert_eq!(query(&mut eval, 8), (7, -32));
+    assert_eq!(query(&mut eval, 24), (7, -16));
+    assert_eq!(query(&mut eval, 32), (7, -8));
+    assert_eq!(query(&mut eval, 40), (7, 0));
+    assert_eq!(query(&mut eval, 48), (8, 0));
+
+    // Multi-glyph first visible char (^M, pos 11, width 16) + 'Z' (pos 12, x=48):
+    // [0, 8) hits pos 11 at x=0, [8, 48) hits pos 11 shifted to x=40, 48 hits pos 12.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id,
+            regions: Default::default(),
+            regions_materialized: false,
+            points: vec![
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::OverlaidMarker,
+                    buffer_pos: LispCharPos1::new(11),
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(11),
+                    x: 32,
+                    y: 0,
+                    width: 16,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(12),
+                    x: 48,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 2,
+                },
+            ],
+            rows: vec![crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(1)),
+                end_buffer_pos: Some(LispCharPos1::new(13)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]);
+    assert_eq!(query(&mut eval, 0), (11, 0));
+    assert_eq!(query(&mut eval, 4), (11, 4));
+    assert_eq!(query(&mut eval, 8), (11, -32));
+    assert_eq!(query(&mut eval, 32), (11, -8));
+    assert_eq!(query(&mut eval, 40), (11, 0));
+    assert_eq!(query(&mut eval, 48), (12, 0));
+
+    // Row terminating right after hscroll (e.g. "01234\n" at hscroll=5):
+    // no following glyph, so newline ends before line_number_pending fires.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![crate::window::WindowDisplaySnapshot {
+            window_id,
+            regions: Default::default(),
+            regions_materialized: false,
+            points: vec![
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::OverlaidMarker,
+                    buffer_pos: LispCharPos1::new(6),
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+                crate::window::DisplayPointSnapshot {
+                    role: crate::window::DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(6),
+                    x: 32,
+                    y: 0,
+                    width: 8,
+                    height: 17,
+                    row: 0,
+                    col: 0,
+                },
+            ],
+            rows: vec![crate::window::DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 17,
+                start_buffer_pos: Some(LispCharPos1::new(1)),
+                end_buffer_pos: Some(LispCharPos1::new(6)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]);
+    assert_eq!(query(&mut eval, 0), (6, 0));
+    assert_eq!(query(&mut eval, 8), (6, 8));
+    assert_eq!(query(&mut eval, 32), (6, 32));
+}
+
+#[test]
 fn test_posn_at_x_y_batch_uses_selected_window_without_snapshot() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());

@@ -533,11 +533,11 @@ impl WindowRowGeometry {
         let Some(terminator) = self.current_row_terminator.take() else {
             return;
         };
-        if self
-            .points
-            .iter()
-            .any(|point| point.row == progress.row && point.buffer_pos == terminator.pos)
-        {
+        if self.points.iter().any(|point| {
+            point.row == progress.row
+                && point.buffer_pos == terminator.pos
+                && point.role.is_position()
+        }) {
             return;
         }
         self.points.push(DisplayPointSnapshot {
