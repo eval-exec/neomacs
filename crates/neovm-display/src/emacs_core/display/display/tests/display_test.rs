@@ -4259,6 +4259,156 @@ fn eval_x_display_mm_queries_accept_selected_gui_display() {
 }
 
 #[test]
+fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
+    crate::test_utils::init_test_tracing();
+    use neovm_eval::emacs_core::builtins::{NeomacsMonitorInfo, set_neomacs_monitor_info};
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+
+    // Single monitor at origin: returns its exact physical mm dimensions.
+    set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        scale: 1.0,
+        width_mm: 325,
+        height_mm: 203,
+        name: Some("Single".into()),
+    }]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(325)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![Value::make_frame(fid.0)]).unwrap(),
+        Value::fixnum(203)
+    );
+
+    // Side-by-side monitors (same y = 0): widths sum, height takes max (GNU pgtkfns.c:2040-2105).
+    set_neomacs_monitor_info(vec![
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+            width_mm: 527,
+            height_mm: 296,
+            name: Some("Left".into()),
+        },
+        NeomacsMonitorInfo {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            scale: 1.0,
+            width_mm: 597,
+            height_mm: 336,
+            name: Some("Right".into()),
+        },
+    ]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(527 + 597)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::fixnum(336)
+    );
+
+    // Vertically stacked monitors (same x = 0): heights sum, width takes max.
+    set_neomacs_monitor_info(vec![
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+            width_mm: 527,
+            height_mm: 296,
+            name: Some("Top".into()),
+        },
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 1080,
+            width: 1280,
+            height: 800,
+            scale: 1.0,
+            width_mm: 344,
+            height_mm: 215,
+            name: Some("Bottom".into()),
+        },
+    ]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(527)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::fixnum(296 + 215)
+    );
+
+    // Unknown / zero physical dimensions must return nil rather than invent a DPI.
+    set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        scale: 1.0,
+        width_mm: 0,
+        height_mm: 0,
+        name: Some("Unknown".into()),
+    }]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::NIL
+    );
+    set_neomacs_monitor_info(vec![]);
+}
+
+#[test]
+fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+
+    for designator in [vec![], vec![Value::make_frame(fid.0)]] {
+        assert_eq!(
+            builtin_x_display_screens(&mut eval, designator.clone()).unwrap(),
+            Value::fixnum(1)
+        );
+        let expected_backing_store = if cfg!(target_os = "macos") {
+            Value::symbol("buffered")
+        } else if cfg!(target_os = "linux") {
+            Value::symbol("when-mapped")
+        } else {
+            Value::NIL
+        };
+        assert_eq!(
+            builtin_x_display_backing_store(&mut eval, designator.clone()).unwrap(),
+            expected_backing_store
+        );
+        assert_eq!(
+            builtin_x_display_save_under(&mut eval, designator).unwrap(),
+            Value::NIL
+        );
+    }
+}
+
+#[test]
 fn x_focus_frame_accepts_live_neomacs_gui_frame() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());

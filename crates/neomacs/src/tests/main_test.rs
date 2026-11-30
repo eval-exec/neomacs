@@ -6147,6 +6147,92 @@ fn gui_startup_display_mm_width_accepts_selected_frame() {
 }
 
 #[test]
+fn gui_startup_display_queries_and_tetris_use_monitor_mm_dimensions() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(BOOTSTRAP_CORE_FEATURES)
+        .expect("cached bootstrap evaluator");
+    let _frame_id = bootstrap_runtime_gui_startup(&mut eval);
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![
+        neovm_core::emacs_core::builtins::NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 800,
+            scale: 1.0,
+            width_mm: 325,
+            height_mm: 203,
+            name: Some("Startup test display".into()),
+        },
+    ]);
+
+    let result = eval
+        .eval_str(
+            r#"
+        (unwind-protect
+            (list
+             (display-mm-width)
+             (display-mm-height)
+             (display-pixel-width)
+             (display-pixel-height)
+             (display-screens)
+             (display-color-cells)
+             (display-planes)
+             (display-visual-class)
+             (display-grayscale-p)
+             (display-backing-store)
+             (display-save-under)
+             (let ((display-mm-dimensions-alist '((t . (400 . 250)))))
+               (list (display-mm-width) (display-mm-height)))
+             (progn
+               (require 'tetris)
+               ;; Force the `(< max-height 1)' branch in `gamegrid-setup-default-font'
+               ;; deterministically so `(/ (display-pixel-height) (/ (display-mm-height) 25.4))'
+               ;; always runs regardless of system fonts.
+               (let ((orig-image-size (symbol-function 'image-size)))
+                 (unwind-protect
+                     (progn
+                       (fset 'image-size
+                             (lambda (spec &optional pixels frame)
+                               (if pixels
+                                   (funcall orig-image-size spec pixels frame)
+                                 '(0.8 . 0.8))))
+                       (let ((orig-display-type (symbol-function 'gamegrid-display-type)))
+                         (unwind-protect
+                             (progn
+                               (fset 'gamegrid-display-type (lambda () 'glyph))
+                               (call-interactively #'tetris)
+                               (with-current-buffer "*Tetris*"
+                                 (list (eq major-mode 'tetris-mode)
+                                       (timerp gamegrid-timer)
+                                       (not (null (memq gamegrid-timer timer-list))))))
+                           (fset 'gamegrid-display-type orig-display-type))))
+                   (fset 'image-size orig-image-size)))))
+          (when (get-buffer "*Tetris*")
+            (with-current-buffer "*Tetris*"
+              (when (and (boundp 'gamegrid-timer) (timerp gamegrid-timer))
+                (cancel-timer gamegrid-timer)))
+            (kill-buffer "*Tetris*")))
+        "#,
+        )
+        .expect("GUI display queries and M-x tetris should succeed");
+    neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![]);
+
+    let expected_backing_store = if cfg!(target_os = "macos") {
+        "buffered"
+    } else if cfg!(target_os = "linux") {
+        "when-mapped"
+    } else {
+        "nil"
+    };
+    assert_eq!(
+        print_value_with_eval(&eval, &result),
+        format!(
+            "(325 203 1280 800 1 16777216 24 true-color t {expected_backing_store} nil (400 250) (t t t))"
+        ),
+        "GUI display-* queries must return real monitor mm/screens and M-x tetris must start its game timer"
+    );
+}
+
+#[test]
 fn cl_generic_context_dispatch_uses_neo_window_system_method() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

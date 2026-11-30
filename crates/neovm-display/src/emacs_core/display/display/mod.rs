@@ -3151,6 +3151,17 @@ pub fn builtin_x_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-backing-store", &args)? {
+        // GNU `nsfns.m:2045` reports `buffered' on macOS; the pinned
+        // `linux-gtk3` oracle (`xfns.c:5907`) reports `when-mapped'.
+        return Ok(if cfg!(target_os = "macos") {
+            Value::symbol("buffered")
+        } else if cfg!(target_os = "linux") {
+            Value::symbol("when-mapped")
+        } else {
+            Value::NIL
+        });
+    }
     x_optional_display_query_error_eval(eval, "x-display-backing-store", args)
 }
 
@@ -3173,11 +3184,11 @@ pub fn builtin_x_display_mm_height(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
-        // The generic `display-mm-height` contract permits nil when the
-        // backend cannot report a trustworthy physical size. Winit exposes
-        // pixel size and scale factor, but not monitor dimensions in
-        // millimeters, so do not invent a physical measurement.
-        return Ok(Value::NIL);
+        return Ok(desktop::DesktopMmExtent::from_monitors(
+            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+        )
+        .and_then(|extent| extent.height)
+        .map_or(Value::NIL, Value::fixnum));
     }
     x_optional_display_query_error_eval(eval, "x-display-mm-height", args)
 }
@@ -3189,9 +3200,11 @@ pub fn builtin_x_display_mm_width(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
-        // See `builtin_x_display_mm_height`: unavailable physical monitor
-        // dimensions are represented as nil, not as an X-frame error.
-        return Ok(Value::NIL);
+        return Ok(desktop::DesktopMmExtent::from_monitors(
+            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+        )
+        .and_then(|extent| extent.width)
+        .map_or(Value::NIL, Value::fixnum));
     }
     x_optional_display_query_error_eval(eval, "x-display-mm-width", args)
 }
@@ -3223,6 +3236,10 @@ pub fn builtin_x_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-save-under", &args)? {
+        // Matches GNU `pgtkfns.c:2120` and `nsfns.m:2063`.
+        return Ok(Value::NIL);
+    }
     x_optional_display_query_error_eval(eval, "x-display-save-under", args)
 }
 
@@ -3232,6 +3249,11 @@ pub fn builtin_x_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-screens", &args)? {
+        // Matches GNU `xfns.c:5846` (single default screen), `pgtkfns.c:2036`,
+        // and `nsfns.m:1990`.
+        return Ok(Value::fixnum(1));
+    }
     x_optional_display_query_error_eval(eval, "x-display-screens", args)
 }
 

@@ -6,8 +6,243 @@ use super::state::{
 };
 use crate::thread_comm::InputEvent;
 use neomacs_display_protocol::frame_time::EventTime;
+use std::collections::HashMap;
 use std::sync::Arc;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
+
+#[derive(Default)]
+struct PhysicalMonitorSizes {
+    /// Map from winit `monitor.native_id()` to OS-reported `(width_mm, height_mm)`.
+    by_native_id: HashMap<u64, (i32, i32)>,
+    /// Whole-screen physical `(width_mm, height_mm)` fallback (e.g. X11
+    /// `XDisplayWidthMM`/`XDisplayHeightMM` when an XRandR output such as Xvfb
+    /// reports 0 mm, matching GNU `src/xfns.c:5863-5887`).
+    screen_fallback: Option<(i32, i32)>,
+}
+
+#[cfg(target_os = "linux")]
+fn query_x11_monitor_mm() -> PhysicalMonitorSizes {
+    query_x11_monitor_mm_on(None)
+}
+
+#[cfg(target_os = "linux")]
+fn query_x11_monitor_mm_on(display_name: Option<&std::ffi::CStr>) -> PhysicalMonitorSizes {
+    use std::ptr;
+    use x11_dl::{xlib, xrandr};
+
+    let mut result = PhysicalMonitorSizes::default();
+    let Ok(xlib) = xlib::Xlib::open() else {
+        return result;
+    };
+    let name_ptr = display_name.map_or(ptr::null(), |name| name.as_ptr());
+    // SAFETY: owns a dedicated short-lived X11 display connection closed before return.
+    let display = unsafe { (xlib.XOpenDisplay)(name_ptr) };
+    if display.is_null() {
+        return result;
+    }
+
+    unsafe {
+        let screen = (xlib.XDefaultScreen)(display);
+        let screen_w_mm = (xlib.XDisplayWidthMM)(display, screen);
+        let screen_h_mm = (xlib.XDisplayHeightMM)(display, screen);
+        if screen_w_mm > 0 && screen_h_mm > 0 {
+            result.screen_fallback = Some((screen_w_mm, screen_h_mm));
+        }
+
+        if let Ok(xrr) = xrandr::Xrandr::open() {
+            let root = (xlib.XRootWindow)(display, screen);
+            let res = (xrr.XRRGetScreenResourcesCurrent)(display, root);
+            if !res.is_null() {
+                let noutput = (*res).noutput.max(0) as usize;
+                let outputs = if !(*res).outputs.is_null() && noutput > 0 {
+                    std::slice::from_raw_parts((*res).outputs, noutput)
+                } else {
+                    &[]
+                };
+                for &output in outputs {
+                    let info = (xrr.XRRGetOutputInfo)(display, res, output);
+                    if !info.is_null() {
+                        let crtc = (*info).crtc;
+                        let w_mm = (*info).mm_width;
+                        let h_mm = (*info).mm_height;
+                        if crtc != 0 && w_mm > 0 && h_mm > 0 {
+                            result
+                                .by_native_id
+                                .entry(crtc as u64)
+                                .or_insert((w_mm as i32, h_mm as i32));
+                        }
+                        (xrr.XRRFreeOutputInfo)(info);
+                    }
+                }
+                (xrr.XRRFreeScreenResources)(res);
+            }
+        }
+
+        (xlib.XCloseDisplay)(display);
+    }
+
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn query_wayland_monitor_mm() -> PhysicalMonitorSizes {
+    use wayland_client::globals::{GlobalListContents, registry_queue_init};
+    use wayland_client::protocol::{wl_output, wl_registry};
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+
+    #[derive(Default)]
+    struct OutputMmCollector {
+        by_global_name: HashMap<u64, (i32, i32)>,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for OutputMmCollector {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wl_registry::WlRegistry,
+            _event: wl_registry::Event,
+            _data: &GlobalListContents,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<wl_output::WlOutput, u32> for OutputMmCollector {
+        fn event(
+            state: &mut Self,
+            _proxy: &wl_output::WlOutput,
+            event: wl_output::Event,
+            &global_name: &u32,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+            if let wl_output::Event::Geometry {
+                physical_width,
+                physical_height,
+                ..
+            } = event
+                && physical_width > 0
+                && physical_height > 0
+            {
+                state
+                    .by_global_name
+                    .insert(u64::from(global_name), (physical_width, physical_height));
+            }
+        }
+    }
+
+    let mut result = PhysicalMonitorSizes::default();
+    let Ok(conn) = Connection::connect_to_env() else {
+        return result;
+    };
+    let Ok((globals, mut queue)) = registry_queue_init::<OutputMmCollector>(&conn) else {
+        return result;
+    };
+    let qh = queue.handle();
+    let mut bound_outputs = Vec::new();
+    globals.contents().with_list(|list| {
+        for global in list {
+            if global.interface == "wl_output" {
+                let version = global.version.min(4);
+                let output: wl_output::WlOutput =
+                    globals
+                        .registry()
+                        .bind(global.name, version, &qh, global.name);
+                bound_outputs.push(output);
+            }
+        }
+    });
+    if bound_outputs.is_empty() {
+        return result;
+    }
+    let mut state = OutputMmCollector::default();
+    let _ = queue.roundtrip(&mut state);
+    for output in bound_outputs {
+        if output.version() >= 3 {
+            output.release();
+        }
+    }
+    let _ = conn.flush();
+    result.by_native_id = state.by_global_name;
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGDisplayScreenSize(display: u32) -> objc2_core_foundation::CGSize;
+    }
+    let display_id = u32::try_from(native_id).ok()?;
+    // SAFETY: `CGDisplayScreenSize` is a pure CoreGraphics query returning
+    // physical millimeters (same call as GNU `src/nsfns.m:2003`); invalid IDs
+    // return zero size, which is filtered below.
+    let size = unsafe { CGDisplayScreenSize(display_id) };
+    if size.width.is_finite() && size.height.is_finite() && size.width > 0.0 && size.height > 0.0 {
+        Some((size.width.round() as i32, size.height.round() as i32))
+    } else {
+        None
+    }
+}
+
+fn query_physical_monitor_sizes(event_loop: &dyn ActiveEventLoop) -> PhysicalMonitorSizes {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::wayland::ActiveEventLoopExtWayland;
+        if event_loop.is_wayland() {
+            query_wayland_monitor_mm()
+        } else {
+            query_x11_monitor_mm()
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = event_loop;
+        PhysicalMonitorSizes::default()
+    }
+}
+
+fn resolve_monitor_mm(
+    physical: &PhysicalMonitorSizes,
+    native_id: u64,
+    monitor_count: usize,
+    width_px: u32,
+    height_px: u32,
+    scale: f64,
+) -> (i32, i32) {
+    if let Some(&(w_mm, h_mm)) = physical.by_native_id.get(&native_id)
+        && w_mm > 0
+        && h_mm > 0
+    {
+        return (w_mm, h_mm);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some((w_mm, h_mm)) = query_macos_monitor_mm(native_id) {
+        return (w_mm, h_mm);
+    }
+    if monitor_count == 1
+        && let Some((w_mm, h_mm)) = physical.screen_fallback
+        && w_mm > 0
+        && h_mm > 0
+    {
+        return (w_mm, h_mm);
+    }
+    // Last-resort fallback only when every OS query reports 0 mm (e.g. a
+    // virtual headless Wayland compositor output without EDID). GNU `pgtkfns.c`
+    // returns the compositor's 0 directly, which would make `gamegrid.el`'s
+    // `(/ ... (display-mm-height))` divide by zero on headless virtual
+    // compositors; synthesizing from `96.0 * scale` avoids that division by
+    // zero while real X11, Xvfb, Wayland EDID, and macOS displays always return
+    // through the OS queries above.
+    if scale > 0.0 && width_px > 0 && height_px > 0 {
+        (
+            (width_px as f64 * 25.4 / (96.0 * scale)) as i32,
+            (height_px as f64 * 25.4 / (96.0 * scale)) as i32,
+        )
+    } else {
+        (0, 0)
+    }
+}
 
 /// Native popup mutation capability. Only this lifecycle module can construct
 /// one in production; input handlers cannot turn an ActiveEventLoop into a
@@ -33,8 +268,11 @@ impl RenderApp {
     pub(super) fn collect_monitor_snapshot(
         event_loop: &dyn ActiveEventLoop,
     ) -> Vec<crate::thread_comm::MonitorInfo> {
-        let mut monitors = Vec::new();
-        for monitor in event_loop.available_monitors() {
+        let handles: Vec<_> = event_loop.available_monitors().collect();
+        let monitor_count = handles.len();
+        let physical = query_physical_monitor_sizes(event_loop);
+        let mut monitors = Vec::with_capacity(monitor_count);
+        for monitor in handles {
             let pos = monitor.position().unwrap_or_default();
             let Some(mode) = monitor.current_video_mode() else {
                 continue;
@@ -42,16 +280,14 @@ impl RenderApp {
             let size = mode.size();
             let scale = monitor.scale_factor();
             let name = monitor.name().map(|name| name.into_owned());
-            let width_mm = if scale > 0.0 {
-                (size.width as f64 * 25.4 / (96.0 * scale)) as i32
-            } else {
-                0
-            };
-            let height_mm = if scale > 0.0 {
-                (size.height as f64 * 25.4 / (96.0 * scale)) as i32
-            } else {
-                0
-            };
+            let (width_mm, height_mm) = resolve_monitor_mm(
+                &physical,
+                monitor.native_id(),
+                monitor_count,
+                size.width,
+                size.height,
+                scale,
+            );
             monitors.push(crate::thread_comm::MonitorInfo {
                 x: pos.x,
                 y: pos.y,
@@ -1325,5 +1561,71 @@ pub(super) fn publish_monitor_snapshot(
     if let Ok(mut monitors) = lock.lock() {
         *monitors = snapshot.to_vec();
         ready.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod monitor_mm_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_monitor_mm_prefers_native_id_then_screen_fallback() {
+        let mut physical = PhysicalMonitorSizes {
+            by_native_id: HashMap::from([(42, (527, 296))]),
+            screen_fallback: Some((325, 203)),
+        };
+
+        // Per-monitor OS size takes precedence over screen fallback and DPI estimate.
+        assert_eq!(
+            resolve_monitor_mm(&physical, 42, 2, 1920, 1080, 1.0),
+            (527, 296)
+        );
+
+        // Single monitor without per-output mm uses real screen mm (e.g. Xvfb -dpi 100).
+        assert_eq!(
+            resolve_monitor_mm(&physical, 99, 1, 1280, 800, 1.0),
+            (325, 203)
+        );
+
+        // Virtual headless compositor reporting no physical dimensions falls back cleanly.
+        physical.by_native_id.clear();
+        physical.screen_fallback = None;
+        assert_eq!(
+            resolve_monitor_mm(&physical, 99, 1, 1280, 800, 1.0),
+            (338, 211)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn x11_monitor_mm_query_reads_real_xvfb_physical_dimensions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = neomacs_infra::display::start_xvfb_with_dpi(dir.path(), 1280, 800, 100)
+            .expect("Xvfb must start cleanly to verify real X11 physical monitor mm dimensions");
+        let Some((_, display_str)) = session.env().iter().find(|(k, _)| k == "DISPLAY") else {
+            panic!("start_xvfb_with_dpi must populate DISPLAY");
+        };
+        let prev_xauth = std::env::var_os("XAUTHORITY");
+        // SAFETY: nextest runs each unit test in an isolated process.
+        unsafe {
+            match session.env().iter().find(|(k, _)| k == "XAUTHORITY") {
+                Some((_, xauth)) => std::env::set_var("XAUTHORITY", xauth),
+                None => std::env::remove_var("XAUTHORITY"),
+            }
+        }
+        let display_name = std::ffi::CString::new(display_str.as_str()).expect("DISPLAY cstring");
+        let physical = query_x11_monitor_mm_on(Some(&display_name));
+        // SAFETY: restore XAUTHORITY before returning.
+        unsafe {
+            match prev_xauth {
+                Some(val) => std::env::set_var("XAUTHORITY", val),
+                None => std::env::remove_var("XAUTHORITY"),
+            }
+        }
+        assert_eq!(physical.screen_fallback, Some((325, 203)));
+        let (w_mm, h_mm) = resolve_monitor_mm(&physical, 0, 1, 1280, 800, 1.0);
+        // Xvfb 1280x800 @ 100 DPI reports 325 x 203 mm (same as GNU xfns.c),
+        // distinct from a hardcoded 96 DPI calculation (338 x 211 mm).
+        assert_eq!((w_mm, h_mm), (325, 203));
     }
 }
