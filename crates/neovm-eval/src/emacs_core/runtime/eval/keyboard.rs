@@ -2005,8 +2005,9 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     input_rx: &mut super::host_input::HostInputReceiver,
     keyboard: &mut KeyboardRuntime,
     publications: &mut Vec<neovm_value::display_vocab::FrameId>,
-) -> bool {
+) -> (bool, bool) {
     let mut applied_resize = false;
+    let mut size_changed = false;
     let mut deferred = VecDeque::new();
     let pending_input_events = &mut keyboard.pending_input_events;
 
@@ -2054,9 +2055,11 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     height,
                     scale_factor,
                     emacs_frame_id,
-                ) && crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-                {
-                    publications.push(frame);
+                ) {
+                    size_changed = true;
+                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+                        publications.push(frame);
+                    }
                 }
                 applied_resize = true;
             }
@@ -2068,14 +2071,14 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         while let Some(event) = deferred.pop_back() {
             pending_input_events.push_front(event);
         }
-        return applied_resize;
+        return (applied_resize, size_changed);
     }
 
     let Some(rx) = input_rx.as_ref().cloned() else {
         while let Some(event) = deferred.pop_back() {
             pending_input_events.push_front(event);
         }
-        return applied_resize;
+        return (applied_resize, size_changed);
     };
 
     loop {
@@ -2110,9 +2113,11 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     height,
                     scale_factor,
                     emacs_frame_id,
-                ) && crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-                {
-                    publications.push(frame);
+                ) {
+                    size_changed = true;
+                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+                        publications.push(frame);
+                    }
                 }
                 applied_resize = true;
             }
@@ -2134,7 +2139,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         pending_input_events.push_front(event);
     }
 
-    applied_resize
+    (applied_resize, size_changed)
 }
 
 fn sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
@@ -3403,15 +3408,29 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn sync_pending_resize_events(&mut self) -> bool {
+        self.sync_pending_resize_events_inner().0
+    }
+
+    /// Like [`Self::sync_pending_resize_events`], but reports `true` only when
+    /// a drained resize actually changed a frame's bounds (GNU
+    /// `do_pending_window_change` at `src/xdisp.c:18170` only raises
+    /// `windows_or_buffers_changed` when dimensions change, never on a
+    /// completion ACK or a no-op resize notification).
+    #[doc(hidden)]
+    pub(super) fn sync_pending_resize_events_for_redisplay(&mut self) -> bool {
+        self.sync_pending_resize_events_inner().1
+    }
+
+    fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && self.input_rx.as_ref().is_none()
             && self.display_host.is_none()
         {
-            return false;
+            return (false, false);
         }
         // Per-call Rust IDs only, owned through exclusive &mut Context.
         let mut publications = Vec::new();
-        let applied_resize = sync_pending_resize_events_in_keyboard_runtime(
+        let (applied_resize, mut size_changed) = sync_pending_resize_events_in_keyboard_runtime(
             &mut self.frames,
             &self.edit.buffers,
             &mut self.input_rx,
@@ -3423,6 +3442,7 @@ impl crate::emacs_core::eval::Context {
             &self.edit.buffers,
             self.display_host.as_deref(),
         ) {
+            size_changed = true;
             if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
                 publications.push(frame);
             } else {
@@ -3440,7 +3460,7 @@ impl crate::emacs_core::eval::Context {
             // of the parent's redisplay signature.
             self.invalidate_redisplay();
         }
-        applied_resize
+        (applied_resize, size_changed)
     }
 
     #[doc(hidden)]

@@ -145,7 +145,14 @@ fn no_safe_deleted_frame_settles_without_accepting_and_preserves_other_frame() {
     eval.gnu_mark_windows_all();
     eval.redisplay_with_force(false)
         .expect("deleted-frame NoSafe episode");
-    assert_eq!(requests.get(), 1);
+    // Deleting a visible frame during the pass drops GNU's
+    // `number_of_visible_frames` (2 -> 1), raising cause 52 and retrying once
+    // (`src/xdisp.c:18158-18177`; attested GNU Emacs 31.1 `linux-gtk3` reports
+    // `pre-count = 2` with `pre-args = (scoped all)` for both deleting the
+    // displayed frame and deleting another visible frame in `header-line-format`).
+    // On the retry pass `doomed_frame` is already dead so `delete-calls` stays
+    // 1 and `redisplay_frame_attempt` aborts without accepting.
+    assert_eq!(requests.get(), 2);
     assert_eq!(eval.eval_str("delete-calls").unwrap().as_fixnum(), Some(1));
     assert!(
         eval.frame_manager().get(doomed_frame).is_none(),

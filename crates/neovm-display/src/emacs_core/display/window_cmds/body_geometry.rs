@@ -119,3 +119,43 @@ pub(super) fn chrome_height_pixels(
         .filter(|height| *height > 0);
     Ok(measured.unwrap_or(frame.char_height.max(1.0) as i64))
 }
+
+/// Vertical text-area box `(window_y, window_height)` for scroll-bar placement,
+/// excluding tab-line, header-line, mode-line, and horizontal scroll bar
+/// (GNU `window_box (w, ANY_AREA, 0, &window_y, 0, &window_height)` at
+/// `src/xterm.c:16998`).
+pub fn window_scroll_bar_box_y_and_height(
+    frames: &FrameManager,
+    buffers: &BufferManager,
+    fid: FrameId,
+    wid: WindowId,
+) -> Option<(i32, i32)> {
+    let frame = frames.get(fid)?;
+    let window = frame.find_window(wid)?;
+    let display = window.display()?;
+    let bounds = window.bounds();
+    let total_height = bounds.height.round() as i64;
+    if total_height <= 0 {
+        return None;
+    }
+    let tab_h = chrome_height_pixels(frames, buffers, fid, wid, WindowChromeLine::TabLine)
+        .unwrap_or(0)
+        .max(0);
+    let header_h = chrome_height_pixels(frames, buffers, fid, wid, WindowChromeLine::HeaderLine)
+        .unwrap_or(0)
+        .max(0);
+    let mode_h = chrome_height_pixels(frames, buffers, fid, wid, WindowChromeLine::ModeLine)
+        .unwrap_or(0)
+        .max(0);
+    let sb = neovm_eval::emacs_core::eval::data::window_state::resolve_window_scroll_bar_geometry(
+        frame, display, false,
+    );
+    let top_inset = tab_h.saturating_add(header_h);
+    let bottom_inset = mode_h.saturating_add(sb.horizontal_area_height.max(0));
+    let y = (bounds.y.round() as i64).saturating_add(top_inset);
+    let height = total_height
+        .saturating_sub(top_inset)
+        .saturating_sub(bottom_inset)
+        .max(0);
+    Some((y as i32, height as i32))
+}

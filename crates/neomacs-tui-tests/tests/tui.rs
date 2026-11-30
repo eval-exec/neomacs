@@ -162,6 +162,9 @@ mod redisplay_hook_order_oracle;
 #[cfg(test)]
 #[path = "redisplay_hook_transfer_oracle.rs"]
 mod redisplay_hook_transfer_oracle;
+#[cfg(test)]
+#[path = "redisplay_retry_tty_oracle.rs"]
+mod redisplay_retry_tty_oracle;
 #[path = "registers_bookmarks.rs"]
 mod registers_bookmarks;
 #[path = "replace_sort.rs"]

@@ -860,6 +860,12 @@ pub fn note_linux_toolkit_tool_bar_allocation(
             frame.toolkit_tool_bar = ToolkitToolBar::Allocated;
             frame.tool_bar_items_packed = true;
         }
+        // GNU `update_frame_tool_bar` (`gtkutil.c:6155`) calls
+        // `adjust_frame_size(..., Qtool_bar_lines)` -> `x_set_window_size` ->
+        // `xg_frame_set_char_size` (`gtkutil.c:1252`), which calls
+        // `SET_FRAME_GARBAGED (f)` so `redisplay_internal` (`xdisp.c:17971`)
+        // retries from `retry:` before presenting the frame.
+        eval.set_frame_garbaged(fid);
         if grow {
             let (frames, mut buffers, display_host) =
                 eval.frame_manager_buffer_view_and_display_host_mut();
@@ -3182,6 +3188,12 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             frame.pending_gui_resize = previous_pending;
         }
         return Err(signal("error", vec![Value::string(message)]));
+    }
+    // GNU `adjust_frame_size` (`frame.c:1117`) / `xg_frame_set_char_size`
+    // (`gtkutil.c:1252`) marks the frame garbaged so a mid-pass resize
+    // triggers `redisplay_internal`'s garbaged-frame retry (`xdisp.c:17971`).
+    if let Some(frame) = frames.get_mut(fid) {
+        frame.garbaged = true;
     }
     Ok(())
 }

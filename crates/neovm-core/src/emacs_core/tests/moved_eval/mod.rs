@@ -159,6 +159,9 @@ mod emacs_core_runtime_eval_keyboard_tests_keyboard_test_rs;
 #[cfg(test)]
 #[path = "emacs_core/runtime/eval/tests/idle_redisplay_test.rs"]
 mod emacs_core_runtime_eval_tests_idle_redisplay_test_rs;
+#[cfg(test)]
+#[path = "emacs_core/runtime/eval/tests/redisplay_retry_test.rs"]
+mod emacs_core_runtime_eval_tests_redisplay_retry_test_rs;
 
 // Tier-I Context suites re-homed byte-identically except API drift (the
 // private tier_i state is reached through the signed eval test-support

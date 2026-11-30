@@ -1,0 +1,449 @@
+//! GNU oracle for `redisplay_internal` retry semantics on X11.
+//!
+//! GNU `redisplay_internal` (`src/xdisp.c:17352-18177`) runs a `retry:` loop
+//! around `clear_garbaged_frames`, `prepare_menu_bars`
+//! (`pre-redisplay-function`), window-change hooks, and window display:
+//!
+//! - Mid-pass `FRAME_GARBAGED_P (f)` (`src/xdisp.c:17971-17973`, bounded by
+//!   `MAX_GARBAGED_FRAME_RETRIES = 2`) retries from `retry:` before
+//!   `update_frame` and before clearing `windows_or_buffers_changed`.  Once
+//!   the cap is reached, GNU presents every remaining frame and clears
+//!   `f->garbaged` (`src/xdisp.c:18003`).
+//! - On a Linux GTK3 GUI frame, `update_frame_tool_bar` (`src/gtkutil.c:6155`
+//!   -> `src/frame.c:994` -> `src/gtkutil.c:1252`), `xg_update_scrollbar_pos`
+//!   (`src/xterm.c:16998-17050` -> `src/gtkutil.c:4871`), and
+//!   `adjust_frame_size` (`src/frame.c:1117`) set `SET_FRAME_GARBAGED`.
+//! - On the single-window fast path, a mid-pass `redraw-frame` raises
+//!   `fset_redisplay (sf)` and retries via `src/xdisp.c:18054-18067`; on an
+//!   all-windows pass it clears `f->garbaged` (`src/dispnew.c:3241`) and does
+//!   not retry.
+//! - End-of-pass checks (`src/xdisp.c:18158-18177`) retry when the visible
+//!   frame count (`frame_redisplay_p`) changes (`windows_or_buffers_changed =
+//!   52`), when a pending resize actually changes frame bounds, or when
+//!   `selected_window` changes after `prepare_menu_bars` (`xdisp.c:17498`).
+#![cfg(target_os = "linux")]
+
+use neomacs_gui_tests::{
+    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+struct RetryOracleCase {
+    name: &'static str,
+    form: &'static str,
+}
+
+const CASES: &[RetryOracleCase] = &[
+    RetryOracleCase {
+        name: "default-first-display",
+        form: r#"(progn
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (let ((first retry-n))
+    (setq retry-n 0)
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (list :first-redisplay first :second-redisplay retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "toolbar-only-first-display",
+        form: r#"(progn
+  (scroll-bar-mode -1)
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (let ((first retry-n))
+    (setq retry-n 0)
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (list :first-redisplay first :second-redisplay retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "scrollbar-only-first-display",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (let ((first retry-n))
+    (setq retry-n 0)
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (list :first-redisplay first :second-redisplay retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "no-bars-first-display",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (let ((first retry-n))
+    (setq retry-n 0)
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (list :first-redisplay first :second-redisplay retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "cap-four-fresh-frames",
+        form: r#"(progn
+  (make-frame)
+  (make-frame)
+  (make-frame)
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (let ((first retry-n))
+    (setq retry-n 0)
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (list :first-redisplay first :second-redisplay retry-n :frames (length (frame-list)))))"#,
+    },
+    RetryOracleCase {
+        name: "warm-selwin-in-scroll-hook",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (defvar retry-w2 (split-window))
+  (defvar retry-n 0)
+  (defvar retry-did nil)
+  (erase-buffer)
+  (dotimes (i 60) (insert (format "line %d\n" i)))
+  (goto-char (point-min))
+  (redisplay t)
+  (setq retry-n 0 retry-did nil)
+  (let ((hook (lambda (_w _s)
+                (unless retry-did
+                  (setq retry-did t)
+                  (select-window retry-w2)))))
+    (add-hook 'window-scroll-functions hook)
+    (goto-char (point-max))
+    (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (remove-hook 'window-scroll-functions hook)
+    (list :count retry-n :sel-w2 (eq (selected-window) retry-w2))))"#,
+    },
+    RetryOracleCase {
+        name: "warm-new-visible-frame-in-scroll-hook",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (defvar retry-f2 (make-frame '((visibility . nil))))
+  (defvar retry-n 0)
+  (defvar retry-did nil)
+  (erase-buffer)
+  (dotimes (i 60) (insert (format "line %d\n" i)))
+  (goto-char (point-min))
+  (redisplay t)
+  (setq retry-n 0 retry-did nil)
+  (let ((hook (lambda (_w _s)
+                (unless retry-did
+                  (setq retry-did t)
+                  (make-frame-visible retry-f2)))))
+    (add-hook 'window-scroll-functions hook)
+    (goto-char (point-max))
+    (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (remove-hook 'window-scroll-functions hook)
+    (delete-frame retry-f2)
+    (list :count retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "warm-redraw-frame-in-scroll-hook",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (defvar retry-n 0)
+  (defvar retry-did nil)
+  (erase-buffer)
+  (dotimes (i 60) (insert (format "line %d\n" i)))
+  (goto-char (point-min))
+  (redisplay t)
+  (setq retry-n 0 retry-did nil)
+  (let ((hook (lambda (_w _s)
+                (unless retry-did
+                  (setq retry-did t)
+                  (redraw-frame)))))
+    (add-hook 'window-scroll-functions hook)
+    (goto-char (point-max))
+    (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (remove-hook 'window-scroll-functions hook)
+    (list :count retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "warm-redraw-frame-allwin",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (split-window)
+  (defvar retry-n 0)
+  (defvar retry-did nil)
+  (erase-buffer)
+  (dotimes (i 60) (insert (format "line %d\n" i)))
+  (goto-char (point-min))
+  (redisplay t)
+  (setq retry-n 0 retry-did nil)
+  (let ((hook (lambda (_w _s)
+                (unless retry-did
+                  (setq retry-did t)
+                  (redraw-frame)))))
+    (add-hook 'window-scroll-functions hook)
+    (goto-char (point-max))
+    (force-mode-line-update t)
+    (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (remove-hook 'window-scroll-functions hook)
+    (list :count retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "warm-set-frame-size-in-scroll-hook",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (defvar retry-n 0)
+  (defvar retry-did nil)
+  (erase-buffer)
+  (dotimes (i 60) (insert (format "line %d\n" i)))
+  (goto-char (point-min))
+  (redisplay t)
+  (setq retry-n 0 retry-did nil)
+  (let ((hook (lambda (_w _s)
+                (unless retry-did
+                  (setq retry-did t)
+                  (set-frame-size nil 85 38)))))
+    (add-hook 'window-scroll-functions hook)
+    (goto-char (point-max))
+    (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+    (redisplay t)
+    (setq pre-redisplay-function nil)
+    (remove-hook 'window-scroll-functions hook)
+    (list :count retry-n)))"#,
+    },
+    RetryOracleCase {
+        name: "warm-header-line-with-scroll-bar",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode 1)
+  (redisplay t)
+  (redisplay t)
+  (defvar retry-n 0)
+  (setq retry-n 0)
+  (setq header-line-format "HEADER")
+  (setq pre-redisplay-function (lambda (_w) (setq retry-n (1+ retry-n))))
+  (redisplay t)
+  (setq pre-redisplay-function nil)
+  (list :count retry-n))"#,
+    },
+    RetryOracleCase {
+        name: "warm-header-line-deletes-other-frame",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (defvar retry-n 0)
+  (defvar retry-args nil)
+  (defvar retry-doomed nil)
+  (let* ((f1 (selected-frame))
+         (f2 (make-frame)))
+    (select-frame f1)
+    (redisplay t)
+    (redisplay t)
+    (setq retry-n 0
+          retry-args nil
+          retry-doomed f2
+          mode-line-format nil
+          tab-line-format nil
+          header-line-format
+          '((:eval (progn
+                     (when (frame-live-p retry-doomed)
+                       (delete-frame retry-doomed t))
+                     "BYE"))))
+    (setq pre-redisplay-function
+          (lambda (w)
+            (setq retry-n (1+ retry-n))
+            (push (if (eq w t) 'all 'scoped) retry-args)))
+    (redisplay t)
+    (setq pre-redisplay-function nil
+          header-line-format nil)
+    (list :count retry-n
+          :saw-all-on-retry (and (> (length retry-args) 1)
+                                 (eq (car retry-args) 'all))
+          :f1-live (and (frame-live-p f1) t)
+          :f2-live (and (frame-live-p f2) t))))"#,
+    },
+];
+
+fn run_case(
+    root: &Path,
+    artifacts: &Path,
+    binary: &Path,
+    session_env: &[(String, String)],
+    extra_env: &[(&str, &str)],
+    case: &RetryOracleCase,
+) -> String {
+    let _ = fs::remove_dir_all(artifacts);
+    fs::create_dir_all(artifacts).unwrap();
+    let form_path = artifacts.join("form.el");
+    let result_path = artifacts.join("result.txt");
+    fs::write(&form_path, case.form).unwrap();
+
+    // Run via `--eval` (not `-l`), because `-l` emits a "Loading ..." echo
+    // message that triggers a preliminary redisplay before the form starts.
+    // Record `wait-n` (visibility wait iterations) and assert it is 0 so
+    // first-display measurements never silently depend on `sit-for` running a
+    // preliminary redisplay.
+    let driver = r#"(progn
+  (condition-case err
+      (let ((form (with-temp-buffer
+                    (insert-file-contents (getenv "NEOMACS_RETRY_ORACLE_FORM"))
+                    (read (current-buffer))))
+            (wait-n 0))
+        (while (and (not (eq (frame-visible-p (selected-frame)) t)) (< wait-n 100))
+          (sit-for 0.05)
+          (setq wait-n (1+ wait-n)))
+        (let ((value (eval form t)))
+          (with-temp-file (getenv "NEOMACS_RETRY_ORACLE_RESULT")
+            (princ (format "OK wait=%d " wait-n) (current-buffer))
+            (prin1 value (current-buffer)))))
+    (error
+     (with-temp-file (getenv "NEOMACS_RETRY_ORACLE_RESULT")
+       (princ "ERR " (current-buffer))
+       (prin1 err (current-buffer)))))
+  (kill-emacs 0))"#;
+
+    let mut plan = GuiTestPlan::new(
+        GuiBackend::LinuxX11,
+        root,
+        artifacts,
+        GuiScenario::new(case.name, &form_path),
+    )
+    .without_paint_proof()
+    .with_program(binary.to_path_buf())
+    .with_args(["-Q".to_string(), "--eval".to_string(), driver.to_string()])
+    .with_env(
+        "NEOMACS_RETRY_ORACLE_FORM",
+        form_path.to_string_lossy().into_owned(),
+    )
+    .with_env(
+        "NEOMACS_RETRY_ORACLE_RESULT",
+        result_path.to_string_lossy().into_owned(),
+    )
+    .with_env("RUST_LOG", "warn")
+    .with_env("GSETTINGS_BACKEND", "memory")
+    .with_env("GDK_BACKEND", "x11")
+    .with_env("NO_AT_BRIDGE", "1");
+    for (key, value) in session_env {
+        plan = plan.with_env(key, value);
+    }
+    for (key, value) in extra_env {
+        plan = plan.with_env(*key, *value);
+    }
+
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(60)),
+        )
+        .unwrap();
+    let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+    let output = fs::read_to_string(&result_path).unwrap_or_default();
+    let context = format!(
+        "case={} binary={}\n{result:#?}\noutput:\n{output}\nstderr:\n{stderr}",
+        case.name,
+        binary.display()
+    );
+    assert!(!result.timed_out, "{context}");
+    assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(
+        output.starts_with("OK wait=0 "),
+        "expected immediate visibility with zero sit-for waits: {context}"
+    );
+    output.trim().to_string()
+}
+
+#[test]
+fn redisplay_retry_matches_gnu_on_x11() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_gui_tests::fresh_artifact_dir(
+        root.join("target/neomacs-gui-tests/redisplay-retry"),
+    );
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+    let gnu_bin = oracle.executable_path();
+    let neo_bin = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/release/neomacs"));
+    assert!(
+        neo_bin.exists(),
+        "neomacs GUI binary not found at {}; set NEOMACS_GUI_TEST_BINARY or build release",
+        neo_bin.display()
+    );
+    let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("session"))
+        .unwrap();
+
+    let mut mismatches = Vec::new();
+    for case in CASES {
+        let gnu = run_case(
+            &root,
+            &artifacts.join(format!("gnu-{}", case.name)),
+            &gnu_bin,
+            &session.env(),
+            &[],
+            case,
+        );
+        for (policy_label, extra_env) in [
+            ("legacy", &[][..]),
+            ("gnu-hooks", &[("NEOMACS_REDISPLAY_GNU_HOOKS", "1")][..]),
+        ] {
+            let neo = run_case(
+                &root,
+                &artifacts.join(format!("neo-{policy_label}-{}", case.name)),
+                &neo_bin,
+                &session.env(),
+                extra_env,
+                case,
+            );
+            if gnu != neo {
+                mismatches.push(format!(
+                    "  {} ({policy_label}):\n    gnu: {gnu}\n    neo: {neo}",
+                    case.name
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} redisplay retry checks differ from GNU 31.1:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}

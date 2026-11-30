@@ -4255,6 +4255,85 @@ fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
     }
 }
 
+/// Mirror GNU's GTK3 scroll-bar widget realization/repositioning/removal
+/// (`src/xterm.c:17004-17050`, `src/gtkutil.c:4766, 4871`): when any live
+/// non-minibuffer window on a Linux GUI frame creates, moves, resizes, or
+/// removes a toolkit scroll bar during a redisplay pass, mark the frame
+/// garbaged (`SET_FRAME_GARBAGED`) so `redisplay_internal` (`xdisp.c:17971`)
+/// retries before presenting the frame.
+fn note_redisplayed_linux_scroll_bars(eval: &mut Context, frame_id: FrameId) {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (eval, frame_id);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let next = eval.frame_manager().get(frame_id).and_then(|frame| {
+            if frame.effective_window_system().is_none() {
+                return None;
+            }
+            let frames = eval.frame_manager();
+            let buffers = eval.buffer_manager();
+            let mut rects = Vec::new();
+            for window_id in frame.window_list() {
+                if frame.minibuffer_window == Some(window_id) {
+                    continue;
+                }
+                let Some(window) = frame.find_window(window_id) else {
+                    continue;
+                };
+                let Some(display) = window.display() else {
+                    continue;
+                };
+                let bounds = window.bounds();
+                let w = bounds.width.round() as i32;
+                let h = bounds.height.round() as i32;
+                if w <= 0 || h <= 0 {
+                    continue;
+                }
+                let x = bounds.x.round() as i32;
+                let y = bounds.y.round() as i32;
+                let sb =
+                    neovm_core::window::resolve_window_scroll_bar_geometry(frame, display, false);
+                // GNU `XTset_vertical_scroll_bar` (`src/xterm.c:16998`) uses
+                // `window_box (w, ANY_AREA, ...)` (excluding tab-line,
+                // header-line, mode-line, and horizontal scroll bar) so
+                // toggling `header-line-format` or `tab-line-format` moves the
+                // vertical scroll bar and marks the frame garbaged.
+                let (box_y, box_h) =
+                    neovm_core::emacs_core::window_cmds::window_scroll_bar_box_y_and_height(
+                        frames, buffers, frame_id, window_id,
+                    )
+                    .unwrap_or((y, h));
+                let vrect = if sb.left_area_width > 0 {
+                    Some((x, box_y, sb.left_area_width as i32, box_h))
+                } else if sb.right_area_width > 0 {
+                    let sbw = sb.right_area_width as i32;
+                    Some((x + w - sbw, box_y, sbw, box_h))
+                } else {
+                    None
+                };
+                let hrect = if sb.horizontal_area_height > 0 {
+                    let sbh = sb.horizontal_area_height as i32;
+                    Some((x, y + h - sbh, w, sbh))
+                } else {
+                    None
+                };
+                if vrect.is_some() || hrect.is_some() {
+                    rects.push((window_id, vrect, hrect));
+                }
+            }
+            (rects != frame.toolkit_scroll_bars).then_some(rects)
+        });
+        if let Some(rects) = next {
+            if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                frame.toolkit_scroll_bars = rects;
+            }
+            eval.set_frame_garbaged(frame_id);
+        }
+    }
+}
+
 fn gui_frame_font_scale_from_observation(
     observation: neomacs_display_protocol::DisplayObservation,
 ) -> ResolvedFrameFontScale {
@@ -7454,6 +7533,18 @@ fn publish_gui_frame(
         .flat_map(|tree| tree.frames_bottom_to_top)
     {
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
+        note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
+        // GNU xdisp.c:17971-17973: when toolkit toolbar/scrollbar realization
+        // garbages a frame during an active redisplay pass, abort before
+        // laying out and presenting ONLY while garbaged retry budget remains.
+        // Once the cap is reached, present every remaining frame and clear its
+        // garbaged flag (GNU xdisp.c:18003).
+        if evaluator.is_redisplay_pass_active()
+            && evaluator.garbaged_retry_budget_remaining() > 0
+            && evaluator.frame_garbaged(node.frame_id)
+        {
+            break;
+        }
         let prepared = frame_layout::layout_frame_display_state(
             evaluator,
             node.frame_id,
@@ -7462,9 +7553,27 @@ fn publish_gui_frame(
         if evaluator.has_mode_line_display_flow() {
             break;
         }
+        // GNU xdisp.c:17971-17973: a Lisp hook inside layout (e.g.
+        // `window-scroll-functions` calling `set-frame-size`) can also garbage
+        // the frame mid-pass. Abort before presenting while retry budget
+        // remains; once at the cap, present every remaining frame and clear
+        // `garbaged` (GNU xdisp.c:18003).
+        if evaluator.is_redisplay_pass_active()
+            && evaluator.garbaged_retry_budget_remaining() > 0
+            && evaluator.frame_garbaged(node.frame_id)
+        {
+            if let Some(prepared) = prepared {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            }
+            break;
+        }
         let Some(prepared) = prepared else {
             continue;
         };
+        // GNU xdisp.c:18003: clear `f->garbaged` as each frame is presented
+        // (including at the garbaged retry cap so no frame remains garbaged).
+        evaluator.clear_frame_garbaged(node.frame_id);
         let (ticket, display_state) = prepared.into_submission();
         match frame_tx.submit(display_state) {
             Ok(superseded) => {

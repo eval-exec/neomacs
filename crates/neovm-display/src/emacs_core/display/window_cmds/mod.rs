@@ -42,6 +42,7 @@ use std::collections::HashSet;
 use strum::{EnumString, IntoStaticStr};
 
 mod body_geometry;
+pub use body_geometry::window_scroll_bar_box_y_and_height;
 mod redisplay_core_defaults;
 
 use crate::emacs_core::xfaces::realization::XfacesRealizationContextExt;
@@ -6684,6 +6685,9 @@ pub(crate) fn resize_live_gui_frame(
         })
         .map_err(|message| signal("error", vec![Value::string(message)]))?;
     }
+    if let Some(frame) = frames.get_mut(fid) {
+        frame.garbaged = true;
+    }
 
     Ok(())
 }
@@ -6739,6 +6743,9 @@ pub(crate) fn request_live_gui_frame_resize(
         if frame.parent_frame.as_frame_id().is_some() {
             adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
         }
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.garbaged = true;
+        }
         return Ok(());
     }
 
@@ -6775,6 +6782,9 @@ pub(crate) fn request_live_gui_frame_resize(
             fullscreen: None,
         })
         .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.garbaged = true;
+        }
         return Ok(());
     }
 
@@ -6788,6 +6798,7 @@ pub(crate) fn request_live_gui_frame_resize(
             Value::fixnum(text_lines),
         );
     }
+    frame.garbaged = true;
     adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
     Ok(())
 }

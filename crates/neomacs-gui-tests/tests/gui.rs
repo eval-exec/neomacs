@@ -390,3 +390,7 @@ mod wayland_drag_selection;
 #[cfg(target_os = "linux")]
 #[path = "file_drop_gui_oracle.rs"]
 mod file_drop_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "redisplay_retry_gui_oracle.rs"]
+mod redisplay_retry_gui_oracle;

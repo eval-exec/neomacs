@@ -116,13 +116,16 @@ struct CellAssertionPin {
 /// `treesit_debug_mode_line::go_grammar_loads_and_multibyte_mode_line_renders_with_debug_logging`
 /// to full `RawTerminalSnapshot` cell parity against GNU Emacs 31.1:
 /// `min_total = 1166, min_text_and_cells = 1004 (86.1%), text_and_face = 2, text_only = 160, blocked_chrome_divergence = 0`.
+/// After adding `redisplay_retry_tty_oracle::tty_redisplay_retry_matches_gnu`
+/// (`LispOracleOrProperty` hook-count / retry oracle):
+/// `min_total = 1167, min_text_and_cells = 1004, text_and_face = 2, text_only = 161, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1166,
+        min_total: 1167,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 160,
+        text_only: 161,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -795,6 +798,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "pre_redisplay_functions_run_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp pre-redisplay-functions hook trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_retry_tty_oracle.rs",
+        test: "tty_redisplay_retry_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY redisplay_internal retry oracle against GNU",
     },
     NonCellAllowance {
         file: "tests/process_plist_isolation.rs",

@@ -95,6 +95,12 @@ impl ChromeDirty {
         self.all_generation = self.all_generation.wrapping_add(1);
     }
 
+    /// Whether an all-windows `update_mode_lines` generation is still
+    /// unacknowledged for `window`.
+    pub fn is_all_dirty_for(&self, window: WindowId) -> bool {
+        self.acknowledged.get(&window).copied() != Some(self.all_generation)
+    }
+
     /// GNU `wset_update_mode_line` (`xdisp.c:909-920`): a window-scoped event.
     pub fn mark_window(&mut self, window: WindowId) {
         self.windows.insert(window);
@@ -3647,6 +3653,28 @@ pub struct Frame {
     /// This flag is that surviving count. It starts false, so a frame that
     /// has never packed a bar stays unallocated.
     pub tool_bar_items_packed: bool,
+    /// GNU `f->garbaged` (`src/frame.h:1173`, `src/xdisp.c:17971-17973`):
+    /// cleared by `clear_garbaged_frames` at the start of a redisplay pass;
+    /// if set again mid-pass (e.g. toolkit toolbar/scrollbar realization or
+    /// frame resize), `redisplay_internal` retries from `retry:` before
+    /// updating the frame or clearing `windows_or_buffers_changed`.
+    pub garbaged: bool,
+    /// GNU `f->redisplay` (`src/xdisp.c:879`, `src/dispnew.c:3234`,
+    /// `src/xdisp.c:18054-18067`): set by `fset_redisplay` (e.g. `redraw-frame`,
+    /// `redraw-display`, face/frame invalidation). If raised mid-pass during a
+    /// single-window pass, `redisplay_internal` upgrades to cause 50 and retries.
+    pub redisplay_requested: bool,
+    /// Last realized Linux toolkit scroll-bar rectangles per non-minibuffer
+    /// leaf window (`(window_id, vertical_rect, horizontal_rect)`). Mirrors
+    /// GNU `XTset_vertical_scroll_bar` / `xg_update_scrollbar_pos`
+    /// (`src/xterm.c:17004-17050`, `src/gtkutil.c:4766, 4871`), which calls
+    /// `SET_FRAME_GARBAGED` when a toolkit scroll bar is created, moved,
+    /// resized, or removed.
+    pub toolkit_scroll_bars: Vec<(
+        WindowId,
+        Option<(i32, i32, i32, i32)>,
+        Option<(i32, i32, i32, i32)>,
+    )>,
     /// Compact bar height in pixels.
     pub compact_bar_height: u32,
     /// Tab bar height in pixels.
@@ -6715,6 +6743,41 @@ impl FrameManager {
             })
     }
 
+    /// GNU `frame_redisplay_p` (`src/frame.c:452-491`):
+    /// - Non-TTY frames (graphical frames and `output_initial` frames, since
+    ///   GNU `is_tty_frame` at `src/dispnew.c:3491-3494` is false for
+    ///   `FRAME_INITIAL_P`) are eligible whenever `visibility.is_visible()`.
+    /// - TTY frames (including TTY child frames) are eligible only when the
+    ///   frame and every ancestor up to its root are visible and that root is
+    ///   `top_frame_on_terminal(frame.terminal_id)`.
+    pub fn frame_redisplay_p(&self, frame_id: FrameId) -> bool {
+        let Some(frame) = self.frames.get(&frame_id) else {
+            return false;
+        };
+        if frame.initial || frame.effective_window_system().is_some() {
+            return frame.visibility.is_visible();
+        }
+        let terminal = frame.terminal_id;
+        let mut current = frame_id;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            if !seen.insert(current) {
+                return false;
+            }
+            let Some(target) = self.frames.get(&current) else {
+                return false;
+            };
+            if !target.visibility.is_visible() {
+                return false;
+            }
+            if let Some(parent) = self.frame_parent_id(current) {
+                current = parent;
+            } else {
+                return self.top_frame_on_terminal(terminal) == Some(current);
+            }
+        }
+    }
+
     /// Select a frame.
     pub fn select_frame(&mut self, id: FrameId) -> bool {
         self.select_frame_with_focus_tracking(id, FrameFocusTracking::FollowSelection)
@@ -7413,6 +7476,9 @@ impl Frame {
             display_focus: FrameDisplayFocus::Unfocused,
             last_mouse_glyph: None,
             tool_bar_items_packed: false,
+            garbaged: false,
+            redisplay_requested: false,
+            toolkit_scroll_bars: Vec::new(),
             compact_bar_height: 0,
             tab_bar_height: 0,
             font_pixel_size: 16.0,
