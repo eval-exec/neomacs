@@ -396,3 +396,238 @@ fn a_worker_made_before_the_host_attaches_reads_the_hosts_input() {
         "(t 120)"
     );
 }
+
+/// Option A single representation across Green threads (S3b 7(b)):
+/// a busy Green worker shares the World's single `QuitRequest`, so one
+/// `quit_requested.request()` + `notify_wake()` interrupts the worker once and
+/// leaves nothing for main's subsequent `read-event` (no double delivery).
+#[test]
+fn green_busy_worker_consumes_single_quit_without_double_delivery_to_main() {
+    let (mut main, publisher) = green_with_host_input();
+    for run in 0..4 {
+        let quit = main.quit_requested.clone();
+        let publisher = publisher.clone();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            quit.request();
+            publisher.notify_wake().expect("wake evaluator for quit");
+        });
+        let values = eval_printed(
+            &mut main,
+            "(let* ((w (make-thread \
+                         (lambda () \
+                           (condition-case e \
+                               (let ((n 0)) (while t (setq n (1+ n)))) \
+                             (quit (list 'worker-quit e)))))) \
+                    (m (let ((inhibit-quit t)) (read-event nil nil 0.4)))) \
+               (list (thread-join w) m))",
+        );
+        sender.join().unwrap();
+        assert!(
+            values == "((worker-quit (quit)) nil)",
+            "run {run}: busy Green worker must consume the sole C-g without double delivery to main; got {values}"
+        );
+    }
+}
+
+/// Option A single representation across Green threads (reverse direction):
+/// a worker parked in `(let ((inhibit-quit t)) (read-event nil nil 0.8))` while
+/// main is busy in a loop receives a single `C-g` (`quit_requested` +
+/// `notify_wake`). Exactly ONE effect occurs ("first QUIT check wins"):
+/// never both `main-quit` AND worker returning `7`.
+#[test]
+fn green_worker_in_read_event_while_main_busy_gives_exactly_one_effect() {
+    let (mut main, publisher) = green_with_host_input();
+    for run in 0..4 {
+        let quit = main.quit_requested.clone();
+        let publisher = publisher.clone();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            quit.request();
+            publisher.notify_wake().expect("wake evaluator for quit");
+        });
+        let values = eval_printed(
+            &mut main,
+            "(let* ((w (make-thread \
+                         (lambda () \
+                           (let ((inhibit-quit t)) (read-event nil nil 0.5))))) \
+                    (_ (thread-yield)) \
+                    (wt0 (float-time)) \
+                    (m (condition-case nil \
+                           (let ((n 0)) \
+                             (while (< (- (float-time) wt0) 0.6) \
+                               (setq n (1+ n))) \
+                             'main-done) \
+                         (quit 'main-quit)))) \
+               (list m (thread-join w)))",
+        );
+        sender.join().unwrap();
+        assert!(
+            values == "(main-quit nil)" || values == "(main-done 7)",
+            "run {run}: single C-g must have exactly one effect (first QUIT check wins); got {values}"
+        );
+    }
+}
+
+/// Review point 1 (#17674): 2 busy Green workers + main idle in `read-event`,
+/// repeated 20x. One physical `C-g` (`quit_requested.request()` +
+/// `notify_wake()`) must be consumed atomically by EXACTLY ONE owner across
+/// `{w1, w2, main}` on every run — never 0 and never >= 2.
+#[test]
+fn two_busy_green_workers_plus_main_single_cg_interrupts_exactly_one_20x() {
+    let (mut main, publisher) = green_with_host_input();
+    let mut w1_wins = 0usize;
+    let mut w2_wins = 0usize;
+    let mut main_wins = 0usize;
+    for run in 0..20 {
+        let quit = main.quit_requested.clone();
+        let publisher = publisher.clone();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            quit.request();
+            publisher.notify_wake().expect("wake evaluator for quit");
+        });
+        let values = eval_printed(
+            &mut main,
+            "(let* ((stop nil) \
+                    (w1 (make-thread \
+                          (lambda () \
+                            (condition-case nil \
+                                (let ((n 0)) \
+                                  (while (not stop) \
+                                    (setq n (1+ n)) \
+                                    (when (= (logand n 1023) 0) (thread-yield))) \
+                                  'stopped) \
+                              (quit (setq stop t) 'quit))) \
+                          \"busy-w1\")) \
+                    (w2 (make-thread \
+                          (lambda () \
+                            (condition-case nil \
+                                (let ((n 0)) \
+                                  (while (not stop) \
+                                    (setq n (1+ n)) \
+                                    (when (= (logand n 1023) 0) (thread-yield))) \
+                                  'stopped) \
+                              (quit (setq stop t) 'quit))) \
+                          \"busy-w2\")) \
+                    (m (let ((inhibit-quit t)) (read-event nil nil 0.25)))) \
+               (setq stop t) \
+               (list (thread-join w1) (thread-join w2) m))",
+        );
+        sender.join().unwrap();
+        match values.as_str() {
+            "(quit stopped nil)" => w1_wins += 1,
+            "(stopped quit nil)" => w2_wins += 1,
+            "(stopped stopped 7)" => main_wins += 1,
+            other => panic!(
+                "run {run}: expected exactly one of {{w1, w2, main}} to consume the single C-g, got {other}"
+            ),
+        }
+    }
+    eprintln!(
+        "20x distribution (2 busy workers + main idle): w1={w1_wins} w2={w2_wins} main={main_wins}"
+    );
+    assert_eq!(w1_wins + w2_wins + main_wins, 20);
+}
+
+/// Deterministic in-process twin of S3b lift-gate row 7(b) yielding variant
+/// (#17765): when a busy Green worker is runnable (`thread-yield`) and main is
+/// idle in `read_char` (`inhibit-quit nil`), a single `C-g` must interrupt the
+/// yielding worker rather than being stolen by main's `read_char`.
+#[test]
+fn green_yielding_worker_receives_cg_instead_of_idle_main_read_char() {
+    let (mut main, publisher) = green_with_host_input();
+
+    // 1. Deterministic worst-case race window: worker has already started and
+    //    yielded back to main (worker is `Wait::Runnable`), and `C-g` is raised
+    //    right as main enters idle `read_char` (`inhibit-quit nil`).
+    main.eval_str(
+        "(progn \
+           (setq w7b-stop nil) \
+           (setq w7b-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case e \
+                     (let ((n 0)) \
+                       (while (and (not w7b-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'worker-quit e)))) \
+               \"yielding-w\")) \
+           (thread-yield))",
+    )
+    .expect("spawn yielding worker and park it runnable");
+
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit");
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(120)))
+        .expect("idle read_char must not error");
+    let saved_quit_flag = main.quit_flag_value();
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w7b-stop t)").expect("stop fallback");
+    let worker_val = eval_printed(&mut main, "(thread-join w7b-worker)");
+    assert_eq!(
+        read_res, None,
+        "idle main read_char must hand C-g to the runnable yielding worker instead of synthesizing 7 (worker={worker_val})"
+    );
+    assert_eq!(
+        worker_val, "(worker-quit (quit))",
+        "yielding worker must catch (quit)"
+    );
+    assert!(!main.quit_requested.is_requested());
+    assert!(saved_quit_flag.is_nil());
+
+    // Follow-up key is delivered cleanly to main.
+    publisher
+        .send(InputEvent::key_press(KeyEvent::char('y')))
+        .expect("queue follow-up y");
+    assert_eq!(
+        main.read_char_with_timeout(Some(Duration::from_millis(200)))
+            .expect("read follow-up y"),
+        Some(neovm_value::value::Value::fixnum(b'y' as i64))
+    );
+
+    // 2. 20x async cross-thread C-g while worker yields every 4096 iterations
+    //    (matching `s3b_7b_cg_interrupts_busy_green_worker_yielding`).
+    for run in 0..20 {
+        let quit = main.quit_requested.clone();
+        let publisher = publisher.clone();
+        main.eval_str(
+            "(progn \
+               (setq w7b-stop nil) \
+               (setq w7b-worker \
+                 (make-thread \
+                   (lambda () \
+                     (condition-case e \
+                         (let ((n 0) (wt0 (float-time))) \
+                           (while (and (not w7b-stop) (< (- (float-time) wt0) 2.0)) \
+                             (setq n (1+ n)) \
+                             (when (= (logand n 4095) 0) (thread-yield))) \
+                           'completed) \
+                       (quit (list 'worker-quit e)))) \
+                   \"yielding-w-4096\")))",
+        )
+        .expect("spawn 4096-yielding worker");
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(25));
+            quit.request();
+            publisher.notify_wake().expect("wake evaluator for quit");
+        });
+        let read_res = main
+            .read_char_with_timeout(Some(Duration::from_millis(120)))
+            .expect("idle read_char");
+        sender.join().unwrap();
+        main.eval_str("(setq w7b-stop t)").expect("stop fallback");
+        let worker_val = eval_printed(&mut main, "(thread-join w7b-worker)");
+        assert_eq!(
+            read_res, None,
+            "run {run}: idle main read_char stole C-g from yielding worker (worker={worker_val})"
+        );
+        assert_eq!(
+            worker_val, "(worker-quit (quit))",
+            "run {run}: yielding worker must catch (quit)"
+        );
+    }
+}

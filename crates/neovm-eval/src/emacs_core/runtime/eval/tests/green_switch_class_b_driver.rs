@@ -68,7 +68,6 @@ fn main_select_park_gate(
     // The one-shot lives in Control; retaining its Arc here would create
     // an owner cycle if preparation refuses before the callback is consumed.
     let cancel_control = std::sync::Arc::downgrade(&control);
-    let cancel = ev.quit_requested.clone();
     control.after_next_select_park_for_test(
         super::scheduler::ThreadKey::Main,
         expectation,
@@ -91,9 +90,10 @@ fn main_select_park_gate(
             // pick_next, while the Baton remains local. A matching Main
             // Select cannot become Runnable until the write ACK or failure.
             if outcome.is_err() {
-                cancel.request();
                 match cancel_control.upgrade() {
-                    Some(control) => control.wake(super::scheduler::ThreadKey::Main),
+                    Some(control) => {
+                        control.signal_owner_quit_for_test(super::scheduler::ThreadKey::Main)
+                    }
                     None => {
                         let _ = completed.send(Err(ParkOutputError::ParkOwnerClosed));
                         return;
@@ -218,12 +218,10 @@ pub(crate) fn run_fd_readiness_wakes_a_green_select_while_a_peer_yields_fixture(
     let (gate, completion) =
         main_select_park_gate(&mut ev, super::scheduler::SelectParkExpectation::Ordinary);
     let control = std::sync::Arc::clone(&ev.green_seat().expect("main seat").control);
-    let cancel = ev.quit_requested.clone();
     let server = std::thread::spawn(move || {
         let result = write_ready_after_main_select_park(listener, gate);
         if result.is_err() {
-            cancel.request();
-            control.wake(super::scheduler::ThreadKey::Main);
+            control.signal_owner_quit_for_test(super::scheduler::ThreadKey::Main);
         }
         result.map(|_stream| ())
     });

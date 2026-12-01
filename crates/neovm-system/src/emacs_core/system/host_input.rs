@@ -405,6 +405,28 @@ impl HostInputPublisher {
         }
     }
 
+    /// Wake the receiving evaluator after publishing out-of-band input state
+    /// (such as an intercepted `quit_char` raised on `QuitRequest` without
+    /// enqueueing a duplicate `KeyPress`). Reports `ReceiverClosed` once the
+    /// installed receiver/session has been dropped or replaced.
+    #[inline]
+    pub fn notify_wake(&self) -> Result<(), HostInputPublishError> {
+        if matches!(self.connection.disconnect_wake.0, InputWake::Closed) {
+            return Err(HostInputPublishError::ReceiverClosed);
+        }
+        if let Some(session) = &self.connection.disconnect_wake.1
+            && !session.is_active()
+        {
+            return Err(HostInputPublishError::ReceiverClosed);
+        }
+        self.connection
+            .disconnect_wake
+            .0
+            .notify()
+            .into_result()
+            .map_err(HostInputPublishError::WakeAfterCommit)
+    }
+
     /// Enqueue one event, then wake the receiving evaluator.
     #[inline]
     pub fn send(&self, event: InputEvent) -> Result<(), HostInputPublishError> {

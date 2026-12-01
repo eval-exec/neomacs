@@ -1602,6 +1602,20 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         {
             outcome.record_command_input_pending(WaitCommandInput::Staged);
         }
+        // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): a pending
+        // `quit-char` counts as available input for `read_char` (and for
+        // `sit-for` when `inhibit-quit` is non-nil, `src/keyboard.c:1395`),
+        // waking the wait so `read_char` synthesizes `quit-char` directly from
+        // `Vquit_flag` / `quit_requested`. When `inhibit-quit` is nil outside
+        // `read_char` (e.g. `sit-for` / `sleep-for`), leave the quit for
+        // `maybe_quit()` below so it signals `quit` instead.
+        if !outcome.has_command_input_pending()
+            && self.has_pending_quit_char_for_read_char()
+            && (request.sets_waiting_for_user_input()
+                || (request.completes_on_command_input() && self.inhibit_quit.is_truthy()))
+        {
+            outcome.record_command_input_pending(WaitCommandInput::Staged);
+        }
         let Some(completion) = request.completion_for(outcome) else {
             return Ok(None);
         };
@@ -1777,6 +1791,15 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         }
 
         loop {
+            // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): while
+            // `read_char` is waiting for user input (`local_getcjmp` active),
+            // a pending quit-char completes the wait as available input so
+            // `read_char` synthesizes `quit_char`, records it, and clears
+            // `Vquit_flag` only if `inhibit-quit` is non-nil (instead of
+            // `maybe_quit` throwing `quit` out of the wait directly).
+            if request.sets_waiting_for_user_input() && self.has_pending_quit_char_for_read_char() {
+                return Ok(WaitCompletion::CommandInputPending);
+            }
             // GNU `wait_reading_process_output` runs `maybe_quit` at the top of
             // every `while(1)` iteration when `read_kbd >= 0` (process.c:5399-5400),
             // and `Fsleep_for`/`Faccept_process_output` pass `read_kbd >= 0`.  We

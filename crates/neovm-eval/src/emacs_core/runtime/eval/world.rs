@@ -184,6 +184,11 @@ struct World {
     /// GNU's single kbd_buffer. A `Mutex`, not a `RefCell`: a parallel
     /// owner's wait reads it without the Baton.
     host_input: std::sync::Mutex<super::host_input::HostInputReceiver>,
+    /// The World's shared cross-thread quit request (GNU single-representation
+    /// `Vquit_flag` bridge): main, every Green worker, and every input producer
+    /// share this one cell so whichever Lisp thread polls `maybe_quit` or
+    /// `read_char` first consumes a physical quit char exactly once.
+    quit_requested: neovm_value::quit::QuitRequest,
     /// `frame-alpha-lower-limit` as the display reads it (`f32::to_bits`).
     /// GNU reads `Vframe_alpha_lower_limit` inside `x_set_frame_alpha`
     /// (xterm.c:6954) on every alpha set and focus (un)highlight; here the
@@ -379,6 +384,19 @@ impl WorldLease {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The World's single shared cross-thread quit request.
+    pub(in crate::emacs_core::eval) fn quit_requested(&self) -> &neovm_value::quit::QuitRequest {
+        &self.0.quit_requested
+    }
+}
+
+impl ReadyWorld {
+    pub(in crate::emacs_core::eval) fn quit_requested(&self) -> &neovm_value::quit::QuitRequest {
+        self.obarray.lease.quit_requested()
+    }
+}
+
+impl WorldLease {
     /// `Some(true/false)` in a Green World (the Baton holder must be the
     /// current OS thread); `None` in the single-owner Sim world, where no
     /// second owner exists to compare against.
@@ -1616,6 +1634,7 @@ impl WorldStorageBuilder {
             display_authority: RefCell::new(None),
             frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
             host_input: std::sync::Mutex::new(super::host_input::HostInputReceiver::default()),
+            quit_requested: neovm_value::quit::QuitRequest::new(),
             // GNU's default: 20 (frame.c:7424), i.e. 0.2.
             frame_alpha_lower_limit: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
                 0.2f32.to_bits(),

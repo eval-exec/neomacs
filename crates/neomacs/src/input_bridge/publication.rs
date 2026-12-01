@@ -82,6 +82,11 @@ pub(crate) trait PublicationQuit: Send + fmt::Debug {
             self.request();
         }
     }
+
+    /// Active GNU `quit_char` (`0..=0o377`), defaulting to `C-g` (`7`).
+    fn quit_char(&self) -> i64 {
+        7
+    }
 }
 
 impl PublicationQuit for QuitRequest {
@@ -91,6 +96,10 @@ impl PublicationQuit for QuitRequest {
 
     fn request_n(&self, count: u32) {
         QuitRequest::request_n(self, count);
+    }
+
+    fn quit_char(&self) -> i64 {
+        QuitRequest::quit_char(self)
     }
 }
 
@@ -182,28 +191,57 @@ impl<Q: PublicationQuit> InputPublisher<Q> {
 
     /// Font events are already core input; avoid materializing a singleton iterator.
     pub(crate) fn publish_core(&mut self, input: KbInputEvent) -> Publication {
-        self.prepare_enqueue(&input);
-        publication_result(finish_host_input_publication(self.input.send(input)))
+        let (quit_count, remainder) = self.prepare_enqueue(input);
+        if let Some(event) = remainder {
+            let delivery = finish_host_input_publication(self.input.send(event));
+            if delivery == HostInputDelivery::ReceiverClosed {
+                return publication_result(delivery);
+            }
+            if quit_count != 0 {
+                return publication_result(finish_host_input_publication(self.input.notify_wake()));
+            }
+            return publication_result(delivery);
+        }
+        if quit_count != 0 {
+            return publication_result(finish_host_input_publication(self.input.notify_wake()));
+        }
+        Publication::Delivered
     }
 
-    /// One definition of early quit and the application ordering witness.
-    fn prepare_enqueue(&self, input: &KbInputEvent) {
-        let quit_count = input.default_quit_count();
+    /// GNU `kbd_buffer_store_event_hold` (`src/keyboard.c:3776-3836`):
+    /// intercept occurrences of the active `quit_char`, raise `QuitRequest`
+    /// before any enqueue, and return only the remaining non-quit input event
+    /// (if any) so a physical `quit_char` is never duplicated onto `input_rx`.
+    fn prepare_enqueue(&self, input: KbInputEvent) -> (u32, Option<KbInputEvent>) {
+        let quit_char = self.quit_requested.quit_char();
+        let (quit_count, remainder) = input.intercept_quit_char(quit_char);
         if quit_count != 0 {
             self.quit_requested.request_n(quit_count);
         }
         #[cfg(test)]
-        self.before_enqueue.observe(input);
+        if let Some(ref event) = remainder {
+            self.before_enqueue.observe(event);
+        }
+        (quit_count, remainder)
     }
 
     fn publish_batch(&self, inputs: impl IntoIterator<Item = KbInputEvent>) -> Publication {
-        let prepared = inputs.into_iter().map(|input| {
-            self.prepare_enqueue(&input);
-            input
+        let mut intercepted_quit = false;
+        let prepared = inputs.into_iter().filter_map(|input| {
+            let (quit_count, remainder) = self.prepare_enqueue(input);
+            if quit_count != 0 {
+                intercepted_quit = true;
+            }
+            remainder
         });
-        publication_result(finish_host_input_publication(
-            self.input.send_batch(prepared),
-        ))
+        let delivery = finish_host_input_publication(self.input.send_batch(prepared));
+        if delivery == HostInputDelivery::ReceiverClosed {
+            return publication_result(delivery);
+        }
+        if intercepted_quit {
+            return publication_result(finish_host_input_publication(self.input.notify_wake()));
+        }
+        publication_result(delivery)
     }
 }
 

@@ -541,8 +541,10 @@ fn raw_quit_request_precedes_the_first_core_enqueue() {
         *fixture.steps.lock().unwrap(),
         [Step::QuitRequested, Step::BeforeEnqueue]
     );
+    // GNU single representation: `\x07` raises `QuitRequest` and is stripped
+    // from the queued `RawTtyBytes` chunk so it is never delivered twice.
     assert!(
-        matches!(fixture.take().as_slice(), [KbInputEvent::RawTtyBytes { bytes, target: neovm_core::keyboard::TtyInputTarget::Terminal(0) }] if bytes == b"\x1b[Ax\x07\xc3")
+        matches!(fixture.take().as_slice(), [KbInputEvent::RawTtyBytes { bytes, target: neovm_core::keyboard::TtyInputTarget::Terminal(0) }] if bytes == b"\x1b[Ax\xc3")
     );
 }
 
@@ -597,9 +599,73 @@ fn converted_batch_is_fifo_and_preserves_early_quit() {
         KbInputEvent::raw_tty_bytes_for_terminal(b"\x07".to_vec(), 0),
     ]));
     assert_eq!(*fixture.steps.lock().unwrap(), [Step::QuitRequested]);
+    // Single representation: `b"a"` is queued; `b"\x07"` only raises quit.
     assert!(matches!(fixture.take().as_slice(),
-        [KbInputEvent::RawTtyBytes { bytes: a, .. }, KbInputEvent::RawTtyBytes { bytes: quit, .. }]
-        if a == b"a" && quit == b"\x07"));
+        [KbInputEvent::RawTtyBytes { bytes: a, .. }] if a == b"a"));
+}
+
+#[test]
+fn gui_and_tty_producers_intercept_live_quit_char_without_enqueueing() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let input = HostInputPublisher::install(&mut context);
+    let primary_size = Arc::new(Mutex::new(PrimaryWindowSize {
+        width: 80,
+        height: 24,
+    }));
+    let quit = context.quit_requested.clone();
+    let mut publisher = InputPublisher::new(input, InputRoute::Tty, primary_size, quit);
+
+    // Default quit-char (C-g = 7): intercepted, not enqueued.
+    delivered(publisher.publish_core(KbInputEvent::KeyPress {
+        key: neovm_core::keyboard::KeyEvent::char_with_mods(
+            'g',
+            neovm_core::keyboard::Modifiers::ctrl(),
+        ),
+        emacs_frame_id: 0,
+    }));
+    assert!(context.quit_requested.is_requested());
+    assert!(matches!(
+        context.receive_host_input_for_test(Duration::ZERO),
+        Err(crossbeam_channel::RecvTimeoutError::Timeout)
+    ));
+    context.quit_requested.clear();
+
+    // Rebind quit-char to C-q (17): plain C-g is an ordinary key, C-q quits.
+    context.set_quit_char(17);
+    delivered(publisher.publish_core(KbInputEvent::KeyPress {
+        key: neovm_core::keyboard::KeyEvent::char_with_mods(
+            'g',
+            neovm_core::keyboard::Modifiers::ctrl(),
+        ),
+        emacs_frame_id: 0,
+    }));
+    assert!(
+        !context.quit_requested.is_requested(),
+        "C-g must not raise quit once quit-char is rebound to C-q"
+    );
+    assert!(matches!(
+        context.receive_host_input_for_test(Duration::ZERO),
+        Ok(KbInputEvent::KeyPress { .. })
+    ));
+
+    delivered(publisher.publish_core(KbInputEvent::KeyPress {
+        key: neovm_core::keyboard::KeyEvent::char_with_mods(
+            'q',
+            neovm_core::keyboard::Modifiers::ctrl(),
+        ),
+        emacs_frame_id: 0,
+    }));
+    assert!(
+        context.quit_requested.is_requested(),
+        "rebound quit-char C-q must raise quit_requested"
+    );
+    assert!(
+        matches!(
+            context.receive_host_input_for_test(Duration::ZERO),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ),
+        "rebound quit-char C-q must not also enqueue a duplicate KeyPress"
+    );
 }
 
 #[test]

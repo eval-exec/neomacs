@@ -11,6 +11,8 @@ mod support;
 #[path = "bidi_paragraph_direction_tui_oracle.rs"]
 mod bidi_paragraph_direction_tui_oracle;
 mod buffer_local_completion;
+#[path = "cg_single_representation_oracle.rs"]
+mod cg_single_representation_oracle;
 mod coding_detection;
 mod coding_save;
 mod dual_width_fixed_pitch;

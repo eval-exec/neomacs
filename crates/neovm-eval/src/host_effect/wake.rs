@@ -582,6 +582,20 @@ impl ControlNudgePublisher {
 }
 
 impl HostSessionControl {
+    /// Whether this exact host session is still attached to a live evaluator.
+    #[doc(hidden)]
+    pub fn is_active(&self) -> bool {
+        let Some(wake) = self.wake.upgrade() else {
+            return false;
+        };
+        let metadata = wake.lock();
+        metadata.closed.is_none()
+            && metadata
+                .host_session
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &self.identity))
+    }
+
     #[doc(hidden)]
     pub fn nudge(
         &self,

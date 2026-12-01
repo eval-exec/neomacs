@@ -71,7 +71,6 @@ fn main_select_park_gate(
     // The one-shot lives in Control; retaining its Arc here would create
     // an owner cycle if preparation refuses before the callback is consumed.
     let cancel_control = std::sync::Arc::downgrade(&control);
-    let cancel = ev.quit_requested.clone();
     control.after_next_select_park_for_test(
         super::scheduler::ThreadKey::Main,
         expectation,
@@ -94,9 +93,14 @@ fn main_select_park_gate(
             // pick_next, while the Baton remains local. A matching Main
             // Select cannot become Runnable until the write ACK or failure.
             if outcome.is_err() {
-                cancel.request();
                 match cancel_control.upgrade() {
-                    Some(control) => control.wake(super::scheduler::ThreadKey::Main),
+                    // Target Main directly via Main's pending-signal slot +
+                    // production `Control::wake` rather than raising the
+                    // World-global `QuitRequest`, which a runnable peer can
+                    // legitimately consume first.
+                    Some(control) => {
+                        control.signal_owner_quit_for_test(super::scheduler::ThreadKey::Main)
+                    }
                     None => {
                         let _ = completed.send(Err(ParkOutputError::ParkOwnerClosed));
                         return;
@@ -1774,18 +1778,22 @@ fn missing_green_park_witness_cancels_without_output_and_joins_peer() {
     let mut ev = green();
     let (gate, completion) =
         main_select_park_gate(&mut ev, super::scheduler::SelectParkExpectation::Ordinary);
+    let control = std::sync::Arc::clone(&ev.green_seat().expect("Green main seat").control);
+    let events_before = control.main_native_events_for_test().len();
     // Deliberately remove the sole receiver. No socket writer, normal key or
     // replacement output exists on this failure path.
     drop(gate);
     let result = ev.eval_str(
         r#"(progn
-      (setq g3f-missing-stop nil g3f-missing-cleanup nil)
+      (setq g3f-missing-stop nil g3f-missing-cleanup nil
+            g3f-missing-peer-result nil g3f-missing-peer-error nil)
       (let ((th (make-thread (lambda ()
                    (while (null g3f-missing-stop) (thread-yield)) 'peer))))
         (unwind-protect
             (progn (sleep-for 2) 'unexpected-success)
           (setq g3f-missing-stop t g3f-missing-cleanup t)
-          (thread-join th))))"#,
+          (setq g3f-missing-peer-result (thread-join th))
+          (setq g3f-missing-peer-error (thread-last-error th)))))"#,
     );
     let observed = completion.recv_timeout(std::time::Duration::from_secs(5));
     assert_eq!(
@@ -1799,11 +1807,124 @@ fn missing_green_park_witness_cancels_without_output_and_joins_peer() {
         other => panic!("missing witness must signal quit, got {other:?}"),
     }
     assert!(
+        control.main_native_events_for_test()[events_before..]
+            .contains(&super::scheduler::MainNativeWaitEvent::Released),
+        "Ordinary Main select park must exercise the MainNative release path"
+    );
+    assert!(
         !ev.quit_requested.is_requested(),
         "failure quit must be drained"
     );
     ev.set_quit_flag_value(Value::NIL);
     assert_eq!(eval(&mut ev, "g3f-missing-cleanup"), "t");
+    assert_eq!(
+        eval(&mut ev, "g3f-missing-peer-result"),
+        "peer",
+        "peer loop must end on g3f-missing-stop, not on quit"
+    );
+    assert_eq!(
+        eval(&mut ev, "g3f-missing-peer-error"),
+        "nil",
+        "peer must not receive a quit error"
+    );
+}
+
+#[test]
+fn missing_green_scheduler_select_park_witness_cancels_main_and_joins_peer() {
+    let mut ev = green();
+    let (gate, completion) =
+        main_select_park_gate(&mut ev, super::scheduler::SelectParkExpectation::Ordinary);
+    let control = std::sync::Arc::clone(&ev.green_seat().expect("Green main seat").control);
+    let events_before = control.main_native_events_for_test().len();
+    // Hold the native wait lease busy so `prepare_green_main_wait` returns
+    // `MainNativePreparation::Scheduler` (`PollBusy`), forcing Main through
+    // the Scheduler `Wait::Select` path (`switch.rs:1440`) rather than
+    // `MainNative` (`switch.rs:1733`).
+    let _busy_native_lease = ev
+        .processes
+        .prepare_green_main_wait(std::time::Instant::now() + std::time::Duration::from_secs(5));
+    drop(gate);
+    let result = ev.eval_str(
+        r#"(progn
+      (setq g3f-sched-stop nil g3f-sched-cleanup nil
+            g3f-sched-peer-result nil g3f-sched-peer-error nil)
+      (let ((th (make-thread (lambda ()
+                   (while (null g3f-sched-stop) (thread-yield)) 'peer))))
+        (unwind-protect
+            (progn (sleep-for 2) 'unexpected-success)
+          (setq g3f-sched-stop t g3f-sched-cleanup t)
+          (setq g3f-sched-peer-result (thread-join th))
+          (setq g3f-sched-peer-error (thread-last-error th)))))"#,
+    );
+    let observed = completion.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(
+        observed.expect("actual failed scheduler park callback"),
+        Err(ParkOutputError::WitnessReceiverClosed)
+    );
+    match result {
+        Err(neovm_value::error::EvalError::Signal { symbol, .. }) => {
+            assert_eq!(neovm_value::intern::resolve_sym(symbol), "quit");
+        }
+        other => {
+            panic!("missing witness on Scheduler Wait::Select must signal quit, got {other:?}")
+        }
+    }
+    assert!(
+        !control.main_native_events_for_test()[events_before..]
+            .contains(&super::scheduler::MainNativeWaitEvent::Released),
+        "busy native lease must force Main through the Scheduler Wait::Select path"
+    );
+    assert!(
+        !ev.quit_requested.is_requested(),
+        "targeted Main cancellation must not raise global quit_requested"
+    );
+    assert_eq!(eval(&mut ev, "g3f-sched-cleanup"), "t");
+    assert_eq!(
+        eval(&mut ev, "g3f-sched-peer-result"),
+        "peer",
+        "peer loop must end on g3f-sched-stop, not on quit"
+    );
+    assert_eq!(
+        eval(&mut ev, "g3f-sched-peer-error"),
+        "nil",
+        "peer must not receive a quit error"
+    );
+}
+
+#[test]
+fn main_pending_thread_signal_slot_is_read_and_cleared_by_take_pending_thread_signal() {
+    let mut ev = green();
+    let main_handle = ev
+        .threads
+        .thread_handle(0)
+        .expect("main thread handle must exist for id 0");
+    assert!(!ev.threads.has_pending_thread_signal(0));
+    assert!(ev.threads.take_pending_thread_signal(0).is_none());
+
+    ev.threads
+        .signal_thread_for_value(main_handle, Value::cons(Value::symbol("quit"), Value::NIL));
+    assert!(ev.threads.has_pending_thread_signal(0));
+    let first = ev.green_raise_pending_signal(super::scheduler::ThreadKey::Main);
+    match first {
+        Err(flow) => match flow.kind() {
+            neovm_value::error::FlowRef::Signal(sig) => {
+                assert_eq!(neovm_value::intern::resolve_sym(sig.symbol), "quit");
+                assert!(sig.data.is_empty());
+            }
+            other => panic!("expected (quit) from Main's pending-signal slot, got {other:?}"),
+        },
+        Ok(()) => panic!("green_raise_pending_signal(Main) must raise Main's pending signal"),
+    }
+    assert!(
+        !ev.threads.has_pending_thread_signal(0),
+        "green_raise_pending_signal(Main) must clear Main's pending-signal slot"
+    );
+    assert!(
+        ev.green_raise_pending_signal(super::scheduler::ThreadKey::Main)
+            .is_ok(),
+        "second green_raise_pending_signal(Main) must return Ok(())"
+    );
+    assert!(ev.threads.take_pending_thread_signal(0).is_none());
 }
 
 fn assert_native_admission_refusal_keeps_ordinary_threads(

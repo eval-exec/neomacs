@@ -400,3 +400,7 @@ mod file_drop_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "redisplay_retry_gui_oracle.rs"]
 mod redisplay_retry_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "cg_single_representation_gui_oracle.rs"]
+mod cg_single_representation_gui_oracle;

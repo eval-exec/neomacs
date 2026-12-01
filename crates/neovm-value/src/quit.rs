@@ -16,7 +16,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
 /// (src/keyboard.c:105) generalized to the things that arrive from other
@@ -119,23 +119,40 @@ pub struct QuitRequest(Arc<QuitRequestCell>);
 
 #[derive(Debug)]
 struct QuitRequestCell {
-    /// Count of unread cross-thread C-g interrupts since the evaluator last
-    /// drained them. Nonzero iff this cell holds one `QUIT_REQUEST_UNIT` in
-    /// [`ASYNC_ATTENTION`].
+    /// Count of unread cross-thread quit-char interrupts since the evaluator
+    /// last drained them. Nonzero iff this cell holds one `QUIT_REQUEST_UNIT`
+    /// in [`ASYNC_ATTENTION`].
     pending_count: AtomicU32,
     /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
     /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
     /// `inhibit-quit`.
     force_quit_count: AtomicU32,
+    /// Live GNU `quit_char` (`src/keyboard.c:214,12940`) mirrored for input
+    /// producers so every GUI/TTY producer intercepts the active quit
+    /// character instead of hardcoded `C-g` (`7`).
+    quit_char: AtomicI64,
 }
 
 impl QuitRequest {
-    /// A lowered request.
+    /// A lowered request with GNU's default quit character (`C-g` = 7).
     pub fn new() -> Self {
         Self(Arc::new(QuitRequestCell {
             pending_count: AtomicU32::new(0),
             force_quit_count: AtomicU32::new(0),
+            quit_char: AtomicI64::new(7),
         }))
+    }
+
+    /// The active GNU `quit_char` (`0..=0o377`) observed by input producers.
+    #[inline(always)]
+    pub fn quit_char(&self) -> i64 {
+        self.0.quit_char.load(Ordering::Relaxed)
+    }
+
+    /// Mirror a `set-quit-char` / `set-input-mode` update to all producers.
+    #[inline(always)]
+    pub fn set_quit_char(&self, quit: i64) {
+        self.0.quit_char.store(quit & 0o377, Ordering::Relaxed);
     }
 
     /// Raise the request `count` times (the input-bridge threads, on one or

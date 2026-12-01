@@ -684,66 +684,29 @@ impl CommandLoopHost for Context {
                 crate::keyboard::CommandKeySequenceRead::End(_) => (Vec::new(), None),
             };
 
-            // Reconcile a quit that became pending DURING the command-loop read.
+            // Under GNU single representation (`keyboard.c:3787-3836`,
+            // `2794-2812`), a physical `quit-char` is NOT duplicated onto
+            // `input_rx`: `read_char` synthesizes it directly from
+            // `quit_requested` / `quit-flag` and clears `quit-flag` under the
+            // read's `inhibit-quit` binding. Therefore:
             //
-            // The input bridge raises the cross-thread `quit_requested` atomic
-            // EAGERLY the instant it sees a C-g in the byte stream — even while
-            // earlier keystrokes are still queued AHEAD of that C-g on the
-            // ordered input channel (crates/neomacs/src/main.rs:2260; the atomic
-            // is set ONLY for the quit char). With `inhibit-quit` bound around
-            // the read above, a `maybe_quit` during the wait drains that eager
-            // atomic into `quit-flag` while an EARLIER key is being read, so on
-            // return `quit-flag` can be set even though the C-g itself has not
-            // been read yet.
-            //
-            // GNU has no such eager cross-thread atomic: its `Vquit_flag` comes
-            // from the SIGINT handler and the quit_char arrives in-stream;
-            // `read_char` clears `Vquit_flag` exactly when it returns the
-            // quit_char as a key under `inhibit-quit` (keyboard.c:2810-2811),
-            // and the residual-quit -> `unread-command-events = (quit_char)`
-            // conversion runs ONLY where the input WAIT returned no key (after
-            // `sit_for` showing a minibuffer message, keyboard.c:1409-1416) —
-            // never after an ordinary key read.
-            //
-            // We mirror that, accounting for the eager atomic:
-            //
-            //  * If a quit is pending, CLEAR `quit-flag` and the atomic. The
-            //    pending quit corresponds to a C-g; either it was just returned
-            //    as the read key (lone C-g -> `keys` is the C-g, bound to
-            //    `keyboard-quit`, run below), or it is still queued IN-STREAM
-            //    behind keys the bridge sent ahead of it and will be read as an
-            //    ordinary key on a later iteration. Leaving `quit-flag` set
-            //    would fire a spurious quit at the next `maybe_quit` (e.g. mid
-            //    self-insert), aborting a minibuffer read partway and leaking
-            //    the remaining keys into the buffer (the `megaalpha` bug).
-            //
-            //  * Re-deliver the C-g via `unread-command-events` ONLY when the
-            //    read returned NO key — the genuine GNU case where a quit
-            //    interrupted a wait with nothing else queued, so the C-g must
-            //    become the next key exactly once. When a real key was read the
-            //    in-stream C-g is still coming, so injecting a quit_char here
-            //    would deliver the quit OUT OF ORDER, ahead of the queued keys.
-            //
-            // This keeps the single-idle-C-g fix intact: a lone C-g is read as
-            // a key bound to `keyboard-quit` (run below, exactly once) and the
-            // flag/atomic are cleared here; `sleep-for`/`accept-process-output`
-            // run as commands outside the read's `inhibit-quit` binding and
-            // stay C-g-interruptible.
-            //
-            // `while-no-input` is left untouched: when `quit-flag` equals
-            // `throw-on-input` the pending value is while-no-input's bail-out
-            // sentinel (NOT an eager C-g), so clearing it would defeat
-            // while-no-input — mirror the same guard used by
-            // `clear_quit_flag_after_read_key_sequence_event`.
-            let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
-            let quit_flag = self.quit_flag_value();
-            let is_while_no_input =
-                !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
-            let quit_pending = !quit_flag.is_nil() || self.quit_requested.is_requested();
-            if quit_pending && !is_while_no_input {
-                self.set_quit_flag_value(Value::NIL);
-                self.quit_requested.clear();
-                if keys.is_empty() {
+            //  * When a lone `C-g` was read, `quit-flag` and `quit_requested`
+            //    are already clear.
+            //  * When an earlier key was read while a later `C-g` is still
+            //    pending in `quit_requested`, that pending quit is the ONLY
+            //    copy of the `C-g` — do NOT clear it.
+            //  * Only if the read returned no keys while a non-while-no-input
+            //    quit is pending (GNU `keyboard.c:1409-1413`), turn it into an
+            //    unread `quit-char`.
+            if keys.is_empty() {
+                let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+                let quit_flag = self.quit_flag_value();
+                let is_while_no_input =
+                    !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
+                let quit_pending = !quit_flag.is_nil() || self.quit_requested.is_requested();
+                if quit_pending && !is_while_no_input {
+                    self.set_quit_flag_value(Value::NIL);
+                    self.quit_requested.clear();
                     let quit_char = Value::fixnum(self.quit_char());
                     self.push_unread_command_event(quit_char);
                 }

@@ -122,13 +122,16 @@ struct CellAssertionPin {
 /// After classifying the 3 `wrapped_line_recenter_oracle.rs` Lisp window-start
 /// / recenter count oracles (`LispOracleOrProperty`):
 /// `min_total = 1170, min_text_and_cells = 1004, text_and_face = 2, text_only = 164, blocked_chrome_divergence = 0`.
+/// After adding the 8 `cg_single_representation_oracle.rs` quit-char routing
+/// oracles (`EventOrProcessRouting`):
+/// `min_total = 1178, min_text_and_cells = 1004, text_and_face = 2, text_only = 172, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1170,
+        min_total: 1178,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 164,
+        text_only: 172,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -153,6 +156,54 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "tab_completion_observes_a_buffer_local_case_policy",
         kind: NonCellAssertionKind::BufferTextOrWorkflow,
         reason: "buffer-local completion-ignore-case text completion",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "active_mark_cg_deactivates_mark_once_and_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 quit-char keyboard-quit/recent-keys routing oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "busy_main_cg_does_not_double_deliver_keyboard_quit",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 quit-char single-delivery routing oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "inhibit_quit_busy_keys_before_cg_preserve_gnu_order",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 pre-queued keys-before-C-g read-event ordering oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "inhibit_quit_read_event_receives_cg_once_and_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 inhibit-quit read-event quit-char synthesis oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "minibuffer_cg_aborts_once_and_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 minibuffer C-g single-abort routing oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "minibuffer_coalesced_cg_and_eval_expression_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 coalesced C-g + M-: ordering oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "minibuffer_coalesced_cg_and_followup_key_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 coalesced C-g + follow-up key ordering oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "rebound_set_quit_char_treats_cg_as_ordinary_key_and_new_char_as_quit",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 set-quit-char rebound producer interception oracle",
     },
     NonCellAllowance {
         file: "tests/coding_detection.rs",

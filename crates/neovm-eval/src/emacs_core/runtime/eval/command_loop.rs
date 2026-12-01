@@ -3565,12 +3565,36 @@ impl Context {
 
     #[doc(hidden)]
     pub fn set_quit_char(&mut self, quit: i64) {
-        *self.quit_char = quit & 0o377;
+        let masked = quit & 0o377;
+        *self.quit_char = masked;
+        self.quit_requested.set_quit_char(masked);
     }
 
     #[doc(hidden)]
     pub fn event_is_quit_char(&self, event: &Value) -> bool {
         event.as_fixnum() == Some(*self.quit_char)
+    }
+
+    /// True when a quit-char interrupt is pending that `read_char` should
+    /// synthesize as `quit-char` (GNU `src/keyboard.c:4097-4100,2805-2806`).
+    ///
+    /// Excludes `while-no-input`'s `throw-on-input` sentinel and `'kill-emacs`,
+    /// which are handled by `process_quit_flag` rather than returned as a key.
+    #[doc(hidden)]
+    pub fn has_pending_quit_char_for_read_char(&self) -> bool {
+        if self.quit_requested.is_requested() {
+            return true;
+        }
+        let quit_flag = self.quit_flag_value();
+        if quit_flag.is_nil() {
+            return false;
+        }
+        let symbol_mode = self.symbol_mode();
+        if quit_flag.as_symbol_id(symbol_mode) == Some(self.kill_emacs_symbol) {
+            return false;
+        }
+        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        !(!throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0))
     }
 
     /// Record a physical `quit-char` event consumed by `read_char` (`TtyByte`,
@@ -3608,10 +3632,6 @@ impl Context {
 
     #[doc(hidden)]
     pub fn clear_quit_flag_after_read_key_sequence_event(&mut self, event: &Value) {
-        if !self.event_is_quit_char(event) {
-            return;
-        }
-
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
         let quit_flag = self.quit_flag_value();
@@ -3621,27 +3641,21 @@ impl Context {
         let is_while_no_input =
             !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
 
-        // GNU `read_char` keyboard.c:2811-2812: when the quit_char is being
-        // returned as an ordinary key event, `if (!NILP (Vinhibit_quit))
-        // Vquit_flag = Qnil;` — the C-g is consumed as a key, so the pending
-        // quit is dropped rather than fired a second time.
+        // GNU `read_key_sequence` (`src/keyboard.c:11349`) unconditionally
+        // clears `Vquit_flag = Qnil` after `read_char` returns a key, so a
+        // synthesized `quit-char` (even after `keyboard-translate-table`
+        // translation) is consumed as a key rather than firing a second quit.
         if !quit_flag.is_nil() && !is_while_no_input {
             self.set_quit_flag_value(Value::NIL);
         }
 
-        // The cross-thread `quit_requested` atomic is the neomacs analogue of
-        // the same pending C-g (the input bridge sets it in lockstep with
-        // queueing the C-g KeyPress, crates/neomacs/src/main.rs:2260/2569). When
-        // that very C-g is now consumed as a key here, the atomic MUST be
-        // cleared too — otherwise the next `maybe_quit` poll (e.g. inside
-        // pre-command-hook or the command dispatch) drains it into `quit-flag`
-        // and signals a SECOND, spurious `quit`, pre-empting the
-        // `keyboard-quit` command this key is bound to (the "double-quit"
-        // bug). This is the root of Finding 3 and lives at the shared
-        // key-consumption helper so every read path (channel or unread queue)
-        // is covered. Skipped under while-no-input so its throw still fires.
-        if !is_while_no_input {
-            self.quit_requested.clear();
+        // Only consume a still-pending `quit_requested` when this event itself
+        // is `quit-char` (covering synthetic test paths that push `unread_events`
+        // alongside `quit_requested.request()`). Do NOT clear `quit_requested`
+        // for non-quit keys: under single representation, `quit_requested` is
+        // the sole copy of a later physical `C-g`.
+        if self.event_is_quit_char(event) && !is_while_no_input {
+            let _ = self.quit_requested.consume_one();
         }
     }
 

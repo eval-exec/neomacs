@@ -481,23 +481,35 @@ impl KeyEvent {
         crate::emacs_core::eval::keymap_lookup::key_event_to_emacs_event(&event)
     }
 
-    /// True if this event is GNU Emacs's default `quit-char`: `C-g`.
-    ///
-    /// Used by the input-bridge thread to set `Context::quit_requested`
-    /// without a round-trip through the evaluator. The evaluator's own
-    /// `event_is_quit_char` is still consulted in `read_char` to honor
-    /// customized `quit-char` values; this helper only catches the
-    /// overwhelmingly common default so a blocked bytecode loop can be
-    /// interrupted.
-    pub(crate) fn is_default_quit_char(&self) -> bool {
+    /// True if this event matches GNU Emacs's active `quit_char`
+    /// (`src/keyboard.c:3776-3787`).
+    pub fn is_quit_char(&self, quit_char: i64) -> bool {
         let m = self.modifiers;
         if m.meta || m.alt || m.super_ || m.hyper || m.shift {
             return false;
         }
-        matches!(
-            (&self.key, m.ctrl),
-            (Key::Char('g'), true) | (Key::Char('\x07'), _)
-        )
+        let Key::Char(ch) = self.key else {
+            return false;
+        };
+        let code = ch as u32;
+        if m.ctrl {
+            match code {
+                0x61..=0x7A => i64::from(code - 0x60) == quit_char,
+                0x41..=0x5A => i64::from(code - 0x40) == quit_char,
+                0x40 => quit_char == 0,
+                0x5B..=0x5F => i64::from(code - 0x40) == quit_char,
+                0x3F => quit_char == 127,
+                0x00..=0x1F => i64::from(code) == quit_char,
+                _ => false,
+            }
+        } else {
+            i64::from(code) == quit_char
+        }
+    }
+
+    /// True if this event is GNU Emacs's default `quit-char`: `C-g` (`7`).
+    pub(crate) fn is_default_quit_char(&self) -> bool {
+        self.is_quit_char(7)
     }
 
     /// Format as Emacs key description (e.g., "C-x", "M-f", "RET").
@@ -1783,6 +1795,73 @@ impl InputEvent {
             | Self::TerminalCreateFailed { .. }
             | Self::TerminalExited { .. }
             | Self::TerminalTitleChanged { .. } => {}
+        }
+    }
+
+    /// GNU `kbd_buffer_store_event_hold` (`src/keyboard.c:3776-3836`):
+    /// intercept occurrences of the active `quit_char` at the input-producer
+    /// boundary so they raise `QuitRequest` without ALSO being queued as
+    /// ordinary keystrokes. Returns `(intercepted_count, remaining_event)`.
+    ///
+    /// For `RawTtyBytes`, only bytes matching `quit_char` are stripped; any
+    /// surrounding bytes stay in order in `remaining_event`.
+    pub fn intercept_quit_char(self, quit_char: i64) -> (u32, Option<Self>) {
+        match self {
+            Self::RawTtyBytes { mut bytes, target } => {
+                let quit_byte = u8::try_from(quit_char & 0o377).ok();
+                let count = quit_byte
+                    .map(|qb| {
+                        u32::try_from(bytes.iter().filter(|&&b| b == qb).count())
+                            .unwrap_or(u32::MAX)
+                    })
+                    .unwrap_or(0);
+                if count == 0 {
+                    return (0, Some(Self::RawTtyBytes { bytes, target }));
+                }
+                if let Some(qb) = quit_byte {
+                    bytes.retain(|&b| b != qb);
+                }
+                if bytes.is_empty() {
+                    (count, None)
+                } else {
+                    (count, Some(Self::RawTtyBytes { bytes, target }))
+                }
+            }
+            Self::TtyByte { byte, target } => {
+                if i64::from(byte) == quit_char {
+                    (1, None)
+                } else {
+                    (0, Some(Self::TtyByte { byte, target }))
+                }
+            }
+            Self::TtyCharacter { character, target } => {
+                if i64::from(character.code()) == quit_char {
+                    (1, None)
+                } else {
+                    (0, Some(Self::TtyCharacter { character, target }))
+                }
+            }
+            Self::KeyPress {
+                key,
+                emacs_frame_id,
+            } => {
+                if key.is_quit_char(quit_char) {
+                    (1, None)
+                } else {
+                    (
+                        0,
+                        Some(Self::KeyPress {
+                            key,
+                            emacs_frame_id,
+                        }),
+                    )
+                }
+            }
+            Self::FrameSwitchDeferred(event) => match event.intercept_quit_char(quit_char) {
+                (count, Some(rest)) => (count, Some(Self::FrameSwitchDeferred(Box::new(rest)))),
+                (count, None) => (count, None),
+            },
+            other => (0, Some(other)),
         }
     }
 
@@ -3625,7 +3704,9 @@ impl crate::emacs_core::eval::Context {
 
         let previous_waiting_for_input = self.waiting_for_user_input;
         self.waiting_for_user_input = waiting_for_user_input;
-        let wait_result = if timeout.is_zero() {
+        let wait_result = if self.has_pending_quit_char_for_read_char() {
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        } else if timeout.is_zero() {
             rx.try_recv().map_err(|err| match err {
                 crossbeam_channel::TryRecvError::Empty => {
                     crossbeam_channel::RecvTimeoutError::Timeout
@@ -3635,7 +3716,26 @@ impl crate::emacs_core::eval::Context {
                 }
             })
         } else {
-            rx.recv_timeout(timeout)
+            // Channel-fallback wait has no poller wake for a quit-only signal;
+            // slice long waits so a cross-thread quit still wakes promptly.
+            const QUIT_POLL_SLICE: Duration = Duration::from_millis(10);
+            let deadline = std::time::Instant::now().checked_add(timeout);
+            loop {
+                if self.has_pending_quit_char_for_read_char() {
+                    break Err(crossbeam_channel::RecvTimeoutError::Timeout);
+                }
+                let remaining = match deadline {
+                    Some(dl) => dl.saturating_duration_since(std::time::Instant::now()),
+                    None => timeout,
+                };
+                if remaining.is_zero() {
+                    break Err(crossbeam_channel::RecvTimeoutError::Timeout);
+                }
+                match rx.recv_timeout(remaining.min(QUIT_POLL_SLICE)) {
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                    other => break other,
+                }
+            }
         };
         self.waiting_for_user_input = previous_waiting_for_input;
 
@@ -5936,6 +6036,72 @@ impl crate::emacs_core::eval::Context {
         self.read_char_event_with_timeout_policy(None, true, TtyInputDecoding::KeyboardCodingSystem)
     }
 
+    /// GNU `read_char` (`src/keyboard.c:4097-4100`, `2794-2838`, `3081-3250`):
+    /// when a quit interrupt is pending (`quit_requested` or `Vquit_flag`),
+    /// synthesize `quit_char` directly as a fresh keyboard input event instead
+    /// of relying on a duplicate `KeyPress(C-g)` queued on `input_rx`.
+    ///
+    /// - Drains `quit_requested` into `Vquit_flag` (preserving GNU's
+    ///   `force_quit_count` and controlling-TTY emergency-escape rules).
+    /// - Honors `(setq quit-flag 'kill-emacs)` via `process_quit_flag`.
+    /// - Leaves `while-no-input`'s `throw-on-input` sentinel untouched.
+    /// - Under `inhibit-quit`, clears `Vquit_flag = nil` (`keyboard.c:2811-2812`);
+    ///   when `inhibit-quit` is nil, leaves `Vquit_flag` non-nil so callers
+    ///   like `read-event` still observe the pending quit while
+    ///   `read_key_sequence` clears it (`keyboard.c:11349`).
+    /// - Runs `keyboard-translate-table` and `store_kbd_macro_event`, returning
+    ///   a fresh `ReadCharEvent` so `recent-keys`, `this-command-keys`, and
+    ///   `last-input-event` follow GNU's `non_reread:` path identically.
+    fn try_synthesize_quit_char_for_read_char(
+        &mut self,
+        idle_policy: IdleTransitionPolicy,
+    ) -> Result<Option<ReadCharEvent>, neovm_value::error::Flow> {
+        if self.quit_requested.is_requested() && self.inhibit_quit.is_nil() {
+            // If a busy/yielding Green peer is `Wait::Runnable`, yield once so
+            // its `maybe_quit()` handles the interrupt first (matching GNU on
+            // X11 where SIGIO sets `pending_signals`, serviced in the running
+            // worker's `maybe_quit()` at `src/eval.c:1892` with per-thread
+            // `waiting_for_input` at `src/thread.h:184-185`). If the peer
+            // inhibits quit (draining `quit_requested` into `Vquit_flag`
+            // without signalling), `read_char` synthesizes `quit_char` below
+            // without livelock.
+            self.green_yield_to_runnable_peer_if_any()?;
+        }
+        if self.quit_requested.is_requested() {
+            let presses = self.quit_requested.take_count();
+            if presses != 0 {
+                self.record_quit_interrupts(presses);
+            }
+        }
+        let quit_flag = self.quit_flag_value();
+        if quit_flag.is_nil() {
+            return Ok(None);
+        }
+        let symbol_mode = self.symbol_mode();
+        if quit_flag.as_symbol_id(symbol_mode) == Some(self.kill_emacs_symbol) {
+            self.process_quit_flag()?;
+            return Ok(None);
+        }
+        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        if !throw_on_input.is_nil()
+            && neovm_value::value::equal_value(&quit_flag, &throw_on_input, 0)
+        {
+            return Ok(None);
+        }
+
+        idle_policy.stop_idle(self);
+        self.clear_current_message_for_keyboard_input();
+        if self.inhibit_quit.is_truthy() {
+            self.set_quit_flag_value(Value::NIL);
+        }
+        let raw_event = Value::fixnum(self.quit_char());
+        let emacs_event = self.translate_fresh_character_event(raw_event);
+        self.command_loop.store_kbd_macro_event(emacs_event);
+        Ok(Some(ReadCharEvent::fresh_input_method_candidate(
+            emacs_event,
+        )))
+    }
+
     #[doc(hidden)]
     fn read_char_event_with_timeout_policy(
         &mut self,
@@ -5975,6 +6141,19 @@ impl crate::emacs_core::eval::Context {
             if self.sync_pending_resize_events() {
                 self.redisplay()?;
             }
+            // GNU `handle_interrupt` -> `quit_throw_to_read_char`
+            // (`src/keyboard.c:12747-12748`): when `C-g` arrives while
+            // `read_char` is already waiting for user input (`HostInput` wake),
+            // deliver `quit_char` ahead of follow-up keys that arrived with or
+            // after it (e.g. coalesced `b"\x07y"` / `b"\x07\x1b:..."`).
+            // On initial entry from busy Lisp (`Other`), GNU's
+            // `kbd_buffer_get_event` (`src/keyboard.c:4092-4100`) drains
+            // already-queued `kbd_buffer` events before checking `Vquit_flag`.
+            if this_pass == ReadCharPassCause::HostInput
+                && let Some(event) = self.try_synthesize_quit_char_for_read_char(idle_policy)?
+            {
+                return Ok(Some(event));
+            }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
                 match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {
@@ -5998,6 +6177,9 @@ impl crate::emacs_core::eval::Context {
                     }
                 }
                 continue;
+            }
+            if let Some(event) = self.try_synthesize_quit_char_for_read_char(idle_policy)? {
+                return Ok(Some(event));
             }
             if self.shutdown_request.is_some() {
                 return Err(neovm_value::error::signal(LispCondition::Quit, vec![]));
@@ -6046,6 +6228,12 @@ impl crate::emacs_core::eval::Context {
                 self.redisplay()?;
             }
 
+            // The initial pass above already drained any pre-queued host input;
+            // a quit arriving during preliminary redisplay/timers while waiting
+            // for input takes priority over follow-up bytes in the same burst.
+            if let Some(event) = self.try_synthesize_quit_char_for_read_char(idle_policy)? {
+                return Ok(Some(event));
+            }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
                 match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {

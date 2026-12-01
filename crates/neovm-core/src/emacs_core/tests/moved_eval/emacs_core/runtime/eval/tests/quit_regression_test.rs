@@ -1124,3 +1124,180 @@ fn single_cg_via_bridge_and_read_char_counts_once_and_clears_quit_flag_under_inh
         .expect_err("without inhibit-quit, maybe_quit signals quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
 }
+
+/// Option A single-representation contract (`src/keyboard.c:3787-3836`,
+/// `2794-2838`): `quit_requested` alone (with NO duplicate `KeyPress(C-g)`
+/// queued on `input_rx`) must:
+/// 1. Synthesize `quit_char` in `read_char` under `inhibit-quit t`, clearing
+///    `quit-flag` and recording in `recent-keys`, `last-input-event`, and
+///    `this-command-keys` (`(7 7 7)` across 3 presses).
+/// 2. Synthesize `quit_char` in `read_char` under `inhibit-quit nil`, leaving
+///    `quit-flag` non-nil while recording in `recent-keys` and `last-input-event`.
+/// 3. Synthesize `quit_char` in `read_key_sequence` bound to `keyboard-quit`
+///    and clear `quit-flag`.
+/// 4. Honor rebound `set-quit-char` (synthesizing the new `quit_char`).
+/// 5. When consumed by `maybe_quit()` in busy Lisp, leave nothing for a
+///    subsequent `read_char_with_timeout` (no double delivery) and never
+///    record the interrupted `C-g` in `recent-keys`.
+#[test]
+fn single_representation_synthesizes_quit_char_without_queued_keypress() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = runtime_startup_context();
+    let scratch = ctx.edit.buffers.create_buffer("*quit-opt-a*");
+    ctx.edit.buffers.set_current(scratch);
+    let frame = ctx.frame_manager_mut().create_frame("F1", 80, 24, scratch);
+    assert!(ctx.frame_manager_mut().select_frame(frame));
+    let _tx = crate::host_input::HostInputPublisher::install(&mut ctx);
+
+    // 1. Under inhibit-quit t, three quit_requested raises with NO queued
+    //    KeyPress synthesize (7 7 7), clear quit-flag, and record in recent-keys.
+    ctx.set_variable("inhibit-quit", Value::T);
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        ctx.quit_requested.request();
+        let ev = ctx
+            .read_char_with_timeout(Some(std::time::Duration::from_millis(50)))
+            .expect("read_char under inhibit-quit")
+            .expect("synthesized quit_char");
+        assert!(ctx.quit_flag_value().is_nil());
+        assert!(!ctx.quit_requested.is_requested());
+        events.push(ev);
+    }
+    assert_eq!(events, vec![Value::fixnum(7); 3]);
+    assert!(ctx.inhibit_quit.is_truthy());
+    assert_eq!(
+        ctx.recent_input_events()
+            .iter()
+            .rev()
+            .take(3)
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![Value::fixnum(7); 3]
+    );
+    assert_eq!(
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(10)))
+            .expect("no extra quit event"),
+        None
+    );
+
+    // 2. Under inhibit-quit nil, read_char synthesizes 7, leaves quit-flag = t,
+    //    and records 7 in recent-keys / last-input-event.
+    ctx.set_variable("inhibit-quit", Value::NIL);
+    ctx.quit_requested.request();
+    let ev = ctx
+        .read_char_with_timeout(Some(std::time::Duration::from_millis(50)))
+        .expect("read_char synthesizes quit_char even with inhibit-quit nil")
+        .expect("synthesized 7");
+    assert_eq!(ev, Value::fixnum(7));
+    assert_eq!(ctx.quit_flag_value(), Value::T);
+    assert!(ctx.maybe_quit().is_err());
+    assert!(ctx.quit_flag_value().is_nil());
+
+    // 3. read_key_sequence synthesizes C-g bound to keyboard-quit and clears quit-flag.
+    ctx.quit_requested.request();
+    let (keys, binding) = ctx
+        .read_key_sequence()
+        .expect("read_key_sequence synthesizes C-g");
+    assert_eq!(keys, vec![Value::fixnum(7)]);
+    assert_eq!(binding, Value::symbol("keyboard-quit"));
+    assert!(ctx.quit_flag_value().is_nil());
+    assert!(!ctx.quit_requested.is_requested());
+
+    // 4. Rebound set-quit-char updates quit_requested.quit_char() and read_char
+    //    synthesizes the rebound char (17 = C-q).
+    ctx.set_quit_char(17);
+    assert_eq!(ctx.quit_requested.quit_char(), 17);
+    ctx.set_variable("inhibit-quit", Value::T);
+    ctx.quit_requested.request();
+    assert_eq!(
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(50)))
+            .expect("read_char rebound quit_char"),
+        Some(Value::fixnum(17))
+    );
+    ctx.set_quit_char(7);
+    ctx.set_variable("inhibit-quit", Value::NIL);
+
+    // 5. Busy maybe_quit consumes quit_requested: no recording, no second read_char event.
+    let before_recent = ctx.recent_input_events().len();
+    ctx.quit_requested.request();
+    assert!(ctx.maybe_quit().is_err());
+    assert_eq!(ctx.recent_input_events().len(), before_recent);
+    assert_eq!(
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(10)))
+            .expect("no double delivery after maybe_quit"),
+        None
+    );
+}
+
+#[test]
+fn read_char_preserves_prequeued_keys_before_quit_and_prioritizes_quit_on_host_wake() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = runtime_startup_context();
+    let scratch = ctx.edit.buffers.create_buffer("*quit-order*");
+    ctx.edit.buffers.set_current(scratch);
+    let frame = ctx.frame_manager_mut().create_frame("F1", 80, 24, scratch);
+    assert!(ctx.frame_manager_mut().select_frame(frame));
+    let tx = crate::host_input::HostInputPublisher::install(&mut ctx);
+    ctx.set_variable("inhibit-quit", Value::T);
+
+    // 1. GNU `kbd_buffer_get_event` (`src/keyboard.c:4092-4100`): keys already
+    //    buffered before `read_char` is entered are drained ahead of a pending
+    //    `Vquit_flag` (`(97 98 7)` on attested GNU 31.1).
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+        crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+    ))
+    .expect("enqueue pre-queued 'a'");
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+        crate::emacs_core::eval::keyboard::KeyEvent::char('b'),
+    ))
+    .expect("enqueue pre-queued 'b'");
+    ctx.quit_requested.request();
+    let prequeued = [
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(100)))
+            .expect("first prequeued read")
+            .expect("a"),
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(100)))
+            .expect("second prequeued read")
+            .expect("b"),
+        ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(100)))
+            .expect("third prequeued read")
+            .expect("C-g"),
+    ];
+    assert_eq!(
+        prequeued,
+        [
+            Value::fixnum(b'a' as i64),
+            Value::fixnum(b'b' as i64),
+            Value::fixnum(7)
+        ],
+        "pre-queued keys before C-g must not be overtaken by quit_char"
+    );
+
+    // 2. GNU `handle_interrupt` -> `quit_throw_to_read_char`
+    //    (`src/keyboard.c:12747-12748`): when `C-g` and follow-up keys arrive
+    //    while `read_char` is already waiting for host input (coalesced
+    //    `b"\x07y"`), `quit_char` is delivered first, then the follow-up key.
+    let quit = ctx.quit_requested.clone();
+    let producer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        quit.request();
+        tx.send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('y'),
+        ))
+        .expect("enqueue coalesced follow-up key");
+    });
+    let first = ctx
+        .read_char_with_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("read_char host wake")
+        .expect("coalesced C-g");
+    let second = ctx
+        .read_char_with_timeout(Some(std::time::Duration::from_secs(2)))
+        .expect("read_char followup")
+        .expect("coalesced y");
+    producer.join().expect("producer thread");
+    assert_eq!(
+        [first, second],
+        [Value::fixnum(7), Value::fixnum(b'y' as i64)],
+        "C-g arriving while waiting_for_input must precede coalesced follow-up keys"
+    );
+}

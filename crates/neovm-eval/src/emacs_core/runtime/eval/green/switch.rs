@@ -1465,6 +1465,15 @@ impl Context {
 
     /// Raise a failed rebind or an error another thread signalled into KEY.
     pub(crate) fn green_raise_pending_signal(&mut self, key: ThreadKey) -> Result<(), Flow> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self
+            .green_seat()
+            .is_some_and(|seat| seat.control.take_owner_quit_for_test(key))
+            && let Some(me) = self.threads.thread_handle(key.id())
+        {
+            self.threads
+                .signal_thread_for_value(me, Value::cons(Value::symbol("quit"), Value::NIL));
+        }
         if let Some(error) = self.green_seat().and_then(|seat| seat.binding_resume_error) {
             // Keep a forwarded offending value rooted in the seat while
             // constructing signal data, which may allocate a Lisp string.
@@ -1539,14 +1548,11 @@ impl Context {
         let (parked_tx, parked_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
         let (completed_tx, completed_rx) = mpsc::channel();
-        let cancel = self.quit_requested.clone();
         let weak = Arc::downgrade(&control);
-        let wake_cancel = cancel.clone();
         let wake_weak = weak.clone();
         let wake: Box<dyn Fn() + Send> = Box::new(move || {
-            wake_cancel.request();
             if let Some(control) = wake_weak.upgrade() {
-                control.wake(ThreadKey::Main);
+                control.signal_owner_quit_for_test(ThreadKey::Main);
             }
         });
         control.after_next_select_park_for_test(
@@ -1581,9 +1587,8 @@ impl Context {
                     }
                 })();
                 if outcome.is_err() {
-                    cancel.request();
                     match weak.upgrade() {
-                        Some(control) => control.wake(ThreadKey::Main),
+                        Some(control) => control.signal_owner_quit_for_test(ThreadKey::Main),
                         None => {
                             let _ = completed_tx
                                 .send(Err("Main Select owner closed before failure cancellation"
@@ -1616,14 +1621,11 @@ impl Context {
         let (parked_tx, parked_rx) = mpsc::channel();
         let (ack_tx, ack_rx) = mpsc::channel();
         let (completed_tx, completed_rx) = mpsc::channel();
-        let cancel = self.quit_requested.clone();
         let weak = Arc::downgrade(&control);
-        let wake_cancel = cancel.clone();
         let wake_weak = weak.clone();
         let wake: Box<dyn Fn() + Send> = Box::new(move || {
-            wake_cancel.request();
             if let Some(control) = wake_weak.upgrade() {
-                control.wake(ThreadKey::Main);
+                control.signal_owner_quit_for_test(ThreadKey::Main);
             }
         });
         control.after_next_select_park_for_test(
@@ -1654,9 +1656,8 @@ impl Context {
                     }
                 })();
                 if outcome.is_err() {
-                    cancel.request();
                     match weak.upgrade() {
-                        Some(control) => control.wake(ThreadKey::Main),
+                        Some(control) => control.signal_owner_quit_for_test(ThreadKey::Main),
                         None => {
                             let _ = completed_tx
                                 .send(Err("Main Select owner closed before failure cancellation"
@@ -1753,11 +1754,31 @@ impl Context {
         Ok(SelectTurn::Switched)
     }
 
+    /// If another Green thread is currently `Wait::Runnable` (actively
+    /// executing/yielding Lisp rather than blocked or sleeping in select),
+    /// yield the Baton once so the runnable peer can observe a pending `C-g`
+    /// in its `maybe_quit()` before an idle `read_char` synthesizes `quit_char`.
+    pub(crate) fn green_yield_to_runnable_peer_if_any(&mut self) -> Result<(), Flow> {
+        let has_peer = self
+            .green_seat()
+            .is_some_and(|seat| seat.control.has_runnable_peer(seat.key));
+        if has_peer && switch_refusal(self).is_none() {
+            self.green_wait(Wait::Runnable)?;
+        }
+        Ok(())
+    }
+
     /// Yield only when another owner can run. A sleeping selector remains
     /// watched at this safepoint, but an owner that reacquires its own turn
     /// needs no binding exchange or parked-root publication (GNU's
     /// post_acquire_global_lock also skips exchange for the same owner).
     pub(crate) fn green_yield(&mut self) -> Result<(), Flow> {
+        // GNU `eval_sub`/`Ffuncall`/`Bcall` (`src/eval.c:2600,3194`,
+        // `src/bytecode.c:781`) poll `maybe_quit` before entering
+        // `Fthread_yield`. Check quit here so a yielding worker consumes a
+        // pending `C-g` itself instead of handing the Baton to an idle
+        // `read_char` with `quit_requested` still raised.
+        self.maybe_quit()?;
         let Some(seat) = self.green_seat() else {
             return Ok(());
         };
@@ -1769,7 +1790,10 @@ impl Context {
         if self.with_green_runtime(|runtime| runtime.exit.get().is_some())
             || control.yield_peer_ready(key)
         {
-            return self.green_wait(Wait::Runnable);
+            self.green_wait(Wait::Runnable)?;
+            // If an idle `read_char` yielded a pending `C-g` turn back to this
+            // runnable worker, consume it immediately on resume.
+            return self.maybe_quit();
         }
         // GNU's yield reacquires the lock even when no peer runs
         // (src/thread.c:724-732), and that `post_acquire_global_lock` raises

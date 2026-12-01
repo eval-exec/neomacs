@@ -1329,6 +1329,12 @@ struct ControlState {
     /// runs first while the requester is parked at its call's return.
     #[cfg(any(test, feature = "test-support"))]
     hold_next_served_requester: bool,
+    /// Test-only targeted quit requests aimed at a specific owner from a
+    /// scheduler callback that only holds `Arc<Control>` (no `Context`). The
+    /// target owner transfers its entry into `ThreadManager`'s existing
+    /// pending-signal slot under the Baton in `green_raise_pending_signal`.
+    #[cfg(any(test, feature = "test-support"))]
+    pending_test_owner_quit: BTreeSet<ThreadKey>,
 }
 
 impl ControlState {
@@ -3985,6 +3991,12 @@ impl Control {
             || Self::selects_excluding(&state, me) > 0
     }
 
+    /// Whether a thread other than ME is currently `Wait::Runnable` (actively
+    /// running/yielding Lisp rather than blocked or sleeping in select).
+    pub(crate) fn has_runnable_peer(&self, me: ThreadKey) -> bool {
+        Self::runnable_excluding(&self.state(), me) > 0
+    }
+
     /// What the threads other than ME are doing at NOW.
     pub(crate) fn peers(&self, me: ThreadKey, now: Instant) -> Peers {
         let state = self.state();
@@ -4040,7 +4052,9 @@ impl Control {
             Self::set_wait(&mut state, key, Wait::Runnable);
             state.ready.move_to_front(key);
             Self::check_invariants(&state);
-            Self::coalesce_request_locked(&mut state)
+            let main_native = key == ThreadKey::Main
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::NativeReleased);
+            Self::coalesce_request_locked(&mut state) || main_native
         };
         if notify {
             self.notify_select();
@@ -4085,6 +4099,30 @@ impl Control {
         Self::wake_locked(&mut state, key);
         drop(state);
         self.notify_select();
+    }
+
+    /// Test-only targeted quit cancellation for KEY (without touching the
+    /// World-global `QuitRequest`): records KEY in `pending_test_owner_quit`,
+    /// wakes KEY via `wake_locked`, and nudges the selector via `notify_select`.
+    /// On resume, `green_raise_pending_signal` injects `(quit . nil)` into
+    /// KEY's existing `ThreadManager` pending-signal slot for production
+    /// `take_pending_thread_signal` consumption.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn signal_owner_quit_for_test(&self, key: ThreadKey) {
+        {
+            let mut state = self.state();
+            if matches!(state.waits.get(&key), Some(Wait::Exited) | None) {
+                return;
+            }
+            state.pending_test_owner_quit.insert(key);
+            Self::wake_locked(&mut state, key);
+        }
+        self.notify_select();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn take_owner_quit_for_test(&self, key: ThreadKey) -> bool {
+        self.state().pending_test_owner_quit.remove(&key)
     }
 
     /// Make every thread waiting for WAIT runnable (a mutex release, a
@@ -5512,6 +5550,8 @@ impl Control {
         state.waits.remove(&key);
         state.participants.remove(&key);
         state.physical.remove(&key);
+        #[cfg(any(test, feature = "test-support"))]
+        state.pending_test_owner_quit.remove(&key);
         state.ready.invalidate(key);
         state.bump_deadlock_epoch();
         Self::check_invariants(state);

@@ -778,11 +778,19 @@ fn read_secondary_tty(
             bytes[..read as usize].to_vec(),
             target.terminal.0,
         );
-        let quit_count = event.default_quit_count();
+        let (quit_count, remainder) = event.intercept_quit_char(quit_requested.quit_char());
         if quit_count != 0 {
             quit_requested.request_n(quit_count);
         }
-        if publish_input(&input_tx, event) == super::input_bridge::HostInputDelivery::ReceiverClosed
+        if let Some(event) = remainder
+            && publish_input(&input_tx, event)
+                == super::input_bridge::HostInputDelivery::ReceiverClosed
+        {
+            return;
+        }
+        if quit_count != 0
+            && super::input_bridge::finish_host_input_publication(input_tx.notify_wake())
+                == super::input_bridge::HostInputDelivery::ReceiverClosed
         {
             return;
         }

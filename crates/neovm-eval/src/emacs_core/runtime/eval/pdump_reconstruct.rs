@@ -184,6 +184,8 @@ impl Context {
             tagged_heap,
         }
         .build();
+        let quit_requested = world.quit_requested().clone();
+        quit_requested.set_quit_char(*world.global.quit_char);
         let mut ev = Self {
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
@@ -267,7 +269,7 @@ impl Context {
             kmacro: world.global.kmacro,
             command_loop: world.global.command_loop,
             eval_task_rx: None,
-            quit_requested: QuitRequest::new(),
+            quit_requested,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
