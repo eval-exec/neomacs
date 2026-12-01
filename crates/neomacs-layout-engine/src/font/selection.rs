@@ -54,6 +54,23 @@ pub(crate) fn candidate_selection_score(
     Some(score)
 }
 
+const GNU_MAX_STYLE_DISTANCE: u16 = 127;
+
+/// GNU `font_score` (`src/font.c:2134-2142`) compares numeric table entries
+/// for weight, slant, and width and clamps each distance to seven bits.
+fn gnu_style_distance(requested: u16, candidate: u16) -> u16 {
+    candidate.abs_diff(requested).min(GNU_MAX_STYLE_DISTANCE)
+}
+
+pub(crate) fn width_distance(requested: Option<FontWidth>, candidate: Option<FontWidth>) -> u16 {
+    requested.map_or(0, |requested| {
+        gnu_style_distance(
+            requested.gnu_numeric(),
+            candidate.unwrap_or(FontWidth::Normal).gnu_numeric(),
+        )
+    })
+}
+
 /// Rank styles when an entity query has no requested pixel size. Size is
 /// unscored here, rather than inventing a size or classifying fixed faces as
 /// scalable; opening the selected entity supplies its actual size later.
@@ -68,23 +85,14 @@ pub(crate) fn candidate_style_selection_score(
     CandidateSelectionScore {
         compatibility: 0,
         style: GnuStyleScore {
-            width: PropertyDistance(requested_width.map_or(0, |requested| {
-                u32::from(
-                    candidate_width
-                        .unwrap_or(FontWidth::Normal)
-                        .gnu_numeric()
-                        .abs_diff(requested.gnu_numeric()),
-                )
-            })),
+            width: PropertyDistance(u32::from(width_distance(requested_width, candidate_width))),
             size: PropertyDistance(0),
-            // GNU compares weight-table values, rather than CSS spacing.
-            weight: PropertyDistance(u32::from(
-                candidate_weight
-                    .gnu_numeric()
-                    .abs_diff(requested_weight.gnu_numeric())
-                    .min(127),
-            )),
-            slant: PropertyDistance(slant_distance(requested_slant, candidate_slant)),
+            // GNU compares weight-, slant-, and width-table numeric values uniformly.
+            weight: PropertyDistance(u32::from(gnu_style_distance(
+                requested_weight.gnu_numeric(),
+                candidate_weight.gnu_numeric(),
+            ))),
+            slant: PropertyDistance(u32::from(slant_distance(requested_slant, candidate_slant))),
         },
     }
 }
@@ -118,18 +126,8 @@ fn size_distance(
     ))
 }
 
-fn slant_distance(requested: FontSlant, candidate: FontSlant) -> u32 {
-    use FontSlant::{Italic, Normal, Oblique, ReverseItalic, ReverseOblique};
-    match (requested, candidate) {
-        (Normal, Normal) => 0,
-        (Italic, Italic) | (Italic, Oblique) => 0,
-        (Oblique, Oblique) | (Oblique, Italic) => 0,
-        (ReverseItalic, ReverseItalic) | (ReverseItalic, ReverseOblique) => 0,
-        (ReverseOblique, ReverseOblique) | (ReverseOblique, ReverseItalic) => 0,
-        (Normal, _) => 350,
-        (_, Normal) => 250,
-        _ => 75,
-    }
+fn slant_distance(requested: FontSlant, candidate: FontSlant) -> u16 {
+    gnu_style_distance(requested.gnu_numeric(), candidate.gnu_numeric())
 }
 
 #[cfg(test)]

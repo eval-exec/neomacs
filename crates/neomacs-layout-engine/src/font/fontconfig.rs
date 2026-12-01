@@ -13,6 +13,7 @@
 use crate::font::policy::{
     combined_query_langs, query_charset_ranges, registry_language, representative_char_for_spec,
 };
+use crate::font::selection::width_distance;
 #[cfg(test)]
 use crate::font::selection::{CandidateSelectionScore, candidate_selection_score};
 pub use crate::font::subpixel::FontconfigSubpixelOrder;
@@ -460,20 +461,11 @@ fn select_find_font_candidate(
         .min_by_key(|(ordinal, candidate)| {
             (
                 family_affinity_score(requested_family, &candidate.matched.family),
-                requested_width_distance(spec.width, candidate.width),
+                width_distance(spec.width, candidate.width),
                 *ordinal,
             )
         })
         .map(|(_, candidate)| candidate)
-}
-
-fn requested_width_distance(requested: Option<FontWidth>, candidate: Option<FontWidth>) -> u16 {
-    requested.map_or(0, |requested| {
-        candidate
-            .unwrap_or(FontWidth::Normal)
-            .gnu_numeric()
-            .abs_diff(requested.gnu_numeric())
-    })
 }
 
 fn candidate_matches_find_font_spec(candidate: &ListedFont, spec: &StoredFontSpec) -> bool {

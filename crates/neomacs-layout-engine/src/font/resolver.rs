@@ -19,6 +19,7 @@ use crate::font::policy::{
 use crate::font::probe::OtfCapability;
 use crate::font::selection::{
     CandidateSelectionScore, candidate_selection_score, candidate_style_selection_score,
+    width_distance,
 };
 use crate::font_backend::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontFamilyName,
@@ -838,7 +839,7 @@ impl FontResolver {
             .min_by_key(|(ordinal, candidate)| {
                 let score = match selection {
                     FontSpecSelection::Enumerate => EntityCandidateScore::Enumeration(
-                        requested_width_distance(query.width, candidate.matched.metadata.width),
+                        width_distance(query.width, candidate.matched.metadata.width),
                     ),
                     FontSpecSelection::OpenBySpec | FontSpecSelection::DriverMatch => {
                         EntityCandidateScore::Preferred(candidate_style_selection_score(
@@ -2192,15 +2193,6 @@ fn entity_styles_match(
         && query
             .width
             .is_none_or(|width| metadata.width == Some(width))
-}
-
-fn requested_width_distance(requested: Option<FontWidth>, candidate: Option<FontWidth>) -> u16 {
-    requested.map_or(0, |requested| {
-        candidate
-            .unwrap_or(FontWidth::Normal)
-            .gnu_numeric()
-            .abs_diff(requested.gnu_numeric())
-    })
 }
 
 /// Language for the fallback `FcFontSort` pattern when the font spec has none.
