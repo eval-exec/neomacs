@@ -429,6 +429,10 @@ pub enum FrameFontRequestPayload {}
 #[derive(Debug)]
 pub enum FrameFontMatchPayload {}
 
+/// Marker: an `Encoded` opened font entity (`open-font`, class 1b-v).
+#[derive(Debug)]
+pub enum OpenedEntityPayload {}
+
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -465,6 +469,15 @@ pub enum FontHostRequest {
     ResolveForChar(Encoded<CharFontRequestPayload>),
     /// The font a frame or face font request opens (class 1b-iv).
     ResolveFrameFont(Encoded<FrameFontRequestPayload>),
+    /// `open-font`'s point size as the frame's pixel operand (class 1b-v).
+    PointPixels { points_bits: u64 },
+    /// `open-font`: open entity HANDLE at SIZE (class 1b-v).
+    OpenEntity {
+        frame: u64,
+        handle: Option<u32>,
+        size: FontOpeningSizeRepr,
+        reported_size: Option<i64>,
+    },
 }
 
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
@@ -495,6 +508,10 @@ pub enum FontHostReply {
     CharMatch(Option<Encoded<CharFontMatchPayload>>),
     /// The font for a `ResolveFrameFont` request, if any.
     FrameFont(Option<Encoded<FrameFontMatchPayload>>),
+    /// The pixel operand for a `PointPixels` request, if the frame has one.
+    PointPixels(Option<i64>),
+    /// What an `OpenEntity` request opened, if anything.
+    OpenedEntity(Option<Encoded<OpenedEntityPayload>>),
     HostError(String),
 }
 

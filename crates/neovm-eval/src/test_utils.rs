@@ -941,6 +941,7 @@ mod unit_runtime {
             s::display_window_invisible_status,
             s::display_window_invisible_source_run_end,
             s::display_window_composition_font_or_frame_at,
+            s::display_window_font_object_from_opened,
         );
 
     static DISPLAY_QUERY: DisplayQueryHooks = DisplayQueryHooks::new(

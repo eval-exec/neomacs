@@ -153,6 +153,29 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             glyph_code: Some(68),
         }))
     }
+    fn open_font_entity(
+        &mut self,
+        request: neovm_eval::emacs_core::eval::FontOpenEntityRequest,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::OpenedFontEntity>, String> {
+        use neovm_eval::emacs_core::eval::FontOpeningSize;
+        // find-font publishes handle 3 for Neo Mono.
+        if request.handle.map(|handle| handle.get()) != Some(3) {
+            return Ok(None);
+        }
+        let pixels = match request.size {
+            FontOpeningSize::Pixels(pixels) => pixels.get(),
+            _ => 13,
+        };
+        Ok(Some(neovm_eval::emacs_core::eval::OpenedFontEntity {
+            font: neo_mono_opened(pixels),
+            reported_size: request.reported_size.unwrap_or(i64::from(pixels)),
+            spacing: Some(100),
+        }))
+    }
+    fn font_open_point_pixels(&mut self, points: f64) -> Result<Option<i64>, String> {
+        // GNU POINT_TO_PIXEL at 96 dpi.
+        Ok(Some((points * 96.0 / 72.0 + 0.5).trunc() as i64))
+    }
     fn resolve_frame_font(
         &mut self,
         frame_id: neovm_value::display_vocab::FrameId,
@@ -542,4 +565,65 @@ fn a_quit_during_a_workers_frame_font_hop_is_delivered() {
                     (quit 'quit-delivered)))))";
     assert_eq!(eval(&mut ev, form), "quit-delivered");
     assert_eq!(eval(&mut ev, "(frame-char-height)"), before);
+}
+
+/// S3b.1 class 1b-v: `open-font` opens on main's catalog from a worker and
+/// the worker builds the font object in its own heap; it equals main's
+/// object property for property, and GNU's per-entity cache makes a second
+/// open `eq` on the same owner.
+const OPEN_FONT: &str = "(let* ((e (find-font (font-spec :family \"Neo Mono\"))) \
+                               (f (open-font e 20)) (g (open-font e 12.0))) \
+                          (list (font-xlfd-name f) (font-get f :size) (font-get g :size) \
+                                (aref (query-font f) 2) (aref (query-font g) 2) \
+                                (eq f (open-font e 20)) \
+                                (condition-case e (open-font (font-spec :family \"Neo Mono\") 20) \
+                                  (wrong-type-argument (car (cdr e))))))";
+
+#[test]
+fn a_workers_open_font_matches_main() {
+    let on_main = on_fresh_main(OPEN_FONT).0;
+    assert_eq!(
+        on_main,
+        "(\"-neo-Neo Mono-regular-normal-normal-*-20-*-*-*-m-0-iso10646-1\" 20 16 20 16 t font-entity)",
+        "main opened the host's entity at 20 px and at 12 pt (16 px)"
+    );
+    let (mut ev, _state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(OPEN_FONT)), on_main);
+}
+
+/// GNU font_match_p's `:script` arm asks an opened font for each
+/// representative character (font.c font_spec_match via font_encode_char):
+/// a worker's `open-font` object answers through main's coverage table as
+/// main's does. Deferred from 1b-ii, which had no worker-opened font.
+#[test]
+fn a_workers_opened_font_answers_script_matches_like_main() {
+    let form = "(progn (setq script-representative-chars '((latin ?a) (greek ?z))) \
+                  (let ((f (open-font (find-font (font-spec :family \"Neo Mono\")) 13))) \
+                    (list (font-match-p (font-spec :script 'latin) f) \
+                          (font-match-p (font-spec :script 'greek) f))))";
+    let on_main = on_fresh_main(form).0;
+    assert_eq!(on_main, "(t nil)");
+    let (mut ev, _state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+}
+
+/// A quit while a worker's open waits on main is delivered. Main finds the
+/// entity first, so the open is the worker's one host call.
+#[test]
+fn a_quit_during_a_workers_open_font_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    eval(
+        &mut ev,
+        "(setq neo-entity (find-font (font-spec :family \"Neo Mono\")))",
+    );
+    let form = "(thread-join (make-thread (lambda () \
+                  (condition-case nil (list 'answered (font-get (open-font neo-entity 20) :size)) \
+                    (quit 'quit-delivered)))))";
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    // The interruption settled exactly one hop, and nothing was cached.
+    assert_eq!(eval(&mut ev, form), "(answered 20)");
 }

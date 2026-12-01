@@ -823,6 +823,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER display::display_window.composition_font_or_frame_at");
             }
 
+            pub(crate) fn display_window_font_object_from_opened(opened: &$crate::emacs_core::eval::OpenedFontEntity) -> Value {
+                absent_layer_panic("ABSENT-LAYER display::display_window.font_object_from_opened");
+            }
+
             pub(crate) fn perf_record(op: PerfOp, elapsed: std::time::Duration) {
                 absent_layer_panic("ABSENT-LAYER system::perf.record (no unit path: the unit SET has perf_enabled=false)");
             }

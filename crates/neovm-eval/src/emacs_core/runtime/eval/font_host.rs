@@ -170,6 +170,38 @@ pub(crate) fn perform_font_host(
                 Err(message) => FontHostReply::HostError(message),
             }
         }
+        FontHostRequest::PointPixels { points_bits } => {
+            match host.font_open_point_pixels(f64::from_bits(points_bits)) {
+                Ok(pixels) => FontHostReply::PointPixels(pixels),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::OpenEntity {
+            frame,
+            handle,
+            size,
+            reported_size,
+        } => {
+            let Some(size) = opening_size_from_repr(size) else {
+                return FontHostReply::HostError("invalid font opening size".to_owned());
+            };
+            let request = super::FontOpenEntityRequest {
+                frame_id: FrameId(frame),
+                handle: handle.and_then(neovm_value::display_vocab::FontEntityHandle::new),
+                size,
+                reported_size,
+            };
+            match host.open_font_entity(request) {
+                Ok(Some(opened)) => match crate::host_effect::encoded::encode(
+                    &OpenedEntityWire::from_opened(&opened),
+                ) {
+                    Ok(encoded) => FontHostReply::OpenedEntity(Some(encoded)),
+                    Err(message) => FontHostReply::HostError(message),
+                },
+                Ok(None) => FontHostReply::OpenedEntity(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
         FontHostRequest::OpeningPixelSize(size) => match opening_size_from_repr(size) {
             Some(size) => match host.font_opening_pixel_size(size) {
                 Ok(pixels) => FontHostReply::PixelSize(pixels),
@@ -905,6 +937,92 @@ impl FrameFontMatchWire {
         Some(super::ResolvedFrameFont {
             font: self.font.into_opened()?,
             height_tenths: self.height_tenths,
+        })
+    }
+}
+
+/// `OpenedFontEntity` on the encoded wire (class 1b-v).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OpenedEntityWire {
+    font: OpenedFontWire,
+    reported_size: i64,
+    spacing: Option<i32>,
+}
+
+impl OpenedEntityWire {
+    fn from_opened(opened: &super::OpenedFontEntity) -> Self {
+        Self {
+            font: OpenedFontWire::from_opened(&opened.font),
+            reported_size: opened.reported_size,
+            spacing: opened.spacing,
+        }
+    }
+
+    /// What was opened, on the requesting owner; `None` for a damaged payload.
+    pub fn into_opened(self) -> Option<super::OpenedFontEntity> {
+        Some(super::OpenedFontEntity {
+            font: self.font.into_opened()?,
+            reported_size: self.reported_size,
+            spacing: self.spacing,
+        })
+    }
+}
+
+impl Context {
+    /// `open-font`'s point size as the frame's pixel operand, wherever the
+    /// display host is (S3b.1 class 1b-v). The inner `Err` is the host's
+    /// refusal; a hop terminal is the outer `Err`; no host: `None`.
+    pub(crate) fn font_open_point_pixels_where_hosted(
+        &mut self,
+        points: f64,
+    ) -> Result<Result<Option<i64>, String>, Flow> {
+        if let Some(host) = self.display_host.as_deref_mut() {
+            return Ok(host.font_open_point_pixels(points));
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(Ok(None));
+        }
+        Ok(
+            match self.green_host_font(FontHostRequest::PointPixels {
+                points_bits: points.to_bits(),
+            })? {
+                FontHostReply::PointPixels(pixels) => Ok(pixels),
+                FontHostReply::HostError(message) => Err(message),
+                _ => Err("unexpected font host reply".to_owned()),
+            },
+        )
+    }
+
+    /// `open-font`'s opening, wherever the display host is (S3b.1 class
+    /// 1b-v): the opened font comes back as data and this thread builds the
+    /// font object. Errors as [`Self::font_open_point_pixels_where_hosted`].
+    pub(crate) fn open_font_entity_where_hosted(
+        &mut self,
+        request: super::FontOpenEntityRequest,
+    ) -> Result<Result<Option<super::OpenedFontEntity>, String>, Flow> {
+        if let Some(host) = self.display_host.as_deref_mut() {
+            return Ok(host.open_font_entity(request));
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(Ok(None));
+        }
+        let reply = self.green_host_font(FontHostRequest::OpenEntity {
+            frame: request.frame_id.0,
+            handle: request.handle.map(|handle| handle.get()),
+            size: opening_size_repr(request.size),
+            reported_size: request.reported_size,
+        })?;
+        Ok(match reply {
+            FontHostReply::OpenedEntity(Some(encoded)) => {
+                crate::host_effect::encoded::decode(&encoded)
+                    .ok()
+                    .and_then(OpenedEntityWire::into_opened)
+                    .map(Some)
+                    .ok_or_else(|| "host reply decoding failed".to_owned())
+            }
+            FontHostReply::OpenedEntity(None) => Ok(None),
+            FontHostReply::HostError(message) => Err(message),
+            _ => Err("unexpected font host reply".to_owned()),
         })
     }
 }

@@ -2964,6 +2964,16 @@ pub struct FontOpenEntityRequest {
     pub reported_size: Option<i64>,
 }
 
+/// What `open_font_entity` opened (S3b.1 class 1b-v): the exact opened font,
+/// the `:size` operand GNU stores in the object, and the entity's spacing.
+/// The calling Lisp thread builds the font object from it in its own heap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenedFontEntity {
+    pub font: ResolvedOpenedFont,
+    pub reported_size: i64,
+    pub spacing: Option<i32>,
+}
+
 /// One GSUB/GPOS side of an OpenType capability report: per script
 /// (table order), langsyses (`None` = default langsys, first) with their
 /// feature tags. Tags keep trailing spaces ("MKD ").

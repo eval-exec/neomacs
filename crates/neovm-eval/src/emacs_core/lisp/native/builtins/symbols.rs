@@ -3054,12 +3054,14 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         .and_then(|value| value.as_int())
         .and_then(|value| u32::try_from(value).ok())
         .and_then(FontEntityHandle::new);
-    let Some(host) = eval.display_host.as_mut() else {
+    // The host opens (directly on main, over the font hop from a hosted
+    // Green worker, S3b.1 class 1b-v); this thread builds the font object.
+    if !eval.has_frame_host_route() {
         return Ok(Value::NIL);
-    };
+    }
     if let SizeRequest::Float(points) = request {
-        let Some(operand) = host
-            .font_open_point_pixels(points)
+        let Some(operand) = eval
+            .font_open_point_pixels_where_hosted(points)?
             .map_err(|error| signal("error", vec![Value::string(error)]))?
         else {
             return Ok(Value::NIL);
@@ -3073,17 +3075,18 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         }
     }
     let (opening_size, reported_size) = resolved.expect("open-font operand resolved");
-    let opened = host
-        .open_font_entity(FontOpenEntityRequest {
+    let opened = eval
+        .open_font_entity_where_hosted(FontOpenEntityRequest {
             frame_id,
             handle,
             size: opening_size,
             reported_size: Some(reported_size),
-        })
+        })?
         .map_err(|error| signal("error", vec![Value::string(error)]))?;
     let Some(opened) = opened else {
         return Ok(Value::NIL);
     };
+    let opened = crate::emacs_core::eval::display_query_hooks::font_object_from_opened(&opened);
 
     let cache_entry = Value::cons(size_key, opened);
     let cache = Value::cons(cache_entry, cache);

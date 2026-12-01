@@ -16,7 +16,7 @@ use super::data::face::{Face, FaceHeight};
 use super::{
     FontEntityMetricsRequest, FontListError, FontListFilter, FontOpenEntityRequest,
     FontOtfCapability, FontPxProbeResult, FontSpecListQuery, FontSpecResolveRequest,
-    GuiFrameHostRequest, GuiFrameHostSize, ListedFontEntity, PopupMenuRequest,
+    GuiFrameHostRequest, GuiFrameHostSize, ListedFontEntity, OpenedFontEntity, PopupMenuRequest,
     ResolvedFontEntityMetrics, ResolvedFontMatch, ResolvedFontSpecMatch, ResolvedFrameFont,
     ResolvedSurface, ResolvedVideo, ResolvedWebKit, ShaderSurfaceCreateRequest,
     ShaderSurfaceLanguage, ShaderSurfaceUniformInit, SurfaceResolveRequest, VideoResolveRequest,
@@ -708,13 +708,14 @@ pub trait DisplayHost {
         Ok(None)
     }
     /// GNU `font_open_entity`: open the exact entity published by the font
-    /// catalog at `request.size` and return its opaque font-object Value.
-    /// `None` when the host is not graphical, the handle is stale, or the
-    /// driver cannot open that face.
+    /// catalog at `request.size` and return what it opened. The calling Lisp
+    /// thread builds the font object (S3b.1 class 1b-v), so a routed open
+    /// carries no `Value`. `None` when the host is not graphical, the handle
+    /// is stale, or the driver cannot open that face.
     fn open_font_entity(
         &mut self,
         _request: FontOpenEntityRequest,
-    ) -> Result<Option<neovm_value::value::Value>, String> {
+    ) -> Result<Option<OpenedFontEntity>, String> {
         Ok(None)
     }
     /// GNU `POINT_TO_PIXEL` for `open-font`'s float size argument: the frame

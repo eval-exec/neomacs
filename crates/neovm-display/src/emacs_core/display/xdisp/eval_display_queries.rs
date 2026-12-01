@@ -47,6 +47,7 @@ static CANONICAL_WINDOW_HOOKS: DisplayWindowHooks = DisplayWindowHooks::new(
     crate::emacs_core::xdisp::invisible_status_for_value,
     crate::emacs_core::xdisp::invisible_source_run_end_byte,
     crate::emacs_core::font::composition_font_or_frame_at,
+    crate::emacs_core::font::font_object_for_opened_entity,
 );
 
 static CANONICAL_DISPLAY_QUERY_HOOKS: DisplayQueryHooks = DisplayQueryHooks::new(

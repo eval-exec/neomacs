@@ -3972,6 +3972,14 @@ pub fn font_object_from_opened(
     })
 }
 
+/// [`font_object_from_opened`] for the eval hook table (`open-font` builds
+/// its object on the calling thread, S3b.1 class 1b-v).
+pub(crate) fn font_object_for_opened_entity(
+    opened: &neovm_eval::emacs_core::eval::OpenedFontEntity,
+) -> Value {
+    font_object_from_opened(&opened.font, opened.reported_size, opened.spacing)
+}
+
 pub(crate) fn font_name_value(font_like: &Value) -> Option<Value> {
     match font_like.kind() {
         ValueKind::String => Some(*font_like),

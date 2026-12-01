@@ -3006,7 +3006,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn open_font_entity(
         &mut self,
         request: neovm_core::emacs_core::eval::FontOpenEntityRequest,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<neovm_core::emacs_core::eval::OpenedFontEntity>, String> {
         let Some(handle) = request.handle else {
             return Ok(None);
         };
@@ -3031,12 +3031,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     .ok()
                     .flatten()
             });
-        let opened = core_opened_font_from_selection(selected, |_, _| capability.clone());
-        Ok(Some(neovm_core::emacs_core::font::font_object_from_opened(
-            &opened,
+        Ok(Some(neovm_core::emacs_core::eval::OpenedFontEntity {
+            font: core_opened_font_from_selection(selected, |_, _| capability.clone()),
             reported_size,
-            matched.metadata.spacing,
-        )))
+            spacing: matched.metadata.spacing,
+        }))
     }
 
     fn font_open_point_pixels(&mut self, points: f64) -> Result<Option<i64>, String> {
