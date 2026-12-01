@@ -4764,8 +4764,11 @@ pub(super) fn builtin_make_process_impl_with_environment(
     // thread to the creating thread (`pset_thread (p, Fcurrent_thread ())`),
     // so `process-thread` returns that thread rather than nil.  The network /
     // serial / pipe creators already do this; the subprocess path must too.
+    // GNU `create_process` also locks the child's descriptors to that thread
+    // (`set_proc_thread`, src/process.c:2272); only a subprocess gets this.
     if let Some(proc) = processes.get_mut(id) {
         proc.thread = current_thread_handle(threads);
+        proc.read_lock = ProcessReadLock::Thread(threads.current_thread_id());
     }
 
     // Set filter and sentinel if provided.
@@ -5586,10 +5589,10 @@ pub(crate) fn builtin_set_process_thread_impl(
 ) -> EvalResult {
     expect_args("set-process-thread", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
-    let value = if args[1].is_nil() {
-        Value::NIL
-    } else if threads.thread_id_from_handle(&args[1]).is_some() {
-        args[1]
+    let (value, read_lock) = if args[1].is_nil() {
+        (Value::NIL, ProcessReadLock::Unlocked)
+    } else if let Some(native) = threads.thread_id_from_handle(&args[1]) {
+        (args[1], ProcessReadLock::Thread(native))
     } else {
         return Err(signal_wrong_type_threadp(args[1]));
     };
@@ -5599,7 +5602,16 @@ pub(crate) fn builtin_set_process_thread_impl(
             vec![Value::symbol("processp"), args[0]],
         )
     })?;
+    // GNU `Fset_process_thread`: `pset_thread` and `set_proc_thread`
+    // (src/process.c:1481-1482).
     proc.thread = value;
+    proc.read_lock = read_lock;
+    // A read withheld under the old lock goes back to the poller; the next
+    // wait the new lock excludes withholds it again if it is still ready.
+    if processes.release_withheld_read(id) {
+        let accepts_output = processes.get(id).is_some_and(process_filter_accepts_output);
+        processes.set_process_output_read_interest(id, accepts_output);
+    }
     Ok(value)
 }
 
@@ -6171,6 +6183,12 @@ pub(crate) fn builtin_accept_process_output(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if let Some(process) = args.first()
+        && !process.is_nil()
+        && let Some(id) = resolve_live_process_designator_in_manager(eval.processes_mut(), process)
+    {
+        signal_if_process_locked_to_other_thread(eval, id)?;
+    }
     let Some(request) = parse_accept_process_output_request(eval.processes_mut(), &args)? else {
         return Ok(Value::NIL);
     };
@@ -6179,6 +6197,38 @@ pub(crate) fn builtin_accept_process_output(
         ProcessOutputWaitOutcome::ProcessActivity => Ok(Value::T),
         ProcessOutputWaitOutcome::NoProcessActivity => Ok(Value::NIL),
     }
+}
+
+/// GNU `Faccept_process_output` (src/process.c:4895-4911): "Can't wait for a
+/// process that is dedicated to a different thread."  The test is the
+/// Lisp-visible thread slot, checked before the timeout arguments.
+fn signal_if_process_locked_to_other_thread(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    id: ProcessId,
+) -> Result<(), Flow> {
+    let Some(thread) = eval.processes().get(id).map(|proc| proc.thread) else {
+        return Ok(());
+    };
+    if thread.is_nil() || thread == current_thread_handle(eval.threads()) {
+        return Ok(());
+    }
+    let process = Value::make_process(id);
+    let name = eval.apply(Value::symbol("process-name"), vec![process])?;
+    let thread_name = eval.apply(Value::symbol("thread-name"), vec![thread])?;
+    let label = if thread_name.is_string() {
+        thread_name
+    } else {
+        eval.apply(Value::symbol("prin1-to-string"), vec![thread, Value::T])?
+    };
+    let message = eval.apply(
+        Value::symbol("format"),
+        vec![
+            Value::string("Attempt to accept output from process %s locked to thread %s"),
+            name,
+            label,
+        ],
+    )?;
+    Err(signal(LispCondition::Error, vec![message]))
 }
 
 /// (get-process NAME) -> process-or-nil

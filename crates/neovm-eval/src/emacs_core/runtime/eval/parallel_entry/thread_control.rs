@@ -1464,6 +1464,7 @@ pub(crate) fn retire_parallel_owner<'era, A>(
             crate::emacs_core::threads::CompletionExit::Executed,
             |ev| {
                 let outcome = finalize(ev);
+                crate::emacs_core::threads::release_dying_thread_processes(ev, key.id());
                 let _ = crate::emacs_core::threads::finish_make_thread_result(
                     &mut ev.threads,
                     key.id(),

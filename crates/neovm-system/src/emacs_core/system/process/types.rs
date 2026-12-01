@@ -4800,7 +4800,12 @@ impl SystemProcessExt for ProcessManager {
         // Nor may anything rearm a stopped connection: GNU adds a read
         // descriptor only while `p->command' is not t (src/process.c:1393-1397,
         // :3751, :6166) and `continue-process' clears it first.
+        // A wait of a thread the process's read lock excludes saw it ready and
+        // withheld it (see `ProcessIdState::lock_withheld_reads`); only a wait
+        // that the lock admits puts it back.
+        let withheld = self.read_withheld_for_lock(id);
         let enabled = enabled
+            && !withheld
             && !process_stopped_for_io(proc)
             && proc
                 .live_io()
@@ -4819,7 +4824,10 @@ impl SystemProcessExt for ProcessManager {
             }
             return;
         }
-        let wants_write = proc.input_disposition == ProcessInputDisposition::Connected
+        // GNU's `compute_write_mask` skips another thread's descriptors too
+        // (src/process.c:665-676).
+        let wants_write = !withheld
+            && proc.input_disposition == ProcessInputDisposition::Connected
             && (proc.live_io().pending_network_connect().is_some() || !proc.write_queue.is_nil());
         let event = match (enabled, wants_write) {
             (true, true) => Some(polling::Event::all(id as usize)),
@@ -8297,6 +8305,83 @@ fn advance_nonblocking_tls_handshake(
     }
 }
 
+/// Keep the processes whose read lock admits the current thread.
+fn retain_lock_admitted(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    proc_ids: &mut Vec<ProcessId>,
+) {
+    let reader = ctx.threads().current_thread_id();
+    proc_ids.retain(|id| ctx.processes().read_lock(*id).admits(reader));
+}
+
+/// GNU builds each thread's select masks without the descriptors locked to
+/// another thread (`compute_input_wait_mask` and its siblings,
+/// src/process.c:585-676), so a locked process neither wakes nor is read by a
+/// thread it excludes; its output stays in the pipe.  Here one
+/// level-triggered poller serves every waiting owner, so readiness of an
+/// excluded process can reach this wait.  Drop it, take its interest out of
+/// the poller until a wait its lock admits begins (else it would wake this
+/// wait again at once), and wake the locking owner if it is in a select so its
+/// own wait reads the output.
+fn sieve_locked_readiness(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    mut events: ProcessWaitEvents,
+) -> ProcessWaitEvents {
+    let reader = ctx.threads().current_thread_id();
+    let mut excluded: Vec<(ProcessId, u64)> = Vec::new();
+    {
+        let processes = ctx.processes();
+        let mut sieve = |ids: &mut Vec<ProcessId>| {
+            ids.retain(
+                |id| match processes.read_lock(*id).excluding_owner(reader) {
+                    None => true,
+                    Some(owner) => {
+                        excluded.push((*id, owner));
+                        false
+                    }
+                },
+            );
+        };
+        sieve(&mut events.ready_processes);
+        sieve(&mut events.writable_processes);
+    }
+    if excluded.is_empty() {
+        return events;
+    }
+    let mut owners: Vec<u64> = Vec::new();
+    for (id, owner) in excluded {
+        if ctx.processes_mut().withhold_read_for_lock(id) {
+            let accepts_output = ctx
+                .processes()
+                .get(id)
+                .is_some_and(process_filter_accepts_output);
+            ctx.processes()
+                .set_process_output_read_interest(id, accepts_output);
+        }
+        if !owners.contains(&owner) {
+            owners.push(owner);
+        }
+    }
+    for owner in owners {
+        ctx.green_wake_select_owner(owner);
+    }
+    events
+}
+
+/// A wait of the current thread begins: put back the reads withheld for a
+/// lock that now admits it (see [`sieve_locked_readiness`]).
+pub(crate) fn rearm_lock_admitted_reads(ctx: &mut neovm_eval::emacs_core::eval::Context) {
+    let reader = ctx.threads().current_thread_id();
+    for id in ctx.processes_mut().take_withheld_reads_admitting(reader) {
+        let accepts_output = ctx
+            .processes()
+            .get(id)
+            .is_some_and(process_filter_accepts_output);
+        ctx.processes()
+            .set_process_output_read_interest(id, accepts_output);
+    }
+}
+
 impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
     fn wait_while_network_process_connecting(&mut self, id: ProcessId) -> Result<(), Flow> {
         while self.processes().get(id).is_some_and(|proc| {
@@ -9256,7 +9341,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
         let target_process = request.target_process();
-        let proc_ids = request.live_processes(self.processes().live_process_ids());
+        let mut proc_ids = request.live_processes(self.processes().live_process_ids());
+        retain_lock_admitted(self, &mut proc_ids);
         let mut outcome = ProcessOutputServiceOutcome::default();
         for &pid in &proc_ids {
             match advance_nonblocking_tls_handshake(self, pid)? {
@@ -9280,7 +9366,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
         let target_process = request.target_process();
-        let proc_ids = request.live_processes(self.processes().live_process_ids());
+        let mut proc_ids = request.live_processes(self.processes().live_process_ids());
+        retain_lock_admitted(self, &mut proc_ids);
         let mut outcome = ProcessOutputServiceOutcome::default();
         for &pid in &proc_ids {
             // Post-select fallback when `wait_for_backend_events` could not
@@ -9479,6 +9566,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         events: ProcessWaitEvents,
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let events = sieve_locked_readiness(self, events);
         let target_process = request.target_process();
         let mut outcome = ProcessOutputServiceOutcome::default();
         let mut newly_ready_tls_ids = Vec::new();
@@ -9619,6 +9707,14 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         }
         match pass {
             ProcessOutputServicePass::Readiness => {
+                // GNU's select masks leave out descriptors locked to another
+                // thread (src/process.c:585-676), so this wait never reads
+                // them. `status_notify` is not masked: the StatusNotification
+                // pass drains and notifies every process (:7873-7940).
+                retain_lock_admitted(self, &mut proc_ids);
+                if proc_ids.is_empty() {
+                    return Ok(ProcessOutputServiceOutcome::default());
+                }
                 // GNU starts each select pass after `last_read_channel`
                 // (src/process.c:5975-5985). Sorting makes the cursor a stable
                 // rotation. A wait target controls completion, not read priority:
@@ -9862,7 +9958,26 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 self.sync_process_read_config_from_visible_variables();
                 let (processes, mut buffers) = self.processes_and_buffer_view_mut();
                 let accepted = processes.accept_network_server_connections(&mut buffers, pid)?;
+                // GNU `server_accept_connection` (src/process.c:5093-5097,
+                // :5137-5151): `make_process` gives the client the accepting
+                // thread, undone when the server is unlocked; the client's
+                // descriptor is locked to the server's thread, or unlocked.
+                let server_thread = self.processes().get(pid).map_or(Value::NIL, |p| p.thread);
+                let (client_thread, client_lock) = if server_thread.is_nil() {
+                    (Value::NIL, ProcessReadLock::Unlocked)
+                } else {
+                    (
+                        current_thread_handle(self.threads()),
+                        self.threads()
+                            .thread_id_from_handle(&server_thread)
+                            .map_or(ProcessReadLock::Unlocked, ProcessReadLock::Thread),
+                    )
+                };
                 for event in &accepted {
+                    if let Some(client) = self.processes_mut().get_mut(event.client_id) {
+                        client.thread = client_thread;
+                        client.read_lock = client_lock;
+                    }
                     self.setup_process_output_descriptor(event.client_id)?;
                 }
                 // The events' log/sentinel closures live only in this Rust Vec

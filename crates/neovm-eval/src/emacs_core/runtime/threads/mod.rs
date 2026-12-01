@@ -567,6 +567,7 @@ pub(crate) fn run_pending_sim_thread(
         let result = eval.apply(function, vec![]);
         let result = preserve_blocked_sim_worker(eval, thread_id, result);
         let exit_result = exit_thread_runtime(eval, thread_id, runtime_state);
+        release_dying_thread_processes(eval, thread_id);
         let thread_result = finish_make_thread_result(&mut eval.threads, thread_id, result);
         finish_sim_thread_registration(&mut eval.threads, completion_id)?;
         exit_result?;
@@ -687,6 +688,18 @@ pub(crate) fn exit_thread_runtime(
     }
     eval.sync_current_thread_buffer_state();
     resume_result
+}
+
+/// GNU `run_thread` calls `update_processes_for_thread_death` once the
+/// thread function has returned, before the thread is dead
+/// (src/thread.c:818-824, src/process.c:969-989).
+pub(crate) fn release_dying_thread_processes(
+    ctx: &mut crate::emacs_core::eval::Context,
+    thread_id: u64,
+) {
+    if let Some(thread) = ctx.threads.thread_handle(thread_id) {
+        ctx.processes_mut().release_locks_of_dying_thread(thread);
+    }
 }
 
 pub(crate) fn finish_make_thread_result(
@@ -961,6 +974,7 @@ pub(crate) fn resume_blocked_thread(
     };
     let result = settle_resumed_sim_worker(ctx, thread_id, result);
     let exit_result = exit_thread_runtime(ctx, thread_id, runtime_state);
+    release_dying_thread_processes(ctx, thread_id);
     let thread_result = finish_make_thread_result(&mut ctx.threads, thread_id, result);
     finish_sim_thread_registration(&mut ctx.threads, completion_id)?;
     exit_result?;

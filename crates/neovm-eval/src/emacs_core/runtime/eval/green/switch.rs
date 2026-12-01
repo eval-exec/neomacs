@@ -1506,6 +1506,16 @@ impl Context {
         self.green_select_turn(wait_time)
     }
 
+    /// Wake the Green owner of Lisp thread NATIVE if it waits in a select.
+    /// A wait of another thread saw output of a process locked to NATIVE
+    /// and left it unread (GNU's per-thread select masks).  Without a Green
+    /// runtime every waiter polls for itself, so there is nothing to wake.
+    pub fn green_wake_select_owner(&mut self, native: u64) {
+        if let Some(seat) = self.green_seat() {
+            seat.control.wake_select_owner(ThreadKey::from_id(native));
+        }
+    }
+
     /// Arm the next Main select park for one pending TCP connect.
     ///
     /// The scheduler tests that need this live above eval, and they must not
@@ -2907,6 +2917,7 @@ pub(super) fn run_carrier_job(
         (None, None) => Ok(Value::NIL),
     };
     let exit = outcome.as_ref().err().and_then(Flow::shutdown_request);
+    crate::emacs_core::threads::release_dying_thread_processes(&mut owner, key.id());
     // A kill-emacs is the process's, not this thread's: it is not recorded.
     let _ = crate::emacs_core::threads::finish_make_thread_result(
         &mut owner.threads,

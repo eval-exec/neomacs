@@ -1380,6 +1380,7 @@ fn run_opt_in_owner_lisp_body(
         "G5: specpdl must unwind to depth 0 before final SerialTurn::end"
     );
 
+    crate::emacs_core::threads::release_dying_thread_processes(ev, thread_id);
     if let Err(ref flow) = result {
         if let Some(shutdown) = Flow::shutdown_request(flow) {
             if control.lifecycle() != Lifecycle::Closing {

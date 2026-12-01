@@ -1154,6 +1154,12 @@ pub struct Process {
     pub inherit_coding_system_flag: bool,
     /// Attached thread object.
     pub thread: Value,
+    /// Which Lisp thread may read this process's output.  This is GNU's
+    /// per-descriptor `fd_callback_info[fd].thread` (src/process.c:
+    /// `set_proc_thread`), not the Lisp-visible `thread` slot above: GNU sets
+    /// the two independently, and a network connection names its creator in
+    /// `process-thread` while its descriptor stays unlocked.
+    pub read_lock: ProcessReadLock,
     /// Last process-window-size columns value.
     pub window_cols: Option<i64>,
     /// Last process-window-size rows value.
@@ -1304,6 +1310,51 @@ pub struct ProcessIdState {
     /// `ProcessIdState` so `ProcessManager`'s pinned size in `Context` is
     /// unchanged.
     pub(crate) read_scratch: ProcessReadScratch,
+    /// Processes whose read interest is withheld from the shared poller
+    /// because a wait of a thread their [`ProcessReadLock`] excludes saw them
+    /// ready.  GNU leaves such a descriptor out of that thread's select mask
+    /// (src/process.c:585-676); with one level-triggered poller shared by
+    /// every waiting owner, the descriptor leaves the poller until a wait the
+    /// lock admits begins, so a ready locked process neither wakes nor spins
+    /// a thread that may not read it.
+    pub(crate) lock_withheld_reads: Vec<ProcessId>,
+}
+
+/// GNU `fd_callback_info[fd].thread`: the one Lisp thread whose waits may
+/// read a process's output, or none.  GNU sets it in exactly three places:
+/// `create_process` (a subprocess, to its creator, src/process.c:2272),
+/// `set-process-thread` (:1482), and `server_accept_connection` (an accepted
+/// client, to the server's thread, :5137-5151).  `update_processes_for_thread_death`
+/// (:969-989) clears it.  Status changes are not locked: `status_notify`
+/// runs sentinels and drains a dead process's output in whichever thread
+/// waits (:7873-7940).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProcessReadLock {
+    #[default]
+    Unlocked,
+    /// Native key of the locking thread in the World's `ThreadManager`
+    /// (0 for main).
+    Thread(u64),
+}
+
+impl ProcessReadLock {
+    /// Whether a wait of the thread with native key READER may read.
+    #[inline]
+    pub fn admits(self, reader: u64) -> bool {
+        match self {
+            Self::Unlocked => true,
+            Self::Thread(owner) => owner == reader,
+        }
+    }
+
+    /// The excluded owner when READER may not read.
+    #[inline]
+    pub fn excluding_owner(self, reader: u64) -> Option<u64> {
+        match self {
+            Self::Thread(owner) if owner != reader => Some(owner),
+            Self::Unlocked | Self::Thread(_) => None,
+        }
+    }
 }
 
 /// Opaque, thread-safe handle a cross-thread producer uses to wake the blocked
@@ -3750,6 +3801,7 @@ impl ProcessManager {
                 must_force_major: std::collections::HashSet::new(),
                 armed_retired_generation: None,
                 read_scratch: ProcessReadScratch::new(),
+                lock_withheld_reads: Vec::new(),
             }),
             process_tick: 0,
             default_read_config: ProcessReadConfig::default(),
@@ -4016,6 +4068,7 @@ impl ProcessManager {
             explicit_coding_status_deferred_once: false,
             inherit_coding_system_flag: false,
             thread: Value::NIL,
+            read_lock: ProcessReadLock::Unlocked,
             window_cols: None,
             window_rows: None,
             tty_name,
@@ -4470,6 +4523,79 @@ impl ProcessManager {
     /// `HashMap` iteration order made that a coin flip instead; sorting on
     /// descending `ProcessId` is the same identity `list_processes` uses to
     /// reproduce `process-list`.
+    /// The read lock of live process ID; a missing process is unlocked.
+    #[inline]
+    pub fn read_lock(&self, id: ProcessId) -> ProcessReadLock {
+        self.processes
+            .get(&id)
+            .map_or(ProcessReadLock::Unlocked, |proc| proc.read_lock)
+    }
+
+    /// Whether ID's read interest is withheld for a lock (see
+    /// [`ProcessIdState::lock_withheld_reads`]).
+    #[inline]
+    pub fn read_withheld_for_lock(&self, id: ProcessId) -> bool {
+        self.ids.lock_withheld_reads.contains(&id)
+    }
+
+    /// Record that ID's read interest leaves the poller for its lock.
+    /// Returns false when it already had.
+    pub fn withhold_read_for_lock(&mut self, id: ProcessId) -> bool {
+        if self.read_withheld_for_lock(id) {
+            return false;
+        }
+        self.ids.lock_withheld_reads.push(id);
+        true
+    }
+
+    /// Stop withholding ID's read; true when it was withheld.
+    pub fn release_withheld_read(&mut self, id: ProcessId) -> bool {
+        let before = self.ids.lock_withheld_reads.len();
+        self.ids
+            .lock_withheld_reads
+            .retain(|withheld| *withheld != id);
+        self.ids.lock_withheld_reads.len() != before
+    }
+
+    /// Remove and return the withheld processes a wait of READER may read
+    /// again (their lock admits READER, was cleared, or they are gone).
+    pub fn take_withheld_reads_admitting(&mut self, reader: u64) -> Vec<ProcessId> {
+        if self.ids.lock_withheld_reads.is_empty() {
+            return Vec::new();
+        }
+        let processes = &self.processes;
+        let mut admitted = Vec::new();
+        self.ids.lock_withheld_reads.retain(|id| {
+            let keep = processes
+                .get(id)
+                .is_some_and(|proc| !proc.read_lock.admits(reader));
+            if !keep {
+                admitted.push(*id);
+            }
+            keep
+        });
+        admitted
+    }
+
+    /// GNU `update_processes_for_thread_death` (src/process.c:969-989): every
+    /// process whose Lisp-visible thread is DYING loses both its thread and
+    /// its descriptor lock.  The test is the Lisp slot, as in GNU, so an
+    /// accepted client whose slot names the accepting thread is unlocked when
+    /// that thread ends even though its descriptor was locked to the server's.
+    /// A withheld read is re-armed by the next wait that the cleared lock
+    /// admits.
+    pub fn release_locks_of_dying_thread(&mut self, dying: Value) {
+        if dying.is_nil() {
+            return;
+        }
+        for proc in self.processes.values_mut() {
+            if proc.thread == dying {
+                proc.thread = Value::NIL;
+                proc.read_lock = ProcessReadLock::Unlocked;
+            }
+        }
+    }
+
     pub fn live_process_ids(&self) -> Vec<ProcessId> {
         let mut ids: Vec<ProcessId> = self
             .processes

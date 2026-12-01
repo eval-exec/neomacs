@@ -4071,6 +4071,22 @@ impl Control {
         self.notify_select();
     }
 
+    /// Make KEY runnable if, and only if, it waits in a Baton select.
+    ///
+    /// Readiness of a process locked to KEY reached another owner's wait,
+    /// which leaves it unread; KEY's own wait reads it.  A join, mutex or
+    /// condition wait is not ended by process output (GNU wakes only the
+    /// select of the locking thread, src/process.c:585-676).
+    pub(crate) fn wake_select_owner(&self, key: ThreadKey) {
+        let mut state = self.state();
+        if !matches!(state.waits.get(&key), Some(Wait::Select { .. })) {
+            return;
+        }
+        Self::wake_locked(&mut state, key);
+        drop(state);
+        self.notify_select();
+    }
+
     /// Make every thread waiting for WAIT runnable (a mutex release, a
     /// notification to all, a thread's end).
     pub(crate) fn wake_waiting_for(&self, wait: Wait) -> usize {

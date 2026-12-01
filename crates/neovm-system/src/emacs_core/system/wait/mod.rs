@@ -1935,6 +1935,10 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         request: &WaitRequest,
         wait_time: Duration,
     ) -> Result<WaitBlockActivity, Flow> {
+        // GNU computes this thread's select masks afresh for each select
+        // (src/process.c:585-676): reads that a wait of another thread
+        // withheld for a lock that admits this one go back into the poller.
+        super::process::types::rearm_lock_admitted_reads(self);
         // GNU `thread_select`: other Lisp threads run during the wait.
         let wait_time = match self.green_select_switch(wait_time)? {
             neovm_eval::emacs_core::eval::SelectTurn::Switched => {
