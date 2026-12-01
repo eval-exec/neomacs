@@ -1219,14 +1219,29 @@ impl GraphicalFaceRequest {
         }
     }
 
-    fn supported_by(&self, host: &dyn super::display_host::DisplayHost) -> bool {
+    /// Whether the renderer supports the request, asked where the display
+    /// host is (main directly, a hosted Green worker over the font hop,
+    /// S3b.1 class 1b-vi). A quit during the hop is the `Err`.
+    fn supported_where_hosted(
+        &self,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
+    ) -> Result<bool, Flow> {
+        use neovm_eval::emacs_core::eval::font_host::{
+            FontHostReply, FontHostRequest, graphical_face_attribute_repr,
+        };
         match self {
-            Self::None => true,
-            Self::SameAsDefault => false,
-            Self::Different { required } => required
-                .iter()
-                .copied()
-                .all(|attribute| host.supports_graphical_face_attribute(attribute)),
+            Self::None => Ok(true),
+            Self::SameAsDefault => Ok(false),
+            Self::Different { required } => Ok(matches!(
+                eval.font_host_reply(FontHostRequest::SupportsFaceAttributes(
+                    required
+                        .iter()
+                        .copied()
+                        .map(graphical_face_attribute_repr)
+                        .collect(),
+                ))?,
+                Some(FontHostReply::Supported(true))
+            )),
         }
     }
 
@@ -1274,7 +1289,7 @@ pub fn builtin_display_supports_face_attributes_p(
     let requested_attributes = crate::face::Face::from_plist("anonymous", &attributes);
     let requested_face = default_face.merge(&requested_attributes);
     let graphical_request = GraphicalFaceRequest::from_faces(&default_face, &requested_attributes);
-    let host = match backend {
+    match backend {
         FrameFaceBackend::TextTerminal => {
             return Ok(Value::bool_val(tty_supports_face_attributes_p(
                 &default_face,
@@ -1282,14 +1297,13 @@ pub fn builtin_display_supports_face_attributes_p(
             )));
         }
         FrameFaceBackend::WindowSystem => {
-            let Some(host) = eval.display_host.as_mut() else {
+            if !eval.has_frame_host_route() {
                 return Ok(Value::NIL);
-            };
-            host
+            }
         }
-    };
+    }
 
-    if !graphical_request.supported_by(&**host) {
+    if !graphical_request.supported_where_hosted(eval)? {
         return Ok(Value::NIL);
     }
 
@@ -1303,20 +1317,21 @@ pub fn builtin_display_supports_face_attributes_p(
         return Ok(Value::bool_val(graphical_request.was_requested()));
     }
 
-    let default_font = host
-        .resolve_frame_font(
-            frame_id,
-            super::display_host::FrameFontRequest::from_face(default_face),
-        )
-        .ok()
-        .flatten();
-    let requested_font = host
-        .resolve_frame_font(
-            frame_id,
-            super::display_host::FrameFontRequest::from_face(requested_face),
-        )
-        .ok()
-        .flatten();
+    // A host refusal is "no font", as the direct calls' `.ok()` were.
+    let default_font = super::font::frame_font_for_request(
+        eval,
+        frame_id,
+        super::display_host::FrameFontRequest::from_face(default_face),
+    )?
+    .ok()
+    .flatten();
+    let requested_font = super::font::frame_font_for_request(
+        eval,
+        frame_id,
+        super::display_host::FrameFontRequest::from_face(requested_face),
+    )?
+    .ok()
+    .flatten();
     let supported = match (default_font, requested_font) {
         // Native materialization may allocate a fresh `ResolvedFontId` for each
         // request even when both requests opened the same exact font. GNU

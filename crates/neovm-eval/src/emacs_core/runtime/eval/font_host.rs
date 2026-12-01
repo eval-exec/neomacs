@@ -17,7 +17,8 @@
 use super::Context;
 use super::protocol::{DisplayHost, FontOpeningSize, PositiveFontScalar, SystemFontRole};
 pub use crate::host_effect::font_host::{
-    FontCoverageRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr, OtfSideRepr,
+    FontCoverageRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
+    GraphicalFaceAttributeRepr, OtfSideRepr,
 };
 use neovm_value::display_vocab::FrameId;
 use neovm_value::error::{Flow, signal};
@@ -170,6 +171,16 @@ pub(crate) fn perform_font_host(
                 Err(message) => FontHostReply::HostError(message),
             }
         }
+        FontHostRequest::SupportsFaceAttributes(attributes) => {
+            let mut supported = true;
+            for attribute in attributes {
+                let Some(attribute) = graphical_face_attribute_from_repr(attribute) else {
+                    return FontHostReply::HostError("invalid face attribute".to_owned());
+                };
+                supported &= host.supports_graphical_face_attribute(attribute);
+            }
+            FontHostReply::Supported(supported)
+        }
         FontHostRequest::PointPixels { points_bits } => {
             match host.font_open_point_pixels(f64::from_bits(points_bits)) {
                 Ok(pixels) => FontHostReply::PointPixels(pixels),
@@ -218,6 +229,45 @@ const _: fn(&mut dyn DisplayHost, FontHostRequest) -> FontHostReply = perform_fo
 
 static_assertions::assert_impl_all!(FontHostRequest: Send, Clone);
 static_assertions::assert_impl_all!(FontHostReply: Send, Clone);
+
+/// `GraphicalFaceAttribute` as plain data for the font hop.
+pub fn graphical_face_attribute_repr(
+    attribute: super::GraphicalFaceAttribute,
+) -> GraphicalFaceAttributeRepr {
+    use super::GraphicalFaceAttribute as A;
+    match attribute {
+        A::Foreground => GraphicalFaceAttributeRepr::Foreground,
+        A::Background => GraphicalFaceAttributeRepr::Background,
+        A::DistantForeground => GraphicalFaceAttributeRepr::DistantForeground,
+        A::Stipple => GraphicalFaceAttributeRepr::Stipple,
+        A::Underline(style) => GraphicalFaceAttributeRepr::Underline(style.gnu_code()),
+        A::Overline => GraphicalFaceAttributeRepr::Overline,
+        A::StrikeThrough => GraphicalFaceAttributeRepr::StrikeThrough,
+        A::Box => GraphicalFaceAttributeRepr::Box,
+        A::InverseVideo => GraphicalFaceAttributeRepr::InverseVideo,
+        A::Extend => GraphicalFaceAttributeRepr::Extend,
+    }
+}
+
+fn graphical_face_attribute_from_repr(
+    attribute: GraphicalFaceAttributeRepr,
+) -> Option<super::GraphicalFaceAttribute> {
+    use super::GraphicalFaceAttribute as A;
+    Some(match attribute {
+        GraphicalFaceAttributeRepr::Foreground => A::Foreground,
+        GraphicalFaceAttributeRepr::Background => A::Background,
+        GraphicalFaceAttributeRepr::DistantForeground => A::DistantForeground,
+        GraphicalFaceAttributeRepr::Stipple => A::Stipple,
+        GraphicalFaceAttributeRepr::Underline(code) => A::Underline(
+            neomacs_display_protocol::UnderlineStyle::from_gnu_code(code)?,
+        ),
+        GraphicalFaceAttributeRepr::Overline => A::Overline,
+        GraphicalFaceAttributeRepr::StrikeThrough => A::StrikeThrough,
+        GraphicalFaceAttributeRepr::Box => A::Box,
+        GraphicalFaceAttributeRepr::InverseVideo => A::InverseVideo,
+        GraphicalFaceAttributeRepr::Extend => A::Extend,
+    })
+}
 
 pub fn opening_size_repr(size: FontOpeningSize) -> FontOpeningSizeRepr {
     match size {

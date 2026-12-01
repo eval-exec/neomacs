@@ -153,6 +153,16 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             glyph_code: Some(68),
         }))
     }
+    fn supports_graphical_face_attribute(
+        &self,
+        attribute: neovm_eval::emacs_core::eval::GraphicalFaceAttribute,
+    ) -> bool {
+        // An underline and a box render; a strike-through does not.
+        !matches!(
+            attribute,
+            neovm_eval::emacs_core::eval::GraphicalFaceAttribute::StrikeThrough
+        )
+    }
     fn open_font_entity(
         &mut self,
         request: neovm_eval::emacs_core::eval::FontOpenEntityRequest,
@@ -191,7 +201,13 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         use neovm_eval::emacs_core::eval::FrameFontSize;
         self.state.frame_queries.borrow_mut().push(query.clone());
-        if query.family.as_deref() != Some("Neo Mono") {
+        // Neo Mono is also what an unnamed or other family falls back to;
+        // "Absent" (and "Absent-N") opens nothing.
+        if query
+            .family
+            .as_deref()
+            .is_some_and(|family| family.starts_with("Absent"))
+        {
             return Ok(None);
         }
         // Points open at 96 dpi; the default size is 13 px.
@@ -626,4 +642,41 @@ fn a_quit_during_a_workers_open_font_hop_is_delivered() {
     assert_eq!(eval(&mut ev, form), "quit-delivered");
     // The interruption settled exactly one hop, and nothing was cached.
     assert_eq!(eval(&mut ev, form), "(answered 20)");
+}
+
+/// S3b.1 class 1b-vi: `display-supports-face-attributes-p` on a GUI frame
+/// (GNU `gui_supports_face_attributes_p`, xfaces.c) asks the renderer for the
+/// requested features and opens the default and requested fonts; a worker
+/// answers as main does.
+const FACE_SUPPORT: &str = "(progn \
+      (list (display-supports-face-attributes-p '(:underline t)) \
+            (display-supports-face-attributes-p '(:strike-through t)) \
+            (display-supports-face-attributes-p '(:height 200)) \
+            (display-supports-face-attributes-p '(:family \"Absent\"))))";
+
+#[test]
+fn a_workers_display_supports_face_attributes_matches_main() {
+    let on_main = on_fresh_main(FACE_SUPPORT).0;
+    assert_eq!(
+        on_main, "(t nil t nil)",
+        "renderer feature yes/no, a different opened font, no font"
+    );
+    let (mut ev, _state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(FACE_SUPPORT)), on_main);
+}
+
+/// A quit while a worker's feature query waits on main is delivered.
+#[test]
+fn a_quit_during_a_workers_face_support_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let form = "(thread-join (make-thread (lambda () \
+                  (condition-case nil \
+                      (list 'answered (display-supports-face-attributes-p '(:underline t))) \
+                    (quit 'quit-delivered)))))";
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    assert_eq!(eval(&mut ev, form), "(answered t)");
 }

@@ -437,6 +437,22 @@ pub enum OpenedEntityPayload {}
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
 
+/// A renderer-owned face feature (`GraphicalFaceAttribute`) as plain data;
+/// an underline carries its GNU style code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicalFaceAttributeRepr {
+    Foreground,
+    Background,
+    DistantForeground,
+    Stipple,
+    Underline(u8),
+    Overline,
+    StrikeThrough,
+    Box,
+    InverseVideo,
+    Extend,
+}
+
 /// A font's character coverage, as plain data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontCoverageRepr {
@@ -471,6 +487,9 @@ pub enum FontHostRequest {
     ResolveFrameFont(Encoded<FrameFontRequestPayload>),
     /// `open-font`'s point size as the frame's pixel operand (class 1b-v).
     PointPixels { points_bits: u64 },
+    /// Whether the renderer supports every one of these face features
+    /// (`display-supports-face-attributes-p`).
+    SupportsFaceAttributes(Vec<GraphicalFaceAttributeRepr>),
     /// `open-font`: open entity HANDLE at SIZE (class 1b-v).
     OpenEntity {
         frame: u64,
@@ -510,6 +529,8 @@ pub enum FontHostReply {
     FrameFont(Option<Encoded<FrameFontMatchPayload>>),
     /// The pixel operand for a `PointPixels` request, if the frame has one.
     PointPixels(Option<i64>),
+    /// The answer to `SupportsFaceAttributes`.
+    Supported(bool),
     /// What an `OpenEntity` request opened, if anything.
     OpenedEntity(Option<Encoded<OpenedEntityPayload>>),
     HostError(String),
