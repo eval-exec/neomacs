@@ -83,17 +83,16 @@ fn assert_native_scroll_contract(result: &GuiRunResult) {
                 .unwrap()
                 .iter()
                 .any(|window| {
-                    // Protocol offsets are zero-based; Lisp positions start at one.
-                    window["window_start"]
-                        .as_u64()
-                        .and_then(|start| start.checked_add(1))
-                        == state["final-start"].as_u64()
+                    // WindowInfo::window_start carries 1-based Lisp character
+                    // positions, matching `(window-start)`.
+                    window["window_start"].as_u64() == state["final-start"].as_u64()
                         && window["buffer_size"]
                             .as_u64()
                             .is_some_and(|size| size > 1_000_000)
                 })
         }),
-        "native snapshot did not contain the final rich viewport"
+        "native snapshot did not contain the final rich viewport (final-start={}): {snapshot}",
+        state["final-start"]
     );
     let pixels = image::open(&result.artifacts.png).unwrap().to_rgba8();
     let first = pixels.get_pixel(0, 0);

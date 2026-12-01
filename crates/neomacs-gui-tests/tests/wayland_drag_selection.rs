@@ -49,6 +49,7 @@ delegate_noop!(State: ignore ZwlrVirtualPointerManagerV1);
 delegate_noop!(State: ignore ZwlrVirtualPointerV1);
 
 struct VirtualPointer {
+    connection: Connection,
     pointer: ZwlrVirtualPointerV1,
     queue: EventQueue<State>,
     clock: u32,
@@ -63,9 +64,39 @@ impl VirtualPointer {
         let pointer = manager.create_virtual_pointer(None, &qh, ());
         queue.roundtrip(&mut State).unwrap();
         Self {
+            connection,
             pointer,
             queue,
             clock: 1,
+        }
+    }
+
+    fn flush_blocking(&self) {
+        use std::os::fd::{AsFd, AsRawFd};
+
+        let cap = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+        loop {
+            match self.queue.flush() {
+                Ok(()) => return,
+                Err(wayland_client::backend::WaylandError::Io(err))
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    cap.assert_not_expired("flushing virtual-pointer Wayland motion burst");
+                    let mut pfd = libc::pollfd {
+                        fd: self.connection.as_fd().as_raw_fd(),
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    // SAFETY: `pfd` points to one valid `pollfd` for the duration of `poll`.
+                    unsafe {
+                        libc::poll(&mut pfd, 1, 50);
+                    }
+                }
+                Err(err) => panic!("Wayland virtual pointer flush failed: {err:?}"),
+            }
         }
     }
 
@@ -77,7 +108,7 @@ impl VirtualPointer {
         if roundtrip {
             self.queue.roundtrip(&mut State).unwrap();
         } else {
-            self.queue.flush().unwrap();
+            self.flush_blocking();
         }
     }
 
