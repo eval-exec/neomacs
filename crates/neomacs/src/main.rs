@@ -2812,31 +2812,35 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         frame_id: FrameId,
         request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
+        self.resolve_frame_font_query(neovm_core::emacs_core::eval::FrameFontQuery::from_request(
+            frame_id, &request,
+        ))
+    }
+
+    fn resolve_frame_font_query(
+        &mut self,
+        query: neovm_core::emacs_core::eval::FrameFontQuery,
+    ) -> Result<Option<ResolvedFrameFont>, String> {
         // Every frame in this host shares one frontend/display connection.
         // Its logical point policy is therefore shared just like GNU's
         // display-level FRAME_RES; backing/device scale remains frame-local
         // and is applied later by the renderer.
         let font_sizing = self.font_sizing;
-        let face = request.face();
-        let requested_family_storage = face.family_runtime_string_owned();
-        let requested_family = requested_family_storage.as_deref().unwrap_or("Monospace");
-        let requested_weight = face.weight.unwrap_or(FontWeight::NORMAL).css_weight();
-        let requested_slant = face.slant.unwrap_or(neovm_core::face::FontSlant::Normal);
-        let requested_width = face.width.unwrap_or(neovm_core::face::FontWidth::Normal);
-        let foundry = face
-            .foundry
-            .as_ref()
-            .and_then(|value| value.as_lisp_string())
-            .map(|value| neovm_core::emacs_core::emacs_char::to_utf8_lossy(value.as_bytes()));
-        let Some(font_size) = font_sizing.font_size_px_for_request(request.size()) else {
+        let frame_id = query.frame_id;
+        let requested_family = query.family.as_deref().unwrap_or("Monospace");
+        let requested_weight = query.weight.unwrap_or(FontWeight::NORMAL).css_weight();
+        let requested_slant = query.slant.unwrap_or(neovm_core::face::FontSlant::Normal);
+        let requested_width = query.width.unwrap_or(neovm_core::face::FontWidth::Normal);
+        let foundry = query.foundry.as_deref();
+        let Some(font_size) = font_sizing.font_size_px_for_request(query.size) else {
             return Ok(None);
         };
         let pixel_size = (font_size.get().round() as u32).max(1);
         let metrics = self.synchronized_font_metrics();
-        let selected = if request.selection() == FrameFontSelection::FontSpecification {
+        let selected = if query.selection == FrameFontSelection::FontSpecification {
             // An absent family retains this host's existing Monospace default;
             // the request does not yet carry the old lface's inherited context.
-            let query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(
+            let entity_query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(
                 neomacs_layout_engine::font_backend::FontFamilyName::new(requested_family),
             )
             .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
@@ -2844,12 +2848,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .with_slant(requested_slant)
             .with_width(requested_width);
             metrics
-                .resolve_font_entity(&query)
+                .resolve_font_entity(&entity_query)
                 .and_then(|entity| metrics.open_platform_match_font(&entity.matched, pixel_size))
         } else {
             metrics.open_face_font(
                 requested_family,
-                foundry.as_deref(),
+                foundry,
                 requested_weight,
                 requested_slant,
                 requested_width,
@@ -2863,7 +2867,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             font_sizing.face_height_tenths_for_layout_pixels(font.metrics.pixel_size.max(1));
         tracing::debug!(
             frame_id = frame_id.0,
-            requested_size = ?request.size(),
+            requested_size = ?query.size,
             realized_pixel_size = font.metrics.pixel_size,
             height_tenths,
             "resolved frame-local font geometry"

@@ -420,6 +420,15 @@ pub enum CharFontRequestPayload {}
 #[derive(Debug)]
 pub enum CharFontMatchPayload {}
 
+/// Marker: an `Encoded` frame-font request (`set-frame-font`, a face's
+/// `:font`, class 1b-iv).
+#[derive(Debug)]
+pub enum FrameFontRequestPayload {}
+
+/// Marker: an `Encoded` resolved frame font.
+#[derive(Debug)]
+pub enum FrameFontMatchPayload {}
+
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -454,6 +463,8 @@ pub enum FontHostRequest {
     Coverage(Encoded<CoverageRequestPayload>),
     /// The font for one character of one face (class 1b-iii).
     ResolveForChar(Encoded<CharFontRequestPayload>),
+    /// The font a frame or face font request opens (class 1b-iv).
+    ResolveFrameFont(Encoded<FrameFontRequestPayload>),
 }
 
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
@@ -482,6 +493,8 @@ pub enum FontHostReply {
     Coverage(FontCoverageRepr),
     /// The match for a `ResolveForChar` request, if any.
     CharMatch(Option<Encoded<CharFontMatchPayload>>),
+    /// The font for a `ResolveFrameFont` request, if any.
+    FrameFont(Option<Encoded<FrameFontMatchPayload>>),
     HostError(String),
 }
 

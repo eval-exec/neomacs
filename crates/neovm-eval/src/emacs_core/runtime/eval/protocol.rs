@@ -281,6 +281,37 @@ impl CharFontQuery {
     }
 }
 
+/// A frame-font request with the face's font attributes read (no Lisp
+/// values): what `resolve_frame_font` reads from its `FrameFontRequest`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameFontQuery {
+    pub frame_id: FrameId,
+    pub family: Option<String>,
+    pub foundry: Option<String>,
+    pub weight: Option<neovm_value::display_vocab::FontWeight>,
+    pub slant: Option<neovm_value::display_vocab::FontSlant>,
+    pub width: Option<neovm_value::display_vocab::FontWidth>,
+    pub size: FrameFontSize,
+    pub selection: FrameFontSelection,
+}
+
+impl FrameFontQuery {
+    /// The query REQUEST for FRAME_ID asks.
+    pub fn from_request(frame_id: FrameId, request: &FrameFontRequest) -> Self {
+        let face = request.face();
+        Self {
+            frame_id,
+            family: face.family_runtime_string_owned(),
+            foundry: face.foundry_runtime_string_owned(),
+            weight: face.weight,
+            slant: face.slant,
+            width: face.width,
+            size: request.size(),
+            selection: request.selection(),
+        }
+    }
+}
+
 /// Coverage queries inspect one font, never a fontset or fallback chain.
 #[derive(Clone, Debug)]
 pub enum FontCoverageTarget {
@@ -637,6 +668,15 @@ pub trait DisplayHost {
         &mut self,
         _frame_id: FrameId,
         _request: FrameFontRequest,
+    ) -> Result<Option<ResolvedFrameFont>, String> {
+        Ok(None)
+    }
+    /// [`Self::resolve_frame_font`] with the face's font attributes already
+    /// read (S3b.1 class 1b-iv); a routed request carries no face `Value`.
+    /// Hosts that implement one implement both.
+    fn resolve_frame_font_query(
+        &mut self,
+        _query: FrameFontQuery,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         Ok(None)
     }

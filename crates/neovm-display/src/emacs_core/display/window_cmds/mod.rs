@@ -4574,7 +4574,7 @@ pub fn builtin_window_body_height(
         args.first(),
         crate::emacs_core::window_cmds::WindowDomain::Live,
     )?;
-    let remapped = remapped_window_body_cell_size(eval, fid, unit);
+    let remapped = remapped_window_body_cell_size(eval, fid, unit)?;
     window_body_height_for_window(
         &eval.frame_manager(),
         &eval.edit.buffers,
@@ -4608,15 +4608,18 @@ fn remapped_window_body_cell_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
     unit: WindowBodyUnit,
-) -> Option<WindowBodyCellSize> {
+) -> Result<Option<WindowBodyCellSize>, Flow> {
     if unit != WindowBodyUnit::RemappedChars {
-        return None;
+        return Ok(None);
     }
-    let font = super::font::resolve_current_buffer_remapped_default_face_font(eval, fid)?;
-    Some(WindowBodyCellSize::new(
+    let Some(font) = super::font::resolve_current_buffer_remapped_default_face_font(eval, fid)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(WindowBodyCellSize::new(
         font.font.char_width(),
         font.font.line_height(),
-    ))
+    )))
 }
 
 /// Logical body dimensions for GNU window-change records, without Lisp or
@@ -4671,7 +4674,7 @@ pub fn builtin_window_body_width(
         args.first(),
         crate::emacs_core::window_cmds::WindowDomain::Live,
     )?;
-    let remapped = remapped_window_body_cell_size(eval, fid, unit);
+    let remapped = remapped_window_body_cell_size(eval, fid, unit)?;
     let window = get_leaf(&eval.frame_manager(), fid, wid)?;
     let pixels = match published_window_regions(&eval.frame_manager(), fid, wid)? {
         Some(regions) => published_geometry(regions.text_body_width_pixels())?,

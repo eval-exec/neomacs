@@ -19,7 +19,8 @@ use self::interactive_registry::InteractiveRegistry;
 use self::keymap_lookup::{list_keymap_define, list_keymap_set_parent, make_sparse_list_keymap};
 use self::protocol::tty_host::TtyFrameHostFactory;
 pub use self::protocol::{
-    CharFontQuery, DisplayHost, FrameFontRequest, FrameFontSelection, SymbolFontPolicyInputs,
+    CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
+    SymbolFontPolicyInputs,
 };
 pub use self::protocol::{
     FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,

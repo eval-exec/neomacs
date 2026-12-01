@@ -2482,7 +2482,7 @@ pub fn builtin_modify_frame_parameters(
                                 }
                                 let resolution = super::font::resolve_live_frame_font_request(
                                     eval, fid, &pair_cdr,
-                                );
+                                )?;
                                 if pair_cdr.is_string()
                                     && resolution.font_value == pair_cdr
                                     && !super::font::is_font_object(&resolution.font_value)

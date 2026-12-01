@@ -151,6 +151,25 @@ pub(crate) fn perform_font_host(
                 Err(message) => FontHostReply::HostError(message),
             }
         }
+        FontHostRequest::ResolveFrameFont(encoded) => {
+            let query = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire.into_query(),
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(query) = query else {
+                return FontHostReply::HostError("invalid frame font request".to_owned());
+            };
+            match host.resolve_frame_font_query(query) {
+                Ok(Some(resolved)) => match crate::host_effect::encoded::encode(
+                    &FrameFontMatchWire::from_resolved(&resolved),
+                ) {
+                    Ok(encoded) => FontHostReply::FrameFont(Some(encoded)),
+                    Err(message) => FontHostReply::HostError(message),
+                },
+                Ok(None) => FontHostReply::FrameFont(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
         FontHostRequest::OpeningPixelSize(size) => match opening_size_from_repr(size) {
             Some(size) => match host.font_opening_pixel_size(size) {
                 Ok(pixels) => FontHostReply::PixelSize(pixels),
@@ -698,21 +717,19 @@ impl CharFontRequestWire {
     }
 }
 
-/// `ResolvedFontMatch` on the encoded wire: the resolved font itself
+/// `ResolvedOpenedFont` on the encoded wire: the resolved font itself
 /// (serde) plus the opened-font facts.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CharFontMatchWire {
+struct OpenedFontWire {
     resolved: neomacs_display_protocol::font::ResolvedFont,
     foundry: Option<WireText>,
     slant: u16,
     metrics: [i64; 7],
     capability: Option<(OtfSideRepr, OtfSideRepr)>,
-    glyph_code: Option<u32>,
 }
 
-impl CharFontMatchWire {
-    fn from_match(matched: &super::ResolvedFontMatch) -> Self {
-        let font = &matched.font;
+impl OpenedFontWire {
+    fn from_opened(font: &super::ResolvedOpenedFont) -> Self {
         let probe = &font.metrics;
         Self {
             resolved: font.resolved.clone(),
@@ -731,12 +748,10 @@ impl CharFontMatchWire {
                 .capability
                 .as_ref()
                 .map(|capability| (capability.gsub.clone(), capability.gpos.clone())),
-            glyph_code: matched.glyph_code,
         }
     }
 
-    /// The match on the requesting owner; `None` for a damaged payload.
-    pub fn into_match(self) -> Option<super::ResolvedFontMatch> {
+    fn into_opened(self) -> Option<super::ResolvedOpenedFont> {
         let [
             pixel_size,
             height,
@@ -746,25 +761,150 @@ impl CharFontMatchWire {
             space_width,
             average_width,
         ] = self.metrics;
-        Some(super::ResolvedFontMatch {
-            font: super::ResolvedOpenedFont {
-                resolved: self.resolved,
-                foundry: self.foundry.map(WireText::into_lisp),
-                slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(self.slant)?,
-                metrics: super::FontPxProbeResult {
-                    pixel_size: u32::try_from(pixel_size).ok()?,
-                    height: i32::try_from(height).ok()?,
-                    ascent: i32::try_from(ascent).ok()?,
-                    descent: i32::try_from(descent).ok()?,
-                    max_width: i32::try_from(max_width).ok()?,
-                    space_width: i32::try_from(space_width).ok()?,
-                    average_width: i32::try_from(average_width).ok()?,
-                },
-                capability: self
-                    .capability
-                    .map(|(gsub, gpos)| super::FontOtfCapability { gsub, gpos }),
+        Some(super::ResolvedOpenedFont {
+            resolved: self.resolved,
+            foundry: self.foundry.map(WireText::into_lisp),
+            slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(self.slant)?,
+            metrics: super::FontPxProbeResult {
+                pixel_size: u32::try_from(pixel_size).ok()?,
+                height: i32::try_from(height).ok()?,
+                ascent: i32::try_from(ascent).ok()?,
+                descent: i32::try_from(descent).ok()?,
+                max_width: i32::try_from(max_width).ok()?,
+                space_width: i32::try_from(space_width).ok()?,
+                average_width: i32::try_from(average_width).ok()?,
             },
+            capability: self
+                .capability
+                .map(|(gsub, gpos)| super::FontOtfCapability { gsub, gpos }),
+        })
+    }
+}
+
+/// `ResolvedFontMatch` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CharFontMatchWire {
+    font: OpenedFontWire,
+    glyph_code: Option<u32>,
+}
+
+impl CharFontMatchWire {
+    fn from_match(matched: &super::ResolvedFontMatch) -> Self {
+        Self {
+            font: OpenedFontWire::from_opened(&matched.font),
+            glyph_code: matched.glyph_code,
+        }
+    }
+
+    /// The match on the requesting owner; `None` for a damaged payload.
+    pub fn into_match(self) -> Option<super::ResolvedFontMatch> {
+        Some(super::ResolvedFontMatch {
+            font: self.font.into_opened()?,
             glyph_code: self.glyph_code,
+        })
+    }
+}
+
+/// `FrameFontSize` on the encoded wire (scalars as `f64::to_bits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum FrameFontSizeWire {
+    Default,
+    Pixels(u32),
+    Points(u64),
+    Relative(u64),
+}
+
+/// A frame-font request (`FrameFontQuery`) on the encoded wire (class 1b-iv).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FrameFontRequestWire {
+    frame: u64,
+    family: Option<String>,
+    foundry: Option<String>,
+    weight: Option<u16>,
+    slant: Option<u16>,
+    width: Option<u16>,
+    size: FrameFontSizeWire,
+    font_specification: bool,
+}
+
+impl FrameFontRequestWire {
+    pub fn new(query: &super::FrameFontQuery) -> Self {
+        use super::protocol::FrameFontSize;
+        Self {
+            frame: query.frame_id.0,
+            family: query.family.clone(),
+            foundry: query.foundry.clone(),
+            weight: weight_code(query.weight),
+            slant: query.slant.map(|slant| slant.gnu_numeric()),
+            width: query.width.map(|width| width.gnu_numeric()),
+            size: match query.size {
+                FrameFontSize::Default => FrameFontSizeWire::Default,
+                FrameFontSize::Pixels(pixels) => FrameFontSizeWire::Pixels(pixels.get()),
+                FrameFontSize::Points(points) => FrameFontSizeWire::Points(points.get().to_bits()),
+                FrameFontSize::Relative(scale) => {
+                    FrameFontSizeWire::Relative(scale.get().to_bits())
+                }
+            },
+            font_specification: query.selection == super::FrameFontSelection::FontSpecification,
+        }
+    }
+
+    fn into_query(self) -> Option<super::FrameFontQuery> {
+        use super::protocol::FrameFontSize;
+        Some(super::FrameFontQuery {
+            frame_id: FrameId(self.frame),
+            family: self.family,
+            foundry: self.foundry,
+            weight: weight_from(self.weight),
+            slant: code_from(
+                self.slant,
+                neovm_value::display_vocab::FontSlant::from_gnu_numeric,
+            )?,
+            width: code_from(
+                self.width,
+                neovm_value::display_vocab::FontWidth::from_gnu_numeric,
+            )?,
+            size: match self.size {
+                FrameFontSizeWire::Default => FrameFontSize::Default,
+                FrameFontSizeWire::Pixels(pixels) => {
+                    FrameFontSize::Pixels(NonZeroU32::new(pixels)?)
+                }
+                FrameFontSizeWire::Points(bits) => {
+                    FrameFontSize::Points(PositiveFontScalar::new(f64::from_bits(bits))?)
+                }
+                FrameFontSizeWire::Relative(bits) => {
+                    FrameFontSize::Relative(PositiveFontScalar::new(f64::from_bits(bits))?)
+                }
+            },
+            selection: if self.font_specification {
+                super::FrameFontSelection::FontSpecification
+            } else {
+                super::FrameFontSelection::FacePreferences
+            },
+        })
+    }
+}
+
+/// `ResolvedFrameFont` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FrameFontMatchWire {
+    font: OpenedFontWire,
+    height_tenths: i32,
+}
+
+impl FrameFontMatchWire {
+    fn from_resolved(resolved: &super::ResolvedFrameFont) -> Self {
+        Self {
+            font: OpenedFontWire::from_opened(&resolved.font),
+            height_tenths: resolved.height_tenths,
+        }
+    }
+
+    /// The frame font on the requesting owner; `None` for a damaged payload.
+    pub fn into_resolved(self) -> Option<super::ResolvedFrameFont> {
+        Some(super::ResolvedFrameFont {
+            font: self.font.into_opened()?,
+            height_tenths: self.height_tenths,
         })
     }
 }

@@ -4367,7 +4367,7 @@ pub fn builtin_internal_set_lisp_face_attribute(
                             eval,
                             target.reference_frame(),
                             &canonical_value,
-                        )
+                        )?
                         .map_err(|unavailable| {
                             signal(
                                 "error",

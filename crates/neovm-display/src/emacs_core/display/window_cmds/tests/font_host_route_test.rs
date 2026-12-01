@@ -18,6 +18,7 @@ struct Catalog {
     fail_families: Cell<bool>,
     fail_coverage: Cell<bool>,
     policy: RefCell<Option<neovm_eval::emacs_core::eval::SymbolFontPolicyInputs>>,
+    frame_queries: RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>,
 }
 
 struct CatalogHost {
@@ -144,53 +145,42 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         &mut self,
         query: neovm_eval::emacs_core::eval::CharFontQuery,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, String> {
-        use neomacs_display_protocol::font::{
-            FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont,
-            ResolvedFontId, ResolvedFontIdentity,
-        };
         if query.character.code() != u32::from('a') {
             return Ok(None);
         }
-        let asset = FontFileAsset::new("/fonts/neo-mono.ttf", 0).expect("asset");
         Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontMatch {
-            font: neovm_eval::emacs_core::eval::ResolvedOpenedFont {
-                resolved: ResolvedFont {
-                    id: ResolvedFontId(11),
-                    identity: ResolvedFontIdentity::from_file(
-                        "/fonts/neo-mono.ttf",
-                        0,
-                        Some("NeoMono".to_string()),
-                    ),
-                    replay: FontReplay::Swash {
-                        asset: FontOutlineAsset::File(asset),
-                    },
-                    family: "Neo Mono".to_string(),
-                    full_name: None,
-                    postscript_name: Some("NeoMono".to_string()),
-                    weight: 400,
-                    slant: FontSlantKind::Normal,
-                    width: 5,
-                    pixel_size: 13.0,
-                    ascent_px: 10.5,
-                    descent_px: 2.5,
-                    space_advance_px: 7.0,
-                    glyph_advance: Default::default(),
-                    spacing: Some(100),
-                },
-                foundry: Some(LispString::new("neo".to_owned(), false)),
-                slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100).unwrap(),
-                metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
-                    pixel_size: 13,
-                    height: 16,
-                    ascent: 12,
-                    descent: 4,
-                    max_width: 9,
-                    space_width: 7,
-                    average_width: 7,
-                },
-                capability: None,
-            },
+            font: neo_mono_opened(13),
             glyph_code: Some(68),
+        }))
+    }
+    fn resolve_frame_font(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+        request: crate::emacs_core::display_host::FrameFontRequest,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+        self.resolve_frame_font_query(neovm_eval::emacs_core::eval::FrameFontQuery::from_request(
+            frame_id, &request,
+        ))
+    }
+    fn resolve_frame_font_query(
+        &mut self,
+        query: neovm_eval::emacs_core::eval::FrameFontQuery,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+        use neovm_eval::emacs_core::eval::FrameFontSize;
+        self.state.frame_queries.borrow_mut().push(query.clone());
+        if query.family.as_deref() != Some("Neo Mono") {
+            return Ok(None);
+        }
+        // Points open at 96 dpi; the default size is 13 px.
+        let pixels = match query.size {
+            FrameFontSize::Default => 13,
+            FrameFontSize::Pixels(pixels) => pixels.get(),
+            FrameFontSize::Points(points) => (points.get() * 96.0 / 72.0).round() as u32,
+            FrameFontSize::Relative(scale) => (13.0 * scale.get()).round() as u32,
+        };
+        Ok(Some(neovm_eval::emacs_core::eval::ResolvedFrameFont {
+            font: neo_mono_opened(pixels),
+            height_tenths: (f64::from(pixels) * 720.0 / 96.0).round() as i32,
         }))
     }
     fn resolve_font_for_spec(
@@ -219,6 +209,53 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             spacing: Some(100),
             postscript_name: Some(LispString::new("NeoMono-Bold".to_owned(), false)),
         }))
+    }
+}
+
+/// The catalog's one opened font, at PIXELS.
+fn neo_mono_opened(pixels: u32) -> neovm_eval::emacs_core::eval::ResolvedOpenedFont {
+    use neomacs_display_protocol::font::{
+        FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont, ResolvedFontId,
+        ResolvedFontIdentity,
+    };
+    let asset = FontFileAsset::new("/fonts/neo-mono.ttf", 0).expect("asset");
+    let px = pixels as i32;
+    neovm_eval::emacs_core::eval::ResolvedOpenedFont {
+        resolved: ResolvedFont {
+            id: ResolvedFontId(11),
+            identity: ResolvedFontIdentity::from_file(
+                "/fonts/neo-mono.ttf",
+                0,
+                Some("NeoMono".to_string()),
+            ),
+            replay: FontReplay::Swash {
+                asset: FontOutlineAsset::File(asset),
+            },
+            family: "Neo Mono".to_string(),
+            full_name: None,
+            postscript_name: Some("NeoMono".to_string()),
+            weight: 400,
+            slant: FontSlantKind::Normal,
+            width: 5,
+            pixel_size: pixels as f32,
+            ascent_px: 10.5,
+            descent_px: 2.5,
+            space_advance_px: 7.0,
+            glyph_advance: Default::default(),
+            spacing: Some(100),
+        },
+        foundry: Some(LispString::new("neo".to_owned(), false)),
+        slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100).unwrap(),
+        metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
+            pixel_size: pixels,
+            height: px + 3,
+            ascent: px - 1,
+            descent: 4,
+            max_width: px * 2 / 3,
+            space_width: px / 2,
+            average_width: px / 2,
+        },
+        capability: None,
     }
 }
 
@@ -395,4 +432,114 @@ fn a_workers_symbol_font_policy_reaches_the_host() {
         .expect("the host saw the policy");
     assert!(!policy.use_primary_font, "the worker's let-binding crossed");
     assert!(policy.symbol_ranges.is_empty());
+}
+
+/// S3b.1 class 1b-iv: a frame's `font` parameter (GNU `x_set_font` through
+/// `font_load_for_lface`) opens on main's catalog from a worker, and the
+/// frame and its default face end as they do when main sets the same font.
+/// Each side runs on its own fresh World so neither reuses the other's
+/// opened font.
+const FRAME_FONT: &str = "(progn (modify-frame-parameters nil '((font . \"Neo Mono-12\"))) \
+                            (list (frame-parameter nil 'font) \
+                                  (frame-char-width) (frame-char-height) \
+                                  (internal-get-lisp-face-attribute 'default :family (selected-frame)) \
+                                  (internal-get-lisp-face-attribute 'default :height (selected-frame))))";
+
+/// FORM's printed result on main of a fresh hosted World, and the frame
+/// font queries its host saw. The World is dropped before returning: one
+/// installed heap per thread.
+fn on_fresh_main(form: &str) -> (String, Vec<neovm_eval::emacs_core::eval::FrameFontQuery>) {
+    let (mut ev, state) = hosted();
+    let printed = eval(&mut ev, form);
+    drop(ev);
+    let queries = state.frame_queries.borrow().clone();
+    (printed, queries)
+}
+
+#[test]
+fn a_workers_frame_font_parameter_matches_main() {
+    let on_main = on_fresh_main(FRAME_FONT).0;
+    assert_eq!(
+        on_main,
+        "(\"-neo-Neo Mono-regular-normal-normal-*-16-*-*-*-m-0-iso10646-1\" 8 19 \"Neo Mono\" 120)",
+        "main opened the host's 12 pt font"
+    );
+    let (mut ev, state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(FRAME_FONT)), on_main);
+    assert!(
+        state
+            .frame_queries
+            .borrow()
+            .iter()
+            .any(|query| query.family.as_deref() == Some("Neo Mono")),
+        "the worker's request reached the host"
+    );
+}
+
+/// A font the catalog cannot open is GNU's "not defined" error on both.
+#[test]
+fn a_workers_undefined_frame_font_errors_like_main() {
+    let (mut ev, _state) = hosted();
+    let form = "(modify-frame-parameters nil '((font . \"Absent-12\")))";
+    let main = eval(
+        &mut ev,
+        &format!("(condition-case e {form} (error (car (cdr e))))"),
+    );
+    assert_eq!(main, "\"Font `Absent-12' is not defined\"");
+    assert_eq!(eval(&mut ev, &on_worker(form)), format!("(err {main})"));
+}
+
+/// A face's `:font` (GNU `internal-set-lisp-face-attribute`, xfaces.c)
+/// opens on main's catalog from a worker.
+#[test]
+fn a_workers_face_font_attribute_matches_main() {
+    let form = "(progn (internal-set-lisp-face-attribute 'default :font \"Neo Mono-16\" (selected-frame)) \
+                  (list (internal-get-lisp-face-attribute 'default :height (selected-frame)) (frame-char-height) \
+                        (condition-case e \
+                            (internal-set-lisp-face-attribute 'default :font \"Absent-9\" (selected-frame)) \
+                          (error (cdr e)))))";
+    let on_main = on_fresh_main(form).0;
+    assert!(
+        on_main.starts_with("(158 24 (\"Font not available\""),
+        "main opened the host's 16 pt font, then refused the absent one: {on_main}"
+    );
+    let (mut ev, _state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+}
+
+/// The default face's `:height` re-opens the frame font (GNU
+/// `recompute_basic_faces` after a default-face change): a worker's change
+/// reaches the host with the same size main's does.
+#[test]
+fn a_workers_default_face_height_reopens_the_frame_font_like_main() {
+    let form = "(progn (internal-set-lisp-face-attribute 'default :family \"Neo Mono\" (selected-frame)) \
+                  (internal-set-lisp-face-attribute 'default :height 180 (selected-frame)) \
+                  (list (frame-char-height) (internal-get-lisp-face-attribute 'default :height (selected-frame))))";
+    let (on_main, main_queries) = on_fresh_main(form);
+    assert_eq!(on_main, "(27 180)", "main reopened at 18 pt");
+    let (mut ev, state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+    assert_eq!(
+        state.frame_queries.borrow().last(),
+        main_queries.last(),
+        "the same last query reached the host"
+    );
+}
+
+/// A quit while a worker's frame-font request waits on main is delivered,
+/// and the frame keeps its font.
+#[test]
+fn a_quit_during_a_workers_frame_font_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let before = eval(&mut ev, "(frame-char-height)");
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    let form = "(thread-join (make-thread (lambda () \
+                  (condition-case nil \
+                      (progn (modify-frame-parameters nil '((font . \"Neo Mono-30\"))) 'answered) \
+                    (quit 'quit-delivered)))))";
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    assert_eq!(eval(&mut ev, "(frame-char-height)"), before);
 }

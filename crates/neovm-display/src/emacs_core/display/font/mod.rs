@@ -497,20 +497,43 @@ pub(crate) fn resolve_live_frame_font_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     requested: &Value,
-) -> LiveFrameFontResolution {
-    let (frames, display_host) = eval.frame_manager_read_and_display_host_mut();
-    resolve_live_frame_font_request_in_state(frames, display_host, frame_id, requested)
+) -> Result<LiveFrameFontResolution, Flow> {
+    Ok(
+        try_resolve_live_frame_font_request(eval, frame_id, requested)?.unwrap_or(
+            LiveFrameFontResolution {
+                font_value: *requested,
+            },
+        ),
+    )
 }
 
 /// Open an explicit face font before mutating its authoritative attributes.
 /// A native miss is distinct from a deferred request without a GUI host.
+///
+/// Main resolves through its display host directly. A hosted Green worker
+/// (S3b.1 class 1b-iv) reads the frame facts and the request here and asks
+/// main's catalog over the encoded font hop; a quit or other hop terminal is
+/// the outer `Err`.
 pub(crate) fn try_resolve_live_frame_font_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     requested: &Value,
-) -> Result<LiveFrameFontResolution, UnavailableFrameFont> {
-    let (frames, display_host) = eval.frame_manager_read_and_display_host_mut();
-    try_resolve_live_frame_font_request_in_state(frames, display_host, frame_id, requested)
+) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
+    if eval.display_host.is_some() || !eval.has_frame_host_route() {
+        let (frames, display_host) = eval.frame_manager_read_and_display_host_mut();
+        return Ok(try_resolve_live_frame_font_request_in_state(
+            frames,
+            display_host,
+            frame_id,
+            requested,
+        ));
+    }
+    let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
+    resolve_live_frame_font_with(facts, requested, |request| {
+        Ok(frame_font_for_request(eval, frame_id, request)?
+            .ok()
+            .flatten())
+    })
 }
 
 fn resolve_live_frame_font_request_in_state(
@@ -531,27 +554,79 @@ fn try_resolve_live_frame_font_request_in_state(
     frame_id: FrameId,
     requested: &Value,
 ) -> Result<LiveFrameFontResolution, UnavailableFrameFont> {
+    let facts = LiveFrameFontFacts::read(frames, frame_id, requested);
+    let Some(host) = display_host.as_mut() else {
+        return match facts.settled(requested) {
+            Some(resolution) => Ok(resolution),
+            None => Ok(LiveFrameFontResolution {
+                font_value: *requested,
+            }),
+        };
+    };
+    match resolve_live_frame_font_with(facts, requested, |request| {
+        Ok(host.resolve_frame_font(frame_id, request).ok().flatten())
+    }) {
+        Ok(result) => result,
+        Err(_) => unreachable!("the direct resolver never fails"),
+    }
+}
+
+/// The frame facts the live frame-font resolution reads, read once (the
+/// retry loop does not change them).
+struct LiveFrameFontFacts {
+    /// No GUI frame, or REQUESTED is already a font object.
+    retained: bool,
+    /// The frame's realized font object when REQUESTED names its parameter.
+    current: Option<Value>,
+    /// The frame's opened size, for GNU's whole-name retry.
+    retry_size: Option<FrameFontSize>,
+}
+
+impl LiveFrameFontFacts {
+    fn read(frames: &FrameManager, frame_id: FrameId, requested: &Value) -> Self {
+        let frame = frames.get(frame_id);
+        Self {
+            retained: frame.is_none_or(|frame| frame.effective_window_system().is_none())
+                || is_font_object(requested),
+            current: frame.and_then(|frame| {
+                font_value_matches_frame_font_parameter(frame, requested)
+                    .then(|| frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter))
+                    .flatten()
+                    .filter(is_font)
+            }),
+            retry_size: frame
+                .and_then(|frame| FrameFontSize::pixels(frame.font_pixel_size.round() as i64)),
+        }
+    }
+
+    /// The answer that needs no native resolution, if any.
+    fn settled(&self, requested: &Value) -> Option<LiveFrameFontResolution> {
+        if self.retained {
+            return Some(LiveFrameFontResolution {
+                font_value: *requested,
+            });
+        }
+        self.current
+            .map(|font_value| LiveFrameFontResolution { font_value })
+    }
+}
+
+/// GNU font_load_for_lface's opening loop over RESOLVE (direct host call or
+/// routed hop), with the whole-name retry.
+fn resolve_live_frame_font_with(
+    facts: LiveFrameFontFacts,
+    requested: &Value,
+    mut resolve: impl FnMut(
+        FrameFontRequest,
+    )
+        -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, Flow>,
+) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
     let retained = || LiveFrameFontResolution {
         font_value: *requested,
     };
-    if frames
-        .get(frame_id)
-        .is_none_or(|frame| frame.effective_window_system().is_none())
-        || is_font_object(requested)
-    {
-        return Ok(retained());
+    if let Some(resolution) = facts.settled(requested) {
+        return Ok(Ok(resolution));
     }
-    if let Some(frame) = frames.get(frame_id)
-        && font_value_matches_frame_font_parameter(frame, requested)
-        && let Some(font_value) =
-            frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter)
-        && is_font(&font_value)
-    {
-        return Ok(LiveFrameFontResolution { font_value });
-    }
-    let Some(host) = display_host.as_mut() else {
-        return Ok(retained());
-    };
     let mut spec = font_string_text(requested)
         .and_then(|name| font_spec_from_name(&name).ok().flatten())
         .unwrap_or(*requested);
@@ -567,27 +642,65 @@ fn try_resolve_live_frame_font_request_in_state(
     let mut retry_size = None;
     loop {
         let Some(mut request) = frame_font_request_from_value(&spec) else {
-            return Ok(retained());
+            return Ok(Ok(retained()));
         };
         if let Some(size) = retry_size.take() {
             request =
                 FrameFontRequest::with_size(request.face().clone(), size).for_font_specification();
         }
         let requested_face = request.face().clone();
-        if let Some(resolved) = host.resolve_frame_font(frame_id, request).ok().flatten() {
-            return Ok(LiveFrameFontResolution {
+        if let Some(resolved) = resolve(request)? {
+            return Ok(Ok(LiveFrameFontResolution {
                 font_value: build_frame_font_object_from_resolution(&requested_face, &resolved),
-            });
+            }));
         }
         let Some(retry) = named_font_family_retry(requested, spec) else {
-            return Err(UnavailableFrameFont { spec });
+            return Ok(Err(UnavailableFrameFont { spec }));
         };
         spec = retry;
         // GNU's whole-name retry clears the selector size and uses the lface's
         // existing size. A frame request has its current opened size available.
-        retry_size = frames
-            .get(frame_id)
-            .and_then(|frame| FrameFontSize::pixels(frame.font_pixel_size.round() as i64));
+        retry_size = facts.retry_size;
+    }
+}
+
+/// The frame font REQUEST opens on FRAME_ID, wherever the display host is:
+/// main asks its host directly; a hosted Green worker (S3b.1 class 1b-iv)
+/// reads the face's font attributes here, where the Lisp values live, and
+/// sends the plain query over the encoded font hop. The inner `Err` is the
+/// host's refusal, exactly as the direct call returns it; a quit or other
+/// hop terminal is the outer `Err`. No host and no route: no font.
+pub(crate) fn frame_font_for_request(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    request: FrameFontRequest,
+) -> Result<Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String>, Flow> {
+    use neovm_eval::emacs_core::eval::font_host::{
+        FontHostReply, FontHostRequest, FrameFontRequestWire,
+    };
+    if let Some(host) = eval.display_host.as_mut() {
+        return Ok(host.resolve_frame_font(frame_id, request));
+    }
+    if !eval.has_frame_host_route() {
+        return Ok(Ok(None));
+    }
+    let query = neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request);
+    let encoded = neovm_eval::host_effect::encoded::encode(&FrameFontRequestWire::new(&query))
+        .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    match eval.font_host_reply(FontHostRequest::ResolveFrameFont(encoded))? {
+        Some(FontHostReply::FrameFont(Some(resolved))) => {
+            neovm_eval::host_effect::encoded::decode(&resolved)
+                .ok()
+                .and_then(|wire| wire.into_resolved())
+                .map(|resolved| Ok(Some(resolved)))
+                .ok_or_else(|| signal("error", vec![Value::string("host reply decoding failed")]))
+        }
+        Some(FontHostReply::FrameFont(None)) | None => Ok(Ok(None)),
+        Some(FontHostReply::HostError(message)) => Ok(Err(message)),
+        Some(_) => Err(signal(
+            "error",
+            vec![Value::string("unexpected font host reply")],
+        )),
     }
 }
 
@@ -1049,17 +1162,13 @@ pub(crate) fn sync_live_default_face_font_state(
         return Ok(());
     };
     let requested_face = runtime_face_from_lisp_face_vector("default", vector);
-    let realized = eval
-        .display_host
-        .as_mut()
-        .and_then(|host| {
-            host.resolve_frame_font(
-                frame_id,
-                FrameFontRequest::from_face(requested_face.clone()),
-            )
-            .ok()
-        })
-        .flatten();
+    let realized = frame_font_for_request(
+        eval,
+        frame_id,
+        FrameFontRequest::from_face(requested_face.clone()),
+    )?
+    .ok()
+    .flatten();
     let Some(realized) = realized else {
         tracing::warn!(
             frame_id = frame_id.0,
@@ -3012,13 +3121,8 @@ pub(crate) fn x_list_fonts(
             // An invalid non-name FACE falls back to the unremapped frame.
             face_view.resolve_default(&FaceRemapping::new())
         };
-        let opened = eval
-            .display_host
-            .as_mut()
-            .map(|host| host.resolve_frame_font(frame_id, FrameFontRequest::from_face(face)))
-            .transpose()
-            .map_err(|error| signal("error", vec![Value::string(error)]))?
-            .flatten();
+        let opened = frame_font_for_request(eval, frame_id, FrameFontRequest::from_face(face))?
+            .map_err(|error| signal("error", vec![Value::string(error)]))?;
         let (size, average_width) = if let Some(opened) = opened {
             (
                 i64::from(opened.font.metrics.pixel_size),
@@ -3441,22 +3545,25 @@ fn face_remapping_value_for_current_buffer(eval: &neovm_eval::emacs_core::eval::
 /// `Vface_remapping_alist` of the current buffer even when the query names a
 /// different window.  It returns `None` when no remapping is active or when no
 /// live host can realize the face; callers then use canonical frame metrics.
+/// A quit during a worker's routed query is the `Err`.
 pub(crate) fn resolve_current_buffer_remapped_default_face_font(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
-) -> Option<neovm_eval::emacs_core::eval::ResolvedFrameFont> {
+) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, Flow> {
     let remapping_value = face_remapping_value_for_current_buffer(eval);
     if remapping_value.is_nil() {
-        return None;
+        return Ok(None);
     }
 
     let remapping = FaceRemapping::from_lisp(&remapping_value);
     let remapped_default = FrameFaceView::new(eval, frame_id, true).resolve_default(&remapping);
-    eval.display_host
-        .as_mut()?
-        .resolve_frame_font(frame_id, FrameFontRequest::from_face(remapped_default))
-        .ok()
-        .flatten()
+    Ok(frame_font_for_request(
+        eval,
+        frame_id,
+        FrameFontRequest::from_face(remapped_default),
+    )?
+    .ok()
+    .flatten())
 }
 
 /// Extract the `face-remapping-alist` from the current buffer (if any).
