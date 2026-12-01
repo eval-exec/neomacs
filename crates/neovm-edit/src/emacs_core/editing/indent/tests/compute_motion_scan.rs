@@ -155,3 +155,26 @@ fn compute_motion_continues_a_unibyte_byte_at_width() {
     buf.insert_lisp_string(&LispString::from_unibyte(b"abc\x80".to_vec()));
     assert_eq!(scan_all(&buf, limits(4)), at(4, 3, 1, 3, true));
 }
+
+#[test]
+fn compute_motion_does_not_continue_at_exact_width() {
+    // GNU continues only when `hpos > width` (src/indent.c:1474), so a wide
+    // char, narrow char, tab, or raw byte ending right at WIDTH stays on the
+    // current line.
+    let buf = buffer_with("ab漢");
+    assert_eq!(scan_all(&buf, limits(4)), at(5, 4, 0, 2, false));
+
+    let buf = buffer_with("abcd");
+    assert_eq!(scan_all(&buf, limits(4)), at(4, 4, 0, 3, false));
+
+    let buf = buffer_with("ab\t");
+    let tab4 = MotionLimits {
+        tab_width: 4,
+        ..limits(4)
+    };
+    assert_eq!(scan_all(&buf, tab4), at(3, 4, 0, 2, false));
+
+    let mut buf = buffer_with("");
+    buf.insert_lisp_string(&LispString::from_emacs_bytes(b"\xC0\x80".to_vec()));
+    assert_eq!(scan_all(&buf, limits(4)), at(2, 4, 0, 0, false));
+}

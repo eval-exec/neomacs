@@ -3909,13 +3909,15 @@ impl MotionScan {
                 Overrun::Split
             }
         };
-        // Line continuation (wrapping).
-        if self.hpos >= limits.width && !matches!(ch, MotionChar::Char('\n')) {
+        // Line continuation (wrapping): GNU continues only when `hpos > width`
+        // (src/indent.c:1474), so a character that ends right at WIDTH stays
+        // on the current line.
+        if self.hpos > limits.width && !matches!(ch, MotionChar::Char('\n')) {
             self.vpos += 1;
             self.contin = true;
             self.hpos -= match overrun {
-                Overrun::Whole if self.hpos > limits.width => self.prev_hpos,
-                Overrun::Whole | Overrun::Split => limits.width,
+                Overrun::Whole => self.prev_hpos,
+                Overrun::Split => limits.width,
             };
         }
         Ok(())
