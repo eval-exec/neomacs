@@ -12,7 +12,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
  ::: $RUST/core/src/ptr/non_null.rs
   |
   |   pub struct NonNull<T: PointeeSized> {
-  |   ----------------------------------- doesn't satisfy `NonNull<TaggedHeap>: Send` or `NonNull<[Cell<usize>; 8192]>: Send`
+  |   ----------------------------------- doesn't satisfy `NonNull<FloatObj>: Send`, `NonNull<TaggedHeap>: Send` or `NonNull<[Cell<usize>; 8192]>: Send`
   |
  ::: $RUST/alloc/src/rc.rs
   |
@@ -33,6 +33,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           `NonNull<TaggedHeap>: Send`
           which is required by `ParallelHeapEra<'static, Baton>: Send`
           `*mut GcHeader: Send`
+          which is required by `ParallelHeapEra<'static, Baton>: Send`
+          `NonNull<FloatObj>: Send`
           which is required by `ParallelHeapEra<'static, Baton>: Send`
           `*const (): Send`
           which is required by `ParallelHeapEra<'static, Baton>: Send`
