@@ -76,18 +76,35 @@ fn decode_selection_settlement(
 /// entry checks its variant.
 enum TypedHostTerminal {
     Reply(OwnedNativeData),
+    /// The host half ran although a quit arrived (after dispatch, or held
+    /// for a request that defers quit): the reply stands and the quit is
+    /// delivered at the requester's next QUIT check, as GNU's `quit-flag`.
+    ReplyThenQuit(OwnedNativeData),
     Interrupted(CancelReason),
     HostClosed,
 }
 
 fn decode_typed_host_settlement(
-    _owner: &RestoredHostOwner<'_>,
+    owner: &RestoredHostOwner<'_>,
     settlement: &NativeSettlement,
 ) -> Result<TypedHostTerminal, Flow> {
-    let outcome = match settlement {
-        NativeSettlement::Completed(outcome) => outcome,
-        NativeSettlement::CompletedAfterCancellation { outcome, .. } => outcome,
+    let (outcome, quit_after) = match settlement {
+        NativeSettlement::Completed(outcome) => (outcome, false),
+        NativeSettlement::CompletedAfterCancellation {
+            outcome,
+            cancellation,
+        } => (outcome, *cancellation == CancelReason::TargetQuit),
     };
+    Ok(match decode_typed_host_outcome(owner, outcome)? {
+        TypedHostTerminal::Reply(reply) if quit_after => TypedHostTerminal::ReplyThenQuit(reply),
+        terminal => terminal,
+    })
+}
+
+fn decode_typed_host_outcome(
+    _owner: &RestoredHostOwner<'_>,
+    outcome: &NativeOutcome,
+) -> Result<TypedHostTerminal, Flow> {
     match outcome {
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::DisplayEventReply(reply))) => {
             Ok(TypedHostTerminal::Reply(
@@ -876,6 +893,10 @@ impl Context {
         let turn = self.green_host_call_turn(call, request, decode_typed_host_settlement)?;
         match turn {
             HostOwnerTurn::Final(TypedHostTerminal::Reply(reply)) => Ok(reply),
+            HostOwnerTurn::Final(TypedHostTerminal::ReplyThenQuit(reply)) => {
+                self.set_quit_flag_value(Value::T);
+                Ok(reply)
+            }
             HostOwnerTurn::Final(TypedHostTerminal::HostClosed) => Err(signal(
                 LispCondition::Error,
                 vec![Value::string(host_closed)],

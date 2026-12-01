@@ -9018,6 +9018,19 @@ fn direct_child_frame_ids(
         .collect()
 }
 
+/// Release a deleted frame's native window. GNU `delete_frame` runs no QUIT
+/// in its native release (frame.c `delete_frame_hook`), and these requests
+/// defer quit (`FrameHostRequest::defers_quit`): a quit that reaches a
+/// worker's hop never suppresses them; each runs exactly once and the quit
+/// is delivered at the next QUIT check.
+fn release_native_frame(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    request: neovm_eval::emacs_core::eval::frame_host::FrameHostRequest,
+) -> Result<(), Flow> {
+    debug_assert!(request.defers_quit());
+    eval.frame_host(request).map(|_| ())
+}
+
 pub(crate) fn delete_frame_owned(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: crate::window::FrameId,
@@ -9135,6 +9148,7 @@ pub(crate) fn delete_frame_owned(
             sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
         }
     }
+    // A focus-redirect sync defers quit as the releases below do.
     super::frame::sync_gui_frame_focus_redirects(eval)?;
     match eval.frame_manager_mut().delete_frame(fid) {
         FrameDeletion::NotFound => {
@@ -9153,19 +9167,20 @@ pub(crate) fn delete_frame_owned(
             selected: SelectedFrameAfterDeletion::Cleared,
         } => {}
     }
-    if let Some(host) = eval.display_host.as_mut() {
-        host.retire_gui_frame_alpha(fid)
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
+    // The native window goes where the display host is: main directly, a
+    // hosted Green worker over the frame hop (S3b.1 class 3a); without a
+    // host there is no native window to release.
+    {
+        use neovm_eval::emacs_core::eval::frame_host::FrameHostRequest;
+        release_native_frame(eval, FrameHostRequest::RetireAlpha { frame: fid.0 })?;
         if was_gui_child_frame {
             tracing::info!(
                 frame_id = fid.0,
                 "child_frame_lifecycle: core_delete_notify_remove"
             );
-            host.remove_gui_child_frame(fid)
-                .map_err(|message| signal("error", vec![Value::string(message)]))?;
+            release_native_frame(eval, FrameHostRequest::RemoveChild { frame: fid.0 })?;
         } else if was_top_level_gui_frame {
-            host.destroy_gui_frame(fid)
-                .map_err(|message| signal("error", vec![Value::string(message)]))?;
+            release_native_frame(eval, FrameHostRequest::Destroy { frame: fid.0 })?;
         }
     }
     let terminal_is_empty = eval

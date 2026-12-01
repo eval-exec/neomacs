@@ -290,6 +290,40 @@ pub enum FrameHostRequest {
     },
     /// A native resize (class 2b): the plain image of `GuiFrameHostRequest`.
     Resize(GuiFrameResize),
+    /// `delete-frame`: release the frame's opacity state (class 3a).
+    RetireAlpha {
+        frame: u64,
+    },
+    /// `delete-frame`: destroy a top-level frame's native window.
+    Destroy {
+        frame: u64,
+    },
+    /// `x-open-connection`'s XRM-STRING.
+    SetResourceDatabase(String),
+    /// The toolkit instance NAME and CLASS for new native windows
+    /// (`x-resource-name` / `x-resource-class` at connection open).
+    SetWindowIdentity {
+        name: String,
+        class: String,
+    },
+    /// Whether the host has the graphical connection DISPLAY names (`None`:
+    /// its default); a refusal of the name is the host error.
+    ConnectionAdmitted {
+        display: Option<String>,
+    },
+}
+
+impl FrameHostRequest {
+    /// See [`OwnedNativeData::defers_quit`].
+    pub fn defers_quit(&self) -> bool {
+        matches!(
+            self,
+            Self::RetireAlpha { .. }
+                | Self::Destroy { .. }
+                | Self::RemoveChild { .. }
+                | Self::FocusRedirects(_)
+        )
+    }
 }
 
 /// The plain image of a native GUI frame resize request: the title as its
@@ -334,6 +368,9 @@ pub enum FrameVisibilityMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameHostReply {
     Done,
+    /// The answer to `ConnectionAdmitted`: the connection's backend name
+    /// (`GraphicalBackend`'s label), or `None` when no connection is hosted.
+    Admitted(Option<String>),
     HostError(String),
 }
 
@@ -769,6 +806,16 @@ pub enum OwnedNativeData {
     PopupHostRequest(PopupHostRequest),
     /// Its reply.
     PopupHostReply(PopupHostReply),
+}
+
+impl OwnedNativeData {
+    /// Whether this request runs with quit deferred: a quit that arrives
+    /// before it is served does not suppress it, and the requester delivers
+    /// the quit after the reply. GNU runs these native calls with no QUIT
+    /// (delete_frame's native release and focus-redirect sync, frame.c).
+    pub fn defers_quit(&self) -> bool {
+        matches!(self, Self::FrameHostRequest(request) if request.defers_quit())
+    }
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

@@ -381,3 +381,97 @@ fn unknown_cancellation_and_duplicate_completion_do_not_create_terminal_records(
     let (_, settlement) = terminal(&mut actor, key(1));
     assert_eq!(settlement, NativeSettlement::Completed(returned()));
 }
+
+fn publish_native(
+    client: &HostClient,
+    request: HostRequestKey,
+    native: OwnedNativeData,
+) -> HostWaiter {
+    match client.publish(request, native) {
+        Publication::Delivered(waiter) => waiter,
+        Publication::ReceiverClosed { .. } => panic!("fixture actor is alive"),
+    }
+}
+
+/// S3b.1 class 3a: a request that defers quit (a frame's native release,
+/// which GNU delete_frame runs with no QUIT) is not suppressed by a quit that
+/// arrives before dispatch. It is dispatched exactly once and its settlement
+/// reports the quit, so the requester delivers it after the reply.
+#[test]
+fn a_quit_before_dispatch_is_held_for_a_request_that_defers_quit() {
+    use crate::host_effect::contracts::FrameHostRequest;
+    let (client, mut actor) = channel();
+    let waiter = publish_native(
+        &client,
+        key(1),
+        OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
+    );
+    assert_eq!(
+        client.cancel(key(1), CancelReason::TargetQuit),
+        DeliveryStatus::Delivered
+    );
+    let work = dispatch(&mut actor);
+    assert!(
+        matches!(actor.dispatch_next(), DispatchPoll::Idle),
+        "dispatched once"
+    );
+    assert!(matches!(
+        actor.next_observation(),
+        Some(ControlObservation::Cancellation {
+            reason: CancelReason::TargetQuit,
+            resolution: CancelResolution::AwaitNativeSettlement,
+            ..
+        })
+    ));
+    finish(&mut actor, work, returned());
+    let (_, settlement) = terminal(&mut actor, key(1));
+    assert_eq!(
+        settlement,
+        NativeSettlement::CompletedAfterCancellation {
+            outcome: returned(),
+            cancellation: CancelReason::TargetQuit,
+        }
+    );
+    assert_eq!(
+        waiter.wait(),
+        WaitObservation::Notified(SettlementNotification::Settled(key(1)))
+    );
+}
+
+/// Only a quit is held: a closing session or ended owner still suppresses a
+/// request that defers quit, and an ordinary request is suppressed by a quit.
+#[test]
+fn only_a_quit_is_held_and_only_for_a_request_that_defers_quit() {
+    use crate::host_effect::contracts::FrameHostRequest;
+    for (native, reason, held) in [
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
+            CancelReason::OwnerEnded,
+            false,
+        ),
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
+                frame: 7,
+                no_activate: false,
+            }),
+            CancelReason::TargetQuit,
+            false,
+        ),
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::RetireAlpha { frame: 7 }),
+            CancelReason::TargetQuit,
+            true,
+        ),
+    ] {
+        let (client, mut actor) = channel();
+        let _waiter = publish_native(&client, key(1), native);
+        assert_eq!(client.cancel(key(1), reason), DeliveryStatus::Delivered);
+        match actor.dispatch_next() {
+            DispatchPoll::Ready(work) => {
+                assert!(held, "{reason:?} must suppress this request");
+                finish(&mut actor, work, returned());
+            }
+            DispatchPoll::Idle => assert!(!held, "{reason:?} must be held for this request"),
+        }
+    }
+}

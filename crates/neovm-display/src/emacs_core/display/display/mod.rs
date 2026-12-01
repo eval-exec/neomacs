@@ -3609,31 +3609,28 @@ pub fn builtin_x_open_connection(
         } else {
             Some(requested_display.as_str())
         };
-        let admitted_identity = match eval
-            .display_host
-            .as_ref()
-            .map(|host| host.graphical_connection_identity(host_display))
-        {
-            Some(Ok(Some(identity))) => Some(identity),
-            Some(Err(reason)) => {
+        // Main asks its host; a hosted Green worker asks over the frame hop
+        // (S3b.1 class 3a).
+        use neovm_eval::emacs_core::eval::frame_host::{ConnectionAdmission, FrameHostRequest};
+        let admitted_backend = match eval.graphical_connection_admission(host_display)? {
+            ConnectionAdmission::Admitted { backend } => Some(backend),
+            ConnectionAdmission::Refused(reason) => {
                 tracing::debug!(%requested_display, %reason, "x-open-connection host refused admission");
                 None
             }
-            Some(Ok(None)) => {
+            ConnectionAdmission::NoConnection => {
                 tracing::debug!(%requested_display, "x-open-connection host has no graphical connection");
                 None
             }
-            None => {
+            ConnectionAdmission::NoHost => {
                 tracing::debug!(%requested_display, "x-open-connection has no native display host");
                 None
             }
         };
-        if let Some(identity) = admitted_identity {
-            publish_gui_window_identity(eval, identity.backend());
-            if let Some(resources) = resources.as_deref()
-                && let Some(host) = eval.display_host.as_mut()
-            {
-                host.set_gui_resource_database(resources);
+        if let Some(backend) = admitted_backend {
+            publish_gui_window_identity(eval, backend)?;
+            if let Some(resources) = resources {
+                eval.frame_host(FrameHostRequest::SetResourceDatabase(resources))?;
             }
             return Ok(Value::NIL);
         }
@@ -3667,6 +3664,41 @@ pub(crate) fn ensure_daemon_graphical_connection(
             })
         })
         .transpose()?;
+    let refusal = || {
+        signal(
+            "error",
+            vec![Value::string(
+                "Graphical frames require a display-connected Neomacs daemon; use a TTY client",
+            )],
+        )
+    };
+    if eval.display_host.is_none() && eval.has_frame_host_route() {
+        // A hosted Green worker (S3b.1 class 3a) learns the admission over
+        // the frame hop. The connection's identity is shared native state
+        // that does not cross the hop, so only main initializes the
+        // graphical terminal; once it has, a worker needs nothing more.
+        use neovm_eval::emacs_core::eval::frame_host::ConnectionAdmission;
+        match eval.graphical_connection_admission(display.as_deref())? {
+            ConnectionAdmission::Admitted { .. } => {}
+            ConnectionAdmission::Refused(message) => {
+                return Err(signal("error", vec![Value::string(message)]));
+            }
+            ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
+                return Err(refusal());
+            }
+        }
+        if super::terminal::pure::live_terminal_output_method_for_id(TERMINAL_ID)
+            != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
+        {
+            return Err(signal(
+                "error",
+                vec![Value::string(
+                    "A daemon's first graphical connection must be opened by the main thread",
+                )],
+            ));
+        }
+        return Ok(());
+    }
     let identity = eval
         .display_host
         .as_ref()
@@ -3674,21 +3706,14 @@ pub(crate) fn ensure_daemon_graphical_connection(
         .transpose()
         .map_err(|message| signal("error", vec![Value::string(message)]))?
         .flatten()
-        .ok_or_else(|| {
-            signal(
-                "error",
-                vec![Value::string(
-                    "Graphical frames require a display-connected Neomacs daemon; use a TTY client",
-                )],
-            )
-        })?;
+        .ok_or_else(refusal)?;
     // Reopening frames must not reset a live graphical keyboard's forwarded
     // variables. The initial terminal remains selected while its daemon opens
     // the first real display connection, as it does in GNU x_term_init.
     if super::terminal::pure::live_terminal_output_method_for_id(TERMINAL_ID)
         != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
     {
-        publish_gui_window_identity(eval, identity.backend());
+        publish_gui_window_identity(eval, identity.backend())?;
         eval.initialize_graphical_terminal(identity);
         eval.set_variable("baud-rate", Value::fixnum(19200));
         eval.sync_keyboard_terminal_owner();
@@ -3710,7 +3735,9 @@ pub(crate) fn ensure_daemon_graphical_connection(
 fn publish_gui_window_identity(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     backend: neomacs_display_protocol::GraphicalBackend,
-) {
+) -> Result<(), Flow> {
+    // The toolkit identity goes where the display host is (S3b.1 class 3a).
+    use neovm_eval::emacs_core::eval::frame_host::FrameHostRequest;
     let class = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceClass)
         .and_then(|value| display_string_text(&value))
         .unwrap_or_else(|| "Emacs".into());
@@ -3723,16 +3750,16 @@ fn publish_gui_window_identity(
         };
         eval.assign("x-resource-name", Value::string(&validated));
         eval.assign("x-resource-class", Value::string(&class));
-        if let Some(host) = eval.display_host.as_mut() {
-            host.set_gui_window_identity(&validated, &class);
-        }
+        eval.frame_host(FrameHostRequest::SetWindowIdentity {
+            name: validated,
+            class,
+        })?;
     } else if let Some(name) = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceName)
         .and_then(|value| display_string_text(&value))
     {
-        if let Some(host) = eval.display_host.as_mut() {
-            host.set_gui_window_identity(&name, &class);
-        }
+        eval.frame_host(FrameHostRequest::SetWindowIdentity { name, class })?;
     }
+    Ok(())
 }
 
 /// Context-aware variant of `x-close-connection`.

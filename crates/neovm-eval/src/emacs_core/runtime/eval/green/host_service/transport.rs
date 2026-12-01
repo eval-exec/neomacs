@@ -218,6 +218,10 @@ struct Entry {
     state: EntryState,
     notification: Sender<SettlementNotification>,
     observation_identity: Receiver<SettlementNotification>,
+    /// A quit cancellation held for a queued request that defers quit
+    /// ([`OwnedNativeData::defers_quit`]): the request still runs, and its
+    /// settlement reports the cancellation.
+    deferred_cancellation: Option<CancelReason>,
 }
 
 enum EntryState {
@@ -360,10 +364,11 @@ impl ServiceTransport {
             let Some(entry) = self.entries.get_mut(&key) else {
                 continue;
             };
-            match std::mem::replace(
-                &mut entry.state,
-                EntryState::Serving(CancellationState::Uninterrupted),
-            ) {
+            let cancellation = match entry.deferred_cancellation.take() {
+                Some(reason) => CancellationState::Requested(reason),
+                None => CancellationState::Uninterrupted,
+            };
+            match std::mem::replace(&mut entry.state, EntryState::Serving(cancellation)) {
                 EntryState::Queued(native) => {
                     return DispatchPoll::Ready(NativeDispatch {
                         ticket: DispatchTicket { key },
@@ -455,6 +460,7 @@ impl ServiceTransport {
                     state,
                     notification,
                     observation_identity,
+                    deferred_cancellation: None,
                 });
                 match entry.state {
                     EntryState::Queued(_) => self.queued.push_back(key),
@@ -476,6 +482,15 @@ impl ServiceTransport {
             return CancelResolution::UnknownRequest;
         };
         match &mut entry.state {
+            // GNU runs some native calls with no QUIT (a frame's native
+            // release in delete_frame): a quit never suppresses them; it is
+            // held, the call runs, and its settlement reports the quit.
+            EntryState::Queued(native)
+                if reason == CancelReason::TargetQuit && native.defers_quit() =>
+            {
+                entry.deferred_cancellation.get_or_insert(reason);
+                CancelResolution::AwaitNativeSettlement
+            }
             EntryState::Queued(_) => {
                 entry.state = EntryState::Terminal(NativeSettlement::Completed(
                     NativeOutcome::Interrupted(reason),

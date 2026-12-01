@@ -61,6 +61,14 @@ pub mod window_cmds_host {
         pub initial_gui_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
         pub finished: Rc<RefCell<Vec<GuiFrameHostRequest>>>,
         pub positions: Rc<RefCell<Vec<(crate::window::FrameId, i32, i32)>>>,
+        /// Frames whose opacity state the host released.
+        pub retired_alpha: Rc<RefCell<Vec<crate::window::FrameId>>>,
+        /// `x-open-connection` resource strings the host received.
+        pub resource_databases: Rc<RefCell<Vec<String>>>,
+        /// Toolkit (instance, class) identities the host received.
+        pub window_identities: Rc<RefCell<Vec<(String, String)>>>,
+        /// The graphical connection the host hosts (`None`: no connection).
+        pub connection: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     }
 
     impl RecordingDisplayHost {
@@ -248,6 +256,38 @@ pub mod window_cmds_host {
         ) -> Result<(), String> {
             self.removed_child_frames.borrow_mut().push(frame_id);
             Ok(())
+        }
+
+        fn retire_gui_frame_alpha(
+            &mut self,
+            frame_id: crate::window::FrameId,
+        ) -> Result<(), String> {
+            self.retired_alpha.borrow_mut().push(frame_id);
+            Ok(())
+        }
+
+        fn set_gui_window_identity(&mut self, instance: &str, class: &str) {
+            self.window_identities
+                .borrow_mut()
+                .push((instance.to_owned(), class.to_owned()));
+        }
+
+        fn set_gui_resource_database(&mut self, resources: &str) {
+            self.resource_databases
+                .borrow_mut()
+                .push(resources.to_owned());
+        }
+
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+            match (display, &self.connection) {
+                (Some(name), Some(connection)) if name != connection.terminal_name() => {
+                    Err(format!("no connection named {name}"))
+                }
+                (_, connection) => Ok(connection.clone()),
+            }
         }
 
         fn resolve_frame_font(

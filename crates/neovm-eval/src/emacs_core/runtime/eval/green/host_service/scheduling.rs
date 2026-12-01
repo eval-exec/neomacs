@@ -1260,9 +1260,23 @@ pub(in crate::emacs_core::eval::green) fn serve_main_wake(
             parked.services.note_served_host_call();
             parked.services.take_next_interruption()
         };
-        if let Some(outcome) = interruption {
-            let turn = MainServiceTurn::from_main_wake(key, baton, control, receiver);
-            return turn.serve(move |_| outcome).return_to_requester(control);
+        match interruption {
+            // A quit is the production cancellation (a C-g reaching the
+            // waiting owner before main serves it): the transport decides
+            // whether it suppresses the request or is held for a request
+            // that defers quit.
+            Some(NativeOutcome::Interrupted(reason @ CancelReason::TargetQuit)) => {
+                let runtime = baton.green_runtime();
+                let Some(runtime) = runtime.as_ref() else {
+                    unreachable_service()
+                };
+                let _ = runtime.parked.borrow_mut().services.cancel(key, reason);
+            }
+            Some(outcome) => {
+                let turn = MainServiceTurn::from_main_wake(key, baton, control, receiver);
+                return turn.serve(move |_| outcome).return_to_requester(control);
+            }
+            None => {}
         }
     }
     #[cfg(test)]

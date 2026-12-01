@@ -64,6 +64,24 @@ pub(crate) fn perform_frame_host(
             f32::from_bits(limit_bits),
         ),
         FrameHostRequest::Resize(resize) => host.resize_gui_frame(gui_frame_request(resize)),
+        FrameHostRequest::RetireAlpha { frame } => host.retire_gui_frame_alpha(FrameId(frame)),
+        FrameHostRequest::Destroy { frame } => host.destroy_gui_frame(FrameId(frame)),
+        FrameHostRequest::SetResourceDatabase(resources) => {
+            host.set_gui_resource_database(&resources);
+            Ok(())
+        }
+        FrameHostRequest::SetWindowIdentity { name, class } => {
+            host.set_gui_window_identity(&name, &class);
+            Ok(())
+        }
+        FrameHostRequest::ConnectionAdmitted { display } => {
+            return match host.graphical_connection_identity(display.as_deref()) {
+                Ok(identity) => FrameHostReply::Admitted(
+                    identity.map(|identity| <&'static str>::from(identity.backend()).to_owned()),
+                ),
+                Err(message) => FrameHostReply::HostError(message),
+            };
+        }
     };
     match result {
         Ok(()) => FrameHostReply::Done,
@@ -175,6 +193,21 @@ fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
     }
 }
 
+/// What the display host says about a graphical connection name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectionAdmission {
+    /// The host has that connection, on BACKEND.
+    Admitted {
+        backend: neomacs_display_protocol::GraphicalBackend,
+    },
+    /// The host hosts no graphical connection.
+    NoConnection,
+    /// The host refuses the name.
+    Refused(String),
+    /// No display host and no hosted session.
+    NoHost,
+}
+
 /// Where a frame host call ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameHostOutcome {
@@ -200,6 +233,10 @@ impl Context {
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
+            FrameHostReply::Admitted(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
         }
     }
 
@@ -234,6 +271,50 @@ impl Context {
         let result = f(self);
         self.restore_specpdl_roots(scope);
         result
+    }
+
+    /// Whether the display host has the graphical connection DISPLAY names
+    /// (S3b.1 class 3a), wherever the host is. The connection's identity
+    /// object (shared native state) never crosses the hop: a worker learns
+    /// only the admission, as `x-open-connection` needs.
+    pub fn graphical_connection_admission(
+        &mut self,
+        display: Option<&str>,
+    ) -> Result<ConnectionAdmission, Flow> {
+        if let Some(host) = self.display_host.as_deref() {
+            return Ok(match host.graphical_connection_identity(display) {
+                Ok(Some(identity)) => ConnectionAdmission::Admitted {
+                    backend: identity.backend(),
+                },
+                Ok(None) => ConnectionAdmission::NoConnection,
+                Err(reason) => ConnectionAdmission::Refused(reason),
+            });
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(ConnectionAdmission::NoHost);
+        }
+        Ok(
+            match self.green_host_frame(FrameHostRequest::ConnectionAdmitted {
+                display: display.map(str::to_owned),
+            })? {
+                FrameHostReply::Admitted(Some(label)) => {
+                    use strum::IntoEnumIterator;
+                    match neomacs_display_protocol::GraphicalBackend::iter()
+                        .find(|backend| <&'static str>::from(*backend) == label)
+                    {
+                        Some(backend) => ConnectionAdmission::Admitted { backend },
+                        None => ConnectionAdmission::Refused(format!(
+                            "unknown graphical backend {label}"
+                        )),
+                    }
+                }
+                FrameHostReply::Admitted(None) => ConnectionAdmission::NoConnection,
+                FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
+                FrameHostReply::Done => {
+                    ConnectionAdmission::Refused("unexpected frame host reply".to_owned())
+                }
+            },
+        )
     }
 
     /// Whether a frame host call from this owner reaches a native window

@@ -288,3 +288,167 @@ fn a_workers_let_bound_alpha_lower_limit_is_restored_on_unwind() {
     assert_eq!(value, "50");
     assert_eq!(host.alpha_limit(), Some(0.2));
 }
+
+// S3b.1 class 3a: frame deletion and display connections. GNU delete_frame
+// (frame.c) destroys the native window and x-open-connection (xfns.c)
+// opens the display on the calling thread; no thread test.
+
+/// A hosted World whose host hosts the `wayland-0` connection.
+fn hosted_with_connection() -> (Context, RecordingDisplayHost) {
+    let mut host = RecordingDisplayHost::new();
+    host.connection = Some(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Wayland,
+            "wayland-0",
+        )
+        .expect("valid display name"),
+    );
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host.clone()));
+    (ev, host)
+}
+
+fn on_main(ev: &mut Context, form: &str) -> String {
+    match ev.eval_str(form) {
+        Ok(value) => print_value(&value),
+        Err(error) => format!("ERR {error:?}"),
+    }
+}
+
+fn frame_id_of(ev: &mut Context, symbol: &str) -> neovm_value::display_vocab::FrameId {
+    let value = ev.eval_str(symbol).expect("frame variable");
+    neovm_value::display_vocab::FrameId(value.as_frame_id().expect("a frame"))
+}
+
+/// A worker's `delete-frame` releases the native window as main's does:
+/// the opacity state, then the top-level window.
+#[test]
+fn a_worker_deletes_a_native_frame_like_main() {
+    let (mut ev, host) = hosted_with_connection();
+    on_main(
+        &mut ev,
+        "(setq f2 (x-create-frame '((name . \"two\"))) \
+               f3 (x-create-frame '((name . \"three\"))))",
+    );
+    let (f2, f3) = (frame_id_of(&mut ev, "f2"), frame_id_of(&mut ev, "f3"));
+    assert_eq!(
+        on_main(&mut ev, "(progn (delete-frame f2) (frame-live-p f2))"),
+        "nil"
+    );
+    assert_eq!(
+        on_worker(&mut ev, "(progn (delete-frame f3) (frame-live-p f3))"),
+        "ok"
+    );
+    assert_eq!(on_main(&mut ev, "(frame-live-p f3)"), "nil");
+    assert_eq!(*host.destroyed_gui_frames.borrow(), vec![f2, f3]);
+    assert_eq!(*host.retired_alpha.borrow(), vec![f2, f3]);
+}
+
+/// GNU delete_frame runs no QUIT in its native part: a quit that reaches a
+/// worker's delete-frame hop (here the first one, the focus-redirect sync)
+/// suppresses nothing. Every native call runs exactly once, the frame is
+/// deleted, and the quit is delivered at the next QUIT check (or is still
+/// pending in `quit-flag`).
+#[test]
+fn a_quit_during_a_workers_frame_release_keeps_the_release() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, host) = hosted_with_connection();
+    on_main(&mut ev, "(setq f2 (x-create-frame '((name . \"two\"))))");
+    let f2 = frame_id_of(&mut ev, "f2");
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    let delivered = on_main(
+        &mut ev,
+        "(thread-join (make-thread (lambda () \
+           (condition-case nil (progn (delete-frame f2) (list 'returned quit-flag)) \
+             (quit 'quit-delivered)))))",
+    );
+    assert!(
+        delivered == "quit-delivered" || delivered == "(returned t)",
+        "the quit stays pending: {delivered}"
+    );
+    assert_eq!(on_main(&mut ev, "(frame-live-p f2)"), "nil");
+    assert_eq!(*host.retired_alpha.borrow(), vec![f2]);
+    assert_eq!(*host.destroyed_gui_frames.borrow(), vec![f2]);
+}
+
+/// `x-open-connection` on a worker asks main's host whether it has the
+/// display, and hands it the resource string, as on main.
+#[test]
+fn a_workers_x_open_connection_matches_main() {
+    let form = "(let ((x-resource-name \"neo-test\")) \
+                  (list (x-open-connection \"wayland-0\" \"Emacs.font: Neo\") \
+                        (condition-case e (x-open-connection \"other\") (error (car (cdr e))))))";
+    let (mut ev, host) = hosted_with_connection();
+    let main = on_main(&mut ev, form);
+    assert_eq!(main, "(nil \"Display other can’t be opened\")");
+    let worker = on_main(
+        &mut ev,
+        &format!("(thread-join (make-thread (lambda () {form})))"),
+    );
+    assert_eq!(worker, main);
+    assert_eq!(
+        *host.resource_databases.borrow(),
+        vec!["Emacs.font: Neo".to_owned(), "Emacs.font: Neo".to_owned()]
+    );
+    // The Wayland connection hands the toolkit `x-resource-name` as is
+    // (pgtkterm.c pgtk_term_init), from main and from the worker alike.
+    let identities = host.window_identities.borrow();
+    assert_eq!(identities.len(), 2, "{identities:?}");
+    assert_eq!(identities[0], identities[1]);
+    assert_eq!(identities[0].0, "neo-test");
+}
+
+/// A daemon with a display-connected host. The connection's identity is
+/// shared native state that does not cross the hop, so only main can open
+/// the daemon's first graphical connection (initializing the graphical
+/// terminal); a worker asking first is refused explicitly and changes
+/// nothing. Once main has opened it, a worker answers as main does.
+#[test]
+fn a_daemon_workers_connection_waits_for_mains_first_open() {
+    use crate::emacs_core::terminal::pure::{
+        TERMINAL_ID, TerminalOutputMethod, live_terminal_output_method_for_id,
+        reset_terminal_thread_locals,
+    };
+    let mut host = RecordingDisplayHost::new();
+    host.connection = Some(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Wayland,
+            "wayland-0",
+        )
+        .expect("valid display name"),
+    );
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    reset_terminal_thread_locals();
+    ev.configure_daemon(None, None);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host.clone()));
+    let open = "(condition-case e (x-open-connection \"wayland-0\") (error (car (cdr e))))";
+    let on_worker_thread = format!("(thread-join (make-thread (lambda () {open})))");
+    assert_eq!(
+        on_main(&mut ev, &on_worker_thread),
+        "\"Display wayland-0 can’t be opened\""
+    );
+    assert_eq!(
+        live_terminal_output_method_for_id(TERMINAL_ID),
+        Some(TerminalOutputMethod::Initial),
+        "the worker left the initial terminal alone"
+    );
+    assert_eq!(on_main(&mut ev, open), "nil");
+    assert_eq!(
+        live_terminal_output_method_for_id(TERMINAL_ID),
+        Some(TerminalOutputMethod::WindowSystem)
+    );
+    assert_eq!(on_main(&mut ev, &on_worker_thread), "nil");
+}

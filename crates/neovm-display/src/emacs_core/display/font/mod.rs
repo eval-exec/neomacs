@@ -4739,7 +4739,7 @@ fn resolved_or_deferred_quit(
     }
 }
 
-fn flow_is_quit(flow: &Flow) -> bool {
+pub(crate) fn flow_is_quit(flow: &Flow) -> bool {
     matches!(
         flow.kind(),
         neovm_value::error::FlowRef::Signal(signal)
