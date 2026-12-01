@@ -339,6 +339,8 @@ step_opt_in() {
     cargo check -p neomacs-tui-tests --tests --features doom-repro
     cargo check -p neomacs --tests --features release-pdump-tests
     cargo check --manifest-path crates/neovm-core/tests/host-service-transport/Cargo.toml --locked --all-targets
+    cargo check --manifest-path crates/neovm-core/tests/host-wake-transport/Cargo.toml --locked --all-targets
+    cargo check --manifest-path crates/neovm-core/tests/intern-shared-models/Cargo.toml --locked --all-targets
 }
 
 step_sqlite() {

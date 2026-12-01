@@ -2,9 +2,9 @@
 mod sync {
     pub use std::sync::atomic::{AtomicU64, Ordering};
 }
-#[path = "../../../src/emacs_core/runtime/intern/shared/domain.rs"]
+#[path = "../../../../neovm-value/src/intern/shared/domain.rs"]
 mod domain;
-#[path = "../../../src/emacs_core/runtime/intern/shared/slot.rs"]
+#[path = "../../../../neovm-value/src/intern/shared/slot.rs"]
 mod slot;
 use domain::*;
 use slot::*;

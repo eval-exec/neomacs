@@ -3,7 +3,7 @@
 mod sync {
     pub use loom::sync::atomic::{AtomicU64, Ordering};
 }
-#[path = "../../../src/emacs_core/runtime/intern/shared/domain.rs"]
+#[path = "../../../../neovm-value/src/intern/shared/domain.rs"]
 mod domain;
 #[path = "../../nmjit-publication-loom/tests/support/mod.rs"]
 mod support;

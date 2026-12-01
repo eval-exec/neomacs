@@ -15,5 +15,5 @@ mod contracts {
 
 // The source's own cfg(test) modules remain at their production paths. No
 // epoch, registration, lease, session, socket or failure logic is duplicated.
-#[path = "../../../src/host_effect/wake.rs"]
+#[path = "../../../../neovm-eval/src/host_effect/wake.rs"]
 mod wake;
