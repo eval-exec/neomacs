@@ -2257,10 +2257,36 @@ enum QueuedReadCharEvent {
 }
 
 impl crate::emacs_core::eval::Context {
+    /// [`Self::try_service_leading_internal_frontend_events`] for callers that
+    /// cannot propagate a Flow (the auto-save pending-input probe, fixtures).
+    /// A host-affine event whose routed host half did not run stays at the
+    /// head of the queue for the next Result-path reader (S3b.1 class 8).
     #[doc(hidden)]
     pub fn service_leading_internal_frontend_events(
         &mut self,
     ) -> super::frontend_events::InternalEventEffects {
+        match self.try_service_leading_internal_frontend_events() {
+            Ok(effects) => effects,
+            Err(_flow) => {
+                tracing::warn!(
+                    "a display event's host half did not run; it stays queued for the next reader"
+                );
+                super::frontend_events::InternalEventEffects {
+                    redisplay_needed: true,
+                }
+            }
+        }
+    }
+
+    /// Service the internal frontend events at the head of the World queue.
+    /// A host-affine one (ImageStateChanged) runs its host half where the
+    /// display host is (S3b.1 class 8, `display_event_host`); if that hop
+    /// does not complete, the event goes back to the head and the Flow
+    /// returns, so it is never consumed without its host half.
+    #[doc(hidden)]
+    pub fn try_service_leading_internal_frontend_events(
+        &mut self,
+    ) -> Result<super::frontend_events::InternalEventEffects, neovm_value::error::Flow> {
         let mut effects = super::frontend_events::InternalEventEffects::default();
         while let Some(event) = self
             .command_loop
@@ -2359,8 +2385,14 @@ impl crate::emacs_core::eval::Context {
                     // Async media completed or lost renderer residency, so
                     // retained image glyphs must not be reused. Reconcile the
                     // exact identity before bumping media_generation.
-                    if let Some(host) = self.display_host.as_ref() {
-                        host.reconcile_image_catalog_for_media_rebuild(event);
+                    if let Err(flow) = self.run_display_event_host(
+                        super::display_event_host::image_state_request(event),
+                        InputEvent::ImageStateChanged { event },
+                    ) {
+                        if effects.redisplay_needed {
+                            self.invalidate_redisplay();
+                        }
+                        return Err(flow);
                     }
                     self.invalidate_media();
                     super::frontend_events::InternalEventEffects {
@@ -2370,7 +2402,7 @@ impl crate::emacs_core::eval::Context {
             };
             effects = effects.merge(event_effects);
         }
-        effects
+        Ok(effects)
     }
 
     pub fn begin_interaction_presentation(&mut self) -> u64 {
@@ -3505,7 +3537,7 @@ impl crate::emacs_core::eval::Context {
         idle_policy: IdleTransitionPolicy,
     ) -> Result<Option<InputEvent>, neovm_value::error::Flow> {
         *internal_effects =
-            (*internal_effects).merge(self.service_leading_internal_frontend_events());
+            (*internal_effects).merge(self.try_service_leading_internal_frontend_events()?);
         if let Some(event) = self
             .command_loop
             .keyboard
@@ -3526,7 +3558,7 @@ impl crate::emacs_core::eval::Context {
 
         if self.stage_next_host_input_event_if_available()? {
             *internal_effects =
-                (*internal_effects).merge(self.service_leading_internal_frontend_events());
+                (*internal_effects).merge(self.try_service_leading_internal_frontend_events()?);
             if let Some(event) = self
                 .command_loop
                 .keyboard
@@ -3627,13 +3659,13 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         query: super::frontend_events::FrontendInputQuery,
     ) -> Result<bool, neovm_value::error::Flow> {
-        self.service_leading_internal_frontend_events();
+        self.try_service_leading_internal_frontend_events()?;
         if self.command_loop.keyboard.has_pending_kboard_input() || self.has_frontend_input(query) {
             return Ok(true);
         }
 
         while self.stage_next_host_input_event_if_available()? {
-            self.service_leading_internal_frontend_events();
+            self.try_service_leading_internal_frontend_events()?;
             if self.command_loop.keyboard.has_pending_kboard_input()
                 || self.has_frontend_input(query)
             {
@@ -3800,7 +3832,7 @@ impl crate::emacs_core::eval::Context {
                     // Like Resize: apply here, let the outcome trigger the
                     // redisplay after servicing.
                     outcome = outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
-                    self.handle_display_reset_input_event();
+                    self.handle_display_reset_input_event()?;
                 }
                 InputEvent::WebView(event) => {
                     if crate::emacs_core::eval::hooks_proof::frontend::apply_xwidget_frontend_event(
@@ -3851,15 +3883,33 @@ impl crate::emacs_core::eval::Context {
         fonts: crate::emacs_core::eval::protocol::SystemFonts,
         display: neomacs_display_protocol::GraphicalDisplayIdentity,
     ) -> Result<bool, neovm_value::error::Flow> {
+        use super::display_event_host::DisplayEventHost;
         use crate::emacs_core::eval::protocol::SystemFontRole;
+        use crate::host_effect::display_event::DisplayEventReply;
 
-        let Some(host) = self.display_host.as_mut() else {
-            return Ok(false);
+        // The host half (compare, then update even when font-use-system-font
+        // is nil) runs where the display host is (S3b.1 class 8).
+        let request = super::display_event_host::system_fonts_request(&fonts);
+        let event = InputEvent::SystemFontsChanged {
+            fonts,
+            display: display.clone(),
         };
-        let changes = [SystemFontRole::Monospace, SystemFontRole::Application]
-            .map(|role| (role, host.system_font(role) != fonts.get(role)));
-        // Queries must see the new facts even when font-use-system-font is nil.
-        host.update_system_fonts(fonts);
+        let (monospace, application) = match self.run_display_event_host(request, event)? {
+            DisplayEventHost::Ran(DisplayEventReply::SystemFontsChanged {
+                monospace,
+                application,
+            }) => (monospace, application),
+            DisplayEventHost::Ran(DisplayEventReply::Done) => {
+                debug_assert!(false, "system fonts host half replied Done");
+                tracing::error!("system fonts host half replied Done");
+                return Ok(false);
+            }
+            DisplayEventHost::NoHost => return Ok(false),
+        };
+        let changes = [
+            (SystemFontRole::Monospace, monospace),
+            (SystemFontRole::Application, application),
+        ];
         let mut font_event = false;
         for (role, changed) in changes {
             if !changed {
@@ -3921,14 +3971,17 @@ impl crate::emacs_core::eval::Context {
     /// frame. (The WindowResize path gets the signature change for free
     /// from the geometry update.)
     #[doc(hidden)]
-    pub fn handle_display_reset_input_event(&mut self) {
+    pub fn handle_display_reset_input_event(&mut self) -> Result<(), neovm_value::error::Flow> {
         tracing::warn!(
             "display reset: re-resolving GPU-resident media and forcing a full redisplay"
         );
-        if let Some(host) = self.display_host.as_deref() {
-            host.display_reset();
-        }
+        // Host half where the display host is (S3b.1 class 8).
+        self.run_display_event_host(
+            crate::host_effect::display_event::DisplayEventRequest::DisplayReset,
+            InputEvent::DisplayReset,
+        )?;
         self.invalidate_redisplay();
+        Ok(())
     }
 
     /// A shader surface failed to build on the render thread past naga
@@ -4868,7 +4921,7 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<Option<InputEvent>, neovm_value::error::Flow> {
         let mut motion_coalesced = false;
         loop {
-            self.service_leading_internal_frontend_events();
+            self.try_service_leading_internal_frontend_events()?;
             self.stage_pending_thread_events()?;
             if let Some(event) = self
                 .command_loop
@@ -5331,7 +5384,7 @@ impl crate::emacs_core::eval::Context {
                 // Mirrors the WindowResize shape: apply, redisplay, resume
                 // idle. The reset handler busts the redisplay signature
                 // itself since no buffer/geometry state changed.
-                self.handle_display_reset_input_event();
+                self.handle_display_reset_input_event()?;
                 self.redisplay()?;
                 idle_policy.resume_idle(self);
                 Ok(ReadCharInputOutcome::Consumed)

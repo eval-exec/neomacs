@@ -3722,7 +3722,7 @@ impl Context {
 
         while self.stage_next_host_input_event_if_available()? {}
 
-        self.service_leading_internal_frontend_events();
+        self.try_service_leading_internal_frontend_events()?;
 
         if self.has_pending_frontend_input_with_configured_filter() {
             tracing::debug!(

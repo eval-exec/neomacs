@@ -71,6 +71,40 @@ fn decode_selection_settlement(
     }
 }
 
+/// A display-event request's terminal (S3b.1 class 8), decoded on the
+/// requesting owner.
+enum DisplayEventTerminal {
+    Reply(crate::host_effect::display_event::DisplayEventReply),
+    Interrupted(CancelReason),
+    HostClosed,
+}
+
+fn decode_display_event_settlement(
+    _owner: &RestoredHostOwner<'_>,
+    settlement: &NativeSettlement,
+) -> Result<DisplayEventTerminal, Flow> {
+    let outcome = match settlement {
+        NativeSettlement::Completed(outcome) => outcome,
+        NativeSettlement::CompletedAfterCancellation { outcome, .. } => outcome,
+    };
+    match outcome {
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::DisplayEventReply(reply))) => {
+            Ok(DisplayEventTerminal::Reply(*reply))
+        }
+        NativeOutcome::Interrupted(reason) => Ok(DisplayEventTerminal::Interrupted(*reason)),
+        NativeOutcome::HostClosed => Ok(DisplayEventTerminal::HostClosed),
+        other => {
+            tracing::error!(
+                ?other,
+                "display-event settlement carried a foreign native payload"
+            );
+            Err(selection_internal_error(
+                "display-event settlement payload does not match the request",
+            ))
+        }
+    }
+}
+
 /// The existing invariant-violation shape: a debug assertion, an error log,
 /// and a signal that names itself internal, so it cannot be read as GNU
 /// behavior.
@@ -791,6 +825,66 @@ impl Context {
                 tracing::error!(
                     "selection host request produced an owner step, but its direct body runs no Lisp"
                 );
+                std::process::abort()
+            }
+        }
+    }
+
+    /// Route the host half of a host-affine frontend event from a non-main
+    /// owner to the main owner (S3b.1 class 8). Plain data crosses; no Lisp
+    /// value, root or Context. Any terminal other than a reply is a Flow
+    /// (the caller puts the event back at the head of the queue).
+    #[cold]
+    pub(crate) fn green_host_display_event(
+        &mut self,
+        request: crate::host_effect::display_event::DisplayEventRequest,
+    ) -> Result<crate::host_effect::display_event::DisplayEventReply, Flow> {
+        // SAFETY: as `green_host_selection`: no Lisp value crosses, this
+        // owner holds the Baton and the sole mutator, and the extent
+        // publishes no roots.
+        let call = match unsafe { self.green_prepare_host_call(&[]) } {
+            Ok(call) => call,
+            Err(error) => {
+                tracing::error!(?error, "display-event host request was not prepared");
+                return Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string(error.to_string())],
+                ));
+            }
+        };
+        let turn = self.green_host_call_turn(
+            call,
+            OwnedNativeData::DisplayEventRequest(request),
+            decode_display_event_settlement,
+        )?;
+        match turn {
+            HostOwnerTurn::Final(DisplayEventTerminal::Reply(reply)) => Ok(reply),
+            HostOwnerTurn::Final(DisplayEventTerminal::HostClosed) => Err(signal(
+                LispCondition::Error,
+                vec![Value::string(
+                    "Display host is closed; the display event was kept for the next reader",
+                )],
+            )),
+            HostOwnerTurn::Final(DisplayEventTerminal::Interrupted(reason)) => match reason {
+                CancelReason::TargetSignal => {
+                    let key = self.green_key().expect("a routed owner is seated");
+                    self.green_raise_pending_signal(key)?;
+                    Err(selection_internal_error(
+                        "target signal vanished before its delivery point",
+                    ))
+                }
+                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                CancelReason::OwnerEnded => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: owner ended")],
+                )),
+                CancelReason::SessionClosing => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: session closing")],
+                )),
+            },
+            HostOwnerTurn::NeedOwner(_) => {
+                tracing::error!("a display-event host request produced an owner step");
                 std::process::abort()
             }
         }

@@ -219,6 +219,35 @@ pub enum SelectionOwnerReply {
     Unknown,
 }
 
+/// The host half of a host-affine frontend event that a Green worker drained
+/// from the World's keyboard queue (S3b.1 class 8). The worker services the
+/// event in queue order and keeps its Lisp half (special-event handlers,
+/// redisplay marks); only this plain owned data crosses to the owner that
+/// holds the display host, which runs the host method and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DisplayEventRequest {
+    /// `SystemFontsChanged`: the already-validated font names, as text.
+    SystemFonts {
+        monospace: Option<String>,
+        application: Option<String>,
+    },
+    /// `DisplayReset`: re-resolve renderer-resident media.
+    DisplayReset,
+    /// `ImageStateChanged` decode completion: image id and load attempt.
+    ImageDecodeCompleted { image: u32, attempt: u64 },
+    /// `ImageStateChanged` eviction: image id.
+    ImageEvicted { image: u32 },
+}
+
+/// The host's answer to a [`DisplayEventRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayEventReply {
+    /// Which system font roles changed (compared before the update).
+    SystemFontsChanged { monospace: bool, application: bool },
+    /// The host method ran.
+    Done,
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -233,6 +262,10 @@ pub enum OwnedNativeData {
     SelectionRequest(SelectionRequest),
     /// A selection reply, converted back by the requesting Lisp thread.
     SelectionReply(SelectionHostReply),
+    /// A host-affine frontend event's host half (S3b.1 class 8).
+    DisplayEventRequest(DisplayEventRequest),
+    /// Its reply.
+    DisplayEventReply(DisplayEventReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

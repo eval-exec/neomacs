@@ -23,6 +23,7 @@ use super::scheduling::{
 };
 use super::transport::{CancelResolution, ControlObservation, DispatchTicket, NativeOutcome};
 use crate::host_effect::contracts::{OwnedNativeData, ReadDeadline};
+use crate::host_effect::native_outcome::NativeReply;
 use crate::host_effect::native_pending::{NativeAdapterStep, NativeCompletionRoute};
 use crate::host_effect::owner_step::OwnerStepCompletion;
 pub(crate) use crate::host_effect::wake::native_wait::{
@@ -127,10 +128,22 @@ impl NativeBackend {
             Self::HostEffects => {
                 let _ = (key, route);
                 let Some(host) = host else { fatal_pump() };
-                let OwnedNativeData::SelectionRequest(request) = native else {
-                    fatal_pump()
-                };
-                NativeAdapterStep::Complete(super::selection::perform_selection(host, request))
+                match native {
+                    OwnedNativeData::SelectionRequest(request) => NativeAdapterStep::Complete(
+                        super::selection::perform_selection(host, request),
+                    ),
+                    // S3b.1 class 8: only the host method runs here.
+                    OwnedNativeData::DisplayEventRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::DisplayEventReply(
+                                crate::emacs_core::eval::display_event_host::perform_display_event(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
+                    _ => fatal_pump(),
+                }
             }
             #[cfg(test)]
             Self::Fixture(driver) => match driver(key, native, route) {

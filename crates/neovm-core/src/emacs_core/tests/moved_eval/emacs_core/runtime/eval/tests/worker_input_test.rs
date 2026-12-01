@@ -188,6 +188,12 @@ fn c_g_while_a_worker_waits_quits_main_and_the_worker_sees_7_or_nil() {
     }
 }
 
+// The two while-no-input rows below cover both ways a key reaches
+// throw-on-input: the woken wait loop's staging (parked) and the
+// `maybe_quit` poll (busy). `interrupt_for_input_event_if_requested` is not
+// covered here on purpose: it handles only special events taken off the
+// wait's special-event path, and a key press never reaches it.
+
 /// GNU (CUT4C §1.7 row c, attested gtk3 oracle, 14 runs): a worker's
 /// `while-no-input` returns t or `done`, and the key it may notice is never
 /// consumed: main reads it every run. Here the worker holds a host receiver
@@ -240,4 +246,97 @@ fn a_busy_workers_while_no_input_never_consumes_the_key() {
         );
         assert_eq!(main_reads, "120", "run {run}: main reads the key");
     }
+}
+
+// S3b.1 class 8, the full `read-event` path: a worker drains a host-affine
+// frontend event and services it in queue order; only its host half
+// crosses to main, which serves it while parked in `thread-join`. The
+// routing, refusal and identity rows are in neovm-eval
+// (`green/host_service/tests/display_event.rs`).
+
+#[derive(Default)]
+struct RecordedFonts {
+    calls: Vec<std::thread::ThreadId>,
+}
+
+struct FontsHost(std::rc::Rc<std::cell::RefCell<RecordedFonts>>);
+
+impl crate::emacs_core::eval::DisplayHost for FontsHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn primary_selection_owner(
+        &mut self,
+    ) -> Result<neomacs_display_protocol::SelectionOwner, String> {
+        Ok(neomacs_display_protocol::SelectionOwner::None)
+    }
+    fn update_system_fonts(&mut self, _fonts: crate::emacs_core::eval::protocol::SystemFonts) {
+        self.0.borrow_mut().calls.push(std::thread::current().id());
+    }
+}
+
+#[test]
+fn a_worker_read_event_services_system_fonts_through_main_while_main_joins_it() {
+    use crate::emacs_core::eval::protocol::{SystemFontName, SystemFonts};
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = {
+        let done = std::sync::Arc::clone(&done);
+        std::thread::spawn(move || {
+            for _ in 0..300 {
+                std::thread::sleep(Duration::from_millis(100));
+                if done.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+            }
+            eprintln!("class 8 read-event row: no progress in 30 s (deadlock)");
+            std::process::exit(3);
+        })
+    };
+    let (mut main, publisher) = green_with_host_input();
+    let recorded = std::rc::Rc::new(std::cell::RefCell::new(RecordedFonts::default()));
+    main.set_display_host(Box::new(FontsHost(std::rc::Rc::clone(&recorded))));
+    publisher
+        .send(InputEvent::SystemFontsChanged {
+            fonts: SystemFonts::new(SystemFontName::new("Class8 Mono 12".into()), None),
+            display: neomacs_display_protocol::GraphicalDisplayIdentity::anonymous_connection(
+                neomacs_display_protocol::GraphicalBackend::X11,
+            ),
+        })
+        .unwrap();
+    for c in ['a', 'b'] {
+        publisher
+            .send(InputEvent::key_press(KeyEvent::char(c)))
+            .unwrap();
+    }
+    let values = eval_printed(
+        &mut main,
+        "(thread-join (make-thread (lambda () \
+           (list (read-event nil nil 2) (read-event nil nil 2)))))",
+    );
+    done.store(true, std::sync::atomic::Ordering::Release);
+    watchdog.join().unwrap();
+    // Keys behind the event in order; the host half ran once, on main.
+    assert_eq!(values, "(97 98)");
+    assert_eq!(recorded.borrow().calls, [std::thread::current().id()]);
 }

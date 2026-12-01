@@ -1174,5 +1174,9 @@ mod owner_runtime_tests;
 mod prepublication_tests;
 
 #[cfg(test)]
+#[path = "host_service/tests/display_event.rs"]
+mod display_event_tests;
+
+#[cfg(test)]
 #[path = "host_service/tests/requester.rs"]
 mod requester_tests;

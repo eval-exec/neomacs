@@ -7620,6 +7620,7 @@ pub mod buffer_kill;
 pub mod call_interactively;
 pub mod case_table_adapter;
 pub mod case_tables;
+pub(crate) mod display_event_host;
 pub mod display_query_hooks;
 pub mod font_shape;
 pub(crate) mod frontend_seams;
