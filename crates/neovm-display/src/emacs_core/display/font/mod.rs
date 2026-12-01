@@ -4315,26 +4315,54 @@ pub(crate) fn resolve_font_match(
     character: neovm_value::emacs_char::EmacsChar,
     face: &RuntimeFace,
     realized_fontset: Option<(u32, u64)>,
-) -> Option<neovm_eval::emacs_core::eval::ResolvedFontMatch> {
+) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, Flow> {
     let (use_primary_font, char_script_table) = symbol_font_policy_inputs(eval);
     let (realized_face_id, realized_face_epoch) = match realized_fontset {
         Some((face_id, epoch)) => (Some(face_id), Some(epoch)),
         None => (None, None),
     };
-    eval.display_host
-        .as_mut()
-        .and_then(|host| {
-            host.synchronize_symbol_font_policy(use_primary_font, char_script_table);
-            host.resolve_font_for_char(super::display_host::FontResolveRequest {
-                frame_id,
-                character,
-                face: face.clone(),
-                realized_face_id,
-                realized_face_epoch,
-            })
-            .ok()
-        })
-        .flatten()
+    let request = super::display_host::FontResolveRequest {
+        frame_id,
+        character,
+        face: face.clone(),
+        realized_face_id,
+        realized_face_epoch,
+    };
+    if let Some(host) = eval.display_host.as_mut() {
+        host.synchronize_symbol_font_policy(use_primary_font, char_script_table);
+        return Ok(host.resolve_font_for_char(request).ok().flatten());
+    }
+    // A hosted worker (S3b.1 class 1b-iii): read the face's font attributes
+    // and the symbol-font policy here, where the Lisp values live, and send
+    // the plain query over the encoded font hop. A host refusal is "no
+    // match" as the direct body's `.ok()` was; a quit propagates.
+    use neovm_eval::emacs_core::eval::font_host::{
+        CharFontRequestWire, FontHostReply, FontHostRequest,
+    };
+    let policy = neovm_eval::emacs_core::eval::SymbolFontPolicyInputs {
+        use_primary_font,
+        char_script_table_identity: char_script_table.map(|table| table.bits()),
+        char_script_table_generation: super::fontset::char_script_table_generation(),
+        symbol_ranges: if use_primary_font {
+            super::fontset::symbol_script_ranges(char_script_table.as_ref())
+        } else {
+            Vec::new()
+        },
+    };
+    let query = neovm_eval::emacs_core::eval::CharFontQuery::from_request(&request);
+    let encoded =
+        neovm_eval::host_effect::encoded::encode(&CharFontRequestWire::new(&policy, &query))
+            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    match eval.font_host_reply(FontHostRequest::ResolveForChar(encoded))? {
+        Some(FontHostReply::CharMatch(Some(matched))) => {
+            neovm_eval::host_effect::encoded::decode(&matched)
+                .ok()
+                .and_then(|wire| wire.into_match())
+                .map(Some)
+                .ok_or_else(|| signal("error", vec![Value::string("host reply decoding failed")]))
+        }
+        Some(_) | None => Ok(None),
+    }
 }
 
 /// The face id redisplay sealed for this window's buffer position.
@@ -4437,7 +4465,7 @@ pub(crate) fn font_at(
         };
         // A string position has no buffer face cache. GNU resolves it through
         // `face_at_string_position`; this caller keeps the implicit fontset.
-        if let Some(matched) = resolve_font_match(eval, frame_id, character, &face, None) {
+        if let Some(matched) = resolve_font_match(eval, frame_id, character, &face, None)? {
             return Ok(opened_font_from_resolved_match(&face, &matched));
         }
         return Ok(Value::NIL);
@@ -4492,7 +4520,7 @@ pub(crate) fn font_at(
             )
         })?;
     let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
-    if let Some(matched) = resolve_font_match(eval, frame_id, character, &face, realized_fontset) {
+    if let Some(matched) = resolve_font_match(eval, frame_id, character, &face, realized_fontset)? {
         return Ok(opened_font_from_resolved_match(&face, &matched));
     }
     Ok(Value::NIL)
@@ -4521,6 +4549,35 @@ fn realized_frame_face_table(
 /// - On a graphical frame, resolves the font object via the frame's cached
 ///   [`realized_frame_face_table`] and [`realized_face_font_object`] (the same
 ///   cache `internal-char-font` uses), returning `None` if no font opens.
+/// `composition_font_or_frame_at` answers through a hook whose signature has
+/// no error channel (`Option<Value>`). A hop Flow there must not vanish: a
+/// quit is re-armed so the next quit check delivers it, as GNU would at
+/// that point; any other Flow is logged and the probe answers none.
+fn resolved_or_deferred_quit(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    result: Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, Flow>,
+) -> Option<neovm_eval::emacs_core::eval::ResolvedFontMatch> {
+    match result {
+        Ok(matched) => matched,
+        Err(flow) => {
+            if flow_is_quit(&flow) {
+                eval.set_quit_flag_value(Value::T);
+            } else {
+                tracing::warn!(?flow, "composition font probe: host request failed");
+            }
+            None
+        }
+    }
+}
+
+fn flow_is_quit(flow: &Flow) -> bool {
+    matches!(
+        flow.kind(),
+        neovm_value::error::FlowRef::Signal(signal)
+            if signal.symbol == neovm_value::intern::intern("quit")
+    )
+}
+
 pub(crate) fn composition_font_or_frame_at(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     pos: i64,
@@ -4583,7 +4640,8 @@ pub(crate) fn composition_font_or_frame_at(
         let face_view = FrameFaceView::from_cached(eval, &face_table);
         let face =
             resolved_face_at_string_char_pos(eval, &face_view, string, CharPos0::new(char_pos));
-        let matched = resolve_font_match(eval, frame_id, character, &face, None)?;
+        let result = resolve_font_match(eval, frame_id, character, &face, None);
+        let matched = resolved_or_deferred_quit(eval, result)?;
         return Some(realized_face_font_object(eval, frame_id, &face, &matched));
     }
 
@@ -4604,7 +4662,8 @@ pub(crate) fn composition_font_or_frame_at(
         (character, face)
     };
     let realized_fontset = realized_fontset_at(eval, frame_id, window_id, pos);
-    let matched = resolve_font_match(eval, frame_id, character, &face, realized_fontset)?;
+    let result = resolve_font_match(eval, frame_id, character, &face, realized_fontset);
+    let matched = resolved_or_deferred_quit(eval, result)?;
     Some(realized_face_font_object(eval, frame_id, &face, &matched))
 }
 
@@ -4735,7 +4794,7 @@ pub(crate) fn internal_char_font(
         (frame_id, character, face, realized_fontset)
     };
 
-    let Some(matched) = resolve_font_match(eval, frame_id, character, &face, realized_fontset)
+    let Some(matched) = resolve_font_match(eval, frame_id, character, &face, realized_fontset)?
     else {
         return Ok(Value::NIL);
     };

@@ -127,6 +127,30 @@ pub(crate) fn perform_font_host(
                 Err(message) => FontHostReply::HostError(message),
             }
         }
+        FontHostRequest::ResolveForChar(encoded) => {
+            let wire = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire,
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some((policy, query)) = wire.into_parts() else {
+                return FontHostReply::HostError("invalid character font request".to_owned());
+            };
+            // GNU reads the symbol-font policy on every character lookup
+            // (fontset.c face_for_char); publish the caller's view first.
+            host.synchronize_symbol_font_policy_ranges(policy);
+            match host.resolve_font_for_char_query(query) {
+                Ok(Some(matched)) => {
+                    match crate::host_effect::encoded::encode(&CharFontMatchWire::from_match(
+                        &matched,
+                    )) {
+                        Ok(encoded) => FontHostReply::CharMatch(Some(encoded)),
+                        Err(message) => FontHostReply::HostError(message),
+                    }
+                }
+                Ok(None) => FontHostReply::CharMatch(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
         FontHostRequest::OpeningPixelSize(size) => match opening_size_from_repr(size) {
             Some(size) => match host.font_opening_pixel_size(size) {
                 Ok(pixels) => FontHostReply::PixelSize(pixels),
@@ -574,6 +598,173 @@ impl CoverageRequestWire {
             frame_id: FrameId(self.frame),
             target,
             character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
+        })
+    }
+}
+
+/// `FaceHeight` on the encoded wire (relative scale as `f64::to_bits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FaceHeightWire {
+    Absolute(i32),
+    Relative(u64),
+}
+
+/// A character font request (`CharFontQuery` plus the symbol-font policy
+/// inputs) on the encoded wire (class 1b-iii).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CharFontRequestWire {
+    use_primary_font: bool,
+    char_script_table_identity: Option<u64>,
+    char_script_table_generation: u64,
+    symbol_ranges: Vec<(u32, u32)>,
+    frame: u64,
+    character: u32,
+    family: Option<String>,
+    foundry: Option<String>,
+    weight: Option<u16>,
+    slant: Option<u16>,
+    width: Option<u16>,
+    height: Option<FaceHeightWire>,
+    realized_face_id: Option<u32>,
+    realized_face_epoch: Option<u64>,
+}
+
+impl CharFontRequestWire {
+    pub fn new(policy: &super::SymbolFontPolicyInputs, query: &super::CharFontQuery) -> Self {
+        Self {
+            use_primary_font: policy.use_primary_font,
+            char_script_table_identity: policy
+                .char_script_table_identity
+                .map(|identity| identity as u64),
+            char_script_table_generation: policy.char_script_table_generation,
+            symbol_ranges: policy.symbol_ranges.clone(),
+            frame: query.frame_id.0,
+            character: query.character.code(),
+            family: query.family.clone(),
+            foundry: query.foundry.clone(),
+            weight: weight_code(query.weight),
+            slant: query.slant.map(|slant| slant.gnu_numeric()),
+            width: query.width.map(|width| width.gnu_numeric()),
+            height: query.height.as_ref().map(|height| match height {
+                super::data::face::FaceHeight::Absolute(tenths) => {
+                    FaceHeightWire::Absolute(*tenths)
+                }
+                super::data::face::FaceHeight::Relative(scale) => {
+                    FaceHeightWire::Relative(scale.to_bits())
+                }
+            }),
+            realized_face_id: query.realized_face_id,
+            realized_face_epoch: query.realized_face_epoch,
+        }
+    }
+
+    fn into_parts(self) -> Option<(super::SymbolFontPolicyInputs, super::CharFontQuery)> {
+        Some((
+            super::SymbolFontPolicyInputs {
+                use_primary_font: self.use_primary_font,
+                char_script_table_identity: match self.char_script_table_identity {
+                    Some(identity) => Some(usize::try_from(identity).ok()?),
+                    None => None,
+                },
+                char_script_table_generation: self.char_script_table_generation,
+                symbol_ranges: self.symbol_ranges,
+            },
+            super::CharFontQuery {
+                frame_id: FrameId(self.frame),
+                character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
+                family: self.family,
+                foundry: self.foundry,
+                weight: weight_from(self.weight),
+                slant: code_from(
+                    self.slant,
+                    neovm_value::display_vocab::FontSlant::from_gnu_numeric,
+                )?,
+                width: code_from(
+                    self.width,
+                    neovm_value::display_vocab::FontWidth::from_gnu_numeric,
+                )?,
+                height: self.height.map(|height| match height {
+                    FaceHeightWire::Absolute(tenths) => {
+                        super::data::face::FaceHeight::Absolute(tenths)
+                    }
+                    FaceHeightWire::Relative(bits) => {
+                        super::data::face::FaceHeight::Relative(f64::from_bits(bits))
+                    }
+                }),
+                realized_face_id: self.realized_face_id,
+                realized_face_epoch: self.realized_face_epoch,
+            },
+        ))
+    }
+}
+
+/// `ResolvedFontMatch` on the encoded wire: the resolved font itself
+/// (serde) plus the opened-font facts.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CharFontMatchWire {
+    resolved: neomacs_display_protocol::font::ResolvedFont,
+    foundry: Option<WireText>,
+    slant: u16,
+    metrics: [i64; 7],
+    capability: Option<(OtfSideRepr, OtfSideRepr)>,
+    glyph_code: Option<u32>,
+}
+
+impl CharFontMatchWire {
+    fn from_match(matched: &super::ResolvedFontMatch) -> Self {
+        let font = &matched.font;
+        let probe = &font.metrics;
+        Self {
+            resolved: font.resolved.clone(),
+            foundry: wire_text(&font.foundry),
+            slant: font.slant.gnu_numeric(),
+            metrics: [
+                i64::from(probe.pixel_size),
+                i64::from(probe.height),
+                i64::from(probe.ascent),
+                i64::from(probe.descent),
+                i64::from(probe.max_width),
+                i64::from(probe.space_width),
+                i64::from(probe.average_width),
+            ],
+            capability: font
+                .capability
+                .as_ref()
+                .map(|capability| (capability.gsub.clone(), capability.gpos.clone())),
+            glyph_code: matched.glyph_code,
+        }
+    }
+
+    /// The match on the requesting owner; `None` for a damaged payload.
+    pub fn into_match(self) -> Option<super::ResolvedFontMatch> {
+        let [
+            pixel_size,
+            height,
+            ascent,
+            descent,
+            max_width,
+            space_width,
+            average_width,
+        ] = self.metrics;
+        Some(super::ResolvedFontMatch {
+            font: super::ResolvedOpenedFont {
+                resolved: self.resolved,
+                foundry: self.foundry.map(WireText::into_lisp),
+                slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(self.slant)?,
+                metrics: super::FontPxProbeResult {
+                    pixel_size: u32::try_from(pixel_size).ok()?,
+                    height: i32::try_from(height).ok()?,
+                    ascent: i32::try_from(ascent).ok()?,
+                    descent: i32::try_from(descent).ok()?,
+                    max_width: i32::try_from(max_width).ok()?,
+                    space_width: i32::try_from(space_width).ok()?,
+                    average_width: i32::try_from(average_width).ok()?,
+                },
+                capability: self
+                    .capability
+                    .map(|(gsub, gpos)| super::FontOtfCapability { gsub, gpos }),
+            },
+            glyph_code: self.glyph_code,
         })
     }
 }

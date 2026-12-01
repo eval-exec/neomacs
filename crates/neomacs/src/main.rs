@@ -2731,35 +2731,43 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &mut self,
         request: FontResolveRequest,
     ) -> Result<Option<ResolvedFontMatch>, String> {
+        self.resolve_font_for_char_query(neovm_core::emacs_core::eval::CharFontQuery::from_request(
+            &request,
+        ))
+    }
+
+    fn synchronize_symbol_font_policy_ranges(
+        &mut self,
+        policy: neovm_core::emacs_core::eval::SymbolFontPolicyInputs,
+    ) {
+        self.synchronized_font_metrics()
+            .synchronize_symbol_font_policy_ranges(
+                policy.use_primary_font,
+                policy.char_script_table_identity,
+                policy.char_script_table_generation,
+                policy.symbol_ranges,
+            );
+    }
+
+    fn resolve_font_for_char_query(
+        &mut self,
+        query: neovm_core::emacs_core::eval::CharFontQuery,
+    ) -> Result<Option<ResolvedFontMatch>, String> {
         // cosmic-text/fontdb consume Unicode scalar values. Keep the full
         // Emacs character in the protocol and reject unsupported raw-byte or
         // non-Unicode codes only at this explicit backend boundary.
-        let Some(character) = request.character.as_rust_char() else {
+        let Some(character) = query.character.as_rust_char() else {
             return Ok(None);
         };
-        let requested_family_storage = request.face.family_runtime_string_owned();
-        let requested_family = requested_family_storage.as_deref().unwrap_or("Monospace");
-        let requested_foundry = request
-            .face
-            .foundry
-            .as_ref()
-            .and_then(|value| value.as_lisp_string())
-            .map(|value| neovm_core::emacs_core::emacs_char::to_utf8_lossy(value.as_bytes()));
-        let requested_weight = request
-            .face
-            .weight
-            .unwrap_or(FontWeight::NORMAL)
-            .css_weight();
-        let requested_slant = request
-            .face
-            .slant
-            .unwrap_or(neovm_core::face::FontSlant::Normal);
-        let requested_width = request
-            .face
-            .width
-            .unwrap_or(neovm_core::face::FontWidth::Normal);
+        let requested_family = query.family.as_deref().unwrap_or("Monospace");
+        let requested_foundry = query.foundry.as_deref();
+        let requested_weight = query.weight.unwrap_or(FontWeight::NORMAL).css_weight();
+        let requested_slant = query.slant.unwrap_or(neovm_core::face::FontSlant::Normal);
+        let requested_width = query.width.unwrap_or(neovm_core::face::FontWidth::Normal);
         let requested_italic = requested_slant.is_italic();
-        let font_size = self.font_sizing.font_size_px_for_face(&request.face);
+        let font_size = self
+            .font_sizing
+            .font_size_px_for_face_height(query.height.as_ref());
         let selected = self
             .synchronized_font_metrics()
             .select_font_for_realized_face_char(
@@ -2769,22 +2777,22 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     requested_weight,
                     requested_italic,
                     font_size,
-                    request.frame_id.0,
-                    request.realized_face_id,
-                    request.realized_face_epoch,
+                    query.frame_id.0,
+                    query.realized_face_id,
+                    query.realized_face_epoch,
                 )
-                .with_foundry(requested_foundry.as_deref())
+                .with_foundry(requested_foundry)
                 .with_slant(requested_slant)
                 .with_width(requested_width),
             );
         tracing::debug!(
             target: "neomacs::font_at",
-            character = request.character.code(),
+            character = query.character.code(),
             requested_family,
             requested_weight,
             requested_italic,
             font_size,
-            request_face = ?request.face,
+            request_query = ?query,
             selected = ?selected,
             "display host resolved font-at request"
         );

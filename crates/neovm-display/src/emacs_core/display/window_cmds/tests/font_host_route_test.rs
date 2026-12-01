@@ -17,6 +17,7 @@ struct Catalog {
     cleared: Cell<u32>,
     fail_families: Cell<bool>,
     fail_coverage: Cell<bool>,
+    policy: RefCell<Option<neovm_eval::emacs_core::eval::SymbolFontPolicyInputs>>,
 }
 
 struct CatalogHost {
@@ -124,6 +125,73 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         } else {
             crate::emacs_core::display_host::FontCoverage::Absent
         })
+    }
+    fn resolve_font_for_char(
+        &mut self,
+        request: crate::emacs_core::display_host::FontResolveRequest,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, String> {
+        self.resolve_font_for_char_query(neovm_eval::emacs_core::eval::CharFontQuery::from_request(
+            &request,
+        ))
+    }
+    fn synchronize_symbol_font_policy_ranges(
+        &mut self,
+        policy: neovm_eval::emacs_core::eval::SymbolFontPolicyInputs,
+    ) {
+        *self.state.policy.borrow_mut() = Some(policy);
+    }
+    fn resolve_font_for_char_query(
+        &mut self,
+        query: neovm_eval::emacs_core::eval::CharFontQuery,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, String> {
+        use neomacs_display_protocol::font::{
+            FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedFont,
+            ResolvedFontId, ResolvedFontIdentity,
+        };
+        if query.character.code() != u32::from('a') {
+            return Ok(None);
+        }
+        let asset = FontFileAsset::new("/fonts/neo-mono.ttf", 0).expect("asset");
+        Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontMatch {
+            font: neovm_eval::emacs_core::eval::ResolvedOpenedFont {
+                resolved: ResolvedFont {
+                    id: ResolvedFontId(11),
+                    identity: ResolvedFontIdentity::from_file(
+                        "/fonts/neo-mono.ttf",
+                        0,
+                        Some("NeoMono".to_string()),
+                    ),
+                    replay: FontReplay::Swash {
+                        asset: FontOutlineAsset::File(asset),
+                    },
+                    family: "Neo Mono".to_string(),
+                    full_name: None,
+                    postscript_name: Some("NeoMono".to_string()),
+                    weight: 400,
+                    slant: FontSlantKind::Normal,
+                    width: 5,
+                    pixel_size: 13.0,
+                    ascent_px: 10.5,
+                    descent_px: 2.5,
+                    space_advance_px: 7.0,
+                    glyph_advance: Default::default(),
+                    spacing: Some(100),
+                },
+                foundry: Some(LispString::new("neo".to_owned(), false)),
+                slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100).unwrap(),
+                metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
+                    pixel_size: 13,
+                    height: 16,
+                    ascent: 12,
+                    descent: 4,
+                    max_width: 9,
+                    space_width: 7,
+                    average_width: 7,
+                },
+                capability: None,
+            },
+            glyph_code: Some(68),
+        }))
     }
     fn resolve_font_for_spec(
         &mut self,
@@ -288,4 +356,43 @@ fn a_workers_font_has_char_p_matches_main() {
     );
     assert_eq!(main, "\"coverage table closed\"");
     assert_eq!(eval(&mut ev, &on_worker(failing)), format!("(err {main})"));
+}
+
+/// S3b.1 class 1b-iii: per-character font resolution (`internal-char-font`,
+/// `face-font`) reads the face and the symbol-font policy on the worker and
+/// asks main's catalog; the worker's answers equal main's.
+#[test]
+fn a_workers_char_font_queries_match_main() {
+    let (mut ev, _state) = hosted();
+    let form = "(let ((f (internal-char-font nil ?a))) \
+                  (list (and (consp f) (font-get (car f) :family)) (cdr-safe f) \
+                        (internal-char-font nil ?z) \
+                        (face-font 'default nil ?a)))";
+    let on_main = eval(&mut ev, form);
+    assert!(on_main.contains("68"), "main resolved a glyph: {on_main}");
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+}
+
+/// The worker reads GNU's symbol-font inputs (`use-default-font-for-symbols`
+/// and `char-script-table`, fontset.c face_for_char) in its own dynamic
+/// environment and the host applies them before selecting the font.
+#[test]
+fn a_workers_symbol_font_policy_reaches_the_host() {
+    let (mut ev, state) = hosted();
+    assert_eq!(
+        eval(
+            &mut ev,
+            &on_worker(
+                "(let ((use-default-font-for-symbols nil)) (consp (internal-char-font nil ?a)))"
+            )
+        ),
+        "t"
+    );
+    let policy = state
+        .policy
+        .borrow()
+        .clone()
+        .expect("the host saw the policy");
+    assert!(!policy.use_primary_font, "the worker's let-binding crossed");
+    assert!(policy.symbol_ranges.is_empty());
 }

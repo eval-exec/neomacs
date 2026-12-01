@@ -1740,6 +1740,41 @@ impl FontMetricsService {
         } else {
             Default::default()
         };
+        self.apply_symbol_font_policy(key, symbol_ranges)
+    }
+
+    /// [`Self::synchronize_symbol_font_policy`] with the inputs already read
+    /// by the calling Lisp thread (a routed worker request carries no Lisp
+    /// value; S3b.1 class 1b-iii).
+    pub fn synchronize_symbol_font_policy_ranges(
+        &mut self,
+        use_primary_font: bool,
+        char_script_table_identity: Option<usize>,
+        char_script_table_generation: u64,
+        symbol_ranges: Vec<(u32, u32)>,
+    ) -> SymbolFontPolicyUpdate {
+        let key = SymbolFontPolicyKey {
+            use_primary_font,
+            char_script_table_identity,
+            char_script_table_generation,
+        };
+        if self.symbol_font_policy.key == key {
+            return SymbolFontPolicyUpdate::Unchanged;
+        }
+        let symbol_ranges = if use_primary_font {
+            symbol_ranges
+        } else {
+            Default::default()
+        };
+        self.apply_symbol_font_policy(key, symbol_ranges)
+    }
+
+    fn apply_symbol_font_policy(
+        &mut self,
+        key: SymbolFontPolicyKey,
+        symbol_ranges: Vec<(u32, u32)>,
+    ) -> SymbolFontPolicyUpdate {
+        let use_primary_font = key.use_primary_font;
         let selection_changed = self.symbol_font_policy.key.use_primary_font != use_primary_font
             || self.symbol_font_policy.symbol_ranges != symbol_ranges;
         self.symbol_font_policy = SymbolFontPolicy { key, symbol_ranges };

@@ -411,6 +411,15 @@ pub enum EntityMetricsPayload {}
 #[derive(Debug)]
 pub enum CoverageRequestPayload {}
 
+/// Marker: an `Encoded` character font request (`font-at`,
+/// `internal-char-font`, `face-font`).
+#[derive(Debug)]
+pub enum CharFontRequestPayload {}
+
+/// Marker: an `Encoded` character font match.
+#[derive(Debug)]
+pub enum CharFontMatchPayload {}
+
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -443,6 +452,8 @@ pub enum FontHostRequest {
     OtfCapability { file: String, index: u32 },
     /// Whether one font covers one character.
     Coverage(Encoded<CoverageRequestPayload>),
+    /// The font for one character of one face (class 1b-iii).
+    ResolveForChar(Encoded<CharFontRequestPayload>),
 }
 
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
@@ -469,6 +480,8 @@ pub enum FontHostReply {
     /// GSUB and GPOS, if the file has an OpenType capability.
     Otf(Option<(OtfSideRepr, OtfSideRepr)>),
     Coverage(FontCoverageRepr),
+    /// The match for a `ResolveForChar` request, if any.
+    CharMatch(Option<Encoded<CharFontMatchPayload>>),
     HostError(String),
 }
 

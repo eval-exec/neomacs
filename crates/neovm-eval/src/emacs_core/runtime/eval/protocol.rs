@@ -238,6 +238,49 @@ impl AvailableFontFamilyName {
     }
 }
 
+/// GNU's symbol-font reuse inputs, read on the calling Lisp thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolFontPolicyInputs {
+    pub use_primary_font: bool,
+    pub char_script_table_identity: Option<usize>,
+    pub char_script_table_generation: u64,
+    pub symbol_ranges: Vec<(u32, u32)>,
+}
+
+/// A character font query with the face's font attributes read (no Lisp
+/// values): what `resolve_font_for_char` reads from its `Face`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CharFontQuery {
+    pub frame_id: FrameId,
+    pub character: EmacsChar,
+    pub family: Option<String>,
+    pub foundry: Option<String>,
+    pub weight: Option<neovm_value::display_vocab::FontWeight>,
+    pub slant: Option<neovm_value::display_vocab::FontSlant>,
+    pub width: Option<neovm_value::display_vocab::FontWidth>,
+    pub height: Option<FaceHeight>,
+    pub realized_face_id: Option<u32>,
+    pub realized_face_epoch: Option<u64>,
+}
+
+impl CharFontQuery {
+    /// The query REQUEST's face asks.
+    pub fn from_request(request: &FontResolveRequest) -> Self {
+        Self {
+            frame_id: request.frame_id,
+            character: request.character,
+            family: request.face.family_runtime_string_owned(),
+            foundry: request.face.foundry_runtime_string_owned(),
+            weight: request.face.weight,
+            slant: request.face.slant,
+            width: request.face.width,
+            height: request.face.height.clone(),
+            realized_face_id: request.realized_face_id,
+            realized_face_epoch: request.realized_face_epoch,
+        }
+    }
+}
+
 /// Coverage queries inspect one font, never a fontset or fallback chain.
 #[derive(Clone, Debug)]
 pub enum FontCoverageTarget {
@@ -569,6 +612,20 @@ pub trait DisplayHost {
         _use_primary_font: bool,
         _char_script_table: Option<neovm_value::value::Value>,
     ) {
+    }
+    /// [`Self::synchronize_symbol_font_policy`] with the table already read
+    /// by the calling Lisp thread (S3b.1 class 1b-iii): its identity, the
+    /// char-table write generation and the `symbol` ranges. A routed request
+    /// carries no Lisp value, so a worker computes these before the hop.
+    fn synchronize_symbol_font_policy_ranges(&mut self, _policy: SymbolFontPolicyInputs) {}
+    /// [`Self::resolve_font_for_char`] with the face's font attributes
+    /// already read (S3b.1 class 1b-iii); a routed request carries no face
+    /// `Value`. Hosts that implement one implement both.
+    fn resolve_font_for_char_query(
+        &mut self,
+        _query: CharFontQuery,
+    ) -> Result<Option<ResolvedFontMatch>, String> {
+        Ok(None)
     }
     fn resolve_font_for_char(
         &mut self,

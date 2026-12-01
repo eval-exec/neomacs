@@ -223,8 +223,16 @@ impl FontSizing {
     }
 
     pub fn font_size_px_for_face(self, face: &Face) -> f32 {
+        self.font_size_px_for_face_height(face.height.as_ref())
+    }
+
+    /// [`Self::font_size_px_for_face`] from the face's height alone.
+    pub fn font_size_px_for_face_height(
+        self,
+        height: Option<&neovm_core::emacs_core::eval::data::face::FaceHeight>,
+    ) -> f32 {
         let default_font_size = self.face_height_to_layout_pixels(100);
-        match &face.height {
+        match height {
             Some(FaceHeight::Absolute(tenths)) => self.face_height_to_layout_pixels(*tenths),
             Some(FaceHeight::Relative(scale)) => default_font_size * (*scale as f32),
             None => default_font_size,
