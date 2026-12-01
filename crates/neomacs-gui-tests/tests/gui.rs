@@ -404,3 +404,7 @@ mod redisplay_retry_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "cg_single_representation_gui_oracle.rs"]
 mod cg_single_representation_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "s3b_lift_gate_gui.rs"]
+mod s3b_lift_gate_gui;
