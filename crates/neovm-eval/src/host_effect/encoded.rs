@@ -9,9 +9,9 @@
 
 use super::contracts::{
     CharFontMatchPayload, CharFontRequestPayload, CoverageRequestPayload, Encoded,
-    EntityMetricsPayload, EntityMetricsRequestPayload, FontSpecMatchPayload,
-    FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload, OpenedEntityPayload,
-    ResolvedFontPayload,
+    EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
+    FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
+    ListedFontsPayload, OpenedEntityPayload, ResolvedFontPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -62,6 +62,14 @@ impl EncodedPayload for FrameFontMatchPayload {
 
 impl EncodedPayload for OpenedEntityPayload {
     type Value = crate::emacs_core::eval::font_host::OpenedEntityWire;
+}
+
+impl EncodedPayload for FontListRequestPayload {
+    type Value = crate::emacs_core::eval::font_host::FontListRequestWire;
+}
+
+impl EncodedPayload for ListedFontsPayload {
+    type Value = crate::emacs_core::eval::font_host::ListedFontsWire;
 }
 
 /// Encode VALUE on the host side. The encoding is checked by decoding it

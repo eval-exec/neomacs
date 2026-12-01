@@ -2914,8 +2914,14 @@ fn list_fonts_for_pattern(
     let patterns: Vec<_> = list_iter(ignored)
         .filter_map(|pattern| pattern.as_lisp_string().cloned())
         .collect();
-    let Some(host) = eval.display_host.as_mut() else {
+    let routed = eval.display_host.is_none() && eval.has_frame_host_route();
+    if eval.display_host.is_none() && !routed {
         return Ok(Value::NIL);
+    }
+    let listed = if routed {
+        Some(routed_font_listing(eval, &query, prefer.as_ref())?)
+    } else {
+        None
     };
     let mut accept = |listed: &neovm_eval::emacs_core::eval::ListedFontEntity| {
         let entity = listed_font_entity(listed);
@@ -2932,6 +2938,24 @@ fn list_fonts_for_pattern(
             }
         }
         Ok(true)
+    };
+    if let Some(listed) = listed {
+        // A hosted Green worker (S3b.1 class 1c) received every match in the
+        // host's sorted order: filter ignored fonts here, where the Lisp
+        // patterns live, then truncate to NUM, GNU's Flist_fonts order.
+        let mut fonts = Vec::new();
+        for entity in &listed {
+            if maximum.is_some_and(|maximum| fonts.len() >= maximum) {
+                break;
+            }
+            if patterns.is_empty() || accept(entity)? {
+                fonts.push(listed_font_entity(entity));
+            }
+        }
+        return Ok(Value::list(fonts));
+    }
+    let Some(host) = eval.display_host.as_mut() else {
+        return Ok(Value::NIL);
     };
     let filter: Option<&mut neovm_eval::emacs_core::eval::FontListFilter<'_>> =
         if patterns.is_empty() {
@@ -2956,6 +2980,36 @@ fn list_fonts_for_pattern(
             .map(listed_font_entity)
             .collect(),
     ))
+}
+
+/// The full font listing for QUERY sorted by PREFER, from main's catalog
+/// over the font hop (S3b.1 class 1c). A backend refusal is the direct
+/// body's `(error MESSAGE)`; a quit propagates.
+fn routed_font_listing(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    query: &neovm_eval::emacs_core::eval::FontSpecListQuery,
+    prefer: Option<&neovm_eval::emacs_core::eval::FontSpecListQuery>,
+) -> Result<Vec<neovm_eval::emacs_core::eval::ListedFontEntity>, Flow> {
+    use neovm_eval::emacs_core::eval::font_host::{
+        FontHostReply, FontHostRequest, FontListRequestWire,
+    };
+    let encoded =
+        neovm_eval::host_effect::encoded::encode(&FontListRequestWire::new(query, prefer))
+            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    match eval.font_host_reply(FontHostRequest::ListFonts(encoded))? {
+        Some(FontHostReply::Listed(listed)) => neovm_eval::host_effect::encoded::decode(&listed)
+            .ok()
+            .and_then(|wire| wire.into_listed())
+            .ok_or_else(|| signal("error", vec![Value::string("host reply decoding failed")])),
+        Some(FontHostReply::HostError(message)) => {
+            Err(signal("error", vec![Value::string(message)]))
+        }
+        Some(_) => Err(signal(
+            "error",
+            vec![Value::string("unexpected font host reply")],
+        )),
+        None => Ok(Vec::new()),
+    }
 }
 
 fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -> Value {

@@ -181,6 +181,30 @@ pub(crate) fn perform_font_host(
             }
             FontHostReply::Supported(supported)
         }
+        FontHostRequest::ListFonts(encoded) => {
+            let request = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire.into_parts(),
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some((query, prefer)) = request else {
+                return FontHostReply::HostError("invalid font listing request".to_owned());
+            };
+            // No maximum and no filter: GNU filters ignored fonts and then
+            // truncates to NUM after sorting, and the filter is Lisp, so the
+            // requesting thread does both on the full sorted list.
+            match host.list_fonts_for_spec(query, prefer, None, None) {
+                Ok(listed) => match crate::host_effect::encoded::encode(&ListedFontsWire(
+                    listed.iter().map(ListedFontWire::from_listed).collect(),
+                )) {
+                    Ok(encoded) => FontHostReply::Listed(encoded),
+                    Err(message) => FontHostReply::HostError(message),
+                },
+                Err(super::FontListError::Backend(message)) => FontHostReply::HostError(message),
+                Err(super::FontListError::Filter(_)) => {
+                    FontHostReply::HostError("font listing filter without a filter".to_owned())
+                }
+            }
+        }
         FontHostRequest::PointPixels { points_bits } => {
             match host.font_open_point_pixels(f64::from_bits(points_bits)) {
                 Ok(pixels) => FontHostReply::PointPixels(pixels),
@@ -1074,5 +1098,121 @@ impl Context {
             FontHostReply::HostError(message) => Err(message),
             _ => Err("unexpected font host reply".to_owned()),
         })
+    }
+}
+
+/// `FontSpecListQuery` on the encoded wire (class 1c). The driver symbol
+/// crosses as its id: the hop stays inside one process interner, and GNU
+/// compares drivers by identity (uninterned symbols included).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct FontSpecListQueryWire {
+    specification: FontSpecRequestWire,
+    driver: Option<neovm_value::intern::SymId>,
+    foundry: Option<WireText>,
+    adstyle: Option<WireText>,
+    spacing: Option<i32>,
+    size: Option<OpeningSizeWire>,
+    dpi: Option<u32>,
+    average_width: Option<i32>,
+}
+
+impl FontSpecListQueryWire {
+    fn from_query(query: &super::FontSpecListQuery) -> Self {
+        Self {
+            specification: FontSpecRequestWire::from_request(&query.specification),
+            driver: query.driver,
+            foundry: wire_text(&query.foundry),
+            adstyle: wire_text(&query.adstyle),
+            spacing: query.spacing,
+            size: query.size.map(OpeningSizeWire::from_size),
+            dpi: query.dpi,
+            average_width: query.average_width,
+        }
+    }
+
+    fn into_query(self) -> Option<super::FontSpecListQuery> {
+        Some(super::FontSpecListQuery {
+            specification: self.specification.into_request()?,
+            driver: self.driver,
+            foundry: self.foundry.map(WireText::into_lisp),
+            adstyle: self.adstyle.map(WireText::into_lisp),
+            spacing: self.spacing,
+            size: match self.size {
+                Some(size) => Some(size.into_size()?),
+                None => None,
+            },
+            dpi: self.dpi,
+            average_width: self.average_width,
+        })
+    }
+}
+
+/// A font listing request: the query and the optional PREFER (class 1c).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FontListRequestWire {
+    query: FontSpecListQueryWire,
+    prefer: Option<FontSpecListQueryWire>,
+}
+
+impl FontListRequestWire {
+    pub fn new(
+        query: &super::FontSpecListQuery,
+        prefer: Option<&super::FontSpecListQuery>,
+    ) -> Self {
+        Self {
+            query: FontSpecListQueryWire::from_query(query),
+            prefer: prefer.map(FontSpecListQueryWire::from_query),
+        }
+    }
+
+    fn into_parts(self) -> Option<(super::FontSpecListQuery, Option<super::FontSpecListQuery>)> {
+        Some((
+            self.query.into_query()?,
+            match self.prefer {
+                Some(prefer) => Some(prefer.into_query()?),
+                None => None,
+            },
+        ))
+    }
+}
+
+/// One `ListedFontEntity` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ListedFontWire {
+    font: FontSpecMatchWire,
+    driver: Option<neovm_value::intern::SymId>,
+    pixel_size: Option<u32>,
+    average_width: Option<i32>,
+}
+
+impl ListedFontWire {
+    fn from_listed(listed: &super::ListedFontEntity) -> Self {
+        Self {
+            font: FontSpecMatchWire::from_match(&listed.font),
+            driver: listed.driver,
+            pixel_size: listed.pixel_size,
+            average_width: listed.average_width,
+        }
+    }
+}
+
+/// A full font listing, in the host's sorted order.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ListedFontsWire(Vec<ListedFontWire>);
+
+impl ListedFontsWire {
+    /// The entities on the requesting owner; `None` for a damaged payload.
+    pub fn into_listed(self) -> Option<Vec<super::ListedFontEntity>> {
+        self.0
+            .into_iter()
+            .map(|wire| {
+                Some(super::ListedFontEntity {
+                    font: wire.font.into_match()?,
+                    driver: wire.driver,
+                    pixel_size: wire.pixel_size,
+                    average_width: wire.average_width,
+                })
+            })
+            .collect()
     }
 }

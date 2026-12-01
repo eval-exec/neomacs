@@ -19,6 +19,7 @@ struct Catalog {
     fail_coverage: Cell<bool>,
     policy: RefCell<Option<neovm_eval::emacs_core::eval::SymbolFontPolicyInputs>>,
     frame_queries: RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>,
+    fail_listing: Cell<bool>,
 }
 
 struct CatalogHost {
@@ -152,6 +153,63 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
             font: neo_mono_opened(13),
             glyph_code: Some(68),
         }))
+    }
+    fn list_fonts_for_spec(
+        &mut self,
+        _query: neovm_eval::emacs_core::eval::FontSpecListQuery,
+        prefer: Option<neovm_eval::emacs_core::eval::FontSpecListQuery>,
+        maximum: Option<usize>,
+        mut filter: Option<&mut neovm_eval::emacs_core::eval::FontListFilter<'_>>,
+    ) -> Result<
+        Vec<neovm_eval::emacs_core::eval::ListedFontEntity>,
+        neovm_eval::emacs_core::eval::FontListError,
+    > {
+        use neovm_eval::emacs_core::eval::FontListError;
+        if self.state.fail_listing.get() {
+            return Err(FontListError::Backend("font listing closed".to_owned()));
+        }
+        // The catalog in its own order; a PREFER family sorts first
+        // (stable), as the native visitor sorts before it filters.
+        let mut families = vec!["Neo Mono", "Neo Sans", "Neo Serif", "Neo Sans Wide"];
+        if let Some(wanted) = prefer
+            .as_ref()
+            .and_then(|prefer| prefer.specification.family.as_ref())
+            .and_then(LispString::as_utf8_str)
+        {
+            families.sort_by_key(|family| *family != wanted);
+        }
+        let mut listed = Vec::new();
+        for (index, family) in families.into_iter().enumerate() {
+            if maximum.is_some_and(|maximum| listed.len() >= maximum) {
+                break;
+            }
+            let entity = neovm_eval::emacs_core::eval::ListedFontEntity {
+                font: neovm_eval::emacs_core::eval::ResolvedFontSpecMatch {
+                    coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(
+                        20 + index as u32,
+                    ),
+                    family: LispString::new(family.to_owned(), false),
+                    foundry: Some(LispString::new("neo".to_owned(), false)),
+                    registry: Some(LispString::new("iso10646-1".to_owned(), false)),
+                    file: None,
+                    weight: Some(neovm_value::display_vocab::FontWeight::from_css_weight(400)),
+                    slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100),
+                    width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
+                    spacing: Some(100),
+                    postscript_name: None,
+                },
+                driver: Some(neovm_value::intern::intern("neo-driver")),
+                pixel_size: Some(0),
+                average_width: Some(0),
+            };
+            if let Some(filter) = filter.as_mut()
+                && !filter(&entity).map_err(FontListError::Filter)?
+            {
+                continue;
+            }
+            listed.push(entity);
+        }
+        Ok(listed)
     }
     fn supports_graphical_face_attribute(
         &self,
@@ -679,4 +737,58 @@ fn a_quit_during_a_workers_face_support_hop_is_delivered() {
     interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
     assert_eq!(eval(&mut ev, form), "quit-delivered");
     assert_eq!(eval(&mut ev, form), "(answered t)");
+}
+
+/// S3b.1 class 1c: `list-fonts` from a worker lists main's catalog in the
+/// host's PREFER order, then drops `face-ignored-fonts` and truncates to NUM
+/// on the worker (GNU Flist_fonts: font_list_entities filters, then
+/// font_sort_entities, then the first NUM); the answer equals main's, where
+/// the host filters and truncates in its visitor.
+const LIST_FONTS: &str = "(progn (setq face-ignored-fonts '(\"Neo Sans-\")) \
+      (list (mapcar (lambda (e) (font-get e :family)) (list-fonts (font-spec))) \
+            (mapcar (lambda (e) (font-get e :family)) (list-fonts (font-spec) nil 2)) \
+            (mapcar (lambda (e) (font-get e :family)) \
+                    (list-fonts (font-spec) nil 2 (font-spec :family \"Neo Serif\"))) \
+            (font-get (car (list-fonts (font-spec) nil 1)) :type) \
+            (list-fonts (font-spec) nil 0)))";
+
+#[test]
+fn a_workers_list_fonts_matches_main() {
+    let on_main = on_fresh_main(LIST_FONTS).0;
+    assert_eq!(
+        on_main,
+        "((Neo\\ Mono Neo\\ Serif Neo\\ Sans\\ Wide) (Neo\\ Mono Neo\\ Serif) (Neo\\ Serif Neo\\ Mono) neo-driver nil)",
+        "ignored fonts dropped before NUM, PREFER first, the driver symbol kept"
+    );
+    let (mut ev, _state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(LIST_FONTS)), on_main);
+}
+
+/// A listing refusal is main's `(error MESSAGE)` on a worker too.
+#[test]
+fn a_worker_sees_the_listing_error_like_main() {
+    let (mut ev, state) = hosted();
+    state.fail_listing.set(true);
+    let form = "(list-fonts (font-spec))";
+    let main = eval(
+        &mut ev,
+        &format!("(condition-case e {form} (error (car (cdr e))))"),
+    );
+    assert_eq!(main, "\"font listing closed\"");
+    assert_eq!(eval(&mut ev, &on_worker(form)), format!("(err {main})"));
+}
+
+/// A quit while a worker's listing waits on main is delivered.
+#[test]
+fn a_quit_during_a_workers_list_fonts_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let form = "(thread-join (make-thread (lambda () \
+                  (condition-case nil (list 'answered (length (list-fonts (font-spec)))) \
+                    (quit 'quit-delivered)))))";
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    assert_eq!(eval(&mut ev, form), "(answered 4)");
 }

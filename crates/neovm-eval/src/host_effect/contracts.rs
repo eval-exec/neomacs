@@ -433,6 +433,14 @@ pub enum FrameFontMatchPayload {}
 #[derive(Debug)]
 pub enum OpenedEntityPayload {}
 
+/// Marker: an `Encoded` font listing request (`list-fonts`, class 1c).
+#[derive(Debug)]
+pub enum FontListRequestPayload {}
+
+/// Marker: an `Encoded` font listing, unfiltered and untruncated.
+#[derive(Debug)]
+pub enum ListedFontsPayload {}
+
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -490,6 +498,9 @@ pub enum FontHostRequest {
     /// Whether the renderer supports every one of these face features
     /// (`display-supports-face-attributes-p`).
     SupportsFaceAttributes(Vec<GraphicalFaceAttributeRepr>),
+    /// `list-fonts` / `x-list-fonts`: every matching entity, sorted by the
+    /// request's PREFER; the caller filters and truncates (class 1c).
+    ListFonts(Encoded<FontListRequestPayload>),
     /// `open-font`: open entity HANDLE at SIZE (class 1b-v).
     OpenEntity {
         frame: u64,
@@ -531,6 +542,8 @@ pub enum FontHostReply {
     PointPixels(Option<i64>),
     /// The answer to `SupportsFaceAttributes`.
     Supported(bool),
+    /// The entities for a `ListFonts` request.
+    Listed(Encoded<ListedFontsPayload>),
     /// What an `OpenEntity` request opened, if anything.
     OpenedEntity(Option<Encoded<OpenedEntityPayload>>),
     HostError(String),
