@@ -7,6 +7,12 @@
 //! waits (no fixed sleeps).
 //!
 //! Covered lift-gate rows:
+//! - 6(a) R5 row 7 on the real `MainNativePump::run`: a Green worker lays out
+//!   (real cursor-source capture, buffer insert, `(redisplay t)`, and
+//!   `posn-at-point`) while main drives an actual blocking host-service turn
+//!   in the hosted GUI World, matching main's layout result; and while a worker
+//!   is parked mid-layout in `fontification-functions`, main's own redisplay
+//!   and real X11 input complete promptly without blocking on the Baton;
 //! - 6(b) `font-at` from a worker matches main on a realized fontset;
 //! - 6(c) `SystemFontsChanged` while a worker is in `read-event` and main is
 //!   parked in `thread-join`: real display host applies the update on main and
@@ -285,6 +291,307 @@ fn read_json_file(path: &Path) -> JsonValue {
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
     serde_json::from_str(&text)
         .unwrap_or_else(|e| panic!("invalid json in {}: {e}\n{text}", path.display()))
+}
+
+/// CUT4C-PLAN §1 item 6(a): C4b-redisplay R5 row 7 lifted onto the real
+/// `MainNativePump::run` in a hosted GUI World (`NEOVM_THREADS=green`).
+///
+/// Part A proves that while main's OS thread is actively inside
+/// `MainNativePump::run` holding the host-service turn marker (serving worker
+/// `w-pump`'s blocking `(read-event)`), a second Green worker `w-layout` runs
+/// a real GUI layout + cursor-source capture (`insert`, `(redisplay t)`, and
+/// `posn-at-point`) on its own OS thread, produces the exact same layout result
+/// as main, and main's pump then delivers a real X11 keystroke to `w-pump`.
+///
+/// Part B proves that while a Green worker `w-mid` is parked mid-layout inside
+/// `fontification-functions` (holding the World redisplay marker), main's own
+/// `(redisplay t)` and real X11 input (`read-event`) complete within a tight
+/// bound without blocking on the Baton, and releasing `w-mid` finishes cleanly
+/// with no crash.
+#[test]
+fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = scenario_dir(&root, "6a-r5-pump");
+    let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("session"))
+        .expect("start Xvfb");
+    let layout_done_path = artifacts.join("layout-done");
+    let mid_ready_path = artifacts.join("mid-ready");
+    let exit_ack_path = artifacts.join("exit-ack");
+    let result_path = artifacts.join("result.json");
+    let script_path = artifacts.join("probe.el");
+    fs::write(
+        &script_path,
+        r#";; -*- lexical-binding: t; -*-
+(run-with-idle-timer
+ 0.1 nil
+ (lambda ()
+   (setq inhibit-startup-screen t)
+   (switch-to-buffer (get-buffer-create "*s3b-6a*"))
+   (fundamental-mode)
+   (let ((measure-layout
+          (lambda ()
+            (with-current-buffer "*s3b-6a*"
+              (erase-buffer)
+              (insert "R5-6A-LINE-1\nR5-6A-LINE-2-WORKERTEXT\n")
+              (goto-char 24)
+              (redisplay t)
+              (let* ((w (selected-window))
+                     (p (posn-at-point (point) w))
+                     (xy (posn-x-y p))
+                     (cr (posn-actual-col-row p)))
+                (list (point)
+                      (window-end w t)
+                      (car xy)
+                      (cdr xy)
+                      (car cr)
+                      (cdr cr)
+                      (posn-point p)))))))
+     ;; 1. Baseline layout measurement on main.
+     (let* ((before-tasks (length (directory-files "/proc/self/task")))
+            (main-layout (funcall measure-layout))
+            (pump-entered nil)
+            (pump-exited nil)
+            (pump-still-active-after-layout nil)
+            (inside-tasks 0)
+            (worker-layout nil)
+            ;; Part A: w-pump enters a blocking host-service turn (read-event),
+            ;; putting main's OS thread inside `MainNativePump::run` with the
+            ;; host-service turn marker open. While w-pump is STILL blocked
+            ;; waiting for the harness's X11 key 'k' (with `blink-cursor-mode`
+            ;; enabled, so windowfocus triggers `handle-focus-in` ->
+            ;; `neomacs--sync-cursor-blink` -> `neomacs--effect-set` on the
+            ;; worker), w-layout performs a real GUI layout + cursor-source
+            ;; capture + posn-at-point on its worker OS thread and signals
+            ;; S3B_LAYOUT_DONE.
+            (w-pump (make-thread
+                     (lambda ()
+                       (setq inside-tasks (length (directory-files "/proc/self/task")))
+                       (setq pump-entered t)
+                       (let ((ev nil))
+                         (while (not (eql ev ?k))
+                           (setq ev (read-event nil nil 30)))
+                         (setq pump-exited t)
+                         ev))
+                     "s3b-6a-pump"))
+            (w-layout (make-thread
+                       (lambda ()
+                         (let ((n 0))
+                           (while (and (null pump-entered) (< n 200000))
+                             (thread-yield)
+                             (setq n (1+ n))))
+                         (dotimes (_ 8) (thread-yield))
+                         (setq worker-layout (funcall measure-layout))
+                         (setq pump-still-active-after-layout (not pump-exited))
+                         (with-temp-file (getenv "S3B_LAYOUT_DONE")
+                           (insert "done"))
+                         t)
+                       "s3b-6a-layout"))
+            (pump-key (thread-join w-pump))
+            (_layout-ok (thread-join w-layout)))
+       ;; Part B: w-mid parks mid-layout inside `fontification-functions`
+       ;; holding the World redisplay marker. Main's own `(redisplay t)` and
+       ;; real X11 `read-event` must complete promptly without blocking on the
+       ;; Baton, and releasing w-mid must complete cleanly.
+       (with-current-buffer "*s3b-6a*"
+         (erase-buffer)
+         (insert "seed\n"))
+       (redisplay t)
+       (redisplay t)
+       (let ((mid-parked nil)
+             (mid-go nil)
+             (main-pre 0)
+             (orig-pre pre-redisplay-function)
+             (orig-fontify fontification-functions))
+         (setq pre-redisplay-function
+               (lambda (_w)
+                 (when (eq (current-thread) main-thread)
+                   (setq main-pre (1+ main-pre)))))
+         (with-current-buffer "*s3b-6a*"
+           (put-text-property (point-min) (point-max) 'fontified nil))
+         (setq fontification-functions
+               (list (lambda (_pos)
+                       (unless (eq (current-thread) main-thread)
+                         (setq mid-parked t)
+                         (while (null mid-go)
+                           (thread-yield))))))
+         (let* ((w-mid (make-thread
+                        (lambda ()
+                          (with-current-buffer "*s3b-6a*"
+                            (goto-char (point-max))
+                            (let ((beg (point)))
+                              (insert "R5MIDLAYOUT\n")
+                              (put-text-property beg (point) 'fontified nil)))
+                          (redisplay t))
+                        "s3b-6a-mid"))
+                (_wait (let ((n 0))
+                         (while (and (null mid-parked) (< n 200000))
+                           (thread-yield)
+                           (setq n (1+ n)))))
+                (t0 (float-time))
+                (main-redisplay (redisplay t))
+                (_ready (with-temp-file (getenv "S3B_MID_READY")
+                          (insert "ready")))
+                (main-key (let ((ev nil)
+                                (deadline (+ (float-time) 10.0)))
+                            (while (and (not (eql ev ?x))
+                                        (< (float-time) deadline))
+                              (setq ev (read-event nil nil 2)))
+                            ev))
+                (mid-elapsed-ms (round (* 1000.0 (- (float-time) t0))))
+                (_release (setq mid-go t))
+                (mid-ret (thread-join w-mid)))
+           (setq fontification-functions orig-fontify
+                 pre-redisplay-function orig-pre)
+           (let ((mid-text-present
+                  (with-current-buffer "*s3b-6a*"
+                    (save-excursion
+                      (goto-char (point-min))
+                      (if (search-forward "R5MIDLAYOUT" nil t) t :false)))))
+             (with-temp-file (getenv "S3B_RESULT")
+               (insert
+                (json-serialize
+                 `((before_tasks . ,before-tasks)
+                   (inside_tasks . ,inside-tasks)
+                   (main_layout . ,(vconcat main-layout))
+                   (worker_layout . ,(vconcat worker-layout))
+                   (layouts_equal . ,(if (equal main-layout worker-layout) t :false))
+                   (pump_still_active_after_layout
+                    . ,(if pump-still-active-after-layout t :false))
+                   (pump_key . ,pump-key)
+                   (mid_parked . ,(if mid-parked t :false))
+                   (main_redisplay . ,(if main-redisplay t :false))
+                   (main_pre . ,main-pre)
+                   (main_key . ,main-key)
+                   (mid_elapsed_ms . ,mid-elapsed-ms)
+                   (mid_ret . ,(if mid-ret t :false))
+                   (mid_text_present . ,mid-text-present)))))
+             (while (not (file-exists-p (getenv "S3B_EXIT_ACK")))
+               (accept-process-output nil 0.02))
+             (kill-emacs 0))))))))
+"#,
+    )
+    .unwrap();
+
+    let cap = HangCap::from_secs(45);
+    let mut editor = spawn_x11_editor(
+        &neomacs_binary(&root),
+        &script_path,
+        &session,
+        &artifacts,
+        &[
+            ("NEOVM_THREADS", "green"),
+            ("S3B_LAYOUT_DONE", layout_done_path.to_str().unwrap()),
+            ("S3B_MID_READY", mid_ready_path.to_str().unwrap()),
+            ("S3B_EXIT_ACK", exit_ack_path.to_str().unwrap()),
+            ("S3B_RESULT", result_path.to_str().unwrap()),
+        ],
+    );
+    let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+
+    // Part A: wait until w-layout finished laying out while w-pump is still
+    // blocked in read-event on MainNativePump::run, then deliver X11 key 'k'.
+    wait_until(
+        &cap,
+        "6(a) worker layout done while main drives MainNativePump::run",
+        &artifacts,
+        || {
+            assert!(
+                editor.0.try_wait().unwrap().is_none(),
+                "6(a) editor exited before Part A completed; artifacts: {}",
+                artifacts.display()
+            );
+            layout_done_path.exists().then_some(())
+        },
+    );
+    let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
+    assert!(x11_tool_output(&session, "xdotool", &["key", "--window", &wid, "k"]).is_some());
+
+    // Part B: wait until w-mid is parked mid-layout in fontification-functions
+    // and main is ready for input, then deliver X11 key 'x'.
+    wait_until(
+        &cap,
+        "6(a) worker parked mid-layout and main ready for input",
+        &artifacts,
+        || {
+            assert!(
+                editor.0.try_wait().unwrap().is_none(),
+                "6(a) editor exited before Part B completed; artifacts: {}",
+                artifacts.display()
+            );
+            mid_ready_path.exists().then_some(())
+        },
+    );
+    let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
+    assert!(x11_tool_output(&session, "xdotool", &["key", "--window", &wid, "x"]).is_some());
+
+    wait_until(&cap, "6(a) result file", &artifacts, || {
+        result_path.exists().then_some(())
+    });
+    fs::write(&exit_ack_path, "ok").unwrap();
+    wait_for_exit(&cap, "6(a) editor exit", &artifacts, &mut editor);
+
+    let data = read_json_file(&result_path);
+    assert!(
+        data["inside_tasks"].as_u64().unwrap() > data["before_tasks"].as_u64().unwrap(),
+        "hosted Green lift must spawn a carrier OS thread (got {data})"
+    );
+    assert_eq!(
+        data["layouts_equal"],
+        JsonValue::Bool(true),
+        "worker layout on real MainNativePump::run must equal main: {data}"
+    );
+    assert_eq!(data["worker_layout"], data["main_layout"], "{data}");
+    assert!(
+        data["worker_layout"][2].as_i64().unwrap() > 0
+            && data["worker_layout"][3].as_i64().unwrap() > 0
+            && data["worker_layout"][5].as_i64().unwrap() == 1,
+        "worker layout must measure real multi-line GUI coordinates: {data}"
+    );
+    assert_eq!(
+        data["pump_still_active_after_layout"],
+        JsonValue::Bool(true),
+        "w-pump must still be blocked on MainNativePump::run when w-layout finishes: {data}"
+    );
+    assert_eq!(
+        data["pump_key"].as_i64(),
+        Some(i64::from(b'k')),
+        "MainNativePump::run must deliver real X11 key 'k' to w-pump: {data}"
+    );
+    assert_eq!(
+        data["mid_parked"],
+        JsonValue::Bool(true),
+        "w-mid must park mid-layout inside fontification-functions: {data}"
+    );
+    assert_eq!(
+        data["main_redisplay"],
+        JsonValue::Bool(true),
+        "main's (redisplay t) must return while w-mid is parked mid-layout: {data}"
+    );
+    assert_eq!(
+        data["main_pre"].as_i64(),
+        Some(0),
+        "main's (redisplay t) must return before its hook while w-mid holds redisplay: {data}"
+    );
+    assert_eq!(
+        data["main_key"].as_i64(),
+        Some(i64::from(b'x')),
+        "main's UI input must receive real X11 key 'x' while w-mid is mid-layout: {data}"
+    );
+    assert!(
+        data["mid_elapsed_ms"].as_i64().unwrap() < 4000,
+        "main redisplay + input must complete within bound while worker is mid-layout: {data}"
+    );
+    assert_eq!(
+        data["mid_ret"],
+        JsonValue::Bool(true),
+        "w-mid's parked layout must complete cleanly once released: {data}"
+    );
+    assert_eq!(
+        data["mid_text_present"],
+        JsonValue::Bool(true),
+        "w-mid's inserted text must persist in buffer: {data}"
+    );
 }
 
 /// CUT4C-PLAN §1 item 6(b): `font-at` from a hosted Green worker answers
