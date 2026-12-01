@@ -208,6 +208,7 @@ fn display_row_geometry_cursor_advances_row_position_and_resets_metrics() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     });
 
@@ -238,6 +239,7 @@ fn display_row_geometry_cursor_advances_row_position_and_resets_metrics() {
             row_extra_y: 15.0,
             height: 16.0,
             ascent: 12.0,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
         }
     );
@@ -262,6 +264,7 @@ fn display_row_geometry_cursor_finishes_current_row_without_advancing() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     });
 
@@ -282,6 +285,7 @@ fn display_row_geometry_cursor_finishes_current_row_without_advancing() {
             row_extra_y: 3.0,
             height: 24.0,
             ascent: 18.0,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
         }
     );
@@ -295,6 +299,7 @@ fn display_row_geometry_state_builds_cursor_after_row_y_adjustment() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -321,6 +326,7 @@ fn display_row_geometry_state_constructor_groups_current_row_fields() {
             row_extra_y: 7.0,
             height: 18.0,
             ascent: 13.0,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
         }
     );
@@ -342,6 +348,7 @@ fn display_row_geometry_state_can_be_mutated_directly() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -358,6 +365,7 @@ fn display_row_geometry_state_can_be_mutated_directly() {
             row_extra_y: 8.0,
             height: 32.0,
             ascent: 20.0,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
         }
     );
@@ -371,6 +379,7 @@ fn display_row_geometry_state_include_glyph_vertical_metrics_by_name() {
         row_extra_y: 9.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -391,6 +400,7 @@ fn display_row_geometry_state_include_row_extents_by_name() {
         row_extra_y: 9.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -411,6 +421,7 @@ fn display_row_geometry_state_reports_current_row_visibility_by_limit() {
         row_extra_y: 9.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -439,6 +450,7 @@ fn display_row_geometry_state_records_current_row_y() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -456,6 +468,7 @@ fn display_row_geometry_state_builds_row_y_fallback_from_current_extra_y() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -479,6 +492,7 @@ fn display_row_geometry_state_resolves_recorded_current_row_y() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -496,6 +510,7 @@ fn display_row_geometry_state_resolves_any_row_y_with_current_fallback() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -513,6 +528,7 @@ fn display_row_geometry_state_resolves_row_limit_positions() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let limit = DisplayRowLimit { max_rows: 5 };
@@ -535,6 +551,7 @@ fn display_row_flags_mark_and_query_typed_row_flags() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let exhausted = DisplayRowGeometryState {
@@ -543,6 +560,7 @@ fn display_row_flags_mark_and_query_typed_row_flags() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let limit = DisplayRowLimit { max_rows: 4 };
@@ -566,6 +584,7 @@ fn display_row_geometry_state_builds_typed_row_markers() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let next_row_geometry = DisplayRowGeometryState {
@@ -574,6 +593,7 @@ fn display_row_geometry_state_builds_typed_row_markers() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -596,6 +616,7 @@ fn display_row_scoped_value_tracks_value_by_owning_row() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let next_row_geometry = DisplayRowGeometryState {
@@ -604,6 +625,7 @@ fn display_row_scoped_value_tracks_value_by_owning_row() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut scoped_value = DisplayRowScopedValue::inactive();
@@ -630,6 +652,7 @@ fn display_row_geometry_state_builds_row_scoped_start_marker() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let other_row_geometry = DisplayRowGeometryState {
@@ -638,6 +661,7 @@ fn display_row_geometry_state_builds_row_scoped_start_marker() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -664,6 +688,7 @@ fn display_row_geometry_state_builds_text_position_from_current_row() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -687,6 +712,7 @@ fn display_row_geometry_state_builds_row_metrics_snapshot() {
         row_extra_y: 11.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -706,6 +732,7 @@ fn display_row_geometry_state_clamps_row_metrics_snapshot_extents() {
         row_extra_y: 11.0,
         height: 0.0,
         ascent: 7.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -723,6 +750,7 @@ fn display_row_geometry_state_builds_display_text_row_begin() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -749,6 +777,7 @@ fn display_row_geometry_state_resolves_glyph_y_with_offset() {
         row_extra_y: 11.0,
         height: 16.0,
         ascent: 12.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 
@@ -817,6 +846,7 @@ fn display_row_geometry_cursor_finishes_and_builds_next_display_text_row_begin()
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     });
 
@@ -861,6 +891,7 @@ fn display_row_geometry_cursor_finishes_and_builds_next_display_text_row_begin()
             row_extra_y: 15.0,
             height: 16.0,
             ascent: 12.0,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
         }
     );
@@ -878,6 +909,7 @@ fn finishing_a_row_boundary_advances_the_geometry_and_stamps_the_next_row_start(
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -923,6 +955,7 @@ fn display_row_geometry_transition_target_groups_truncation_transition_and_commi
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -978,6 +1011,7 @@ fn display_row_geometry_transition_target_line_break_constructor_sets_kind() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
     let mut row_y_positions = DisplayRowYPositions::with_first_row(8.0, 16.0);
@@ -1025,6 +1059,7 @@ fn display_row_geometry_state_can_finish_boundary_without_row_y_recording() {
         row_extra_y: 3.0,
         height: 24.0,
         ascent: 18.0,
+        vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
         measurement_mode: DisplayRowMeasurementMode::ConcreteFont,
     };
 

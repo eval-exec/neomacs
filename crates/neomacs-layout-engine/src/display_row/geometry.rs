@@ -166,10 +166,19 @@ impl DisplayRowGeometry {
     }
 }
 
+/// Whether a row's vertical metrics still hold the initial default-font seed
+/// or reflect at least one produced glyph / stretch / media / newline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayRowVerticalExtent {
+    DefaultSeed,
+    Content,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CurrentDisplayRowMetrics {
     height: f32,
     ascent: f32,
+    extent: DisplayRowVerticalExtent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -439,6 +448,7 @@ pub(crate) struct DisplayRowGeometryState {
     row_extra_y: f32,
     height: f32,
     ascent: f32,
+    vertical_extent: DisplayRowVerticalExtent,
     measurement_mode: DisplayRowMeasurementMode,
 }
 
@@ -690,6 +700,7 @@ impl DisplayRowGeometryState {
             row_extra_y,
             height,
             ascent,
+            vertical_extent: DisplayRowVerticalExtent::DefaultSeed,
             measurement_mode,
         }
     }
@@ -782,10 +793,12 @@ impl DisplayRowGeometryState {
             DisplayRowMeasurementMode::ConcreteFont => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
-        let mut metrics = CurrentDisplayRowMetrics::new(self.height, self.ascent);
+        let mut metrics =
+            CurrentDisplayRowMetrics::with_extent(self.height, self.ascent, self.vertical_extent);
         metrics.include_glyph(glyph_height, glyph_ascent);
         self.height = metrics.height();
         self.ascent = metrics.ascent();
+        self.vertical_extent = metrics.extent();
     }
 
     pub(crate) fn include_row_extents(&mut self, height: f32, ascent: f32) {
@@ -793,8 +806,14 @@ impl DisplayRowGeometryState {
             DisplayRowMeasurementMode::ConcreteFont => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
-        self.height = self.height.max(height);
-        self.ascent = self.ascent.max(ascent);
+        // Face resolution runs before knowing whether the position renders text
+        // or is replaced (e.g. by a short `(space :height (1))` stretch). Only
+        // enlarge the unrendered default seed; once real content has been
+        // placed on the row, its own glyph metrics govern row height.
+        if self.vertical_extent == DisplayRowVerticalExtent::DefaultSeed {
+            self.height = self.height.max(height);
+            self.ascent = self.ascent.max(ascent);
+        }
     }
 
     /// Replace the current row's default-minimum geometry with authoritative
@@ -805,8 +824,9 @@ impl DisplayRowGeometryState {
             DisplayRowMeasurementMode::ConcreteFont => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
-        self.height = height.max(1.0);
+        self.height = height.max(0.0);
         self.ascent = ascent.max(0.0).min(self.height);
+        self.vertical_extent = DisplayRowVerticalExtent::Content;
     }
 
     pub(crate) fn record_current_row_y(&self, row_y_positions: &mut DisplayRowYPositions) {
@@ -960,7 +980,15 @@ impl DisplayRowStartMarker {
 
 impl CurrentDisplayRowMetrics {
     pub(crate) fn new(height: f32, ascent: f32) -> Self {
-        Self { height, ascent }
+        Self::with_extent(height, ascent, DisplayRowVerticalExtent::DefaultSeed)
+    }
+
+    pub(crate) fn with_extent(height: f32, ascent: f32, extent: DisplayRowVerticalExtent) -> Self {
+        Self {
+            height,
+            ascent,
+            extent,
+        }
     }
 
     pub(crate) fn height(&self) -> f32 {
@@ -971,13 +999,28 @@ impl CurrentDisplayRowMetrics {
         self.ascent
     }
 
+    pub(crate) fn extent(&self) -> DisplayRowVerticalExtent {
+        self.extent
+    }
+
     pub(crate) fn include_glyph(&mut self, glyph_height: f32, glyph_ascent: f32) {
-        let glyph_height = glyph_height.max(1.0);
+        let glyph_height = glyph_height.max(0.0);
         let glyph_ascent = glyph_ascent.max(0.0).min(glyph_height);
-        let row_descent = (self.height - self.ascent).max(0.0);
-        let glyph_descent = (glyph_height - glyph_ascent).max(0.0);
-        self.ascent = self.ascent.max(glyph_ascent);
-        self.height = (self.ascent + row_descent.max(glyph_descent)).max(glyph_height);
+        match self.extent {
+            DisplayRowVerticalExtent::DefaultSeed => {
+                // First produced glyph/stretch replaces the default-font seed,
+                // mirroring GNU starting every row at `max_ascent = max_descent = 0`.
+                self.height = glyph_height;
+                self.ascent = glyph_ascent;
+                self.extent = DisplayRowVerticalExtent::Content;
+            }
+            DisplayRowVerticalExtent::Content => {
+                let row_descent = (self.height - self.ascent).max(0.0);
+                let glyph_descent = (glyph_height - glyph_ascent).max(0.0);
+                self.ascent = self.ascent.max(glyph_ascent);
+                self.height = (self.ascent + row_descent.max(glyph_descent)).max(glyph_height);
+            }
+        }
     }
 
     /// Signed correction from the nominal row grid to this finished row.
@@ -1007,6 +1050,7 @@ impl CurrentDisplayRowMetrics {
     pub(crate) fn reset(&mut self, height: f32, ascent: f32) {
         self.height = height;
         self.ascent = ascent;
+        self.extent = DisplayRowVerticalExtent::DefaultSeed;
     }
 
     pub(crate) fn finish_and_reset(
@@ -1063,7 +1107,11 @@ impl DisplayRowGeometryCursor {
             row: state.row,
             y: state.y,
             row_extra_y: state.row_extra_y,
-            metrics: CurrentDisplayRowMetrics::new(state.height, state.ascent),
+            metrics: CurrentDisplayRowMetrics::with_extent(
+                state.height,
+                state.ascent,
+                state.vertical_extent,
+            ),
             measurement_mode: state.measurement_mode,
         }
     }
@@ -1138,6 +1186,7 @@ impl DisplayRowGeometryCursor {
             row_extra_y: self.row_extra_y,
             height: self.metrics.height(),
             ascent: self.metrics.ascent(),
+            vertical_extent: self.metrics.extent(),
             measurement_mode: self.measurement_mode,
         }
     }

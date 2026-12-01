@@ -2672,6 +2672,18 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                 .replace_current_row_metrics(metrics.height, metrics.ascent);
             Some(metrics)
         } else {
+            if source_render
+                .measurement_mode()
+                .uses_concrete_font_geometry()
+            {
+                // A default-font newline still contributes its own font height
+                // to the row (matching GNU `produce_glyphs` for '\n'), so a
+                // short `(space :height (1))` followed by a plain newline
+                // expands to the newline's line height.
+                row_build
+                    .row_geometry
+                    .include_glyph_vertical_metrics(face.row_height(), face.ascent());
+            }
             None
         };
         let line_break_action = BufferSourceLineBreakSourceAction::for_source_step_newline(

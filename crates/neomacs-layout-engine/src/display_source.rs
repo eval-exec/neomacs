@@ -2303,11 +2303,14 @@ impl DisplaySpaceHeightPolicy {
     ) -> f32 {
         use crate::display_pixel_calc::calc_pixel_width_or_height;
 
+        // GNU `produce_stretch_glyph` stores both explicit `:height` (`(int)tem`,
+        // src/xdisp.c:32930) and `:relative-height` (`default_height * NUMVAL (prop)`,
+        // src/xdisp.c:32935) into `int height`, truncating fractional pixels.
         match self {
             Self::Explicit(prop) => calc_pixel_width_or_height(pctx, &prop, false, None)
-                .map(|pixels| pixels as f32)
+                .map(|pixels| (pixels as f32).trunc())
                 .unwrap_or(default_height),
-            Self::Relative { factor } => default_height * factor,
+            Self::Relative { factor } => (default_height * factor).trunc(),
             Self::Default => default_height,
         }
     }
@@ -2345,17 +2348,19 @@ impl DisplaySpaceAscentPolicy {
     ) -> f32 {
         use crate::display_pixel_calc::calc_pixel_width_or_height;
 
+        // GNU `produce_stretch_glyph` truncates `:ascent` into `int ascent`
+        // (src/xdisp.c:32947, :32950, :32952).
         match self {
-            Self::Percent { percent } => height * percent / 100.0,
+            Self::Percent { percent } => (height * percent / 100.0).trunc(),
             Self::Pixel(prop) => calc_pixel_width_or_height(pctx, &prop, false, None)
-                .map(|pixels| (pixels as f32).max(0.0).min(height))
+                .map(|pixels| (pixels as f32).trunc().max(0.0).min(height))
                 .unwrap_or_else(|| Self::default_ascent(height, default_ascent, default_height)),
             Self::Default => Self::default_ascent(height, default_ascent, default_height),
         }
     }
 
     fn default_ascent(height: f32, default_ascent: f32, default_height: f32) -> f32 {
-        height * default_ascent / default_height
+        (height * default_ascent / default_height).trunc()
     }
 }
 

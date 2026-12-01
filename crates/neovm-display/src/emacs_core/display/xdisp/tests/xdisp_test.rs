@@ -3091,6 +3091,230 @@ fn test_window_text_pixel_size_honors_display_space_width() {
     );
 }
 
+/// GUI `window-text-pixel-size` honors `(space :height ...)` / `:relative-height`
+/// / `:ascent` forms per GNU `produce_stretch_glyph` & `calc_pixel_width_or_height`
+/// (`src/xdisp.c:30390-30604, 32922-32956`) using `ImageProbe`'s 10x20 (ascent 15) cell.
+#[test]
+fn test_window_text_pixel_size_honors_display_space_height_class() {
+    crate::test_utils::init_test_tracing();
+    let sym = Value::symbol;
+    let measure = |prefix: &str, spec: Value| {
+        let mut probe = ImageProbe::new();
+        if !prefix.is_empty() {
+            probe = probe.text(prefix);
+        }
+        probe
+            .image(spec)
+            .measure(Value::fixnum(10000), Value::fixnum(10000))
+    };
+
+    // (N) pixel height, default width (1 col = 10px)
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(1)])
+            ])
+        ),
+        (10, 1)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(5)])
+            ])
+        ),
+        (10, 5)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(30)])
+            ])
+        ),
+        (10, 30)
+    );
+    // Explicit :height 0 -> zero height, width still 1 col
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![sym("space"), sym(":height"), Value::fixnum(0)])
+        ),
+        (10, 0)
+    );
+    // Integer / float line-height factors (truncated to int pixels like GNU)
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![sym("space"), sym(":height"), Value::fixnum(1)])
+        ),
+        (10, 20)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![sym("space"), sym(":height"), Value::fixnum(2)])
+        ),
+        (10, 40)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![sym("space"), sym(":height"), Value::make_float(0.5)])
+        ),
+        (10, 10)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![sym("space"), sym(":height"), Value::make_float(2.27)])
+        ),
+        (10, 45),
+        "2.27 * 20 = 45.4 truncates to 45 like GNU (int)tem"
+    );
+    // :relative-height
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":relative-height"),
+                Value::make_float(0.5)
+            ])
+        ),
+        (10, 10)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":relative-height"),
+                Value::fixnum(2)
+            ])
+        ),
+        (10, 40)
+    );
+    // Arithmetic expression (+ (10) (5)) and scaled unit (2 . height)
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![
+                    sym("+"),
+                    Value::list(vec![Value::fixnum(10)]),
+                    Value::list(vec![Value::fixnum(5)]),
+                ]),
+            ])
+        ),
+        (10, 15)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::cons(Value::fixnum(2), sym("height")),
+            ])
+        ),
+        (10, 40)
+    );
+    // Combined :width 0 / :width 2 with :height
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":width"),
+                Value::fixnum(0),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        ),
+        (0, 1)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":width"),
+                Value::fixnum(0),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(30)]),
+            ])
+        ),
+        (0, 30)
+    );
+    assert_eq!(
+        measure(
+            "",
+            Value::list(vec![
+                sym("space"),
+                sym(":width"),
+                Value::fixnum(2),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        ),
+        (20, 1)
+    );
+    // :ascent baseline split against preceding 'a' (cell ascent 15, descent 5)
+    assert_eq!(
+        measure(
+            "a",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(30)]),
+                sym(":ascent"),
+                Value::fixnum(0),
+            ])
+        ),
+        (20, 45),
+        ":ascent 0 puts 30px below baseline: max(15,0) + max(5,30) = 45"
+    );
+    assert_eq!(
+        measure(
+            "a",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(30)]),
+                sym(":ascent"),
+                Value::fixnum(100),
+            ])
+        ),
+        (20, 35),
+        ":ascent 100 puts 30px above baseline: max(15,30) + max(5,0) = 35"
+    );
+    assert_eq!(
+        measure(
+            "a",
+            Value::list(vec![
+                sym("space"),
+                sym(":height"),
+                Value::list(vec![Value::fixnum(30)]),
+                sym(":ascent"),
+                Value::list(vec![Value::fixnum(10)]),
+            ])
+        ),
+        (20, 35),
+        ":ascent (10) puts 10 above, 20 below: max(15,10) + max(5,20) = 35"
+    );
+}
+
 /// Reproduces the live vertico-posframe width bug.  Vertico stores the
 /// candidate list in the `before-string` of a zero-length overlay anchored at
 /// `point-max` (see vertico.el `vertico--display-candidates`:

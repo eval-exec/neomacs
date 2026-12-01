@@ -696,13 +696,16 @@ impl DisplayReplacementItemAppendTemplate {
     }
 
     fn from_stretch(item: DisplayReplacementStretchSourceItem) -> Option<Self> {
-        // A zero-width stretch is not nothing: GNU sets `it->ascent` and
-        // `it->descent` from its `:height`/`:ascent` even though it appends no
-        // glyph (`produce_stretch_glyph`, xdisp.c:32988-33002).  Keep the
-        // row-geometry update and let the row builder drop the zero-width
-        // glyph; only the covered source characters disappear.
-        Some(Self::active_face(
+        // A zero-width or zero-height stretch is not nothing: GNU sets `it->ascent`
+        // and `it->descent` from its `:height`/`:ascent` even though it appends no
+        // glyph (`produce_stretch_glyph`, xdisp.c:32970-33002).  Use the stretch's
+        // own display box metrics so `DisplayRowLayout::apply_to_row` does not fold
+        // the active face's full line height when a second short stretch lands on
+        // the same row.
+        Some(Self::display_box(
             item.display_item_kind(),
+            item.height_px(),
+            item.ascent_px(),
             DisplayReplacementItemRowGeometryUpdate::BeforeAppendGlyphMetrics {
                 height_px: item.height_px(),
                 ascent_px: item.ascent_px(),
@@ -786,9 +789,12 @@ impl DisplayReplacementItemAppendTemplate {
             // loses its descent whenever another glyph raises that baseline.
             row_geometry.include_glyph_vertical_metrics(height_px, ascent_px);
         }
-        // One glyph per appended item: a count of zero is the row's refusal,
-        // not a zero-width placement.
-        let placement = if progress.emitted_glyphs() == 0 {
+        // Distinguish a row refusal (`Clipped` with zero emitted glyphs) from a
+        // zero-width / zero-height stretch that completed cleanly without
+        // appending a glyph (`Complete`).
+        let placement = if progress.emitted_glyphs() == 0
+            && progress.status() == crate::display_row::builder::DisplayRowAppendStatus::Clipped
+        {
             DisplayReplacementPlacement::RefusedWhole
         } else {
             DisplayReplacementPlacement::Placed

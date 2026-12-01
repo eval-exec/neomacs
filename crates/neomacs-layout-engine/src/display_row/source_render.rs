@@ -1190,7 +1190,28 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         fallback: DisplayRowFallbackMetrics,
         geometry: &mut DisplayRowGeometryState,
     ) {
-        let metrics = self.current_row_visible_content_metrics(face_ids, fallback);
+        let metrics = if self.measurement_mode.uses_concrete_font_geometry() {
+            let Some(row) = self
+                .output_render
+                .current_row_output()
+                .current_row_snapshot()
+            else {
+                return;
+            };
+            let Some((height, ascent)) =
+                crate::display_row::finalizer::display_row_visible_content_metrics_opt(
+                    &row,
+                    fallback.row_height(),
+                    fallback.ascent(),
+                    |face_id| face_ids.face_vertical_metrics(face_id),
+                )
+            else {
+                return;
+            };
+            DisplayRowVerticalMetrics::new(height, ascent)
+        } else {
+            self.current_row_visible_content_metrics(face_ids, fallback)
+        };
         self.output_render
             .current_row_output()
             .apply_current_row_mutation(IncludeCurrentRowVerticalMetricsMutation { metrics });

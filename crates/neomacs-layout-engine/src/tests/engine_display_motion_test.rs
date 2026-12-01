@@ -3363,50 +3363,28 @@ fn cross_start_pixels_match_fractional_row_origins_and_extents() {
     use crate::engine::viewport_retry_depth_probe as probe;
     use neovm_core::window::WindowLayoutQueryScope;
     use std::num::NonZeroUsize;
-    for (leading_fraction, suffix_fraction) in
-        [(0.3_f64, 0.4_f64), (0.4, 0.3), (0.15, 0.2), (0.8, 0.6)]
-    {
+    // `(space :relative-height ...)` truncates to integer pixels like GNU
+    // `produce_stretch_glyph` (`src/xdisp.c:32935`). Drive the fractional-row
+    // rounding-phase guard directly via fractional `frame.char_height`:
+    // with `23.3px` rows, rows 2..5 land at `46.6, 69.9, 93.2` -> rounded
+    // integer origins `47, 70, 93` (which look integer-contiguous `+23`),
+    // while a fresh suffix walk from row 2 lands at `0, 23, 47`, not `0, 23, 46`.
+    for row_fraction in [0.3_f32, 0.4, 0.15, 0.8] {
         let (mut eval, frame, window) =
             position_query_fixture(&"ordinary row\n".repeat(100), 400, 200);
-        let calibration = crate::font::metrics::test_catalog::query_engine()
-            .query_window_layout(
-                &mut eval,
-                frame,
-                window,
-                WindowLayoutQueryScope::Rows {
-                    start: LispCharPos1::ONE,
-                    count: NonZeroUsize::new(1).unwrap(),
-                },
-            )
-            .unwrap();
-        let cell_height = calibration.geometry().unwrap().rows[0].height as f64;
-        let leading_height = (cell_height * 2.0 + leading_fraction) / cell_height;
-        let suffix_height = (cell_height + suffix_fraction) / cell_height;
-        eval.eval_str(&format!(
-            "(put-text-property 1 2 'display '(space :relative-height {leading_height}))
-             (put-text-property 14 15 'display '(space :relative-height {leading_height}))
-             (put-text-property 27 28 'display '(space :relative-height {suffix_height}))
-             (put-text-property 40 41 'display '(space :relative-height {suffix_height}))
-             (put-text-property 53 54 'display '(space :relative-height {suffix_height}))"
-        ))
-        .unwrap();
-        // With a measured 23px font, two leading 46.3px rows followed by
-        // three 23.4px rows expose a rounding phase change: old integer
-        // origins 93,116,139 look contiguous, but a fresh suffix begins at
-        // 0,23,47, not 0,23,46. Frame grid height need not match this font.
-        let requested_height = (suffix_height * cell_height * 2.5).ceil() as usize;
-        let initial_height = (leading_height * cell_height * 2.0
-            + suffix_height * cell_height * 2.5)
-            .ceil() as usize;
+        let row_height = 23.0 + row_fraction;
+        eval.frame_manager_mut().get_mut(frame).unwrap().char_height = row_height;
+        let requested_height = (row_height * 2.5).ceil() as usize;
+        let initial_height = (row_height * 4.5).ceil() as usize;
         let scope = |start, height| WindowLayoutQueryScope::Pixels {
             start: LispCharPos1::from_one_based_usize(start),
             height: NonZeroUsize::new(height).unwrap(),
         };
-        let mut engine = crate::font::metrics::test_catalog::query_engine();
+        let mut engine = WindowLayoutQueryEngine::new_without_font_metrics();
         let original = engine
             .query_window_layout(&mut eval, frame, window, scope(1, initial_height))
             .unwrap();
-        let reproduces_rounding_phase = leading_fraction == 0.3 && suffix_fraction == 0.4;
+        let reproduces_rounding_phase = row_fraction == 0.3;
         if reproduces_rounding_phase {
             let rows = &original.geometry().unwrap().rows[2..];
             assert_eq!(rows.len(), 3, "fixture must complete three suffix rows");
@@ -3429,10 +3407,10 @@ fn cross_start_pixels_match_fractional_row_origins_and_extents() {
                 &actual,
                 27,
                 requested_height,
-                &format!("fractional leading={leading_height}, suffix={suffix_height}"),
+                &format!("fractional char_height={row_height}"),
             );
         } else {
-            let expected = crate::font::metrics::test_catalog::query_engine()
+            let expected = WindowLayoutQueryEngine::new_without_font_metrics()
                 .query_window_layout(&mut eval, frame, window, scope(27, requested_height))
                 .unwrap();
             assert_eq!(actual.end(), expected.end());

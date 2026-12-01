@@ -217,6 +217,13 @@ impl DisplayRowLayout {
         row.role = self.role;
         row.mode_line = matches!(self.role, GlyphRowRole::ModeLine);
         row.pixel_y = self.y_px;
+        if self.height_px <= 0.0 {
+            if display_row_glyph_count(row) == 0 {
+                row.height_px = 0.0;
+                row.ascent_px = 0.0;
+            }
+            return;
+        }
         let layout_metrics =
             DisplayRowVerticalMetrics::new(self.row_height_px(), self.row_ascent_px());
         if display_row_glyph_count(row) == 0 {
@@ -3048,7 +3055,11 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 );
             }
             DisplayItemKind::Stretch(stretch) => {
-                self.push_stretch(stretch, face_id, source_span_start_char(&item.span))
+                if let Some(zero_height_metrics) =
+                    self.push_stretch(stretch, face_id, source_span_start_char(&item.span))
+                {
+                    return zero_height_metrics;
+                }
             }
             DisplayItemKind::MediaReplacement(media) => self.push_media(
                 media.apply_positive_box_expansion(box_vertical_edges),
@@ -3547,25 +3558,37 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             .unwrap_or(fallback)
     }
 
-    fn push_stretch(&mut self, stretch: DisplayStretch, face_id: FaceId, charpos: usize) {
+    fn push_stretch(
+        &mut self,
+        stretch: DisplayStretch,
+        face_id: FaceId,
+        charpos: usize,
+    ) -> Option<DisplayRowWriteMetrics> {
         let Some((width_cols, pixel_width)) = self.stretch_width(&stretch.width, face_id) else {
-            return;
+            return None;
         };
         // GNU `produce_stretch_glyph` accepts zero as the result of valid
         // `:width` and `:align-to` forms, but only appends a glyph when the
-        // computed width is positive (xdisp.c).  Keeping a zero-width Stretch
-        // in the matrix is not inert: terminal column accounting deliberately
-        // gives every materialized glyph at least one cell.
+        // computed width is positive (xdisp.c:32970).  Keeping a zero-width
+        // Stretch in the matrix is not inert: terminal column accounting
+        // deliberately gives every materialized glyph at least one cell.
         if pixel_width <= 0.0 {
-            return;
+            return None;
         }
-        let pixel_height = stretch
-            .height
-            .as_ref()
-            .and_then(|length| {
-                self.length_pixels(length, self.layout.height_px, PixelCalcAxis::Vertical)
-            })
-            .unwrap_or(0.0);
+        let explicit_height = stretch.height.as_ref().and_then(|length| {
+            self.length_pixels(length, self.layout.height_px, PixelCalcAxis::Vertical)
+        });
+        // GNU `produce_stretch_glyph` (`src/xdisp.c:32970, 32994-33000`):
+        // an explicit `:height 0` stretch appends no glyph (`height > 0` fails),
+        // yet advances `it->current_x` by `pixel_width` without contributing
+        // the active face's height.
+        if explicit_height.is_some_and(|height| height <= 0.0) {
+            return Some(DisplayRowWriteMetrics {
+                width_px: pixel_width,
+                width_cols: usize::from(width_cols.max(1)),
+            });
+        }
+        let pixel_height = explicit_height.unwrap_or(0.0);
         let pixel_ascent = stretch
             .ascent
             .as_ref()
@@ -3585,6 +3608,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             GlyphProvenance::buffer(charpos),
         );
         self.promote_row_metrics_for_explicit_stretch();
+        None
     }
 
     fn push_media(&mut self, media: DisplayMediaReplacement, face_id: FaceId, charpos: usize) {

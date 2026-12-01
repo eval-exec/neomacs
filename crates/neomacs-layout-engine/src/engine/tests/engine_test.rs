@@ -20294,6 +20294,208 @@ fn display_space_geometry_accepts_pixel_ascent_expression() {
     assert_eq!(geometry.ascent, 3.0);
 }
 
+#[test]
+fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut params = test_window_params();
+    params.char_height = 17.0;
+    params.font_ascent = 13.0;
+
+    let h_2_5 = Value::list(vec![
+        Value::symbol("space"),
+        Value::keyword("height"),
+        Value::make_float(2.5),
+    ]);
+    let geom = DisplaySpaceGeometry::from_display_space_spec(
+        &h_2_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+    );
+    // GNU xdisp.c:32930 `(int)tem`: 2.5 * 17 = 42.5 -> 42; ascent = (42 * 13) / 17 = 32
+    assert_eq!(geom.height, 42.0);
+    assert_eq!(geom.ascent, 32.0);
+
+    let h_0_5 = Value::list(vec![
+        Value::symbol("space"),
+        Value::keyword("height"),
+        Value::make_float(0.5),
+    ]);
+    let geom = DisplaySpaceGeometry::from_display_space_spec(
+        &h_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+    );
+    // 0.5 * 17 = 8.5 -> 8
+    assert_eq!(geom.height, 8.0);
+
+    let rel_0_5 = Value::list(vec![
+        Value::symbol("space"),
+        Value::keyword("relative-height"),
+        Value::make_float(0.5),
+    ]);
+    let geom = DisplaySpaceGeometry::from_display_space_spec(
+        &rel_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+    );
+    assert_eq!(geom.height, 8.0);
+}
+
+#[test]
+fn layout_frame_rust_display_space_height_class_preserves_short_zero_and_zero_width_rows() {
+    let measure_spec = |make_spec: fn() -> Value,
+                        count: usize,
+                        trailing_nl: bool|
+     -> Vec<(i64, i64)> {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let spec = make_spec();
+        let buf_id = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        {
+            let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+            buf.set_buffer_local("mode-line-format", Value::NIL);
+            for i in 0..count {
+                buf.insert(" ");
+                buf.put_text_property(i, i + 1, Value::symbol("display"), spec);
+            }
+            if trailing_nl {
+                buf.insert("\n");
+            }
+        }
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("layout-space-height-class", 320, 120, buf_id);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        let selected_window = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        let frame = eval.frame_manager().get(frame_id).expect("frame");
+        let snapshot = frame
+            .active_window_presentation(selected_window)
+            .and_then(neovm_core::window::WindowPresentationSnapshot::live_window_snapshot)
+            .expect("window snapshot");
+        snapshot
+            .rows
+            .iter()
+            .map(|row| (row.end_x, row.height))
+            .collect()
+    };
+
+    // (space :height (1)) at EOB -> single row, height 1 (not default char_height)
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        },
+        1,
+        false,
+    );
+    assert_eq!(rows.len(), 1, "rows={rows:?}");
+    assert_eq!(rows[0].1, 1, "(space :height (1)) EOB row must be 1px tall");
+
+    // Two (space :height (1)) stretches on one line -> single row, height 1
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        },
+        2,
+        false,
+    );
+    assert_eq!(rows.len(), 1, "rows={rows:?}");
+    assert_eq!(
+        rows[0].1, 1,
+        "two (space :height (1)) stretches must stay 1px tall"
+    );
+
+    // (space :height (1)) + plain newline -> single content row expanded to newline face height (> 1)
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        },
+        1,
+        true,
+    );
+    assert!(
+        rows[0].1 > 1,
+        "plain newline after short stretch must restore default line height"
+    );
+
+    // (space :height 0) at EOB -> single row, height 0, positive advance
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":height"),
+                Value::fixnum(0),
+            ])
+        },
+        1,
+        false,
+    );
+    assert_eq!(rows.len(), 1, "rows={rows:?}");
+    assert!(
+        rows[0].0 > 0,
+        "(space :height 0) must still advance horizontally"
+    );
+    assert_eq!(rows[0].1, 0, "(space :height 0) EOB row must be 0px tall");
+
+    // (space :width 0 :height (1)) at EOB -> single row (NOT wrapped to 2 rows!), width 0, height 1
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":width"),
+                Value::fixnum(0),
+                Value::symbol(":height"),
+                Value::list(vec![Value::fixnum(1)]),
+            ])
+        },
+        1,
+        false,
+    );
+    assert_eq!(
+        rows,
+        vec![(0, 1)],
+        "(space :width 0 :height (1)) must produce one 0x1 row"
+    );
+
+    // (space :width 0 :height (30)) at EOB -> single row, width 0, height 30
+    let rows = measure_spec(
+        || {
+            Value::list(vec![
+                Value::symbol("space"),
+                Value::symbol(":width"),
+                Value::fixnum(0),
+                Value::symbol(":height"),
+                Value::list(vec![Value::fixnum(30)]),
+            ])
+        },
+        1,
+        false,
+    );
+    assert_eq!(
+        rows,
+        vec![(0, 30)],
+        "(space :width 0 :height (30)) must produce one 0x30 row"
+    );
+}
+
 fn scaled_face_plist() -> Value {
     Value::list(vec![
         Value::keyword("family"),

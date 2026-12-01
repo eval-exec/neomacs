@@ -216,12 +216,12 @@ impl DisplayRowLineEndFinalizer {
 
 /// Metrics contributed by visible glyphs, excluding the row's default
 /// minimum. GNU keeps these as iterator `max_ascent`/`max_descent` values.
-pub(crate) fn display_row_visible_content_metrics(
+pub(crate) fn display_row_visible_content_metrics_opt(
     row: &GlyphRow,
     fallback_height: f32,
     fallback_ascent: f32,
     mut face_metrics: impl FnMut(FaceId) -> Option<(f32, f32)>,
-) -> (f32, f32) {
+) -> Option<(f32, f32)> {
     let mut max_ascent = 0.0f32;
     let mut max_descent = 0.0f32;
     let mut saw_glyph = false;
@@ -240,12 +240,20 @@ pub(crate) fn display_row_visible_content_metrics(
         max_ascent = max_ascent.max(ascent - glyph.vertical_offset_px.min(0.0));
         max_descent = max_descent.max(descent + glyph.vertical_offset_px.max(0.0));
     }
-    if saw_glyph {
+    saw_glyph.then(|| {
         let height = (max_ascent + max_descent).max(1.0);
         (height, max_ascent.min(height))
-    } else {
-        (1.0, 1.0)
-    }
+    })
+}
+
+pub(crate) fn display_row_visible_content_metrics(
+    row: &GlyphRow,
+    fallback_height: f32,
+    fallback_ascent: f32,
+    face_metrics: impl FnMut(FaceId) -> Option<(f32, f32)>,
+) -> (f32, f32) {
+    display_row_visible_content_metrics_opt(row, fallback_height, fallback_ascent, face_metrics)
+        .unwrap_or((1.0, 1.0))
 }
 
 fn display_glyph_visible_metrics(

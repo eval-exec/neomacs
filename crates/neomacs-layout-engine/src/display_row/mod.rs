@@ -1196,11 +1196,15 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
         ) {
             pixel_calc.text_area_left = f64::from(chrome_text_area_left_px.max(0.0));
         }
-        let row_ascent = row_face
-            .metrics
-            .ascent_px()
-            .max(geometry.ascent())
-            .min(geometry.height().max(1.0));
+        let row_ascent = if geometry.height() < row_face.metrics.line_height_px() {
+            geometry.ascent().max(0.0).min(geometry.height().max(0.0))
+        } else {
+            row_face
+                .metrics
+                .ascent_px()
+                .max(geometry.ascent())
+                .min(geometry.height().max(1.0))
+        };
         // `(space :align-to …)` on this row may embed an `(image …)` operand
         // whose intrinsic size decides the result (GNU resolves it inline with
         // `lookup_image`). Carry the inputs so the row builder can resolve it.

@@ -842,7 +842,7 @@ impl WindowRowGeometry {
         self.rows.push(DisplayRowSnapshot {
             row: row_progress.row,
             y: row_progress.y,
-            height: row_height.max(1.0).round() as i64,
+            height: row_height.max(0.0).round() as i64,
             extra_line_spacing: line_spacing.max(0.0).round() as i64,
             start_x: row_progress.start_x,
             start_col: row_progress.start_col,

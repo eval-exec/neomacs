@@ -618,15 +618,25 @@ pub(crate) struct ElementExtent {
 /// an image's advance is an absolute pixel count that has no cell count at all.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum DisplayElement {
-    /// A `(space :width ...)` stretch, in text columns.
-    Cells(f32),
-    /// A `(space :align-to N)` stretch resolved against the live row column at
+    /// A `(space ...)` stretch with explicit column advance and vertical metrics.
+    StretchCells {
+        columns: f32,
+        ascent: f32,
+        descent: f32,
+    },
+    /// A `(space :align-to N ...)` stretch resolved against the live row column at
     /// delivery time (after any overlay strings preceding the stretch, matching
     /// GNU `produce_stretch_glyph`).
-    AlignToCells(usize),
-    /// An element with its own pixel metrics.
+    AlignToCells {
+        target: usize,
+        ascent: f32,
+        descent: f32,
+    },
+    /// A `(space :width (PX) ...)` pixel stretch with its own vertical metrics.
+    StretchPixels(ElementExtent),
+    /// An element (image) with its own pixel metrics.
     Pixels(ElementExtent),
-    /// A `(space :align-to (PX))` pixel stretch resolved against the live row
+    /// A `(space :align-to (PX) ...)` pixel stretch resolved against the live row
     /// column at delivery time.
     AlignToPixels {
         target: f32,
@@ -833,13 +843,137 @@ fn calc_space_columns(spec: Value, align_to: bool) -> Option<f64> {
     None
 }
 
-/// Preserve absolute pixel operands when no frontend row producer is available.
-/// Ordinary numeric operands retain the batch scanner's column semantics.
+/// Resolve a vertical `(space :height SPEC)` / `(space :ascent SPEC)` expression
+/// to pixels, mirroring GNU `calc_pixel_width_or_height` (`src/xdisp.c:30390-30604`)
+/// with `width_p = false`.
+fn calc_space_height_pixels(spec: Value, cell: TextCellPixels) -> Option<f64> {
+    if spec.is_nil() {
+        return Some(0.0);
+    }
+    if let Some(n) = spec.as_fixnum() {
+        return Some(n as f64 * f64::from(cell.height));
+    }
+    if let Some(f) = spec.as_float().filter(|f| f.is_finite()) {
+        return Some(f * f64::from(cell.height));
+    }
+    if let Some(name) = spec.as_bare_symbol_name() {
+        return match name {
+            "height" => Some(f64::from(cell.height)),
+            _ => None,
+        };
+    }
+    if spec.is_cons() {
+        let car = spec.cons_car();
+        let cdr = spec.cons_cdr();
+        if car.is_bare_symbol_named("+") || car.is_bare_symbol_named("-") {
+            let minus = car.is_bare_symbol_named("-");
+            let mut cur = cdr;
+            let mut acc = 0.0;
+            let mut first = true;
+            while cur.is_cons() {
+                let part = calc_space_height_pixels(cur.cons_car(), cell)?;
+                if first {
+                    acc = if minus { -part } else { part };
+                    first = false;
+                } else {
+                    acc += part;
+                }
+                cur = cur.cons_cdr();
+            }
+            if minus {
+                acc = -acc;
+            }
+            return Some(acc);
+        }
+        let num = car
+            .as_fixnum()
+            .map(|n| n as f64)
+            .or_else(|| car.as_float().filter(|f| f.is_finite()));
+        if let Some(num) = num {
+            if cdr.is_nil() {
+                return Some(num);
+            }
+            let fact = calc_space_height_pixels(cdr, cell)?;
+            return Some(num * fact);
+        }
+    }
+    None
+}
+
+/// Resolve vertical `(ascent, descent)` for a `(space ...)` stretch glyph,
+/// mirroring GNU `produce_stretch_glyph` (`src/xdisp.c:32922-32956`).
+fn calc_space_vertical_metrics(plist: Value, cell: TextCellPixels, is_gui: bool) -> (f32, f32) {
+    if !is_gui {
+        return (cell.ascent, cell.descent());
+    }
+    let default_height = cell.height.max(1.0);
+    let default_ascent = cell.ascent.max(0.0).min(default_height);
+    let mut zero_height_ok = false;
+    let mut height = if let Some(prop) =
+        neovm_value::plist::plist_get(plist, &Value::symbol(":height"))
+        && !prop.is_nil()
+        && let Some(pixels) = calc_space_height_pixels(prop, cell)
+    {
+        zero_height_ok = true;
+        (pixels as f32).trunc()
+    } else if let Some(prop) =
+        neovm_value::plist::plist_get(plist, &Value::symbol(":relative-height"))
+        && let Some(factor) = prop
+            .as_fixnum()
+            .map(|n| n as f64)
+            .or_else(|| prop.as_float().filter(|f| f.is_finite()))
+            .filter(|f| *f > 0.0)
+    {
+        (f64::from(default_height) * factor).trunc() as f32
+    } else {
+        default_height
+    };
+    if height <= 0.0 && (height < 0.0 || !zero_height_ok) {
+        height = 1.0;
+    }
+
+    let ascent = if let Some(prop) = neovm_value::plist::plist_get(plist, &Value::symbol(":ascent"))
+        && !prop.is_nil()
+    {
+        if let Some(percent) = prop
+            .as_fixnum()
+            .map(|n| n as f64)
+            .or_else(|| prop.as_float().filter(|f| f.is_finite()))
+            .filter(|p| *p > 0.0 && *p <= 100.0)
+        {
+            (f64::from(height) * percent / 100.0).trunc() as f32
+        } else if let Some(pixels) = calc_space_height_pixels(prop, cell) {
+            (pixels as f32).trunc().clamp(0.0, height)
+        } else {
+            (height * default_ascent / default_height).trunc()
+        }
+    } else {
+        (height * default_ascent / default_height).trunc()
+    };
+    let ascent = ascent.clamp(0.0, height);
+    (ascent, (height - ascent).max(0.0))
+}
+
+/// Preserve `(space ...)` horizontal and vertical operands when no frontend row
+/// producer is available.  Mirrors GNU `produce_stretch_glyph` (`src/xdisp.c:32801-33006`).
 fn fallback_space_element(
     eval: &neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
     plist: Value,
 ) -> Option<DisplayElement> {
+    let frame_ref = eval.frame_manager().get(frame)?;
+    let is_gui = frame_ref.effective_window_system().is_some();
+    let cell = if is_gui {
+        TextCellPixels::new(
+            frame_ref.char_width,
+            frame_ref.char_height,
+            frame_ref.font_cell_ascent(),
+        )
+    } else {
+        TextCellPixels::new(1.0, 1.0, 1.0)
+    };
+    let (ascent, descent) = calc_space_vertical_metrics(plist, cell, is_gui);
+
     for (keyword, align) in [(":width", false), (":align-to", true)] {
         let Some(spec) = neovm_value::plist::plist_get(plist, &Value::symbol(keyword)) else {
             continue;
@@ -849,9 +983,17 @@ fn fallback_space_element(
         {
             let columns = columns.max(0.0).round() as usize;
             return Some(if align {
-                DisplayElement::AlignToCells(columns)
+                DisplayElement::AlignToCells {
+                    target: columns,
+                    ascent,
+                    descent,
+                }
             } else {
-                DisplayElement::Cells(columns as f32)
+                DisplayElement::StretchCells {
+                    columns: columns as f32,
+                    ascent,
+                    descent,
+                }
             });
         }
         if spec.is_cons() && spec.cons_cdr().is_nil() {
@@ -861,27 +1003,37 @@ fn fallback_space_element(
                 .map(|n| n as f64)
                 .or_else(|| operand.as_float());
             if let Some(pixels) = pixels.filter(|pixels| pixels.is_finite()) {
-                let frame = eval.frame_manager().get(frame)?;
-                let cell = TextCellPixels::new(
-                    frame.char_width,
-                    frame.char_height,
-                    frame.font_cell_ascent(),
-                );
                 return Some(if align {
                     DisplayElement::AlignToPixels {
-                        target: pixels as f32,
-                        ascent: cell.ascent,
-                        descent: cell.descent(),
+                        target: (pixels as f32).trunc(),
+                        ascent,
+                        descent,
                     }
                 } else {
-                    DisplayElement::Pixels(ElementExtent {
-                        advance: (pixels as f32).max(0.0),
-                        ascent: cell.ascent,
-                        descent: cell.descent(),
+                    DisplayElement::StretchPixels(ElementExtent {
+                        advance: (pixels as f32).trunc().max(0.0),
+                        ascent,
+                        descent,
                     })
                 });
             }
         }
+    }
+
+    // No explicit `:width` / `:align-to`: if a vertical property is present
+    // (e.g. `(space :height (1))`), GNU defaults width to one canonical column
+    // (`FRAME_COLUMN_WIDTH`, `src/xdisp.c:32915`).
+    let has_vertical_prop = [":height", ":relative-height", ":ascent"]
+        .iter()
+        .any(|&kw| {
+            neovm_value::plist::plist_get(plist, &Value::symbol(kw)).is_some_and(|v| !v.is_nil())
+        });
+    if has_vertical_prop {
+        return Some(DisplayElement::StretchCells {
+            columns: 1.0,
+            ascent,
+            descent,
+        });
     }
     None
 }
@@ -2120,19 +2272,39 @@ impl ScanState {
         prop_env: &MeasurePropEnv,
     ) {
         match element {
-            DisplayElement::Cells(columns) => {
-                self.advance_columns(columns);
+            DisplayElement::StretchCells {
+                columns,
+                ascent,
+                descent,
+            } => {
+                if let Some(probe) = self.rewind_probe.as_mut() {
+                    probe.advance_columns(columns, self.cell.width);
+                }
+                self.advance_stretch_columns_no_probe(columns, ascent, descent);
                 if self.y_limit_stop.is_none() {
                     self.last_code = None;
                 }
             }
-            DisplayElement::AlignToCells(target) => {
+            DisplayElement::AlignToCells {
+                target,
+                ascent,
+                descent,
+            } => {
                 if let Some(probe) = self.rewind_probe.as_mut() {
                     probe.align_to_cells(target, self.cell.width);
                 }
                 if self.y_limit_stop.is_none() {
                     let advance = target.saturating_sub(self.line_columns());
-                    self.advance_columns_no_probe(advance as f32);
+                    self.advance_stretch_columns_no_probe(advance as f32, ascent, descent);
+                    self.last_code = None;
+                }
+            }
+            DisplayElement::StretchPixels(extent) => {
+                if let Some(probe) = self.rewind_probe.as_mut() {
+                    probe.push_pixels(extent.advance);
+                }
+                self.push_stretch_element_no_probe(extent);
+                if self.y_limit_stop.is_none() {
                     self.last_code = None;
                 }
             }
@@ -2152,7 +2324,7 @@ impl ScanState {
                 }
                 if self.y_limit_stop.is_none() {
                     let origin = self.line_columns() as f32 * self.cell.width;
-                    self.push_element_no_probe(ElementExtent {
+                    self.push_stretch_element_no_probe(ElementExtent {
                         advance: (target - origin).max(0.0),
                         ascent,
                         descent,
@@ -2333,6 +2505,106 @@ impl ScanState {
         self.glyphs_after_last_break = true;
         if self.line_at_limit() {
             self.truncate_at_limit();
+        }
+    }
+
+    /// Place a `(space ...)` pixel stretch using its own vertical metrics
+    /// (without folding `FRAME_LINE_HEIGHT`), mirroring GNU `produce_stretch_glyph`.
+    fn push_stretch_element_no_probe(&mut self, extent: ElementExtent) {
+        if self.y_limit_stop.is_some() || self.line.truncated_at.is_some() {
+            return;
+        }
+        if let Some(room) = self.room_to_limit() {
+            if room <= 0.0 {
+                self.truncate_at_limit();
+                return;
+            }
+            if extent.advance > room {
+                self.line.pixels += room;
+                self.truncate_at_limit();
+                self.fold_vertical(extent);
+                self.glyphs_after_last_break = true;
+                return;
+            }
+        }
+        if let Some(edge) = self.wrapping_edge()
+            && self.line_width() + extent.advance > edge
+            && self.line_width() > 0.0
+        {
+            self.soft_wrap();
+            if self.y_limit_stop.is_some() {
+                return;
+            }
+        }
+        self.line.pixels += extent.advance.max(0.0);
+        self.fold_vertical(extent);
+        self.glyphs_after_last_break = true;
+        if self.line_at_limit() {
+            self.truncate_at_limit();
+        }
+    }
+
+    /// Place a `(space ...)` column stretch using its own vertical metrics.
+    /// A zero-width stretch (`columns == 0.0`) still folds `(ascent, descent)`
+    /// into the row, matching GNU `produce_stretch_glyph` (`src/xdisp.c:32998-33001`).
+    fn advance_stretch_columns_no_probe(&mut self, columns: f32, ascent: f32, descent: f32) {
+        if self.y_limit_stop.is_some() || self.line.truncated_at.is_some() {
+            return;
+        }
+        let vertical = ElementExtent {
+            advance: 0.0,
+            ascent,
+            descent,
+        };
+        if columns <= 0.0 {
+            self.fold_vertical(vertical);
+            self.glyphs_after_last_break = true;
+            return;
+        }
+        if let Some(room) = self.room_to_limit()
+            && columns * self.cell.width > room
+        {
+            self.fold_vertical(vertical);
+            self.line.pixels += room;
+            self.glyphs_after_last_break = true;
+            self.truncate_at_limit();
+            return;
+        }
+        let mut remaining = columns;
+        while remaining > 0.0 {
+            self.fold_vertical(vertical);
+            match self.wrapping_edge() {
+                Some(wrap_at) => {
+                    if self.line_width() >= wrap_at {
+                        self.soft_wrap();
+                        if self.y_limit_stop.is_some() {
+                            return;
+                        }
+                        self.fold_vertical(vertical);
+                    }
+                    let available = wrap_at - self.line_width();
+                    let advanced = (available / self.cell.width).min(remaining);
+                    self.line.columns += advanced;
+                    self.glyphs_after_last_break = true;
+                    remaining -= advanced;
+                    if remaining > 0.0 {
+                        self.soft_wrap();
+                        if self.y_limit_stop.is_some() {
+                            return;
+                        }
+                        self.fold_vertical(vertical);
+                    }
+                }
+                None => {
+                    self.line.columns += remaining;
+                    self.glyphs_after_last_break = true;
+                    remaining = 0.0;
+                }
+            }
+            if self.line_at_limit() {
+                self.truncate_at_limit();
+                break;
+            }
         }
     }
 
