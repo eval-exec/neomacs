@@ -10,12 +10,27 @@
 //! child process = one scenario = one receipt line.
 //!
 //! Arms (chosen by `SOAK_ARM`, one arm per invocation):
-//!   sim          `NEOVM_THREADS` unset, GEN1 default, JIT on (the reference;
-//!                each scenario's deterministic `state=` digest is captured here)
+//!   sim          `NEOVM_THREADS=sim` (the reference; each scenario's
+//!                deterministic `state=` digest is captured here). Pinned
+//!                explicitly: since S3 the DEFAULT is Green, so an unset knob
+//!                would build a second Green arm and the digest comparison
+//!                would be Green-vs-Green.
 //!   green        `NEOVM_THREADS=green`, GEN1 default, JIT on
 //!   gen1verify   green + `NEOVM_GC_VERIFY_GENERATIONAL=1`
 //!   gen0         green + `NEOVM_GC_GENERATIONAL=0`
 //!   inlineoff    green + `NEOVM_JIT_INLINE=off`
+//!   parallel     green + `SOAK_PARALLEL=1`: the N-mutator arm (E8-P.3). Its
+//!                rows spawn through `neomacs-make-parallel-thread` and, under
+//!                the marker, a row REQUIRES `(neomacs-thread-parallel-p th)`
+//!                non-nil for every spawned owner -- a Baton fallback must
+//!                fail the row, not pass as N-mutator evidence. GEN1 only:
+//!                GEN0 refuses parallel admission (`GenerationalDisabled`),
+//!                so a `gen0` run of these rows is a negative-refusal check.
+//!   parallelverify
+//!                parallel + `NEOVM_GC_VERIFY_GENERATIONAL=1`: the verified
+//!                N-mutator arm (E8-P.4). Same admission requirement as
+//!                `parallel`, with the collector's generational verification
+//!                on, so a stop the verifier would reject fails the cell.
 //!
 //! Every arm run must print the same `state=` digest as the same-seed Sim
 //! reference; scenarios marked `gnu` additionally run the same row under the
@@ -186,6 +201,143 @@ const SCENARIOS: &[Scenario] = &[
         gnu: true,
         mem_gb: 8,
     },
+    // E8-P.3: N concurrent mutators. GNU has no parallel-owner creator, so
+    // these rows are Neomacs-only; their `state=` invariant (each round's ids
+    // are exactly 0..N-1) is the same in the Sim reference, so the digest is
+    // comparable, and the `parallel` arm's admission assertion is what makes
+    // the run N-mutator evidence rather than a Baton run that happens to pass.
+    Scenario {
+        name: "parallel_owners_2",
+        row: "soak_parallel_owners.el",
+        row_env: &[("SOAK_OWNERS", "2")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_owners_4",
+        row: "soak_parallel_owners.el",
+        row_env: &[("SOAK_OWNERS", "4")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    // E8-P.4 negative-refusal: GEN0 must refuse EVERY owner (a partial
+    // admission would be the dangerous outcome), the fallback Baton thread
+    // must still run and join, and under the parallel arm the same row must
+    // admit every owner. Any other arm makes no admission claim, so a GEN0
+    // result can never be counted as parallel-owner evidence (#17075).
+    Scenario {
+        name: "parallel_refusal",
+        row: "soak_parallel_refusal.el",
+        row_env: &[("SOAK_OWNERS", "2")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    // E8-P.4 stress dimensions: owners {2,4} x workload mix. Each mix targets
+    // a different part of the contract: `cons` is the known-good allocation
+    // baseline, `gc` forces collections inside owners while peers run (the
+    // traced-stop path), and `call` runs interpreter/JIT code in every owner.
+    // Run under `parallel` and `parallelverify` for the gen1/gen1verify
+    // columns; the row asserts admission under either.
+    Scenario {
+        name: "parallel_stress_2_cons",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "cons")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_cons",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "cons")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_gc",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "gc")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_gc",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "gc")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_call",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "call")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_call",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "call")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_prin1",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "prin1")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_prin1",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "prin1")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_backtrace",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "backtrace")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_backtrace",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "backtrace")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_2_serial",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_MIX", "serial")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_stress_4_serial",
+        row: "soak_parallel_stress.el",
+        row_env: &[("SOAK_OWNERS", "4"), ("SOAK_MIX", "serial")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    // Task #222 / E8-P qualification: admitted parallel owners parking via
+    // `sleep-for` and `accept-process-output` while Main stays runnable.
+    Scenario {
+        name: "parallel_select_sleep",
+        row: "soak_parallel_select.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_KIND", "sleep")],
+        gnu: false,
+        mem_gb: 8,
+    },
+    Scenario {
+        name: "parallel_select_accept",
+        row: "soak_parallel_select.el",
+        row_env: &[("SOAK_OWNERS", "2"), ("SOAK_KIND", "accept")],
+        gnu: false,
+        mem_gb: 8,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -195,6 +347,8 @@ enum Arm {
     Gen1Verify,
     Gen0,
     InlineOff,
+    Parallel,
+    ParallelVerify,
 }
 
 impl Arm {
@@ -205,7 +359,11 @@ impl Arm {
             "gen1verify" => Arm::Gen1Verify,
             "gen0" => Arm::Gen0,
             "inlineoff" => Arm::InlineOff,
-            other => panic!("unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff)"),
+            "parallel" => Arm::Parallel,
+            "parallelverify" => Arm::ParallelVerify,
+            other => panic!(
+                "unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff|parallel|parallelverify)"
+            ),
         }
     }
 
@@ -216,6 +374,8 @@ impl Arm {
             Arm::Gen1Verify => "gen1verify",
             Arm::Gen0 => "gen0",
             Arm::InlineOff => "inlineoff",
+            Arm::Parallel => "parallel",
+            Arm::ParallelVerify => "parallelverify",
         }
     }
 
@@ -228,11 +388,15 @@ impl Arm {
             "NEOVM_GC_VERIFY_GENERATIONAL",
             "NEOVM_JIT_INLINE",
             "NEOVM_JIT_THRESHOLD",
+            "SOAK_PARALLEL",
         ] {
             command.env_remove(var);
         }
         match self {
-            Arm::Sim => {}
+            Arm::Sim => {
+                // The default is Green since S3; the Sim arm must say so.
+                command.env("NEOVM_THREADS", "sim");
+            }
             Arm::Green => {
                 command.env("NEOVM_THREADS", "green");
             }
@@ -247,6 +411,21 @@ impl Arm {
             Arm::InlineOff => {
                 command.env("NEOVM_THREADS", "green");
                 command.env("NEOVM_JIT_INLINE", "off");
+            }
+            Arm::Parallel => {
+                // GEN1 is the default and the only mode that admits parallel
+                // owners (`admit_parallel` refuses GEN0), so this arm does not
+                // set the GC knob; the row asserts the admission itself.
+                command.env("NEOVM_THREADS", "green");
+                command.env("SOAK_PARALLEL", "1");
+            }
+            Arm::ParallelVerify => {
+                // The verified column of the E8-P.4 grid: admission is
+                // required exactly as in `parallel`, with the collector's
+                // generational verification on.
+                command.env("NEOVM_THREADS", "green");
+                command.env("SOAK_PARALLEL", "1");
+                command.env("NEOVM_GC_VERIFY_GENERATIONAL", "1");
             }
         }
     }
@@ -276,7 +455,7 @@ struct Config {
     cpus: String,
     receipt: PathBuf,
     reference: PathBuf,
-    gnu_bin: PathBuf,
+    gnu_bin: Option<PathBuf>,
     run_gnu: bool,
     rss_limit_kib_per_min: f64,
     /// Debug/selection filter: `SOAK_ONLY=a,b` runs only those scenarios.
@@ -290,6 +469,32 @@ struct Config {
 /// Editor directory for the sandboxed run: `NEOVM_BINARY_PATH` (the path CI
 /// exports for the runtime artifact) or `NEOMACS_BIN`, else the workspace's
 /// release build. Accepts either the binary itself or its directory.
+/// Resolve the pinned GNU Emacs binary for soak GNU parity rows:
+/// 1. `TB_GNU_BIN` (explicit soak override),
+/// 2. `NEOVM_FORCE_ORACLE_PATH` (standard oracle override),
+/// 3. `<repo>` (or an ancestor)'s `tmp/gnu-emacs-oracle/bin/emacs`,
+/// 4. CI's attested oracle prefix `/opt/gnu-emacs-oracle/bin/emacs`.
+fn resolve_gnu_oracle_bin(repo: &Path) -> Option<PathBuf> {
+    if let Some(path) = env::var_os("TB_GNU_BIN").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(path) = env::var_os("NEOVM_FORCE_ORACLE_PATH").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
+    if let Some(found) = repo
+        .ancestors()
+        .map(|ancestor| ancestor.join("tmp/gnu-emacs-oracle/bin/emacs"))
+        .find(|path| path.is_file())
+    {
+        return Some(found);
+    }
+    let ci_oracle = PathBuf::from("/opt/gnu-emacs-oracle/bin/emacs");
+    if ci_oracle.is_file() {
+        return Some(ci_oracle);
+    }
+    None
+}
+
 fn resolve_editor_dir(repo: &Path) -> PathBuf {
     for var in ["NEOVM_BINARY_PATH", "NEOMACS_BIN"] {
         if let Some(value) = env::var_os(var) {
@@ -377,9 +582,7 @@ impl Config {
                     repo.join("tmp/v10x/soak/reference")
                         .join(format!("seed{seed}.tsv"))
                 }),
-            gnu_bin: env::var_os("TB_GNU_BIN")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/home/exec/.local/bin/emacs")),
+            gnu_bin: resolve_gnu_oracle_bin(&repo),
             run_gnu: env::var("SOAK_GNU")
                 .map(|v| v != "0")
                 .unwrap_or(role != Role::Smoke),
@@ -583,7 +786,19 @@ fn run_row(config: &Config, scenario: &Scenario, arm: Arm, gnu: bool) -> Run {
         .arg("-o")
         .arg(&perf_path);
     if gnu {
-        command.arg(&config.gnu_bin);
+        let gnu_bin = config.gnu_bin.as_deref().unwrap_or_else(|| {
+            panic!(
+                "soak GNU comparison requires an attested GNU Emacs binary: \
+                 set TB_GNU_BIN or NEOVM_FORCE_ORACLE_PATH, or build \
+                 tmp/gnu-emacs-oracle/bin/emacs via scripts/ci/build-gnu-oracle.sh"
+            )
+        });
+        assert!(
+            gnu_bin.is_file(),
+            "configured GNU Emacs binary does not exist: {}",
+            gnu_bin.display(),
+        );
+        command.arg(gnu_bin);
     } else {
         command.arg(config.bin.join("neomacs"));
     }

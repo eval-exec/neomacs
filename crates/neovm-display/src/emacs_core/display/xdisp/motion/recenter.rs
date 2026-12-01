@@ -188,11 +188,13 @@ fn measure(
                 let target = if rows_below.is_some() {
                     // A row before the goal would leave point partially
                     // visible. GNU corrects that overshoot by moving forward.
-                    rows[..=anchor].iter().position(|row| row.y >= goal)
+                    rows[..=anchor]
+                        .iter()
+                        .position(|row| row.y >= goal)
+                        .unwrap_or(0)
                 } else {
-                    rows[..=anchor].iter().rposition(|row| row.y <= goal)
-                }
-                .unwrap_or(0);
+                    center_recenter_target_row(&rows, anchor, body_height, line_height)
+                };
                 let position = source
                     .lisp_pos_to_emacs_byte_pos(rows[target].start_buffer_pos.expect("source row"));
                 return Ok(Some(RecenterTarget::Start(position)));
@@ -203,6 +205,23 @@ fn measure(
         }
         count = expand(count)?;
     }
+}
+
+/// GNU `move_it_vertically_backward` (`src/xdisp.c:11265-11433`) for center
+/// recenter (`Frecenter`, `src/window.c:7309`).
+fn center_recenter_target_row(
+    rows: &[&crate::window::DisplayRowSnapshot],
+    anchor: usize,
+    body_height: i64,
+    default_line_height: i64,
+) -> usize {
+    crate::window::geometry::move_it_vertically_backward_row_index(
+        rows,
+        anchor,
+        body_height / 2,
+        body_height,
+        default_line_height,
+    )
 }
 
 fn expand(count: usize) -> Result<usize, Flow> {

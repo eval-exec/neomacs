@@ -721,6 +721,7 @@ struct DecodeRequest {
     realization: ImageRealization,
     /// Resolved face colors used by face-sensitive formats and cache identity.
     colors: ImageColorContext,
+    color_symbols: neomacs_display_protocol::ImageColorSymbols,
     mask: ImageMaskPolicy,
     animation: ImageAnimationPolicy,
     frame: ImageFrameIndex,
@@ -999,6 +1000,7 @@ impl ImageCache {
                         rotation,
                         realization,
                         colors,
+                        color_symbols,
                         mask,
                         animation,
                         frame,
@@ -1049,6 +1051,7 @@ impl ImageCache {
                                 size,
                                 rotation,
                                 colors,
+                                &color_symbols,
                                 realization,
                                 mask,
                                 animation,
@@ -1066,6 +1069,7 @@ impl ImageCache {
                                 size,
                                 rotation,
                                 colors,
+                                &color_symbols,
                                 realization,
                                 mask,
                                 animation,
@@ -1145,6 +1149,7 @@ impl ImageCache {
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
+        color_symbols: &neomacs_display_protocol::ImageColorSymbols,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1240,9 +1245,11 @@ impl ImageCache {
         // foreground this decode carries — and XBM takes both face colors.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) =
-            crate::xpm::decode_xpm_file(Path::new(path), colors.frame_foreground().rgb8())
-        {
+        if let Some(result) = crate::xpm::decode_xpm_file_with_symbols(
+            Path::new(path),
+            colors.frame_foreground().rgb8(),
+            color_symbols,
+        ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
                 rotation,
@@ -1278,6 +1285,7 @@ impl ImageCache {
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
+        color_symbols: &neomacs_display_protocol::ImageColorSymbols,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1345,7 +1353,11 @@ impl ImageCache {
         // file arm for why XPM takes the frame foreground.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) = crate::xpm::decode_xpm_data(&data, colors.frame_foreground().rgb8()) {
+        if let Some(result) = crate::xpm::decode_xpm_data_with_symbols(
+            &data,
+            colors.frame_foreground().rgb8(),
+            color_symbols,
+        ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
                 rotation,
@@ -1579,6 +1591,7 @@ impl ImageCache {
             ImageSizeSpec::default(),
             ImageRotation::None,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageColorSymbols::empty(),
             ImageRealization::default(),
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -1647,6 +1660,7 @@ impl ImageCache {
             size,
             rotation,
             ImageColorContext::from_pixels(fg_bg.0, fg_bg.1),
+            &neomacs_display_protocol::ImageColorSymbols::empty(),
             realization,
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -1926,6 +1940,7 @@ impl ImageCache {
             rotation,
             ImageRealization::with_device_scale(1.0, raster_scale),
             colors,
+            neomacs_display_protocol::ImageColorSymbols::empty(),
             ImageMaskPolicy::default(),
             ImageAnimationPolicy::disabled(),
             ImageFrameIndex::default(),
@@ -1951,6 +1966,7 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -1985,6 +2001,7 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,
@@ -2004,6 +2021,7 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2036,6 +2054,7 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,
@@ -2099,6 +2118,7 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            color_symbols: Default::default(),
             mask: ImageMaskPolicy::Preserve,
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2147,6 +2167,7 @@ impl ImageCache {
             rotation,
             realization,
             colors: ImageColorContext::default(),
+            color_symbols: Default::default(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2195,6 +2216,7 @@ impl ImageCache {
             rotation,
             realization,
             colors: ImageColorContext::default(),
+            color_symbols: Default::default(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2234,6 +2256,7 @@ impl ImageCache {
             size: ImageSizeSpec::default(),
             realization: ImageRealization::default(),
             colors: ImageColorContext::default(),
+            color_symbols: Default::default(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2271,6 +2294,7 @@ impl ImageCache {
             size: ImageSizeSpec::default(),
             realization: ImageRealization::default(),
             colors: ImageColorContext::default(),
+            color_symbols: Default::default(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),

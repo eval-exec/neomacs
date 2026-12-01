@@ -89,24 +89,21 @@ fn check_in_isolated_catalog(case: CatalogCase) {
     config.push_str("</fontconfig>");
     let config_path = root.join("fonts.conf");
     fs::write(&config_path, config).unwrap();
+    let probe = match module_path!().split_once("::") {
+        Some((_, rest)) => format!("{rest}::isolated_startup_font_probe"),
+        None => "isolated_startup_font_probe".to_owned(),
+    };
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            // The probe's path in the test binary: the crate root's inline
-            // `mod tests` lives in `src/tests/main_test.rs` now, so the
-            // `#[path]`-loaded probe hangs one level deeper than it used to.
-            "startup::tests::main_test::platform_fonts::isolated_startup_font_probe",
-            "--nocapture",
-        ])
+        .args(["--exact", probe.as_str(), "--nocapture"])
         .env("FONTCONFIG_FILE", config_path)
         .env("NEOMACS_TEST_FONT_CATALOG", case.as_ref())
         .output()
         .expect("run isolated startup probe");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "{case:?}: {}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        output.status.success() && stdout.contains("1 passed"),
+        "{case:?} ({probe}): {stdout}\n{stderr}"
     );
 }
 

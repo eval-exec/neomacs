@@ -176,7 +176,7 @@ fn div_cx466_large_process_output() {
     ;; read after all output has arrived and the process has exited, instead of
     ;; racing a fixed 2s window where the process may still be live.
     (set-process-sentinel proc #'ignore)
-    (while (process-live-p proc) (accept-process-output proc 1))
+    (neovm--oracle-settle-process proc 600)
     (while (accept-process-output proc 0))
     (prog1 (with-current-buffer buf (buffer-size))
       (kill-buffer buf))))"##,

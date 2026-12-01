@@ -961,6 +961,14 @@ impl std::ops::DerefMut for StackCursor {
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedBuiltinCallee(Value);
 
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy)]
+pub(crate) enum JitBareSymbolTarget {
+    ByteCode(Value),
+    Builtin(ResolvedBuiltinCallee),
+    Generic,
+}
+
 /// One-word proof that a value is the bytecode object read from a symbol's
 /// live function cell.
 ///
@@ -2146,6 +2154,11 @@ impl ResolvedBuiltinCallee {
             )
         }
     }
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn raw_value(self) -> Value {
+        self.0
+    }
     #[inline]
     #[doc(hidden)]
     pub fn wrong_arity_value(self) -> Value {
@@ -2373,6 +2386,10 @@ impl SymbolByteCodeCallCache {
             }
             CachedStackCallee::Empty => None,
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn contains(&self, symbol: SymId, function_epoch: u64) -> bool {
+        self.get(symbol, function_epoch).is_some()
     }
     #[inline(always)]
     #[doc(hidden)]
@@ -2981,12 +2998,18 @@ impl<'a> Vm<'a> {
             ..knobs
         };
         let sole_owner = ctx.obarray.sole_owner_registration().into_vm();
+        #[cfg(feature = "jit")]
+        let tier_policy = if ctx.legacy_jit_withdrawn() {
+            BytecodeTierPolicy::InterpreterOnly
+        } else {
+            knobs.tier_policy
+        };
         Self {
             ctx,
             sole_owner,
             recent_interpreter_call: RecentInterpreterCall::EMPTY,
             #[cfg(feature = "jit")]
-            bytecode_tier_policy: knobs.tier_policy,
+            bytecode_tier_policy: tier_policy,
             #[cfg(feature = "jit")]
             bcall_tier_skipped: knobs.bcall_tier_skipped,
             #[cfg(feature = "jit")]
@@ -4820,6 +4843,7 @@ impl<'a> Vm<'a> {
         #[cfg(feature = "jit")]
         if self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
             || self.bcall_tier_skipped
+            || self.ctx.legacy_jit_withdrawn()
         {
             return BytecodeStackCallDispatch::Interpret;
         }
@@ -5656,6 +5680,7 @@ impl<'a> Vm<'a> {
                             // switch, then the heat load.
                             #[cfg(feature = "jit")]
                             if !osr_tried
+                                && !self.ctx.legacy_jit_withdrawn()
                                 && crate::emacs_core::jit::jit_osr_on()
                                 && crate::emacs_core::jit::jit_runtime_enabled()
                                 && func.jit_runtime().is_hot()
@@ -6160,7 +6185,9 @@ impl<'a> Vm<'a> {
                         // identities, never a Value. Off unless
                         // `NEOVM_JIT_FEEDBACK` records (one field compare).
                         #[cfg(feature = "jit")]
-                        if self.bytecode_tier_policy.records_call_feedback() {
+                        if self.bytecode_tier_policy.records_call_feedback()
+                            && !self.ctx.legacy_jit_withdrawn()
+                        {
                             let arg0 = if n > 0 {
                                 stk!()[args_start]
                             } else {
@@ -8332,9 +8359,10 @@ impl<'a> Vm<'a> {
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
     pub fn ensure_selected_frame_id(&mut self) -> FrameId {
+        let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut self.ctx.edit.buffers);
         crate::emacs_core::eval::display_query_hooks::ensure_selected_frame_id(
             &mut self.ctx.frames,
-            &mut self.ctx.edit.buffers,
+            &mut buffers,
         )
     }
 
@@ -8989,6 +9017,48 @@ impl<'a> Vm<'a> {
             Self::run_leaf_native_to_native(
                 ctx,
                 callee,
+                callee,
+                bc,
+                leaf,
+                args_ptr,
+                nargs,
+                CalleeFrameArgs::CallerSlot,
+            )
+        }
+    }
+
+    /// Native-to-native entry for a bare symbol whose cached function cell
+    /// resolved to a bytecode object: records `frame_function` (the called
+    /// symbol, GNU `Bcall`'s `call_fun`, `src/bytecode.c:792-796`) in the
+    /// backtrace frame and runs the armed leaf straight from `args_ptr`.
+    /// `callee` stays alive through the symbol's function cell, or past a
+    /// mid-call redefinition through `cache::pin_redefined_function`.
+    ///
+    /// # Safety
+    /// `args_ptr` must address `nargs` valid tagged words (the caller's native
+    /// call-args slot) that remain valid for the entire call.
+    #[cfg(feature = "jit")]
+    #[doc(hidden)]
+    pub(crate) unsafe fn call_armed_symbol_bytecode_native(
+        ctx: &mut crate::emacs_core::eval::Context,
+        frame_function: Value,
+        callee: Value,
+        args_ptr: *const i64,
+        nargs: usize,
+    ) -> Option<crate::emacs_core::jit::cache::NativeCallOutcome> {
+        if ctx.debug_on_next_call_is_armed() {
+            return None;
+        }
+        let bc = callee.get_bytecode_data()?;
+        let ptr = crate::emacs_core::jit::cache::armed_leaf_for_native_call(bc, nargs)?;
+        // SAFETY: `armed_leaf_for_native_call` returns a leaf armed under the
+        // current `leaf_slot_epoch` — see its own contract.
+        let leaf = unsafe { &*ptr };
+        // SAFETY: forwarded from caller.
+        unsafe {
+            Self::run_leaf_native_to_native(
+                ctx,
+                frame_function,
                 callee,
                 bc,
                 leaf,
@@ -9684,6 +9754,24 @@ impl<'a> Vm<'a> {
             }
             None => ResolvedBuiltinCallee::from_static_symbol(sym_id)?,
         };
+        // SAFETY: `bc_buf[args_start..args_start + nargs]` is the staged span this call passes on.
+        Some(unsafe {
+            Self::call_resolved_builtin_symbol_for_jit(ctx, func_val, args_start, nargs, callee)
+        })
+    }
+
+    /// Run an already-resolved builtin symbol on a staged `bc_buf` argument span
+    /// with GNU's `Bcall` depth guard.
+    ///
+    /// # Safety
+    /// `bc_buf[args_start..args_start + nargs]` is in range (staged by the caller).
+    pub(crate) unsafe fn call_resolved_builtin_symbol_for_jit(
+        ctx: &mut crate::emacs_core::eval::Context,
+        func_val: Value,
+        args_start: usize,
+        nargs: usize,
+        callee: ResolvedBuiltinCallee,
+    ) -> EvalResult {
         // Inline ctx-level bytecode-call depth protocol (GNU's Bcall depth,
         // floor-raise included) — the spec shim's stage-2 shape.
         ctx.depth += 1;
@@ -9696,17 +9784,17 @@ impl<'a> Vm<'a> {
             // cell, so the raised value stays visible through the binding.
             ctx.raise_lisp_eval_depth_floor();
             if ctx.depth > ctx.max_depth {
-                return Some(Err(ctx.finish_lisp_depth_overflow(signal(
+                return Err(ctx.finish_lisp_depth_overflow(signal(
                     "error",
                     vec![Value::string("Lisp nesting exceeds ‘max-lisp-eval-depth’")],
-                ))));
+                )));
             }
         }
         let result = /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe {
             Self::call_resolved_builtin_from_stack_args(ctx, func_val, args_start, nargs, callee)
         };
         ctx.depth -= 1;
-        Some(result)
+        result
     }
 
     #[inline(never)]
@@ -10361,10 +10449,87 @@ impl<'a> Vm<'a> {
         {
             self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
                 || self.bcall_cache_forced
+                || self.ctx.legacy_jit_withdrawn()
         }
         #[cfg(not(feature = "jit"))]
         {
             true
+        }
+    }
+
+    /// Out-of-line bare-symbol resolution shared by `resolve_stack_call_target`
+    /// and `resolve_bare_symbol_for_jit`: probes `symbol_bytecode_call_cache`
+    /// keyed by `function_epoch` and populates on miss when no compiler
+    /// function overrides are active.
+    #[inline(never)]
+    fn resolve_bare_symbol_call_target(
+        ctx: &mut crate::emacs_core::eval::Context,
+        sym_id: SymId,
+    ) -> ResolvedStackCallTarget {
+        let function_epoch = ctx.obarray.function_epoch();
+        if let Some(target) = ctx.symbol_bytecode_call_cache.get(sym_id, function_epoch) {
+            return target;
+        }
+        // A change of `compiler_function_overrides` bumps the function
+        // epoch, so nothing cached under the previous state can hit
+        // above; only the miss path needs the check.
+        if ctx.compiler_function_overrides_active() {
+            return ResolvedStackCallTarget::Generic;
+        }
+        match ctx.obarray.symbol_function_id(sym_id) {
+            Some(value) => {
+                let Some(callee) = ResolvedByteCodeCallee::from_live_function_cell(value) else {
+                    return if matches!(
+                        value.kind(),
+                        ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr)
+                    ) {
+                        match ResolvedBuiltinCallee::from_subr_value(value) {
+                            Some(callee) => ctx.symbol_bytecode_call_cache.insert_builtin(
+                                sym_id,
+                                function_epoch,
+                                callee,
+                            ),
+                            None => ResolvedStackCallTarget::Generic,
+                        }
+                    } else {
+                        ResolvedStackCallTarget::Generic
+                    };
+                };
+                ctx.symbol_bytecode_call_cache
+                    .insert_bytecode(sym_id, function_epoch, callee);
+                ResolvedStackCallTarget::ByteCode { callee }
+            }
+            // GNU bytecode.c:Bcall resolves a symbol's live function
+            // cell and calls SUBRP function cells directly. Use the
+            // same resolved subr object here instead of consulting the
+            // static table again on the hot path.
+            None => match ResolvedBuiltinCallee::from_static_symbol(sym_id) {
+                Some(callee) => {
+                    ctx.symbol_bytecode_call_cache
+                        .insert_builtin(sym_id, function_epoch, callee)
+                }
+                None => ResolvedStackCallTarget::Generic,
+            },
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn resolve_bare_symbol_for_jit(
+        ctx: &mut crate::emacs_core::eval::Context,
+        sym_id: SymId,
+    ) -> JitBareSymbolTarget {
+        match Self::resolve_bare_symbol_call_target(ctx, sym_id) {
+            ResolvedStackCallTarget::ByteCode { callee } => {
+                JitBareSymbolTarget::ByteCode(callee.value())
+            }
+            ResolvedStackCallTarget::Builtin { callee }
+            | ResolvedStackCallTarget::BuiltinLeaf { callee, .. } => {
+                JitBareSymbolTarget::Builtin(callee)
+            }
+            ResolvedStackCallTarget::Generic | ResolvedStackCallTarget::Interpreter { .. } => {
+                JitBareSymbolTarget::Generic
+            }
         }
     }
 
@@ -10387,61 +10552,7 @@ impl<'a> Vm<'a> {
             ValueKind::Veclike(VecLikeType::ByteCode) => ResolvedStackCallTarget::ByteCode {
                 callee: ResolvedByteCodeCallee::from_direct_value(func_val),
             },
-            ValueKind::Symbol(sym_id) => {
-                let function_epoch = self.ctx.obarray.function_epoch();
-                if let Some(target) = self
-                    .ctx
-                    .symbol_bytecode_call_cache
-                    .get(sym_id, function_epoch)
-                {
-                    return target;
-                }
-                // A change of `compiler_function_overrides` bumps the function
-                // epoch, so nothing cached under the previous state can hit
-                // above; only the miss path needs the check.
-                if self.ctx.compiler_function_overrides_active() {
-                    return ResolvedStackCallTarget::Generic;
-                }
-                match self.ctx.obarray.symbol_function_id(sym_id) {
-                    Some(value) => {
-                        let Some(callee) = ResolvedByteCodeCallee::from_live_function_cell(value)
-                        else {
-                            return if matches!(
-                                value.kind(),
-                                ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr)
-                            ) {
-                                match ResolvedBuiltinCallee::from_subr_value(value) {
-                                    Some(callee) => self
-                                        .ctx
-                                        .symbol_bytecode_call_cache
-                                        .insert_builtin(sym_id, function_epoch, callee),
-                                    None => ResolvedStackCallTarget::Generic,
-                                }
-                            } else {
-                                ResolvedStackCallTarget::Generic
-                            };
-                        };
-                        self.ctx.symbol_bytecode_call_cache.insert_bytecode(
-                            sym_id,
-                            function_epoch,
-                            callee,
-                        );
-                        ResolvedStackCallTarget::ByteCode { callee }
-                    }
-                    // GNU bytecode.c:Bcall resolves a symbol's live function
-                    // cell and calls SUBRP function cells directly. Use the
-                    // same resolved subr object here instead of consulting the
-                    // static table again on the hot path.
-                    None => match ResolvedBuiltinCallee::from_static_symbol(sym_id) {
-                        Some(callee) => self.ctx.symbol_bytecode_call_cache.insert_builtin(
-                            sym_id,
-                            function_epoch,
-                            callee,
-                        ),
-                        None => ResolvedStackCallTarget::Generic,
-                    },
-                }
-            }
+            ValueKind::Symbol(sym_id) => Self::resolve_bare_symbol_call_target(self.ctx, sym_id),
             ValueKind::Veclike(VecLikeType::Subr) | ValueKind::Subr(_) => {
                 ResolvedBuiltinCallee::from_subr_value(func_val)
                     .map_or(ResolvedStackCallTarget::Generic, |callee| {

@@ -22,11 +22,81 @@ const EMPTY_BOUNDS: (usize, usize) = (usize::MAX, 0);
 // len / PRUNE_DEBT_RATIO real clears, and at most that many entries are dead.
 const PRUNE_DEBT_RATIO: u64 = 4;
 
+// Bounded L1/L2 working-set cache of owners already verified published (with
+// live metadata and complete native-window geometry) at a specific reclamation
+// epoch. Lives on the heap inside `ObservedEnvelope` (never in TLS).
+// 1,024 sets x 4 ways = 4,096 slots = 32 KiB (32 bytes = half a cache line per set).
+const PUBLISHED_CACHE_BITS: u32 = 10;
+const PUBLISHED_CACHE_SETS: usize = 1 << PUBLISHED_CACHE_BITS;
+const PUBLISHED_CACHE_WAYS: usize = 4;
+const PUBLISHED_CACHE_HASH_MULT: usize = 0x9e37_79b9_7f4a_7c15u64 as usize;
+
+struct PublishedCache {
+    epoch: u64,
+    valid: bool,
+    sets: Box<[[usize; PUBLISHED_CACHE_WAYS]]>,
+}
+
+impl PublishedCache {
+    fn new() -> Self {
+        Self {
+            epoch: 0,
+            valid: false,
+            sets: vec![[0usize; PUBLISHED_CACHE_WAYS]; PUBLISHED_CACHE_SETS].into_boxed_slice(),
+        }
+    }
+
+    #[inline(always)]
+    fn set_index(bits: usize) -> usize {
+        (bits.wrapping_mul(PUBLISHED_CACHE_HASH_MULT) >> (usize::BITS - PUBLISHED_CACHE_BITS))
+            & (PUBLISHED_CACHE_SETS - 1)
+    }
+
+    #[inline]
+    fn contains(&self, epoch: u64, bits: usize) -> bool {
+        if !self.valid || self.epoch != epoch || bits == 0 {
+            return false;
+        }
+        let set = &self.sets[Self::set_index(bits)];
+        set[0] == bits || set[1] == bits || set[2] == bits || set[3] == bits
+    }
+
+    #[inline]
+    fn insert(&mut self, epoch: u64, bits: usize) {
+        if bits == 0 {
+            return;
+        }
+        if !self.valid || self.epoch != epoch {
+            self.sets.fill([0; PUBLISHED_CACHE_WAYS]);
+            self.epoch = epoch;
+            self.valid = true;
+        }
+        let set = &mut self.sets[Self::set_index(bits)];
+        if set[0] == bits || set[1] == bits || set[2] == bits || set[3] == bits {
+            return;
+        }
+        set[3] = set[2];
+        set[2] = set[1];
+        set[1] = set[0];
+        set[0] = bits;
+    }
+
+    #[inline]
+    fn invalidate(&mut self) {
+        self.valid = false;
+    }
+}
+
 pub(super) struct ObservedEnvelope {
     // Complete lifetime publication ledger, including non-inline subtypes.
     // Between prunes it may also hold identities whose marks were cleared;
     // membership checks consult exact metadata before trusting an entry.
     owners: FxHashSet<usize>,
+    // Epoch-validated L1/L2 working-set cache of owners already confirmed
+    // present in `owners`, live in shared observation metadata, and
+    // geometry-complete at `epoch`. Invalidated in O(1) whenever
+    // `OBSERVATION_EPOCH` advances or the envelope is rebuilt.
+    published_cache: PublishedCache,
     // Cached native-store eligibility from live publication. A Buffer/Window/
     // Frame/Bytecode/String owner is still marked/replay-qualified in `owners`,
     // but cannot widen a native write gate or bound its empty intervals.
@@ -58,6 +128,8 @@ pub(super) struct ObservedEnvelope {
     geometry_rebuilds: usize,
     #[cfg(any(test, feature = "test-support"))]
     validated_identities: usize,
+    #[cfg(test)]
+    owners_set_probes: std::cell::Cell<usize>,
 }
 
 /// Frozen size of the envelope as it was when the thread-local `StateSlot`
@@ -84,6 +156,45 @@ pub(super) struct LegacyEnvelopeLayout {
     geometry_rebuilds: usize,
 }
 
+// Test-only interleaving hooks for `ObservedEnvelope::refresh`. In non-test
+// builds only the zero-sized `NoopRefreshHooks` implementation exists, so both
+// hook calls monomorphize to no-ops and inline away completely.
+trait RefreshHooks {
+    fn after_reclaimed(&mut self);
+    fn between_full_prune_loads(&mut self);
+}
+
+struct NoopRefreshHooks;
+
+impl RefreshHooks for NoopRefreshHooks {
+    #[inline(always)]
+    fn after_reclaimed(&mut self) {}
+
+    #[inline(always)]
+    fn between_full_prune_loads(&mut self) {}
+}
+
+#[cfg(test)]
+struct TestRefreshHooks<F1, F2> {
+    after_reclaimed: Option<F1>,
+    between_full_prune_loads: Option<F2>,
+}
+
+#[cfg(test)]
+impl<F1: FnOnce(), F2: FnOnce()> RefreshHooks for TestRefreshHooks<F1, F2> {
+    fn after_reclaimed(&mut self) {
+        if let Some(f) = self.after_reclaimed.take() {
+            f();
+        }
+    }
+
+    fn between_full_prune_loads(&mut self) {
+        if let Some(f) = self.between_full_prune_loads.take() {
+            f();
+        }
+    }
+}
+
 impl ObservedEnvelope {
     /// Heap reinstallation can change the native dump/owner protocol between
     /// uses of a learned negative proof. Forget only those optional rejects;
@@ -92,11 +203,17 @@ impl ObservedEnvelope {
         self.excluded = None;
         self.excluded_cons = 0;
         self.single_cons = 0;
+        self.published_cache.invalidate();
+    }
+
+    pub(super) fn invalidate_published_cache(&mut self) {
+        self.published_cache.invalidate();
     }
 
     pub(super) fn new() -> Self {
         Self {
             owners: FxHashSet::default(),
+            published_cache: PublishedCache::new(),
             addresses: SortedAddressLedger::new(),
             slot_addresses: SortedAddressLedger::new(),
             epoch: Some(collection_observation_epoch()),
@@ -114,12 +231,49 @@ impl ObservedEnvelope {
             geometry_rebuilds: 0,
             #[cfg(any(test, feature = "test-support"))]
             validated_identities: 0,
+            #[cfg(test)]
+            owners_set_probes: std::cell::Cell::new(0),
         }
     }
 
     /// Refresh once per reclamation epoch or current dump-span change. An
     /// observer never initializes this ledger merely to reject an empty gate.
     pub(super) fn refresh(&mut self, dump: BarrierWindow) -> bool {
+        self.refresh_with_hooks(dump, NoopRefreshHooks)
+    }
+
+    #[cfg(test)]
+    pub(super) fn refresh_with_concurrent_reclaim_for_test(
+        &mut self,
+        dump: BarrierWindow,
+        after_reclaimed: impl FnOnce(),
+    ) -> bool {
+        self.refresh_with_hooks(
+            dump,
+            TestRefreshHooks {
+                after_reclaimed: Some(after_reclaimed),
+                between_full_prune_loads: Option::<fn()>::None,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn refresh_with_full_prune_interleave_for_test(
+        &mut self,
+        dump: BarrierWindow,
+        between_full_prune_loads: impl FnOnce(),
+    ) -> bool {
+        self.refresh_with_hooks(
+            dump,
+            TestRefreshHooks {
+                after_reclaimed: Option::<fn()>::None,
+                between_full_prune_loads: Some(between_full_prune_loads),
+            },
+        )
+    }
+
+    #[inline(always)]
+    fn refresh_with_hooks(&mut self, dump: BarrierWindow, hooks: impl RefreshHooks) -> bool {
         let epoch = collection_observation_epoch();
         if self.epoch == Some(epoch) {
             if self.dump == dump {
@@ -128,7 +282,7 @@ impl ObservedEnvelope {
             self.rebuild(dump);
             return true;
         }
-        self.refresh_reclaimed(dump)
+        self.refresh_reclaimed_with_hooks(dump, epoch, hooks)
     }
 
     /// Acknowledge a reclamation epoch. Every sweep slice that clears a mark
@@ -140,22 +294,48 @@ impl ObservedEnvelope {
     /// Retained dead entries are harmless: they only widen the gate, and
     /// `already_published` and the publishing caller of `insert` check exact
     /// metadata before trusting one.
+    ///
+    /// Ordering proof (pairs with `advance_collection_observation_epoch_by`):
+    /// Writer executes `(W0) clear mark [Release] -> (W1) RECLAIMED_OBSERVATIONS
+    /// += cleared [Release] -> (W2) OBSERVATION_EPOCH += 1 [Release]`.
+    /// Both branches below Acquire `OBSERVATION_EPOCH` BEFORE
+    /// `RECLAIMED_OBSERVATIONS`:
+    /// - Deferred prune: caller Acquired `epoch` before this function Acquires
+    ///   `reclaimed`. Every `(W2)` with side effect `<= epoch` synchronizes-with
+    ///   `epoch` via the RMW release sequence on `OBSERVATION_EPOCH`, so its
+    ///   `(W1)` happened-before `reclaimed`. Storing `self.epoch = Some(epoch)`
+    ///   (never re-loading a later epoch after `reclaimed`) ensures `self.epoch`
+    ///   never advances past a concurrent clear unseen by `reclaimed`.
+    /// - Full prune: Acquires `epoch` first, then `reclaimed`, then scans
+    ///   `retain()`. Every clear included in `epoch` is counted in `reclaimed`,
+    ///   and every clear counted in `reclaimed` synchronizes-with `reclaimed`
+    ///   and is visible to `retain()`.
     #[cold]
     #[inline(never)]
-    fn refresh_reclaimed(&mut self, dump: BarrierWindow) -> bool {
+    fn refresh_reclaimed_with_hooks(
+        &mut self,
+        dump: BarrierWindow,
+        epoch: u64,
+        mut hooks: impl RefreshHooks,
+    ) -> bool {
         let reclaimed = reclaimed_collection_observation_count();
+        hooks.after_reclaimed();
         let debt = reclaimed.wrapping_sub(self.validated_reclaimed);
         if debt.saturating_mul(PRUNE_DEBT_RATIO) < self.owners.len() as u64 {
-            self.epoch = Some(collection_observation_epoch());
+            self.epoch = Some(epoch);
+            self.published_cache.invalidate();
             if self.dump != dump {
                 self.rebuild(dump);
                 return true;
             }
             return false;
         }
-        // Acquire the count and epoch before scanning: a clear published
-        // after them is either seen by this scan or counted as later debt.
+        // Acquire epoch BEFORE reclaimed count, and both before scanning:
+        // every clear up to `epoch` is counted in `reclaimed`, and every clear
+        // counted in `reclaimed` is visible to `retain()` below.
         let epoch = collection_observation_epoch();
+        hooks.between_full_prune_loads();
+        let reclaimed = reclaimed_collection_observation_count();
         let old_len = self.owners.len();
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -165,6 +345,7 @@ impl ObservedEnvelope {
             .retain(|&bits| collection_observed_metadata(bits));
         self.validated_reclaimed = reclaimed;
         self.epoch = Some(epoch);
+        self.published_cache.invalidate();
         // Other heaps share the reclamation epoch. Keep the ordered buffers
         // and bounds when none of this ledger's identities died; an unrelated
         // sweep must not rebuild this ledger.
@@ -225,6 +406,40 @@ impl ObservedEnvelope {
         self.slot_addresses.contains(bits & !TAG_MASK)
     }
 
+    /// Fast working-set check: `bits` was already confirmed published, live in
+    /// shared observation metadata, and geometry-complete at `epoch`.
+    #[inline]
+    pub(super) fn is_published_in_cache(&self, epoch: u64, bits: usize) -> bool {
+        if self.epoch == Some(epoch) && self.published_cache.contains(epoch, bits) {
+            debug_assert!(
+                self.owners.contains(&bits) && collection_observed_metadata(bits),
+                "PublishedCache hit for bits={bits:#x} at epoch={epoch} must match owners ledger and live observation metadata"
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Record a live owner in the epoch-validated working-set cache after the
+    /// caller has confirmed local ledger membership, live sticky mark metadata,
+    /// and complete native-window geometry at `epoch`.
+    #[inline]
+    pub(super) fn note_published_in_cache(&mut self, epoch: u64, bits: usize) {
+        if self.epoch == Some(epoch) {
+            debug_assert!(
+                self.owners.contains(&bits) && collection_observed_metadata(bits),
+                "note_published_in_cache for bits={bits:#x} at epoch={epoch} requires owners membership and live observation metadata"
+            );
+            self.published_cache.insert(epoch, bits);
+        }
+    }
+
+    #[inline]
+    pub(super) fn current_epoch(&self) -> Option<u64> {
+        self.epoch
+    }
+
     /// A completed local publication remains valid throughout a stable
     /// reclamation epoch. The ledger is changed only under State's exclusive
     /// borrow, and its insertion/mark/gate publication contains no Lisp call
@@ -232,10 +447,25 @@ impl ObservedEnvelope {
     /// Shared marks clear only on death, followed by Release epoch advancement
     /// before reuse/resumption; this Acquire check rejects every such change.
     #[inline]
+    pub(super) fn already_published_at_epoch(&self, epoch: u64, bits: usize) -> bool {
+        if self.epoch != Some(epoch) {
+            return false;
+        }
+        if self.published_cache.contains(epoch, bits) {
+            debug_assert!(
+                self.owners.contains(&bits) && collection_observed_metadata(bits),
+                "PublishedCache hit in already_published_at_epoch for bits={bits:#x} at epoch={epoch} must match owners ledger and live observation metadata"
+            );
+            return true;
+        }
+        #[cfg(test)]
+        self.owners_set_probes.set(self.owners_set_probes.get() + 1);
+        self.owners.contains(&bits) && collection_observed_metadata(bits)
+    }
+
+    #[inline]
     pub(super) fn already_published(&self, bits: usize) -> bool {
-        self.epoch == Some(collection_observation_epoch())
-            && self.owners.contains(&bits)
-            && collection_observed_metadata(bits)
+        self.already_published_at_epoch(collection_observation_epoch(), bits)
     }
 
     /// Compare with an epoch already acquired by the current pointer read.
@@ -261,6 +491,26 @@ impl ObservedEnvelope {
     #[cfg(test)]
     pub(super) fn owner_count_for_test(&self) -> usize {
         self.owners.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn epoch_for_test(&self) -> Option<u64> {
+        self.epoch
+    }
+
+    #[cfg(test)]
+    pub(super) fn validated_reclaimed_for_test(&self) -> u64 {
+        self.validated_reclaimed
+    }
+
+    #[cfg(test)]
+    pub(super) fn owners_set_probes_for_test(&self) -> usize {
+        self.owners_set_probes.get()
+    }
+
+    #[cfg(test)]
+    pub(super) fn reset_owners_set_probes_for_test(&self) {
+        self.owners_set_probes.set(0);
     }
 
     pub(super) fn ranges(&self) -> [BarrierWindow; 2] {
@@ -342,6 +592,7 @@ impl ObservedEnvelope {
     #[cold]
     #[inline(never)]
     fn rebuild(&mut self, dump: BarrierWindow) {
+        self.published_cache.invalidate();
         #[cfg(any(test, feature = "test-support"))]
         {
             self.geometry_rebuilds += 1;

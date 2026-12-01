@@ -54,7 +54,8 @@
 
 use super::super::Context;
 use super::super::ParkedOwner;
-use super::super::green::carrier_tls::{park_carrier_tls, reset_carrier_tls};
+use super::super::green::SavedNativeTables;
+use super::super::green::carrier_tls::park_carrier_tls;
 use super::serial_turn::{HostTransition, SerialHost};
 use std::marker::PhantomData;
 
@@ -135,6 +136,17 @@ pub(crate) struct DetachedOwner {
     tls: DetachedTls,
     world: DetachedWorldCarriers,
     parked_roots: Option<SerialParkedRoots>,
+    /// World-global `ThreadManager::current_thread` active when this serial
+    /// owner detached, restored in `reattach_serial_owner` so Baton or peer
+    /// turns running while detached cannot leave stale thread identity across
+    /// `begin_turn`, `ParkedSerial::resume`, `with_world_parkable`, or
+    /// `with_world_collectible` (E5.4a R3 Blocker 1).
+    saved_thread_id: u64,
+    /// Snapshot of the four startup subr TLS tables captured ONLY when this
+    /// owner has no `GreenRuntime` (Sim mode), so `reattach_serial_owner` can
+    /// restore them after `reset_carrier_tls()`. Always `None` for Green
+    /// Worlds, which restore directly from `GreenRuntime::bootstrap`.
+    sim_native_tables: Option<SavedNativeTables>,
 }
 
 impl DetachedOwner {
@@ -199,7 +211,13 @@ impl Context {
         if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
             return Err(HostRefusal::NotInstalled);
         }
+        neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("detach");
+        let saved_thread_id = self.threads.current_thread_id();
+        let sim_native_tables = self
+            .green_runtime_ref()
+            .is_none()
+            .then(SavedNativeTables::capture);
         let parked = self.park_owner();
         let world = if self.stow_serial_world_state() {
             DetachedWorldCarriers::Stowed
@@ -212,7 +230,8 @@ impl Context {
         self.tagged_heap.close_alloc_regions();
         // SAFETY: `self` has parked its owner bindings and stowed carried
         // World state under `AbortOnPanic`; no TLS heap loan is live, and
-        // `reattach_serial_owner` calls `reset_carrier_tls()` before returning.
+        // `reattach_serial_owner` calls `reset_carrier_tls_for_resume()` before
+        // returning.
         unsafe { park_carrier_tls() };
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
@@ -221,6 +240,8 @@ impl Context {
             },
             world,
             parked_roots: None,
+            saved_thread_id,
+            sim_native_tables,
         })
     }
 
@@ -243,7 +264,13 @@ impl Context {
         if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
             return Err(HostRefusal::NotInstalled);
         }
+        neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("serial-collect-detach");
+        let saved_thread_id = self.threads.current_thread_id();
+        let sim_native_tables = self
+            .green_runtime_ref()
+            .is_none()
+            .then(SavedNativeTables::capture);
         // 1. L6.7c (b): close open bump-allocation regions before the keeper's
         //    collecting stop.
         self.tagged_heap.close_alloc_regions();
@@ -320,6 +347,8 @@ impl Context {
                 #[cfg(feature = "jit")]
                 jit: parked_jit,
             }),
+            saved_thread_id,
+            sim_native_tables,
         })
     }
 
@@ -406,6 +435,8 @@ impl Context {
             tls: DetachedTls { .. },
             world,
             parked_roots,
+            saved_thread_id,
+            sim_native_tables,
         } = detached;
         match world {
             DetachedWorldCarriers::Stowed => {
@@ -416,7 +447,23 @@ impl Context {
             }
             DetachedWorldCarriers::NotStowed => {}
         }
-        reset_carrier_tls();
+        match self.reset_carrier_tls_for_resume() {
+            super::super::green::CarrierTlsResume::GreenReinstalled => {}
+            super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                match sim_native_tables {
+                    // The proof is what makes the Sim install legal: there is
+                    // no bool to forget and no way to install without it.
+                    Some(native) => native.install(cleared),
+                    None => {
+                        debug_assert!(
+                            false,
+                            "reattach without a GreenRuntime must have captured SavedNativeTables at detach; otherwise the 4 subr tables would stay empty"
+                        );
+                        drop(cleared);
+                    }
+                }
+            }
+        }
         self.unstow_serial_world_state();
         if let Some(mut parked_roots) = parked_roots {
             // Restore JIT pins with explicit heap identity (`pin_redefined_function_for_heap`,
@@ -447,6 +494,11 @@ impl Context {
         } else {
             self.resume_owner(host.parked);
         }
+        // Restore this serial owner's World-global `ThreadManager::current_thread`
+        // (matching `green/switch.rs:1000`) so Baton or peer turns running while
+        // detached cannot leave stale thread identity across `begin_turn`,
+        // `ParkedSerial::resume`, `with_world_parkable`, or `with_world_collectible`.
+        self.threads.enter_thread(saved_thread_id);
         Ok(())
     }
 }
@@ -521,10 +573,11 @@ impl SerialHost for Context {
         self.reattach_serial_owner(detached)
     }
 
-    /// L6.7c (a) + F3: inhibit safe-point (threshold) GC and unbridged direct
-    /// STW GC for the whole `SerialTurn` so Lisp allocation debt defers to the
-    /// keeper's next stop instead of firing an uncoordinated direct minor/STW
-    /// collection inside the turn.
+    /// L6.7c (a) + F3 + Q4-(b): mark this OS thread inside a live `SerialTurn`
+    /// via the zero-ABI `ACTIVE_SERIAL_TURN` TLS slot so safe-point threshold
+    /// GC and unbridged direct STW GC stay inhibited without bumping
+    /// `gc_inhibit_depth` (which would falsely trip Baton's `switch_refusal`
+    /// or leak a depth offset into `ActiveSerialCollectScope`).
     fn enter_turn(&mut self, _: HostTransition) {
         let current = ActiveSerialTurn::for_context(self);
         ACTIVE_SERIAL_TURN.with(|slot| {
@@ -534,11 +587,11 @@ impl SerialHost for Context {
                 "at most one active SerialTurn per OS thread"
             );
         });
-        self.gc_inhibit_depth += 1;
     }
 
-    /// L6.7c (a) + F3: paired 1:1 with `enter_turn` by `SerialTurn`'s RAII
-    /// lifecycle (`end`, `park`, or unwind `Drop`), so depth cannot leak.
+    /// L6.7c (a) + F3 + Q4-(b): paired 1:1 with `enter_turn` by `SerialTurn`'s
+    /// RAII lifecycle (`end`, `park`, or unwind `Drop`), so the TLS marker
+    /// cannot leak.
     fn leave_turn(&mut self, _: HostTransition) {
         let expected = ActiveSerialTurn::for_context(self);
         ACTIVE_SERIAL_TURN.with(|slot| {
@@ -546,11 +599,6 @@ impl SerialHost for Context {
                 slot.set(None);
             }
         });
-        debug_assert!(
-            self.gc_inhibit_depth > 0 || std::thread::panicking(),
-            "SerialTurn::leave_turn called with gc_inhibit_depth == 0"
-        );
-        self.gc_inhibit_depth = self.gc_inhibit_depth.saturating_sub(1);
     }
 }
 

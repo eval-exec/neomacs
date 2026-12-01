@@ -1967,10 +1967,17 @@ fn read_char_switches_active_kboard_to_keypress_source_frame_terminal() {
         ev.read_char().expect("the original key stays queued"),
         Value::fixnum('z' as i64)
     );
-    assert_eq!(
-        ev.command_loop().keyboard.input_decode_map(),
-        Value::NIL,
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_idm = ev.command_loop().keyboard.input_decode_map();
+    assert_ne!(
+        secondary_idm,
+        Value::symbol("primary-map"),
         "raw key ingress should switch to the source frame terminal before key decoding state is used"
+    );
+    assert!(
+        crate::emacs_core::keymap::is_list_keymap(&secondary_idm, ev.symbol_mode()),
+        "new terminal kboard should initialize input-decode-map as a sparse keymap"
     );
 }
 
@@ -2015,10 +2022,107 @@ fn read_char_switches_active_kboard_to_tty_byte_source_frame_terminal() {
     // Nothing acted on the switch-frame, so F1 is still selected; the byte
     // is still read under its own terminal's kboard.
     assert_eq!(ev.command_loop().keyboard.active_terminal_id(), 7);
-    assert_eq!(
-        ev.command_loop().keyboard.input_decode_map(),
-        Value::NIL,
+    // GNU init_kboard (src/keyboard.c:13130) initializes each new terminal's
+    // input-decode-map to a fresh sparse keymap, isolated from terminal 0.
+    let secondary_idm = ev.command_loop().keyboard.input_decode_map();
+    assert_ne!(
+        secondary_idm,
+        Value::symbol("primary-map"),
         "a byte re-read behind its switch-frame should be read under its source terminal's kboard"
+    );
+    assert!(
+        crate::emacs_core::keymap::is_list_keymap(&secondary_idm, ev.symbol_mode()),
+        "new terminal kboard should initialize input-decode-map as a sparse keymap"
+    );
+}
+
+#[test]
+fn read_key_sequence_translates_function_keys_on_daemon_created_gui_terminal() {
+    // Issue #894 end-to-end key sequence translation across daemon initial
+    // terminal retirement and subsequent graphical terminal creation.
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let initial_frame = ev.frame_manager_mut().create_frame("F1", 80, 25, buf);
+    ev.frame_manager_mut()
+        .get_mut(initial_frame)
+        .unwrap()
+        .set_window_system(None);
+    crate::emacs_core::terminal::pure::ensure_terminal_runtime_owner(
+        1,
+        "initial_terminal",
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::inactive(),
+    );
+    ev.frame_manager_mut()
+        .get_mut(initial_frame)
+        .unwrap()
+        .terminal_id = 1;
+    crate::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut ev)
+        .expect("daemon startup retires unattached terminal 0");
+
+    ev.eval_str(
+        "(progn
+           (define-key function-key-map [return] [13])
+           (define-key function-key-map [tab] [9])
+           (define-key function-key-map [backspace] [127])
+           (define-key function-key-map [M-backspace] [134217855]))",
+    )
+    .unwrap();
+
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::anonymous_connection(
+        neomacs_display_protocol::GraphicalBackend::X11,
+    );
+    crate::emacs_core::terminal::pure::configure_terminal_runtime(
+        crate::emacs_core::terminal::pure::TerminalRuntimeConfig::window_system(identity.clone()),
+    );
+    ev.initialize_graphical_terminal(identity);
+    ev.sync_keyboard_terminal_owner();
+
+    let gui_frame = ev.frame_manager_mut().create_frame("F2", 800, 600, buf);
+    ev.set_variable("issue894-initial", Value::make_frame(initial_frame.0));
+    ev.set_variable("issue894-gui", Value::make_frame(gui_frame.0));
+
+    let translated = ev
+        .eval_str(
+            "(progn
+               (select-frame issue894-gui)
+               (let ((alt (make-sparse-keymap)))
+                 (define-key alt [return] [13])
+                 (define-key alt [tab] [9])
+                 (define-key alt [backspace] [127])
+                 (define-key alt [M-backspace] [134217855])
+                 (define-key alt [f24] [?X])
+                 (set-keymap-parent alt (keymap-parent local-function-key-map))
+                 (set-keymap-parent local-function-key-map alt))
+               (define-key input-decode-map [f23] [?Y])
+               (list
+                 (let ((unread-command-events '(return)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(tab)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(backspace)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(M-backspace)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(f24)))
+                   (read-key-sequence-vector nil))
+                 (let ((unread-command-events '(f23)))
+                   (read-key-sequence-vector nil))
+                 (progn
+                   (select-frame issue894-initial)
+                   (list
+                     (let ((unread-command-events '(f24)))
+                       (read-key-sequence-vector nil))
+                     (let ((unread-command-events '(f23)))
+                       (read-key-sequence-vector nil))
+                     (let ((unread-command-events '(return)))
+                       (read-key-sequence-vector nil))))))",
+        )
+        .unwrap();
+    assert_eq!(
+        format_eval_result(&Ok(translated)),
+        "OK ([13] [9] [127] [134217855] [88] [89] ([f24] [f23] [13]))",
     );
 }
 
@@ -2320,15 +2424,17 @@ fn read_char_triggers_redisplay_after_resize_event() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 
@@ -2369,32 +2475,34 @@ fn read_char_redisplays_when_resize_arrives_after_pre_block_redisplay() {
     let injected = Rc::new(RefCell::new(false));
     let injected_in_cb = injected.clone();
 
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
 
-        if !*injected_in_cb.borrow() {
-            *injected_in_cb.borrow_mut() = true;
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
-                    width: 700,
-                    height: 800,
-                    scale_factor: 1.0,
-                    emacs_frame_id: 0,
-                })
-                .expect("enqueue resize after first redisplay");
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
-                    crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
-                ))
-                .expect("enqueue keypress after resize");
-        }
-    }));
+            if !*injected_in_cb.borrow() {
+                *injected_in_cb.borrow_mut() = true;
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
+                        width: 700,
+                        height: 800,
+                        scale_factor: 1.0,
+                        emacs_frame_id: 0,
+                    })
+                    .expect("enqueue resize after first redisplay");
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+                        crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+                    ))
+                    .expect("enqueue keypress after resize");
+            }
+        },
+    ));
 
     let event = ev.read_char().expect("read_char should return a keypress");
     assert_eq!(event, Value::fixnum('a' as i64));
@@ -2411,9 +2519,11 @@ fn read_char_respects_inhibit_redisplay_during_input_wait() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     let input_owner = InputGateOwner::install(&mut ev);
     let (gate, publication) = input_owner.gate(vec![
@@ -2441,9 +2551,11 @@ fn redisplay_skips_callback_when_visible_state_is_unchanged() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     ev.redisplay().expect("redisplay");
@@ -2501,7 +2613,9 @@ fn redisplay_runs_resize_mini_frame_for_minibuffer_only_frame() {
                      (setq neo-resize-mini-frame-arg frame))))"#,
     )
     .expect("resize-mini-frame test setup should evaluate");
-    ev.redisplay_fn = Some(Box::new(|_ev: &mut Context| {}));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        |_ev: &mut Context| {},
+    ));
 
     ev.redisplay_with_force(true).expect("redisplay");
 
@@ -2609,9 +2723,11 @@ fn redisplay_skips_callback_after_unwatched_symbol_value_change() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2630,9 +2746,11 @@ fn set_buffer_redisplay_watcher_invalidates_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2672,9 +2790,11 @@ fn setq_display_var_invalidates_redisplay_without_watcher() {
         let mut ev = crate::test_utils::new_context();
         let redisplay_count = Rc::new(RefCell::new(0usize));
         let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-        ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-            *redisplay_count_in_cb.borrow_mut() += 1;
-        }));
+        ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+            move |_ev: &mut Context| {
+                *redisplay_count_in_cb.borrow_mut() += 1;
+            },
+        ));
 
         ev.redisplay().expect("redisplay");
         assert_eq!(
@@ -2716,9 +2836,11 @@ fn setq_non_display_var_does_not_invalidate_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2742,9 +2864,11 @@ fn set_default_display_var_invalidates_redisplay() {
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     assert_eq!(*redisplay_count.borrow(), 1);
@@ -2809,34 +2933,37 @@ fn read_char_does_not_redisplay_again_when_monitor_change_arrives_after_pre_bloc
     let injected = Rc::new(RefCell::new(false));
     let injected_in_cb = Rc::clone(&injected);
 
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplay_count_in_cb.borrow_mut() += 1;
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplay_count_in_cb.borrow_mut() += 1;
 
-        if !*injected_in_cb.borrow() {
-            *injected_in_cb.borrow_mut() = true;
-            tx_in_cb
-                .send(
-                    crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
-                        monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
-                            x: 0,
-                            y: 0,
-                            width: 2560,
-                            height: 1440,
-                            scale: 1.25,
-                            width_mm: 600,
-                            height_mm: 340,
-                            name: Some("DP-1".to_string()),
-                        }],
-                    },
-                )
-                .expect("enqueue monitor change after first redisplay");
-            tx_in_cb
-                .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
-                    crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
-                ))
-                .expect("enqueue keypress after monitor change");
-        }
-    }));
+            if !*injected_in_cb.borrow() {
+                *injected_in_cb.borrow_mut() = true;
+                tx_in_cb
+                    .send(
+                        crate::emacs_core::eval::keyboard::InputEvent::MonitorsChanged {
+                            monitors: vec![crate::emacs_core::builtins::NeomacsMonitorInfo {
+                                x: 0,
+                                y: 0,
+                                width: 2560,
+                                height: 1440,
+                                workarea: None,
+                                scale: 1.25,
+                                width_mm: 600,
+                                height_mm: 340,
+                                name: Some("DP-1".to_string()),
+                            }],
+                        },
+                    )
+                    .expect("enqueue monitor change after first redisplay");
+                tx_in_cb
+                    .send(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+                        crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+                    ))
+                    .expect("enqueue keypress after monitor change");
+            }
+        },
+    ));
 
     let event = ev.read_char().expect("read_char should return a keypress");
     assert_eq!(event, Value::fixnum('a' as i64));
@@ -2857,15 +2984,17 @@ fn redisplay_applies_pending_resize_before_callback() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     let tx = neovm_system::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 
@@ -2896,15 +3025,17 @@ fn redisplay_syncs_opening_gui_frame_size_from_display_host() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     ev.set_display_host(Box::new(RecordingDisplayHost::opening_with_primary_size(
         1500, 1900,
@@ -3408,7 +3539,7 @@ fn input_pending_services_presentation_retirement_without_redisplay() {
         );
     let redisplays = Rc::new(RefCell::new(0));
     let redisplays_in_callback = Rc::clone(&redisplays);
-    ev.redisplay_fn = Some(Box::new(move |_| {
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         *redisplays_in_callback.borrow_mut() += 1;
     }));
 
@@ -3529,7 +3660,7 @@ fn retirement_wakeup_returns_to_same_blocking_read_without_redisplay_loop() {
     let redisplays = Rc::new(RefCell::new(0));
     let redisplays_in_callback = Rc::clone(&redisplays);
     let retirement_tx = input_owner.publisher();
-    ev.redisplay_fn = Some(Box::new(move |_| {
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         *redisplays_in_callback.borrow_mut() += 1;
         retirement_tx
             .send(
@@ -3719,15 +3850,17 @@ fn redisplay_applies_resize_already_queued_behind_focus_event() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let frame = ev
-            .frame_manager()
-            .selected_frame()
-            .expect("selected frame during redisplay");
-        redisplay_calls_in_cb
-            .borrow_mut()
-            .push((frame.width, frame.height));
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let frame = ev
+                .frame_manager()
+                .selected_frame()
+                .expect("selected frame during redisplay");
+            redisplay_calls_in_cb
+                .borrow_mut()
+                .push((frame.width, frame.height));
+        },
+    ));
 
     ev.command_loop_mut()
         .keyboard
@@ -4892,6 +5025,7 @@ fn read_char_updates_monitor_snapshot_and_runs_display_monitor_hooks() {
                     y: 20,
                     width: 2560,
                     height: 1440,
+                    workarea: None,
                     scale: 1.25,
                     width_mm: 600,
                     height_mm: 340,
@@ -5169,12 +5303,15 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: Default::default(),
+            display_strings: Default::default(),
             logical_cursor: None,
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -5308,12 +5445,15 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: Default::default(),
+            display_strings: Default::default(),
             logical_cursor: None,
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -5447,12 +5587,15 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: Default::default(),
+            display_strings: Default::default(),
             logical_cursor: None,
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -6149,12 +6292,15 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: Default::default(),
+            display_strings: Default::default(),
             logical_cursor: None,
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
                 role: neovm_display::window::DisplayPointRole::Glyph,
@@ -6284,12 +6430,15 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: Default::default(),
+            display_strings: Default::default(),
             logical_cursor: None,
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             test_posn_object_extent_mode: None,
             points: Vec::new(),
             rows: Vec::new(),
@@ -6621,12 +6770,14 @@ fn fire_pending_timers_requests_redisplay_after_callbacks() {
 
     let redisplay_calls = Rc::new(RefCell::new(Vec::new()));
     let redisplay_calls_in_cb = redisplay_calls.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        redisplay_calls_in_cb.borrow_mut().push(
-            ev.eval_symbol("vm-timer-fired")
-                .expect("timer flag during redisplay"),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            redisplay_calls_in_cb.borrow_mut().push(
+                ev.eval_symbol("vm-timer-fired")
+                    .expect("timer flag during redisplay"),
+            );
+        },
+    ));
 
     ev.eval_str(
         r#"(progn
@@ -8016,30 +8167,32 @@ fn redisplay_restores_current_innermost_labeled_restriction_after_callback_mutat
 
     let observed = Rc::new(RefCell::new(Vec::new()));
     let observed_in_callback = observed.clone();
-    eval.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let buf = ev
-            .edit
-            .buffers
-            .get(buffer_id)
-            .expect("buffer visible during redisplay");
-        observed_in_callback.borrow_mut().push((
-            buf.point_min_emacs_byte_pos().get(),
-            buf.point_max_emacs_byte_pos().get(),
-        ));
-        let _ = ev
-            .edit
-            .buffers
-            .internal_labeled_widen(buffer_id, &Value::symbol("inner"));
-        let buf = ev
-            .edit
-            .buffers
-            .get(buffer_id)
-            .expect("buffer after labeled widen");
-        observed_in_callback.borrow_mut().push((
-            buf.point_min_emacs_byte_pos().get(),
-            buf.point_max_emacs_byte_pos().get(),
-        ));
-    }));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let buf = ev
+                .edit
+                .buffers
+                .get(buffer_id)
+                .expect("buffer visible during redisplay");
+            observed_in_callback.borrow_mut().push((
+                buf.point_min_emacs_byte_pos().get(),
+                buf.point_max_emacs_byte_pos().get(),
+            ));
+            let _ = ev
+                .edit
+                .buffers
+                .internal_labeled_widen(buffer_id, &Value::symbol("inner"));
+            let buf = ev
+                .edit
+                .buffers
+                .get(buffer_id)
+                .expect("buffer after labeled widen");
+            observed_in_callback.borrow_mut().push((
+                buf.point_min_emacs_byte_pos().get(),
+                buf.point_max_emacs_byte_pos().get(),
+            ));
+        },
+    ));
 
     eval.redisplay().expect("redisplay");
 
@@ -14754,7 +14907,7 @@ fn redisplay_does_not_copy_unrelated_current_buffer_point_into_selected_window()
         .goto_buffer_emacs_byte_pos(current_buffer, neovm_edit::buffer::EmacsBytePos::new(40))
         .expect("move current buffer point");
 
-    ev.redisplay_fn = Some(Box::new(|_| {}));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     ev.redisplay().expect("redisplay");
 
     let selected_window_point = ev
@@ -14785,14 +14938,16 @@ fn save_window_excursion_defers_restore_redisplay_until_the_next_cycle() {
 
     let redisplayed_points = Rc::new(RefCell::new(Vec::new()));
     let redisplayed_points_in_cb = Rc::clone(&redisplayed_points);
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
-            .expect("window-point during redisplay");
-        let Some(point) = point.as_fixnum() else {
-            panic!("window-point should produce an integer during redisplay, got {point:?}");
-        };
-        redisplayed_points_in_cb.borrow_mut().push(point);
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let point = crate::emacs_core::window_cmds::builtin_window_point(ev, vec![])
+                .expect("window-point during redisplay");
+            let Some(point) = point.as_fixnum() else {
+                panic!("window-point should produce an integer during redisplay, got {point:?}");
+            };
+            redisplayed_points_in_cb.borrow_mut().push(point);
+        },
+    ));
 
     ev.eval_str(
         r#"(let ((wconfig (current-window-configuration)))
@@ -15742,6 +15897,7 @@ fn input_pending_p_filters_default_ignored_events_like_gnu() {
                     y: 0,
                     width: 1920,
                     height: 1080,
+                    workarea: None,
                     scale: 1.0,
                     width_mm: 500,
                     height_mm: 300,
@@ -27665,21 +27821,23 @@ fn a_buffer_change_during_redisplay_is_not_recorded_as_already_displayed() {
     // is being laid out.
     let painted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
     let painted_in_cb = painted.clone();
-    ev.redisplay_fn = Some(Box::new(move |ev: &mut Context| {
-        let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
-        painted_in_cb.borrow_mut().push(
-            ev.edit
-                .buffers
-                .get(current)
-                .expect("buffer")
-                .buffer_string(),
-        );
-        // Output arrives mid-paint: it is NOT part of the frame just drawn.
-        ev.edit.buffers.insert_lisp_string_into_buffer(
-            current,
-            &neovm_value::heap_types::LispString::from_utf8("late output\n"),
-        );
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |ev: &mut Context| {
+            let current = ev.edit.buffers.current_buffer_id().expect("current buffer");
+            painted_in_cb.borrow_mut().push(
+                ev.edit
+                    .buffers
+                    .get(current)
+                    .expect("buffer")
+                    .buffer_string(),
+            );
+            // Output arrives mid-paint: it is NOT part of the frame just drawn.
+            ev.edit.buffers.insert_lisp_string_into_buffer(
+                current,
+                &neovm_value::heap_types::LispString::from_utf8("late output\n"),
+            );
+        },
+    ));
 
     ev.redisplay().expect("redisplay");
     let after_first = painted.borrow().len();
@@ -29699,9 +29857,11 @@ fn fontset_changes_invalidate_redisplay_skip_signature() {
     let mut ev = crate::test_utils::new_context();
     let calls = Rc::new(RefCell::new(0usize));
     let observed = Rc::clone(&calls);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *observed.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *observed.borrow_mut() += 1;
+        },
+    ));
     ev.redisplay().expect("redisplay");
     ev.redisplay().expect("redisplay");
     assert_eq!(*calls.borrow(), 1);
@@ -30432,5 +30592,525 @@ fn ns_confirm_quit_rejected_watcher_write_keeps_host_projection() {
     assert!(
         values.borrow().is_empty(),
         "a rejected pre-store watcher must not publish the proposed value"
+    );
+}
+
+struct TempDropDir(std::path::PathBuf);
+
+impl TempDropDir {
+    fn new(tag: &str) -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "neomacs-file-drop-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp drop dir");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDropDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn boot_neo_win_context_for_file_drop() -> Context {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.eval_str(
+        "(progn
+           ;; Flush GNU `startup.el' delayed defcustoms (e.g.
+           ;; `insert-directory-program') that run before normal command loop.
+           (dolist (var (prog1 custom-delayed-init-variables
+                          (setq custom-delayed-init-variables nil)))
+             (custom-reevaluate-setting var))
+           (provide 'neomacs)
+           (load \"term/neo-win\" nil t))",
+    )
+    .expect("load term/neo-win");
+    eval
+}
+
+#[test]
+fn file_drop_opens_regular_file_with_special_chars_via_neo_win_and_dnd() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("regular");
+    let file_path = tmp.0.join("hello world %25#.txt");
+    std::fs::write(&file_path, "hello from dropped file\n").expect("write dropped file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize dropped file")
+        .to_string_lossy()
+        .into_owned();
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![file_path.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should run special-event drag-n-drop then return sentinel key");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let visited = eval
+        .eval_str(
+            "(list
+               (let ((f (with-current-buffer (window-buffer (selected-window))
+                          (buffer-file-name))))
+                 (and f (file-truename f)))
+               (with-current-buffer (window-buffer (selected-window))
+                 (buffer-string))
+               (eq (current-buffer) (window-buffer (selected-window))))",
+        )
+        .expect("inspect dropped file buffer");
+    let parts = neovm_value::value::list_to_vec(&visited).expect("list");
+    assert_eq!(
+        parts[0].as_utf8_str(),
+        Some(expected_truename.as_str()),
+        "dropped file must be visited in selected window"
+    );
+    assert_eq!(parts[1].as_utf8_str(), Some("hello from dropped file\n"));
+    assert_eq!(
+        parts[2],
+        Value::T,
+        "current-buffer must track the newly opened dropped buffer"
+    );
+}
+
+#[test]
+fn file_drop_opens_directory_in_dired_mode_via_neo_win_and_dnd() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("dired");
+    std::fs::write(tmp.0.join("inside.txt"), "marker\n").expect("write child file");
+    let mut expected_dir = std::fs::canonicalize(&tmp.0)
+        .expect("canonicalize dropped dir")
+        .to_string_lossy()
+        .into_owned();
+    if !expected_dir.ends_with('/') {
+        expected_dir.push('/');
+    }
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![tmp.0.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should process directory drop");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let info = eval
+        .eval_str(
+            "(with-current-buffer (window-buffer (selected-window))
+               (list major-mode
+                     (file-truename default-directory)
+                     (eq (current-buffer) (window-buffer (selected-window)))))",
+        )
+        .expect("inspect dropped directory buffer");
+    let parts = neovm_value::value::list_to_vec(&info).expect("list");
+    assert_eq!(
+        parts[0],
+        Value::symbol("dired-mode"),
+        "dropping a directory must open it in dired-mode like GNU"
+    );
+    assert_eq!(parts[1].as_utf8_str(), Some(expected_dir.as_str()));
+    assert_eq!(parts[2], Value::T);
+}
+
+#[test]
+fn file_drop_emits_gnu_shaped_drag_n_drop_event_when_unbound() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec!["/tmp/a b%#.txt".to_string(), "/tmp/second.txt".to_string()],
+            x: 24.0,
+            y: 36.0,
+            target_frame_id: frame_id,
+        });
+
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("unbound drag-n-drop surfaces as a GNU 3-element event");
+    assert_eq!(keys.len(), 1);
+    let event = neovm_value::value::list_to_vec(&keys[0]).expect("event must be a 3-element list");
+    assert_eq!(
+        event.len(),
+        3,
+        "GNU DRAG_N_DROP_EVENT is (HEAD POSN PAYLOAD)"
+    );
+    assert_eq!(event[0], Value::symbol("drag-n-drop"));
+
+    let posn = neovm_value::value::list_to_vec(&event[1]).expect("posn list");
+    assert!(
+        posn[0].is_window() || posn[0].is_frame(),
+        "posn-window must be a live window or frame, got {:?}",
+        posn[0]
+    );
+
+    let urls = neovm_value::value::list_to_vec(&event[2]).expect("urls list");
+    assert_eq!(urls.len(), 2);
+    assert_eq!(urls[0].as_utf8_str(), Some("file:///tmp/a%20b%25%23.txt"));
+    assert_eq!(urls[1].as_utf8_str(), Some("file:///tmp/second.txt"));
+}
+
+#[test]
+fn file_drop_targets_dropped_split_window_and_on_deleted_frame_is_ignored() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("split");
+    let file_path = tmp.0.join("split-drop.txt");
+    std::fs::write(&file_path, "right-pane\n").expect("write split file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize split file")
+        .to_string_lossy()
+        .into_owned();
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let coords = eval
+        .eval_str(
+            "(let* ((left (selected-window))
+                    (right (split-window-right))
+                    (edges (window-pixel-edges right)))
+               (set-window-buffer left (get-buffer-create \"*left-keep*\"))
+               (set-window-buffer right (get-buffer-create \"*right-orig*\"))
+               (select-window left)
+               (list (+ (nth 0 edges) 8) (+ (nth 1 edges) 8)))",
+        )
+        .expect("split window");
+    let xy = neovm_value::value::list_to_vec(&coords).expect("xy list");
+    let rx = xy[0].as_fixnum().expect("rx") as f32;
+    let ry = xy[1].as_fixnum().expect("ry") as f32;
+
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+
+    // 1. Drop onto the non-selected right split window.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![file_path.to_string_lossy().into_owned()],
+            x: rx,
+            y: ry,
+            target_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+    let (keys, _) = eval.read_key_sequence().expect("drop onto right split");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    let split_state = eval
+        .eval_str(
+            "(list
+               (let ((f (with-current-buffer (window-buffer (selected-window))
+                          (buffer-file-name))))
+                 (and f (file-truename f)))
+               (buffer-name (window-buffer (previous-window))))",
+        )
+        .expect("inspect split state");
+    let parts = neovm_value::value::list_to_vec(&split_state).expect("list");
+    assert_eq!(parts[0].as_utf8_str(), Some(expected_truename.as_str()));
+    assert_eq!(parts[1].as_utf8_str(), Some("*left-keep*"));
+
+    // 2. Drop targeting a deleted frame is ignored like GNU `keyboard.c:7214`.
+    let dead_frame_id = eval.frame_manager_mut().create_frame(
+        "dead-drop-frame",
+        400,
+        300,
+        neovm_edit::buffer::BufferId(1),
+    );
+    let _ = eval.frame_manager_mut().delete_frame(dead_frame_id);
+    assert!(eval.frame_manager().get(dead_frame_id).is_none());
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::FileDrop {
+            paths: vec![tmp.0.to_string_lossy().into_owned()],
+            x: 10.0,
+            y: 10.0,
+            target_frame_id: dead_frame_id.0,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('b'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("deleted-frame drop ignored");
+    assert_eq!(keys, vec![Value::fixnum('b' as i64)]);
+    let still_file = eval
+        .eval_str(
+            "(let ((f (with-current-buffer (window-buffer (selected-window))
+                        (buffer-file-name))))
+               (and f (file-truename f)))",
+        )
+        .expect("still on split file");
+    assert_eq!(still_file.as_utf8_str(), Some(expected_truename.as_str()));
+}
+
+#[test]
+fn neomacs_drag_n_drop_handles_frame_posn_target_without_error() {
+    crate::test_utils::init_test_tracing();
+    let tmp = TempDropDir::new("frame-posn");
+    let file_path = tmp.0.join("frame-fallback.txt");
+    std::fs::write(&file_path, "from-frame-posn\n").expect("write file");
+    let expected_truename = std::fs::canonicalize(&file_path)
+        .expect("canonicalize")
+        .to_string_lossy()
+        .into_owned();
+    let uri = format!("file://{}", file_path.to_string_lossy());
+
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let result = eval
+        .eval_str(&format!(
+            "(progn
+               (neomacs-drag-n-drop
+                 (list 'drag-n-drop
+                       (list (selected-frame) nil '(0 . 0) 0)
+                       (list {uri:?})))
+               (list
+                 (let ((f (with-current-buffer (window-buffer (selected-window))
+                            (buffer-file-name))))
+                   (and f (file-truename f)))
+                 (eq (current-buffer) (window-buffer (selected-window)))))"
+        ))
+        .expect("neomacs-drag-n-drop must tolerate a frame in posn-window");
+    let parts = neovm_value::value::list_to_vec(&result).expect("list");
+    assert_eq!(parts[0].as_utf8_str(), Some(expected_truename.as_str()));
+    assert_eq!(parts[1], Value::T);
+}
+
+#[test]
+fn file_drop_uri_encoding_covers_posix_utf8_windows_and_schemed_uris() {
+    use crate::emacs_core::eval::keyboard::dropped_path_to_dnd_uri;
+
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/hello world %25#?.txt"),
+        "file:///tmp/hello%20world%20%2525%23%3F.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/日本語.txt"),
+        "file:///tmp/%E6%97%A5%E6%9C%AC%E8%AA%9E.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("/tmp/a:b/c.txt"),
+        "file:///tmp/a:b/c.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri(r"C:\Users\My File\doc.txt"),
+        "file:C:/Users/My%20File/doc.txt"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("https://example.com/a%20b"),
+        "https://example.com/a%20b"
+    );
+    assert_eq!(
+        dropped_path_to_dnd_uri("file:///tmp/already%20encoded.txt"),
+        "file:///tmp/already%20encoded.txt"
+    );
+}
+
+#[test]
+fn window_moved_runs_move_frame_functions_once_and_skips_noop_move() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+
+    // GNU `src/keyboard.c:14605-14606` binds `move-frame` to `handle-move-frame`.
+    assert_eq!(
+        eval.eval_str("(lookup-key special-event-map [move-frame])")
+            .unwrap(),
+        Value::symbol("handle-move-frame")
+    );
+
+    eval.eval_str(
+        "(progn
+           (defvar test-move-frame-log nil)
+           (setq test-move-frame-log nil)
+           (add-hook 'move-frame-functions
+                     (lambda (frame)
+                       (push (list frame (frame-position frame))
+                             test-move-frame-log))))",
+    )
+    .unwrap();
+
+    // 1. read_char path: real move runs `move-frame-functions` once with the
+    //    moved frame and updated position.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 250,
+            y: 190,
+            emacs_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('a'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("read_key_sequence should dispatch move-frame then return sentinel key");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+
+    // 2. No-op move (same coordinates): GNU `src/xterm.c:21678-21683` does not
+    //    queue MOVE_FRAME_EVENT when `old_left == left && old_top == top`.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 250,
+            y: 190,
+            emacs_frame_id: frame_id,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('b'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("no-op move-frame should be silently consumed");
+    assert_eq!(keys, vec![Value::fixnum('b' as i64)]);
+
+    // 3. Wait-servicing path (timers / sit-for): real move runs hook once;
+    //    subsequent no-op move does not.
+    let tx = crate::host_input::HostInputPublisher::install(&mut eval);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+        x: 300,
+        y: 220,
+        emacs_frame_id: frame_id,
+    })
+    .unwrap();
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+        x: 300,
+        y: 220,
+        emacs_frame_id: frame_id,
+    })
+    .unwrap();
+    eval.service_wait_request_special_input_events().unwrap();
+
+    let recorded = eval
+        .eval_str(
+            "(list (length test-move-frame-log)
+                   (mapcar (lambda (entry)
+                             (list (eq (car entry) (selected-frame))
+                                   (cadr entry)))
+                           (nreverse test-move-frame-log)))",
+        )
+        .unwrap();
+    assert_eq!(
+        recorded,
+        Value::list(vec![
+            Value::fixnum(2),
+            Value::list(vec![
+                Value::list(vec![
+                    Value::T,
+                    Value::cons(Value::fixnum(250), Value::fixnum(190)),
+                ]),
+                Value::list(vec![
+                    Value::T,
+                    Value::cons(Value::fixnum(300), Value::fixnum(220)),
+                ]),
+            ]),
+        ])
+    );
+}
+
+#[test]
+fn window_moved_unbound_in_special_event_map_surfaces_gnu_event_shape() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.eval_str("(define-key special-event-map [move-frame] nil)")
+        .unwrap();
+
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 410,
+            y: 260,
+            emacs_frame_id: frame_id,
+        });
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("unbound move-frame should surface as GNU (move-frame (FRAME))");
+    assert_eq!(
+        keys,
+        vec![Value::list(vec![
+            Value::symbol("move-frame"),
+            Value::list(vec![Value::make_frame(frame_id)]),
+        ])]
     );
 }

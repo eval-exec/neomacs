@@ -119,6 +119,8 @@ impl RenderApp {
                 emacs_fid,
                 resize_request_id,
             );
+            ws.observe_and_publish_outer_position(&self.comms, emacs_fid);
+            ws.observe_and_publish_fullscreen(&self.comms, emacs_fid);
         }
     }
 }

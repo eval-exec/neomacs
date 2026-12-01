@@ -17,7 +17,7 @@ mod bootstrap;
 mod carried;
 mod carrier;
 pub(crate) mod carrier_tls;
-mod condition_wait;
+pub(crate) mod condition_wait;
 #[allow(
     dead_code,
     reason = "S2 control service stays dormant until owned host adapters activate"
@@ -28,22 +28,47 @@ mod root_registry;
 mod scheduler;
 pub(super) mod switch;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use api::HostServiceTurnForTest;
+pub(crate) use api::mutex_depth_exhausted;
 #[doc(hidden)]
-pub use api::{green_make_thread, green_world};
-pub(crate) use bootstrap::GreenBootstrap;
+pub use api::{green_make_thread, green_world, host_service_turn_active_here};
 #[cfg(debug_assertions)]
 pub(crate) use bootstrap::debug_assert_native_tables_open;
-pub(crate) use carried::SourceWorldCarriers;
-#[cfg(test)]
-pub(crate) use scheduler::Control;
-pub(crate) use scheduler::{ConditionId, MutexId, ThreadKey, Wait};
-pub(crate) use switch::WorldSeatParkedRoots;
+pub(crate) use bootstrap::{GreenBootstrap, SavedNativeTables};
+pub(crate) use carried::{
+    SourceWorldCarriers, clear_current_thread_observations, restore_current_thread_observations,
+    stash_current_thread_observations,
+};
+pub(crate) use host_service::HostRequestKey;
+pub(crate) use root_registry::retire_transfer_publication_on_main;
+pub(crate) use scheduler::{
+    ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
+    SchedulerIndexInconsistency, SignalHint, ThreadKey, Wait,
+};
 #[doc(hidden)]
 pub use switch::{GreenSeat, SelectTurn};
+pub(crate) use switch::{WorldSeatParkedRoots, switch_refusal};
 
 use super::admission::AdmissionError;
 use super::{Context, ThreadingMode};
 use neovm_value::tagged::gc::{CollectorQuiescenceError, FacadeMarkExclusionError};
+
+/// What an in-place carrier-TLS resume did with the four native subr tables
+/// ([`Context::reset_carrier_tls_for_resume`]).
+///
+/// This type replaces the `bool` that used to report the same fact: the
+/// clear -> install obligation cannot be dropped because a `Sim` resume hands
+/// the [`ClearedNativeTables`] proof to its caller instead of a flag.
+#[derive(Debug)]
+pub(in crate::emacs_core::eval) enum CarrierTlsResume {
+    /// A Green runtime was present and its bootstrap reinstalled the tables
+    /// here; the obligation is discharged.
+    GreenReinstalled,
+    /// No Green runtime (Sim): the owner carried its own saved tables and must
+    /// reinstall them, consuming this proof.
+    SimNeedsInstall(carrier_tls::ClearedNativeTables),
+}
 
 /// Identity of one owner's registered `OwnerSlab` (stable for the life of its
 /// `World`, because `OwnerSlabRegistry` retains slabs until World drop).
@@ -107,6 +132,15 @@ pub(crate) struct GreenRuntime {
     /// `set-standard-case-table` sets it here, and each thread installs it
     /// as it resumes.
     pub(super) standard_case_table: std::cell::Cell<Option<neovm_value::value::Value>>,
+    /// Thread IDs admitted to parallel opt-in execution via
+    /// `neomacs-make-parallel-thread` (E6-P.4). Stored here rather than on
+    /// `ThreadManager` or `Context` to preserve both ABI layout pins; remains
+    /// readable after thread exit/`thread-join`.
+    pub(crate) parallel_admitted: std::cell::RefCell<rustc_hash::FxHashSet<u64>>,
+    /// Live keeper era opened on first opt-in admission (E6-P.4), torn down
+    /// cleanly by `green_teardown`.
+    pub(crate) live_era:
+        std::cell::RefCell<Option<super::parallel_entry::live_admission::LiveEraRuntime>>,
 }
 
 impl std::fmt::Debug for GreenRuntime {
@@ -222,14 +256,8 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn start_green_runtime(&mut self) -> Result<super::world::Baton, GreenStartError> {
-        if self.threading_mode() != ThreadingMode::Green {
-            return Err(GreenStartError::NotGreen);
-        }
-        if self.display_host.is_some() || self.input_rx.as_ref().is_some() {
-            return Err(GreenStartError::ThreadAffineHost);
-        }
-        if self.gc_inhibit_depth != 0 {
-            return Err(GreenStartError::GcInhibited);
+        if let Some(refusal) = api::green_start_refusal(self) {
+            return Err(refusal);
         }
         if !self.threads_admitted() {
             self.admit_threads()?;
@@ -255,6 +283,8 @@ impl Context {
             standard_case_table: std::cell::Cell::new(self.cached_standard_case_table),
             outgoing_constant_error: std::cell::Cell::new(None),
             carriers: carrier::CarrierPool::new(),
+            parallel_admitted: Default::default(),
+            live_era: Default::default(),
         }));
         Ok(baton)
     }
@@ -328,6 +358,34 @@ impl Context {
         runtime.carried.borrow_mut().stow();
         runtime.carried_holder.set(CarriedHolder::Stowed);
         true
+    }
+
+    /// Complete a deferred [`carrier_tls::reset_carrier_tls`] for an existing
+    /// `Context` resuming in place on this OS thread: clear the deferred
+    /// caches, pre-reserve the thread-local intern cache, and reinstall the
+    /// four startup native subr tables (`GLOBAL_SUBR_TABLE`,
+    /// `INLINE_SUBR_TABLE`, `SUBR_LEAVES`, `STATIC_SUBR_OBJECTS`) from
+    /// `GreenRuntime::bootstrap` (matching [`Self::new_green_owner_with_turn`]
+    /// and [`Self::new_unseated_serial_owner`]).
+    ///
+    /// The clear -> install obligation is carried in the return value, never in
+    /// a bool a caller can forget: a Green runtime reinstalls here
+    /// ([`CarrierTlsResume::GreenReinstalled`]); a Sim `Context` has no
+    /// bootstrap, so it hands the [`ClearedNativeTables`] proof to the caller,
+    /// whose only way to reinstall is to consume it with
+    /// `SavedNativeTables::install`.
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) fn reset_carrier_tls_for_resume(&self) -> CarrierTlsResume {
+        let cleared = carrier_tls::reset_carrier_tls();
+        neovm_value::intern::prepare_thread_symbol_caches();
+        let runtime = self.green_runtime_ref();
+        if let Some(runtime) = runtime.as_ref() {
+            runtime.bootstrap.reinstall_native_tables(cleared);
+            CarrierTlsResume::GreenReinstalled
+        } else {
+            CarrierTlsResume::SimNeedsInstall(cleared)
+        }
     }
 
     /// Acquire the World's stowed carried TLS and warm `OwnerCarried` onto this
@@ -406,6 +464,36 @@ impl Context {
         Self::assemble_green_owner(views, seed, case_table)
     }
 
+    /// [`Self::new_green_owner`] for a carrier whose prologue already ran
+    /// [`carrier_tls::reset_carrier_tls`]: the returned proof is the only way
+    /// to reinstall the tables, so this constructor cannot be called with an
+    /// unmet obligation. Reaching the plain constructor with a token in hand
+    /// would drop it and trip the fence.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_green_owner_after_carrier_reset(
+        baton: &super::world::Baton,
+        cleared: carrier_tls::ClearedNativeTables,
+    ) -> Context {
+        let (seed, current, case_table) = {
+            let runtime = baton.green_runtime();
+            let bootstrap = &runtime
+                .as_ref()
+                .expect("a started Green runtime issued this Baton")
+                .bootstrap;
+            bootstrap.reinstall_native_tables(cleared);
+            (
+                bootstrap.seed(),
+                bootstrap.current_buffer,
+                runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.standard_case_table.get()),
+            )
+        };
+        let views = baton.owner_views(current);
+        Self::assemble_green_owner(views, seed, case_table)
+    }
+
     /// A further owner of the World TURN belongs to, on this OS thread,
     /// under either a `Solo(Baton)` or an active `Era` `WorldTurn`.
     #[cold]
@@ -428,6 +516,73 @@ impl Context {
         };
         let views = turn.owner_views(current);
         Self::assemble_green_owner(views, seed, case_table)
+    }
+
+    /// [`Self::new_green_owner_with_turn`] for a reused carrier whose prologue
+    /// already cleared the native subr tables; see
+    /// [`Self::new_green_owner_after_carrier_reset`].
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_green_owner_with_turn_after_carrier_reset(
+        turn: &super::world::TurnRight,
+        cleared: carrier_tls::ClearedNativeTables,
+    ) -> Context {
+        let (seed, current, case_table) = {
+            let runtime = turn.green_runtime();
+            let bootstrap = &runtime
+                .as_ref()
+                .expect("a started Green runtime issued this turn right")
+                .bootstrap;
+            bootstrap.reinstall_native_tables(cleared);
+            (
+                bootstrap.seed(),
+                bootstrap.current_buffer,
+                runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.standard_case_table.get()),
+            )
+        };
+        let views = turn.owner_views(current);
+        Self::assemble_green_owner(views, seed, case_table)
+    }
+
+    /// Build an unseated same-World `Context` for an admitted opt-in parallel
+    /// owner while holding its first keeper-lent `SerialSeat` (E6-P.4).
+    ///
+    /// Installs no `GreenSeat` so `SerialHost::detach` accepts it, and keeps
+    /// its own dynamic-module registry handle so dropping the dormant owner
+    /// never retires the shared World's registry.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn new_unseated_serial_owner(
+        handle: &super::world::EraWorldHandle,
+        seat: &super::parallel_entry::serial_ticket::SerialDestination,
+    ) -> Self {
+        neovm_value::intern::prepare_thread_symbol_caches();
+        let (seed, current, case_table) = {
+            let runtime = handle.green_runtime_under_serial_seat(seat);
+            let runtime = runtime
+                .as_ref()
+                .expect("live parallel era has a started GreenRuntime");
+            runtime.bootstrap.install_native_tables();
+            (
+                runtime.bootstrap.seed(),
+                runtime.bootstrap.current_buffer,
+                runtime.standard_case_table.get(),
+            )
+        };
+        let mut views = handle.owner_views_under_serial_seat(seat, current);
+        views.tagged_heap.install_tagged_heap();
+        let mut owner = Context::assemble(views, seed);
+        owner.dynamic_module_registry =
+            super::data::dynamic_module_registry::DynamicModuleRegistryHandle::new(Vec::new());
+        owner.cached_standard_case_table = case_table;
+        owner.gc_count = owner.tagged_heap.gc_collections() as u64;
+        owner.ensure_owner_slab();
+        owner.setup_thread_locals();
+        owner.republish_owner_mirrors();
+        owner.unstow_serial_world_state();
+        owner
     }
 
     #[cold]
@@ -454,6 +609,12 @@ impl Context {
         );
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
+        // The World's frontend seams: this owner's redisplay and display
+        // queries run here, on its own thread, under the Baton (R4).
+        owner.adopt_frontend_seams_at_construction();
+        // The World's host input: a worker reads keys from the one World
+        // queue, as any GNU thread may (input routing, CUT4C §1.7).
+        owner.adopt_host_input_at_construction();
         owner
     }
 
@@ -593,6 +754,8 @@ impl GreenRuntime {
             standard_case_table: std::cell::Cell::new(captured.standard_case_table),
             outgoing_constant_error: std::cell::Cell::new(None),
             carriers: carrier::CarrierPool::new(),
+            parallel_admitted: Default::default(),
+            live_era: Default::default(),
         })
     }
 
@@ -804,6 +967,10 @@ mod signal_depth_tests;
 #[cfg(test)]
 #[path = "../tests/green_host_refusal_test.rs"]
 mod host_refusal_tests;
+
+#[cfg(test)]
+#[path = "../tests/green_gc_inhibit_dispatch_test.rs"]
+mod gc_inhibit_dispatch_tests;
 
 // Approved private fixtures; core supplies the canonical runtime factory.
 #[cfg(feature = "test-support")]

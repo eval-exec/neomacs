@@ -57,6 +57,7 @@ pub(crate) mod layout_effect;
 pub mod mock_frame;
 pub mod neovm_bridge;
 pub(crate) mod output;
+pub(crate) mod pass_records;
 pub(crate) mod presentation;
 pub(crate) mod redisplay_fontification;
 pub(crate) mod row_layout;
@@ -85,9 +86,6 @@ mod automatic_composition_coverage_test;
 /// state. Registered with the neovm-core carrier pool by the editor binary.
 pub fn reset_carrier_tls() {
     display_status_line::reset_carrier_tls();
-    gui_chrome::reset_carrier_tls();
-    tty_menu_bar::reset_carrier_tls();
-    incremental_layout::chrome_memo::reset_carrier_tls();
 }
 
 /// Debug-only fingerprint of this crate's carrier TLS.
@@ -95,8 +93,5 @@ pub fn reset_carrier_tls() {
 pub fn carrier_tls_fingerprint() -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     display_status_line::carrier_tls_fingerprint(&mut h);
-    gui_chrome::carrier_tls_fingerprint(&mut h);
-    tty_menu_bar::carrier_tls_fingerprint(&mut h);
-    incremental_layout::chrome_memo::carrier_tls_fingerprint(&mut h);
     h
 }

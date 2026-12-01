@@ -52,7 +52,7 @@ fn restored_owner_retirement_leaves_cooperative_sweep_pending() {
         .unwrap();
     if owner.tagged_heap.tagged_heap_generational_enabled() {
         assert!(!owner.tagged_heap.value_is_old_for_test(root));
-        owner.tagged_heap.begin_minor_collection_for_test();
+        let _ = owner.tagged_heap.begin_minor_collection_for_test();
     } else {
         owner.tagged_heap.begin_stw_collection_for_test();
     }
@@ -361,5 +361,43 @@ fn final_world_drop_explicitly_finishes_residual_registry_entries() {
     assert!(
         !root_table_is_alive_for_test(heap),
         "explicit batch finish releases the root table and its retained epoch"
+    );
+}
+
+static R5_SEAM_DROPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// State a frontend seam captures (in the product: frame_tx, TTY handles).
+struct R5SeamState;
+
+impl Drop for R5SeamState {
+    fn drop(&mut self) {
+        R5_SEAM_DROPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// C4b-redisplay R5 row 8: with Green owners parked (they adopted the
+/// World's frontend seams at construction), dropping main's Context joins
+/// them, drops the frontend seam's captured state exactly once, and releases
+/// the World.
+#[test]
+fn dropping_a_world_with_parked_owners_drops_frontend_seam_state_once() {
+    let mut owner = green();
+    let state = R5SeamState;
+    owner.install_frontend_redisplay(move |_| {
+        let _ = &state;
+        crate::emacs_core::eval::RedisplayOutcome::Painted
+    });
+    park_owners(&mut owner);
+    let world_is_alive = owner.world_lifetime_probe_for_test();
+    assert_eq!(R5_SEAM_DROPS.load(std::sync::atomic::Ordering::SeqCst), 0);
+    drop(owner);
+    assert!(
+        !world_is_alive(),
+        "Context drop joined the owners and released the World"
+    );
+    assert_eq!(
+        R5_SEAM_DROPS.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the frontend seam state dropped exactly once"
     );
 }

@@ -239,7 +239,7 @@ impl RenderApp {
         }))
     }
 
-    fn positioned_pointer_target(
+    pub(super) fn positioned_pointer_target(
         render: &super::frame_windows::GuiFrameRenderState,
         owner: PointerOwner,
         position: PointerPosition,

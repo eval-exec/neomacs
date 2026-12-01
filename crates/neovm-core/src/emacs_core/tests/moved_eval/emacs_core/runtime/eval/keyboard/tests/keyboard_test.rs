@@ -801,8 +801,6 @@ fn region_observed_at(
 
 #[test]
 fn tracked_mouse_motion_ignores_keyboard_modifiers_but_keeps_position() {
-    let (mut eval, frame_id, _) = frame_with_a_divider();
-    eval.eval_str("(setq track-mouse t)").unwrap();
     let mut plain_position = None;
     for modifiers in [
         Modifiers::none(),
@@ -816,6 +814,12 @@ fn tracked_mouse_motion_ignores_keyboard_modifiers_but_keeps_position() {
             alt: true,
         },
     ] {
+        // A fresh frame per variant: GNU reports a movement only when the
+        // pointer leaves the glyph it was last over (`x_note_mouse_movement`,
+        // xterm.c:14740-14773), so a repeated motion at the same position in
+        // one session is no event at all. Each variant here is a first motion.
+        let (mut eval, frame_id, _) = frame_with_a_divider();
+        eval.eval_str("(setq track-mouse t)").unwrap();
         let event = eval
             .handle_read_char_input_event(
                 InputEvent::MouseMove {
@@ -831,11 +835,9 @@ fn tracked_mouse_motion_ignores_keyboard_modifiers_but_keeps_position() {
         assert_eq!(event.cons_car(), Value::symbol("mouse-movement"));
         let position = event.cons_cdr().cons_car();
         let xy = position.cons_cdr().cons_cdr().cons_car();
-        let position = (
-            position.cons_car(),
-            xy.cons_car().as_fixnum(),
-            xy.cons_cdr().as_fixnum(),
-        );
+        // Each variant has its own frame, so only the pixel position is
+        // comparable across them.
+        let position = (xy.cons_car().as_fixnum(), xy.cons_cdr().as_fixnum());
         if let Some(expected) = plain_position {
             assert_eq!(
                 position, expected,
@@ -1128,7 +1130,9 @@ fn layout_invalidation_forces_redisplay_when_evaluator_signature_is_unchanged() 
     let redisplays = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&redisplays);
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
 
     eval.redisplay().expect("redisplay");
     eval.redisplay().expect("redisplay");
@@ -2740,7 +2744,7 @@ fn timed_read_preserves_idle_epoch_while_servicing_async_special_input() {
         delivered.send(()).expect("acknowledge queued delivery");
     });
     let mut release = Some(release);
-    eval.redisplay_fn = Some(Box::new(move |_| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
         if let Some(release) = release.take() {
             // Synchronize with actual delivery rather than racing a sleep
             // against the read timeout. This guarantees delivery after the
@@ -2771,7 +2775,9 @@ fn timed_read_expired_deadline_still_runs_preliminary_redisplay() {
     let mut eval = crate::test_utils::new_context();
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&calls);
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
 
     // A zero timeout expires before the initial drain, without relying on
     // scheduling or adding a test hook to the production wait path.
@@ -2794,7 +2800,7 @@ fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
                         (setq vm-test-surface-error (list id error)))))"#,
     )
     .unwrap();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         eval.command_loop_mut()
             .keyboard
             .pending_input_events
@@ -2823,7 +2829,9 @@ fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
 fn timed_read_expired_deadline_pending_input_skips_preliminary_redisplay() {
     let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(Box::new(|_| panic!("pending input must preempt redisplay")));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
+        panic!("pending input must preempt redisplay")
+    }));
     eval.command_loop_mut()
         .keyboard
         .pending_input_events
@@ -2840,7 +2848,9 @@ fn timed_read_expired_deadline_respects_inhibit_redisplay() {
     let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str("(setq inhibit-redisplay t)").unwrap();
-    eval.redisplay_fn = Some(Box::new(|_| panic!("redisplay must remain inhibited")));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
+        panic!("redisplay must remain inhibited")
+    }));
     assert_eq!(
         eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
             .unwrap(),
@@ -2854,7 +2864,7 @@ fn timed_read_preserves_idle_epoch_during_preliminary_redisplay_service() {
     let mut eval = crate::test_utils::new_context();
     let queued = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = std::rc::Rc::clone(&queued);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         if !observed.replace(true) {
             eval.command_loop_mut()
                 .keyboard
@@ -3219,5 +3229,72 @@ fn a_moved_double_click_release_keeps_gnu_modifier_order() {
         release.cons_car(),
         Value::symbol("double-drag-mouse-1"),
         "the double-click modifier precedes the drag modifier"
+    );
+}
+
+#[test]
+fn double_down_mouse_fallback_preserves_unstripped_command_keys_for_interactive_e() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let result = eval
+        .eval_str(
+            r#"(let ((map (make-sparse-keymap))
+                     (posn (list (selected-window) 1 '(0 . 0) 0))
+                     (got nil))
+                 (define-key map [down-mouse-1]
+                   (lambda (ev)
+                     (interactive "e")
+                     (setq got
+                           (list (car ev)
+                                 (event-modifiers ev)
+                                 (mapcar #'car-safe (append (this-command-keys-vector) nil))
+                                 (mapcar #'car-safe (append (this-single-command-keys) nil))
+                                 (mapcar #'car-safe (append (this-single-command-raw-keys) nil))
+                                 (car-safe last-command-event)
+                                 (car-safe last-input-event)
+                                 (car-safe last-nonmenu-event)))))
+                 (let ((overriding-local-map map))
+                   (execute-kbd-macro (vector (list 'double-down-mouse-1 posn 2))))
+                 got)"#,
+        )
+        .expect("double-down-mouse-1 fallback eval");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result),
+        "(double-down-mouse-1 (double down) (double-down-mouse-1) (double-down-mouse-1) (double-down-mouse-1) down-mouse-1 double-down-mouse-1 down-mouse-1)"
+    );
+}
+
+#[test]
+fn read_event_inside_execute_kbd_macro_updates_last_input_event() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let result = eval
+        .eval_str(
+            r#"(let* ((map (make-sparse-keymap))
+                      (posn (list (selected-window) 1 '(0 . 0) 0))
+                      (in-cmd nil)
+                      (in-post nil)
+                      (post-command-hook
+                       (list (lambda ()
+                               (setq in-post (list (car-safe last-command-event)
+                                                   (car-safe last-input-event)))))))
+                 (define-key map [down-mouse-1]
+                   (lambda (_ev)
+                     (interactive "e")
+                     (let* ((before num-nonmacro-input-events)
+                            (nxt (read-event)))
+                       (setq in-cmd (list (car-safe nxt)
+                                          (car-safe last-command-event)
+                                          (car-safe last-input-event)
+                                          (- num-nonmacro-input-events before))))))
+                 (let ((overriding-local-map map))
+                   (execute-kbd-macro (vector (list 'down-mouse-1 posn)
+                                              (list 'mouse-1 posn))))
+                 (list in-cmd in-post))"#,
+        )
+        .expect("read-event inside execute-kbd-macro eval");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result),
+        "((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1))"
     );
 }

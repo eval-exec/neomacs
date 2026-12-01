@@ -806,6 +806,44 @@ const SPEC_X_OPEN_CONNECTION_03: SubrSpec =
         NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_set_resource),
         SubrArity::new(3, Some(3)),
     ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_HIDE_OTHERS: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-hide-others",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_hide_others),
+        SubrArity::new(0, Some(0)),
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_HIDE_EMACS: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-hide-emacs",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_hide_emacs),
+        SubrArity::new(1, Some(1)),
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_READ_FILE_NAME: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-read-file-name",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_read_file_name),
+        SubrArity::new(1, Some(5)),
+    ));
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_POPUP_COLOR_PANEL: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-popup-color-panel",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_popup_color_panel),
+        SubrArity::new(0, Some(1)),
+    ))
+    .interactive(
+        neovm_eval::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec::String(""),
+    );
+#[cfg(target_os = "macos")]
+const SPEC_X_OPEN_CONNECTION_NS_SHOW_CHARACTER_PALETTE: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "ns-show-character-palette",
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_ns_show_character_palette),
+        SubrArity::new(0, Some(0)),
+    ));
 const SPEC_X_OPEN_CONNECTION_04: SubrSpec =
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-list-fonts",
@@ -876,6 +914,16 @@ pub fn register_x_open_connection(ctx: &mut Context) {
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_02);
     #[cfg(target_os = "macos")]
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_03);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_HIDE_OTHERS);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_HIDE_EMACS);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_READ_FILE_NAME);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_POPUP_COLOR_PANEL);
+    #[cfg(target_os = "macos")]
+    ctx.register_subr(SPEC_X_OPEN_CONNECTION_NS_SHOW_CHARACTER_PALETTE);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_04);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_05);
     ctx.register_subr(SPEC_X_OPEN_CONNECTION_06);

@@ -456,10 +456,11 @@ fn target_corners_bar_style_1() {
 fn target_corners_underline_style_2() {
     let target = make_target(10.0, 20.0, 100.0, 50.0, CursorStyle::Hbar(2.0));
     let corners = CursorState::target_corners(&target);
-    // Underline is 2px tall at the bottom
+    // Underline is 2px tall at the bottom, one pixel short of the slot
+    // (GNU `x_draw_bar_cursor` HBAR: `w->phys_cursor_width - 1`).
     assert_eq!(corners[0], (10.0, 68.0)); // y + height - 2.0
-    assert_eq!(corners[1], (110.0, 68.0));
-    assert_eq!(corners[2], (110.0, 70.0)); // y + height
+    assert_eq!(corners[1], (109.0, 68.0));
+    assert_eq!(corners[2], (109.0, 70.0)); // y + height
     assert_eq!(corners[3], (10.0, 70.0));
 }
 
@@ -503,12 +504,15 @@ fn target_corners_bar_ignores_width() {
     assert_eq!(corners[1].0, 2.0); // top-right x = 0 + 2
 }
 
+/// GNU `x_draw_bar_cursor` paints an HBAR `w->phys_cursor_width - 1` long
+/// (src/xterm.c, HBAR branch); the pinned 31.1 oracle paints 24 px under a
+/// 25 px glyph (#882).
 #[test]
-fn target_corners_underline_uses_full_width() {
+fn target_corners_underline_is_one_pixel_short_of_the_slot() {
     let target = make_target(0.0, 0.0, 80.0, 20.0, CursorStyle::Hbar(2.0));
     let corners = CursorState::target_corners(&target);
     assert_eq!(corners[0].0, 0.0);
-    assert_eq!(corners[1].0, 80.0); // uses full width
+    assert_eq!(corners[1].0, 79.0);
 }
 
 // ---------------------------------------------------------------
@@ -1904,4 +1908,208 @@ fn tick_size_animation_reaches_its_target_at_exactly_its_duration() {
     assert_eq!(state.current_w, 60.0);
     assert_eq!(state.current_h, 100.0);
     assert!(!state.size_animating);
+}
+
+#[test]
+fn neovide_fast_auto_repeat_retarget_bounds_cursor_lag() {
+    // Reproduces #902: default Neovide style (60ms duration, trail_size=0.7,
+    // distance_length_adjust=true) with 15ms key auto-repeat on a 60Hz display
+    // (~16.67ms frames). Without adaptive retarget scaling, the cursor trails
+    // 4-7 lines behind point.
+    let base = t0();
+    let line_height = 20.0_f32;
+    let width = 10.0_f32;
+    let mut state = CursorState::new(base);
+    assert_eq!(state.anim_style, CursorAnimStyle::Neovide);
+    assert_eq!(state.anim_duration, 0.06);
+    assert!(state.distance_length_adjust);
+
+    state.set_target(
+        make_target(0.0, 0.0, width, line_height, CursorStyle::FilledBox),
+        base,
+    );
+
+    let repeat_us = 15_000_u64;
+    let frame_us = 16_667_u64;
+    let steps = 40_u64;
+    let end_us = steps * repeat_us;
+
+    let mut events: Vec<(u64, bool, u64)> = Vec::new();
+    for step in 1..=steps {
+        events.push((step * repeat_us, false, step));
+    }
+    let mut frame = 1_u64;
+    while frame * frame_us <= end_us {
+        events.push((frame * frame_us, true, 0));
+        frame += 1;
+    }
+    events.sort_by_key(|&(ts, is_frame, _)| (ts, is_frame));
+
+    let mut current_target_y = 0.0_f32;
+    let mut max_lag = 0.0_f32;
+    for (ts, is_frame, step) in events {
+        let now = base.plus(Duration::from_micros(ts));
+        if !is_frame {
+            current_target_y = step as f32 * line_height;
+            state.set_target(
+                make_target(
+                    0.0,
+                    current_target_y,
+                    width,
+                    line_height,
+                    CursorStyle::FilledBox,
+                ),
+                now,
+            );
+        } else {
+            state.tick_animation(now);
+            let lag = current_target_y - state.current_y;
+            max_lag = max_lag.max(lag);
+        }
+    }
+
+    // One frame after the final repeat, the trailing edge should have nearly
+    // caught up to the target line.
+    state.tick_animation(base.plus(Duration::from_micros(end_us + frame_us)));
+    let final_lag = (current_target_y - state.current_y).abs();
+
+    assert!(
+        max_lag <= 1.25 * line_height,
+        "Neovide cursor trailed too far during 15ms auto-repeat: max_lag={max_lag:.2}px ({:.2} lines)",
+        max_lag / line_height
+    );
+    assert!(
+        final_lag <= 0.25 * line_height,
+        "Neovide cursor failed to stay with point after final repeat: final_lag={final_lag:.2}px ({:.2} lines)",
+        final_lag / line_height
+    );
+}
+
+#[test]
+fn all_motion_styles_bound_lag_during_fast_auto_repeat() {
+    let base = t0();
+    let line_height = 20.0_f32;
+    let width = 10.0_f32;
+    let repeat_us = 15_000_u64;
+    let frame_us = 16_667_u64;
+    let steps = 40_u64;
+    let end_us = steps * repeat_us;
+
+    let mut events: Vec<(u64, bool, u64)> = Vec::new();
+    for step in 1..=steps {
+        events.push((step * repeat_us, false, step));
+    }
+    let mut frame = 1_u64;
+    while frame * frame_us <= end_us {
+        events.push((frame * frame_us, true, 0));
+        frame += 1;
+    }
+    events.sort_by_key(|&(ts, is_frame, _)| (ts, is_frame));
+
+    for style in [
+        CursorAnimStyle::Neovide,
+        CursorAnimStyle::CriticallyDampedSpring,
+        CursorAnimStyle::Exponential,
+        CursorAnimStyle::Linear,
+        CursorAnimStyle::EaseOutQuad,
+        CursorAnimStyle::EaseOutCubic,
+        CursorAnimStyle::EaseOutExpo,
+        CursorAnimStyle::EaseInOutCubic,
+    ] {
+        let mut state = CursorState::new(base);
+        state.anim_style = style;
+        state.anim_duration = 0.06;
+        state.anim_speed = 15.0;
+        state.set_target(
+            make_target(0.0, 0.0, width, line_height, CursorStyle::FilledBox),
+            base,
+        );
+
+        let mut current_target_y = 0.0_f32;
+        let mut max_lag = 0.0_f32;
+        for &(ts, is_frame, step) in &events {
+            let now = base.plus(Duration::from_micros(ts));
+            if !is_frame {
+                current_target_y = step as f32 * line_height;
+                state.set_target(
+                    make_target(
+                        0.0,
+                        current_target_y,
+                        width,
+                        line_height,
+                        CursorStyle::FilledBox,
+                    ),
+                    now,
+                );
+            } else {
+                state.tick_animation(now);
+                max_lag = max_lag.max(current_target_y - state.current_y);
+            }
+        }
+
+        assert!(
+            max_lag <= 2.0 * line_height,
+            "{style:?} trailed too far during 15ms auto-repeat: max_lag={max_lag:.2}px ({:.2} lines)",
+            max_lag / line_height
+        );
+    }
+}
+
+#[test]
+fn single_move_after_auto_repeat_restores_full_neovide_trail() {
+    let base = t0();
+    let mut state = CursorState::new(base);
+    state.set_target(
+        make_target(0.0, 0.0, 10.0, 20.0, CursorStyle::FilledBox),
+        base,
+    );
+
+    // Burst of 10 rapid 15ms retargets.
+    for step in 1..=10_u64 {
+        let now = base.plus(Duration::from_millis(step * 15));
+        state.set_target(
+            make_target(0.0, step as f32 * 20.0, 10.0, 20.0, CursorStyle::FilledBox),
+            now,
+        );
+        state.tick_animation(now.plus(Duration::from_millis(10)));
+    }
+
+    // Settle well past anim_duration (60ms).
+    let settled_at = base.plus(Duration::from_millis(500));
+    state.tick_animation(settled_at);
+    assert!(!state.animating);
+    assert_eq!((state.current_x, state.current_y), (0.0, 200.0));
+
+    // A deliberate single horizontal jump after idle must use the exact full
+    // Neovide duration and distance_length_adjust curve.
+    let jump_at = base.plus(Duration::from_millis(600));
+    state.set_target(
+        make_target(100.0, 200.0, 10.0, 20.0, CursorStyle::FilledBox),
+        jump_at,
+    );
+    state.tick_animation(jump_at.plus(Duration::from_millis(10)));
+    let corners = state.animated_cursor().unwrap().corners.unwrap();
+
+    for (i, (start_x, start_y, sign_x, sign_y)) in [
+        (0.0_f32, 200.0_f32, -1.0, -1.0),
+        (10.0, 200.0, 1.0, -1.0),
+        (10.0, 220.0, 1.0, 1.0),
+        (0.0, 220.0, -1.0, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dx = 105.0 - start_x;
+        let dy = 210.0 - start_y;
+        let distance = dx.hypot(dy);
+        let alignment = (dx * sign_x + dy * sign_y) / distance / 2.0_f32.sqrt();
+        let progress = 0.01 * (1.0 + 0.7 * alignment) / (0.06 * distance.log10());
+        let expected_x = start_x + 100.0 * (1.0 - 2.0_f32.powf(-10.0 * progress));
+        assert!(
+            (corners[i].0 - expected_x).abs() < 0.0001,
+            "corner {i}: expected {expected_x}, got {}",
+            corners[i].0
+        );
+        assert_eq!(corners[i].1, start_y);
+    }
 }

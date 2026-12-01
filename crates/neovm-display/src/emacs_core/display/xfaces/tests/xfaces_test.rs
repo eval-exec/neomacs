@@ -449,3 +449,225 @@ fn ensure_startup_compat_variables_reseeds_existing_face_defaults_table() {
         "existing face--new-frame-defaults tables must be reseeded after dump load"
     );
 }
+
+#[test]
+fn box_line_width_cons_pair_preserves_gnu_horizontal_line_width() {
+    crate::test_utils::init_test_tracing();
+    use crate::face::{BoxStyle, FaceAttrValue};
+
+    let resolver = FaceColorResolver::Standard;
+
+    // Exact GNU `help-key-binding` spec (lisp/faces.el:3060):
+    // `:box (:line-width (-1 . -1) :color "grey80")`
+    // GNU `xfaces.c:6444-6446` reads `XCAR` as vertical width and `XCDR` as
+    // horizontal width (`box_horizontal_line_width`), which controls vertical
+    // row expansion in `IT_APPLY_FACE_BOX` (`xdisp.c:33569`).
+    let help_key_binding = Value::list(vec![
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(-1), Value::fixnum(-1)),
+        Value::keyword(":color"),
+        Value::string("grey80"),
+    ]);
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, help_key_binding, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(
+                border.width, -1,
+                "(-1 . -1) horizontal width must be -1, not defaulted to +1"
+            );
+            assert_eq!(border.vertical_width, -1);
+            assert!(border.color.is_some());
+        }
+        other => panic!("expected box for help-key-binding spec, got {other:?}"),
+    }
+
+    // Asymmetric `(VWIDTH . HWIDTH)` (e.g. `wid-edit.el` `(1 . -1)`, `icons.el` `(3 . -1)`):
+    // `car` is `box_vertical_line_width` and `cdr` is `box_horizontal_line_width`.
+    let asymmetric_inside = Value::list(vec![
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(3), Value::fixnum(-1)),
+        Value::keyword(":style"),
+        Value::symbol("flat-button"),
+    ]);
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, asymmetric_inside, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border.vertical_width, 3);
+            assert_eq!(border.width, -1);
+            assert_eq!(border.style, BoxStyle::Flat);
+        }
+        other => panic!("expected box for asymmetric inside pair, got {other:?}"),
+    }
+
+    let asymmetric_outside = Value::list(vec![
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(2), Value::fixnum(3)),
+    ]);
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, asymmetric_outside, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border.vertical_width, 2);
+            assert_eq!(border.width, 3);
+        }
+        other => panic!("expected box for asymmetric outside pair, got {other:?}"),
+    }
+
+    // Integer `:line-width N` sets `vertical = abs(N)`, `horizontal = N` (`xfaces.c:6449-6450`).
+    let neg_integer = Value::list(vec![Value::keyword(":line-width"), Value::fixnum(-2)]);
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, neg_integer, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border.vertical_width, 2);
+            assert_eq!(border.width, -2);
+        }
+        other => panic!("expected box for negative integer width, got {other:?}"),
+    }
+
+    let pos_integer = Value::list(vec![Value::keyword(":line-width"), Value::fixnum(2)]);
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, pos_integer, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border.vertical_width, 2);
+            assert_eq!(border.width, 2);
+        }
+        other => panic!("expected box for positive integer width, got {other:?}"),
+    }
+
+    // Direct `(VWIDTH . HWIDTH)` cons as the `:box` value (`xfaces.c:6410-6418`).
+    let direct_pair = Value::cons(Value::fixnum(2), Value::fixnum(-3));
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, direct_pair, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border.vertical_width, 2);
+            assert_eq!(border.width, -3);
+            assert_eq!(border.style, BoxStyle::Simple);
+            assert!(border.color.is_none());
+        }
+        other => panic!("expected box for direct (V . H) pair, got {other:?}"),
+    }
+}
+
+#[test]
+fn ensure_startup_compat_variables_rehydrates_alternative_font_family_alist() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    // Clear the process-global table to simulate a freshly started process
+    // that has just loaded a pdump image containing `face-font-family-alternatives`.
+    let _ = builtin_internal_set_alternative_font_family_alist(&mut eval, vec![Value::NIL])
+        .expect("clear alternative families");
+    assert_eq!(
+        crate::emacs_core::font::capture_alternative_font_families("Monospace Serif")
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        vec!["Monospace Serif"],
+    );
+
+    eval.set_variable(
+        "face-font-family-alternatives",
+        Value::list(vec![Value::list(vec![
+            Value::string("Monospace Serif"),
+            Value::string("Courier 10 Pitch"),
+            Value::string("FreeMono"),
+        ])]),
+    );
+
+    ensure_startup_compat_variables(&mut eval);
+
+    assert_eq!(
+        crate::emacs_core::font::capture_alternative_font_families("Monospace Serif")
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        vec!["Monospace Serif", "Courier 10 Pitch", "FreeMono"],
+        "pdump startup must rehydrate process-global alternative font families from face-font-family-alternatives"
+    );
+}
+
+#[test]
+fn ensure_startup_compat_variables_preserves_restored_created_faces_and_ids() {
+    crate::test_utils::init_test_tracing();
+    clear_font_cache_state();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let custom_face = "neo-672-dumped-custom-face";
+    restore_created_faces_from_table(&[custom_face.to_owned()]);
+    ensure_dynamic_face_id(custom_face);
+    let (id_before, next_before) = FACE_ATTR_STATE.with(|slot| {
+        let state = slot.borrow();
+        (
+            state
+                .created_face_ids
+                .get(&face_symbol_id(custom_face))
+                .copied()
+                .expect("dynamic face id assigned"),
+            state.next_created_face_id,
+        )
+    });
+    assert!(is_created_lisp_face(custom_face));
+
+    eval.set_variable(
+        "face-font-family-alternatives",
+        Value::list(vec![Value::list(vec![
+            Value::string("Monospace Serif"),
+            Value::string("FreeMono"),
+        ])]),
+    );
+    eval.set_variable(
+        "face-font-registry-alternatives",
+        Value::list(vec![Value::list(vec![
+            Value::string("gb2312.1980"),
+            Value::string("gb2312.80&gb8565.88"),
+        ])]),
+    );
+
+    ensure_startup_compat_variables(&mut eval);
+
+    assert!(
+        is_created_lisp_face(custom_face),
+        "ensure_startup_compat_variables must not wipe restored created_lisp_faces"
+    );
+    let (id_after, next_after) = FACE_ATTR_STATE.with(|slot| {
+        let state = slot.borrow();
+        (
+            state
+                .created_face_ids
+                .get(&face_symbol_id(custom_face))
+                .copied(),
+            state.next_created_face_id,
+        )
+    });
+    assert_eq!(
+        id_after,
+        Some(id_before),
+        "restored created_face_ids must survive startup rehydration"
+    );
+    assert_eq!(
+        next_after, next_before,
+        "next_created_face_id must not reset and collide with stamped face ids"
+    );
+
+    // Calling the Lisp builtins directly at runtime must also preserve Lisp face definitions.
+    let _ = builtin_internal_set_alternative_font_family_alist(
+        &mut eval,
+        vec![Value::list(vec![Value::list(vec![
+            Value::string("Monospace Serif"),
+            Value::string("FreeMono"),
+        ])])],
+    )
+    .expect("family alist builtin");
+    let _ =
+        builtin_internal_set_alternative_font_registry_alist(vec![Value::list(vec![Value::list(
+            vec![Value::string("iso8859-1"), Value::string("iso10646-1")],
+        )])])
+        .expect("registry alist builtin");
+    assert!(
+        is_created_lisp_face(custom_face),
+        "internal-set-alternative-font-*-alist must not wipe Lisp face definitions"
+    );
+    let (id_after_builtin, next_after_builtin) = FACE_ATTR_STATE.with(|slot| {
+        let state = slot.borrow();
+        (
+            state
+                .created_face_ids
+                .get(&face_symbol_id(custom_face))
+                .copied(),
+            state.next_created_face_id,
+        )
+    });
+    assert_eq!(id_after_builtin, Some(id_before));
+    assert_eq!(next_after_builtin, next_before);
+}

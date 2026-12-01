@@ -289,16 +289,15 @@ fn with_live_era(
     let private = Value::string(label);
     source.lexenv = private;
     let (shell, start) = close(source).prepare_era().unwrap();
-    let (tx, rx) = mpsc::channel();
     let service = std::thread::spawn(move || {
-        let outcome = keeper_serve(start, |keeper| body(keeper));
-        match outcome {
-            Ok((end, ())) => tx.send(Ok(end)).expect("send keeper end"),
-            Err(failure) => tx.send(Err(failure.notice())).expect("send keeper notice"),
-        }
+        keeper_serve(start, |keeper| body(keeper))
+            .map(|(end, ())| end)
+            .map_err(|failure| failure.notice())
     });
-    let outcome = rx.recv().expect("keeper outcome");
-    service.join().expect("keeper service thread");
+    let outcome = match service.join() {
+        Ok(outcome) => outcome,
+        Err(payload) => std::panic::resume_unwind(payload),
+    };
     let end = outcome.unwrap_or_else(|notice| panic!("{label}: era refused: {notice:?}"));
     assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
     let returned = shell.accept_return(end).unwrap();
@@ -319,8 +318,19 @@ fn with_poisoned_era<R: Send + 'static>(
         });
         drop(outcome);
     });
-    let report = rx.recv_timeout(BOUND).expect("keeper outcome");
-    service.join().expect("keeper service thread");
+    let report = match rx.recv_timeout(BOUND) {
+        Ok(report) => report,
+        Err(mpsc::RecvTimeoutError::Disconnected) => match service.join() {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(()) => panic!("{label}: keeper service exited without sending outcome"),
+        },
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            panic!("{label}: keeper outcome timed out after {BOUND:?}");
+        }
+    };
+    if let Err(payload) = service.join() {
+        std::panic::resume_unwind(payload);
+    }
     report
 }
 

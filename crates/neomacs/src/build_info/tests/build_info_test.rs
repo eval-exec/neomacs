@@ -134,15 +134,253 @@ fn explicit_profile_disambiguates_test_and_bench_and_must_match_the_artifact_dir
 }
 
 #[test]
-fn tracked_worktree_inputs_are_compacted_by_top_level_path() {
-    let entries = build_support::tracked_top_level_entries(
-        b"Cargo.toml\0crates/neomacs/src/main.rs\0crates/neovm-core/src/lib.rs\0crates/neomacs/build.rs\0",
+fn tracked_rerun_inputs_name_files_and_never_directories() {
+    use std::path::PathBuf;
+
+    let root = PathBuf::from("/checkout/neomacs");
+    let paths = build_support::tracked_file_paths(
+        b"Cargo.toml\0crates/neomacs/src/main.rs\0lisp/term/neo-win.el\0",
+        &root,
     )
     .expect("UTF-8 Git paths");
 
     assert_eq!(
-        entries.into_iter().collect::<Vec<_>>(),
-        ["Cargo.toml", "crates"]
+        paths,
+        [
+            root.join("Cargo.toml"),
+            root.join("crates/neomacs/src/main.rs"),
+            root.join("lisp/term/neo-win.el"),
+        ]
+    );
+    // A `rerun-if-changed` on a directory hands Cargo the mtime of every entry
+    // beneath it, so watching `lisp` would also watch the `.elc` files and the
+    // bytecode-wave directory that fresh-build writes there after Cargo has
+    // finished. Only the tracked files are inputs to `VERGEN_GIT_DIRTY`.
+    assert!(!paths.contains(&root.join("lisp")));
+    assert!(!paths.contains(&root.join("crates")));
+    assert!(
+        build_support::tracked_file_paths(b"", &root)
+            .expect("empty tree")
+            .is_empty()
+    );
+    assert!(
+        build_support::tracked_file_paths(b"lisp/\xff\xfe.el\0", &root).is_err(),
+        "non-UTF-8 paths are reported, not silently dropped"
+    );
+}
+
+#[test]
+fn commit_identity_watch_follows_the_branch_ref_or_packed_refs() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("temporary git directory");
+    let git_dir = dir.path().join(".git");
+    let heads_dir = git_dir.join("refs/heads");
+    fs::create_dir_all(&heads_dir).expect("refs/heads");
+    let head = git_dir.join("HEAD");
+    let loose_ref = heads_dir.join("main");
+    let packed_refs = git_dir.join("packed-refs");
+    let reftable = git_dir.join("reftable");
+    let index = git_dir.join("index");
+    let on_branch = Some("refs/heads/main");
+    use build_support::HeadTarget;
+
+    // Detached HEAD holds the commit id itself: a new commit rewrites HEAD.
+    assert_eq!(
+        HeadTarget::resolve(
+            None,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Detached
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(
+            head.clone(),
+            HeadTarget::Detached,
+            Some(index.clone())
+        ),
+        [head.clone(), index.clone()]
+    );
+
+    // On a branch HEAD is only a pointer; the commit rewrites the loose ref.
+    fs::write(&loose_ref, b"0123456789abcdef0123456789abcdef01234567\n").expect("loose ref");
+    assert_eq!(
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Loose(loose_ref.clone())
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(
+            head.clone(),
+            HeadTarget::Loose(loose_ref.clone()),
+            None
+        ),
+        [head.clone(), loose_ref.clone()]
+    );
+
+    // A packed branch ref has no loose file, and the next commit creates one
+    // without touching `packed-refs`: watch the directory that will hold it
+    // and the packed value. The missing loose path itself must never be named,
+    // because Cargo reports a missing path as changed on every invocation.
+    fs::remove_file(&loose_ref).expect("unpacked");
+    fs::write(
+        &packed_refs,
+        b"# pack-refs with: peeled fully-peeled sorted \n",
+    )
+    .expect("packed-refs");
+    let packed = HeadTarget::Packed {
+        loose_dir: Some(heads_dir.clone()),
+        packed_refs: Some(packed_refs.clone()),
+    };
+    assert_eq!(
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        packed
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(head.clone(), packed, None),
+        [head.clone(), heads_dir.clone(), packed_refs.clone()]
+    );
+
+    // A ref stored nowhere yet (a branch born after `pack-refs`): the directory
+    // is still where the next commit lands.
+    fs::remove_file(&packed_refs).expect("no packed-refs");
+    assert_eq!(
+        HeadTarget::resolve(
+            on_branch,
+            Some(loose_ref.clone()),
+            Some(packed_refs.clone()),
+            Some(reftable.clone())
+        ),
+        HeadTarget::Packed {
+            loose_dir: Some(heads_dir.clone()),
+            packed_refs: None,
+        }
+    );
+
+    // The reftable backend has no loose or packed file at all; git cannot even
+    // report a path for the ref. Every ref update rewrites the tables instead.
+    fs::create_dir_all(&reftable).expect("reftable directory");
+    assert_eq!(
+        HeadTarget::resolve(on_branch, None, None, Some(reftable.clone())),
+        HeadTarget::Reftable(reftable.clone())
+    );
+    assert_eq!(
+        build_support::git_provenance_watches(
+            head.clone(),
+            HeadTarget::Reftable(reftable.clone()),
+            None
+        ),
+        [head.clone(), reftable.clone()]
+    );
+
+    // No location reported and no reftable: only what exists is watched.
+    assert_eq!(
+        HeadTarget::resolve(on_branch, None, Some(packed_refs.clone()), None),
+        HeadTarget::Packed {
+            loose_dir: None,
+            packed_refs: None,
+        }
+    );
+}
+
+#[test]
+fn packed_nested_branch_watches_the_nearest_existing_ref_directory() {
+    use build_support::HeadTarget;
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("temporary git directory");
+    let git_dir = dir.path().join(".git");
+    let heads_dir = git_dir.join("refs/heads");
+    fs::create_dir_all(&heads_dir).expect("refs/heads");
+    fs::write(
+        git_dir.join("packed-refs"),
+        b"# pack-refs with: peeled fully-peeled sorted \n",
+    )
+    .expect("packed-refs");
+
+    // git prunes the empty `refs/heads/feature` directory once its only ref is
+    // packed. That directory is missing, and a missing path must never be
+    // watched, so the watch moves up to the nearest ancestor that exists.
+    let nested = heads_dir.join("feature/foo");
+    assert_eq!(
+        HeadTarget::resolve(
+            Some("refs/heads/feature/foo"),
+            Some(nested),
+            Some(git_dir.join("packed-refs")),
+            None
+        ),
+        HeadTarget::Packed {
+            loose_dir: Some(heads_dir.clone()),
+            packed_refs: Some(git_dir.join("packed-refs")),
+        }
+    );
+}
+
+#[test]
+fn rerun_directive_refuses_paths_cargo_would_misread() {
+    use std::path::Path;
+
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/subr.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/subr.el"
+    );
+    // Cargo splits directives at line breaks, so the remainder of such a path
+    // would be read as another instruction. Such a path cannot be watched at
+    // all, which is reported rather than silently left out of the dirty state.
+    assert!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/a\ncargo:rustc-env=X=1"))
+            .is_err()
+    );
+    assert!(build_support::rerun_if_changed_directive(Path::new("/repo/a\rb")).is_err());
+    // Cargo trims the end of the directive (verified on 1.96.1: a watched
+    // "end.txt " is watched as "end.txt", which reran the script on every
+    // build while that name did not exist), so a path ending in whitespace
+    // would be watched under another name.
+    assert!(build_support::rerun_if_changed_directive(Path::new("/repo/lisp/end.el ")).is_err());
+    // Leading and interior whitespace are not trimmed (touching " lead.txt"
+    // reruns, creating "lead.txt" does not), so they name the file they spell
+    // and are emitted verbatim.
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/ lead.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/ lead.el"
+    );
+    assert_eq!(
+        build_support::rerun_if_changed_directive(Path::new("/repo/lisp/a b.el")).unwrap(),
+        "cargo:rerun-if-changed=/repo/lisp/a b.el"
+    );
+}
+
+#[test]
+fn git_output_line_strips_only_the_terminal_line_ending() {
+    use build_support::git_output_line;
+
+    // A newline left on a `.git/HEAD` path would make the directive refuse it.
+    assert_eq!(git_output_line(b"/repo/.git/HEAD\n"), Ok("/repo/.git/HEAD"));
+    assert_eq!(
+        git_output_line(b"/repo/.git/index\r\n"),
+        Ok("/repo/.git/index")
+    );
+    assert_eq!(git_output_line(b"/repo/.git/HEAD"), Ok("/repo/.git/HEAD"));
+    // Ref names and paths may contain other whitespace; only git's own line
+    // ending is removed.
+    assert_eq!(
+        git_output_line(b"refs/heads/ main \n"),
+        Ok("refs/heads/ main ")
+    );
+    assert!(
+        git_output_line(b"/repo/\xff\n").is_err(),
+        "non-UTF-8 is reported"
     );
 }
 

@@ -106,8 +106,12 @@ type ParallelEntry = unsafe extern "C" fn(
 mod cell;
 mod hof;
 mod identity;
+pub(crate) mod registry;
 use hof::HofInput;
 pub(crate) use hof::ParallelCompiledHofCode;
+pub(crate) use registry::{
+    NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError, NmjitRegistryStats,
+};
 
 #[cfg(feature = "jit")]
 enum EntryPlan {
@@ -126,6 +130,19 @@ pub(crate) struct ParallelCompiledCode {
     unavailable: std::convert::Infallible,
 }
 impl ParallelCompiledCode {
+    /// Copy the finalized entry pointer for registry-pinned execution.
+    ///
+    /// # Safety
+    ///
+    /// Caller must keep `self` alive until every call through the returned
+    /// `ParallelEntry` has returned (see `NativeCompiledCode::raw_entry`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(super) unsafe fn raw_entry(&self) -> ParallelEntry {
+        // SAFETY: caller upholds `NativeCompiledCode::raw_entry`'s pin contract.
+        unsafe { self.native.raw_entry() }
+    }
+
     #[doc(hidden)]
     pub fn compile(
         _quiescent: &Gen1Admission<'_>,
@@ -174,6 +191,25 @@ pub(crate) struct ParallelCompiledCellCode {
     unavailable: std::convert::Infallible,
 }
 impl ParallelCompiledCellCode {
+    /// Copy the finalized entry pointer for registry-pinned execution.
+    ///
+    /// # Safety
+    ///
+    /// Caller must keep `self` alive until every call through the returned
+    /// `ParallelEntry` has returned (see `NativeCompiledCode::raw_entry`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(super) unsafe fn raw_entry(&self) -> ParallelEntry {
+        // SAFETY: caller upholds `NativeCompiledCode::raw_entry`'s pin contract.
+        unsafe { self.native.raw_entry() }
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(super) fn read_kind(&self) -> CellRead {
+        self.read
+    }
+
     #[doc(hidden)]
     pub fn compile(
         _quiescent: &Gen1Admission<'_>,
@@ -327,3 +363,7 @@ mod owner_handoff_tests;
 #[cfg(test)]
 #[path = "parallel/tests/publication_test.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "parallel/tests/registry_test.rs"]
+mod registry_tests;

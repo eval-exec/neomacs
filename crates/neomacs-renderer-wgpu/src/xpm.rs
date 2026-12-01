@@ -11,6 +11,7 @@
 //! pixels take the frame's foreground pixel (`fallback`) exactly as GNU paints
 //! them — never a substitute like black.
 
+use neomacs_display_protocol::ImageColorSymbols;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -24,14 +25,34 @@ use std::path::Path;
 /// the image is displayed under and the specification's `:foreground` are not
 /// consulted, as in GNU. GNU's fallback is opaque, so no alpha travels.
 pub fn decode_xpm_data(data: &[u8], fallback: [u8; 3]) -> Option<(u32, u32, Vec<u8>)> {
+    decode_xpm_data_with_symbols(data, fallback, &ImageColorSymbols::empty())
+}
+
+/// Decode XPM image from in-memory data with an explicit `:color-symbols`
+/// override table (GNU `xpm_load_image`, `src/image.c:6432, 6488-6514`).
+pub fn decode_xpm_data_with_symbols(
+    data: &[u8],
+    fallback: [u8; 3],
+    color_symbols: &ImageColorSymbols,
+) -> Option<(u32, u32, Vec<u8>)> {
     let strings = extract_strings(data)?;
-    decode_from_strings(&strings, fallback)
+    decode_from_strings(&strings, fallback, color_symbols)
 }
 
 /// Decode XPM image from a file path. See [`decode_xpm_data`] for `fallback`.
 pub fn decode_xpm_file(path: &Path, fallback: [u8; 3]) -> Option<(u32, u32, Vec<u8>)> {
+    decode_xpm_file_with_symbols(path, fallback, &ImageColorSymbols::empty())
+}
+
+/// Decode XPM image from a file path with an explicit `:color-symbols`
+/// override table.
+pub fn decode_xpm_file_with_symbols(
+    path: &Path,
+    fallback: [u8; 3],
+    color_symbols: &ImageColorSymbols,
+) -> Option<(u32, u32, Vec<u8>)> {
     let data = std::fs::read(path).ok()?;
-    decode_xpm_data(&data, fallback)
+    decode_xpm_data_with_symbols(&data, fallback, color_symbols)
 }
 
 /// Query XPM dimensions without full decode (header only).
@@ -134,7 +155,11 @@ fn trim_bytes(b: &[u8]) -> &[u8] {
     &b[start..end]
 }
 
-fn decode_from_strings(strings: &[&[u8]], fallback: [u8; 3]) -> Option<(u32, u32, Vec<u8>)> {
+fn decode_from_strings(
+    strings: &[&[u8]],
+    fallback: [u8; 3],
+    color_symbols: &ImageColorSymbols,
+) -> Option<(u32, u32, Vec<u8>)> {
     if strings.is_empty() {
         return None;
     }
@@ -165,7 +190,7 @@ fn decode_from_strings(strings: &[&[u8]], fallback: [u8; 3]) -> Option<(u32, u32
             return None;
         }
         let key = line[..cpp].to_vec();
-        match parse_color_line(&line[cpp..])? {
+        match parse_color_line(&line[cpp..], color_symbols)? {
             ColorLine::Defined(color) => {
                 colors.insert(key, color);
             }
@@ -219,10 +244,10 @@ fn decode_from_strings(strings: &[&[u8]], fallback: [u8; 3]) -> Option<(u32, u32
 /// the first occurrence of it winning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum XpmColorKey {
-    /// `s`: the symbolic name looked up in `:color-symbols`. Recognized so a
-    /// value walk ends at it — GNU's `max_key` starts above it, so it never
-    /// contributes a pixel color, and neither does neomacs's unimplemented
-    /// symbol table.
+    /// `s`: the symbolic name looked up in `:color-symbols` (`src/image.c:6473-6477,
+    /// 6488-6502`). When `:color-symbols` maps it to a resolvable color (or
+    /// `None`), it overrides any other key on the line; otherwise the highest
+    /// visual key (`c > g > g4 > m`) is used.
     Symbol,
     /// `m`: monochrome.
     Mono,
@@ -285,7 +310,7 @@ enum ColorLine {
 /// one name instead of a name and a stray token. `None` means the line is
 /// malformed, which fails the whole image in GNU too, rather than substituting
 /// a color for it.
-fn parse_color_line(rest: &[u8]) -> Option<ColorLine> {
+fn parse_color_line(rest: &[u8], color_symbols: &ImageColorSymbols) -> Option<ColorLine> {
     // GNU tokenizes with `strtok (buffer, " \t")`, so runs of blanks and tabs
     // separate and disappear.
     let mut tokens = rest
@@ -293,6 +318,7 @@ fn parse_color_line(rest: &[u8]) -> Option<ColorLine> {
         .filter(|token| !token.is_empty());
 
     let mut key = XpmColorKey::from_token(tokens.next()?)?;
+    let mut symbol_color: Option<Vec<u8>> = None;
     let mut chosen: Option<(XpmColorKey, Vec<u8>)> = None;
 
     loop {
@@ -310,9 +336,14 @@ fn parse_color_line(rest: &[u8]) -> Option<ColorLine> {
             value.extend_from_slice(token);
         }
 
-        // A strictly higher key replaces the choice, so equal keys keep the
-        // first value (`max_key < key`, src/image.c:6478).
-        if key != XpmColorKey::Symbol && chosen.as_ref().is_none_or(|(best, _)| *best < key) {
+        // First `s` key records `symbol_color` (`if (NILP (symbol_color))`,
+        // src/image.c:6473-6477); otherwise a strictly higher visual key
+        // replaces the choice (`max_key < key && key <= best_key`, :6478-6482).
+        if key == XpmColorKey::Symbol {
+            if symbol_color.is_none() {
+                symbol_color = Some(value);
+            }
+        } else if chosen.as_ref().is_none_or(|(best, _)| *best < key) {
             chosen = Some((key, value));
         }
 
@@ -320,6 +351,18 @@ fn parse_color_line(rest: &[u8]) -> Option<ColorLine> {
             Some(found) => key = found,
             None => break,
         }
+    }
+
+    // GNU checks `:color-symbols` first (`src/image.c:6488-6502`) via exact
+    // `Fassoc`. If the mapped color resolves (or is `None`), it overrides any
+    // visual key on the line; otherwise fall back to `max_color` (:6503-6511).
+    if !color_symbols.is_empty()
+        && let Some(symbol) = symbol_color.as_deref()
+        && let Ok(symbol) = std::str::from_utf8(symbol)
+        && let Some(specified) = color_symbols.lookup(symbol)
+        && let Some(color) = resolve_color_value(specified.as_bytes())
+    {
+        return Some(ColorLine::Defined(color));
     }
 
     Some(match chosen {

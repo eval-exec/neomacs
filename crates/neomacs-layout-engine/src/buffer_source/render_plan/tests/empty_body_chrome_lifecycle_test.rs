@@ -140,6 +140,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
             .modified_tick(),
         crate::buffer_source::render_attempt::BodySourceWalk::Canonical,
     );
+    let mut pass_records = crate::pass_records::PassRecords::default();
     let outcome = setup.measure_chrome_for_empty_body(
         BufferSourceRenderAttemptContext::new(
             TextWindowOutputTarget::from_builder(&mut builder),
@@ -153,6 +154,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         ),
         request,
         &params,
+        &mut pass_records,
     );
     match source {
         ChromeSource::MatchingMetrics => {

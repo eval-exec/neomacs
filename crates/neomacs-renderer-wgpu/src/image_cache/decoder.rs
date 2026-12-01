@@ -281,6 +281,7 @@ impl ImageDecodeClient {
     }
 
     /// Submit a file decode. Repeating a token is a no-op, even after completion.
+    #[allow(clippy::too_many_arguments)]
     pub fn load_file_with_id(
         &self,
         load: ImageLoadToken,
@@ -289,6 +290,7 @@ impl ImageDecodeClient {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -306,6 +308,7 @@ impl ImageDecodeClient {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,
@@ -315,6 +318,7 @@ impl ImageDecodeClient {
     }
 
     /// Submit encoded data for full decoding, not merely a header measurement.
+    #[allow(clippy::too_many_arguments)]
     pub fn load_data_with_id(
         &self,
         load: ImageLoadToken,
@@ -323,6 +327,7 @@ impl ImageDecodeClient {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -342,6 +347,7 @@ impl ImageDecodeClient {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,

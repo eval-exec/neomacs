@@ -11,10 +11,10 @@ pub use neomacs_display_protocol::image::EncodedBytes;
 pub use neomacs_display_protocol::image_diagnostic::ImageLoadIdentity;
 pub use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName};
 pub use neomacs_display_protocol::{
-    AxisSize, ImageColorContext, ImageEmbeddedMetadata, ImageFrameDelay, ImageFrameIndex,
-    ImageHeuristicMask, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
-    ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageReportedExtent, ImageRotation,
-    ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
+    AxisSize, ImageColorContext, ImageColorSymbols, ImageEmbeddedMetadata, ImageFrameDelay,
+    ImageFrameIndex, ImageHeuristicMask, ImageId, ImageLayoutExtent, ImageLoadAttempt,
+    ImageLoadToken, ImageMaskKind, ImageMaskPolicy, ImageNativeExtent, ImageReportedExtent,
+    ImageRotation, ImageSizeLimit, ImageSizeSpec, ImageStateEvent, OversizedImage,
 };
 use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;

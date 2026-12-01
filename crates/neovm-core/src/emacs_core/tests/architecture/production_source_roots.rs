@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 
 /// The lower crates that hold production code carved out of neovm-core, in
 /// extraction order. Every scanner walks `neovm-core` plus these trees.
-const LOWER_CRATES: [&str; 7] = [
+const LOWER_CRATES: [&str; 8] = [
     "neovm-value",
     "neovm-display-identity",
     "neovm-edit",
@@ -26,7 +26,24 @@ const LOWER_CRATES: [&str; 7] = [
     "neovm-eval",
     "neovm-display",
     "neovm-system",
+    "neomacs-display-runtime",
 ];
+
+// Crates that are deliberately NOT roots, with the reason each stays out. A
+// crate leaves this list by its own change, because every scanner starts
+// walking the new tree at once.
+//
+// - `neomacs-gui-tests` and `neomacs-tui-tests`: their `src/` is harness code,
+//   not product code, and the capability guards exist to constrain the product.
+//   A harness helper must not be able to satisfy a production rule.
+// - `neomacs-melpa-tests`, `neomacs-melpa-test-support`: external-package
+//   fixtures, same reason.
+// - `xtask`, `neomacs-perf`, `neomacs-diagnostics`: build and measurement
+//   tooling that runs outside the editor.
+//
+// `neomacs-display-runtime` joined `LOWER_CRATES` once its `OUT_DIR` include
+// was replaced by `cargo:rustc-env=` (`7e51dfaade`) and the transmute guard
+// failed closed on unresolvable generated paths (`e413aa2319` + `#221`).
 
 /// The value extraction manifest: pre-split core-relative path -> destination
 /// below `crates/neovm-value/src`. G0 members left `emacs_core/runtime/...` for

@@ -11,7 +11,7 @@ use crate::emacs_core::threads::{
 use neovm_value::error::{EvalResult, expect_args, signal};
 use neovm_value::value::Value;
 
-pub(super) fn mutex_depth_exhausted() -> neovm_value::error::Flow {
+pub(crate) fn mutex_depth_exhausted() -> neovm_value::error::Flow {
     signal(
         "error",
         vec![Value::string("Mutex recursion depth exhausted")],
@@ -113,6 +113,7 @@ impl Context {
             .set_thread_error_for_value(thread, symbol, data);
         let key = ThreadKey::from_id(id);
         let control = self.green_control();
+        control.raise_parallel_signal_hint(key);
         if matches!(
             control.wait_of(key),
             Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_))
@@ -123,10 +124,8 @@ impl Context {
         // `wait_condvar`, also one already woken that has not run yet, and
         // ends with the sender's own `post_acquire_global_lock`
         // (src/thread.c:974-982, :1029-1030).
-        if self.threads.in_wait_condvar(id)
-            && let Some(sender) = self.green_key()
-        {
-            self.green_raise_pending_signal(sender)?;
+        if self.threads.in_wait_condvar(id) {
+            self.deliver_current_turn_signal()?;
         }
         Ok(Value::NIL)
     }
@@ -182,9 +181,7 @@ impl Context {
                     .wake_waiting_for(Wait::Mutex(MutexId::new(mutex.native_key())));
                 // GNU `mutex_unlock_callback` (src/thread.c:372-378) runs
                 // `post_acquire_global_lock` after a release.
-                if let Some(key) = self.green_key() {
-                    self.green_raise_pending_signal(key)?;
-                }
+                self.deliver_current_turn_signal()?;
             }
             MutexRelease::NotOwner => {
                 return Err(signal(
@@ -227,9 +224,7 @@ impl Context {
         }
         // GNU `condition_notify_callback` ends with
         // `post_acquire_global_lock` (src/thread.c:533).
-        if let Some(key) = self.green_key() {
-            self.green_raise_pending_signal(key)?;
-        }
+        self.deliver_current_turn_signal()?;
         Ok(Value::NIL)
     }
 
@@ -302,6 +297,49 @@ impl Context {
         result
     }
 
+    /// Deliver a pending `thread-signal` for the currently executing thread at
+    /// a GNU `post_acquire_global_lock` point (`src/thread.c:146-154`):
+    /// - For a seated Baton thread, delegates to `green_raise_pending_signal`.
+    /// - For an unseated parallel owner inside an active serial turn, checks
+    ///   `!self.condition_stack.is_empty()` directly (GNU `handlerlist != NULL`,
+    ///   E5.3 D2 / Q6c), drains `ThreadManager`'s pending error, and clears the
+    ///   owner's `SignalHint`.
+    pub(crate) fn deliver_current_turn_signal(&mut self) -> Result<(), neovm_value::error::Flow> {
+        if let Some(key) = self.green_key() {
+            return self.green_raise_pending_signal(key);
+        }
+        if self.in_active_serial_turn() {
+            let id = self.threads.current_thread_id();
+            let key = ThreadKey::from_id(id);
+            return self.deliver_parallel_turn_signal(key);
+        }
+        Ok(())
+    }
+
+    /// GNU `post_acquire_global_lock` (`src/thread.c:146-154`) for a parallel
+    /// owner inside a serial turn (E5.3 D2, Q6c). Defers delivery while
+    /// `self.condition_stack.is_empty()` (newborn before top-level handler
+    /// installation), leaving both `ThreadManager`'s error and `SignalHint`
+    /// intact until a handler is installed.
+    pub(crate) fn deliver_parallel_turn_signal(
+        &mut self,
+        key: ThreadKey,
+    ) -> Result<(), neovm_value::error::Flow> {
+        if self.condition_stack.is_empty() {
+            return Ok(());
+        }
+        if let Some(flow) = self.threads.take_pending_thread_signal(key.id()) {
+            if self.green_runtime_started() {
+                self.green_control().clear_parallel_signal_hint(key);
+            }
+            return Err(flow);
+        }
+        if self.green_runtime_started() {
+            self.green_control().clear_parallel_signal_hint(key);
+        }
+        Ok(())
+    }
+
     /// The runtime's scheduler (reachable from both seated Green threads and
     /// unseated parallel owners running a serial turn on the same Green World).
     pub(crate) fn green_control(&mut self) -> std::sync::Arc<super::scheduler::Control> {
@@ -319,9 +357,112 @@ pub fn green_make_thread(ctx: &mut Context, args: &[Value]) -> EvalResult {
     ctx.green_spawn(args)
 }
 
-/// Whether `make-thread` takes the Green path: the World is Green.
+/// DISPATCH eligibility for `make-thread` in this Context: Green mode, and —
+/// for a runtime that has not started yet — no display/input host (a hosted
+/// world cannot start Green until S2 cut 4c; S3's default flip must not turn a
+/// hosted `make-thread` into a ThreadAffineHost error). `None` means the Green
+/// path may be taken.
+///
+/// This is a property of the WORLD, not of the current moment: it must stay
+/// true for the whole life of a Green world, or `make-thread` silently falls
+/// through to the simulated engine (`threads/mod.rs` `builtin_make_thread`)
+/// while the Green runtime is running, and the resulting thread is never
+/// scheduled — its body never runs and `thread-join` returns nil with no
+/// error. Transient conditions belong in [`green_start_refusal`], which only
+/// the start path consults.
+#[doc(hidden)]
+#[inline]
+pub(crate) fn green_dispatch_refusal(ctx: &Context) -> Option<super::GreenStartError> {
+    if ctx.threading_mode() != super::super::ThreadingMode::Green {
+        return Some(super::GreenStartError::NotGreen);
+    }
+    // The host refusal is about STARTING the runtime: a hosted world cannot
+    // start Green threads until S2 cut 4c. A runtime that is already seated
+    // keeps dispatching Green regardless (cut-4b's hosted harness starts it
+    // first, then attaches the host).
+    if !ctx.green_runtime_started() && ctx.has_attached_host() {
+        return Some(super::GreenStartError::ThreadAffineHost);
+    }
+    None
+}
+
+/// START-TIME refusal: the dispatch eligibility above plus the transient
+/// conditions that can only be judged at the moment the runtime starts.
+///
+/// `GcInhibited` lives here and ONLY here. A user hash-test callback
+/// (`hash_user_callback.rs`) holds `gc_inhibit_depth > 0` while it runs and may
+/// legally call `make-thread` there (GNU `Fmake_thread` just allocates); the
+/// start must refuse rather than collect, but dispatch must never be rerouted
+/// because of it.
+#[doc(hidden)]
+#[inline]
+pub(crate) fn green_start_refusal(ctx: &Context) -> Option<super::GreenStartError> {
+    if let Some(refusal) = green_dispatch_refusal(ctx) {
+        return Some(refusal);
+    }
+    if ctx.gc_inhibit_depth != 0 {
+        return Some(super::GreenStartError::GcInhibited);
+    }
+    None
+}
+
+/// Whether `make-thread` takes the Green path: the World may dispatch Green
+/// here (see [`green_dispatch_refusal`]) and native admission readiness holds.
 #[doc(hidden)]
 pub fn green_world(ctx: &Context) -> bool {
-    ctx.threading_mode() == super::super::ThreadingMode::Green
-        && ctx.green_admission_readiness().is_ok()
+    green_dispatch_refusal(ctx).is_none() && ctx.green_admission_readiness().is_ok()
+}
+
+impl Context {
+    /// Whether this OS thread is driving a native host-service turn for this
+    /// World's Green runtime (`MainNativePump::run`). Layout must never run
+    /// then: a display pass parked on main's stack keeps its cursor-source
+    /// observation in per-OS-thread dynamic scope, and a foreign walk there
+    /// would corrupt it (C4b-redisplay R2 invariant I2). A worker laying out on
+    /// its own thread while main drives the pump is not inside the turn.
+    /// False when no Green runtime exists.
+    #[doc(hidden)]
+    pub fn in_host_service_turn(&self) -> bool {
+        self.green_runtime_ref()
+            .as_ref()
+            .is_some_and(|runtime| runtime.control.in_host_service_turn())
+    }
+
+    /// Hold the host-service marker as if main were driving a service turn.
+    /// `None` when this World has no Green runtime yet.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn enter_host_service_turn_for_test(&self) -> Option<HostServiceTurnForTest> {
+        let control = std::sync::Arc::clone(&self.green_runtime_ref().as_ref()?.control);
+        std::mem::forget(control.enter_host_service_turn());
+        Some(HostServiceTurnForTest {
+            control,
+            thread: std::thread::current().id(),
+        })
+    }
+}
+
+/// Whether this OS thread is driving a host-service turn for any Green
+/// runtime in this process. For writers of per-OS-thread display-pass scratch
+/// that hold no `Context` (C4b-redisplay R2 I2).
+/// `Context::in_host_service_turn` is the per-World form.
+#[doc(hidden)]
+pub fn host_service_turn_active_here() -> bool {
+    super::scheduler::host_service_turn_active_here()
+}
+
+/// Test-only holder of the host-service marker; leaving drops the depth.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub struct HostServiceTurnForTest {
+    control: std::sync::Arc<super::scheduler::Control>,
+    thread: std::thread::ThreadId,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for HostServiceTurnForTest {
+    fn drop(&mut self) {
+        // Pair the forgotten scope from `enter_host_service_turn_for_test`.
+        drop(self.control.adopt_host_service_turn(self.thread));
+    }
 }

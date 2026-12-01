@@ -135,7 +135,10 @@ fn a_view_made_off_the_baton_holder_panics() {
 #[test]
 fn a_sim_world_refuses_the_green_runtime() {
     crate::test_utils::init_test_tracing();
-    let mut sim = Context::new(crate::test_utils::unit_runtime());
+    let mut sim = Context::new_with_threading(
+        crate::emacs_core::eval::ThreadingMode::Sim,
+        crate::test_utils::unit_runtime(),
+    );
     assert!(matches!(
         sim.start_green_runtime(),
         Err(super::GreenStartError::NotGreen)

@@ -95,6 +95,12 @@ impl ChromeDirty {
         self.all_generation = self.all_generation.wrapping_add(1);
     }
 
+    /// Whether an all-windows `update_mode_lines` generation is still
+    /// unacknowledged for `window`.
+    pub fn is_all_dirty_for(&self, window: WindowId) -> bool {
+        self.acknowledged.get(&window).copied() != Some(self.all_generation)
+    }
+
     /// GNU `wset_update_mode_line` (`xdisp.c:909-920`): a window-scoped event.
     pub fn mark_window(&mut self, window: WindowId) {
         self.windows.insert(window);
@@ -320,6 +326,16 @@ impl AttachedWindowPositionMarkers {
     pub const fn old_point(self) -> WindowOldPointMarker {
         self.old_point
     }
+}
+
+/// Explicit TTY device dimensions (`FrameCols`/`FrameRows` in GNU
+/// `src/frame.c:1053,1088`), decoupled from the kernel PTY size whenever Lisp
+/// calls `set-frame-size` / `set-frame-width` / `set-frame-height` without
+/// `pretend`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TtyDeviceSize {
+    pub cols: u32,
+    pub rows: u32,
 }
 
 /// Frame inputs that can change display-row geometry.
@@ -1494,6 +1510,37 @@ pub struct PresentedWindowChromeString {
 #[derive(Clone, Debug, Default)]
 pub struct PresentedWindowChromeStrings(pub(crate) Option<Arc<[PresentedWindowChromeString]>>);
 
+/// One visible glyph or embedded-newline terminator produced by a `'display`
+/// string replacement, pairing its display-point coordinate with the owning
+/// Lisp string index and 0-based character index (GNU `buffer_posn_from_coords`
+/// `src/dispnew.c:6350-6353`, `make_lispy_position` `src/keyboard.c:6011-6057`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentedDisplayStringGlyph {
+    pub row: i64,
+    pub x: i64,
+    pub col: i64,
+    pub buffer_pos: LispCharPos1,
+    pub string_index: u32,
+    pub charpos: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PresentedWindowDisplayStringsInner {
+    pub(crate) strings: Box<[neovm_value::tagged::transport::SharedRoot]>,
+    pub(crate) glyphs: Box<[PresentedDisplayStringGlyph]>,
+}
+
+/// Immutable rooted `'display` string objects and sparse glyph-to-string
+/// coordinates shared across redisplay snapshots.
+///
+/// The empty collection allocates nothing (`None`). Cloning shares one `Arc`
+/// and its existing root leases, matching [`PresentedWindowChromeStrings`].
+#[repr(transparent)]
+#[derive(Clone, Debug, Default)]
+pub struct PresentedWindowDisplayStrings(
+    pub(crate) Option<Arc<PresentedWindowDisplayStringsInner>>,
+);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayPointRowsMode {
     Off,
@@ -1694,6 +1741,7 @@ pub struct WindowRegions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct PresentationPosition {
+    pub role: DisplayPointRole,
     pub buffer_pos: LispCharPos1,
     pub x: i64,
     pub body_y: i64,
@@ -3102,6 +3150,9 @@ pub struct WindowDisplaySnapshot {
     pub tab_line_height: i64,
     /// Rooted displayed string objects used by window-chrome glyph rows.
     pub chrome_strings: PresentedWindowChromeStrings,
+    /// Rooted `'display` replacement string objects and per-glyph character
+    /// coordinates for visible text-area glyphs.
+    pub display_strings: PresentedWindowDisplayStrings,
     /// Intended cursor position in the redisplay result, even when no physical
     /// cursor was emitted.
     pub logical_cursor: Option<WindowCursorPos>,
@@ -3121,6 +3172,17 @@ pub struct WindowDisplaySnapshot {
     pub rows: Vec<DisplayRowSnapshot>,
     /// Completion evidence for the virtual display tail at accessible EOB.
     pub eob_overlay_motion: EobOverlayMotionCoverage,
+    /// Font ascent in pixels of the last newline terminator drawn on a text
+    /// row (GNU `it.ascent` carried into the trailing empty EOB row after a
+    /// final newline, `src/xdisp.c:2099, 11206`).
+    pub trailing_newline_ascent: Option<i64>,
+    /// Number of glyph columns reserved in `TEXT_AREA` for the line-number
+    /// prefix on rows that render one (GNU `maybe_produce_line_number`,
+    /// `src/xdisp.c:25717-25730`).  `DisplayPointSnapshot::col` includes this
+    /// prefix so `posn-actual-col-row` and `TEXT_AREA` matrix lookups match
+    /// GNU `it.hpos`, while body-relative queries (`vertical-motion`,
+    /// display-vector rewalk) subtract it.
+    pub line_number_cols: i64,
     /// The displayed buffer's `modified_tick` when this snapshot was produced.
     /// The snapshot is a redisplay cache; a display primitive that reads it
     /// (e.g. `vertical-motion` with a column target) must treat it as valid
@@ -3422,6 +3484,29 @@ pub enum FrameCreationPhase {
 /// contains the band stays `explicit_size_omitted: false` and still reserves
 /// `tool_bar_height`. `free_frame_tool_bar` (`gtkutil.c:6168-6206`) returns
 /// the frame to `Unallocated { explicit_size_omitted: false }`.
+/// Whether a window-system frame holds the display's input focus: GNU's
+/// `FRAME_DISPLAY_INFO (f)->highlight_frame == f`.
+///
+/// GNU's display starts with no highlight frame (`highlight_frame` 0) and sets
+/// it only from a FocusIn (`x_frame_rehighlight`, xterm.c), so a frame is
+/// `Unfocused` from creation until its first native focus-in event.
+/// `get_window_cursor_type` treats the selected window of an unfocused frame
+/// as non-selected (xdisp.c:34670). Set only by native focus input, never
+/// from the Lisp `last-focus-update` parameter, which `handle-focus-in`
+/// derives from the same event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrameDisplayFocus {
+    #[default]
+    Unfocused,
+    Focused,
+}
+
+impl FrameDisplayFocus {
+    pub const fn is_focused(self) -> bool {
+        matches!(self, Self::Focused)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolkitToolBar {
     Unallocated { explicit_size_omitted: bool },
@@ -3555,6 +3640,12 @@ pub struct Frame {
     pub tool_bar_height: u32,
     /// Linux toolkit allocation for this frame. See [`ToolkitToolBar`].
     pub toolkit_tool_bar: ToolkitToolBar,
+    /// Native input focus for a window-system frame. See [`FrameDisplayFocus`].
+    pub display_focus: FrameDisplayFocus,
+    /// The glyph rectangle the last `mouse-movement` reported on this frame
+    /// (GNU `dpyinfo->last_mouse_glyph` while `last_mouse_glyph_frame` is
+    /// this frame). See [`crate::emacs_core::eval::data::command_loop::LastMouseMotionGlyph`].
+    pub last_mouse_glyph: Option<crate::emacs_core::eval::data::command_loop::LastMouseMotionGlyph>,
     /// GNU `f->n_tool_bar_items` survives `free_frame_tool_bar`
     /// (`gtkutil.c:6168-6206`). A later positive line count calls
     /// `update_frame_tool_bar` immediately (`xfns.c:1902-1908`), and that
@@ -3562,6 +3653,28 @@ pub struct Frame {
     /// This flag is that surviving count. It starts false, so a frame that
     /// has never packed a bar stays unallocated.
     pub tool_bar_items_packed: bool,
+    /// GNU `f->garbaged` (`src/frame.h:1173`, `src/xdisp.c:17971-17973`):
+    /// cleared by `clear_garbaged_frames` at the start of a redisplay pass;
+    /// if set again mid-pass (e.g. toolkit toolbar/scrollbar realization or
+    /// frame resize), `redisplay_internal` retries from `retry:` before
+    /// updating the frame or clearing `windows_or_buffers_changed`.
+    pub garbaged: bool,
+    /// GNU `f->redisplay` (`src/xdisp.c:879`, `src/dispnew.c:3234`,
+    /// `src/xdisp.c:18054-18067`): set by `fset_redisplay` (e.g. `redraw-frame`,
+    /// `redraw-display`, face/frame invalidation). If raised mid-pass during a
+    /// single-window pass, `redisplay_internal` upgrades to cause 50 and retries.
+    pub redisplay_requested: bool,
+    /// Last realized Linux toolkit scroll-bar rectangles per non-minibuffer
+    /// leaf window (`(window_id, vertical_rect, horizontal_rect)`). Mirrors
+    /// GNU `XTset_vertical_scroll_bar` / `xg_update_scrollbar_pos`
+    /// (`src/xterm.c:17004-17050`, `src/gtkutil.c:4766, 4871`), which calls
+    /// `SET_FRAME_GARBAGED` when a toolkit scroll bar is created, moved,
+    /// resized, or removed.
+    pub toolkit_scroll_bars: Vec<(
+        WindowId,
+        Option<(i32, i32, i32, i32)>,
+        Option<(i32, i32, i32, i32)>,
+    )>,
     /// Compact bar height in pixels.
     pub compact_bar_height: u32,
     /// Tab bar height in pixels.
@@ -3591,6 +3704,11 @@ pub struct Frame {
     /// Logical GUI resize requested via frame parameters but not yet committed
     /// to the live host window.
     pub pending_gui_resize: Option<PendingGuiResize>,
+    /// Explicit TTY device grid size (`FrameCols`/`FrameRows` in GNU
+    /// `src/frame.c:1053,1088`), updated by non-`pretend` `set-frame-size`,
+    /// `set-frame-width`, and `set-frame-height` on a live top-level TTY
+    /// frame and cleared when a physical terminal resize is applied.
+    pub tty_device_size: Option<TtyDeviceSize>,
     /// Monotonic owner-local serial; clearing or rejecting intent never resets it.
     last_gui_resize_request_id: Option<GuiResizeRequestId>,
     /// Authoritative last-redisplay geometry keyed by live leaf window.
@@ -3938,6 +4056,183 @@ impl PartialEq for PresentedWindowChromeStrings {
 
 impl Eq for PresentedWindowChromeStrings {}
 
+impl PresentedWindowDisplayStrings {
+    /// Build a canonical, compacted immutable collection.
+    ///
+    /// Returns `Self::default()` (no allocation) when `glyphs` or `strings` is
+    /// empty, sorts glyphs by `(row, x, col, buffer_pos)` for O(log n) lookup,
+    /// and retains only strings referenced by at least one glyph in first-seen
+    /// order so scrolled-off strings are released and snapshot equality stays
+    /// canonical across full, worker, and incremental paths.
+    pub fn new(
+        strings: Vec<neovm_value::tagged::transport::SharedRoot>,
+        mut glyphs: Vec<PresentedDisplayStringGlyph>,
+    ) -> Self {
+        if strings.is_empty() || glyphs.is_empty() {
+            return Self::default();
+        }
+        glyphs.sort_by_key(|glyph| (glyph.row, glyph.x, glyph.col, glyph.buffer_pos));
+        let mut remap = vec![u32::MAX; strings.len()];
+        let mut compact_strings: Vec<neovm_value::tagged::transport::SharedRoot> = Vec::new();
+        glyphs.retain_mut(|glyph| {
+            let old = glyph.string_index as usize;
+            if old >= strings.len() {
+                return false;
+            }
+            let mapped = if remap[old] == u32::MAX {
+                let candidate = &strings[old];
+                let existing = compact_strings
+                    .iter()
+                    .position(|root| root.is_same_object(candidate));
+                let next = match existing {
+                    Some(idx) => idx as u32,
+                    None => {
+                        let idx = compact_strings.len() as u32;
+                        compact_strings.push(candidate.clone());
+                        idx
+                    }
+                };
+                remap[old] = next;
+                next
+            } else {
+                remap[old]
+            };
+            glyph.string_index = mapped;
+            true
+        });
+        if glyphs.is_empty() || compact_strings.is_empty() {
+            return Self::default();
+        }
+        Self(Some(Arc::new(PresentedWindowDisplayStringsInner {
+            strings: compact_strings.into_boxed_slice(),
+            glyphs: glyphs.into_boxed_slice(),
+        })))
+    }
+
+    /// Share one private vector lease across all `'display` strings of a window
+    /// snapshot, matching [`PresentedWindowChromeString::coalesce_roots`].
+    pub fn coalesce_roots(
+        strings: &mut [neovm_value::tagged::transport::SharedRoot],
+        evaluator: &crate::emacs_core::Context,
+    ) -> Result<(), neovm_value::tagged::transport::SharedRootError> {
+        if strings.is_empty() {
+            return Ok(());
+        }
+        for root in strings.iter() {
+            let _local = evaluator.materialize(root)?;
+        }
+        let roots: Vec<_> = strings.iter().collect();
+        let replacement =
+            neovm_value::tagged::transport::SharedRoot::coalesce_on_current_mutator(&roots)?;
+        if let Some(replacement) = replacement {
+            for (slot, root) in strings.iter_mut().zip(replacement) {
+                *slot = root;
+            }
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    #[inline]
+    pub fn strings(&self) -> &[neovm_value::tagged::transport::SharedRoot] {
+        self.0.as_deref().map_or(&[], |inner| &inner.strings)
+    }
+
+    #[inline]
+    pub fn glyphs(&self) -> &[PresentedDisplayStringGlyph] {
+        self.0.as_deref().map_or(&[], |inner| &inner.glyphs)
+    }
+
+    /// Look up the `(SharedRoot, charpos)` pair for a resolved text-area
+    /// display point coordinate.
+    pub fn lookup(
+        &self,
+        row: i64,
+        x: i64,
+        col: i64,
+        buffer_pos: LispCharPos1,
+    ) -> Option<(&neovm_value::tagged::transport::SharedRoot, u32)> {
+        let inner = self.0.as_deref()?;
+        let key = (row, x, col, buffer_pos);
+        let idx = inner
+            .glyphs
+            .partition_point(|glyph| (glyph.row, glyph.x, glyph.col, glyph.buffer_pos) < key);
+        let glyph = inner.glyphs.get(idx)?;
+        if (glyph.row, glyph.x, glyph.col, glyph.buffer_pos) != key {
+            return None;
+        }
+        let root = inner.strings.get(glyph.string_index as usize)?;
+        Some((root, glyph.charpos))
+    }
+
+    /// Retain and transform glyphs (for example across scroll row remapping or
+    /// buffer-position shifts), automatically compacting unreferenced strings.
+    pub fn filter_map_glyphs(
+        &self,
+        mut f: impl FnMut(PresentedDisplayStringGlyph) -> Option<PresentedDisplayStringGlyph>,
+    ) -> Self {
+        let Some(inner) = self.0.as_deref() else {
+            return Self::default();
+        };
+        let glyphs: Vec<_> = inner.glyphs.iter().copied().filter_map(&mut f).collect();
+        if glyphs.is_empty() {
+            return Self::default();
+        }
+        Self::new(inner.strings.to_vec(), glyphs)
+    }
+
+    /// Combine two immutable collections (for example a reused prefix and a
+    /// prepared suffix), compacting and canonically sorting the result.
+    pub fn merge(&self, other: &Self) -> Self {
+        match (&self.0, &other.0) {
+            (None, None) => Self::default(),
+            (Some(_), None) => self.clone(),
+            (None, Some(_)) => other.clone(),
+            (Some(left), Some(right)) => {
+                let Ok(base) = u32::try_from(left.strings.len()) else {
+                    return self.clone();
+                };
+                let mut strings = Vec::with_capacity(left.strings.len() + right.strings.len());
+                strings.extend(left.strings.iter().cloned());
+                strings.extend(right.strings.iter().cloned());
+                let mut glyphs = Vec::with_capacity(left.glyphs.len() + right.glyphs.len());
+                glyphs.extend(left.glyphs.iter().copied());
+                glyphs.extend(right.glyphs.iter().copied().map(|mut glyph| {
+                    glyph.string_index = glyph.string_index.saturating_add(base);
+                    glyph
+                }));
+                Self::new(strings, glyphs)
+            }
+        }
+    }
+}
+
+impl PartialEq for PresentedWindowDisplayStrings {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                Arc::ptr_eq(left, right)
+                    || (left.glyphs == right.glyphs
+                        && left.strings.len() == right.strings.len()
+                        && left.strings.iter().zip(&right.strings).all(|(a, b)| {
+                            a.is_same_object(b)
+                                || a.value_on_current_mutator()
+                                    .zip(b.value_on_current_mutator())
+                                    .is_some_and(|(lv, rv)| lv == rv)
+                        }))
+            }
+            (None, Some(_)) | (Some(_), None) => false,
+        }
+    }
+}
+
+impl Eq for PresentedWindowDisplayStrings {}
+
 impl WindowDisplaySnapshotFreshness {
     /// Exact pixel-placement change for a query over the same source rows.
     /// Unlike scroll-surface compatibility, this preserves point, start and
@@ -4051,6 +4346,15 @@ impl WindowDisplaySnapshot {
         self.points = points;
     }
 
+    /// Whether `regions` carries non-empty materialized geometry rather than a
+    /// zero-sized placeholder (some synthetic fixtures set
+    /// `regions_materialized: true` alongside `regions: Default::default()`).
+    pub fn has_materialized_regions(&self) -> bool {
+        self.regions_materialized
+            && self.regions.outer.width > 0.0
+            && self.regions.outer.height > 0.0
+    }
+
     /// Height of header/tab chrome above the window's text body.
     pub fn top_chrome_height(&self) -> i64 {
         self.header_line_height
@@ -4104,6 +4408,19 @@ impl WindowDisplaySnapshot {
             },
             |row| (row.body_row, row.body_y),
         )
+    }
+
+    /// The output row that carries text-body row BODY_ROW: the inverse of
+    /// [`Self::text_body_position`]'s row, and GNU's matrix VPOS for it (the
+    /// tab and header rows count, `MATRIX_ROW (w->current_matrix, vpos)`).
+    pub fn output_row_for_body_row(&self, body_row: i64) -> i64 {
+        self.body_rows
+            .iter()
+            .find(|row| row.body_row == body_row)
+            .map_or_else(
+                || body_row.saturating_add(self.top_chrome_rows()),
+                |row| row.output_row,
+            )
     }
 
     pub fn logical_cursor_pos(&self) -> Option<WindowCursorPos> {
@@ -4363,16 +4680,41 @@ impl WindowDisplaySnapshot {
     pub fn point_at_coords(&self, at: TextAreaCoordinate) -> Option<DisplayPointSnapshot> {
         let x = at.text_area_x();
         let y = at.window_y();
-        let row = match self.row_at_y(y) {
-            WindowSnapshotRowAtY::Within(row) => row,
-            // GNU's ZV exit: the walk ran out of buffer above this Y, so the
-            // answer is the last text row's own end, which is point-max.
-            WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
-            WindowSnapshotRowAtY::NoTextRow => return None,
+        let target_row = if self.regions_materialized && !self.body_rows.is_empty() {
+            let body_y = at.text_area_y();
+            self.body_rows
+                .iter()
+                .find(|body_row| {
+                    let row_height = self
+                        .row_metrics(body_row.output_row)
+                        .map(|row| row.height)
+                        .or_else(|| {
+                            self.iter_row_points(body_row.output_row)
+                                .map(|point| point.height)
+                                .max()
+                        })
+                        .unwrap_or(1)
+                        .max(1);
+                    body_y >= body_row.body_y && body_y < body_row.body_y.saturating_add(row_height)
+                })
+                .map(|body_row| body_row.output_row)
+        } else {
+            None
         };
-        let compact = self.point_rows.as_ref().and_then(|rows| rows.row(row.row));
+        let (row_id, fallback_row) = if let Some(row_id) = target_row {
+            (row_id, self.row_metrics(row_id))
+        } else {
+            match self.row_at_y(y) {
+                WindowSnapshotRowAtY::Within(row) => (row.row, Some(row)),
+                // GNU's ZV exit: the walk ran out of buffer above this Y, so the
+                // answer is the last text row's own end, which is point-max.
+                WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
+                WindowSnapshotRowAtY::NoTextRow => return None,
+            }
+        };
+        let compact = self.point_rows.as_ref().and_then(|rows| rows.row(row_id));
         let mut flat_points = if self.point_rows.is_none() {
-            self.iter_row_points(row.row).collect::<Vec<_>>()
+            self.iter_row_points(row_id).collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -4383,26 +4725,77 @@ impl WindowDisplaySnapshot {
             Some(points) => points.next(),
             None => flat_points.next(),
         });
-        let Some(mut last) = row_points.next() else {
-            return row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
-                role: if self.posn_object_extent_mode().enabled() {
-                    DisplayPointRole::SyntheticBoundary
-                } else {
-                    DisplayPointRole::Glyph
-                },
-                buffer_pos,
-                x: row.start_x,
-                y: row.y,
-                width: 0,
-                height: row.height.max(1),
-                row: row.row,
-                col: row.start_col,
+        let Some(p0) = row_points.next() else {
+            return fallback_row.and_then(|row| {
+                row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
+                    role: if self.posn_object_extent_mode().enabled() {
+                        DisplayPointRole::SyntheticBoundary
+                    } else {
+                        DisplayPointRole::Glyph
+                    },
+                    buffer_pos,
+                    x: row.start_x,
+                    y: row.y,
+                    width: 0,
+                    height: row.height.max(1),
+                    row: row.row,
+                    col: row.start_col,
+                })
             });
         };
-        if x <= last.x {
-            return Some(last);
+        if x <= p0.x {
+            return Some(p0);
         }
-        for point in row_points {
+        let Some(p1) = row_points.next() else {
+            return Some(p0);
+        };
+        // GNU `move_it_in_display_line_to` (`src/xdisp.c:10628-10638`): on an
+        // hscrolled line with `display-line-numbers`, the left-truncation
+        // marker sits at `x == 0` for the first visible position while the
+        // first drawn position `p1` sits after the line-number gutter. GNU
+        // checks `new_x > to_x` on the first glyph before `line_number_pending`
+        // inserts the gutter, so `[0, p0.width)` hits `p0`, and `x >= p0.width`
+        // lands past the gutter on the remainder of a multi-glyph `p1` or on
+        // the following position `p2` (or stays on `p0` when the row ends at
+        // `p1`, such as a newline).
+        let is_hscroll_lnum = p0.role == DisplayPointRole::OverlaidMarker
+            && p0.x == 0
+            && p1.role.is_position()
+            && p1.buffer_pos == p0.buffer_pos
+            && p1.x > p0.x;
+        let (mut last, first_remaining) = if is_hscroll_lnum {
+            let first_glyph_w = p0.width.max(1);
+            if x < first_glyph_w {
+                return Some(p0);
+            }
+            if p1.width > first_glyph_w {
+                if x < p1.x.saturating_add(p1.width) {
+                    let mut shifted = p1;
+                    shifted.x = shifted.x.saturating_add(first_glyph_w);
+                    shifted.width = shifted.width.saturating_sub(first_glyph_w);
+                    return Some(shifted);
+                }
+                match row_points.next() {
+                    Some(p2) => (p2, None),
+                    None => {
+                        let mut shifted = p1;
+                        shifted.x = shifted.x.saturating_add(first_glyph_w);
+                        shifted.width = shifted.width.saturating_sub(first_glyph_w);
+                        return Some(shifted);
+                    }
+                }
+            } else if let Some(p2) = row_points.next() {
+                if x <= p2.x {
+                    return Some(p2);
+                }
+                (p2, None)
+            } else {
+                return Some(p0);
+            }
+        } else {
+            (p0, Some(p1))
+        };
+        for point in first_remaining.into_iter().chain(row_points) {
             let right = last.x.saturating_add(last.width.max(1));
             if x < right {
                 return Some(last);
@@ -4542,11 +4935,14 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.header_line_height == other.header_line_height
             && self.tab_line_height == other.tab_line_height
             && self.chrome_strings == other.chrome_strings
+            && self.display_strings == other.display_strings
             && self.logical_cursor == other.logical_cursor
             && self.logical_cursor_dimensions == other.logical_cursor_dimensions
             && self.phys_cursor == other.phys_cursor
             && self.rows == other.rows
             && self.eob_overlay_motion == other.eob_overlay_motion
+            && self.trailing_newline_ascent == other.trailing_newline_ascent
+            && self.line_number_cols == other.line_number_cols
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
             && self.window_end_record == other.window_end_record
@@ -4568,6 +4964,7 @@ impl Default for WindowDisplaySnapshot {
             header_line_height: 0,
             tab_line_height: 0,
             chrome_strings: PresentedWindowChromeStrings::default(),
+            display_strings: PresentedWindowDisplayStrings::default(),
             logical_cursor: None,
             logical_cursor_dimensions: None,
             phys_cursor: None,
@@ -4575,6 +4972,8 @@ impl Default for WindowDisplaySnapshot {
             point_rows: None,
             rows: Vec::new(),
             eob_overlay_motion: EobOverlayMotionCoverage::NotObserved,
+            trailing_newline_ascent: None,
+            line_number_cols: 0,
             buffer_modiff: None,
             layout_freshness: None,
             posn_matrix: None,
@@ -5679,6 +6078,7 @@ pub(crate) fn project_point(
     row_heights: &HashMap<i64, i64>,
 ) -> PresentationPosition {
     PresentationPosition {
+        role: point.role,
         buffer_pos: point.buffer_pos,
         x: point.x,
         body_y: body_row.body_y,
@@ -5783,8 +6183,7 @@ impl Frame {
     /// [`WindowPresentationSnapshot::LiveWindow`]. Keeping the domain attached
     /// to the snapshot prevents a hit and an unrelated boolean from drifting
     /// apart as they pass through interaction code.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn active_window_presentation(
+    pub fn active_window_presentation(
         &self,
         window: WindowId,
     ) -> Option<&WindowPresentationSnapshot> {
@@ -6342,6 +6741,41 @@ impl FrameManager {
                     .get(frame_id)
                     .is_some_and(|frame| frame.terminal_id == terminal_id)
             })
+    }
+
+    /// GNU `frame_redisplay_p` (`src/frame.c:452-491`):
+    /// - Non-TTY frames (graphical frames and `output_initial` frames, since
+    ///   GNU `is_tty_frame` at `src/dispnew.c:3491-3494` is false for
+    ///   `FRAME_INITIAL_P`) are eligible whenever `visibility.is_visible()`.
+    /// - TTY frames (including TTY child frames) are eligible only when the
+    ///   frame and every ancestor up to its root are visible and that root is
+    ///   `top_frame_on_terminal(frame.terminal_id)`.
+    pub fn frame_redisplay_p(&self, frame_id: FrameId) -> bool {
+        let Some(frame) = self.frames.get(&frame_id) else {
+            return false;
+        };
+        if frame.initial || frame.effective_window_system().is_some() {
+            return frame.visibility.is_visible();
+        }
+        let terminal = frame.terminal_id;
+        let mut current = frame_id;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            if !seen.insert(current) {
+                return false;
+            }
+            let Some(target) = self.frames.get(&current) else {
+                return false;
+            };
+            if !target.visibility.is_visible() {
+                return false;
+            }
+            if let Some(parent) = self.frame_parent_id(current) {
+                current = parent;
+            } else {
+                return self.top_frame_on_terminal(terminal) == Some(current);
+            }
+        }
     }
 
     /// Select a frame.
@@ -7039,7 +7473,12 @@ impl Frame {
             toolkit_tool_bar: ToolkitToolBar::Unallocated {
                 explicit_size_omitted: false,
             },
+            display_focus: FrameDisplayFocus::Unfocused,
+            last_mouse_glyph: None,
             tool_bar_items_packed: false,
+            garbaged: false,
+            redisplay_requested: false,
+            toolkit_scroll_bars: Vec::new(),
             compact_bar_height: 0,
             tab_bar_height: 0,
             font_pixel_size: 16.0,
@@ -7051,6 +7490,7 @@ impl Frame {
             font_ascent: 16.0,
             device_scale_factor: 1.0,
             pending_gui_resize: None,
+            tty_device_size: None,
             last_gui_resize_request_id: None,
             presentation_state: FramePresentationState::default(),
             redisplay_cache: HashMap::default(),
@@ -7239,26 +7679,56 @@ impl Frame {
         snapshot: Option<&WindowDisplaySnapshot>,
     ) -> Option<WindowPartGeometry> {
         let window = self.find_window(id)?;
-        let bounds = *window.bounds();
-        let (tab_line_height, header_line_height, mode_line_height, text_area_left_offset) =
-            snapshot.map_or((0, 0, 0, 0), |snapshot| {
-                (
-                    snapshot.tab_line_height,
-                    snapshot.header_line_height,
-                    snapshot.mode_line_height,
-                    snapshot.text_area_left_offset,
-                )
-            });
-        // GNU takes the horizontal box off the WINDOW, not off the matrix:
-        // `window_box_width (w, TEXT_AREA)` subtracts the fringes, margins,
-        // scroll bars and dividers from `w->pixel_width` (src/window.c:1439-1441).
-        // This port publishes the left part of that subtraction as
-        // `text_area_left_offset` and nothing on the right, which is exact on a
-        // terminal frame: it has no fringes, no scroll bars and no dividers, so
-        // everything between the window's left edge and its text is the LEFT
-        // MARGIN and the text runs to the window's own right edge.
+        let (
+            bounds,
+            tab_line_height,
+            header_line_height,
+            mode_line_height,
+            text_area_left_offset,
+            text_area_width,
+        ) = match snapshot {
+            Some(snapshot) if snapshot.has_materialized_regions() => {
+                let outer = snapshot.regions.outer;
+                let bounds = Rect::new(outer.x, outer.y, outer.width, outer.height);
+                let text_body = snapshot.regions.text_body;
+                let tab_h = snapshot
+                    .regions
+                    .tab_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let explicit_header_h = snapshot
+                    .regions
+                    .header_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let top_offset = (text_body.y - outer.y).round().max(0.0) as i64;
+                let header_h = if explicit_header_h > 0 || tab_h > 0 {
+                    explicit_header_h
+                } else {
+                    top_offset
+                };
+                let mode_h = snapshot
+                    .regions
+                    .mode_line
+                    .map_or(0, |r| r.height.round() as i64);
+                let left_offset = (text_body.x - outer.x).round().max(0.0) as i64;
+                let body_width = text_body.width.round().max(0.0) as i64;
+                (bounds, tab_h, header_h, mode_h, left_offset, body_width)
+            }
+            _ => {
+                let bounds = *window.bounds();
+                let (tab_h, header_h, mode_h, left_offset) =
+                    snapshot.map_or((0, 0, 0, 0), |snapshot| {
+                        (
+                            snapshot.tab_line_height,
+                            snapshot.header_line_height,
+                            snapshot.mode_line_height,
+                            snapshot.text_area_left_offset,
+                        )
+                    });
+                let body_width = (bounds.width.round() as i64 - left_offset).max(0);
+                (bounds, tab_h, header_h, mode_h, left_offset, body_width)
+            }
+        };
         let terminal = self.effective_window_system().is_none();
-        let text_area_width = (bounds.width.round() as i64 - text_area_left_offset).max(0);
         Some(WindowPartGeometry::new(
             bounds,
             tab_line_height,

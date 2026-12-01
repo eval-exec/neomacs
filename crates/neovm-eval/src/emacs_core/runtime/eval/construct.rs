@@ -2640,6 +2640,13 @@ impl Context {
             Value::symbol("handle-focus-out"),
             neovm_value::tagged::SymbolMode::Bare,
         );
+        // GNU `src/keyboard.c:14605-14606` binds `move-frame` to `handle-move-frame`.
+        list_keymap_define(
+            special_event_map,
+            Value::symbol("move-frame"),
+            Value::symbol("handle-move-frame"),
+            neovm_value::tagged::SymbolMode::Bare,
+        );
         // GNU's `dbus-event' entry (src/keyboard.c:14576-14579) is inside
         // `#ifdef HAVE_DBUS'.
         std::cfg_select! {
@@ -2851,9 +2858,14 @@ impl Context {
 /// panics loudly in production, rather than corrupting silently.
 impl Drop for Context {
     fn drop(&mut self) {
-        // A Green World's main thread ends its other threads first.
-        self.green_teardown();
-        self.green_release_seat();
+        // A Green World's main thread ends its other threads first. Skip slab
+        // access if a parallel OwnerSlabLease is still marked active (for
+        // example after `std::mem::forget(lease)` or during an unwind) so
+        // `Drop` never aliases or aborts on double-panic.
+        if !self.owner.is_parallel_lease_active() {
+            self.green_teardown();
+            self.green_release_seat();
+        }
         super::data::dynamic_module_registry::retire_dynamic_module_registry(
             &self.dynamic_module_registry,
         );

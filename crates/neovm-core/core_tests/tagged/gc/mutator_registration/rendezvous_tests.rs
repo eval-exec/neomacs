@@ -125,6 +125,7 @@ shells! {
     poison_wakes_a_restored_owner_waiting_for_peer_debt => PoisonWakesARestoredOwnerWaitingForPeerDebt,
     stop_and_unrestored_owner_refuse_instead_of_waiting_for_themselves => StopAndUnrestoredOwnerRefuseInsteadOfWaitingForThemselves,
     native_receipt_outlasts_a_gate_holder_after_the_commit => NativeReceiptOutlastsAGateHolderAfterTheCommit,
+    native_receipt_waits_out_collection_image_hold => NativeReceiptWaitsOutCollectionImageHold,
     stopped_keeper_waits_out_a_brief_gate_holder => StoppedKeeperWaitsOutABriefGateHolder,
     keeper_trace_waits_out_a_brief_gate_holder => KeeperTraceWaitsOutABriefGateHolder,
     keeper_complete_waits_out_a_brief_gate_holder => KeeperCompleteWaitsOutABriefGateHolder,

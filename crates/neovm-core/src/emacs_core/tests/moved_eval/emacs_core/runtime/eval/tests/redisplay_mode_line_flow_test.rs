@@ -64,7 +64,7 @@ fn redisplay_mode_line_exit_restores_restrictions_and_callback() {
     let roots = eval.save_specpdl_roots();
     let expected = Value::string("first mode-line exit");
     eval.push_specpdl_root(expected);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         let buffer = eval
             .edit
             .buffers
@@ -104,7 +104,9 @@ fn redisplay_mode_line_flow_force_respects_inhibit_redisplay() {
     let mut eval = context();
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1)
+    }));
     eval.set_variable("inhibit-redisplay", Value::T);
 
     eval.redisplay_with_force(true)

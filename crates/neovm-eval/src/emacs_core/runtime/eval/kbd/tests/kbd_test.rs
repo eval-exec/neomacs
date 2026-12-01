@@ -307,6 +307,30 @@ fn key_events_from_designator_decodes_event_modifier_list() {
 }
 
 #[test]
+fn key_events_from_designator_decodes_positioned_mouse_event() {
+    crate::test_utils::init_test_tracing();
+    // GNU positioned event (src/keyboard.c make_lispy_event):
+    //   (mouse-1 (WINDOW POS (X . Y) TIMESTAMP))
+    // The CAR symbol is the key event; the position data is not part of the
+    // keymap key. Before the fix the non-nil cdr was rejected as an unknown
+    // modifier, so `(key-binding (vector event))` returned nil instead of the
+    // base `mouse-1` binding (`mouse-set-point`). Decoding a positioned event
+    // must equal decoding its bare base symbol.
+    let position = Value::list(vec![
+        Value::fixnum(1),
+        Value::fixnum(1),
+        Value::cons(Value::fixnum(1), Value::fixnum(1)),
+        Value::fixnum(0),
+    ]);
+    let event = Value::cons(Value::symbol("mouse-1"), position);
+    let positioned = key_events_from_designator(&Value::vector(vec![event]))
+        .expect("positioned mouse event must decode to its base symbol");
+    let bare = key_events_from_designator(&Value::vector(vec![Value::symbol("mouse-1")]))
+        .expect("bare mouse-1 decodes");
+    assert_eq!(positioned, bare);
+}
+
+#[test]
 fn key_events_from_designator_rejects_non_array_types() {
     crate::test_utils::init_test_tracing();
     let err = key_events_from_designator(&Value::fixnum(1)).expect_err("int should fail");

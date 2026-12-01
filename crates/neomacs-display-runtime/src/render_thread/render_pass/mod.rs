@@ -74,6 +74,63 @@ struct RenderedFrameSurface {
     output: wgpu::SurfaceTexture,
     frame: crate::core::frame_glyphs::FrameGlyphBuffer,
     projection: Option<neomacs_display_protocol::InteractionProjection>,
+    last_presented_frame: neomacs_display_protocol::LastPresentedFrameSummary,
+}
+
+/// Build the inline `Copy` summary of the last-presented render-thread state
+/// that this render pass is about to hand to `queue().present(...)`.
+///
+/// Captures ONLY the render-thread state not owned by `neomacs::cursor_geometry`
+/// (monotonic present sequence, composition strategy, scale/surface size,
+/// blink/visibility/inverse-video, smooth-cursor animation override, and
+/// input-scroll prediction). Zero heap allocation; committed onto
+/// `GuiFrameRenderState` only after `queue().present(...)`.
+fn build_last_presented_frame_summary(
+    render: &GuiFrameRenderState,
+    native: &GuiFrameNativeWindowState,
+    frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
+    inputs: &FrameDrawInputs<'_>,
+    cursor_visible: bool,
+    render_path: neomacs_display_protocol::PresentedRenderPath,
+    next_frame_seq: u64,
+) -> neomacs_display_protocol::LastPresentedFrameSummary {
+    let (surface_width, surface_height) = native.content_size();
+    let input_scroll_proj = render.compositor.input_scroll.staged_projection();
+    let input_scroll_active = render.compositor.input_scroll.active();
+    let input_scroll_offset = input_scroll_proj.map_or(0.0, |(_, offset)| offset);
+    let active = frame.active_cursor();
+    let animated_cursor_rect = active.and_then(|c| match inputs.root_animated_cursor {
+        Some(anim) if anim.window_id == c.window_id => {
+            Some(neomacs_display_protocol::DisplayDebugRect::from_array([
+                anim.x,
+                anim.y,
+                anim.width,
+                anim.height,
+            ]))
+        }
+        _ => None,
+    });
+    neomacs_display_protocol::LastPresentedFrameSummary {
+        presentation_id: frame.presentation_id,
+        frame_seq: next_frame_seq,
+        render_path,
+        scale_factor: native.scale_factor,
+        surface_width,
+        surface_height,
+        logical_width: frame.width,
+        logical_height: frame.height,
+        has_active_cursor: active.is_some(),
+        cursor_visible,
+        blink_enabled: render.cursor.blink_enabled,
+        inverse_video_active: cursor_visible
+            && active.is_some_and(|c| {
+                matches!(c.style, neomacs_display_protocol::CursorStyle::FilledBox)
+            }),
+        is_animating: render.cursor.animating,
+        animated_cursor_rect,
+        input_scroll_active,
+        input_scroll_offset,
+    }
 }
 
 /// The inputs one frame's content draw needs that are fixed for the whole
@@ -97,10 +154,29 @@ struct FrameDrawInputs<'a> {
     toolbar: &'a ToolbarResources,
 }
 
+/// Pure native-window draw metadata needed by render-pass strategies without
+/// holding a live winit window or swapchain surface.
+#[derive(Clone, Copy)]
+pub(super) struct NativeDrawContext<'a> {
+    pub(super) content_size: (u32, u32),
+    pub(super) scale_factor: f64,
+    pub(super) chrome: &'a super::state::WindowChrome,
+}
+
+impl<'a> NativeDrawContext<'a> {
+    pub(super) fn from_native(native: &'a GuiFrameNativeWindowState) -> Self {
+        Self {
+            content_size: native.content_size(),
+            scale_factor: native.scale_factor,
+            chrome: &native.chrome,
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_frame_window_contents(
     renderer: &mut WgpuRenderer,
-    native: &GuiFrameNativeWindowState,
+    native: NativeDrawContext<'_>,
     render: &mut GuiFrameRenderState,
     surface_view: &wgpu::TextureView,
     frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
@@ -108,6 +184,20 @@ fn render_frame_window_contents(
     cursor_visible: bool,
     include_overlays: bool,
 ) -> Result<(), FrameRenderFailure> {
+    // A disabled effect family can never drain through its own emit -- every
+    // emit returns early when its config is disabled, before it would have
+    // drained anything -- so its state would freeze and the `needs_redraw`
+    // poll below would keep demanding frames at the animation rate forever
+    // (#857). Release that state once per presented frame, before the draw
+    // that the poll then reads.
+    //
+    // The effective config, not `renderer.effects`: the emits below read
+    // `effective_phys_cursor_effects`, and a per-window cursor profile can
+    // enable a family the global config disables.
+    render
+        .compositor
+        .renderer_effects
+        .release_disabled(frame.effective_phys_cursor_effects(&renderer.effects));
     scene::render_frame_root_glyphs(
         renderer,
         render,
@@ -411,6 +501,7 @@ fn render_frame_window_contents_reserved(
     let mouse_pos = render
         .root_frame_point_from_surface(render.mouse_pos.0, render.mouse_pos.1)
         .unwrap_or((-1.0, -1.0));
+    let native_draw = NativeDrawContext::from_native(native);
     if retained_static::is_eligible(compositor_only_hint, &pane_blits, render) {
         render.begin_presentable_render(RenderWork::CompositeOnly {
             layers: LayerMask::CURSOR_EFFECTS,
@@ -418,7 +509,7 @@ fn render_frame_window_contents_reserved(
         let hovered_scroll_bar = render.hovered_scroll_bar(&frame);
         let draw_result = retained_static::draw(
             renderer,
-            native,
+            native_draw,
             render,
             &composition_view,
             &frame,
@@ -449,6 +540,16 @@ fn render_frame_window_contents_reserved(
                 render.applied_frame_alpha,
             );
         }
+        let next_frame_seq = render.presented_frame_seq.wrapping_add(1);
+        let last_presented_frame = build_last_presented_frame_summary(
+            render,
+            native,
+            &frame,
+            &inputs,
+            cursor_visible,
+            neomacs_display_protocol::PresentedRenderPath::RetainedStatic,
+            next_frame_seq,
+        );
         renderer.set_scale_factor(old_scale_factor);
         renderer.resize(old_width, old_height);
         // Forwarded, not discarded. Eligibility requires only that this frame
@@ -463,6 +564,7 @@ fn render_frame_window_contents_reserved(
             output,
             frame,
             projection: pane_projection,
+            last_presented_frame,
         });
     }
 
@@ -481,7 +583,7 @@ fn render_frame_window_contents_reserved(
         Some(composition) => full_render::through_composition_ring(
             &acquired,
             renderer,
-            native,
+            native_draw,
             render,
             composition,
             &composition_view,
@@ -494,13 +596,14 @@ fn render_frame_window_contents_reserved(
         None => full_render::onto_target(
             &acquired,
             renderer,
-            native,
+            native_draw,
             render,
             &composition_view,
             &mut frame,
             &inputs,
             cursor_visible,
             feature_plan.accept_derived_effects,
+            frame_post_active,
         ),
     };
     if let Err(error) = draw_result {
@@ -527,12 +630,28 @@ fn render_frame_window_contents_reserved(
             render.applied_frame_alpha,
         );
     }
+    let render_path = if render.compositor.input_scroll.active() {
+        neomacs_display_protocol::PresentedRenderPath::RetainedScroll
+    } else {
+        neomacs_display_protocol::PresentedRenderPath::FullRender
+    };
+    let next_frame_seq = render.presented_frame_seq.wrapping_add(1);
+    let last_presented_frame = build_last_presented_frame_summary(
+        render,
+        native,
+        &frame,
+        &inputs,
+        cursor_visible,
+        render_path,
+        next_frame_seq,
+    );
     renderer.set_scale_factor(old_scale_factor);
     renderer.resize(old_width, old_height);
     Ok(RenderedFrameSurface {
         output,
         frame,
         projection: pane_projection,
+        last_presented_frame,
     })
 }
 

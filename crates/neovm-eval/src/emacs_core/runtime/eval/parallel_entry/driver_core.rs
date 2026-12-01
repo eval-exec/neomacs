@@ -36,10 +36,12 @@ use std::fmt::Debug;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
-/// How long one stop attempt waits for its owners before the keeper warns
-/// and serves its inbox, and how long a contended gate is retried before the
-/// call gives up. Neither poisons.
+/// How long a contended gate is retried before the call gives up. Does not poison.
 pub(crate) const CONTENTION_BOUND: Duration = Duration::from_secs(60);
+
+/// Production per-stop overdue warning threshold (E7-P D3): warn once per
+/// standing stop epoch after 5 seconds without poisoning the era.
+pub(crate) const STOP_OVERDUE_BOUND: Duration = Duration::from_secs(5);
 
 /// One bounded stop attempt, as the era reports it.
 pub(crate) enum Attempt<S, P> {
@@ -204,6 +206,20 @@ pub(crate) enum CollectRefusal {
     Poisoned,
 }
 
+/// Result of [`KeeperMsg::IdleQuery`] (E5.3 D8 / L6.7b QD2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IdleStatus {
+    /// A turn is out, a request is queued, a collection is requested, or the
+    /// ring HEAD is held for a collecting owner.
+    Busy,
+    /// Between stops with an empty ring, no pending collection, and no held
+    /// HEAD. `enrolled_owners` is the number of live enrolled parallel owners
+    /// (`Driver::owners.len()`) so `Control` can confirm every enrolled owner
+    /// is accounted for in its deadlock-wait set without `owners.is_empty()`
+    /// blocking D8 mixed deadlocks.
+    Idle { enrolled_owners: usize },
+}
+
 /// Owner or Baton group -> keeper. One inbox, so each sender's messages
 /// arrive in the order it sent them.
 pub(crate) enum KeeperMsg<Receipt, Returned, Ticket, Reason, WorldReturned, Report> {
@@ -242,19 +258,17 @@ pub(crate) enum KeeperMsg<Receipt, Returned, Ticket, Reason, WorldReturned, Repo
     Collect {
         reply: Option<mpsc::SyncSender<Result<Report, CollectRefusal>>>,
     },
-    /// The Baton group found no runnable thread (L6.7b b4, lead #14147 QD2):
-    /// may it report a deadlock? REPLY gets `true` only when the keeper is
-    /// between stops with no live parallel owner, nothing queued and no
-    /// collection asked for. Any other state answers `false`: a missed
-    /// verdict is acceptable, a false one never is.
-    ///
-    /// "Live parallel owner" means an owner enrolled with this driver and
-    /// not exited. A mutator registered with the era but never enrolled is
-    /// invisible to the query. Accepted limitation (lead #14206): any
-    /// enrolled owner blocks the verdict, so a deadlock between Baton
-    /// waiters and a live owner that never wakes them is a silent hang, not
-    /// a reported deadlock.
-    IdleQuery { reply: mpsc::SyncSender<bool> },
+    /// Deadlock-idle query (L6.7b QD2, extended by E5.3 D8): REPLY gets
+    /// [`IdleStatus::Idle`] when the keeper is between stops with nothing
+    /// queued, no collection requested, and no held ring HEAD, carrying
+    /// `enrolled_owners` so `Control` can verify under its lock (before and
+    /// after) that every enrolled parallel owner is in a deadlock wait with no
+    /// pending wake. Any other state answers [`IdleStatus::Busy`].
+    IdleQuery { reply: mpsc::SyncSender<IdleStatus> },
+    /// Wake the driver between stops (or raise the group's `ring_waiter` word
+    /// while a World turn is out) so the keeper's `between_stops_hook` can
+    /// enroll newly admitted opt-in owners strictly between stops (E6-P.4).
+    Wake,
 }
 
 /// How a lent turn ended: the Baton group's interval (L6.7b b5) or an
@@ -430,6 +444,15 @@ impl<WorldTurn> GroupLink<WorldTurn> {
     pub(crate) fn into_parts(self) -> (mpsc::Receiver<GroupMsg<WorldTurn>>, sync::Arc<RingWaiter>) {
         (self.world, self.waiter)
     }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test() -> Self {
+        let (_tx, world) = mpsc::channel();
+        Self {
+            world,
+            waiter: sync::Arc::new(RingWaiter::new()),
+        }
+    }
 }
 
 impl RingWaiter {
@@ -484,12 +507,26 @@ pub(crate) struct Driver<'o, O: KeeperOps> {
     /// with no gate holder seen, ends as a self-wait.
     contention_bound: Duration,
     pending_observer: Option<PendingObserver<'o, O::Pending>>,
+    /// Optional keeper-thread callback invoked strictly between stops (never
+    /// while a stop or ticket lend is active), used by E6-P.4 to dynamically
+    /// register and enroll newly admitted opt-in parallel owners.
+    #[allow(clippy::type_complexity)]
+    between_stops_hook: Option<Box<dyn FnMut(&mut Driver<'o, O>) + 'o>>,
+    /// Set when `KeeperMsg::Wake` arrives inside a stop so the current
+    /// `serve_group`/`serve_owner` breaks out of the stop and lets
+    /// `run_between_stops_hook` enroll pending owners promptly.
+    wake_pending: bool,
+    /// Count of parallel owners currently inside `ChannelPort::publish()`
+    /// (`leave_native()` / `publish_native_owner()`) before their
+    /// `KeeperMsg::Request` reaches `inbox` (`E6-P.4` level-triggered Dekker
+    /// pair with `KeeperMsg::Wake` so a `Wake` consumed between stops cannot
+    /// strand `leave_native()` behind a new Baton-group stop).
+    publishing_owners: sync::Arc<sync::atomic::AtomicUsize>,
+    /// Test-visible count of `tracing::warn!` stop-overdue emissions (E7-P D3).
+    #[cfg(test)]
+    overdue_warnings: sync::Arc<sync::atomic::AtomicUsize>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no production spawner until E6-P admission")
-)]
 impl<'o, O: KeeperOps> Driver<'o, O> {
     pub(crate) fn new(ops: O, inbox: mpsc::Receiver<MsgOf<O>>) -> Self {
         Self {
@@ -501,9 +538,51 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             collect_requested: false,
             collect_waiters: Vec::new(),
             head_hold: None,
-            stop_bound: CONTENTION_BOUND,
+            stop_bound: STOP_OVERDUE_BOUND,
             contention_bound: CONTENTION_BOUND,
             pending_observer: None,
+            between_stops_hook: None,
+            wake_pending: false,
+            publishing_owners: sync::Arc::new(sync::atomic::AtomicUsize::new(0)),
+            #[cfg(test)]
+            overdue_warnings: sync::Arc::new(sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stop_bound_for_test(&self) -> Duration {
+        self.stop_bound
+    }
+
+    #[cfg(test)]
+    pub(crate) fn overdue_warnings_counter(&self) -> sync::Arc<sync::atomic::AtomicUsize> {
+        sync::Arc::clone(&self.overdue_warnings)
+    }
+
+    /// Share the level-triggered `publishing_owners` counter with enrolled
+    /// parallel owners' [`ChannelPort`]s (`E6-P.4`).
+    pub(crate) fn publishing_owners_counter(&self) -> sync::Arc<sync::atomic::AtomicUsize> {
+        sync::Arc::clone(&self.publishing_owners)
+    }
+
+    /// Whether any parallel owner is currently inside the Dekker-protected
+    /// `ChannelPort::publish()` -> `KeeperMsg::Request` window (`E6-P.4`).
+    fn has_publishing_owners(&self) -> bool {
+        self.publishing_owners.load(sync::atomic::Ordering::SeqCst) > 0
+    }
+
+    /// Install a callback invoked strictly between stops so the keeper thread
+    /// can register and enroll newly admitted opt-in owners safely (E6-P.4).
+    pub(crate) fn with_between_stops_hook(mut self, hook: impl FnMut(&mut Self) + 'o) -> Self {
+        self.between_stops_hook = Some(Box::new(hook));
+        self
+    }
+
+    fn run_between_stops_hook(&mut self) {
+        self.wake_pending = false;
+        if let Some(mut hook) = self.between_stops_hook.take() {
+            hook(self);
+            self.between_stops_hook = Some(hook);
         }
     }
 
@@ -511,6 +590,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
     #[cfg(test)]
     pub(crate) fn contention_bound(mut self, bound: Duration) -> Self {
         self.contention_bound = bound;
+        self
+    }
+
+    /// Shorten each stop attempt to BOUND without installing an observer
+    /// (used in tests for E7-P D3's 100ms test threshold).
+    #[cfg(test)]
+    pub(crate) fn with_stop_bound(mut self, bound: Duration) -> Self {
+        self.stop_bound = bound;
         self
     }
 
@@ -573,6 +660,7 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
     /// break poisons the era.
     pub(crate) fn run(mut self) -> EndOf<O> {
         loop {
+            self.run_between_stops_hook();
             if !self.stop_due() {
                 match self.inbox.recv() {
                     Ok(message) => {
@@ -592,6 +680,7 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                     return self.poison(breach);
                 }
             }
+            self.run_between_stops_hook();
             if self.stop_due()
                 && let Err(breach) = self.serve_stop()
             {
@@ -646,11 +735,27 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                 Ok(())
             }
             KeeperMsg::IdleQuery { reply } => {
-                let idle = self.owners.is_empty()
-                    && self.queued_len() == 0
+                // Enroll any pending opt-in owners strictly between stops
+                // BEFORE sampling `self.owners.len()` for E5.3 D8 deadlock
+                // verification, so a freshly admitted spawn cannot hide behind
+                // a stale `enrolled_owners` count.
+                self.run_between_stops_hook();
+                let status = if self.queued_len() == 0
                     && !self.collect_requested
-                    && self.head_hold.is_none();
-                let _ = reply.try_send(idle);
+                    && self.head_hold.is_none()
+                    && !self.has_publishing_owners()
+                {
+                    IdleStatus::Idle {
+                        enrolled_owners: self.owners.len(),
+                    }
+                } else {
+                    IdleStatus::Busy
+                };
+                let _ = reply.try_send(status);
+                Ok(())
+            }
+            KeeperMsg::Wake => {
+                self.run_between_stops_hook();
                 Ok(())
             }
         }
@@ -770,12 +875,30 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
     /// a slow owner delays the turn and poisons nothing.
     fn take_stop(&mut self) -> Result<O::Stopped, BreachOf<O>> {
         let mut contended: Option<Backoff> = None;
+        let mut overdue_retries: usize = 0;
         loop {
             match self.ops.stop_within(self.stop_bound) {
                 Ok(Attempt::Stopped(stopped)) => return Ok(stopped),
                 Ok(Attempt::Pending(pending)) => {
                     contended = None;
-                    tracing::warn!(?pending, "keeper stop overdue");
+                    overdue_retries = overdue_retries.saturating_add(1);
+                    if overdue_retries == 1 {
+                        #[cfg(test)]
+                        self.overdue_warnings
+                            .fetch_add(1, sync::atomic::Ordering::Relaxed);
+                        tracing::warn!(
+                            ?pending,
+                            bound = ?self.stop_bound,
+                            "keeper stop overdue"
+                        );
+                    } else {
+                        tracing::debug!(
+                            ?pending,
+                            retries = overdue_retries,
+                            bound = ?self.stop_bound,
+                            "keeper stop still pending"
+                        );
+                    }
                     while let Ok(message) = self.inbox.try_recv() {
                         self.between_stops(message)?;
                     }
@@ -945,6 +1068,9 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             }
         };
         match end {
+            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
+                Ok(Step::End(batch))
+            }
             IntervalEnd::Done => Ok(Step::Next(batch)),
             // L6.7c (c): the owner's ticket is retired, so this stop lends
             // nothing more, and the HEAD waits for the owner's next request.
@@ -981,9 +1107,15 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         let (turn, held) = batch
             .lend_world()
             .map_err(|CustodyRefused| Breach::Custody)?;
-        // A client already waiting behind the group's grant ends the
-        // interval at its first switch point (QB2).
-        self.set_waiter(!self.queued.is_empty() || self.collect_requested);
+        // A client already waiting behind the group's grant (or an owner
+        // currently publishing in `ChannelPort`) ends the interval at its
+        // first switch point (QB2 / E6-P.4 Dekker pair).
+        self.set_waiter(
+            !self.queued.is_empty()
+                || self.collect_requested
+                || self.wake_pending
+                || self.has_publishing_owners(),
+        );
         if self.send_group(GroupMsg::World { turn, epoch }).is_err() {
             // The bounced message drops the turn, and `held` drops the stop
             // with the breach.
@@ -998,6 +1130,9 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
+            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
+                Ok(Step::End(batch))
+            }
             IntervalEnd::Done => Ok(Step::Next(batch)),
             // b5 (QB3): the group's turn is retired, so it goes back at the
             // HEAD; this stop lends nothing more, and the next one collects
@@ -1063,9 +1198,16 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                     self.queue_collect(reply);
                     self.set_waiter(true);
                 }
-                // A turn is out, so the group cannot be idle (QD2).
+                // A turn is out, so the group cannot be idle (QD2 / D8).
                 KeeperMsg::IdleQuery { reply } => {
-                    let _ = reply.try_send(false);
+                    let _ = reply.try_send(IdleStatus::Busy);
+                }
+                // Pending owner enrollment: raise `ring_waiter` and break out
+                // of the stop once the group returns so `run_between_stops_hook`
+                // enrolls the owner strictly between stops (E6-P.4).
+                KeeperMsg::Wake => {
+                    self.wake_pending = true;
+                    self.set_waiter(true);
                 }
             }
         }
@@ -1133,9 +1275,12 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                     return Err(Breach::GroupAbandoned { cause });
                 }
                 KeeperMsg::Collect { reply } => self.queue_collect(reply),
-                // An owner's turn is out, so the group cannot be idle (QD2).
+                // An owner's turn is out, so the group cannot be idle (QD2 / D8).
                 KeeperMsg::IdleQuery { reply } => {
-                    let _ = reply.try_send(false);
+                    let _ = reply.try_send(IdleStatus::Busy);
+                }
+                KeeperMsg::Wake => {
+                    self.wake_pending = true;
                 }
             }
         }

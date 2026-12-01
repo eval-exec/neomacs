@@ -139,13 +139,32 @@ impl Mutator<'_> {
         }
         // The publication has committed: this owner is NativeStopped with its
         // image and root lease installed, so a caller's retry of this whole
-        // call is refused. A contended gate or entry lock is transient here;
-        // the receipt read retries it, as the publication's commit loop does.
+        // call is refused. A contended gate or entry lock — or a concurrent
+        // world-stopped collection (`Phase::Tracing`) whose `ImageSession::take`
+        // temporarily holds `state.image` out until `ImageSession::restore` —
+        // is transient here; the receipt read retries it, as the publication's
+        // commit loop does.
         let identity = loop {
             let attempt = (|| {
                 let gate = self.registry.lock()?;
                 if !self.protocol.participating {
                     return Err(RendezvousError::Publication);
+                }
+                if matches!(
+                    gate.rendezvous.phase,
+                    super::super::rendezvous::control::Phase::Tracing(_)
+                ) && gate.rendezvous.live().is_ok()
+                    && !self.registry.park.poisoned.load(Ordering::Acquire)
+                {
+                    let state = entry_state(&self.entry)?;
+                    if state.phase == EntryPhase::Published
+                        && state.rendezvous.mode == Mode::NativeStopped
+                        && !state.rendezvous.retiring
+                        && !self.entry.cancelled_start.load(Ordering::Acquire)
+                        && state.image.is_none()
+                    {
+                        return Err(RendezvousError::Busy);
+                    }
                 }
                 current_native(self.registry, &gate, &self.entry, self.thread)
             })();

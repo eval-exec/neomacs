@@ -158,6 +158,7 @@ pub enum CollectionCase {
     ShouldCollectStoppedCountsKeeperHeapSerialDebt,
     PrepareFinishFoldsSerialFactsAndYoungShellWithoutCollection,
     SwappedEntryImageBetweenNonGenerationalErasFailsClosedAtCollectStopped,
+    ShouldCollectStoppedSkipsActivatedStartingStoppedPeerUnderStop,
 }
 
 impl CollectionCase {
@@ -175,6 +176,7 @@ impl CollectionCase {
         Self::ShouldCollectStoppedCountsKeeperHeapSerialDebt,
         Self::PrepareFinishFoldsSerialFactsAndYoungShellWithoutCollection,
         Self::SwappedEntryImageBetweenNonGenerationalErasFailsClosedAtCollectStopped,
+        Self::ShouldCollectStoppedSkipsActivatedStartingStoppedPeerUnderStop,
     ];
 }
 
@@ -267,6 +269,12 @@ pub(crate) fn run_collection_test<K, W>(
             swapped_entry_image_between_non_generational_eras_fails_closed_at_collect_stopped(
                 graph_era,
                 empty_nested_era,
+                world_roots,
+            );
+        }
+        CollectionCase::ShouldCollectStoppedSkipsActivatedStartingStoppedPeerUnderStop => {
+            should_collect_stopped_skips_activated_starting_stopped_peer_under_stop(
+                graph_pair_era,
                 world_roots,
             );
         }
@@ -1237,5 +1245,99 @@ fn swapped_entry_image_between_non_generational_eras_fails_closed_at_collect_sto
             era_a.finish().unwrap_err().reason,
             RegistrationError::Poisoned
         );
+    });
+}
+
+/// P0 regression (E8-P.3 2-owner GEN1 hang on main 61b6552a73):
+/// When Owner 2 calls `MutatorPermit::activate()` while the keeper is already
+/// holding a stop (`Phase::Tracing`), `activate()` sets
+/// `state.phase = EntryPhase::Running` and `mode = Mode::StartingStopped` with
+/// `image = None` and `!frozen`. `StoppedSummaries::under_stop` (called by
+/// `EraCore::should_collect_stopped`) MUST skip that activated
+/// `StartingStopped` peer rather than returning `Busy` — otherwise the keeper
+/// spins in `retry_busy(should_collect)` while Owner 2 spins in
+/// `publish_native_owner` waiting for `complete()`/`finish_debt()` to promote
+/// it from `StartingStopped` to `Running`.
+fn should_collect_stopped_skips_activated_starting_stopped_peer_under_stop<K, W>(
+    graph_pair_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, (Graph, Graph))),
+    mut world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: FnMut(
+        &K,
+        &mut AllStopped<'_>,
+        &mut Vec<crate::tagged::value::TaggedValue>,
+    ) -> Result<Vec<*mut *mut crate::tagged::header::MarkerObj>, RendezvousError>,
+{
+    graph_pair_era(&mut |era, (survivor, garbage)| {
+        let permit1 = era.register(811, 1).unwrap();
+        let permit2 = era.register(812, 1).unwrap();
+        let mut owner1 = permit1.activate(era.heap_identity(), 811).unwrap();
+        owner1
+            .enter_native(std::slice::from_ref(&survivor.0))
+            .unwrap();
+        drop(garbage.0);
+
+        // Keeper enters `Phase::Tracing(1)` with `frozen = [owner1]`.
+        let mut stopped = era.stop().unwrap();
+
+        // Owner 2 activates DURING `Phase::Tracing(1)` on its own thread:
+        // `token.rs::activate` sets `state.phase = EntryPhase::Running`,
+        // `state.rendezvous.mode = Mode::StartingStopped`, `image = None`.
+        let heap_id = era.heap_identity();
+        let mut owner2 = permit2.activate(heap_id, 812).unwrap();
+        assert_eq!(
+            owner2.enter_native(&[]),
+            Err(RendezvousError::Busy),
+            "StartingStopped owner cannot publish until the active stop completes"
+        );
+
+        // Before the fix, `stopped.summaries()` and `should_collect_stopped`
+        // returned `Busy` here, causing a circular deadlock with Owner 2.
+        let census = stopped
+            .summaries()
+            .expect("activated StartingStopped peer outside frozen must be skipped under stop")
+            .census()
+            .expect("census must succeed");
+        assert_eq!(
+            census.entries, 2,
+            "census must include entry 0 + frozen owner1 and skip activated StartingStopped owner2"
+        );
+        assert_eq!(
+            era.should_collect_stopped(&mut stopped),
+            Ok(false),
+            "should_collect_stopped must return Ok(false), not Busy"
+        );
+
+        // Charge debt past threshold and run a real major collection with the
+        // activated StartingStopped peer present.
+        let threshold = era.gc_threshold_for_test(&stopped).unwrap();
+        era.charge_serial_bytes_for_test(&stopped, threshold)
+            .unwrap();
+        assert_eq!(era.should_collect_stopped(&mut stopped), Ok(true));
+        // SAFETY: `world_roots` walks the canonical World root set.
+        let report = unsafe { era.collect_requested(&mut stopped, &mut world_roots) }.unwrap();
+        assert!(report.major);
+        assert_eq!(report.frozen_owners, 1);
+        assert_owned(&era, &stopped, &survivor.1, true);
+        assert_owned(&era, &stopped, &garbage.1, false);
+        assert_eq!(era.should_collect_stopped(&mut stopped), Ok(false));
+
+        // Completing the stop runs `finish_debt`, promoting Owner 2 from
+        // `Mode::StartingStopped` to `Mode::Running`.
+        complete(stopped);
+
+        owner2
+            .enter_native(&[])
+            .expect("Owner 2 must become publishable once stop completes");
+        owner2.leave_native().unwrap();
+        retire(owner2);
+
+        owner1.leave_native().unwrap();
+        retire(owner1);
+        drop(survivor.0);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
     });
 }

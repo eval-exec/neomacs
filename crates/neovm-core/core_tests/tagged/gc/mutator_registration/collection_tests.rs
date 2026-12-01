@@ -191,6 +191,7 @@ shells! {
     should_collect_stopped_counts_keeper_heap_serial_debt => ShouldCollectStoppedCountsKeeperHeapSerialDebt,
     prepare_finish_folds_serial_facts_and_young_shell_without_collection => PrepareFinishFoldsSerialFactsAndYoungShellWithoutCollection,
     swapped_entry_image_between_non_generational_eras_fails_closed_at_collect_stopped => SwappedEntryImageBetweenNonGenerationalErasFailsClosedAtCollectStopped,
+    should_collect_stopped_skips_activated_starting_stopped_peer_under_stop => ShouldCollectStoppedSkipsActivatedStartingStoppedPeerUnderStop,
 }
 
 #[test]

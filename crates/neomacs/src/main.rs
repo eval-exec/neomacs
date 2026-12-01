@@ -117,6 +117,7 @@ pub(crate) mod frame_layout;
 mod gc_memory_allocator;
 mod image_catalog;
 mod input_bridge;
+mod zygote;
 use input_bridge::publication::{InputPublisher, InputRoute, PrimaryInputPublisher};
 use neomacs_display_runtime::tty_input::Publication;
 use neovm_core::window::DisplayFrameExt;
@@ -174,10 +175,7 @@ use neomacs_layout_engine::font::metrics::{FontMetricsService, SelectedFontInfo}
 use neomacs_layout_engine::font::sizing::{
     FontSizing, FrameFontScalePolicy, ResolvedFrameFontScale, resolve_frame_font_scale,
 };
-use neomacs_layout_engine::gui_chrome::{
-    collect_gui_menu_bar_items_for_frame, collect_gui_tool_bar_items_for_frame,
-    compact_bar_mode_enabled,
-};
+use neomacs_layout_engine::gui_chrome::compact_bar_mode_enabled;
 #[cfg(feature = "video")]
 use neomacs_video_model::{InitialPlayback, LoopMode, VideoSource};
 use neomacs_video_model::{PlaybackAction, VideoOpenRequest};
@@ -1083,12 +1081,15 @@ fn startup_dimensions(
             // chrome up front — otherwise the scroll bar/fringes eat into the columns
             // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
             //
-            // Observed GNU `(frame-height)` is one LESS than its nominal geometry
-            // rows — deterministic, not a WM trim: `-g 80x35`->34, `-g 80x36`->35,
-            // `-g 80x40`->39, and the default (== -g 80x36) nets 35. GNU's default
-            // GUI frame is therefore 80x35 of *counted* text; match that observable.
+            // The text grid is 36 lines, minibuffer included: frame.c
+            // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
+            // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
+            // pinned 31.1 oracle under the GUI test harness reports
+            // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
+            // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
+            // run on a live desktop, whose window manager can trim the frame.
             let cols = 80u32;
-            let text_rows = 35u32;
+            let text_rows = 36u32;
             // Side chrome the layout reserves outside the text columns: the
             // default vertical scroll bar plus the two 8px fringes.  GNU's
             // gui_figure_window_size adds FRAME_SCROLL_BAR_AREA_WIDTH, the
@@ -1505,6 +1506,8 @@ struct PrimaryWindowDisplayHost {
     primary_frame: PrimaryFrame,
     gui_startup: Option<GuiStartupParameters>,
     last_window_titles: Mutex<HashMap<neovm_core::window::FrameId, LispString>>,
+    last_geometry_hints:
+        Mutex<HashMap<neovm_core::window::FrameId, neovm_core::window::GuiFrameGeometryHints>>,
     display_identity: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     font_metrics: Option<FontMetricsService>,
     font_entities: FontEntityCatalog,
@@ -1991,6 +1994,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 "failed to finalize initial GUI frame",
             )?;
         }
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         startup.publisher.complete(
             neomacs_display_runtime::render_thread::InitialWindowPreparation {
                 size: neomacs_display_runtime::render_thread::InitialWindowSize {
@@ -2013,6 +2020,43 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.resources.set_ns_resource(name, value);
     }
 
+    #[cfg(target_os = "macos")]
+    fn ns_hide_application(&mut self, action: neomacs_display_protocol::NsApplicationHideAction) {
+        if let Err(err) = self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsHideApplication { action }),
+            "failed to send NS application hide action",
+        ) {
+            tracing::warn!("{err}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_read_file_name(
+        &mut self,
+        request: &neomacs_display_protocol::NsFilePanelRequest,
+    ) -> Result<Option<String>, String> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsRunFilePanel {
+                request: request.clone(),
+                reply: reply_tx,
+            }),
+            "failed to open NS file panel",
+        )?;
+        reply_rx
+            .recv()
+            .map_err(|err| format!("failed to receive NS file panel result: {err}"))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn ns_show_panel(&mut self, panel: neomacs_display_protocol::NsPanelKind) {
+        if let Err(err) = self.send_render_command(
+            RenderCommand::Window(WindowCommand::NsShowPanel { panel }),
+            "failed to show NS panel",
+        ) {
+            tracing::warn!("{err}");
+        }
+    }
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);
     }
@@ -2120,6 +2164,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
             .insert(request.frame_id, request.title);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         Ok(())
     }
 
@@ -2243,6 +2291,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| format!("failed to forget GUI frame title: {err}"))?
             .remove(&frame_id);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to forget GUI frame geometry hints: {err}"))?
+            .remove(&frame_id);
         let frame = if self.primary_frame.id() == Some(frame_id) {
             if let Some(startup) = self.gui_startup.as_mut()
                 && startup.publisher.is_waiting()
@@ -2345,10 +2397,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             // Resize requests carry geometry; a staged fullscreen change
             // remains part of this constructor until Lisp finalizes it.
             let fullscreen = request.fullscreen.or(pending.fullscreen);
+            let hints = request.geometry_hints;
+            let frame_id = request.frame_id;
             *pending = GuiFrameHostRequest {
                 fullscreen,
                 ..request
             };
+            self.last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+                .insert(frame_id, hints);
             return Ok(());
         }
         let frame = if self.primary_frame.id() == Some(request.frame_id) {
@@ -2373,6 +2431,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             }),
             "failed to resize GUI frame",
         )?;
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
         Ok(())
     }
 
@@ -2383,7 +2445,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     ) -> Result<(), String> {
         if let Some(request) = self.pending_primary_request_mut(frame_id) {
             request.geometry_hints = geometry_hints;
+            self.last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+                .insert(frame_id, geometry_hints);
             return Ok(());
+        }
+        {
+            let mut cached_hints = self
+                .last_geometry_hints
+                .lock()
+                .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?;
+            if cached_hints
+                .get(&frame_id)
+                .is_some_and(|cached| *cached == geometry_hints)
+            {
+                return Ok(());
+            }
+            cached_hints.insert(frame_id, geometry_hints);
         }
         let frame = self.frame_ref_for_gui_frame(frame_id);
         self.send_render_command(
@@ -2657,16 +2736,26 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let requested_family_storage = request.face.family_runtime_string_owned();
         let requested_family = requested_family_storage.as_deref().unwrap_or("Monospace");
+        let requested_foundry = request
+            .face
+            .foundry
+            .as_ref()
+            .and_then(|value| value.as_lisp_string())
+            .map(|value| neovm_core::emacs_core::emacs_char::to_utf8_lossy(value.as_bytes()));
         let requested_weight = request
             .face
             .weight
             .unwrap_or(FontWeight::NORMAL)
             .css_weight();
-        let requested_italic = request
+        let requested_slant = request
             .face
             .slant
-            .map(|slant| slant.is_italic())
-            .unwrap_or(false);
+            .unwrap_or(neovm_core::face::FontSlant::Normal);
+        let requested_width = request
+            .face
+            .width
+            .unwrap_or(neovm_core::face::FontWidth::Normal);
+        let requested_italic = requested_slant.is_italic();
         let font_size = self.font_sizing.font_size_px_for_face(&request.face);
         let selected = self
             .synchronized_font_metrics()
@@ -2680,7 +2769,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     request.frame_id.0,
                     request.realized_face_id,
                     request.realized_face_epoch,
-                ),
+                )
+                .with_foundry(requested_foundry.as_deref())
+                .with_slant(requested_slant)
+                .with_width(requested_width),
             );
         tracing::debug!(
             target: "neomacs::font_at",
@@ -2952,6 +3044,29 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         request: FontEntityMetricsRequest,
     ) -> Result<Option<ResolvedFontEntityMetrics>, String> {
         let pixel_size = self.font_sizing.font_opening_size_px(request.size).get();
+        let fallback_weight = request.weight.map(|weight| weight.css_weight());
+        if let Some(matched) = request
+            .handle
+            .and_then(|handle| self.font_entities.get(handle).cloned())
+            && let Some(metrics) = self
+                .synchronized_font_metrics()
+                .open_platform_entity_metrics(&matched, pixel_size, fallback_weight)
+        {
+            let file = matched.file_path().map(LispString::from_utf8);
+            let capability = match &matched.asset {
+                neomacs_display_protocol::font::FontOutlineAsset::File(file) => self
+                    .font_otf_capability(file.path(), file.face_index())
+                    .ok()
+                    .flatten(),
+                asset => font_otf_capability_for_asset(asset),
+            };
+            return Ok(Some(ResolvedFontEntityMetrics {
+                metrics: core_font_px_metrics(metrics),
+                file,
+                capability,
+            }));
+        }
+
         let family = request
             .family
             .as_ref()
@@ -2968,8 +3083,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         {
             query = query.with_postscript_name(postscript_name);
         }
-        if let Some(weight) = request.weight {
-            query = query.with_weight(weight.css_weight());
+        if let Some(weight) = fallback_weight {
+            query = query.with_weight(weight);
         }
         if let Some(slant) = request.slant {
             query = query.with_slant(slant);
@@ -3003,22 +3118,25 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let Some(file) = request.file.as_ref().and_then(LispString::as_utf8_str) else {
             return Ok(None);
         };
-        let Some(metrics) = neomacs_layout_engine::font::probe::probe_font_px_metrics(
+        let Some(metrics) = self.synchronized_font_metrics().probe_file_entity_metrics(
             file,
-            0,
             pixel_size,
-            request.weight.map(|weight| f32::from(weight.css_weight())),
+            fallback_weight,
         ) else {
             return Ok(None);
         };
-        self.synchronized_font_metrics()
-            .observe_opened_font_metrics(metrics.ascent, metrics.descent);
         let capability = self.font_otf_capability(file, 0).ok().flatten();
         Ok(Some(ResolvedFontEntityMetrics {
             metrics: core_font_px_metrics(metrics),
             file: request.file,
             capability,
         }))
+    }
+
+    fn clear_font_cache(&mut self) {
+        if let Some(metrics) = self.font_metrics.as_mut() {
+            metrics.clear_font_cache_and_refresh_catalog();
+        }
     }
 
     fn font_otf_capability(
@@ -3163,6 +3281,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 Err("native video support is not compiled into this Neomacs build".to_owned())
             }
         }
+    }
+
+    fn capture_display_debug_state(&self) -> Result<String, String> {
+        let (reply, received) = crossbeam_channel::bounded(1);
+        self.send_render_command(
+            RenderCommand::Asset(AssetCommand::CaptureDisplayDebugState { reply }),
+            "failed to request display debug state",
+        )?;
+        let snapshots = received
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .map_err(|error| format!("display debug state reply failed: {error}"))?;
+        serde_json::to_string(&snapshots)
+            .map_err(|error| format!("display debug state JSON encode failed: {error}"))
     }
 
     fn begin_video_measurement_epoch(
@@ -3708,9 +3839,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
 }
 
 fn frame_host_title(eval: &mut Context, frame_id: FrameId) -> LispString {
-    let Some((selected_window_id, buffer_id, fallback_title, target_cols)) =
+    let Some((selected_window_id, buffer_id, fallback_title, target_cols, fixed_title)) =
         eval.frame_manager().get(frame_id).map(|frame| {
             let fallback_title = frame.host_title_lisp_string();
+            // GNU `x_set_name` (xfns.c:2309-2349): a `title' parameter
+            // overrides the name for the native title, and an explicit
+            // `name' stops `frame-title-format' from renaming the frame
+            // (`x_implicitly_set_name' returns while `explicit_name').
+            let fixed_title = frame.title.as_lisp_string().is_some() || frame.explicit_name;
             let buffer_id = match frame.selected_window() {
                 Some(Window::Leaf { buffer_id, .. }) => Some(*buffer_id),
                 _ => None,
@@ -3727,11 +3863,15 @@ fn frame_host_title(eval: &mut Context, frame_id: FrameId) -> LispString {
                 buffer_id,
                 fallback_title,
                 target_cols.max(1),
+                fixed_title,
             )
         })
     else {
         return LispString::from_utf8("Neomacs");
     };
+    if fixed_title {
+        return fallback_title;
+    }
 
     // GNU `x_consider_frame_title` selects the frame's selected window and
     // its buffer, then reads Vframe_title_format from the C global
@@ -3993,7 +4133,11 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
         .map(|frame| frame.id);
     let menu_items = if menu_enabled {
         selected_gui_frame_id
-            .map(|frame_id| collect_gui_menu_bar_items_for_frame(eval, frame_id))
+            .map(|frame_id| {
+                frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                    caches.gui_menu_bar_items_for_frame(eval, frame_id)
+                })
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -4006,7 +4150,11 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
     let compact_wanted = compact_bar_mode_enabled(eval);
     let tool_items = if tool_enabled && compact_wanted {
         selected_gui_frame_id
-            .map(|frame_id| collect_gui_tool_bar_items_for_frame(eval, frame_id))
+            .map(|frame_id| {
+                frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                    caches.gui_tool_bar_items_for_frame(eval, frame_id)
+                })
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -4096,12 +4244,93 @@ fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
         if !collect {
             return;
         }
-        let items = collect_gui_tool_bar_items_for_frame(eval, frame_id);
+        let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+            caches.gui_tool_bar_items_for_frame(eval, frame_id)
+        });
         neovm_core::emacs_core::frame::note_linux_toolkit_tool_bar_allocation(
             eval,
             frame_id,
             !items.is_empty(),
         );
+    }
+}
+
+/// Mirror GNU's GTK3 scroll-bar widget realization/repositioning/removal
+/// (`src/xterm.c:17004-17050`, `src/gtkutil.c:4766, 4871`): when any live
+/// non-minibuffer window on a Linux GUI frame creates, moves, resizes, or
+/// removes a toolkit scroll bar during a redisplay pass, mark the frame
+/// garbaged (`SET_FRAME_GARBAGED`) so `redisplay_internal` (`xdisp.c:17971`)
+/// retries before presenting the frame.
+fn note_redisplayed_linux_scroll_bars(eval: &mut Context, frame_id: FrameId) {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (eval, frame_id);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let next = eval.frame_manager().get(frame_id).and_then(|frame| {
+            if frame.effective_window_system().is_none() {
+                return None;
+            }
+            let frames = eval.frame_manager();
+            let buffers = eval.buffer_manager();
+            let mut rects = Vec::new();
+            for window_id in frame.window_list() {
+                if frame.minibuffer_window == Some(window_id) {
+                    continue;
+                }
+                let Some(window) = frame.find_window(window_id) else {
+                    continue;
+                };
+                let Some(display) = window.display() else {
+                    continue;
+                };
+                let bounds = window.bounds();
+                let w = bounds.width.round() as i32;
+                let h = bounds.height.round() as i32;
+                if w <= 0 || h <= 0 {
+                    continue;
+                }
+                let x = bounds.x.round() as i32;
+                let y = bounds.y.round() as i32;
+                let sb =
+                    neovm_core::window::resolve_window_scroll_bar_geometry(frame, display, false);
+                // GNU `XTset_vertical_scroll_bar` (`src/xterm.c:16998`) uses
+                // `window_box (w, ANY_AREA, ...)` (excluding tab-line,
+                // header-line, mode-line, and horizontal scroll bar) so
+                // toggling `header-line-format` or `tab-line-format` moves the
+                // vertical scroll bar and marks the frame garbaged.
+                let (box_y, box_h) =
+                    neovm_core::emacs_core::window_cmds::window_scroll_bar_box_y_and_height(
+                        frames, buffers, frame_id, window_id,
+                    )
+                    .unwrap_or((y, h));
+                let vrect = if sb.left_area_width > 0 {
+                    Some((x, box_y, sb.left_area_width as i32, box_h))
+                } else if sb.right_area_width > 0 {
+                    let sbw = sb.right_area_width as i32;
+                    Some((x + w - sbw, box_y, sbw, box_h))
+                } else {
+                    None
+                };
+                let hrect = if sb.horizontal_area_height > 0 {
+                    let sbh = sb.horizontal_area_height as i32;
+                    Some((x, y + h - sbh, w, sbh))
+                } else {
+                    None
+                };
+                if vrect.is_some() || hrect.is_some() {
+                    rects.push((window_id, vrect, hrect));
+                }
+            }
+            (rects != frame.toolkit_scroll_bars).then_some(rects)
+        });
+        if let Some(rects) = next {
+            if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                frame.toolkit_scroll_bars = rects;
+            }
+            eval.set_frame_garbaged(frame_id);
+        }
     }
 }
 
@@ -4736,6 +4965,7 @@ fn run_gui_evaluator_worker(
             pending_position: None,
         }),
         last_window_titles: Mutex::new(HashMap::new()),
+        last_geometry_hints: Mutex::new(HashMap::new()),
         display_identity: match &bootstrap_display.kind {
             BootstrapDisplayKind::Gui { identity, .. } => Some(identity.clone()),
             BootstrapDisplayKind::Tty { .. } => None,
@@ -4845,9 +5075,51 @@ fn run_gui_evaluator_worker(
                         continue;
                     }
                 };
-                match input_publisher.publish_display(&event) {
+                // Coalesce immediately available consecutive same-frame pointer
+                // moves before crossing the evaluator channel while strictly
+                // preserving ordering relative to any following non-move event
+                // (such as button press/release or key input).
+                let mut current = event;
+                let mut trailing = None;
+                if let neomacs_display_runtime::thread_comm::InputEvent::PositionedPointer(
+                    neomacs_display_runtime::thread_comm::PositionedPointerInput {
+                        position,
+                        action: neomacs_display_runtime::thread_comm::PointerAction::Move { .. },
+                        ..
+                    },
+                ) = &current
+                {
+                    let target_fid = position.target_frame_id;
+                    while let Ok(next) = display_input_rx.try_recv() {
+                        match &next {
+                            neomacs_display_runtime::thread_comm::InputEvent::PositionedPointer(
+                                neomacs_display_runtime::thread_comm::PositionedPointerInput {
+                                    position: next_pos,
+                                    action:
+                                        neomacs_display_runtime::thread_comm::PointerAction::Move {
+                                            ..
+                                        },
+                                    ..
+                                },
+                            ) if next_pos.target_frame_id == target_fid => {
+                                current = next;
+                            }
+                            _ => {
+                                trailing = Some(next);
+                                break;
+                            }
+                        }
+                    }
+                }
+                match input_publisher.publish_display(&current) {
                     Publication::Delivered => {}
                     Publication::ReceiverClosed => break,
+                }
+                if let Some(trailing) = trailing {
+                    match input_publisher.publish_display(&trailing) {
+                        Publication::Delivered => {}
+                        Publication::ReceiverClosed => break,
+                    }
                 }
             }
         })
@@ -4862,6 +5134,7 @@ fn run_gui_evaluator_worker(
     install_diagnostics_eval_hooks(&mut evaluator);
 
     frame_layout::configure_gui_runtime(
+        &evaluator,
         bootstrap_display.font_sizing(),
         match &bootstrap_display.kind {
             BootstrapDisplayKind::Gui { identity, .. } => Some(identity.clone()),
@@ -4885,11 +5158,24 @@ fn run_gui_evaluator_worker(
     let frame_tx = emacs_comms.frame_tx;
     let redisplay_waker = render_waker.clone();
     let secondary_ttys_for_redisplay = secondary_ttys.clone();
-    evaluator.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
-        if !secondary_ttys_for_redisplay.render_selected(eval) {
-            publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
+    let display_thread = std::thread::current().id();
+    evaluator.install_frontend_redisplay(move |eval: &mut Context| {
+        // A secondary TTY selected on another owner's thread has the same
+        // per-thread terminal runtime problem as the primary TTY path.
+        if frame_layout::tty_pass_off_display_thread(display_thread)
+            && eval
+                .frame_manager()
+                .selected_frame()
+                .is_some_and(|frame| frame.effective_window_system().is_none())
+        {
+            return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
-    }));
+        frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            if !secondary_ttys_for_redisplay.render_selected(eval) {
+                publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
+            }
+        })
+    });
     frame_layout::install_frame_snapshot_fn(&mut evaluator);
     frame_layout::install_window_layout_query_fn(&mut evaluator);
     frame_layout::install_font_driver(&mut evaluator);
@@ -4915,11 +5201,9 @@ fn run_gui_evaluator_worker(
     // Lisp's frame-initialize will create the first GUI frame. Publishing the
     // startup terminal as a GUI scene would expose the same premature frame.
 
-    if let Some(buf) = evaluator.buffer_manager_mut().current_buffer_mut() {
-        let mut ul = buf.get_undo_list();
-        neovm_core::buffer::undo_list_boundary(&mut ul);
-        buf.set_undo_list(ul);
-    }
+    evaluator
+        .buffer_manager_view_mut()
+        .append_undo_list_boundary_to_current();
 
     // R2-C3: native-from-call-1 — mark the AOT preload members before first
     // dispatch, and before `after-pdump-load-hook`: the marks trust the
@@ -5031,6 +5315,8 @@ fn build_metrics_snapshot() -> neomacs_diagnostics::MetricsSnapshot {
             ),
             composite_only_frames: f.composite_only_frames,
             retained_static_builds: f.retained_static_builds,
+            root_glyph_passes: f.root_glyph_passes,
+            retained_composite_queue_submits: f.retained_composite_queue_submits,
             demand_reasons: neomacs_display_runtime::DEMAND_REASON_NAMES
                 .iter()
                 .zip(f.demand_reasons.iter())
@@ -5271,6 +5557,20 @@ pub unsafe fn run(mode: RuntimeMode) {
         return;
     }
 
+    // Internal test-harness mode: pre-boot pdump once and serve isolated batch
+    // evaluations via single-threaded `fork()` before spawning any background
+    // threads (text_huge_pages, logging file workers, diagnostics).
+    match parse_batch_zygote_args(std::env::args()) {
+        Ok(Some((socket_path, dump_file_override))) => {
+            zygote::run_batch_zygote(&socket_path, mode, dump_file_override.as_deref());
+        }
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    }
+
     // Parse argv before initializing tracing so we know whether this is a
     // GUI or TTY run — logging policy differs between the two (under TTY
     // any tracing output would smash the alt-screen redisplay engine).
@@ -5444,10 +5744,20 @@ pub unsafe fn run(mode: RuntimeMode) {
     }
 
     debug_assert_eq!(startup.frontend, FrontendKind::Tty);
-    let bootstrap_display = bootstrap_tty_display_config(interactivity);
 
-    // TTY geometry is in character cells and performs no native font lookup.
-    // GUI geometry is prepared once on the evaluator thread instead.
+    if startup.noninteractive && startup.daemon.is_none() {
+        let evaluator = create_startup_evaluator_for_mode(mode, &startup);
+        let exit_code =
+            run_tty_batch_evaluator(evaluator, mode, &startup, process_started_at, &process_args);
+        if exit_code != 0 {
+            std::process::exit(exit_code);
+        }
+        return;
+    }
+
+    let interactivity =
+        Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
+    let bootstrap_display = bootstrap_tty_display_config(interactivity);
     let frame_metrics = BootstrapFrameMetrics::TTY;
     let (width, height) = startup_dimensions(
         startup.frontend,
@@ -5460,6 +5770,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     //    GNU loads the dumped bootstrap image here, then lets the outer
     //    command loop evaluate `top-level`/`normal-top-level`.
     let mut evaluator = create_startup_evaluator_for_mode(mode, &startup);
+
     evaluator.setup_thread_locals();
     if let Some(options) = &startup.daemon {
         evaluator.configure_daemon(options.name.clone(), daemon_notifier);
@@ -5689,11 +6000,9 @@ pub unsafe fn run(mode: RuntimeMode) {
     );
 
     // Add undo boundary after startup so initial content isn't undoable
-    if let Some(buf) = evaluator.buffer_manager_mut().current_buffer_mut() {
-        let mut ul = buf.get_undo_list();
-        neovm_core::buffer::undo_list_boundary(&mut ul);
-        buf.set_undo_list(ul);
-    }
+    evaluator
+        .buffer_manager_view_mut()
+        .append_undo_list_boundary_to_current();
 
     // 9. Enter GNU's outer command loop. This mirrors src/emacs.c, which
     //     enters recursive-edit and lets the outer command loop evaluate the
@@ -5745,6 +6054,7 @@ pub unsafe fn run(mode: RuntimeMode) {
         maybe_drain_aot_pgo(mode, &evaluator);
     }
 
+    let mut exit_code = 0;
     if let Some(request) = evaluator.shutdown_request() {
         if startup.daemon.is_some() {
             daemon_tty_cleanup.close_all();
@@ -5755,12 +6065,340 @@ pub unsafe fn run(mode: RuntimeMode) {
             }
             tracing::warn!("restart requested via kill-emacs, but restart is not implemented yet");
         }
-        if request.exit_code != 0 {
-            std::process::exit(request.exit_code);
-        }
+        exit_code = request.exit_code;
     }
 
     leak_evaluator_for_process_exit(evaluator);
+    if exit_code != 0 {
+        std::process::exit(exit_code);
+    }
+}
+
+fn parse_batch_zygote_args(
+    args: impl IntoIterator<Item = String>,
+) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
+    let argv: Vec<String> = args.into_iter().collect();
+    let mut socket: Option<PathBuf> = None;
+    let mut dump_file: Option<PathBuf> = None;
+    let mut missing_dump_file = false;
+    let mut idx = 0usize;
+    while idx + 1 < argv.len() {
+        let arg = &argv[idx + 1];
+        if arg == "--" {
+            break;
+        }
+        if arg == "-x" {
+            // Normal startup rewrites `-x` to `-scripteval`, which consumes
+            // the next token as the script filename even though the sorter
+            // table gives `-x` zero operands.
+            idx = (idx + 2).min(argv.len().saturating_sub(1));
+            continue;
+        }
+        if let Some(val) = arg.strip_prefix("--batch-zygote-socket=") {
+            socket = Some(PathBuf::from(val));
+            idx += 1;
+            continue;
+        }
+        if arg == "--batch-zygote-socket" {
+            if let Some(val) = argv.get(idx + 2) {
+                socket = Some(PathBuf::from(val));
+                idx += 2;
+                continue;
+            }
+            return Err("neomacs: option `--batch-zygote-socket' requires an argument".to_string());
+        }
+        // Reuse the normal startup parser's `-dump-file` / `--dump-file`
+        // matching rules (GNU `emacs.c:942, 991`).
+        match args::argmatch(&argv, &mut idx, "-dump-file", Some("--dump-file"), 6, true) {
+            args::ArgMatch::Value(val) => {
+                dump_file = Some(PathBuf::from(val));
+                continue;
+            }
+            args::ArgMatch::MissingValue => {
+                missing_dump_file = true;
+                idx += 1;
+                continue;
+            }
+            args::ArgMatch::NoMatch => {}
+            args::ArgMatch::Bare => unreachable!(),
+        }
+        // Skip operands belonging to standard options (e.g. `--eval <form>`)
+        // so an operand whose text begins with `--batch-zygote-socket=` is
+        // never misinterpreted as a zygote launch flag.
+        if let Some(matched) = args::classify_standard_arg(arg) {
+            idx = (idx + 1 + matched.operands).min(argv.len().saturating_sub(1));
+        } else {
+            idx += 1;
+        }
+    }
+    if let Some(sock) = socket {
+        if missing_dump_file {
+            return Err("neomacs: option `-dump-file' requires an argument".to_string());
+        }
+        Ok(Some((sock, dump_file)))
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod batch_zygote_arg_tests {
+    use super::parse_batch_zygote_args;
+    use std::path::PathBuf;
+
+    #[test]
+    fn parse_batch_zygote_args_ignores_standard_option_operands() {
+        let args = [
+            "neomacs",
+            "--batch",
+            "--eval",
+            "--batch-zygote-socket=/tmp/should-not-match.sock",
+        ]
+        .into_iter()
+        .map(String::from);
+        assert_eq!(parse_batch_zygote_args(args), Ok(None));
+
+        let args_after_dashdash = [
+            "neomacs",
+            "--batch",
+            "--",
+            "--batch-zygote-socket=/tmp/should-not-match.sock",
+        ]
+        .into_iter()
+        .map(String::from);
+        assert_eq!(parse_batch_zygote_args(args_after_dashdash), Ok(None));
+
+        let script_x = ["neomacs", "-x", "--batch-zygote-socket=script.sock"]
+            .into_iter()
+            .map(String::from);
+        assert_eq!(parse_batch_zygote_args(script_x), Ok(None));
+    }
+
+    #[test]
+    fn parse_batch_zygote_args_accepts_separate_and_inline_forms() {
+        let inline = [
+            "neomacs",
+            "--batch-zygote-socket=/tmp/z.sock",
+            "--dump-file=/tmp/custom.pdump",
+        ]
+        .into_iter()
+        .map(String::from);
+        let expected = Ok(Some((
+            PathBuf::from("/tmp/z.sock"),
+            Some(PathBuf::from("/tmp/custom.pdump")),
+        )));
+        assert_eq!(parse_batch_zygote_args(inline), expected);
+
+        let short_dump = [
+            "neomacs",
+            "--batch-zygote-socket",
+            "/tmp/z.sock",
+            "-dump-file",
+            "/tmp/custom.pdump",
+        ]
+        .into_iter()
+        .map(String::from);
+        assert_eq!(parse_batch_zygote_args(short_dump), expected);
+
+        let long_separate_dump = [
+            "neomacs",
+            "--batch-zygote-socket=/tmp/z.sock",
+            "--dump-file",
+            "/tmp/custom.pdump",
+        ]
+        .into_iter()
+        .map(String::from);
+        assert_eq!(parse_batch_zygote_args(long_separate_dump), expected);
+
+        let separate = ["neomacs", "--batch-zygote-socket", "/tmp/z2.sock"]
+            .into_iter()
+            .map(String::from);
+        assert_eq!(
+            parse_batch_zygote_args(separate),
+            Ok(Some((PathBuf::from("/tmp/z2.sock"), None)))
+        );
+    }
+
+    #[test]
+    fn parse_batch_zygote_args_rejects_missing_dump_file_or_socket_operand() {
+        let missing_dump = [
+            "neomacs",
+            "--batch-zygote-socket=/tmp/z.sock",
+            "--dump-file",
+        ]
+        .into_iter()
+        .map(String::from);
+        assert!(parse_batch_zygote_args(missing_dump).is_err());
+
+        let missing_sock = ["neomacs", "--batch-zygote-socket"]
+            .into_iter()
+            .map(String::from);
+        assert!(parse_batch_zygote_args(missing_sock).is_err());
+    }
+}
+
+/// Bootstrap the fixed noninteractive TTY (`80x24`) initial frame and startup
+/// buffers (`*scratch*`, ` *Minibuf-0*`, `*Messages*`). Env- and FD-independent,
+/// so the batch fork-zygote can run it ONCE in the parent before `fork()`.
+pub(crate) fn bootstrap_tty_batch_evaluator(evaluator: &mut Context) {
+    let interactivity = Interactivity::from_noninteractive(true);
+    let bootstrap_display = bootstrap_tty_display_config(interactivity);
+    let frame_metrics = BootstrapFrameMetrics::TTY;
+    let (width, height) = startup_dimensions(FrontendKind::Tty, frame_metrics, true, false);
+
+    evaluator.setup_thread_locals();
+    reset_terminal_host();
+    reset_terminal_runtime();
+    // GNU Emacs does NOT disable GC during startup — GC runs normally.
+    // The bc_buf refactor and conservative stack scanning ensure all
+    // bytecode VM values are reachable during collection.
+    evaluator.set_variable("dump-mode", Value::NIL);
+    tracing::info!("Context initialized");
+
+    // Bootstrap the host-side initial frame/buffers.
+    let _bootstrap = bootstrap_buffers(evaluator, width, height, bootstrap_display);
+}
+
+/// Shared noninteractive `--batch` execution tail used by both normal batch
+/// invocations and forked zygote children. Does not create interactive TTY
+/// channels (`ThreadComms`) or spawn input reader threads.
+fn run_tty_batch_evaluator(
+    evaluator: Context,
+    mode: RuntimeMode,
+    startup: &StartupOptions,
+    process_started_at: Instant,
+    process_args: &[OsString],
+) -> i32 {
+    run_tty_batch_evaluator_inner(
+        evaluator,
+        mode,
+        startup,
+        process_started_at,
+        process_args,
+        false,
+    )
+}
+
+/// Entry point for forked zygote children whose evaluator already ran
+/// [`bootstrap_tty_batch_evaluator`] in the zygote parent before `fork()`.
+pub(crate) fn run_tty_batch_evaluator_bootstrapped(
+    evaluator: Context,
+    mode: RuntimeMode,
+    startup: &StartupOptions,
+    process_started_at: Instant,
+    process_args: &[OsString],
+) -> i32 {
+    run_tty_batch_evaluator_inner(
+        evaluator,
+        mode,
+        startup,
+        process_started_at,
+        process_args,
+        true,
+    )
+}
+
+fn run_tty_batch_evaluator_inner(
+    mut evaluator: Context,
+    mode: RuntimeMode,
+    startup: &StartupOptions,
+    process_started_at: Instant,
+    process_args: &[OsString],
+    already_bootstrapped: bool,
+) -> i32 {
+    if !startup.noninteractive || startup.daemon.is_some() {
+        eprintln!("neomacs: batch evaluator only supports noninteractive --batch sessions");
+        return 1;
+    }
+
+    if already_bootstrapped {
+        evaluator.setup_thread_locals();
+        reset_terminal_host();
+        reset_terminal_runtime();
+        evaluator.set_variable("dump-mode", Value::NIL);
+    } else {
+        bootstrap_tty_batch_evaluator(&mut evaluator);
+    }
+    let frame_id = evaluator
+        .frame_manager()
+        .selected_frame()
+        .expect("No selected frame after bootstrap")
+        .id;
+    configure_gnu_startup_state(&mut evaluator, frame_id, startup);
+    maybe_install_startup_phase_trace(&mut evaluator);
+
+    tracing::info!("TTY batch mode — skipping terminal init");
+    let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
+    if neovm_core::face::realization::enabled() {
+        // GNU allows an explicit make-terminal-frame even in --batch
+        // (frame.c:1754-1823). Install the deferred auxiliary-device factory
+        // without initializing a primary terminal or a keyboard receiver.
+        let auxiliary_input_tx = neovm_core::host_input::HostInputPublisher::closed();
+        let mut factory = secondary_tty::SecondaryTtyFactory::new(
+            secondary_ttys.clone(),
+            auxiliary_input_tx,
+            evaluator.quit_requested.clone(),
+        );
+        // Plain --batch waits until make-terminal-frame opens a device
+        // (frame.c:1811) so elb-style batch never builds the display runtime.
+        let render_registry = secondary_ttys.clone();
+        factory.defer_redisplay_until_open(Box::new(move |eval| {
+            frame_layout::install_headless_tty_redisplay(
+                eval,
+                Some(Box::new(move |eval| render_registry.render_selected(eval))),
+            );
+        }));
+        evaluator.set_tty_frame_host_factory(Box::new(factory));
+    }
+
+    // 8. Set up redisplay callback (deferred headless TTY RIF render).
+    let daemon_tty_cleanup = secondary_ttys.clone();
+    frame_layout::install_tty_redisplay_callback_with_popup_redraw(
+        &mut evaluator,
+        startup,
+        None,
+        Some(Box::new(move |eval| secondary_ttys.render_selected(eval))),
+    );
+
+    // Add undo boundary after startup so initial content isn't undoable
+    evaluator
+        .buffer_manager_view_mut()
+        .append_undo_list_boundary_to_current();
+
+    // 9. Enter GNU's outer command loop (`recursive-edit`).
+    maybe_prepopulate_aot(mode, &evaluator);
+    neovm_core::emacs_core::load::maybe_run_after_pdump_load_hook(&mut evaluator);
+    tracing::info!("Entering GNU command loop (recursive-edit)...");
+    mark_jit_command_loop_entry();
+    let exit_status = neovm_core::emacs_core::keyboard::recursive_edit(&mut evaluator);
+    if exit_status.is_ok() {
+        tracing::info!("Command loop exited normally");
+    } else {
+        tracing::warn!("Command loop exited with error");
+    }
+
+    // 11. Shutdown
+    tracing::info!("Shutting down...");
+    daemon_tty_cleanup.close_all_with(|terminal_id| {
+        neovm_core::emacs_core::terminal::pure::terminal_mode_strings_bytes(
+            terminal_id,
+            "tty-mode-reset-strings",
+        )
+    });
+    log_clean_process_exit(process_started_at, process_args);
+    maybe_report_jit_stats(&evaluator);
+    maybe_drain_aot_pgo(mode, &evaluator);
+
+    let mut exit_code = 0;
+    if let Some(request) = evaluator.shutdown_request() {
+        if request.restart {
+            tracing::warn!("restart requested via kill-emacs, but restart is not implemented yet");
+        }
+        exit_code = request.exit_code;
+    }
+
+    leak_evaluator_for_process_exit(evaluator);
+    exit_code
 }
 
 fn leak_evaluator_for_process_exit(evaluator: Context) {
@@ -5823,11 +6461,10 @@ fn register_workspace_carrier_tls() {
             neomacs_terminfo::reset_carrier_tls,
             neomacs_terminfo::carrier_tls_fingerprint,
         ));
-        // `frame_layout::REDISPLAY_RUNTIME` is CarrierIntrinsic: it holds
-        // layout caches and the font metrics service, never a Lisp `Value`.
-        // Rebuilding the font service per park is a system-font scan
-        // (measured ~52M instructions per Lisp thread on many_threads), so it
-        // is deliberately not reset.
+        // The display authority is World state, not carrier TLS: it holds
+        // layout caches and the font metrics service, never a Lisp `Value`,
+        // and is installed once per World. That is why no reset entry is
+        // registered for it here.
     }
     #[cfg(not(debug_assertions))]
     {
@@ -5839,8 +6476,8 @@ fn register_workspace_carrier_tls() {
             "neomacs-terminfo",
             neomacs_terminfo::reset_carrier_tls,
         ));
-        // `frame_layout::REDISPLAY_RUNTIME` is CarrierIntrinsic (layout caches
-        // and font metrics, never a Lisp `Value`); see the debug block above.
+        // The display authority is World state (layout caches and font
+        // metrics, never a Lisp `Value`); see the debug block above.
     }
 }
 
@@ -6040,58 +6677,51 @@ fn bootstrap_buffers_with_font(
     let find_or_create_buffer = |eval: &mut Context, name: &str| {
         eval.buffer_manager()
             .find_buffer_by_name(name)
-            .unwrap_or_else(|| eval.buffer_manager_mut().create_buffer(name))
+            .unwrap_or_else(|| eval.buffer_manager_view_mut().create_buffer(name))
     };
 
     // Reuse GNU startup buffers instead of creating duplicate names on top of
     // cached bootstrap state.
     let scratch_id = find_or_create_buffer(eval, "*scratch*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(scratch_id);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(scratch_id) {
-        buf.widen();
-        // Don't insert scratch content here. GNU Emacs populates
-        // *scratch* from startup.el:2948 via
-        //   (insert (substitute-command-keys initial-scratch-message))
-        // which handles \\[...] key-binding expansion and backtick →
-        // curly-quote conversion via text-quoting-style. Hardcoding
-        // the content in Rust bypassed both of those, producing bare
-        // "C-x C-f" instead of quoted "'C-x C-f'".
-        buf.goto_emacs_byte_pos(buf.point_max_emacs_byte_pos());
-    }
+    // Don't insert scratch content here. GNU Emacs populates
+    // *scratch* from startup.el:2948 via
+    //   (insert (substitute-command-keys initial-scratch-message))
+    // which handles \\[...] key-binding expansion and backtick →
+    // curly-quote conversion via text-quoting-style. Hardcoding
+    // the content in Rust bypassed both of those, producing bare
+    // "C-x C-f" instead of quoted "'C-x C-f'".
+    let _ = eval
+        .buffer_manager_view_mut()
+        .widen_and_goto_end(scratch_id);
 
     // Set *scratch* as the current buffer
-    eval.buffer_manager_mut().set_current(scratch_id);
+    eval.buffer_manager_view_mut().set_current(scratch_id);
 
     let mini_id = find_or_create_buffer(eval, " *Minibuf-0*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(mini_id);
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .configure_buffer_undo_list(mini_id, Value::NIL);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(mini_id) {
-        buf.widen();
-        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
-    }
+    let _ = eval.buffer_manager_view_mut().widen_buffer(mini_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .goto_buffer_emacs_byte_pos(mini_id, EmacsBytePos::new(0));
 
     let msg_id = find_or_create_buffer(eval, "*Messages*");
     let _ = eval
-        .buffer_manager_mut()
+        .buffer_manager_view_mut()
         .clear_buffer_labeled_restrictions(msg_id);
-    if let Some(buf) = eval.buffer_manager_mut().get_mut(msg_id) {
-        buf.widen();
-        let len = buf.total_emacs_byte_len().get();
-        if len > 0 {
-            buf.delete_emacs_byte_range(EmacsByteRange::new(
-                EmacsBytePos::ZERO,
-                EmacsBytePos::new(len),
-            ));
-        }
-        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
-    }
-    let _ = eval.buffer_manager_mut().note_buffer_order_tail(msg_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .clear_buffer_text_and_reset_point(msg_id);
+    let _ = eval
+        .buffer_manager_view_mut()
+        .note_buffer_order_tail(msg_id);
 
     let frame_id = {
         let frame_manager = eval.frame_manager();
@@ -6362,15 +6992,18 @@ fn bootstrap_buffers_with_font(
 /// diagnostics built on `initial_argv0' print and what normalizers built
 /// on `invocation-*' must match.
 fn invocation_name() -> String {
-    std::env::args_os()
-        .next()
-        .as_deref()
+    invocation_name_from_argv0(None)
+}
+
+fn invocation_name_from_argv0(argv0: Option<&str>) -> String {
+    let raw = argv0
         .map(PathBuf::from)
-        .and_then(|raw| {
-            raw.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "neomacs".to_string())
+        .or_else(|| std::env::args_os().next().map(PathBuf::from));
+    raw.and_then(|raw| {
+        raw.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    })
+    .unwrap_or_else(|| "neomacs".to_string())
 }
 
 /// GNU `init_cmdargs` (src/emacs.c:518-549): `invocation-directory' is the
@@ -6378,11 +7011,10 @@ fn invocation_name() -> String {
 /// falls back to a PATH search; a relative directory is made absolute
 /// against the startup working directory.  Never canonicalized: the
 /// as-invoked path is the observable contract.
-fn invocation_directory_from_argv0() -> PathBuf {
-    let invoked = std::env::args_os().next();
-    let raw = invoked
-        .as_deref()
+fn invocation_directory_from_argv0(argv0: Option<&str>) -> PathBuf {
+    let raw = argv0
         .map(PathBuf::from)
+        .or_else(|| std::env::args_os().next().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("neomacs"));
     let directory = match raw.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => {
@@ -6421,7 +7053,7 @@ fn bootstrap_gui_startup_terminal(eval: &mut Context) -> FrameId {
     let frame_id = if let Some(frame) = eval.frame_manager().selected_frame() {
         frame.id
     } else {
-        let buffer = eval.buffer_manager_mut().create_buffer("*scratch*");
+        let buffer = eval.buffer_manager_view_mut().create_buffer("*scratch*");
         eval.frame_manager_mut()
             .create_frame_on_terminal("F1", INITIAL_TERMINAL, 80, 25, buffer)
     };
@@ -6482,8 +7114,9 @@ fn configure_gnu_startup_state(eval: &mut Context, frame_id: FrameId, startup: &
         .cloned()
         .map(Value::string)
         .collect::<Vec<_>>();
-    let invocation_name = invocation_name();
-    let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0());
+    let argv0 = argv_strings.first().map(String::as_str);
+    let invocation_name = invocation_name_from_argv0(argv0);
+    let invocation_directory = ensure_dir_string(&invocation_directory_from_argv0(argv0));
 
     eval.set_variable("command-line-args", Value::list(argv));
     eval.set_variable("command-line-args-left", Value::list(argv_left));
@@ -6711,7 +7344,7 @@ fn ensure_gnu_startup_terminal_frame(eval: &mut Context, opening_frame_id: Frame
     } else if let Some(id) = eval.buffer_manager().find_buffer_by_name("*scratch*") {
         id
     } else {
-        eval.buffer_manager_mut().create_buffer("*scratch*")
+        eval.buffer_manager_view_mut().create_buffer("*scratch*")
     };
     let (width, height, environment) = eval
         .frame_manager()
@@ -6913,6 +7546,18 @@ fn publish_gui_frame(
         .flat_map(|tree| tree.frames_bottom_to_top)
     {
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
+        note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
+        // GNU xdisp.c:17971-17973: when toolkit toolbar/scrollbar realization
+        // garbages a frame during an active redisplay pass, abort before
+        // laying out and presenting ONLY while garbaged retry budget remains.
+        // Once the cap is reached, present every remaining frame and clear its
+        // garbaged flag (GNU xdisp.c:18003).
+        if evaluator.is_redisplay_pass_active()
+            && evaluator.garbaged_retry_budget_remaining() > 0
+            && evaluator.frame_garbaged(node.frame_id)
+        {
+            break;
+        }
         let prepared = frame_layout::layout_frame_display_state(
             evaluator,
             node.frame_id,
@@ -6921,9 +7566,27 @@ fn publish_gui_frame(
         if evaluator.has_mode_line_display_flow() {
             break;
         }
+        // GNU xdisp.c:17971-17973: a Lisp hook inside layout (e.g.
+        // `window-scroll-functions` calling `set-frame-size`) can also garbage
+        // the frame mid-pass. Abort before presenting while retry budget
+        // remains; once at the cap, present every remaining frame and clear
+        // `garbaged` (GNU xdisp.c:18003).
+        if evaluator.is_redisplay_pass_active()
+            && evaluator.garbaged_retry_budget_remaining() > 0
+            && evaluator.frame_garbaged(node.frame_id)
+        {
+            if let Some(prepared) = prepared {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            }
+            break;
+        }
         let Some(prepared) = prepared else {
             continue;
         };
+        // GNU xdisp.c:18003: clear `f->garbaged` as each frame is presented
+        // (including at the garbaged retry cap so no frame remains garbaged).
+        evaluator.clear_frame_garbaged(node.frame_id);
         let (ticket, display_state) = prepared.into_submission();
         match frame_tx.submit(display_state) {
             Ok(superseded) => {

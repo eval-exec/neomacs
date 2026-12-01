@@ -318,6 +318,7 @@ well_known_table! {
     ModeName = "mode-name",
     MouseColor = "mouse-color",
     MouseFace = "mouse-face",
+    MouseWheelClickEvent = "mouse-wheel-click-event",
     Name = "name",
     NeomacsScrollDefinition = "neomacs--scroll-definition",
     NeomacsStartupLastCall = "neomacs--startup-last-call",

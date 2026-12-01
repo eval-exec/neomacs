@@ -420,7 +420,12 @@ fn position_query_reuses_body_only_after_measuring_the_current_partition() {
           (propertize "header" 'face (list :height position-chrome-height)))))"#,
     )
     .unwrap();
-    let mut engine = LayoutEngine::new_without_font_metrics();
+    // Measuring a face `:height` 1.0 -> 4.0 change requires real font metrics
+    // (same as `position_query_remeasures_point_dependent_header_height` above);
+    // `new_without_font_metrics()` only happened to change height 17 -> 18 via
+    // a fractional-ascent +1px inflation bug on a second face.
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
     probe::reset();
     let first = query(&mut eval, &mut engine, frame, window, 5);
     assert!(probe::max_depth() > 0);

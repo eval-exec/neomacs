@@ -122,13 +122,13 @@ pub(crate) fn frame_window_system_symbol(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: Option<&Value>,
 ) -> Result<Option<Value>, Flow> {
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    frame_window_system_symbol_in_state(frames, buffers, frame)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    frame_window_system_symbol_in_state(frames, &mut buffers, frame)
 }
 
 fn frame_window_system_symbol_in_state(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     frame: Option<&Value>,
 ) -> Result<Option<Value>, Flow> {
     let frame_id = super::window_cmds::resolve_frame_id_in_state(
@@ -887,8 +887,8 @@ pub fn builtin_window_system(
             dynamic_or_global_symbol_value_in_state_fixed(eval.variables(), WellKnown::WindowSystem)
         }
     } else {
-        let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-        frame_window_system_symbol_in_state(frames, buffers, args.first())?
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        frame_window_system_symbol_in_state(frames, &mut buffers, args.first())?
     };
     Ok(window_system.unwrap_or(Value::NIL))
 }
@@ -2699,10 +2699,10 @@ pub fn builtin_x_export_frames(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("x-focus-frame", &args, 1, 2)?;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = super::window_cmds::resolve_frame_id_in_state(
         frames,
-        buffers,
+        &mut buffers,
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
@@ -2940,6 +2940,184 @@ pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: Vec<Value>) -> E
     Ok(Value::NIL)
 }
 
+/// Map the Lisp `ON` argument of `ns-hide-emacs` (`src/nsfns.m:2171-2201`)
+/// to its typed application visibility action.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn classify_ns_hide_emacs_arg(
+    on: Value,
+) -> neomacs_display_protocol::NsApplicationHideAction {
+    use neomacs_display_protocol::NsApplicationHideAction;
+    if on.is_nil() {
+        NsApplicationHideAction::Unhide
+    } else if on == Value::symbol("activate") {
+        NsApplicationHideAction::Activate
+    } else if on == Value::symbol("activate-front") {
+        NsApplicationHideAction::ActivateFront
+    } else {
+        NsApplicationHideAction::Hide
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("ns-hide-others", &args, 0)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_hide_application(neomacs_display_protocol::NsApplicationHideAction::HideOthers);
+    }
+    Ok(Value::NIL)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("ns-hide-emacs", &args, 1)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    let action = classify_ns_hide_emacs_arg(args[0]);
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_hide_application(action);
+    }
+    Ok(Value::NIL)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn expand_leading_tilde(path: &str) -> String {
+    if path == "~" {
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return home;
+        }
+    } else if let Some(rest) = path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return format!("{}/{}", home.trim_end_matches('/'), rest);
+    }
+    path.to_owned()
+}
+
+/// Build the typed [`neomacs_display_protocol::NsFilePanelRequest`] from
+/// `ns-read-file-name` Lisp arguments, matching GNU `src/nsfns.m:1758-1840`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn build_ns_file_panel_request(
+    prompt: Value,
+    dir: Option<Value>,
+    mustmatch: Option<Value>,
+    init: Option<Value>,
+    dir_only_p: Option<Value>,
+    default_directory: Option<&str>,
+) -> neomacs_display_protocol::NsFilePanelRequest {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest};
+
+    let dir_only = dir_only_p.is_some_and(|v| !v.is_nil());
+    let must_match = mustmatch.is_some_and(|v| !v.is_nil());
+    let kind = if dir_only {
+        NsFilePanelKind::OpenDirectory
+    } else if must_match {
+        NsFilePanelKind::OpenFile
+    } else {
+        NsFilePanelKind::Save
+    };
+
+    let prompt_str = prompt
+        .is_string()
+        .then(|| display_string_text(&prompt))
+        .flatten();
+
+    let raw_dir = dir
+        .filter(|v| v.is_string())
+        .and_then(|v| display_string_text(&v))
+        .or_else(|| default_directory.map(str::to_owned));
+    let directory = raw_dir.map(|d| expand_leading_tilde(&d));
+
+    let initial_name = init
+        .filter(|v| v.is_string())
+        .and_then(|v| display_string_text(&v))
+        .and_then(|raw_init| {
+            let expanded = expand_leading_tilde(&raw_init);
+            let check_path = if std::path::Path::new(&expanded).is_absolute() {
+                std::path::PathBuf::from(&expanded)
+            } else if let Some(ref base) = directory {
+                std::path::Path::new(base).join(&expanded)
+            } else {
+                std::path::PathBuf::from(&expanded)
+            };
+            if check_path.is_dir() {
+                None
+            } else {
+                std::path::Path::new(&raw_init)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+            }
+        });
+
+    NsFilePanelRequest {
+        kind,
+        prompt: prompt_str,
+        directory,
+        initial_name,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args_range("ns-read-file-name", &args, 1, 5)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    let default_dir = eval
+        .eval_symbol_by_id(neovm_value::intern::intern("default-directory"))
+        .ok()
+        .and_then(|v| display_string_text(&v));
+    let request = build_ns_file_panel_request(
+        args[0],
+        args.get(1).copied(),
+        args.get(2).copied(),
+        args.get(3).copied(),
+        args.get(4).copied(),
+        default_dir.as_deref(),
+    );
+    let result = match eval.display_host.as_mut() {
+        Some(host) => host
+            .ns_read_file_name(&request)
+            .map_err(|msg| signal("error", vec![Value::string(msg)]))?,
+        None => None,
+    };
+    Ok(result.map_or(Value::NIL, Value::string))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_max_args("ns-popup-color-panel", &args, 1)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel);
+    }
+    Ok(Value::NIL)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn builtin_ns_show_character_palette(
+    eval: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("ns-show-character-palette", &args, 0)?;
+    if !x_window_system_active(eval) {
+        return Err(window_system_not_initialized_error());
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette);
+    }
+    Ok(Value::NIL)
+}
 #[doc(hidden)]
 pub fn builtin_x_list_fonts(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -3151,6 +3329,17 @@ pub fn builtin_x_display_backing_store(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-backing-store", &args)? {
+        // GNU `nsfns.m:2045` reports `buffered' on macOS; the pinned
+        // `linux-gtk3` oracle (`xfns.c:5907`) reports `when-mapped'.
+        return Ok(if cfg!(target_os = "macos") {
+            Value::symbol("buffered")
+        } else if cfg!(target_os = "linux") {
+            Value::symbol("when-mapped")
+        } else {
+            Value::NIL
+        });
+    }
     x_optional_display_query_error_eval(eval, "x-display-backing-store", args)
 }
 
@@ -3173,11 +3362,11 @@ pub fn builtin_x_display_mm_height(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-height", &args)? {
-        // The generic `display-mm-height` contract permits nil when the
-        // backend cannot report a trustworthy physical size. Winit exposes
-        // pixel size and scale factor, but not monitor dimensions in
-        // millimeters, so do not invent a physical measurement.
-        return Ok(Value::NIL);
+        return Ok(desktop::DesktopMmExtent::from_monitors(
+            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+        )
+        .and_then(|extent| extent.height)
+        .map_or(Value::NIL, Value::fixnum));
     }
     x_optional_display_query_error_eval(eval, "x-display-mm-height", args)
 }
@@ -3189,9 +3378,11 @@ pub fn builtin_x_display_mm_width(
     args: Vec<Value>,
 ) -> EvalResult {
     if gui_x_query_target_eval(eval, "x-display-mm-width", &args)? {
-        // See `builtin_x_display_mm_height`: unavailable physical monitor
-        // dimensions are represented as nil, not as an X-frame error.
-        return Ok(Value::NIL);
+        return Ok(desktop::DesktopMmExtent::from_monitors(
+            &neovm_eval::emacs_core::builtins::neomacs_monitor_info_snapshot(),
+        )
+        .and_then(|extent| extent.width)
+        .map_or(Value::NIL, Value::fixnum));
     }
     x_optional_display_query_error_eval(eval, "x-display-mm-width", args)
 }
@@ -3223,6 +3414,10 @@ pub fn builtin_x_display_save_under(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-save-under", &args)? {
+        // Matches GNU `pgtkfns.c:2120` and `nsfns.m:2063`.
+        return Ok(Value::NIL);
+    }
     x_optional_display_query_error_eval(eval, "x-display-save-under", args)
 }
 
@@ -3232,6 +3427,11 @@ pub fn builtin_x_display_screens(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    if gui_x_query_target_eval(eval, "x-display-screens", &args)? {
+        // Matches GNU `xfns.c:5846` (single default screen), `pgtkfns.c:2036`,
+        // and `nsfns.m:1990`.
+        return Ok(Value::fixnum(1));
+    }
     x_optional_display_query_error_eval(eval, "x-display-screens", args)
 }
 

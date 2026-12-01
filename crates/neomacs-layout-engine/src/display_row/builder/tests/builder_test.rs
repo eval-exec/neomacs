@@ -703,7 +703,7 @@ fn display_row_builder_renders_delete_control_char_as_caret_question() {
 }
 
 #[test]
-fn display_row_progress_writer_reports_control_char_as_single_source_slot() {
+fn display_row_progress_writer_reports_control_char_per_glyph_slots() {
     let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(GlyphRowRole::Text);
     let row_layout = layout();
     let mut writer =
@@ -713,9 +713,27 @@ fn display_row_progress_writer_reports_control_char_as_single_source_slot() {
 
     assert_eq!(progress.status(), DisplayRowAppendStatus::Complete);
     assert_eq!(progress.end(), DisplayRowPosition::new(24.0, 3));
-    assert_eq!(progress.slots().len(), 1);
-    assert_eq!(progress.slots()[0].width_px(), 16.0);
-    assert_eq!(progress.slots()[0].width_cols(), 2);
+    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6396-6414`) resolves `^`
+    // and `A` as individual single-glyph cells sharing one buffer charpos.
+    assert_eq!(progress.slots().len(), 2);
+    assert_eq!(
+        (
+            progress.slots()[0].x_px(),
+            progress.slots()[0].col(),
+            progress.slots()[0].width_px(),
+            progress.slots()[0].width_cols(),
+        ),
+        (8.0, 1, 8.0, 1)
+    );
+    assert_eq!(
+        (
+            progress.slots()[1].x_px(),
+            progress.slots()[1].col(),
+            progress.slots()[1].width_px(),
+            progress.slots()[1].width_cols(),
+        ),
+        (16.0, 2, 8.0, 1)
+    );
     assert_eq!(row_text(&row), "^A");
 }
 
@@ -2195,6 +2213,7 @@ fn text_selected_primitive_dimensions_preserve_unpainted_and_control_slots() {
         .iter()
         .find(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: '^' }))
         .expect("first control-character primitive");
+    assert_eq!(control_progress.slots().len(), 2);
     assert_eq!(
         control_progress.slots()[0].selected_primitive_dimensions(),
         Some(neovm_core::window::LogicalCursorDimensions {
@@ -2202,8 +2221,10 @@ fn text_selected_primitive_dimensions_preserve_unpainted_and_control_slots() {
             height: control.pixel_height.round() as u32,
         }),
     );
+    assert_eq!(control_progress.slots()[0].width_px(), control.pixel_width);
+    assert_eq!(control_progress.slots()[1].width_px(), control.pixel_width);
     assert_eq!(
-        control_progress.slots()[0].width_px(),
+        control_progress.metrics().width_px(),
         2.0 * control.pixel_width
     );
 }

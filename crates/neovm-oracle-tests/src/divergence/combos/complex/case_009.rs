@@ -314,7 +314,7 @@ fn div_cx9_process_mark_relocation() {
     ;; The child writes only after READY is deleted, while this form is waiting.
     (delete-file ready)
     (let ((m (process-mark p)))
-      (while (process-live-p p) (accept-process-output p 1))
+      (neovm--oracle-settle-process p 600)
       (while (accept-process-output p 0))
       (list (markerp m) (marker-position m) (buffer-string)))))
 "##,
@@ -375,7 +375,7 @@ fn div_cx9_multi_process_output_ordering() {
   ;; defined in either engine.  Wait for every child to exit, then report
   ;; each child's output keyed by its process name in start order.
   (dolist (proc procs)
-    (while (process-live-p proc) (accept-process-output proc 0.05)))
+    (neovm--oracle-settle-process proc 600))
   (dolist (proc procs)
     (while (accept-process-output proc 0)))
   (mapcar (lambda (proc)

@@ -421,6 +421,7 @@ pub(crate) struct ComputedRow {
     pub end_kind: ComputedRowEnd,
     pub terminator_width: f32,
     pub terminator_height: f32,
+    pub terminator_ascent: f32,
     pub fringe: Option<crate::buffer_source::fringe_arrows::TruncationContinuationFringeRequest>,
     pub continuation: bool,
 }
@@ -793,6 +794,7 @@ impl RowProgram {
         let mut source_end = None;
         let mut terminator_width = self.geometry.metrics.char_width();
         let mut terminator_height = self.geometry.metrics.row_height();
+        let mut terminator_ascent = self.geometry.metrics.ascent();
         let mut rows = Vec::new();
         let mut completed_glyphs = 0usize;
         let mut predecessor_extend = None;
@@ -1100,35 +1102,18 @@ impl RowProgram {
             if let DisplayItemKind::SourceMappedText(mapped) = &render_item.source_item().kind
                 && let Some(measurement_face) = mapped.measurement_face
             {
-                // A pushed display string emits one buffer hit span, even
-                // when its own face changes across several measured items.
-                let source = render_item.source_item().span.start.clone();
-                let start = if slots
-                    .last()
-                    .is_some_and(|slot: &DisplayRowGlyphSlot| slot.source() == source)
-                {
-                    slot_heights.pop().ok_or(RowProgramError::Unsupported)?;
-                    let slot = slots.pop().ok_or(RowProgramError::Unsupported)?;
-                    slot.start_position()
-                } else {
-                    progress.start()
-                };
-                slots.push(DisplayRowGlyphSlot::with_pointer_appearance(
-                    source,
-                    start.x_px(),
-                    start.col(),
-                    progress.end().x_px() - start.x_px(),
-                    progress.end().col().saturating_sub(start.col()),
-                    None,
-                ));
-                slot_heights.push(
-                    self.faces
-                        .iter()
-                        .find(|face| face.face_id == measurement_face)
-                        .ok_or(RowProgramError::Unsupported)?
-                        .metrics
-                        .line_height_px(),
-                );
+                // A pushed `'display` string emits per-glyph hit slots (matching
+                // canonical layout and GNU `row->glyphs[TEXT_AREA][it.hpos]`),
+                // using the underlying buffer measurement face's line height.
+                let height = self
+                    .faces
+                    .iter()
+                    .find(|face| face.face_id == measurement_face)
+                    .ok_or(RowProgramError::Unsupported)?
+                    .metrics
+                    .line_height_px();
+                slot_heights.extend(std::iter::repeat_n(height, progress.slots().len()));
+                slots.extend(progress.slots().iter().cloned());
             } else {
                 slot_heights.extend(
                     progress.slots().iter().map(|slot| {
@@ -1188,6 +1173,7 @@ impl RowProgram {
                         continuation: false,
                         terminator_width,
                         terminator_height,
+                        terminator_ascent,
                     });
                     return Ok(rows);
                 }
@@ -1338,6 +1324,7 @@ impl RowProgram {
                     continuation: !rows.is_empty(),
                     terminator_width,
                     terminator_height,
+                    terminator_ascent,
                 });
                 source_start = Some(next_source);
                 if rows.len() == row_limit {
@@ -1369,6 +1356,7 @@ impl RowProgram {
                         .metrics
                         .char_width_for_mode(self.geometry.metrics.char_width(), measurement_mode);
                     terminator_height = realized.metrics.line_height_px();
+                    terminator_ascent = realized.metrics.ascent_px();
                 }
                 let finalizer = DisplayRowLineEndFinalizer::new(
                     value,
@@ -1382,12 +1370,14 @@ impl RowProgram {
                 );
                 let finalizer = if measurement_mode.uses_concrete_font_geometry() {
                     terminator_height = minimum.height_px();
+                    terminator_ascent = minimum.ascent_px();
                     finalizer.with_newline_font_metrics(minimum)
                 } else {
                     finalizer
                 };
                 if let Some(resolved) = finalizer.finalize(&mut row, &self.faces) {
                     terminator_height = resolved.newline_height;
+                    terminator_ascent = resolved.newline_ascent;
                 }
                 // As in the canonical row transition, line spacing contributes
                 // to logical descent after newline fills and hit cells are set.
@@ -1435,6 +1425,7 @@ impl RowProgram {
             continuation: !rows.is_empty(),
             terminator_width,
             terminator_height,
+            terminator_ascent,
         });
         Ok(rows)
     }

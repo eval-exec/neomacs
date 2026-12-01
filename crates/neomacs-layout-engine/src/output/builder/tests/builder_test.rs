@@ -1256,33 +1256,32 @@ fn resolve_cursor_visual_col_is_the_single_resolution_authority() {
 }
 
 #[test]
-fn resolved_cursor_coordinates_keep_hscroll_output_and_display_columns_distinct() {
+fn resolved_cursor_coordinates_include_text_area_mark_prefix_in_output_col() {
     let mut builder = DisplayOutputBuilder::new();
     builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
     builder.begin_row(0, GlyphRowRole::Text);
-    write_char_to_current_row(&mut builder, '$', FaceId::new(0), 0);
+    write_char_to_current_row(&mut builder, '1', FaceId::new(0), 0);
     write_char_to_current_row(&mut builder, 'e', FaceId::new(0), 4);
     write_char_to_current_row(&mut builder, 'f', FaceId::new(0), 5);
     builder
         .edit_current_row_for_test(|row| {
             row.glyphs[GlyphArea::Text.index()][0].provenance = GlyphProvenance::mark();
-            row.truncated_left = true;
         })
-        .expect("current hscrolled row");
+        .expect("current line-numbered row");
     builder.end_row();
 
     let coordinates = CursorVisualColumnResolutionRequest::new(1, 0, 5)
         .resolve_cursor_coordinates(builder.cursor_visual_column_context())
-        .expect("hscroll cursor coordinates");
+        .expect("line-numbered cursor coordinates");
     assert_eq!(
         coordinates.display_col(),
         2,
-        "the renderer places point after the materialized truncation marker"
+        "the renderer places point after the TEXT_AREA line-number prefix"
     );
     assert_eq!(
         coordinates.output_col(),
-        1,
-        "GNU's live output cursor does not advance over the replacement marker"
+        2,
+        "TEXT_AREA marks advance GNU it.hpos / output_col alongside display_col"
     );
     builder.end_window();
 }

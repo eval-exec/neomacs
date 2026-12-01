@@ -100,6 +100,9 @@ impl BufferLineNumberTextPrefixRenderRequest {
         );
         let extent = line_number_request.pixel_extent();
         source_render.fit_current_row_area_padding_to_extent(GlyphArea::Text, extent.get());
+        source_render
+            .output_emitter()
+            .note_current_row_line_number_cols(text.chars().count());
         source_render.include_current_row_visible_content_metrics(
             face_ids,
             DisplayRowFallbackMetrics::from_default_face_extents(

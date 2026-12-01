@@ -21,6 +21,7 @@ pub(crate) struct CapturedPhysicalLine {
     pub items: Vec<DisplayItem>,
     pub overlay_string_kinds: Vec<(usize, crate::display_origin::OverlayStringKind)>,
     pub roots: Vec<Value>,
+    pub display_strings: Vec<Value>,
     pub source_start: crate::display_item::DisplaySourcePosition,
     pub faces: Vec<PendingDisplaySourceFace>,
     pub end: CharPos0,
@@ -51,6 +52,7 @@ pub(crate) fn capture_physical_line<B: LayoutBufferView>(
         max_chars,
         max_items,
         false,
+        1,
         context,
         face_ids,
         cancelled,
@@ -73,6 +75,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
     max_chars: usize,
     max_items: usize,
     continuing: bool,
+    display_string_source_base: u64,
     context: BufferSourceFaceResolutionContext<'_, B>,
     face_ids: &mut FrameFaceAttempt,
     cancelled: impl Fn() -> bool,
@@ -141,6 +144,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
     // replacement strings. Category/alias properties use the same effective
     // lookup as visible layout, so indirect replacements cannot bypass this.
     let mut roots = Vec::new();
+    let mut display_strings = Vec::new();
     let overlays = buffer.layout_overlays();
     for (index, overlay) in overlays
         .iter_overlays_in_accessible_emacs_byte_range(
@@ -303,6 +307,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
                 items,
                 overlay_string_kinds,
                 roots,
+                display_strings,
                 source_start,
                 faces,
                 end,
@@ -368,6 +373,8 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
                     &mut items,
                     &mut faces,
                     &mut roots,
+                    &mut display_strings,
+                    display_string_source_base,
                     max_chars,
                     max_items,
                     &cancelled,
@@ -421,6 +428,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
                 items,
                 overlay_string_kinds,
                 roots,
+                display_strings,
                 source_start,
                 faces,
                 end: CharPos0::new(position.charpos() as usize),
@@ -447,6 +455,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
         items,
         overlay_string_kinds,
         roots,
+        display_strings,
         source_start,
         faces,
         end: resume,

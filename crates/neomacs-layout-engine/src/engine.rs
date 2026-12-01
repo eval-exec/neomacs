@@ -8,6 +8,7 @@ use neovm_core::emacs_core::image::ImageContextExt;
 use neovm_core::emacs_core::neo::scroll::ScrollContextExt;
 use neovm_core::emacs_core::xdisp::XdispContextExt;
 use neovm_core::window::display::WindowDisplayContextExt;
+mod cursor_geometry_log;
 mod diagnostic_knobs;
 mod leaf_cursor_checkpoint;
 mod window_input_ownership;
@@ -48,14 +49,14 @@ use prepared_viewports::PreparedViewports;
 use super::display_status_line::eval_status_line_format;
 use super::display_status_line::{
     BuiltTabBar, ChromeRowRenderServices, FrameTabBarDisplayRowRender,
-    FrameTabBarDisplayRowRequest, ResizeMiniWindowsMode, ScratchGcRootScope,
+    FrameTabBarDisplayRowRequest, ResizeMiniWindowsMode, ScratchGcRootScope, TabBarBuild,
     TabBarPresentedPointerPlan, build_tab_bar_display, gnu_tab_bar_pointer_appearance_style,
     max_mini_window_lines_from_value, tab_bar_effective_mouse_faces, tab_bar_image_relief_styles,
     tab_bar_pointer_slot_plan, tab_bar_presented_pointer_plan,
 };
 use super::gui_chrome::{
-    collect_gui_menu_bar_items_for_frame, collect_gui_tool_bar_items_for_frame,
-    layout_gui_compact_bar_content, layout_gui_menu_bar_content, layout_gui_tool_bar_content,
+    BarItemCaches, layout_gui_compact_bar_content, layout_gui_menu_bar_content,
+    layout_gui_tool_bar_content,
 };
 use super::types::*;
 #[cfg(test)]
@@ -138,7 +139,6 @@ use neomacs_display_protocol::frame_glyphs::PhysCursor;
 use neomacs_display_protocol::frame_glyphs::WindowInfo;
 use neomacs_display_protocol::types::Color;
 use neomacs_display_protocol::types::DisplayWindowId;
-#[cfg(test)]
 use neomacs_display_protocol::types::Rect;
 use neomacs_display_protocol::types::{FaceId, Px};
 use neomacs_display_protocol::{MenuBarItem, ToolBarItem};
@@ -669,6 +669,7 @@ fn collect_live_window_layout_inputs(
     font_sizing: FontSizing,
     accepted_chrome: &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
     purpose: WindowLayoutWalkPurpose,
+    gui_distant_cache: &std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache>,
 ) -> Option<LiveWindowLayoutInputs> {
     // Recollect only the target leaf. A checked path costs O(tree depth), while
     // repeating a full-frame bridge walk would cost O(windows) per leaf. The
@@ -712,7 +713,7 @@ fn collect_live_window_layout_inputs(
         let cursor_effect =
             super::neovm_bridge::window_parameter_by_name(live_window, "neomacs-cursor-effect")
                 .unwrap_or(Value::NIL);
-        let window = super::neovm_bridge::window_params_from_neovm_with_font_sizing(
+        let window = super::neovm_bridge::window_params_from_neovm_with_font_sizing_and_cache(
             live_window,
             buffer,
             live_frame,
@@ -734,6 +735,7 @@ fn collect_live_window_layout_inputs(
                 crate::fixed_symbols::X_CURSOR_FORE_PIXEL.id(),
             ),
             font_sizing,
+            Some(gui_distant_cache),
         )?;
         let root_bounds = live_frame.root_window().bounds();
         (
@@ -976,6 +978,14 @@ pub struct LayoutEngine {
     /// avoiding process-global or thread-local test state.
     #[cfg(test)]
     overlay_source_override: Option<super::neovm_bridge::OverlaySourceMode>,
+    /// Semantic per-pass records (chrome generation and row fingerprints).
+    /// Owned by the whole-pass lease; reset at pass start and read at commit.
+    pass_records: crate::pass_records::PassRecords,
+    /// World-scoped bar-item caches (menu, tool). They persist across passes
+    /// and owners and key on World/frame identity, so a later pass retains
+    /// the items an earlier pass collected instead of re-running `:enable`
+    /// forms (C4b-redisplay R2, audit §3a).
+    bar_item_caches: BarItemCaches,
 }
 
 /// Ownership of the numeric body observation's read journal.
@@ -1003,6 +1013,9 @@ struct IncrementalWindowPlan {
     cursor_only: Option<CursorOnlyReplay>,
     scroll: Option<ScrollReplay>,
     is_edit: bool,
+    /// Whether only point moved since the retained matrix was built (GNU
+    /// `try_cursor_movement` -> `temp_scroll_step`, `src/xdisp.c:20116`).
+    tall_point_row_temp_scroll_step: bool,
     /// Sorted union of edit replay and continuation-row faces admitted in
     /// Phase A, captured for a bounded retry that may reclassify the edit into
     /// a scroll. Retry subset checks rely on this ordering for binary search.
@@ -1025,7 +1038,7 @@ struct IncrementalWindowPlan {
 /// remains pure positioning and emission.
 struct PreparedGuiChromeSemantics {
     menu_items: Vec<MenuBarItem>,
-    built_tab_bar: Option<BuiltTabBar>,
+    built_tab_bar: Option<TabBarBuild>,
     tool_items: Vec<ToolBarItem>,
 }
 
@@ -1034,6 +1047,7 @@ impl PreparedGuiChromeSemantics {
         evaluator: &mut neovm_core::emacs_core::Context,
         frame_id: neovm_core::window::FrameId,
         gc_roots: &ScratchGcRootScope,
+        bar_item_caches: &mut BarItemCaches,
     ) -> Option<Self> {
         let is_root_frame = evaluator
             .frame_manager()
@@ -1053,7 +1067,7 @@ impl PreparedGuiChromeSemantics {
                             .is_some_and(|lines| lines > 0))
             });
         let menu_items = if needs_menu_items {
-            collect_gui_menu_bar_items_for_frame(evaluator, frame_id)
+            bar_item_caches.gui_menu_bar_items_for_frame(evaluator, frame_id)
         } else {
             Default::default()
         };
@@ -1077,7 +1091,7 @@ impl PreparedGuiChromeSemantics {
                         .is_some_and(|lines| lines > 0)
             });
         let tool_items = if needs_tool_items {
-            collect_gui_tool_bar_items_for_frame(evaluator, frame_id)
+            bar_item_caches.gui_tool_bar_items_for_frame(evaluator, frame_id)
         } else {
             Default::default()
         };
@@ -1211,6 +1225,7 @@ struct WindowLayoutRetry {
     params: WindowParams,
     remaining_visibility_retries: usize,
     viewport_resolution: ViewportResolutionPhase,
+    tall_point_row_settled: bool,
 }
 
 /// Whether this leaf is choosing, measuring, or committing its viewport.
@@ -1711,6 +1726,18 @@ impl Default for LayoutEngine {
 }
 
 impl LayoutEngine {
+    fn committed_gui_distant_cache(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        face_epoch: crate::frame_face_arena::FaceEpoch,
+    ) -> std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache> {
+        self.frame_face_arenas
+            .get(&frame_id)
+            .filter(|arena| arena.face_epoch() == face_epoch)
+            .map(crate::frame_face_arena::FrameFaceArena::gui_distant_cache)
+            .unwrap_or_default()
+    }
+
     /// Attach the previous transaction's composed-source cache to this
     /// transaction's resolver when the face table snapshot still matches, and
     /// re-pin the result for the next transaction.
@@ -2015,6 +2042,8 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            pass_records: crate::pass_records::PassRecords::default(),
+            bar_item_caches: BarItemCaches::default(),
         }
     }
 
@@ -2064,6 +2093,8 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            pass_records: crate::pass_records::PassRecords::default(),
+            bar_item_caches: BarItemCaches::default(),
         }
     }
 
@@ -2154,6 +2185,19 @@ impl LayoutEngine {
     /// when its bench cases prove the win on relaid-row-count, not wall-time
     /// alone (spec §7). Phase 0a always reports a full rebuild (every body row
     /// relaid, zero reused, all windows `Full`).
+    /// Lend the World's retained bar items to an out-of-pass collector (the
+    /// GUI publish path). Pair with [`Self::restore_bar_item_caches`]; while
+    /// lent, this engine's own collection starts from empty caches (a miss,
+    /// never a stale hit).
+    pub fn take_bar_item_caches(&mut self) -> BarItemCaches {
+        std::mem::take(&mut self.bar_item_caches)
+    }
+
+    /// Return the caches lent by [`Self::take_bar_item_caches`].
+    pub fn restore_bar_item_caches(&mut self, caches: BarItemCaches) {
+        self.bar_item_caches = caches;
+    }
+
     pub fn last_layout_stats(&self) -> &LayoutStats {
         &self.layout_stats
     }
@@ -2213,14 +2257,22 @@ impl LayoutEngine {
             (bootstrap, window_system)
         };
         let font_sizing = self.font_sizing;
-        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing(
+        let mut resolver = crate::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
             evaluator.face_table(),
             0x00FFFFFF,
             bootstrap.background,
             bootstrap.font_pixel_size,
             window_system,
             font_sizing,
+            bootstrap.face_near_same_color_threshold,
         );
+        resolver.attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, arena_epoch));
+        if resolver.is_window_system()
+            && let Some(opened) =
+                crate::font::frame_metrics::GraphicFontSizePx::new(bootstrap.font_pixel_size)
+        {
+            resolver.retain_opened_default_font_size(opened);
+        }
         self.bind_face_composed_sources(&mut resolver);
         self.prepare_face_resolver_tty(&mut resolver, frame_id, evaluator);
         resolver.set_current_window_parameters(
@@ -2384,14 +2436,18 @@ impl LayoutEngine {
         }
         // Realize the default face before collecting window params so frame and
         // window geometry use the same default metrics GNU Emacs redisplay does.
-        let mut face_resolver = super::neovm_bridge::FaceResolver::new_with_font_sizing(
-            evaluator.face_table(),
-            0x00FFFFFF,
-            inputs.bootstrap.background,
-            inputs.bootstrap.font_pixel_size,
-            inputs.window_system.clone(),
-            self.font_sizing,
-        );
+        let mut face_resolver =
+            super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
+                evaluator.face_table(),
+                0x00FFFFFF,
+                inputs.bootstrap.background,
+                inputs.bootstrap.font_pixel_size,
+                inputs.window_system.clone(),
+                self.font_sizing,
+                inputs.bootstrap.face_near_same_color_threshold,
+            );
+        face_resolver
+            .attach_gui_distant_cache(self.committed_gui_distant_cache(frame_id, face_epoch));
         self.bind_face_composed_sources(&mut face_resolver);
         self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
         let default_resolved = face_resolver.default_face();
@@ -2401,10 +2457,8 @@ impl LayoutEngine {
         );
         let default_geometry = if inputs.window_system.is_some() {
             self.font_metrics.as_mut().map(|svc| {
-                svc.frame_cell_geometry(
-                    &default_resolved.font_family,
-                    default_resolved.font_weight,
-                    default_resolved.italic,
+                svc.frame_cell_geometry_for_selection(
+                    default_resolved.font_selection(),
                     default_resolved.font_size,
                     frame_font_domain,
                 )
@@ -2465,12 +2519,7 @@ impl LayoutEngine {
 
             let default_face = face_resolver.default_face();
             if service
-                .resolved_font_for_face(
-                    &default_face.font_family,
-                    default_face.font_weight,
-                    default_face.italic,
-                    default_face.font_size,
-                )
+                .resolved_font_for_face_selection(default_face.font_selection())
                 .is_some()
             {
                 // GNU xfaces.c:5950 realizes every basic GUI face after the
@@ -2486,12 +2535,7 @@ impl LayoutEngine {
                     // have already rounded to a different size.
                     let attributes = default.merge(&table.resolve(basic.name()));
                     let face = face_resolver.realize_face(&attributes);
-                    let _ = service.resolved_font_for_face(
-                        &face.font_family,
-                        face.font_weight,
-                        face.italic,
-                        face.font_size,
-                    );
+                    let _ = service.resolved_font_for_face_selection(face.font_selection());
                 }
             }
         }
@@ -2579,7 +2623,7 @@ impl LayoutEngine {
         // per frame; the single-eval invariant test asserts this stays at 1.
         if query_window.is_none() {
             crate::display_status_line::reset_mode_line_eval_count();
-            crate::display_status_line::reset_chrome_generation_record();
+            self.pass_records.reset_chrome_generation();
         }
 
         // GNU `prepare_menu_bars` runs menu, tab, then tool-bar Lisp before
@@ -2591,7 +2635,14 @@ impl LayoutEngine {
         let gui_chrome_gc_roots = ScratchGcRootScope::new();
         let prepared_gui_chrome = query_window
             .is_none()
-            .then(|| PreparedGuiChromeSemantics::collect(evaluator, frame_id, &gui_chrome_gc_roots))
+            .then(|| {
+                PreparedGuiChromeSemantics::collect(
+                    evaluator,
+                    frame_id,
+                    &gui_chrome_gc_roots,
+                    &mut self.bar_item_caches,
+                )
+            })
             .flatten();
 
         // Queries normalize faces inside their dependency observation before
@@ -2821,14 +2872,16 @@ impl LayoutEngine {
                         evaluator.face_table(),
                         evaluator.variables(),
                     );
-                    face_resolver = super::neovm_bridge::FaceResolver::new_with_font_sizing(
-                        evaluator.face_table(),
-                        0x00FFFFFF,
-                        bootstrap.background,
-                        frame.font_pixel_size,
-                        None,
-                        self.font_sizing,
-                    );
+                    face_resolver =
+                        super::neovm_bridge::FaceResolver::new_with_font_sizing_and_threshold(
+                            evaluator.face_table(),
+                            0x00FFFFFF,
+                            bootstrap.background,
+                            frame.font_pixel_size,
+                            None,
+                            self.font_sizing,
+                            bootstrap.face_near_same_color_threshold,
+                        );
                     self.bind_face_composed_sources(&mut face_resolver);
                     self.prepare_face_resolver_tty(&mut face_resolver, frame_id, evaluator);
                     resolver_face_change_count = after_sync;
@@ -2851,7 +2904,7 @@ impl LayoutEngine {
             // is per attempt (the generation record above is per frame). A
             // nested synchronous query renders no chrome and keeps it.
             if query_window.is_none() {
-                crate::incremental_layout::chrome_memo::reset_fingerprint_record();
+                self.pass_records.reset_fingerprints();
             }
             if query_window.is_none() {
                 let pending = evaluator
@@ -2935,6 +2988,7 @@ impl LayoutEngine {
                     self.font_sizing,
                     &window_chrome_metrics,
                     layout_walk_purpose,
+                    face_resolver.gui_distant_cache(),
                 ) else {
                     evaluator.retire_interaction_presentation(presentation_id);
                     self.reset_frame_attempt_state();
@@ -2949,11 +3003,12 @@ impl LayoutEngine {
                     Some(inputs.divider_corner),
                 )
             } else {
-                match super::neovm_bridge::collect_layout_params_with_font_sizing(
+                match super::neovm_bridge::collect_layout_params_with_font_sizing_and_cache(
                     evaluator,
                     frame_id,
                     default_metrics.map(|metrics| metrics.ascent),
                     self.font_sizing,
+                    Some(face_resolver.gui_distant_cache()),
                 ) {
                     Some((frame, windows)) => (frame, windows, None, None),
                     None => {
@@ -3245,6 +3300,7 @@ impl LayoutEngine {
                         cursor_only: None,
                         scroll: None,
                         is_edit: false,
+                        tall_point_row_temp_scroll_step: false,
                         retry_admitted_faces: None,
                         scroll_continuation_faces: None,
                     });
@@ -3274,6 +3330,7 @@ impl LayoutEngine {
                         cursor_only,
                         scroll: None,
                         is_edit: false,
+                        tall_point_row_temp_scroll_step: false,
                         retry_admitted_faces: None,
                         scroll_continuation_faces: None,
                     });
@@ -3499,11 +3556,18 @@ impl LayoutEngine {
                             .continuation_candidate_rows(key)
                             .map(|rows| (previous.face_generation, rows))
                     });
+                let tall_point_row_temp_scroll_step = !is_edit
+                    && !params.force_start
+                    && self
+                        .retained_window_matrices
+                        .get(&DisplayWindowId::new(params.window_id))
+                        .is_some_and(|previous| previous.is_cursor_movement_eligible(key));
                 window_plans.push(IncrementalWindowPlan {
                     prepared_faces,
                     cursor_only,
                     scroll,
                     is_edit,
+                    tall_point_row_temp_scroll_step,
                     retry_admitted_faces: None,
                     scroll_continuation_faces,
                 });
@@ -3526,8 +3590,10 @@ impl LayoutEngine {
                 }
             }
 
-            if let Some(tab_bar) = built_tab_bar
-                && let Some(actual_tab_bar_height) = self.render_frame_tab_bar_rust(
+            let mut tab_bar_band_emitted = false;
+            let tab_bar_render = built_tab_bar.and_then(|tab_bar| match tab_bar {
+                TabBarBuild::NoItems => Some(TabBarRender::Empty),
+                TabBarBuild::Items(tab_bar) => self.render_frame_tab_bar_rust(
                     evaluator,
                     &face_resolver,
                     &frame_params,
@@ -3535,43 +3601,81 @@ impl LayoutEngine {
                     presentation_id,
                     tab_bar,
                     &face_attempt,
-                )
-                && actual_tab_bar_height != tab_bar_height
-                && attempt_mode == FrameAttemptMode::Converging
-            {
-                let request = FrameRelayoutRequest::FrameTabBar {
-                    assumed_height: tab_bar_height,
-                    measured_height: actual_tab_bar_height,
-                };
-                match self.decide_frame_relayout(
-                    &mut layout_coordinator,
-                    evaluator,
-                    frame_id,
-                    purpose,
-                    attempt_mode,
-                    &mut frame_window_end_attempts,
-                    presentation_id,
-                    request,
-                ) {
-                    RelayoutDecision::Retry => {
-                        if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                            frame.tab_bar_height = actual_tab_bar_height.max(1.0) as u32;
-                            frame.sync_window_area_bounds();
+                ),
+            });
+            // GNU `redisplay_tab_bar` (xdisp.c:15020-15069) measures the
+            // desired tab-bar string; an empty one (`tab-bar-format` nil)
+            // measures 0 px, and unless `auto-resize-tab-bars` is `grow-only`
+            // the GUI hook shrinks the bar to it (`x_change_tab_bar_height`,
+            // xfns.c, also stores `tab-bar-lines` 0). A TTY frame keeps its
+            // reserved row; see the empty-band painter below.
+            let measured_tab_bar_height = match tab_bar_render {
+                Some(TabBarRender::Measured(height)) => {
+                    tab_bar_band_emitted = true;
+                    Some(height)
+                }
+                Some(TabBarRender::Empty)
+                    if window_system.is_some() && !auto_resize_tab_bars_grow_only(evaluator) =>
+                {
+                    Some(0.0)
+                }
+                Some(TabBarRender::Empty) | None => None,
+            };
+            if let Some(actual_tab_bar_height) = measured_tab_bar_height {
+                if actual_tab_bar_height != tab_bar_height
+                    && attempt_mode == FrameAttemptMode::Converging
+                {
+                    let request = FrameRelayoutRequest::FrameTabBar {
+                        assumed_height: tab_bar_height,
+                        measured_height: actual_tab_bar_height,
+                    };
+                    match self.decide_frame_relayout(
+                        &mut layout_coordinator,
+                        evaluator,
+                        frame_id,
+                        purpose,
+                        attempt_mode,
+                        &mut frame_window_end_attempts,
+                        presentation_id,
+                        request,
+                    ) {
+                        RelayoutDecision::Retry => {
+                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
+                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            }
+                            continue 'frame_layout;
                         }
-                        continue 'frame_layout;
-                    }
-                    RelayoutDecision::EnterExhaustionSnapshot => {
-                        if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
-                            frame.tab_bar_height = actual_tab_bar_height.max(1.0) as u32;
-                            frame.sync_window_area_bounds();
+                        RelayoutDecision::EnterExhaustionSnapshot => {
+                            if let Some(frame) = evaluator.frame_manager_mut().get_mut(frame_id) {
+                                apply_measured_tab_bar_height(frame, actual_tab_bar_height);
+                            }
+                            attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
+                            continue 'frame_layout;
                         }
-                        attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
-                        continue 'frame_layout;
-                    }
-                    RelayoutDecision::Abort { settle_no_safe } => {
-                        return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                        RelayoutDecision::Abort { settle_no_safe } => {
+                            return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                        }
                     }
                 }
+            }
+            // GNU `display_tab_bar` (`src/xdisp.c:21546-21547,14671-14761`):
+            // on a TTY frame (`!FRAME_WINDOW_P (f)`), a reserved tab-bar row
+            // (`FRAME_TAB_BAR_LINES (f) > 0`) is always painted with
+            // `TAB_BAR_FACE_ID` across `0..FRAME_COLS (f)`, even when
+            // `tab-bar-format` is nil or renders no glyphs. GUI frames keep
+            // their separate `redisplay_tab_bar` path.
+            if !tab_bar_band_emitted
+                && prepared_gui_chrome.is_some()
+                && window_system.is_none()
+                && tab_bar_height > 0.0
+            {
+                self.render_empty_tty_tab_bar_rust(
+                    evaluator,
+                    &face_resolver,
+                    &frame_params,
+                    tab_bar_height,
+                    &face_attempt,
+                );
             }
 
             tracing::debug!(
@@ -3618,6 +3722,7 @@ impl LayoutEngine {
                         self.font_sizing,
                         &window_chrome_metrics,
                         layout_walk_purpose,
+                        face_resolver.gui_distant_cache(),
                     ) else {
                         let request = FrameRelayoutRequest::LogicalInputsChanged {
                             window_id: DisplayWindowId::new(planned_params.window_id),
@@ -3719,6 +3824,9 @@ impl LayoutEngine {
                 let mut cursor_only_replay = plan.cursor_only.take();
                 let mut scroll_replay = plan.scroll.take();
                 let mut is_edit = plan.is_edit;
+                let mut tall_point_row_temp_scroll_step = plan.tall_point_row_temp_scroll_step;
+                let mut tall_point_row_settled = false;
+                let mut tall_point_row_initial_extra: i64 = 0;
                 let mut visibility_retry_budget = if query_window.is_some()
                     || layout_walk_purpose == WindowLayoutWalkPurpose::Snapshot
                 {
@@ -3781,6 +3889,9 @@ impl LayoutEngine {
                         cursor_only_replay.take(),
                         scroll_replay.take(),
                         is_edit,
+                        tall_point_row_temp_scroll_step,
+                        tall_point_row_settled,
+                        tall_point_row_initial_extra,
                         position_publication,
                         position_chrome.is_none()
                             && !chrome_remeasured
@@ -3865,6 +3976,13 @@ impl LayoutEngine {
                                     scroll_replay = Some(replay);
                                 }
                             }
+                            if retry.params.window_start != live_inputs.window.window_start {
+                                tall_point_row_temp_scroll_step = false;
+                                if !retry.tall_point_row_settled {
+                                    tall_point_row_initial_extra = 1;
+                                }
+                            }
+                            tall_point_row_settled |= retry.tall_point_row_settled;
                             live_inputs.window = retry.params;
                             visibility_retry_budget = retry.remaining_visibility_retries;
                             viewport_retry_phase = retry.viewport_resolution;
@@ -3916,6 +4034,7 @@ impl LayoutEngine {
                                     self.font_sizing,
                                     &window_chrome_metrics,
                                     layout_walk_purpose,
+                                    face_resolver.gui_distant_cache(),
                                 ) else {
                                     let request = FrameRelayoutRequest::LogicalInputsChanged {
                                         window_id: DisplayWindowId::new(
@@ -4008,6 +4127,7 @@ impl LayoutEngine {
                                 self.font_sizing,
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
+                                face_resolver.gui_distant_cache(),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -4071,6 +4191,7 @@ impl LayoutEngine {
                                 self.font_sizing,
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
+                                face_resolver.gui_distant_cache(),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -4985,9 +5106,7 @@ impl LayoutEngine {
             // exactly the distinction the dirty-flag acknowledgement below and
             // the `chrome_uses_column` carry-forward both turn on.
             let chrome_generation: rustc_hash::FxHashMap<i64, _> =
-                crate::display_status_line::chrome_generation_record()
-                    .into_iter()
-                    .collect();
+                self.pass_records.chrome_generation().into_iter().collect();
             let mini_windows_stand_still = crate::incremental_layout::mini_window_still_enabled();
             let mini_windows: rustc_hash::FxHashSet<DisplayWindowId> = frame_state
                 .window_infos
@@ -5199,15 +5318,12 @@ impl LayoutEngine {
                             // P3.5 E2: what this chrome was rendered from. A
                             // window that skipped its chrome keeps the rows,
                             // so it keeps their fingerprints too.
-                            chrome_fingerprints: if chrome_generation
-                                .contains_key(&window_id.get())
+                            chrome_fingerprints: if chrome_generation.contains_key(&window_id.get())
                             {
                                 crate::incremental_layout::chrome_memo::chrome_memo_mode()
                                     .enabled()
                                     .then(|| {
-                                        crate::incremental_layout::chrome_memo::recorded_fingerprints(
-                                            window_id.get(),
-                                        )
+                                        self.pass_records.recorded_fingerprints(window_id.get())
                                     })
                                     .flatten()
                             } else {
@@ -5359,6 +5475,12 @@ impl LayoutEngine {
         // CUMULATIVE counters line per accepted frame; aggregation takes the
         // last line per pid.
         crate::buffer_source::row_route::route_stats_append_report();
+        cursor_geometry_log::log_layout_stage(
+            frame_id.0,
+            sealed.state(),
+            || evaluator.input_latency_viewport(frame_id.0),
+            |window| self.layout_stats.window_classes.get(&window).copied(),
+        );
         // Wholesale, and correct because these maps hold exactly this frame's
         // windows -- `load_retained_frame` saw to that. Windows this frame
         // deleted are pruned by the replacement, which is what it is for.
@@ -5409,7 +5531,7 @@ impl LayoutEngine {
         // would now eat two kinds of outstanding flag: a window that skipped
         // its chrome this frame, and every window on a frame this layout never
         // visited.
-        for (window_id, _) in crate::display_status_line::chrome_generation_record() {
+        for (window_id, _) in self.pass_records.chrome_generation() {
             evaluator.note_chrome_generated(neovm_core::window::WindowId(window_id as u64));
         }
 
@@ -6824,6 +6946,9 @@ impl LayoutEngine {
         cursor_only_replay: Option<CursorOnlyReplay>,
         scroll_replay: Option<ScrollReplay>,
         is_edit: bool,
+        tall_point_row_temp_scroll_step: bool,
+        tall_point_row_settled: bool,
+        tall_point_row_initial_extra: i64,
         position_publication: WindowPositionPublication,
         // Whether this attempt still needs to evaluate/measure chrome. The
         // retry after `WindowChrome` uses the already measured metrics.
@@ -6915,14 +7040,18 @@ impl LayoutEngine {
             ViewportResolutionPhase::Resolve => lisp_ledger
                 .exact_hook_resume(window_id, live_window_start)
                 .unwrap_or_else(|| {
-                    resolve_leaf_window_start(
-                        evaluator,
-                        params,
-                        frame_params,
-                        layout_box,
-                        position_publication,
-                        scroll_replay.is_some(),
-                    )
+                    if let Some(replay) = cursor_only_replay.as_ref() {
+                        ResolvedWindowStart::from_layout_charpos(replay.window_start)
+                    } else {
+                        resolve_leaf_window_start(
+                            evaluator,
+                            params,
+                            frame_params,
+                            layout_box,
+                            position_publication,
+                            scroll_replay.is_some(),
+                        )
+                    }
                 }),
             ViewportResolutionPhase::Measure(measurement) => {
                 ResolvedWindowStart::from_layout_charpos(measurement.probe_window_start().get())
@@ -7521,7 +7650,15 @@ impl LayoutEngine {
         .with_forward_viewport_measurement(match &viewport_resolution {
             ViewportResolutionPhase::Measure(measurement) => Some(measurement.clone()),
             ViewportResolutionPhase::Resolve | ViewportResolutionPhase::Commit(_) => None,
-        });
+        })
+        .with_tall_point_row_scroll_mode(
+            crate::display_text_window_row_lifecycle::TallPointRowScrollMode {
+                temp_scroll_step: tall_point_row_temp_scroll_step && !is_edit,
+                already_scrolled: tall_point_row_settled
+                    || matches!(viewport_resolution, ViewportResolutionPhase::Measure(_)),
+                initial_extra_scroll_margin_lines: tall_point_row_initial_extra,
+            },
+        );
         // Conditional display/face callbacks above may have changed a source
         // after Phase A admission. Validate again at consumption, not just lookup.
         let sources_current = previous_sources
@@ -7620,6 +7757,7 @@ impl LayoutEngine {
             remaining_visibility_retries,
             cursor_only_replay,
             scroll_replay,
+            &mut self.pass_records,
         );
 
         // GNU's composition width comes from the shaped gstring, never from
@@ -8194,6 +8332,7 @@ impl LayoutEngine {
                     params: params.clone(),
                     remaining_visibility_retries,
                     viewport_resolution: ViewportResolutionPhase::Commit(site.window_start()),
+                    tall_point_row_settled: false,
                 }));
             }
             BufferSourceRenderAttemptOutcome::EmptyBodyChromeMeasured { measured, .. }
@@ -8259,6 +8398,7 @@ impl LayoutEngine {
                     params: params.clone(),
                     remaining_visibility_retries,
                     viewport_resolution: viewport_resolution.clone(),
+                    tall_point_row_settled,
                 }));
             }
             BufferSourceRenderAttemptOutcome::ResolveViewport {
@@ -8274,6 +8414,7 @@ impl LayoutEngine {
                     params: measurement_params,
                     remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),
                     viewport_resolution: ViewportResolutionPhase::Measure(measurement),
+                    tall_point_row_settled: false,
                 }));
             }
             BufferSourceRenderAttemptOutcome::ResolveViewport {
@@ -8359,12 +8500,16 @@ impl LayoutEngine {
                     params: retry_params,
                     remaining_visibility_retries: next_visibility_retries,
                     viewport_resolution: ViewportResolutionPhase::Commit(resolved_start),
+                    tall_point_row_settled: true,
                 }));
             }
             BufferSourceRenderAttemptOutcome::ResolveViewport {
                 decision: ViewportDecision::Keep | ViewportDecision::Commit { .. },
             } => unreachable!("only unresolved viewport decisions leave the row producer"),
-            BufferSourceRenderAttemptOutcome::Retry { window_start } => {
+            BufferSourceRenderAttemptOutcome::Retry {
+                window_start,
+                tall_point_row_settled,
+            } => {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
@@ -8385,6 +8530,7 @@ impl LayoutEngine {
                     viewport_resolution: ViewportResolutionPhase::Commit(
                         ResolvedWindowStart::from_layout_charpos(window_start),
                     ),
+                    tall_point_row_settled,
                 }));
             }
             BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { point_charpos } => {
@@ -8410,7 +8556,7 @@ impl LayoutEngine {
                         .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(point_lisp));
                     if let Some(byte_pos) = byte_pos {
                         let _ = evaluator
-                            .buffer_manager_mut()
+                            .buffer_manager_view_mut()
                             .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
                     }
                 }
@@ -8421,6 +8567,7 @@ impl LayoutEngine {
                     params: retry_params,
                     remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),
                     viewport_resolution: ViewportResolutionPhase::Commit(resolved_window_start),
+                    tall_point_row_settled: true,
                 }));
             }
             BufferSourceRenderAttemptOutcome::Finished {
@@ -8867,7 +9014,7 @@ impl LayoutEngine {
         presentation_id: u64,
         tab_bar: BuiltTabBar,
         face_attempt: &FrameFaceAttempt,
-    ) -> Option<f32> {
+    ) -> Option<TabBarRender> {
         let width = frame_params.width;
         let mut tab_bar_face =
             face_resolver.default_base_face_for_origin_without_buffer(&DisplayOrigin::TabBar);
@@ -8921,7 +9068,7 @@ impl LayoutEngine {
             )
         }?;
         let FrameTabBarDisplayRowRender::Measured(measured) = rendered_tab_bar else {
-            return None;
+            return Some(TabBarRender::Empty);
         };
         let pointer_slots = tab_bar_pointer_slot_plan(
             evaluator,
@@ -8993,7 +9140,77 @@ impl LayoutEngine {
             .with_hit_regions(hit_regions),
         );
         self.pending_tab_bar_pointer = Some(pointer_plan);
-        Some(actual_tab_bar_height)
+        Some(TabBarRender::Measured(actual_tab_bar_height))
+    }
+
+    /// Paint a reserved-but-empty TTY tab-bar band in the realized `tab-bar`
+    /// face across the full frame width, matching GNU `display_tab_bar`
+    /// (`src/xdisp.c:14671-14761`).
+    fn render_empty_tty_tab_bar_rust(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        face_resolver: &super::neovm_bridge::FaceResolver,
+        frame_params: &FrameParams,
+        tab_bar_height: f32,
+        face_attempt: &FrameFaceAttempt,
+    ) {
+        let mut tab_bar_face =
+            face_resolver.default_base_face_for_origin_without_buffer(&DisplayOrigin::TabBar);
+        face_resolver.realize_for_display(&mut tab_bar_face, evaluator);
+        let tab_bar_ascent = frame_params.char_height * 0.8;
+        let fallback_metrics =
+            DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
+        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics)
+            .row_metrics_for_face(&tab_bar_face, fallback_metrics);
+        let mut face_ids = face_attempt.clone();
+        let face_id = crate::display_row::face_state::stable_face_id_for_resolved(
+            &mut face_ids,
+            &tab_bar_face,
+        );
+        tab_bar_face.face_id = face_id.get();
+        let realized = DisplayRowFaceRealizer::new(&mut self.font_metrics).realize_face(
+            face_id,
+            &tab_bar_face,
+            metrics.char_width(),
+            metrics.ascent(),
+            metrics.row_height(),
+        );
+        let registered = face_ids
+            .import_face(realized.render_face())
+            .expect("empty TTY tab-bar face must preserve its realized identity");
+        self.frame_output.install_frame_chrome_face(&registered);
+
+        let row_height = tab_bar_height.max(1.0);
+        let row_ascent = metrics.ascent().max(0.0).min(row_height);
+        let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(
+            neomacs_display_protocol::GlyphRowRole::TabBar,
+        );
+        row.height_px = row_height;
+        row.ascent_px = row_ascent;
+        crate::display_row::finalizer::RowTrailingFaceFill::new(
+            face_id,
+            frame_params.width,
+            row_height,
+            row_ascent,
+            metrics.char_width(),
+        )
+        .with_box_vertical_edges(neomacs_display_protocol::face::BoxVerticalEdges::Both)
+        .apply_to(&mut row);
+        crate::display_row::finalizer::GlyphRowFinalizationContext::new(
+            crate::output::builder::FRAME_CHROME_WINDOW_ID as u64,
+            0,
+            Rect::new(0.0, 0.0, frame_params.width, tab_bar_height),
+        )
+        .finalize_row(&mut row, 0, None);
+        self.frame_output
+            .add_frame_chrome_band(ChromeBandRequest::new(
+                ProtocolFrameChromeKind::TabBar,
+                tab_bar_height,
+                FrameChromeContent::DisplayRow(
+                    neomacs_display_protocol::frame_chrome::ChromeDisplayRow::new(row),
+                ),
+            ));
+        self.pending_tab_bar_pointer = None;
     }
 
     /// Layout a MockFrameContent into FrameDisplayState snapshots.
@@ -9017,3 +9234,43 @@ mod tests;
 #[cfg(test)]
 #[path = "engine/tests/mode_line_flow_test.rs"]
 mod mode_line_flow_test;
+
+/// What the GUI tab-bar render measured for this attempt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TabBarRender {
+    /// The band was laid out; its height in pixels.
+    Measured(f32),
+    /// The desired tab-bar string is empty, so nothing was laid out.
+    Empty,
+}
+
+/// GNU `auto-resize-tab-bars` is `grow-only`: the bar never shrinks.
+fn auto_resize_tab_bars_grow_only(evaluator: &neovm_core::emacs_core::Context) -> bool {
+    crate::neovm_bridge::visible_value_by_name(evaluator, "auto-resize-tab-bars").is_some_and(
+        |value| {
+            value
+                .as_bare_symbol_name()
+                .is_some_and(|name| name == "grow-only")
+        },
+    )
+}
+
+/// Install a measured tab-bar height the way GNU `x_change_tab_bar_height`
+/// (xfns.c) does for a GUI frame: a zero height also stores
+/// `tab-bar-lines` 0, so the frame stops reserving the row.
+fn apply_measured_tab_bar_height(frame: &mut neovm_core::window::Frame, height: f32) {
+    if height <= 0.0 {
+        frame.set_parameter(
+            neovm_core::window::FrameParam::TabBarLines.symbol(),
+            neovm_core::emacs_core::Value::fixnum(0),
+        );
+        frame.tab_bar_height = 0;
+    } else {
+        frame.tab_bar_height = height.max(1.0) as u32;
+    }
+    frame.sync_window_area_bounds();
+}
+
+#[cfg(test)]
+#[path = "engine/tests/pass_records_ownership_test.rs"]
+mod pass_records_ownership_test;

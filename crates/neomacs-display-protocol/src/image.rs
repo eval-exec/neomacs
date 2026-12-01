@@ -601,6 +601,57 @@ impl Default for ImageColorContext {
     }
 }
 
+/// XPM `:color-symbols` alist (`((NAME . COLOR) ...)`) carried from the Lisp
+/// image specification to the XPM decoder (GNU `src/image.c:5720-5733, 6432,
+/// 6488-6502`).
+///
+/// Stored behind an `Option<Arc<[(String, String)]>>` so non-XPM images and
+/// XPM specs without `:color-symbols` allocate nothing and stay one pointer
+/// wide. Entry order is preserved because GNU looks up symbols with `Fassoc`,
+/// where the first matching entry wins.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ImageColorSymbols(Option<Arc<[(String, String)]>>);
+
+impl ImageColorSymbols {
+    /// Empty symbol table (zero heap allocation).
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(None)
+    }
+
+    /// Build a symbol table from `(symbol_name, color_spec)` pairs in alist
+    /// order.
+    #[must_use]
+    pub fn from_entries(entries: Vec<(String, String)>) -> Self {
+        if entries.is_empty() {
+            Self(None)
+        } else {
+            Self(Some(Arc::from(entries)))
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[(String, String)] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+
+    /// Look up `symbol` using GNU's `Fassoc` semantics (`src/image.c:6490`):
+    /// exact case-sensitive string match, first matching entry wins.
+    #[must_use]
+    pub fn lookup(&self, symbol: &str) -> Option<&str> {
+        self.entries()
+            .iter()
+            .find(|(name, _)| name == symbol)
+            .map(|(_, color)| color.as_str())
+    }
+}
+
 /// How GNU image postprocessing should derive or remove a clipping mask.
 ///
 /// This is part of image realization identity and travels with the load. The

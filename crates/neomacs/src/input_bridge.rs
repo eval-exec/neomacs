@@ -7,14 +7,15 @@
 pub(crate) mod publication;
 
 use neomacs_display_runtime::thread_comm::{
-    InputEvent as DisplayEvent, MonitorInfo as DisplayMonitorInfo, PointerAction, PointerTarget,
-    PositionedPointerInput, ScrollDelta,
+    InputEvent as DisplayEvent, MonitorInfo as DisplayMonitorInfo, PointerAction, PointerPosition,
+    PointerTarget, PositionedPointerInput, ScrollDelta, WindowFullscreenMode,
 };
 use neovm_core::emacs_core::builtins::NeomacsMonitorInfo;
 use neovm_core::keyboard::{
     self, FrontendLoadPhase, FrontendWebProcessFailure, FrontendWebValue, FrontendWebViewEvent,
     InputEvent as KbInputEvent, MouseButton,
 };
+use neovm_core::window::FrameFullscreen;
 
 /// Whether the evaluator still accepts this producer. A native wake failure
 /// happens after publication, and must never cause the event to be replayed.
@@ -261,6 +262,7 @@ pub(crate) fn convert_monitor_infos(monitors: &[DisplayMonitorInfo]) -> Vec<Neom
             y: monitor.y,
             width: monitor.width,
             height: monitor.height,
+            workarea: monitor.workarea,
             scale: monitor.scale,
             width_mm: monitor.width_mm,
             height_mm: monitor.height_mm,
@@ -298,7 +300,41 @@ pub(crate) fn convert_display_event(event: &DisplayEvent) -> EvaluatorInputBatch
     if let DisplayEvent::PositionedPointer(input) = event {
         return convert_positioned_pointer_input(*input);
     }
+    if let DisplayEvent::FileDrop {
+        paths,
+        position,
+        target,
+    } = event
+    {
+        return convert_file_drop_input(paths, *position, *target);
+    }
     EvaluatorInputBatch::optional(convert_single_display_event(event))
+}
+
+fn convert_file_drop_input(
+    paths: &[String],
+    position: PointerPosition,
+    target: PointerTarget,
+) -> EvaluatorInputBatch {
+    let observation = match target {
+        PointerTarget::Presented { presentation, hit } => Some(KbInputEvent::PresentedRegion {
+            presentation,
+            hit,
+            x: position.x,
+            y: position.y,
+            target_frame_id: position.target_frame_id,
+        }),
+        PointerTarget::Unpresented => None,
+    };
+    EvaluatorInputBatch::positioned(
+        observation,
+        KbInputEvent::FileDrop {
+            paths: paths.to_vec(),
+            x: position.x,
+            y: position.y,
+            target_frame_id: position.target_frame_id,
+        },
+    )
 }
 
 fn convert_positioned_pointer_input(input: PositionedPointerInput) -> EvaluatorInputBatch {
@@ -382,7 +418,8 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
     match event {
         DisplayEvent::Observed { .. }
         | DisplayEvent::Tracked { .. }
-        | DisplayEvent::PositionedPointer(_) => {
+        | DisplayEvent::PositionedPointer(_)
+        | DisplayEvent::FileDrop { .. } => {
             unreachable!("handled by convert_display_event")
         }
         DisplayEvent::RawTtyBytes {
@@ -425,10 +462,6 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             index: *index,
             token: *token,
         }),
-        // The display runtime already reports drops, but the evaluator has no
-        // corresponding input type yet. Keep that existing behavior explicit
-        // so adding WebView events does not rely on a catch-all arm.
-        DisplayEvent::FileDrop { .. } => None,
         DisplayEvent::ImageStateChanged { event } => {
             Some(KbInputEvent::ImageStateChanged { event: *event })
         }
@@ -518,6 +551,29 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             emacs_frame_id,
         } => Some(KbInputEvent::ResizeRequestCompleted {
             request_id: *request_id,
+            emacs_frame_id: *emacs_frame_id,
+        }),
+        DisplayEvent::WindowMoved {
+            x,
+            y,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowMoved {
+            x: *x,
+            y: *y,
+            emacs_frame_id: *emacs_frame_id,
+        }),
+        DisplayEvent::WindowFullscreenChanged {
+            mode,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: match mode {
+                WindowFullscreenMode::None => FrameFullscreen::Windowed,
+                WindowFullscreenMode::Fullwidth => FrameFullscreen::Fullwidth,
+                WindowFullscreenMode::Fullheight => FrameFullscreen::Fullheight,
+                WindowFullscreenMode::Fullboth => FrameFullscreen::Fullboth,
+                WindowFullscreenMode::Maximized => FrameFullscreen::Maximized,
+                WindowFullscreenMode::Fullscreen => FrameFullscreen::Fullscreen,
+            },
             emacs_frame_id: *emacs_frame_id,
         }),
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {

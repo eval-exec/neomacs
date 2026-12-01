@@ -402,6 +402,35 @@ pub(super) fn window_position_from_emacs_pixels(x: i32, y: i32) -> Position {
     }
 }
 
+/// Convert a winit physical outer-window position back to Emacs display
+/// pixels, matching `window_position_from_emacs_pixels` and
+/// `monitor_rect_in_display_pixels` (macOS points on AppKit, physical pixels
+/// on X11).
+pub(super) fn emacs_pixels_from_window_position(x: i32, y: i32, scale_factor: f64) -> (i32, i32) {
+    emacs_pixels_from_window_position_for_logical_mode(
+        x,
+        y,
+        scale_factor,
+        backend_uses_winit_logical_pixels(),
+    )
+}
+
+pub(super) fn emacs_pixels_from_window_position_for_logical_mode(
+    x: i32,
+    y: i32,
+    scale_factor: f64,
+    uses_logical_pixels: bool,
+) -> (i32, i32) {
+    if uses_logical_pixels && scale_factor.is_finite() && scale_factor > 0.0 {
+        (
+            (f64::from(x) / scale_factor).round() as i32,
+            (f64::from(y) / scale_factor).round() as i32,
+        )
+    } else {
+        (x, y)
+    }
+}
+
 pub(super) fn emacs_pixels_from_window_size(
     width: u32,
     height: u32,
@@ -1052,7 +1081,7 @@ pub(super) struct RenderApp {
     /// which winit's aggregate `ModifiersState` cannot express; updated
     /// from the physical modifier keys' own key events.
     pub(super) modifier_sides: super::modifier_sides::ModifierSides,
-    pub(super) pending_file_drops: std::collections::HashSet<winit::event_loop::AsyncRequestSerial>,
+    pub(super) file_drops: super::file_drop::FileDropState,
 
     pub(super) image_metadata: SharedImageRenderState,
 
@@ -1274,7 +1303,7 @@ impl RenderApp {
             modifier_policy: neomacs_display_protocol::ModifierPolicy::gnu_ns_default(),
             modifier_state: winit::keyboard::ModifiersState::empty(),
             modifier_sides: super::modifier_sides::ModifierSides::default(),
-            pending_file_drops: Default::default(),
+            file_drops: super::file_drop::FileDropState::default(),
             image_metadata,
             cursor_defaults: CursorState::new(
                 neomacs_display_protocol::frame_time::observe_platform_now(),

@@ -198,9 +198,11 @@ fn gnu_sit_for_pending_input_returns_nil_without_redisplay() {
     ev.set_variable("noninteractive", Value::NIL);
     let redisplays = Rc::new(RefCell::new(0usize));
     let redisplays_in_cb = Rc::clone(&redisplays);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplays_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplays_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     let tx = crate::emacs_core::host_input::HostInputPublisher::install(&mut ev);
     tx.send(
@@ -227,9 +229,11 @@ fn gnu_sit_for_zero_without_nodisp_redisplays_once() {
     ev.set_variable("noninteractive", Value::NIL);
     let redisplays = Rc::new(RefCell::new(0usize));
     let redisplays_in_cb = Rc::clone(&redisplays);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplays_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplays_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     let tx = crate::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 
@@ -269,9 +273,11 @@ fn gnu_sit_for_zero_nodisp_runs_due_gnu_timer_without_redisplay() {
 
     let redisplays = Rc::new(RefCell::new(0usize));
     let redisplays_in_cb = Rc::clone(&redisplays);
-    ev.redisplay_fn = Some(Box::new(move |_ev: &mut Context| {
-        *redisplays_in_cb.borrow_mut() += 1;
-    }));
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |_ev: &mut Context| {
+            *redisplays_in_cb.borrow_mut() += 1;
+        },
+    ));
 
     let tx = crate::emacs_core::host_input::HostInputPublisher::install(&mut ev);
 

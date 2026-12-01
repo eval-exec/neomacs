@@ -43,7 +43,17 @@ pub trait FontDriver {
     ) -> GstringShapeOutcome;
 
     /// GNU `font->driver->text_extents` (`src/font.c` `font_fill_lglyph_metrics`).
-    fn glyph_text_metrics(&mut self, font: Value, ch: u32) -> Option<GlyphTextMetrics>;
+    ///
+    /// Takes the evaluator the way `shape_gstring` does: the metrics engine is
+    /// the display authority installed on this Context, and the caller takes
+    /// the driver out of the slot first (`with_font_driver`) so the closure can
+    /// read the authority without aliasing the Context.
+    fn glyph_text_metrics(
+        &mut self,
+        eval: &mut Context,
+        font: Value,
+        ch: u32,
+    ) -> Option<GlyphTextMetrics>;
 
     /// Lookup of the `(face_id, arena_epoch)` redisplay sealed for a buffer
     /// position (`font-at` and positioned `internal-char-font`).
@@ -86,8 +96,8 @@ impl Context {
     /// `with_font_driver` call (`shape_gstring` or `realized_fontset`) already
     /// holds the slot; any nested font-driver call (including
     /// `glyph_text_metrics` and `realized_fontset`) observes `None` until the
-    /// outer call finishes. Production `REDISPLAY_RUNTIME` methods do not call
-    /// back into Lisp or into one another.
+    /// outer call finishes. The production driver's display-authority methods
+    /// do not call back into Lisp or into one another.
     pub fn with_font_driver<R>(
         &mut self,
         f: impl FnOnce(&mut Context, &mut dyn FontDriver) -> R,
@@ -150,7 +160,12 @@ mod tests {
             GstringShapeOutcome::Shaped(1)
         }
 
-        fn glyph_text_metrics(&mut self, _font: Value, ch: u32) -> Option<GlyphTextMetrics> {
+        fn glyph_text_metrics(
+            &mut self,
+            _eval: &mut Context,
+            _font: Value,
+            ch: u32,
+        ) -> Option<GlyphTextMetrics> {
             self.metrics_calls.set(self.metrics_calls.get() + 1);
             Some(GlyphTextMetrics {
                 code: ch,

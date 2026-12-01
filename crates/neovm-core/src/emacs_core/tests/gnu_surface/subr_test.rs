@@ -673,6 +673,56 @@ const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[
                               a GNU/Linux build, where with_ns=no)",
         },
     },
+    DeclaredHere {
+        name: "ns-hide-others",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:2161",
+            gnu_defsubr: "src/nsfns.m:4296",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-hide-emacs",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:2171",
+            gnu_defsubr: "src/nsfns.m:4297",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-read-file-name",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:1758",
+            gnu_defsubr: "src/nsfns.m:4249",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-popup-color-panel",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:1705",
+            gnu_defsubr: "src/nsfns.m:4302",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
+    DeclaredHere {
+        name: "ns-show-character-palette",
+        why: WhyThisBuildDeclaresIt::GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
+            gnu_defun: "src/nsfns.m:3745",
+            gnu_defsubr: "src/nsfns.m:4273",
+            gnu_build_guard: "src/Makefile.in:480 puts nsfns.o in ns_OBJ, built only when \
+                              HAVE_NS (configure.ac:2773-2911 --with-ns; the reference GNU is \
+                              a GNU/Linux build, where with_ns=no)",
+        },
+    },
 ];
 #[cfg(not(target_os = "macos"))]
 const NEXTSTEP_DECLARED_HERE: &[DeclaredHere] = &[];

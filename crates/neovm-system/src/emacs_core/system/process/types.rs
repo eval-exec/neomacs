@@ -9,8 +9,48 @@ use super::*;
 use neovm_eval::host_effect::wake::{
     ControlDestination, ControlNudge, ControlNudgeOutcome, NotificationLatch,
 };
-use neovm_value::intern::intern;
+use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::value::SymbolMode;
+
+#[inline]
+fn sym_inhibit_quit() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("inhibit-quit"))
+}
+
+#[inline]
+fn sym_last_nonmenu_event() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("last-nonmenu-event"))
+}
+
+#[inline]
+fn sym_inhibit_null_byte_detection() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("inhibit-null-byte-detection"))
+}
+
+#[inline]
+fn sym_nil() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("nil"))
+}
+
+#[inline]
+fn sym_undecided() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| intern("undecided"))
+}
+
+/// Whether `service_process_output_for_ids` needs to probe `waitpid(WNOHANG)`
+/// for a child process whose pipe is still open. When `note_child_signal` is
+/// installed on `SIGCHLD` (without `SA_NOCLDSTOP`), every child exit, stop, or
+/// continue sets `CHILD_SIGNAL_SEEN` before the status is visible to `waitpid`.
+#[inline]
+fn child_status_poll_needed() -> bool {
+    !crate::emacs_core::os_signal::child_signal_handler_installed()
+        || crate::emacs_core::os_signal::child_signal_seen()
+}
 
 use super::NetworkSocketIo;
 use super::reap::{ChildOwnershipIo, ReapableChildIo};
@@ -539,7 +579,10 @@ impl AcceptedClientBuffer {
         Self::CreateNamed(format!("{base_name}{caller_suffix}"))
     }
 
-    pub(super) fn materialize(self, buffers: &mut BufferManager) -> Value {
+    pub(super) fn materialize(
+        self,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    ) -> Value {
         match self {
             Self::None => Value::NIL,
             Self::CreateNamed(name) => {
@@ -1411,6 +1454,154 @@ pub(super) fn pending_process_output_run(
 
 pub(super) fn process_read_buffer_len(proc: &Process) -> usize {
     proc.readmax.clamp(1, READ_PROCESS_OUTPUT_MAX_CEILING)
+}
+
+/// Choose the uninitialized buffer size for a raw-fd Unix read of up to
+/// `read_len` bytes.
+///
+/// For `read_len <= READ_SCRATCH_RETAIN_CAP` (1 MiB), returns `read_len`
+/// directly so normal reads incur no extra syscall and reuse the retained
+/// scratch buffer in place. For huge `read-process-output-max` settings
+/// (`read_len > READ_SCRATCH_RETAIN_CAP`, up to `i32::MAX`), queries
+/// `FIONREAD` so small/normal chunks reuse the retained 1 MiB scratch instead
+/// of mapping/unmapping up to 2 GiB on every read, while a genuine multi-MiB
+/// burst still drains up to `avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)`
+/// in a single `read(2)` syscall (#896).
+#[cfg(unix)]
+fn raw_fd_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
+    if read_len <= READ_SCRATCH_RETAIN_CAP {
+        return read_len;
+    }
+    let mut avail: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
+    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
+    if rc == 0 {
+        let avail = avail.max(0) as usize;
+        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
+    } else {
+        read_len
+    }
+}
+
+/// Choose the initialized buffer size for a Unix datagram `recv_from`.
+///
+/// Unlike [`raw_fd_read_target_len`] (which feeds uninitialized `libc::read`),
+/// `UnixDatagram::recv_from` takes an initialized `&mut [u8]` from
+/// `ReadScratchGuard::acquire`. If `FIONREAD` fails, fall back to
+/// `READ_SCRATCH_RETAIN_CAP` rather than zero-filling `read_len` (up to 2 GiB).
+#[cfg(unix)]
+fn unix_datagram_read_target_len(fd: std::os::unix::io::RawFd, read_len: usize) -> usize {
+    if read_len <= READ_SCRATCH_RETAIN_CAP {
+        return read_len;
+    }
+    let mut avail: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `c_int` byte count into `avail` for an open fd.
+    let rc = unsafe { libc::ioctl(fd, libc::FIONREAD, &mut avail) };
+    if rc == 0 {
+        let avail = avail.max(0) as usize;
+        avail.clamp(READ_SCRATCH_RETAIN_CAP, read_len)
+    } else {
+        READ_SCRATCH_RETAIN_CAP
+    }
+}
+
+/// Non-blocking readiness check (`poll(fd, POLLIN, 0)`) matching GNU's
+/// `FD_ISSET(channel, &Available)` gate (`src/process.c:5993`) before
+/// allocating/acquiring the read scratch or invoking `accept`/`read` on an
+/// idle descriptor (#897).
+///
+/// Returns `false` only when `poll` returns `0` (definitively idle). Any
+/// readiness/hangup/error bit (`revents != 0`) or a `poll` error (e.g.
+/// `EINTR`) returns `true` so real data, EOF, or errors are never suppressed.
+#[cfg(unix)]
+fn fd_poll_ready_for_read(fd: std::os::unix::io::RawFd) -> bool {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
+    // never blocks.
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc != 0
+}
+
+#[cfg(unix)]
+fn fd_poll_ready_for_write(fd: std::os::unix::io::RawFd) -> bool {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element `pollfd` and `timeout == 0`
+    // never blocks.
+    let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+    rc > 0 && (pfd.revents & (libc::POLLOUT | libc::POLLERR | libc::POLLHUP)) != 0
+}
+
+fn process_pending_connect_ready_for_poll(proc: &Process) -> bool {
+    let Some(pending) = proc.live_io().pending_network_connect() else {
+        return false;
+    };
+    if matches!(pending, PendingNetworkConnect::Dns(_)) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let fd = if let Some(socket) = proc.live_io().network_socket() {
+            match &**socket {
+                NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
+                NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
+                NetworkSocket::SeqpacketStream(sock) => Some(sock.as_raw_fd()),
+                _ => None,
+            }
+        } else {
+            proc.live_io()
+                .tls_stream()
+                .map(|tls| tls.tcp_stream().as_raw_fd())
+        };
+        fd.is_some_and(fd_poll_ready_for_write)
+    }
+    #[cfg(not(unix))]
+    {
+        // Do not complete `:nowait` connects when nonblocking writability
+        // cannot be probed; calling `complete_pending_network_connect` on an
+        // in-progress connect could observe `SO_ERROR == 0` and mark it open
+        // prematurely.
+        false
+    }
+}
+
+/// Read up to `buf.len()` bytes from `fd` into uninitialized memory via `libc::read`.
+///
+/// Retries on `EINTR` to match GNU `emacs_read` (`src/sysdep.c:2764-2790`) so
+/// signals (`SIGCHLD`, `SIGALRM`, `SIGWINCH`, `SIGPROF`) cannot be misclassified
+/// as terminal read errors that retire the process and drop unread bytes.
+///
+/// On `Ok(n)`, the OS initialized the first `n <= buf.len()` bytes of `buf`.
+#[cfg(unix)]
+fn read_raw_fd_uninit(
+    fd: std::os::unix::io::RawFd,
+    buf: &mut [std::mem::MaybeUninit<u8>],
+) -> std::io::Result<usize> {
+    #[cfg(target_os = "macos")]
+    let max_count = (i32::MAX as usize).min(buf.len());
+    #[cfg(not(target_os = "macos"))]
+    let max_count = (isize::MAX as usize).min(buf.len());
+    loop {
+        // SAFETY: `buf.as_mut_ptr()` is valid for writes of `max_count` bytes and
+        // `libc::read` never reads uninitialized buffer memory.
+        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast::<libc::c_void>(), max_count) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
+        }
+        return Ok(n as usize);
+    }
 }
 
 /// GNU `create_process` enlarges the child's stdout pipe to the process's
@@ -4376,12 +4567,12 @@ pub trait SystemProcessExt {
     ) -> Result<PendingNetworkConnectCompletion, Flow>;
     fn create_accepted_network_client(
         &mut self,
-        buffers: &mut BufferManager,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
         spec: AcceptedNetworkClientSpec,
     ) -> ProcessId;
     fn accept_network_server_connections(
         &mut self,
-        buffers: &mut BufferManager,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
         id: ProcessId,
     ) -> Result<Vec<AcceptedNetworkConnection>, Flow>;
     fn read_process_output_result(
@@ -5450,35 +5641,117 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        if scratch.len() < read_len {
-            scratch.resize(read_len, 0);
-        }
-        let buf = &mut scratch[..read_len];
-        let full_read_len = buf.len();
-        #[cfg(windows)]
-        let result = {
-            match peek_child_output_readiness(stdout) {
-                Ok(Some(0)) => Err(std::io::Error::new(
-                    std::io::ErrorKind::WouldBlock,
-                    "child pipe has no data available",
-                )),
-                Ok(Some(available)) => stdout.read(&mut buf[..available.min(read_len)]),
-                Ok(None) => Ok(0),
-                Err(error) => Err(error),
+        #[cfg(unix)]
+        {
+            if let Some(fd) = stdout.raw_os_fd() {
+                if !fd_poll_ready_for_read(fd) {
+                    return ProcessBytesRead::WouldBlock;
+                }
+                let target_len = raw_fd_read_target_len(fd, read_len);
+                let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+                let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+                let outcome = ProcessReadOutcome::from_stream_read(&result);
+                let bytes = match outcome {
+                    ProcessReadOutcome::Bytes(n) => {
+                        // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                        // initialized the first `n <= buf.capacity_len()` bytes.
+                        unsafe { buf.assume_init_prefix(n) }
+                    }
+                    _ => &[],
+                };
+                return process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    outcome,
+                    bytes,
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                );
             }
-        };
-        #[cfg(not(windows))]
-        let result = stdout.read(buf);
-        process_output_read_from_io_result(
-            proc,
-            coding_systems,
-            destination,
-            ProcessReadOutcome::from_stream_read(&result),
-            buf,
-            full_read_len,
-            mode,
-            global_null_inhibition,
-        )
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = stdout.read(&mut buf);
+            return process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            );
+        }
+
+        #[cfg(windows)]
+        {
+            match peek_child_output_readiness(stdout) {
+                Ok(Some(0)) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::WouldBlock,
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+                Ok(Some(available)) => {
+                    let target_len = available.min(read_len);
+                    let mut buf = ReadScratchGuard::acquire(scratch, target_len);
+                    let result = stdout.read(&mut buf);
+                    process_output_read_from_io_result(
+                        proc,
+                        coding_systems,
+                        destination,
+                        ProcessReadOutcome::from_stream_read(&result),
+                        &buf,
+                        read_len,
+                        mode,
+                        global_null_inhibition,
+                    )
+                }
+                Ok(None) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::EndOfStream,
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+                Err(error) => process_output_read_from_io_result(
+                    proc,
+                    coding_systems,
+                    destination,
+                    ProcessReadOutcome::from_stream_read(&Err(error)),
+                    &[],
+                    read_len,
+                    mode,
+                    global_null_inhibition,
+                ),
+            }
+        }
+
+        #[cfg(not(any(unix, windows)))]
+        {
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = stdout.read(&mut buf);
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
+        }
     }
 
     /// Read available output from a serial process's device.
@@ -5503,22 +5776,53 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
 
-        if scratch.len() < read_len {
-            scratch.resize(read_len, 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let fd = port.0.fd.as_raw_fd();
+            if !fd_poll_ready_for_read(fd) {
+                return ProcessBytesRead::WouldBlock;
+            }
+            let target_len = raw_fd_read_target_len(fd, read_len);
+            let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+            let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+            let outcome = ProcessReadOutcome::from_stream_read(&result);
+            let bytes = match outcome {
+                ProcessReadOutcome::Bytes(n) => {
+                    // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                    // initialized the first `n <= buf.capacity_len()` bytes.
+                    unsafe { buf.assume_init_prefix(n) }
+                }
+                _ => &[],
+            };
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                outcome,
+                bytes,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
         }
-        let buf = &mut scratch[..read_len];
-        let full_read_len = buf.len();
-        let result = port.read(buf);
-        process_output_read_from_io_result(
-            proc,
-            coding_systems,
-            destination,
-            ProcessReadOutcome::from_stream_read(&result),
-            buf,
-            full_read_len,
-            mode,
-            global_null_inhibition,
-        )
+
+        #[cfg(not(unix))]
+        {
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = port.read(&mut buf);
+            process_output_read_from_io_result(
+                proc,
+                coding_systems,
+                destination,
+                ProcessReadOutcome::from_stream_read(&result),
+                &buf,
+                read_len,
+                mode,
+                global_null_inhibition,
+            )
+        }
     }
 
     /// Read available output from a PTY master reader.
@@ -5536,23 +5840,20 @@ impl SystemProcessExt for ProcessManager {
             return ProcessBytesRead::NoSource;
         };
         let read_len = process_read_buffer_len(proc);
+        let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
         let Some(reader) = proc.pty_reader_mut() else {
             return ProcessBytesRead::NoSource;
         };
 
-        if scratch.len() < read_len {
-            scratch.resize(read_len, 0);
-        }
-        let buf = &mut scratch[..read_len];
-        let full_read_len = buf.len();
-        let result = reader.read(buf);
+        let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+        let result = reader.read(&mut buf);
         process_output_read_from_io_result(
             proc,
             coding_systems,
             destination,
             ProcessReadOutcome::from_pty_read(&result),
-            buf,
-            full_read_len,
+            &buf,
+            read_len,
             mode,
             global_null_inhibition,
         )
@@ -5575,19 +5876,16 @@ impl SystemProcessExt for ProcessManager {
         }
         let read_len = process_read_buffer_len(proc);
         if let Some(tls) = proc.live_io_mut().tls_stream_mut() {
-            if scratch.len() < read_len {
-                scratch.resize(read_len, 0);
-            }
-            let buf = &mut scratch[..read_len];
-            let full_read_len = buf.len();
-            let result = tls.read_process_output(buf);
+            let init_len = read_len.min(READ_SCRATCH_RETAIN_CAP);
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let result = tls.read_process_output(&mut buf);
             let read = process_output_read_from_io_result(
                 proc,
                 coding_systems,
                 destination,
                 ProcessReadOutcome::from_stream_read(&result),
-                buf,
-                full_read_len,
+                &buf,
+                read_len,
                 mode,
                 global_null_inhibition,
             );
@@ -5595,6 +5893,67 @@ impl SystemProcessExt for ProcessManager {
         }
 
         if proc.live_io().network_socket().is_some() {
+            // GNU src/process.c:6006-6011: a listening server socket accepts
+            // connections and is never read via read_process_output. Return
+            // before touching the read scratch (#897).
+            if proc
+                .live_io()
+                .network_socket()
+                .expect("checked above")
+                .is_listener()
+            {
+                return ProcessBytesRead::WouldBlock;
+            }
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::io::AsRawFd;
+                let stream_fd = match &**proc.live_io().network_socket().expect("checked above") {
+                    NetworkSocket::TcpStream(stream) => Some(stream.as_raw_fd()),
+                    NetworkSocket::SeqpacketStream(socket) => Some(socket.as_raw_fd()),
+                    NetworkSocket::UnixStream(stream) => Some(stream.as_raw_fd()),
+                    _ => None,
+                };
+                if let Some(fd) = stream_fd {
+                    if !fd_poll_ready_for_read(fd) {
+                        return ProcessBytesRead::WouldBlock;
+                    }
+                    let target_len = raw_fd_read_target_len(fd, read_len);
+                    let mut buf = UninitReadScratchGuard::acquire(scratch, target_len);
+                    let result = read_raw_fd_uninit(fd, buf.uninit_slice_mut());
+                    let outcome = ProcessReadOutcome::from_stream_read(&result);
+                    let bytes = match outcome {
+                        ProcessReadOutcome::Bytes(n) => {
+                            // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`, so the kernel
+                            // initialized the first `n <= buf.capacity_len()` bytes.
+                            unsafe { buf.assume_init_prefix(n) }
+                        }
+                        _ => &[],
+                    };
+                    return process_output_read_from_io_result(
+                        proc,
+                        coding_systems,
+                        destination,
+                        outcome,
+                        bytes,
+                        read_len,
+                        mode,
+                        global_null_inhibition,
+                    );
+                }
+
+                let datagram_fd = match &**proc.live_io().network_socket().expect("checked above") {
+                    NetworkSocket::UdpSocket(socket) => Some(socket.as_raw_fd()),
+                    NetworkSocket::UnixDatagram(socket) => Some(socket.as_raw_fd()),
+                    _ => None,
+                };
+                if let Some(fd) = datagram_fd
+                    && !fd_poll_ready_for_read(fd)
+                {
+                    return ProcessBytesRead::WouldBlock;
+                }
+            }
+
             enum RawNetworkRead {
                 Stream(std::io::Result<usize>),
                 Udp(std::io::Result<(usize, SocketAddr)>),
@@ -5603,22 +5962,35 @@ impl SystemProcessExt for ProcessManager {
                 Unsupported,
             }
 
-            if scratch.len() < read_len {
-                scratch.resize(read_len, 0);
-            }
-            let buf = &mut scratch[..read_len];
-            let full_read_len = buf.len();
+            let init_len = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::io::AsRawFd;
+                    match &**proc.live_io().network_socket().expect("checked above") {
+                        NetworkSocket::UnixDatagram(socket) => {
+                            unix_datagram_read_target_len(socket.as_raw_fd(), read_len)
+                        }
+                        _ => read_len.min(READ_SCRATCH_RETAIN_CAP),
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    read_len.min(READ_SCRATCH_RETAIN_CAP)
+                }
+            };
+            let mut buf = ReadScratchGuard::acquire(scratch, init_len);
+            let full_read_len = read_len;
             let raw_read = {
                 let socket = proc.live_io().network_socket().expect("checked above");
-                match socket.read_stream_output(buf) {
+                match socket.read_stream_output(&mut buf) {
                     Some(result) => RawNetworkRead::Stream(result),
                     None => match &**socket {
                         NetworkSocket::UdpSocket(socket) => {
-                            RawNetworkRead::Udp(socket.recv_from(buf))
+                            RawNetworkRead::Udp(socket.recv_from(&mut buf))
                         }
                         #[cfg(unix)]
                         NetworkSocket::UnixDatagram(socket) => {
-                            RawNetworkRead::UnixDatagram(socket.recv_from(buf))
+                            RawNetworkRead::UnixDatagram(socket.recv_from(&mut buf))
                         }
                         _ => RawNetworkRead::Unsupported,
                     },
@@ -5630,7 +6002,7 @@ impl SystemProcessExt for ProcessManager {
                     coding_systems,
                     destination,
                     ProcessReadOutcome::from_stream_read(&result),
-                    buf,
+                    &buf,
                     full_read_len,
                     mode,
                     global_null_inhibition,
@@ -6898,7 +7270,7 @@ impl SystemProcessExt for ProcessManager {
 
     fn create_accepted_network_client(
         &mut self,
-        buffers: &mut BufferManager,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
         spec: AcceptedNetworkClientSpec,
     ) -> ProcessId {
         let AcceptedNetworkClientSpec {
@@ -6941,7 +7313,7 @@ impl SystemProcessExt for ProcessManager {
 
     fn accept_network_server_connections(
         &mut self,
-        buffers: &mut BufferManager,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
         id: ProcessId,
     ) -> Result<Vec<AcceptedNetworkConnection>, Flow> {
         // Accepted transports stay by value through this short-lived local
@@ -6972,6 +7344,23 @@ impl SystemProcessExt for ProcessManager {
         }
 
         let mut accepted = Vec::new();
+
+        #[cfg(unix)]
+        {
+            let listener_fd = self.get(id).and_then(|server| {
+                match server.live_io().network_socket().map(|s| &**s) {
+                    Some(NetworkSocket::TcpListener(listener)) => Some(listener.as_raw_fd()),
+                    Some(NetworkSocket::SeqpacketListener(listener)) => Some(listener.as_raw_fd()),
+                    Some(NetworkSocket::UnixListener(listener)) => Some(listener.as_raw_fd()),
+                    _ => None,
+                }
+            });
+            match listener_fd {
+                Some(fd) if !fd_poll_ready_for_read(fd) => return Ok(accepted),
+                None => return Ok(accepted),
+                Some(_) => {}
+            }
+        }
 
         loop {
             let accepted_socket = {
@@ -7429,6 +7818,20 @@ impl SystemProcessExt for ProcessManager {
         site: crate::emacs_core::wait::WaitStatusNotifySite,
     ) -> usize {
         let _ = site;
+        // On Unix, when `note_child_signal` is installed on `SIGCHLD` (without
+        // `SA_NOCLDSTOP`), every child exit, stop, or continue sets
+        // `CHILD_SIGNAL_SEEN` before the kernel exposes the status to
+        // `waitpid`. Skip the unconditional `HashMap` walk and `waitpid`
+        // syscalls when neither a `SIGCHLD` nor a deferred fallback child is
+        // pending. Unit tests that never call `os_signal::install()` keep the
+        // unconditional poll.
+        #[cfg(unix)]
+        if crate::emacs_core::os_signal::child_signal_handler_installed()
+            && !crate::emacs_core::os_signal::child_signal_seen()
+            && !super::reap::has_safe_point_fallback()
+        {
+            return 0;
+        }
         // The full walk covers every live child, so it is the point that
         // consumes the SIGCHLD latch. Clear before polling: a delivery during
         // the walk sets it again and stays visible to the next observation.
@@ -7445,10 +7848,37 @@ impl SystemProcessExt for ProcessManager {
         }
         population.sort_unstable_by_key(|child| std::cmp::Reverse(child.id()));
         let mut stamped = 0;
+        let mut rearm_signal_latch = false;
         for child in population {
+            // `poll_child_status_change` skips children that already have a
+            // transition awaiting sentinel publication (`status_notify_pending`).
+            // If a second SIGCHLD (e.g. SIGCONT or SIGKILL after SIGSTOP)
+            // coalesced into `CHILD_SIGNAL_SEEN == true` before we cleared the
+            // latch above, re-arm the latch so the next iteration of
+            // `record_and_notify_status_changes` reaps it once `status_notify`
+            // publishes the first transition.
+            let already_pending = self
+                .get(child.id())
+                .is_some_and(|proc| proc.status_notify_pending);
+            if already_pending {
+                rearm_signal_latch = true;
+                continue;
+            }
             if self.check_child_status_change(child.id()) {
                 stamped += 1;
+                // A non-terminal transition (stop/continue) leaves the child
+                // alive and may sit in front of a second coalesced transition
+                // already queued in the kernel; re-arm once so the follow-up
+                // pass drains it after `status_notify` publishes this one.
+                if self.get(child.id()).is_some_and(|proc| {
+                    !process_status_is_terminal_for_notify(&proc.pending_status)
+                }) {
+                    rearm_signal_latch = true;
+                }
             }
+        }
+        if rearm_signal_latch {
+            crate::emacs_core::os_signal::mark_child_signal_seen();
         }
         STATUS_NOTIFY_STAMPED.fetch_add(stamped as u64, std::sync::atomic::Ordering::Relaxed);
         stamped
@@ -7521,8 +7951,19 @@ impl SystemProcessExt for ProcessManager {
 pub(super) fn dedupe_process_ids(
     process_ids: impl IntoIterator<Item = ProcessId>,
 ) -> Vec<ProcessId> {
-    let mut unique = Vec::new();
-    for id in process_ids {
+    let mut iter = process_ids.into_iter();
+    let Some(first) = iter.next() else {
+        return Vec::new();
+    };
+    let Some(second) = iter.next() else {
+        return vec![first];
+    };
+    let mut unique = Vec::with_capacity(2 + iter.size_hint().0);
+    unique.push(first);
+    if second != first {
+        unique.push(second);
+    }
+    for id in iter {
         if !unique.contains(&id) {
             unique.push(id);
         }
@@ -7717,6 +8158,10 @@ pub trait ProcessContextExt {
         message: &str,
     ) -> Result<(), Flow>;
     fn poll_process_output_for_service_request(
+        &mut self,
+        request: &ProcessOutputServiceRequest,
+    ) -> Result<ProcessOutputServiceOutcome, Flow>;
+    fn poll_process_output_with_writable_for_service_request(
         &mut self,
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
@@ -7987,8 +8432,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             .ok_or_else(|| signal("error", vec![Value::string("Process not found")]))?
             .coding_encode
             .as_bare_symbol_id()
-            .filter(|&symbol| symbol != neovm_value::intern::intern("nil"))
-            .unwrap_or_else(|| neovm_value::intern::intern("undecided"));
+            .filter(|&symbol| symbol != sym_nil())
+            .unwrap_or_else(sym_undecided);
         let state = ProcessEncodingState::initialized(
             neovm_text::encoding::RuntimeCodingSystem::from_symbol(coding),
             &self.coding_systems(),
@@ -8123,8 +8568,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         self.push_specpdl_root(saved_deactivate_mark);
 
         let result = (|| {
-            self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
-            self.try_specbind_or_unwind_to(specpdl_count, intern("last-nonmenu-event"), Value::T)?;
+            self.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
+            self.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
             self.apply(callback, args)
         })();
         self.match_data = saved_match_data;
@@ -8398,7 +8843,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         // GNU detect_coding reads the live DEFVAR_BOOL when output arrives,
         // independently of the binding at process creation or any lexenv.
         let global_null_inhibition = self
-            .forwarded_variable_value(intern("inhibit-null-byte-detection"))
+            .forwarded_variable_value(sym_inhibit_null_byte_detection())
             .unwrap_or(Value::NIL)
             .is_truthy();
         // Stage one: the read.  It borrows the `ProcessManager` mutably out of
@@ -8503,8 +8948,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         let saved_match_data = self.match_data.clone();
         let specpdl_count = self.specpdl().len();
         let decoded = (|| {
-            self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
-            self.try_specbind_or_unwind_to(specpdl_count, intern("last-nonmenu-event"), Value::T)?;
+            self.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
+            self.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
             coding.decode_in_context(self, &bytes, &mut decoder, block)
         })();
         // The `?` is deliberately AFTER the unwind, not on the call: a
@@ -8830,6 +9275,93 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         Ok(outcome)
     }
 
+    fn poll_process_output_with_writable_for_service_request(
+        &mut self,
+        request: &ProcessOutputServiceRequest,
+    ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let target_process = request.target_process();
+        let proc_ids = request.live_processes(self.processes().live_process_ids());
+        let mut outcome = ProcessOutputServiceOutcome::default();
+        for &pid in &proc_ids {
+            // Post-select fallback when `wait_for_backend_events` could not
+            // borrow the shared OS poller (`NativePollLease` held by another
+            // owner): advance writable-side work (`:nowait` TCP connect
+            // completion, nonblocking TLS handshake, and queued writes) before
+            // the readable-side readiness pass, without altering pre-select
+            // `WaitProcessService::Poll` semantics.
+            if self
+                .processes()
+                .get(pid)
+                .is_some_and(process_pending_connect_ready_for_poll)
+            {
+                match {
+                    let mode = self.symbol_mode();
+                    self.processes_mut()
+                        .complete_pending_network_connect(pid, mode)?
+                } {
+                    PendingNetworkConnectCompletion::None => {}
+                    PendingNetworkConnectCompletion::Retrying => {
+                        outcome.record_serviced();
+                    }
+                    PendingNetworkConnectCompletion::Connected { sentinel } => {
+                        let deferred_async_tls = self.processes().get(pid).is_some_and(|proc| {
+                            proc.gnutls_initstage == GnutlsInitStage::HandshakeTried
+                                && proc.tls_handshake_owner() == TlsHandshakeOwner::NonBlockingAsync
+                        });
+                        if deferred_async_tls {
+                            self.setup_process_output_descriptor(pid)?;
+                            outcome.record_serviced();
+                        } else {
+                            self.finish_connected_tls_before_sentinel(pid, sentinel)?;
+                            self.setup_process_output_descriptor(pid)?;
+                            outcome.record_serviced();
+                            self.run_process_sentinel_callback(pid, sentinel, "open\n")?;
+                        }
+                    }
+                    PendingNetworkConnectCompletion::Failed { sentinel, code } => {
+                        outcome.record_serviced();
+                        self.processes_mut().mark_status_change_notified(pid);
+                        self.run_process_sentinel_callback(
+                            pid,
+                            sentinel,
+                            &format!("failed with code {code}\n"),
+                        )?;
+                    }
+                    PendingNetworkConnectCompletion::DnsFailed => {
+                        outcome.record_serviced();
+                    }
+                }
+            }
+            match advance_nonblocking_tls_handshake(self, pid)? {
+                NonBlockingTlsAdvance::Inactive => {
+                    if self
+                        .processes()
+                        .get(pid)
+                        .is_some_and(|proc| !proc.write_queue.is_nil())
+                    {
+                        match self.processes_mut().flush_process_write_queue(pid)? {
+                            ProcessWriteFlush::Drained | ProcessWriteFlush::Blocked => {
+                                outcome.record_serviced();
+                            }
+                            ProcessWriteFlush::NoSource => {}
+                        }
+                    }
+                }
+                NonBlockingTlsAdvance::StillPending => {}
+                NonBlockingTlsAdvance::BecameReady | NonBlockingTlsAdvance::Failed => {
+                    outcome.record_serviced();
+                }
+            }
+        }
+        outcome.absorb(self.service_process_output_for_ids(
+            proc_ids,
+            target_process,
+            true,
+            ProcessOutputServicePass::Readiness,
+        )?);
+        Ok(outcome)
+    }
+
     /// GNU `status_notify (NULL, WAIT_PROC)` (src/process.c:5554, :5854), with
     /// GNU's own visit set.
     ///
@@ -8856,7 +9388,14 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         target_process: Option<ProcessId>,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        if !self.processes().has_unnotified_status_change() {
+            return Ok(ProcessOutputServiceOutcome::default());
+        }
         let visit = self.processes().processes_with_unnotified_status_change();
+        // GNU src/process.c:7885, `update_tick = process_tick;`, before running
+        // sentinels so any status change produced by a sentinel advances
+        // `process_tick` past `update_tick` and triggers another walk.
+        self.processes_mut().mark_status_notify_walked();
         if visit.is_empty() {
             return Ok(ProcessOutputServiceOutcome::default());
         }
@@ -9236,6 +9775,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 .is_some_and(process_defers_status_poll_while_readable_pty);
             if !defer_status_poll_for_readable_pty
                 && (publish_status_before_readable_output || !has_readable_process_io)
+                && (child_status_poll_needed() || !has_readable_process_io)
                 && self.processes_mut().check_child_status_change(pid)
             {
                 if self
@@ -9310,52 +9850,64 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 continue;
             }
 
-            self.sync_process_read_config_from_visible_variables();
-            let (processes, buffers) = self.processes_and_buffers_mut();
-            let accepted = processes.accept_network_server_connections(buffers, pid)?;
-            for event in &accepted {
-                self.setup_process_output_descriptor(event.client_id)?;
-            }
-            // The events' log/sentinel closures live only in this Rust Vec
-            // while earlier callbacks run arbitrary Lisp; a log function
-            // that set-process-sentinel's or delete-process's a connection
-            // unlinks a later event's closure from the process table (its
-            // only root), and a GC frees it before its dispatch. Thread the
-            // Values onto one rooted heap list for the loop's span.
-            let mut accepted_holder = Value::NIL;
-            for event in accepted.iter().rev() {
-                accepted_holder =
-                    Value::cons(event.log, Value::cons(event.sentinel, accepted_holder));
-            }
-            let accepted_root_scope = self.save_specpdl_roots();
-            self.push_specpdl_root(accepted_holder);
-            let accepted_result = (|| -> Result<(), Flow> {
-                for event in accepted {
-                    // GNU `server_accept_connection` runs inside the wait; the
-                    // accept (and its "open from" sentinel) never terminates it.
-                    outcome.record_serviced();
-                    self.run_process_log_callback(
-                        event.log,
-                        event.server_id,
-                        event.client_id,
-                        &event.log_message,
-                    )?;
-                    let sentinel = self
-                        .processes()
-                        .get(event.client_id)
-                        .map(|process| process.sentinel)
-                        .unwrap_or(event.sentinel);
-                    self.run_process_sentinel_callback(
-                        event.client_id,
-                        sentinel,
-                        &event.sentinel_message,
-                    )?;
+            // GNU `wait_reading_process_output` (src/process.c:6006-6011):
+            // a listening server socket (`Qlisten`) accepts incoming
+            // connections and `continue`s without calling `read_process_output`.
+            let is_listener = self.processes().get(pid).is_some_and(|p| {
+                p.live_io()
+                    .network_socket()
+                    .is_some_and(|socket| socket.is_listener())
+            });
+            if is_listener {
+                self.sync_process_read_config_from_visible_variables();
+                let (processes, mut buffers) = self.processes_and_buffer_view_mut();
+                let accepted = processes.accept_network_server_connections(&mut buffers, pid)?;
+                for event in &accepted {
+                    self.setup_process_output_descriptor(event.client_id)?;
                 }
-                Ok(())
-            })();
-            self.restore_specpdl_roots(accepted_root_scope);
-            accepted_result?;
+                // The events' log/sentinel closures live only in this Rust Vec
+                // while earlier callbacks run arbitrary Lisp; a log function
+                // that set-process-sentinel's or delete-process's a connection
+                // unlinks a later event's closure from the process table (its
+                // only root), and a GC frees it before its dispatch. Thread the
+                // Values onto one rooted heap list for the loop's span.
+                let mut accepted_holder = Value::NIL;
+                for event in accepted.iter().rev() {
+                    accepted_holder =
+                        Value::cons(event.log, Value::cons(event.sentinel, accepted_holder));
+                }
+                let accepted_root_scope = self.save_specpdl_roots();
+                self.push_specpdl_root(accepted_holder);
+                let accepted_result = (|| -> Result<(), Flow> {
+                    for event in accepted {
+                        // GNU `server_accept_connection` runs inside the wait; the
+                        // accept (and its "open from" sentinel) never terminates it.
+                        outcome.record_serviced();
+                        self.run_process_log_callback(
+                            event.log,
+                            event.server_id,
+                            event.client_id,
+                            &event.log_message,
+                        )?;
+                        let sentinel = self
+                            .processes()
+                            .get(event.client_id)
+                            .map(|process| process.sentinel)
+                            .unwrap_or(event.sentinel);
+                        self.run_process_sentinel_callback(
+                            event.client_id,
+                            sentinel,
+                            &event.sentinel_message,
+                        )?;
+                    }
+                    Ok(())
+                })();
+                self.restore_specpdl_roots(accepted_root_scope);
+                accepted_result?;
+                continue;
+            }
 
+            self.sync_process_read_config_from_visible_variables();
             let is_network = self
                 .processes()
                 .get(pid)
@@ -9543,10 +10095,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                 // (accept-process-output p 1))` idiom, 60 runs: the sentinel is
                 // lost 0/60 in GNU and was lost 4/60 here until this follow-up
                 // covered the initial poll too.
-                let publish_same_pass_after_output = self
-                    .processes()
-                    .get(pid)
-                    .is_some_and(process_publishes_status_after_ready_output);
+                let publish_same_pass_after_output = (child_status_poll_needed() || saw_pty_eof)
+                    && self
+                        .processes()
+                        .get(pid)
+                        .is_some_and(process_publishes_status_after_ready_output);
                 let mut status_changed = publish_same_pass_after_output
                     && self.processes_mut().check_child_status_change(pid);
                 if !status_changed && publish_same_pass_after_output {
@@ -9596,6 +10149,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             // ordering only when bytes are actually pending, not for no-output
             // exits such as `sh -c "exit 7"`.
             if (!publish_status_before_readable_output || has_readable_process_io)
+                && (child_status_poll_needed()
+                    || saw_pty_eof
+                    || !publish_status_before_readable_output)
                 && self.processes_mut().check_child_status_change(pid)
             {
                 if self
@@ -9843,5 +10399,123 @@ mod borrowed_fd_tests {
             "B5 poller-registration soundness violations:\n{}",
             violations.join("\n")
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod raw_fd_uninit_read_tests {
+    use super::{
+        ProcessReadScratch, READ_SCRATCH_RETAIN_CAP, UninitReadScratchGuard, read_raw_fd_uninit,
+        unix_datagram_read_target_len,
+    };
+    use std::io::Write;
+    use std::os::unix::io::AsRawFd;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    static SIGUSR1_DELIVERIES: AtomicUsize = AtomicUsize::new(0);
+    static READER_READY: AtomicBool = AtomicBool::new(false);
+    static READER_DONE: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn record_sigusr1(_sig: libc::c_int) {
+        SIGUSR1_DELIVERIES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn read_raw_fd_uninit_retries_after_real_eintr_signal() {
+        let (reader, mut writer) = os_pipe::pipe().expect("create pipe");
+        SIGUSR1_DELIVERIES.store(0, Ordering::SeqCst);
+        READER_READY.store(false, Ordering::SeqCst);
+        READER_DONE.store(false, Ordering::SeqCst);
+
+        // Install a SIGUSR1 handler WITHOUT SA_RESTART so pthread_kill
+        // genuinely interrupts the blocked libc::read with EINTR.
+        let mut prev_action: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut new_action: libc::sigaction = unsafe { std::mem::zeroed() };
+        new_action.sa_sigaction = record_sigusr1 as *const () as usize;
+        new_action.sa_flags = 0;
+        // SAFETY: installing a minimal async-signal-safe handler (single atomic
+        // increment) for SIGUSR1 in this isolated test process and restoring
+        // `prev_action` only after the sender thread has joined.
+        assert_eq!(
+            unsafe { libc::sigemptyset(&mut new_action.sa_mask) },
+            0,
+            "sigemptyset failed"
+        );
+        assert_eq!(
+            unsafe { libc::sigaction(libc::SIGUSR1, &new_action, &mut prev_action) },
+            0,
+            "sigaction install failed"
+        );
+
+        let reader_tid = unsafe { libc::pthread_self() } as usize;
+        let sender = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            // Bounded ready-handshake: wait until the reader thread is about to
+            // enter read(2) instead of sleeping a fixed duration.
+            while !READER_READY.load(Ordering::Acquire) && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            // Re-send SIGUSR1 in a bounded loop until at least two deliveries
+            // have been observed (guaranteeing at least one lands while the
+            // reader is blocked inside read(2), since the pipe remains empty
+            // until write_all below) or the reader exits early.
+            let mut sent = 0usize;
+            while !READER_DONE.load(Ordering::Acquire)
+                && SIGUSR1_DELIVERIES.load(Ordering::Acquire) < 2
+                && sent < 64
+                && Instant::now() < deadline
+            {
+                // SAFETY: `reader_tid` is the live parent thread until after
+                // `sender.join()` below.
+                let rc =
+                    unsafe { libc::pthread_kill(reader_tid as libc::pthread_t, libc::SIGUSR1) };
+                assert_eq!(rc, 0, "pthread_kill(SIGUSR1) failed");
+                sent += 1;
+                let spin_until = Instant::now() + Duration::from_millis(2);
+                while !READER_DONE.load(Ordering::Acquire)
+                    && SIGUSR1_DELIVERIES.load(Ordering::Acquire) < sent
+                    && Instant::now() < spin_until
+                {
+                    std::thread::yield_now();
+                }
+            }
+            let _ = writer.write_all(b"after-eintr");
+        });
+
+        let mut scratch = ProcessReadScratch::new();
+        let mut guard = UninitReadScratchGuard::acquire(&mut scratch, 64);
+        READER_READY.store(true, Ordering::Release);
+        let result = read_raw_fd_uninit(reader.as_raw_fd(), guard.uninit_slice_mut());
+        READER_DONE.store(true, Ordering::Release);
+
+        // Join the sender BEFORE restoring the previous SIGUSR1 disposition so
+        // no late pthread_kill can ever hit SIG_DFL.
+        sender.join().expect("sender thread panicked");
+        // SAFETY: `prev_action` was populated by the sigaction call above, and
+        // `sender` has joined so no more SIGUSR1 signals will be sent.
+        unsafe {
+            libc::sigaction(libc::SIGUSR1, &prev_action, std::ptr::null_mut());
+        }
+
+        assert!(
+            SIGUSR1_DELIVERIES.load(Ordering::SeqCst) >= 1,
+            "expected SIGUSR1 to fire during read_raw_fd_uninit"
+        );
+        let n = result.expect("read_raw_fd_uninit must retry EINTR and succeed");
+        // SAFETY: `read_raw_fd_uninit` returned `Ok(n)`.
+        let bytes = unsafe { guard.assume_init_prefix(n) };
+        assert_eq!(bytes, b"after-eintr");
+    }
+
+    #[test]
+    fn unix_datagram_target_len_caps_on_fionread_error() {
+        // An invalid fd (-1) causes ioctl(FIONREAD) to fail with EBADF; the
+        // helper must fall back to READ_SCRATCH_RETAIN_CAP rather than 2 GiB.
+        assert_eq!(
+            unix_datagram_read_target_len(-1, i32::MAX as usize),
+            READ_SCRATCH_RETAIN_CAP
+        );
+        assert_eq!(unix_datagram_read_target_len(-1, 4096), 4096);
     }
 }

@@ -114,7 +114,7 @@ fn div_cx427_process_live_dead() {
   ;; settled (exited, not-yet-deleted) process rather than racing the child's
   ;; exit; `process-live-p` is then deterministic before and after delete.
   (set-process-sentinel proc #'ignore)
-  (while (process-live-p proc) (accept-process-output proc 1))
+  (neovm--oracle-settle-process proc 600)
   (while (accept-process-output proc 0))
   (let ((before (process-live-p proc)))
     (delete-process proc)
@@ -271,7 +271,7 @@ fn div_cx427_process_connection_pty() {
   ;; Drain to completion (no-op the incidental sentinel) so the status read
   ;; reflects the settled 'exit state rather than racing the child's exit.
   (set-process-sentinel proc #'ignore)
-  (while (process-live-p proc) (accept-process-output proc 1))
+  (neovm--oracle-settle-process proc 600)
   (while (accept-process-output proc 0))
   (prog1 (process-status proc)
     (delete-process proc)))

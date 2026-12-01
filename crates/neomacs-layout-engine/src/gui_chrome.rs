@@ -5,7 +5,6 @@
 
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
-use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
@@ -24,9 +23,7 @@ use neovm_core::emacs_core::{Context, Value};
 use neovm_core::window::FrameId;
 use strum::{EnumString, IntoStaticStr};
 
-use crate::tty_menu_bar::{
-    MenuBarCacheKey, collect_tty_menu_bar_items, collect_tty_menu_bar_items_for_frame,
-};
+use crate::tty_menu_bar::{MenuBarCacheKey, collect_tty_menu_bar_items};
 use neovm_core::display_evaluation::DisplayEvaluationContextExt;
 use neovm_core::emacs_core::keymap::MenuButtonKindExt;
 
@@ -70,8 +67,61 @@ pub fn collect_gui_menu_bar_items(eval: &Context) -> Vec<MenuBarItem> {
         .collect()
 }
 
-pub fn collect_gui_menu_bar_items_for_frame(eval: &Context, frame_id: FrameId) -> Vec<MenuBarItem> {
-    collect_tty_menu_bar_items_for_frame(eval, frame_id)
+/// The World's retained tool-bar and menu-bar items (GNU `f->tool_bar_items`,
+/// `menu_bar_items_vector`). One instance lives on the World's presentation
+/// `LayoutEngine` and is shared by every collector: the layout pass
+/// (`update_tool_bar`/`update_menu_bar`) and the GUI publish path, so an item
+/// collected by either is retained for the other until GNU's rebuild predicate
+/// crosses. Keys use World and frame identity (`Context::world_identity`).
+/// Out-of-pass callers borrow it through `RedisplayRuntime::with_bar_item_caches`.
+#[derive(Default)]
+pub struct BarItemCaches {
+    tool: ToolBarItemsCacheStore,
+    menu: crate::tty_menu_bar::MenuBarItemsCacheStore,
+}
+
+impl BarItemCaches {
+    /// GNU `update_menu_bar` for `frame_id`: the retained items unless the
+    /// rebuild predicate crossed.
+    pub fn gui_menu_bar_items_for_frame(
+        &mut self,
+        eval: &Context,
+        frame_id: FrameId,
+    ) -> Vec<MenuBarItem> {
+        collect_gui_menu_bar_items_for_frame_cached(eval, frame_id, &mut self.menu)
+    }
+
+    /// GNU `update_tool_bar` for `frame_id`: the retained items unless the
+    /// rebuild predicate crossed or the selected window is chrome-dirty.
+    pub fn gui_tool_bar_items_for_frame(
+        &mut self,
+        eval: &mut Context,
+        frame_id: FrameId,
+    ) -> Vec<ToolBarItem> {
+        collect_gui_tool_bar_items_for_frame_cached(eval, frame_id, &mut self.tool)
+    }
+
+    /// The TTY menu bar for `frame_id`, retained like the GUI menu bar.
+    pub fn tty_menu_bar_items_for_frame(
+        &mut self,
+        eval: &Context,
+        frame_id: FrameId,
+    ) -> Vec<crate::tty_menu_bar::TtyMenuBarItem> {
+        crate::tty_menu_bar::collect_tty_menu_bar_items_for_frame_cached(
+            eval,
+            frame_id,
+            &mut self.menu,
+        )
+    }
+}
+
+/// Cache-taking form for the presentation engine's World-owned store.
+pub(crate) fn collect_gui_menu_bar_items_for_frame_cached(
+    eval: &Context,
+    frame_id: FrameId,
+    cache: &mut crate::tty_menu_bar::MenuBarItemsCacheStore,
+) -> Vec<MenuBarItem> {
+    crate::tty_menu_bar::collect_tty_menu_bar_items_for_frame_cached(eval, frame_id, cache)
         .into_iter()
         .enumerate()
         .map(|(index, item)| MenuBarItem {
@@ -131,9 +181,26 @@ struct ToolBarItemsCache {
     items: Vec<ToolBarItem>,
 }
 
-thread_local! {
-    static TOOL_BAR_ITEMS_CACHE: RefCell<Vec<ToolBarItemsCache>> =
-        const { RefCell::new(Vec::new()) };
+/// The World-scoped tool-bar item cache. Owned by the presentation engine
+/// (one per World, moved only by the whole-pass lease), keyed by World and
+/// frame identity, never a per-Context id.
+#[derive(Default)]
+pub(crate) struct ToolBarItemsCacheStore {
+    entries: Vec<ToolBarItemsCache>,
+}
+
+impl ToolBarItemsCacheStore {
+    fn cached(&self, key: &MenuBarCacheKey) -> Option<Vec<ToolBarItem>> {
+        self.entries
+            .iter()
+            .find_map(|entry| (entry.key == *key).then(|| entry.items.clone()))
+    }
+
+    fn store(&mut self, key: MenuBarCacheKey, items: Vec<ToolBarItem>) {
+        self.entries
+            .retain(|entry| entry.key.context == key.context && entry.key.frame != key.frame);
+        self.entries.push(ToolBarItemsCache { key, items });
+    }
 }
 
 /// GNU `update_tool_bar`'s `w->update_mode_line` term for `frame_id`'s
@@ -154,35 +221,25 @@ fn selected_window_chrome_dirty(eval: &Context, frame_id: FrameId) -> bool {
 ///
 /// Returns the retained items while GNU's rebuild predicate is false; see
 /// [`ToolBarItemsCache`].
-pub fn collect_gui_tool_bar_items_for_frame(
+/// Cache-taking form: the presentation engine passes its World-owned store so
+/// a later pass (any owner) retains the previous pass's collected items.
+pub(crate) fn collect_gui_tool_bar_items_for_frame_cached(
     eval: &mut Context,
     frame_id: FrameId,
+    cache: &mut ToolBarItemsCacheStore,
 ) -> Vec<ToolBarItem> {
     let key = MenuBarCacheKey::capture(eval, frame_id);
-    if !selected_window_chrome_dirty(eval, frame_id) {
-        let cached = TOOL_BAR_ITEMS_CACHE.with(|cache| {
-            cache
-                .borrow()
-                .iter()
-                .find_map(|entry| (entry.key == key).then(|| entry.items.clone()))
-        });
-        if let Some(items) = cached {
-            return items;
-        }
+    if !selected_window_chrome_dirty(eval, frame_id)
+        && let Some(items) = cache.cached(&key)
+    {
+        return items;
     }
 
     let items = eval
         .with_frame_display_context(frame_id, collect_gui_tool_bar_items)
         .unwrap_or_default();
 
-    TOOL_BAR_ITEMS_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.retain(|entry| entry.key.context == key.context && entry.key.frame != key.frame);
-        cache.push(ToolBarItemsCache {
-            key,
-            items: items.clone(),
-        });
-    });
+    cache.store(key, items.clone());
     items
 }
 
@@ -230,13 +287,7 @@ impl MenuHeadingMetrics<'_> {
                 width: text.chars().count() as f32 * *width,
             },
             Self::Pixels { service, face } => {
-                use crate::font::metrics::RealizedFaceFontSelection;
-                let selection = RealizedFaceFontSelection::new(
-                    &face.font_family,
-                    face.font_weight,
-                    face.italic,
-                    face.font_size,
-                );
+                let selection = face.font_selection();
                 let (glyphs, fonts) = service
                     .resolved_glyphs_for_realized_face_cluster(text, selection)
                     .unwrap_or_default();
@@ -918,15 +969,3 @@ fn key_symbol_name(key: &Value) -> String {
 #[cfg(test)]
 #[path = "gui_chrome/tests/gui_chrome_test.rs"]
 mod tests;
-
-/// Carrier park: drop the tool-bar item cache.
-pub(crate) fn reset_carrier_tls() {
-    TOOL_BAR_ITEMS_CACHE.with(|cache| cache.borrow_mut().clear());
-}
-
-/// Debug-only carrier TLS fingerprint.
-#[cfg(debug_assertions)]
-pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    let len = TOOL_BAR_ITEMS_CACHE.with(|cache| cache.borrow().len()) as u64;
-    *h = (*h ^ len).wrapping_mul(0x0000_0100_0000_01b3);
-}

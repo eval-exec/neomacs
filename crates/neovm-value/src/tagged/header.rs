@@ -21,8 +21,8 @@ use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 mod atomic_value;
-#[doc(hidden)]
-pub use atomic_value::AtomicTaggedValue;
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) use atomic_value::AtomicTaggedValue;
 #[cfg(feature = "sqlite")]
 pub(crate) mod sqlite_finalizer;
 #[cfg(all(any(test, feature = "test-support"), feature = "sqlite"))]
@@ -553,7 +553,7 @@ pub(crate) const UNMARKED_AT_REST: u8 = 0;
 /// - bit 0 `permanent`: an image resident. Reserved for objects that came
 ///   from the mapped dump image or that the pdump loader reconstructed from a
 ///   dump-image row (the loader-stamped [`HeaderFlags::image_resident`] bit).
-///   The first partition cycle's promotion (`promote_and_blacken`) makes
+///   The first partition cycle's promotion (`promote_and_blacken_world_stopped`) makes
 ///   exactly those permanent, and a [`ImageResident`] proof is required:
 ///   never traced, never swept, not even by a major. Implies `tenured`.
 ///   Runtime survivors of that same cycle are only tenured, never permanent.
@@ -1205,11 +1205,41 @@ impl LispValueVec {
     /// [`AtomicTaggedValue`] reads (for example a private `PROT_READ | PROT_WRITE`
     /// pdump mapping or an `[AtomicTaggedValue]` backing, never a `SharedReadOnly`
     /// `&[TaggedValue]` borrow).
-    #[doc(hidden)]
-    pub unsafe fn mapped(ptr: *const AtomicTaggedValue, len: usize) -> Self {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) unsafe fn mapped(ptr: *const AtomicTaggedValue, len: usize) -> Self {
         Self {
             storage: LispValueVecStorage::Mapped { ptr, len },
         }
+    }
+
+    /// Build mapped slot storage from a pdump image byte pointer.
+    ///
+    /// Exists for `neovm-eval`'s pdump loader so [`AtomicTaggedValue`] stays
+    /// crate-private (outside `test-support`).
+    ///
+    /// # Safety
+    /// `ptr` must be aligned to `align_of::<AtomicTaggedValue>()` and address
+    /// `len` initialized `TaggedValue` words inside a private
+    /// `PROT_READ | PROT_WRITE` pdump mapping (carrying shared-read-write
+    /// provenance, never a `SharedReadOnly` `&[TaggedValue]` borrow) that
+    /// remains mapped and immutable for the lifetime of the returned storage.
+    #[doc(hidden)]
+    pub unsafe fn mapped_from_pdump_bytes(ptr: *const u8, len: usize) -> Self {
+        if len > 0 {
+            assert!(
+                !ptr.is_null(),
+                "pdump mapped slot pointer must be non-null for non-empty span"
+            );
+            assert_eq!(
+                ptr.align_offset(std::mem::align_of::<AtomicTaggedValue>()),
+                0,
+                "pdump mapped slot pointer must be aligned to AtomicTaggedValue"
+            );
+        }
+        // SAFETY: caller upholds initialization, lifetime, and
+        // `PROT_READ | PROT_WRITE` pdump provenance for `len` atomic words, and
+        // non-null + alignment were asserted above for `len > 0`.
+        unsafe { Self::mapped(ptr.cast::<AtomicTaggedValue>(), len) }
     }
 
     /// Byte offsets, within a `LispValueVec`, of the element pointer and the
@@ -1348,10 +1378,16 @@ impl LispValueVec {
     }
 
     /// Exclusive bulk mutation of an uncaptured backing. The barriered bulk
-    /// seams retire captured allocations before creating this ownership guard.
+    /// seams retire captured allocations before creating this in-place view.
     #[inline]
     pub fn ensure_owned(&mut self) -> OwnedValueVec<'_> {
         OwnedValueVec::new(self.owned_cells())
+    }
+
+    /// Replace the entire backing with a fresh owned allocation in place.
+    #[inline]
+    pub fn replace_owned(&mut self, items: Vec<TaggedValue>) {
+        self.storage = LispValueVecStorage::Owned(value_vec::into_cells(items));
     }
 
     /// Promote immutable mapped words without borrowing any owned slot uniquely
@@ -1715,16 +1751,173 @@ pub(crate) const CHAR_TABLE_TOP_SLOTS: usize = 64;
 ///
 /// Mirrors GNU Emacs's `struct Lisp_Char_Table`: default, parent, purpose,
 /// ASCII cache, 64 top-level contents slots, then extra slots.
+///
+/// All five `AtomicTaggedValue` fields stay unconditionally `pub(crate)` so
+/// out-of-crate code cannot call `AtomicTaggedValue::store_atomic` directly
+/// and bypass `with_char_table_mut`'s SATB pre-barrier during concurrent
+/// marking; external readers use the by-value getters below, and pdump
+/// serialization uses the `CHAR_TABLE_*_OFFSET` byte-offset constants.
 #[repr(C)]
 pub struct CharTableObj {
     pub header: VecLikeHeader,
-    pub defalt: AtomicTaggedValue,
-    pub parent: AtomicTaggedValue,
-    pub purpose: AtomicTaggedValue,
-    pub ascii: AtomicTaggedValue,
-    pub contents: [AtomicTaggedValue; CHAR_TABLE_TOP_SLOTS],
+    pub(crate) defalt: AtomicTaggedValue,
+    pub(crate) parent: AtomicTaggedValue,
+    pub(crate) purpose: AtomicTaggedValue,
+    pub(crate) ascii: AtomicTaggedValue,
+    pub(crate) contents: [AtomicTaggedValue; CHAR_TABLE_TOP_SLOTS],
     pub extras: LispValueVec,
 }
+
+#[doc(hidden)]
+pub const CHAR_TABLE_DEFALT_OFFSET: usize = std::mem::offset_of!(CharTableObj, defalt);
+#[doc(hidden)]
+pub const CHAR_TABLE_PARENT_OFFSET: usize = std::mem::offset_of!(CharTableObj, parent);
+#[doc(hidden)]
+pub const CHAR_TABLE_PURPOSE_OFFSET: usize = std::mem::offset_of!(CharTableObj, purpose);
+#[doc(hidden)]
+pub const CHAR_TABLE_ASCII_OFFSET: usize = std::mem::offset_of!(CharTableObj, ascii);
+#[doc(hidden)]
+pub const CHAR_TABLE_CONTENTS_OFFSET: usize = std::mem::offset_of!(CharTableObj, contents);
+
+impl CharTableObj {
+    /// Read the char-table's default value (plain owner read).
+    #[inline]
+    pub fn defalt(&self) -> TaggedValue {
+        self.defalt.get()
+    }
+
+    /// Read the char-table's parent table (plain owner read).
+    #[inline]
+    pub fn parent(&self) -> TaggedValue {
+        self.parent.get()
+    }
+
+    /// Read the char-table's purpose symbol (plain owner read).
+    #[inline]
+    pub fn purpose(&self) -> TaggedValue {
+        self.purpose.get()
+    }
+
+    /// Read the char-table's ASCII cache slot (plain owner read).
+    #[inline]
+    pub fn ascii(&self) -> TaggedValue {
+        self.ascii.get()
+    }
+
+    /// Read one top-level contents slot by index (`0..CHAR_TABLE_TOP_SLOTS`).
+    #[inline]
+    pub fn content(&self, index: usize) -> Option<TaggedValue> {
+        self.contents.get(index).map(AtomicTaggedValue::get)
+    }
+
+    /// Number of fixed inline top-level contents slots (`CHAR_TABLE_TOP_SLOTS`).
+    #[inline]
+    pub const fn contents_len(&self) -> usize {
+        CHAR_TABLE_TOP_SLOTS
+    }
+
+    /// Copy all `CHAR_TABLE_TOP_SLOTS` top-level contents slots by value.
+    #[inline]
+    pub fn contents_values(&self) -> [TaggedValue; CHAR_TABLE_TOP_SLOTS] {
+        self.contents.each_ref().map(AtomicTaggedValue::get)
+    }
+
+    /// Test-only constructor for synthetic mapped-image fixtures (`chartable_contract_test`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn new_for_test(
+        defalt: TaggedValue,
+        parent: TaggedValue,
+        purpose: TaggedValue,
+        ascii: TaggedValue,
+        contents: [TaggedValue; CHAR_TABLE_TOP_SLOTS],
+        extras: LispValueVec,
+    ) -> Self {
+        Self {
+            header: VecLikeHeader::new(VecLikeType::CharTable),
+            defalt: AtomicTaggedValue::new(defalt),
+            parent: AtomicTaggedValue::new(parent),
+            purpose: AtomicTaggedValue::new(purpose),
+            ascii: AtomicTaggedValue::new(ascii),
+            contents: contents.map(AtomicTaggedValue::new),
+            extras,
+        }
+    }
+
+    /// Test-only exclusive pre-registration ASCII slot initializer (`chartable_contract_test`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn set_ascii_for_test(&mut self, value: TaggedValue) {
+        self.ascii.store_atomic(value);
+    }
+}
+
+/// Compile-time visibility contracts for `AtomicTaggedValue`, `LispValueVec::mapped`,
+/// `LispBufferLocalValue::where_buf`, and all five `CharTableObj` inline slot fields
+/// (compiled without `test-support`, so production privacy is verified directly).
+///
+/// 1. `AtomicTaggedValue` is crate-private (`E0603`):
+/// ```compile_fail,E0603
+/// let _ = std::mem::size_of::<neovm_value::tagged::header::AtomicTaggedValue>();
+/// ```
+///
+/// 2. `LispValueVec::mapped` is crate-private (`E0624`):
+/// ```compile_fail,E0624
+/// use neovm_value::tagged::header::LispValueVec;
+/// let p: *const u8 = std::ptr::NonNull::dangling().as_ptr();
+/// let _ = unsafe { LispValueVec::mapped(p.cast(), 0) };
+/// ```
+///
+/// 3. `LispBufferLocalValue::where_buf` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::symbol::LispBufferLocalValue;
+/// use neovm_value::value::Value;
+/// fn bypass(blv: &LispBufferLocalValue) {
+///     blv.where_buf.store_atomic(Value::NIL);
+/// }
+/// ```
+///
+/// 4. `CharTableObj::defalt` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::value::Value;
+/// fn bypass(table: Value) {
+///     table.as_char_table_obj().unwrap().defalt.store_atomic(Value::T);
+/// }
+/// ```
+///
+/// 5. `CharTableObj::parent` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::value::Value;
+/// fn bypass(table: Value) {
+///     table.as_char_table_obj().unwrap().parent.store_atomic(Value::T);
+/// }
+/// ```
+///
+/// 6. `CharTableObj::purpose` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::value::Value;
+/// fn bypass(table: Value) {
+///     table.as_char_table_obj().unwrap().purpose.store_atomic(Value::T);
+/// }
+/// ```
+///
+/// 7. `CharTableObj::ascii` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::value::Value;
+/// fn bypass(table: Value) {
+///     table.as_char_table_obj().unwrap().ascii.store_atomic(Value::T);
+/// }
+/// ```
+///
+/// 8. `CharTableObj::contents` is crate-private (`E0616`):
+/// ```compile_fail,E0616
+/// use neovm_value::value::Value;
+/// fn bypass(table: Value) {
+///     table.as_char_table_obj().unwrap().contents[0].store_atomic(Value::T);
+/// }
+/// ```
+#[cfg(doctest)]
+pub(crate) struct AtomicTaggedValueVisibilityCompileContract;
 
 /// Heap-allocated sub character table.
 ///

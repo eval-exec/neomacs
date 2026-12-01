@@ -326,13 +326,16 @@ impl RenderApp {
                     let primary = self.frame_windows.primary_window().unwrap();
                     primary.lifecycle.chrome().clone()
                 },
+                last_reported_outer_position: None,
+                last_reported_fullscreen: None,
             });
 
-        if let Some(state) = self.frame_windows.primary_window()
-            && let FrameLifecycle::Active { native, .. } = &state.lifecycle
+        if let Some(state) = self.frame_windows.primary_window_mut()
+            && let FrameLifecycle::Active { native, .. } = &mut state.lifecycle
         {
             // Reconcile native resize/scale changes received while adapter or
             // device acquisition was pending, including default-inset windows.
+            let emacs_frame_id = state.render.emacs_frame_id;
             let (width, height) = native.content_size();
             let (width, height) =
                 super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
@@ -340,8 +343,10 @@ impl RenderApp {
                 width,
                 height,
                 scale_factor: native.scale_factor,
-                emacs_frame_id: state.render.emacs_frame_id,
+                emacs_frame_id,
             });
+            native.observe_and_publish_outer_position(&self.comms, emacs_frame_id);
+            native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);
         }
         self.frame_windows
             .primary_window_mut()

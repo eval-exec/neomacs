@@ -444,14 +444,10 @@ fn position_prefixes_reposition_complete_rows_with_variable_heights_and_overlays
                 "pixels={pixels}, {decoration}"
             );
         }
-        if decoration.contains("line-height") {
-            assert_eq!(reused, 0, "fractional noncontiguous rows were translated");
-        } else {
-            assert!(
-                reused > 0,
-                "complete target prefix was walked again: {decoration}"
-            );
-        }
+        assert!(
+            reused > 0,
+            "complete target prefix was walked again: {decoration}"
+        );
         // Crossing the first-row edge requires a fresh canonical observation.
         eval.eval_str("(set-window-vscroll nil 80 t t)").unwrap();
         probe::reset();
@@ -3709,16 +3705,10 @@ fn pixel_only_queries_reuse_rows_when_point_is_outside_the_viewport() {
                 "{decoration} pixels={pixels}"
             );
         }
-        if decoration.contains("line-height") {
-            // Fractional line heights round adjacent rows differently; the
-            // unchanged-row placement guard intentionally stays conservative.
-            assert_eq!(reused, 0, "noncontiguous rows reused: {decoration}");
-        } else {
-            assert!(
-                reused > 0,
-                "unchanged cursorless rows walked again: {decoration}"
-            );
-        }
+        assert!(
+            reused > 0,
+            "unchanged cursorless rows walked again: {decoration}"
+        );
         for change in [
             "(goto-char 1001)",
             "(put-text-property 1 8 'face '(:height 175))",
@@ -3835,5 +3825,330 @@ fn scroll_margin_follows_point_one_line_at_a_time() {
     assert!(
         half_row < quarter_row,
         "maximum-scroll-margin 0.5 must keep point on a higher row ({half_row}) than 0.25 ({quarter_row})"
+    );
+}
+
+/// #861: When point moves onto a partially visible bottom row that is taller
+/// than the window's text area, GNU Emacs 31.1 (xdisp.c:19329-19336,
+/// 19380-19704, 20098-20118, 21087-21244) scrolls via `try_scrolling` (with
+/// `temp_scroll_step = true` on cursor-only motion) and falls through to
+/// `recenter:` when `dy > scroll_max`, while still publishing `phys_cursor`.
+#[test]
+fn tall_partially_visible_point_row_follows_gnu_scroll_and_publishes_cursor() {
+    let run_case =
+        |sc: i64, ss: i64, tall_line: usize, vscroll: i32, edit_on_tall: bool| -> (i64, bool) {
+            let mut text = String::new();
+            for ln in 1..=30 {
+                text.push_str(&format!("line {ln:02}\n"));
+            }
+            // Small graphical window (~140 px text body); tall row (:height 10.0)
+            // is ~230 px > body height.
+            let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, 160);
+            realize_test_gui_frame(&mut eval, frame);
+            let tall_start = ((tall_line - 1) * 8 + 1) as i64;
+            let tall_end = tall_start + 8;
+            eval.eval_str(&format!(
+                "(progn
+               (make-local-variable 'scroll-conservatively)
+               (set 'scroll-conservatively {sc})
+               (make-local-variable 'scroll-step)
+               (set 'scroll-step {ss})
+               (make-local-variable 'scroll-margin)
+               (set 'scroll-margin 0)
+               (make-local-variable 'truncate-lines)
+               (set 'truncate-lines t)
+               (put-text-property {tall_start} {tall_end} 'face '(:height 10.0))
+               (goto-char (point-min)))"
+            ))
+            .expect("setup tall-row buffer");
+
+            let mut engine = crate::font::metrics::test_catalog::layout_engine();
+            engine.layout_frame_rust(&mut eval, frame);
+            activate_last_engine_presentation(&mut eval, &engine, frame);
+
+            // Move to the row just before the tall row and settle (unless tall_line == 1).
+            if tall_line > 1 {
+                eval.eval_str(&format!(
+                    "(progn (goto-char (point-min)) (forward-line {}))",
+                    tall_line - 2
+                ))
+                .expect("move before tall line");
+                engine.layout_frame_rust(&mut eval, frame);
+                activate_last_engine_presentation(&mut eval, &engine, frame);
+            }
+            if vscroll != 0 {
+                eval.eval_str(&format!("(set-window-vscroll nil {vscroll} t)"))
+                    .expect("set vscroll");
+            }
+
+            // Move onto the tall row (cursor-only unless edit_on_tall).
+            if edit_on_tall {
+                eval.eval_str(&format!(
+                    "(progn (goto-char (point-min)) (forward-line {}) (insert \"Z\"))",
+                    tall_line - 1
+                ))
+                .expect("edit on tall line");
+            } else {
+                eval.eval_str(&format!(
+                    "(progn (goto-char (point-min)) (forward-line {}))",
+                    tall_line - 1
+                ))
+                .expect("move onto tall line");
+            }
+            engine.layout_frame_rust(&mut eval, frame);
+            activate_last_engine_presentation(&mut eval, &engine, frame);
+
+            let start_line = eval
+                .eval_str("(line-number-at-pos (window-start))")
+                .expect("window-start line")
+                .as_fixnum()
+                .expect("fixnum start line");
+            let has_phys_cursor = eval
+                .frame_manager()
+                .get(frame)
+                .and_then(|f| f.redisplay_snapshot(window))
+                .is_some_and(|snap| snap.phys_cursor.is_some());
+            let _ = buffer;
+            (start_line, has_phys_cursor)
+        };
+
+    // Cursor-only onto tall line 2 under default policy (sc=0, ss=0):
+    // GNU `temp_scroll_step = true` scrolls minimally to line 2 and publishes phys_cursor.
+    let (start_l2, cursor_l2) = run_case(0, 0, 2, 0, false);
+    assert_eq!(start_l2, 2, "def-l2 must scroll minimally to line 2");
+    assert!(cursor_l2, "def-l2 must publish phys_cursor on the tall row");
+
+    // Cursor-only onto tall line 3 under default policy: 2-step scroll to line 3.
+    let (start_l3, cursor_l3) = run_case(0, 0, 3, 0, false);
+    assert_eq!(start_l3, 3, "def-l3 must scroll minimally to line 3");
+    assert!(cursor_l3, "def-l3 must publish phys_cursor on the tall row");
+
+    // Buffer edit on tall line 2 under default policy: skips try_cursor_movement
+    // (`temp_scroll_step = false`), recenter keeps start at line 1.
+    let (start_edit_l2, cursor_edit_l2) = run_case(0, 0, 2, 0, true);
+    assert_eq!(
+        start_edit_l2, 1,
+        "edit-l2 skips temp_scroll_step and keeps line 1"
+    );
+    assert!(cursor_edit_l2, "edit-l2 must still publish phys_cursor");
+
+    // Tall line 5 under scroll-conservatively=101: iter 0 advances 1->2,
+    // iter 1 advances 2->4, iter 2 has to_y < 0 so persistent dy=2*line_h
+    // overshoots past line 5 into recenter:, keeping line 1 (GNU 31.1 attested).
+    let (start_sc101_l5, cursor_sc101_l5) = run_case(101, 0, 5, 0, false);
+    assert_eq!(
+        start_sc101_l5, 1,
+        "sc101-l5 overshoots past line 5 into recenter: and keeps line 1"
+    );
+    assert!(cursor_sc101_l5, "sc101-l5 must publish phys_cursor");
+
+    // Tall line 6 under scroll-conservatively=101: iter 0 (1->2), iter 1 (2->4),
+    // iter 2 persistent dy=2*line_h lands exactly on line 6 (GNU 31.1 attested).
+    let (start_sc101_l6, cursor_sc101_l6) = run_case(101, 0, 6, 0, false);
+    assert_eq!(start_sc101_l6, 6, "sc101-l6 must scroll to line 6");
+    assert!(cursor_sc101_l6, "sc101-l6 must publish phys_cursor");
+
+    // Tall line 5 under default policy (sc=0, ss=0): try_scrolling fails at
+    // extra=1, falls through to recenter (moves start forward past line 1).
+    let (start_def_l5, cursor_def_l5) = run_case(0, 0, 5, 0, false);
+    assert!(
+        start_def_l5 > 1 && start_def_l5 < 5,
+        "def-l5 must recenter between line 1 and line 5, got {start_def_l5}"
+    );
+    assert!(cursor_def_l5, "def-l5 must publish phys_cursor");
+
+    // Non-zero vscroll: GNU `cursor_row_fully_visible_p` returns true, no scroll.
+    let (start_vscr, _) = run_case(0, 0, 2, 10, false);
+    assert_eq!(
+        start_vscr, 1,
+        "non-zero vscroll must suppress tall-row scroll"
+    );
+}
+
+/// Issue #898: the bottom scroll margin is measured against the window's
+/// text-area height, not against the rows the buffer happened to fill. GNU's
+/// forced-start check (`redisplay_window`, src/xdisp.c:20830-20850) compares
+/// `w->cursor.y` with `window_box_height (w) - margin * frame_line_height`;
+/// blank space below ZV is still window height. With point at ZV and
+/// `scroll-margin = 9`, `recenter -3` / `recenter -1` / `end-of-buffer` must
+/// leave 9 blank rows below ZV, `recenter 0` must clip to top margin 9, and
+/// `goto-char (point-max)` must recenter to the middle without cascading down.
+#[test]
+fn bottom_scroll_margin_counts_window_rows_below_zv() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let text: String = (1..=200).map(|i| format!("line {i:03}\n")).collect();
+    eval.buffer_manager_mut()
+        .get_mut(buffer)
+        .unwrap()
+        .insert(&text);
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("scroll-margin-zv", 320, 1200, buffer);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .window_system = Some(Value::symbol("neomacs"));
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    let body_rows = eval
+        .eval_str("(window-body-height)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(
+        body_rows >= 40,
+        "fixture needs a window of at least 40 rows, got {body_rows}"
+    );
+    let eff_margin = 9_i64
+        .min((body_rows - 1) / 2)
+        .min((body_rows as f64 * 0.25) as i64);
+    assert_eq!(
+        eff_margin, 9,
+        "expected unclipped margin 9 for {body_rows} rows"
+    );
+
+    let start_line = |eval: &mut neovm_core::emacs_core::eval::Context| {
+        eval.eval_str("(line-number-at-pos (window-start))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap()
+    };
+
+    // 1. Explicit NOFORCE start 25 lines above ZV: clear of bottom margin, must stay.
+    eval.eval_str(
+        "(setq scroll-margin 9) (goto-char (point-max)) \
+         (set-window-start nil (save-excursion (forward-line -25) (point)) t)",
+    )
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(
+        start_line(&mut eval),
+        176,
+        "point at ZV is 25 rows below window-start in a {body_rows}-row window; \
+         the 9-line bottom margin starts at row {}",
+        body_rows - 9
+    );
+
+    // 2. `recenter -3` (what `end-of-buffer` calls) and `recenter -1` (eshell):
+    // must put point at `body_rows - 1 - 9` and redisplay must keep that start.
+    let expected_bottom_start = 201 - (body_rows - 1 - eff_margin);
+    for arg in [-3, -1] {
+        eval.eval_str(&format!("(goto-char (point-max)) (recenter {arg})"))
+            .unwrap();
+        assert_eq!(
+            start_line(&mut eval),
+            expected_bottom_start,
+            "recenter {arg} pre-redisplay window-start must honor scroll-margin=9"
+        );
+        engine.layout_frame_rust(&mut eval, frame);
+        assert_eq!(
+            start_line(&mut eval),
+            expected_bottom_start,
+            "redisplay must keep recenter {arg} window-start with 9 blank rows below ZV"
+        );
+    }
+
+    // 3. `recenter 0` must clip to top scroll-margin (row 9) and stay stable.
+    eval.eval_str("(goto-char (point-max)) (recenter 0)")
+        .unwrap();
+    assert_eq!(
+        start_line(&mut eval),
+        201 - eff_margin,
+        "recenter 0 must clip to top scroll-margin=9"
+    );
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(
+        start_line(&mut eval),
+        201 - eff_margin,
+        "redisplay must keep recenter 0 at top scroll-margin=9"
+    );
+
+    // 4. Plain `(goto-char (point-max))` from top recenters to `body_rows / 2`
+    // and does NOT cascade down into a 3-row viewport.
+    eval.eval_str("(goto-char (point-min)) (set-window-start nil (point-min))")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str("(goto-char (point-max))").unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(
+        start_line(&mut eval),
+        201 - (body_rows / 2),
+        "goto-char point-max must recenter to body_rows/2, not cascade"
+    );
+
+    // 5. Typing past bottom margin at ZV: default policy recenters to body_rows/2;
+    // scroll-conservatively=101 advances by 1 line and holds row `body_rows - 1 - 9`.
+    eval.eval_str("(goto-char (point-max)) (recenter -1)")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str("(insert \"extra\\n\")").unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(
+        start_line(&mut eval),
+        202 - (body_rows / 2),
+        "crossing bottom margin at ZV under default policy must recenter"
+    );
+    eval.eval_str("(setq scroll-conservatively 101) (recenter -1)")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let before_cons = start_line(&mut eval);
+    eval.eval_str("(insert \"cons\\n\")").unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(
+        start_line(&mut eval),
+        before_cons + 1,
+        "crossing bottom margin at ZV under scroll-conservatively=101 must advance by 1"
+    );
+}
+
+/// Issue #898: blank space below a tall row at ZV is measured in the window's
+/// default line height (GNU `frame_line_height`, src/window.c:6211 /
+/// src/xdisp.c:20829), not the tall row's own height.
+#[test]
+fn bottom_scroll_margin_below_tall_zv_row_uses_default_line_height() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let mut text: String = (1..=199).map(|i| format!("line {i:03}\n")).collect();
+    text.push_str("tall-last-line");
+    eval.buffer_manager_mut()
+        .get_mut(buffer)
+        .unwrap()
+        .insert(&text);
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("scroll-margin-tall-zv", 320, 1200, buffer);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .window_system = Some(Value::symbol("neomacs"));
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    let body_rows = eval
+        .eval_str("(window-body-height)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(body_rows >= 40);
+
+    // Make the final ZV row 3x taller than default line height, with point on it
+    // and plenty of blank rows (>= 15 * default_line_height) below ZV.
+    eval.eval_str(
+        "(progn \
+           (setq scroll-margin 9) \
+           (goto-char (point-max)) \
+           (put-text-property (line-beginning-position) (point-max) 'face '(:height 3.0)) \
+           (set-window-start nil (save-excursion (forward-line -25) (point)) t))",
+    )
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let start = eval
+        .eval_str("(line-number-at-pos (window-start))")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        start, 175,
+        "blank space below a 3x-tall ZV row must count in default line height, not 3x row height"
     );
 }

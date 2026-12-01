@@ -73,6 +73,10 @@ impl<'a> PublishedWindowRegions<'a> {
         Self::extent_pixels(&self.regions.text_body).map(|(_, height)| height)
     }
 
+    pub(crate) fn outer_height_pixels(self) -> Result<i64, GeometryError> {
+        Self::extent_pixels(&self.regions.outer).map(|(_, height)| height)
+    }
+
     /// Margin columns are stored scalars in the publication, not a projection
     /// of a rectangle, so reading them needs no geometry conversion.
     pub(crate) fn left_margin_columns(self) -> i64 {
@@ -601,6 +605,7 @@ impl<Space> WindowPoint<Space> {
 /// Typed geometry for one visible source position in a window snapshot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SnapshotPointGeometry {
+    role: crate::window::DisplayPointRole,
     buffer_pos: LispCharPos1,
     body_point: WindowPoint<WindowBodySpace>,
     frame_point: FramePoint,
@@ -611,6 +616,10 @@ pub(crate) struct SnapshotPointGeometry {
 }
 
 impl SnapshotPointGeometry {
+    pub const fn role(self) -> crate::window::DisplayPointRole {
+        self.role
+    }
+
     pub const fn buffer_pos(self) -> LispCharPos1 {
         self.buffer_pos
     }
@@ -637,6 +646,22 @@ impl SnapshotPointGeometry {
 
     pub const fn column(self) -> i64 {
         self.column
+    }
+
+    pub fn column_for_click(self, click_x: i64, column_width: i64) -> i64 {
+        let glyph_x = self.body_point.x().get().round() as i64;
+        let glyph_width = self.width.get().round() as i64;
+        let end_x = match self.role {
+            crate::window::DisplayPointRole::Glyph => glyph_x.saturating_add(glyph_width.max(0)),
+            crate::window::DisplayPointRole::InsertionBoundary
+            | crate::window::DisplayPointRole::SyntheticBoundary
+            | crate::window::DisplayPointRole::OverlaidMarker => glyph_x,
+        };
+        if click_x < end_x {
+            return self.column;
+        }
+        let past_end = click_x.saturating_sub(glyph_x).max(0);
+        self.column.saturating_add(past_end / column_width.max(1))
     }
 }
 
@@ -767,7 +792,72 @@ impl<'a> SnapshotWindowGeometry<'a> {
                     && body_y < point.body_y.saturating_add(point.row_height.max(1))
             })
             .collect();
+        if points.is_empty() {
+            // GNU's ZV exit: a click below the last text row resolves to the
+            // end point of that final text row (point-max), matching
+            // `WindowDisplaySnapshot::row_at_y`.
+            let all = self.window_geometry.positions.as_slice();
+            let last_row_bottom = all
+                .iter()
+                .map(|point| point.body_y.saturating_add(point.row_height.max(1)))
+                .max();
+            if last_row_bottom.is_some_and(|bottom| body_y >= bottom)
+                && let Some(last_row) = all.iter().map(|point| point.body_row).max()
+            {
+                let mut last_points: Vec<_> = all
+                    .iter()
+                    .filter(|point| point.body_row == last_row)
+                    .collect();
+                last_points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
+                return last_points
+                    .last()
+                    .copied()
+                    .map(|point| self.materialize_point(point))
+                    .transpose();
+            }
+            return Ok(None);
+        }
         points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
+        if let [p0, p1, rest @ ..] = points.as_slice()
+            && p0.role == crate::window::DisplayPointRole::OverlaidMarker
+            && p0.x == 0
+            && p1.role.is_position()
+            && p1.buffer_pos == p0.buffer_pos
+            && p1.x > p0.x
+        {
+            // Match GNU `move_it_in_display_line_to` (`src/xdisp.c:10628-10638`):
+            // `[0, p0.width)` hits the first visible position at `x = 0` before
+            // `line_number_pending` inserts the gutter; larger `x` lands past the
+            // gutter on a multi-glyph remainder of `p1` or on `rest`, or stays
+            // on `p0` when the row terminates at `p1`.
+            let first_glyph_w = p0.width.max(1);
+            if body_x < first_glyph_w {
+                return self.materialize_point(p0).map(Some);
+            }
+            if p1.width > first_glyph_w {
+                if body_x < p1.x.saturating_add(p1.width) || rest.is_empty() {
+                    let mut shifted = **p1;
+                    shifted.x = p1.x.saturating_add(first_glyph_w);
+                    shifted.width = p1.width.saturating_sub(first_glyph_w);
+                    return self.materialize_point(&shifted).map(Some);
+                }
+                let point = rest
+                    .iter()
+                    .copied()
+                    .find(|point| body_x < point.x.saturating_add(point.width.max(1)))
+                    .or_else(|| rest.last().copied());
+                return point.map(|point| self.materialize_point(point)).transpose();
+            }
+            if let Some(point) = rest
+                .iter()
+                .copied()
+                .find(|point| body_x < point.x.saturating_add(point.width.max(1)))
+                .or_else(|| rest.last().copied())
+            {
+                return self.materialize_point(point).map(Some);
+            }
+            return self.materialize_point(p0).map(Some);
+        }
         let point = points
             .iter()
             .copied()
@@ -795,6 +885,7 @@ impl<'a> SnapshotWindowGeometry<'a> {
             )?,
         };
         Ok(SnapshotPointGeometry {
+            role: point.role,
             buffer_pos: point.buffer_pos,
             body_point,
             frame_point,
@@ -827,5 +918,63 @@ impl DisplayGeometryExt for PresentationGeometry {
             });
         }
         query.resolve_presented(self)
+    }
+}
+
+/// GNU `move_it_vertically_backward` (`src/xdisp.c:11265-11434`) over laid-out
+/// display row geometry (`y` and `height` in pixels).
+///
+/// Shared by both interactive `(recenter)` (`Frecenter`, `src/window.c:7309`)
+/// and redisplay's `recenter:` fallback (`src/xdisp.c:21128-21245`). Steps
+/// backward `max(1, dy / default_line_height)` rows at a time, steps further
+/// backward only when the remaining shortfall strictly exceeds
+/// `min(body_height, cur_row_height * 2 / 3)` (`src/xdisp.c:11386-11398`),
+/// and steps forward if the jump overshot by at least `cur_row_height`
+/// (`src/xdisp.c:11400-11432`).
+pub fn move_it_vertically_backward_row_index<R>(
+    rows: &[R],
+    anchor: usize,
+    distance_px: i64,
+    body_height: i64,
+    default_line_height: i64,
+) -> usize
+where
+    R: std::borrow::Borrow<super::DisplayRowSnapshot>,
+{
+    let mut dy = distance_px;
+    if dy <= 0 || anchor == 0 {
+        return anchor;
+    }
+    let step_unit = default_line_height.max(1);
+    let mut idx = anchor;
+    loop {
+        let start_y = rows[idx].borrow().y;
+        let nlines = usize::try_from((dy / step_unit).max(1)).unwrap_or(usize::MAX);
+        idx = idx.saturating_sub(nlines);
+        let cur = rows[idx].borrow();
+        let cur_y = cur.y;
+        let moved = start_y.saturating_sub(cur_y);
+        let target_y = cur_y.saturating_add(moved).saturating_sub(dy);
+        let cur_line_height = cur.height.max(1);
+
+        if target_y < cur_y
+            && cur_y.saturating_sub(target_y)
+                > body_height.min(cur_line_height.saturating_mul(2) / 3)
+            && idx > 0
+        {
+            dy = cur_y.saturating_sub(target_y);
+            continue;
+        }
+        if target_y >= cur_y.saturating_add(cur_line_height) && idx < anchor {
+            while idx < anchor && rows[idx].borrow().y < target_y {
+                let last_idx = idx;
+                idx += 1;
+                if rows[idx].borrow().y > target_y {
+                    idx = last_idx;
+                    break;
+                }
+            }
+        }
+        return idx;
     }
 }

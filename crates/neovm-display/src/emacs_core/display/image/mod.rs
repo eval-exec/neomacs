@@ -23,6 +23,7 @@ use crate::emacs_core::image_catalog::{
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::FRAME_ID_BASE;
+use neomacs_display_protocol::ImageColorSymbols;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::display_vocab::ImageFilenameType;
@@ -617,6 +618,7 @@ pub(crate) fn image_resolve_request_from_spec(
         // zeros here gave the same spec a different key than the one layout
         // builds from the resolved face, so every measured image decoded twice.
         colors,
+        color_symbols: image_color_symbols_from_items(&items),
         mask: image_mask_policy_from_items(&items),
         frame,
         realization: environment.resolve(scale),
@@ -735,12 +737,69 @@ fn image_frame_char_cell_pixels(eval: &Context, frame_arg: Option<&Value>) -> Op
     Some((column_width, line_height))
 }
 
+/// GNU `xpm_valid_color_symbols_p` (`src/image.c:5720-5733`):
+/// `nil` or a proper list of `(STRING . STRING)` conses.
+fn xpm_valid_color_symbols_p(value: Value) -> bool {
+    let Some(entries) = list_to_vec(&value) else {
+        return false;
+    };
+    entries
+        .into_iter()
+        .all(|sym| sym.is_cons() && sym.cons_car().is_string() && sym.cons_cdr().is_string())
+}
+
+/// Extract the first `:color-symbols` alist from an XPM image specification's
+/// items (GNU `image_spec_value (img->spec, QCcolor_symbols, NULL)`,
+/// `src/image.c:6432, 6488-6502`).
+pub fn image_color_symbols_from_items(items: &[Value]) -> ImageColorSymbols {
+    let mut is_xpm = false;
+    let mut index = 1usize;
+    while index + 1 < items.len() {
+        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::Type) {
+            is_xpm = items[index + 1].as_bare_symbol_name() == Some("xpm");
+            break;
+        }
+        index += 2;
+    }
+    if !is_xpm {
+        return ImageColorSymbols::empty();
+    }
+
+    let mut index = 1usize;
+    while index + 1 < items.len() {
+        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::ColorSymbols) {
+            let Some(list_entries) = list_to_vec(&items[index + 1]) else {
+                return ImageColorSymbols::empty();
+            };
+            let mut entries = Vec::with_capacity(list_entries.len());
+            for sym in list_entries {
+                if sym.is_cons()
+                    && let Some(name) = sym.cons_car().as_utf8_str()
+                    && sym.cons_cdr().is_string()
+                {
+                    // Preserve entries with non-UTF-8 string cdrs as an empty
+                    // unresolvable color so they still shadow later alist
+                    // entries for the same symbol name (GNU `Fassoc`,
+                    // `src/image.c:6488-6513`).
+                    let color = sym.cons_cdr().as_utf8_str().unwrap_or("");
+                    entries.push((name.to_owned(), color.to_owned()));
+                }
+            }
+            return ImageColorSymbols::from_entries(entries);
+        }
+        index += 2;
+    }
+    ImageColorSymbols::empty()
+}
+
 /// Validate that a value looks like an image spec.
 /// Oracle-compatible shape:
 /// - list starts with symbol `image`
 /// - plist includes a supported symbolic `:type`
 /// - plist includes exactly one source key: `:file` or `:data`
 /// - source value is a string
+/// - for `:type xpm`, optional `:color-symbols` appears at most once and
+///   satisfies GNU `xpm_valid_color_symbols_p` (`src/image.c:1524-1526, 5720-5748`)
 ///
 /// Whether VALUE is an image specification accepted by `imagep`.
 /// Redisplay uses the same validation before accepting a replacement.
@@ -756,10 +815,13 @@ pub fn is_image_spec(value: &Value) -> bool {
 
     let mut type_seen = false;
     let mut type_ok = false;
+    let mut is_xpm = false;
     let mut file_seen = false;
     let mut file_ok = false;
     let mut data_seen = false;
     let mut data_ok = false;
+    let mut color_symbols_val: Option<Value> = None;
+    let mut color_symbols_dup = false;
 
     let mut i = 1usize;
     while i + 1 < items.len() {
@@ -768,9 +830,9 @@ pub fn is_image_spec(value: &Value) -> bool {
             match key {
                 ImageSpecKey::Type if !type_seen => {
                     type_seen = true;
-                    type_ok = val
-                        .as_bare_symbol_name()
-                        .is_some_and(is_supported_image_type);
+                    let name = val.as_bare_symbol_name();
+                    type_ok = name.is_some_and(is_supported_image_type);
+                    is_xpm = name == Some("xpm");
                 }
                 ImageSpecKey::File if !file_seen => {
                     file_seen = true;
@@ -780,6 +842,13 @@ pub fn is_image_spec(value: &Value) -> bool {
                     data_seen = true;
                     data_ok = val.is_string();
                 }
+                ImageSpecKey::ColorSymbols => {
+                    if color_symbols_val.is_some() {
+                        color_symbols_dup = true;
+                    } else {
+                        color_symbols_val = Some(*val);
+                    }
+                }
                 _ => {}
             }
         }
@@ -787,6 +856,12 @@ pub fn is_image_spec(value: &Value) -> bool {
     }
 
     if !type_seen || !type_ok {
+        return false;
+    }
+
+    if is_xpm
+        && (color_symbols_dup || color_symbols_val.is_some_and(|v| !xpm_valid_color_symbols_p(v)))
+    {
         return false;
     }
 
@@ -1478,12 +1553,23 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>
         require_image_display_host(eval)?;
     }
 
-    let invalidated = eval
+    // GNU `clear_image_cache` (`src/image.c:2405-2417`) clears every cached
+    // image (including chrome/toolbar icons) and marks frames dirty so the next
+    // redisplay reloads them. Always invalidate media on wholesale clear-all
+    // even when `catalog.entries` held no editor images, because the renderer
+    // image cache may still have held toolbar textures.
+    let cleared_after_presentation = eval.last_interaction_presentation();
+    let cleared_catalog = eval
         .display_host
         .as_ref()
         .and_then(|host| host.image_catalog())
-        .is_some_and(|catalog| catalog.invalidate(ImageInvalidation::All).changed());
-    if invalidated {
+        .is_some_and(|catalog| {
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation,
+            });
+            true
+        });
+    if cleared_catalog {
         eval.invalidate_media();
     }
     if let Some(catalog) = eval

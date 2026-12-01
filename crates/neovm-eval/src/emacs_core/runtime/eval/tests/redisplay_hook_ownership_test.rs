@@ -20,7 +20,9 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let restored = Rc::new(Cell::new(false));
     let observed = restored.clone();
-    eval.redisplay_fn = Some(Box::new(move |_| observed.set(true)));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(true)
+    }));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
         let binding_count = eval.specpdl.len();
@@ -132,7 +134,7 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
         NativeFn::ContextVec(panic_on_recovery_lisp),
         SubrArity::new(0, None),
     ));
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         eval.try_specbind(symbol, Value::fixnum(20))
             .expect("frontend binds saved value");
         crate::emacs_core::advice::builtin_add_variable_watcher(

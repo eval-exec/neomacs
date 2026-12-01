@@ -16,13 +16,16 @@ use neovm_value::symbol::{
     LispVariableLocality, MakeAliasError, NotPlain, OBARRAY_DISPATCH_CELLS_OFFSET,
     RevealedProjection, SetInternalAlist, SetInternalBind,
 };
-use std::cell::{Cell, UnsafeCell};
+use std::any::Any;
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod era;
 #[cfg(test)]
@@ -40,9 +43,13 @@ mod era_world_loan;
 mod function_write_hooks;
 mod green_owner;
 mod heap_transfer_adapter;
-pub(crate) use heap_transfer_adapter::PreparedHeapTransferProductionEra;
+pub(crate) use heap_transfer_adapter::{
+    PreparedHeapTransferProductionEra, freeze_live_legacy_roots, prepare_reference_free_transfer,
+    recover_transferred_source,
+};
 #[cfg(test)]
-pub(crate) use heap_transfer_adapter::recover_transferred_source;
+#[path = "world/tests/display_authority.rs"]
+mod display_authority_tests;
 #[cfg(test)]
 #[path = "world/tests/heap_transfer.rs"]
 mod heap_transfer_tests;
@@ -76,7 +83,9 @@ pub(crate) use green_owner::TestBatonWorldHandle;
 #[allow(unused_imports)]
 pub(crate) use green_owner::{EraTurnRight, EraWorldHandle, TurnRight};
 #[allow(unused_imports)]
-pub(crate) use green_owner::{FrozenLegacyRoots, OwnedParallelError, OwnedParallelProjection};
+pub(crate) use green_owner::{
+    FrozenLegacyRoots, OwnedParallelError, OwnedParallelProjection, SerialRecovery,
+};
 pub(crate) use slot::WorldSlot;
 pub(crate) use sole_owner::{
     PublishedSoleOwnerDriver, SoleOwnerDriver, SoleOwnerRegistration, SoleOwnerVm,
@@ -127,10 +136,58 @@ struct World {
     /// path. Written and read under the Baton; never cleared (there is no
     /// host detach, and a rolled-back session is still hosted).
     hosted_session: Cell<bool>,
+    /// Monotonic session-lifetime flag set once when Main commits its first
+    /// live parallel keeper era and withdraws legacy serial JIT
+    /// (`live_admission.rs`). Never reset to `false` on `green_teardown()`
+    /// because `DetachedSourceCache`/`DetachedSourceBackend`/`SourceCompilerClosed`
+    /// permanently retain their `ManuallyDrop` payloads for the session. Read
+    /// live by every bytecode call/dispatch/OSR seam and fail-closed
+    /// `jit/cache.rs` guard across Main, Baton workers, and admitted parallel
+    /// owners.
+    legacy_jit_withdrawn: AtomicBool,
+    /// Fast-path flag for `BetweenCommands` (`false` while `Inactive`/`Refused`;
+    /// `true` while `PendingUpgrade`/`Active`). One predicted-not-taken byte
+    /// load on default and `make-thread`-only sessions (E7-P.2 §0 Q3).
+    parallel_activation_fast: Cell<bool>,
+    /// Lock-free mirror of `ParallelActivationState::tag()` (`AtomicU8` is
+    /// `Send + Sync`, zero auto-trait impact, eliminates mutex locking on the
+    /// active Q-A fast path; E7-P.2 MEDIUM #7).
+    parallel_activation_tag: std::sync::atomic::AtomicU8,
+    /// Active outermost interactive `CommandLoopBaseline` witness installed by
+    /// `run_exit_wrapped_command_loop` (E7-P D1). Stored behind `Mutex` rather
+    /// than `Cell` so cold World slots do not perturb `Context`/`ParallelHeapEra`
+    /// auto-trait bounds (`p1rv_contracts`, `thread_safety_contracts`).
+    command_loop_baseline: std::sync::Mutex<
+        Option<super::parallel_entry::between_commands::CommandLoopBaselineRecord>,
+    >,
+    /// Explicit E7-P.2 `BetweenCommands` activation state machine (E7-P §1.3).
+    /// Gated on the hot path by `parallel_activation_fast: Cell<bool>` so the
+    /// default / no-opt-in path never touches this lock.
+    parallel_activation:
+        std::sync::Mutex<super::parallel_entry::between_commands::ParallelActivationState>,
+    /// The one display authority (C4b-redisplay R2). Type-erased because the
+    /// frontend crate is above this one. Non-Send by construction: installed
+    /// once, and obtained only as an owned `Rc` clone under the Baton, so no
+    /// World borrow spans a redisplay callback or a park.
+    display_authority: RefCell<Option<Rc<dyn Any>>>,
+    /// The frontend's display seams (C4b-redisplay R3): one registration per
+    /// World, reached by every owner through a zero-capture forwarder in its
+    /// `Context` field. A seam is lent out for the length of one call, so no
+    /// borrow of this cell spans a frontend callback or a park.
+    frontend_seams: RefCell<super::frontend_seams::FrontendSeams>,
+    /// The host input connection's World half (input routing, CUT4C §1.7):
+    /// main publishes it when the host attaches, and every Green owner built
+    /// afterwards adopts a receiver of its own. Events land in the World's
+    /// one keyboard queue (`command_loop` is a World slot), so whichever
+    /// owner reads first takes a key, as with GNU's single kbd_buffer.
+    host_input: RefCell<super::host_input::HostInputReceiver>,
 }
 
 impl Drop for World {
     fn drop(&mut self) {
+        // Frontend seams go first, while the heap fields still live (fields
+        // drop in declaration order after this body; this one is last).
+        drop(self.frontend_seams.take());
         self.finish_green_registry();
         // The obarray's projection scope names this World's table; it goes
         // with the World, on the World's own thread.
@@ -159,6 +216,16 @@ pub(crate) struct WorldLease(Arc<World>);
 static_assertions::assert_not_impl_any!(WorldLease: Send, Sync, Clone);
 static_assertions::assert_eq_size!(WorldLease, Arc<World>);
 
+/// C4b-redisplay R2 display-authority outcomes. `AlreadyInstalled` is the
+/// install invariant; `Missing`/`TypeMismatch` are the frontend accessor's
+/// typed internal errors (never a silent skip).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayAuthorityError {
+    Missing,
+    AlreadyInstalled,
+    TypeMismatch,
+}
+
 impl WorldLease {
     /// Take the session's one activation authority. The first call returns
     /// `Some`; every later call returns `None`. Visibility stops at
@@ -179,6 +246,137 @@ impl WorldLease {
     /// Whether the main owner's cold activation marked this World hosted.
     pub(in crate::emacs_core::eval) fn hosted_session(&self) -> bool {
         self.0.hosted_session.get()
+    }
+    /// Permanently mark Main's legacy serial JIT withdrawn for the remainder
+    /// of this World's session (monotonic `false -> true`, never cleared on
+    /// era teardown; matches [`Self::mark_hosted_session`]).
+    #[cold]
+    pub(in crate::emacs_core::eval) fn mark_legacy_jit_withdrawn(&self) {
+        self.0.legacy_jit_withdrawn.store(true, Ordering::Release);
+    }
+
+    /// Whether Main's legacy serial JIT has been withdrawn for this World.
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn legacy_jit_withdrawn(&self) -> bool {
+        self.0.legacy_jit_withdrawn.load(Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn parallel_activation_fast(&self) -> bool {
+        self.0.parallel_activation_fast.get()
+    }
+
+    #[inline]
+    pub(in crate::emacs_core::eval) fn set_parallel_activation_fast(&self, active: bool) {
+        self.0.parallel_activation_fast.set(active);
+    }
+
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn parallel_activation_tag_raw(&self) -> u8 {
+        self.0
+            .parallel_activation_tag
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(in crate::emacs_core::eval) fn set_parallel_activation_tag_raw(&self, tag: u8) {
+        self.0
+            .parallel_activation_tag
+            .store(tag, std::sync::atomic::Ordering::Release);
+    }
+
+    #[inline]
+    pub(in crate::emacs_core::eval) fn command_loop_baseline(
+        &self,
+    ) -> Option<super::parallel_entry::between_commands::CommandLoopBaselineRecord> {
+        *self
+            .0
+            .command_loop_baseline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[inline]
+    pub(in crate::emacs_core::eval) fn set_command_loop_baseline(
+        &self,
+        baseline: Option<super::parallel_entry::between_commands::CommandLoopBaselineRecord>,
+    ) {
+        *self
+            .0
+            .command_loop_baseline
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = baseline;
+    }
+
+    #[inline]
+    pub(in crate::emacs_core::eval) fn lock_parallel_activation(
+        &self,
+    ) -> std::sync::MutexGuard<'_, super::parallel_entry::between_commands::ParallelActivationState>
+    {
+        self.0
+            .parallel_activation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Install the one display authority. A second install is an invariant
+    /// violation, not a replacement: the stored concrete type is fixed by the
+    /// single typed install site in the frontend.
+    pub(in crate::emacs_core::eval) fn install_display_authority(
+        &self,
+        authority: Rc<dyn Any>,
+    ) -> Result<(), DisplayAuthorityError> {
+        let mut slot = self.0.display_authority.borrow_mut();
+        if slot.is_some() {
+            return Err(DisplayAuthorityError::AlreadyInstalled);
+        }
+        *slot = Some(authority);
+        Ok(())
+    }
+
+    /// Clone the installed authority. The `RefCell` borrow ends inside this
+    /// accessor; the caller holds only the returned owned handle.
+    pub(in crate::emacs_core::eval) fn display_authority(&self) -> Option<Rc<dyn Any>> {
+        self.0.display_authority.borrow().clone()
+    }
+
+    /// The World's frontend seam registry (R3). Callers borrow it only inside
+    /// the take/restore helpers in `frontend_seams`, never across a call.
+    pub(in crate::emacs_core::eval) fn frontend_seams(
+        &self,
+    ) -> &RefCell<super::frontend_seams::FrontendSeams> {
+        // Same debug invariant as the display authority: a Green owner
+        // reaches the seams only while it holds the Baton.
+        debug_assert!(self.baton_held_here() != Some(false));
+        &self.0.frontend_seams
+    }
+
+    /// The World's host input receiver (input routing). Borrowed only
+    /// inside the publish/adopt helpers in `host_input`, never across a call.
+    pub(in crate::emacs_core::eval) fn host_input(
+        &self,
+    ) -> &RefCell<super::host_input::HostInputReceiver> {
+        debug_assert!(self.baton_held_here() != Some(false));
+        &self.0.host_input
+    }
+
+    /// `Some(true/false)` in a Green World (the Baton holder must be the
+    /// current OS thread); `None` in the single-owner Sim world, where no
+    /// second owner exists to compare against.
+    pub(in crate::emacs_core::eval) fn baton_held_here(&self) -> Option<bool> {
+        self.0
+            .baton_holder
+            .get()
+            .map(|holder| holder == std::thread::current().id())
+    }
+}
+
+impl Context {
+    /// Eval-private access to this Context's `WorldLease` for cold World-level
+    /// coordination slots (`BetweenCommands` activation & baseline witness).
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn world_lease(&self) -> &WorldLease {
+        &self.obarray.lease
     }
 }
 
@@ -1389,6 +1587,16 @@ impl WorldStorageBuilder {
                 super::activation::ActivationAuthority::mint()
             })),
             hosted_session: Cell::new(false),
+            legacy_jit_withdrawn: AtomicBool::new(false),
+            parallel_activation_fast: Cell::new(false),
+            parallel_activation_tag: std::sync::atomic::AtomicU8::new(0),
+            command_loop_baseline: std::sync::Mutex::new(None),
+            parallel_activation: std::sync::Mutex::new(
+                super::parallel_entry::between_commands::ParallelActivationState::Inactive,
+            ),
+            display_authority: RefCell::new(None),
+            frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
+            host_input: RefCell::new(super::host_input::HostInputReceiver::default()),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not
@@ -1499,6 +1707,33 @@ impl Context {
         self.obarray.lease.0.owner_slabs.borrow_mut().register(heap)
     }
 
+    /// Capture a thread-confined handle to this Context's World allocation and
+    /// heap identity for G5 Step 5 parallel-owner retirement (E5.3b).
+    ///
+    /// Holding [`ParallelRetireWorld`] grants no access by itself; both
+    /// retirement operations require `&LocalSerialOwner` proving exclusive
+    /// serial-turn authority on this OS thread for the matching heap.
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) fn parallel_retire_world(&self) -> ParallelRetireWorld {
+        ParallelRetireWorld {
+            world: Arc::clone(&self.obarray.lease.0),
+            heap: self.tagged_heap.heap_identity(),
+            _confined: PhantomData,
+        }
+    }
+
+    /// Detach the World's shared dynamic-module registry from this retiring
+    /// parallel owner's `Context` before drop, matching
+    /// `Context::retire_green_owner` (`green/mod.rs:468-472`) so dropping the
+    /// parallel owner never clears the World's shared modules.
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) fn detach_shared_dynamic_module_registry_for_retire(&mut self) {
+        self.dynamic_module_registry =
+            super::data::dynamic_module_registry::DynamicModuleRegistryHandle::new(Vec::new());
+    }
+
     /// Visit every owner slab's values -- each owner's bindings are roots,
     /// whether or not that owner is running -- and the canonical plain word
     /// of every projected variable, which the World's table roots.
@@ -1512,12 +1747,100 @@ impl Context {
     }
 }
 
+/// Thread-confined World handle used exclusively between G5 Step 3a (final
+/// detach + `Context::drop`) and G5 Step 3b (`give_back` of the final serial
+/// ticket) to unlink the retiring parallel owner's native thread registration
+/// and unregister its `OwnerSlab` under exclusive serial-turn authority.
+pub(in crate::emacs_core::eval) struct ParallelRetireWorld {
+    world: Arc<World>,
+    heap: neovm_value::tagged::gc::HeapIdentity,
+    _confined: PhantomData<std::rc::Rc<()>>,
+}
+
+static_assertions::assert_not_impl_any!(ParallelRetireWorld: Send, Sync, Clone);
+
+impl ParallelRetireWorld {
+    /// Unlink the retiring parallel owner from `ThreadManager::threads` after
+    /// its `Context` has detached and dropped, while this OS thread still holds
+    /// the final serial ticket (`local: &LocalSerialOwner`).
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) fn retire_thread_completion(
+        &self,
+        local: &super::parallel_entry::serial_ticket::LocalSerialOwner,
+        completion: crate::emacs_core::threads::CompletingThread,
+    ) -> crate::emacs_core::threads::RetiredCompletion {
+        if local.identity().heap != self.heap || completion.heap_identity() != self.heap {
+            // No installed heap remains after final detach; fail-stop on an
+            // impossible authority/World mismatch instead of releasing another
+            // World's registration.
+            std::process::abort();
+        }
+        // SAFETY: `local: &LocalSerialOwner` is `!Send` and proves this OS
+        // thread holds the keeper's active serial ticket for `self.heap`,
+        // excluding every other World access and collector stop. The retiring
+        // `Context` has already detached and dropped, no manager borrow
+        // survives, and `retire_thread_completion` touches only native
+        // `ThreadManager` map storage without reading or mutating any heap word
+        // or carrier TLS.
+        unsafe { (&mut (*self.world.global.get()).threads).retire_thread_completion(completion) }
+    }
+
+    /// Remove and free the retiring parallel owner's `OwnerSlab` from this
+    /// World's `OwnerSlabRegistry` while this OS thread still holds the final
+    /// serial ticket (`local: &LocalSerialOwner`).
+    ///
+    /// # Safety
+    /// Both the retiring `Context` (whose `OwnerSlot` named `slab`) and any
+    /// `OwnerSlabHandle` minted for `slab` must already have been dropped on
+    /// this OS thread before calling this method.
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) unsafe fn unregister_owner_slab(
+        &self,
+        local: &super::parallel_entry::serial_ticket::LocalSerialOwner,
+        slab: NonNull<super::owner_bindings::OwnerSlab>,
+    ) -> bool {
+        if local.identity().heap != self.heap {
+            std::process::abort();
+        }
+        // SAFETY: `local: &LocalSerialOwner` proves exclusive serial-turn World
+        // authority on this OS thread for `self.heap`, excluding any concurrent
+        // `OwnerSlabRegistry` borrow or collector root walk; the caller's
+        // `# Safety` precondition guarantees the owning `Context` and any
+        // `OwnerSlabHandle` have already been dropped.
+        unsafe { self.world.owner_slabs.borrow_mut().unregister(slab) }
+    }
+}
+
 /// Threading mode and admission state (Phase 0 step 2).
 impl Context {
     /// How this Context's World runs Lisp threads.
     #[inline]
     pub(crate) fn threading_mode(&self) -> super::admission::ThreadingMode {
         self.obarray.lease.0.threading.get()
+    }
+
+    /// Re-read `NEOVM_THREADS` for a freshly forked batch-zygote child whose
+    /// request environment has just been applied.
+    ///
+    /// The zygote parent fixes its threading mode at World construction, before
+    /// any request's env exists, and the child inherits it across `fork`. Without
+    /// this refresh a child pinned by `NEOVM_THREADS=sim` (the compatibility
+    /// escape) would silently run with the parent's mode. Legal only before
+    /// admission: once threads are admitted the mode is sticky, because
+    /// admitted owners already have their bindings.
+    #[doc(hidden)]
+    pub fn refresh_threading_mode_from_env_before_start(&mut self) {
+        debug_assert!(
+            !self.threads_admitted(),
+            "the threading mode is sticky once threads are admitted"
+        );
+        self.obarray
+            .lease
+            .0
+            .threading
+            .set(super::admission::ThreadingMode::from_env());
     }
 
     #[cfg(test)]
@@ -1547,6 +1870,48 @@ impl Context {
     #[cold]
     pub(in crate::emacs_core::eval) fn mark_hosted_session(&self) {
         self.obarray.lease.mark_hosted_session()
+    }
+
+    /// Whether legacy serial JIT has been withdrawn for this World's live
+    /// parallel era. Consulted live at every bytecode call, `Bcall`, and OSR
+    /// seam, and enforced fail-closed at `jit/cache.rs` entry points.
+    #[inline(always)]
+    pub(crate) fn legacy_jit_withdrawn(&self) -> bool {
+        self.obarray.lease.legacy_jit_withdrawn()
+    }
+
+    /// Permanently mark legacy serial JIT withdrawn on this World at era-open
+    /// commit (`live_admission.rs`). Monotonic `false -> true` for the session
+    /// lifetime: never reset on `green_teardown()`.
+    #[cold]
+    pub(in crate::emacs_core::eval) fn mark_legacy_jit_withdrawn(&self) {
+        self.obarray.lease.mark_legacy_jit_withdrawn();
+    }
+
+    /// Install the one display authority for this World. The frontend calls
+    /// this once at display startup; a second install is an internal error.
+    /// The Baton guard is a debug invariant: a Green owner must hold the
+    /// Baton, and Sim has no second owner to compare against.
+    #[doc(hidden)]
+    pub fn install_display_authority(
+        &self,
+        authority: Rc<dyn Any>,
+    ) -> Result<(), DisplayAuthorityError> {
+        debug_assert!(self.display_authority_baton_ok());
+        self.obarray.lease.install_display_authority(authority)
+    }
+
+    /// Clone the installed display authority. The World borrow ends inside
+    /// this accessor; a caller holds only the returned owned handle, never a
+    /// borrow across a redisplay callback or a park.
+    #[doc(hidden)]
+    pub fn display_authority(&self) -> Option<Rc<dyn Any>> {
+        debug_assert!(self.display_authority_baton_ok());
+        self.obarray.lease.display_authority()
+    }
+
+    fn display_authority_baton_ok(&self) -> bool {
+        self.obarray.lease.baton_held_here() != Some(false)
     }
 
     /// Fix the World's threading mode. Only construction calls this, before
@@ -1703,6 +2068,11 @@ impl Context {
     #[cold]
     pub(crate) fn shutdown_world(mut self: Box<Self>) -> Result<(), ContextShutdownError> {
         self.finish_concurrent_mark()?;
+        // The frontend seams drop while this owner and its heap are still
+        // live, as they did when they were this Context's fields; `finish`
+        // below reclaims the heap before the World itself drops.
+        let seams = self.world_lease().frontend_seams().take();
+        drop(seams);
         let closing = self.obarray.closing_lease();
         // Context Drop retracts owner TLS/registries before its views retire.
         drop(self);

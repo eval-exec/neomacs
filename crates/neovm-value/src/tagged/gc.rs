@@ -523,7 +523,7 @@ pub struct TaggedHeap {
     /// minor, so any of them would otherwise never re-register itself for the
     /// weak sweep and its entries would be pinned forever (a weak-table leak:
     /// GNU re-sweeps every weak table on every GC). Populated by
-    /// `promote_and_blacken` and `promote_arena_pages` (every weak-table
+    /// `promote_and_blacken_world_stopped` and `promote_arena_pages` (every weak-table
     /// survivor) and at mapped-dump registration; seeded into
     /// `weak_hash_tables` at the start of every `mark_and_sweep_weak_tables`
     /// so these tables are swept against the CURRENT cycle's marks exactly
@@ -768,7 +768,7 @@ pub struct TaggedHeap {
     /// linked here — the list sweeps free with `Box::from_raw`.
     all_objects: *mut GcHeader,
     /// Intrusive linked list of TENURED non-cons heap objects (the old
-    /// generation). Filled at first-cycle promotion (`promote_and_blacken`);
+    /// generation). Filled at first-cycle promotion (`promote_and_blacken_world_stopped`);
     /// these are permanently black and are NEVER cleared or swept, so the
     /// minor-GC walk skips them entirely. Freed only at heap teardown.
     tenured_objects: *mut GcHeader,
@@ -1078,6 +1078,17 @@ pub struct TaggedHeap {
     card_table_base_5: Cell<u8>,
     card_table_base_6: Cell<u8>,
     card_table_base_7: Cell<u8>,
+    /// Concurrent-mark launches on this heap, mod 2^16. A `StoppedWorldProof`
+    /// snapshots it at mint, so a marker launched (and perhaps already
+    /// finished) inside a proof's body fails the proof's next use even when
+    /// `concurrent_mark_running` reads false again (ABA). It is declared here,
+    /// after the last byte-sized field, so it occupies the bool cluster's
+    /// existing tail padding: the frozen shipping layout (`store_layout.rs`,
+    /// `cold_gc.rs`) keeps its size and every pinned offset. 16 bits suffice:
+    /// a stale proof escapes only if a multiple of 65,536 launches happens
+    /// inside one synchronous proof body, where a single launch is already a
+    /// protocol violation.
+    mark_launch_epoch: u16,
     /// Executing mutator's protocol followed by this heap's stopped-handshake
     /// window mirrors. The journal allocation stays with ObservationWorld.
     store: std::mem::MaybeUninit<super::collection_reads::StoreState>,
@@ -1254,6 +1265,7 @@ impl TaggedHeap {
             mark_in_progress: false,
             incremental_mark_us: 0,
             concurrent_mark_running: ConcurrentMarkFlag::new(),
+            mark_launch_epoch: 0,
             satb_handoff: std::sync::Arc::new(SatbHandoff::new()),
             _satb_owner_layout_reserve: FxHashSet::default(),
             _satb_layout_reserve: mutator_gc::MutatorSatbSlot::new(identity),
@@ -1521,7 +1533,7 @@ impl TaggedHeap {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn jit_cons_window_for_test(&self) -> (usize, usize) {
-        (self.jit.cons_cur.get(), self.jit.cons_lim.get())
+        (self.jit.cons_cur(), self.jit.cons_lim())
     }
 
     /// Era follow-up row: copied snapshot of the heap's region statistics.
@@ -2489,14 +2501,20 @@ mod pacing;
 pub use concurrent::MarkFinishError;
 #[doc(hidden)]
 pub use concurrent::MarkPhase;
+mod collector_tables_slot;
 mod heap_identity;
 pub use heap_identity::HeapIdentity;
+mod heap_ptr;
+use heap_ptr::HeapPtr;
 mod mark_channel;
 use mark_channel::{ConcurrentMarkFlag, MarkExitSlot};
 mod mark_word;
 use mark_word::{MarkStack, MarkWord};
 mod satb;
 use satb::SatbHandoff;
+mod stopped_world_proof;
+#[doc(hidden)]
+pub use stopped_world_proof::StoppedWorldProof;
 pub(crate) mod mapped_veclike_scan;
 #[cfg(test)]
 #[path = "gc/tests/mutator_registry_test.rs"]
@@ -2506,13 +2524,6 @@ pub mod scan_contract;
 /// Production young-log bridge for `scan_contract::SingleMutatorWorld`,
 /// kept out of the fixture-included source (CG-5 mechanism (b)).
 mod scan_contract_bridge;
-/// Test-support constructor for `scan_contract::StoppedMutatorsProof`.
-/// Kept out of scan_contract.rs so that file stays free of `test-support`
-/// cfg tokens beyond its pre-existing visibility attr (CG-5 mechanism (b)):
-/// the compile-fail fixtures `#[path]`-include it from a scratch crate that
-/// does not declare the feature.
-#[cfg(any(test, feature = "test-support"))]
-mod scan_contract_test_support;
 use mapped_veclike_scan::MappedVeclikeScanSnapshot;
 #[cfg(test)]
 #[path = "gc/tests/shutdown_tests.rs"]
@@ -2692,6 +2703,8 @@ pub use mutator_registration::{
     RegistrationCensus, ResumeGcImageFailure, RingClient, RootedRetireFailure, SerialClient,
     SerialGrant, StopAttempt, StopPending, StoppedSummaries, YoungWorkerLoan,
 };
+#[doc(hidden)]
+pub use mutator_registration::{EraGraceReceipt, SymbolTableGraceReclaim};
 pub use mutator_registration::{
     FunctionStep, GlobalError, InitialInternError, MutatorKey, Rendezvous,
 };
@@ -2702,6 +2715,7 @@ pub use mutator_registration::{
 // error identity (E0432 -> E0603) without making the path usable, so it is
 // scoped to this crate's own no-feature test build with the same guard-legal
 // spelling as collection_reads (condition (d)).
+use mutator_registration::TraceWitness;
 #[cfg(all(any(test, feature = "test-support"), not(feature = "test-support")))]
 pub(crate) use mutator_registration::{EraCoreHofExt, RunAccessHofExt, RunAccessUnaryExt};
 

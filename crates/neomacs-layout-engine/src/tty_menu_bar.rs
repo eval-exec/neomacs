@@ -42,7 +42,6 @@ use neovm_core::emacs_core::keymap::{
     menu_bar_active_keymaps_read_only,
 };
 use neovm_core::window::FrameId;
-use std::cell::RefCell;
 
 /// Identity of the evaluator that owns a frame menu cache.
 ///
@@ -51,6 +50,16 @@ use std::cell::RefCell;
 /// the independently restarting menu-rebuild generation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct MenuBarContextId(u64);
+
+impl MenuBarContextId {
+    /// The raw key value. The bar caches are World-scoped, so this must be
+    /// `Context::world_identity`, never a per-Context id (C4b-redisplay R2
+    /// key row).
+    #[cfg(test)]
+    pub(crate) fn get(self) -> u64 {
+        self.0
+    }
+}
 
 /// GNU `update_menu_bar`'s rebuild predicate, sampled as a cache key.
 ///
@@ -69,7 +78,7 @@ pub(crate) struct MenuBarCacheKey {
 impl MenuBarCacheKey {
     pub(crate) fn capture(eval: &Context, frame: FrameId) -> Self {
         Self {
-            context: MenuBarContextId(eval.context_instance_id()),
+            context: MenuBarContextId(eval.world_identity()),
             frame,
             rebuild: eval.menu_bar_rebuild_generation(),
             modified_indicator: MenuBarModifiedIndicator::for_frame(eval, frame),
@@ -123,9 +132,27 @@ struct MenuBarItemsCache {
     items: Vec<TtyMenuBarItem>,
 }
 
-thread_local! {
-    static MENU_BAR_ITEMS_CACHE: RefCell<Vec<MenuBarItemsCache>> =
-        const { RefCell::new(Vec::new()) };
+/// The World-scoped menu-bar item cache. Owned by the presentation engine
+/// (one per World, moved only by the whole-pass lease), so a later pass by
+/// another owner observes the previous pass's retained items. Keys use World
+/// and frame identity, never a per-Context id.
+#[derive(Default)]
+pub(crate) struct MenuBarItemsCacheStore {
+    entries: Vec<MenuBarItemsCache>,
+}
+
+impl MenuBarItemsCacheStore {
+    fn cached(&self, key: &MenuBarCacheKey) -> Option<Vec<TtyMenuBarItem>> {
+        self.entries
+            .iter()
+            .find_map(|entry| (entry.key == *key).then(|| entry.items.clone()))
+    }
+
+    fn store(&mut self, key: MenuBarCacheKey, items: Vec<TtyMenuBarItem>) {
+        self.entries
+            .retain(|entry| entry.key.context == key.context && entry.key.frame != key.frame);
+        self.entries.push(MenuBarItemsCache { key, items });
+    }
 }
 
 /// Walk the active `[menu-bar]` keymap(s) and return the items to draw.
@@ -149,19 +176,16 @@ pub fn collect_tty_menu_bar_items(eval: &Context) -> Vec<TtyMenuBarItem> {
     items
 }
 
-pub fn collect_tty_menu_bar_items_for_frame(
+/// Cache-taking form: the presentation engine passes its World-owned store so
+/// a later pass (any owner) retains the previous pass's collected items.
+pub(crate) fn collect_tty_menu_bar_items_for_frame_cached(
     eval: &Context,
     frame_id: FrameId,
+    cache: &mut MenuBarItemsCacheStore,
 ) -> Vec<TtyMenuBarItem> {
     let key = MenuBarCacheKey::capture(eval, frame_id);
 
-    let cached = MENU_BAR_ITEMS_CACHE.with(|cache| {
-        cache
-            .borrow()
-            .iter()
-            .find_map(|entry| (entry.key == key).then(|| entry.items.clone()))
-    });
-    if let Some(items) = cached {
+    if let Some(items) = cache.cached(&key) {
         return items;
     }
 
@@ -172,14 +196,7 @@ pub fn collect_tty_menu_bar_items_for_frame(
     }
     move_final_items_to_end(eval, &mut items);
 
-    MENU_BAR_ITEMS_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        cache.retain(|entry| entry.key.context == key.context && entry.key.frame != key.frame);
-        cache.push(MenuBarItemsCache {
-            key,
-            items: items.clone(),
-        });
-    });
+    cache.store(key, items.clone());
     items
 }
 
@@ -377,15 +394,3 @@ fn key_symbol_name(key: &Value) -> String {
 #[cfg(test)]
 #[path = "tty_menu_bar/tests/tty_menu_bar_test.rs"]
 mod tests;
-
-/// Carrier park: drop the menu-bar item cache.
-pub(crate) fn reset_carrier_tls() {
-    MENU_BAR_ITEMS_CACHE.with(|cache| cache.borrow_mut().clear());
-}
-
-/// Debug-only carrier TLS fingerprint.
-#[cfg(debug_assertions)]
-pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    let len = MENU_BAR_ITEMS_CACHE.with(|cache| cache.borrow().len()) as u64;
-    *h = (*h ^ len).wrapping_mul(0x0000_0100_0000_01b3);
-}

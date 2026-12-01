@@ -717,6 +717,40 @@ pub(crate) struct DisplayRowWriteMetrics {
     width_cols: usize,
 }
 
+fn glyph_column_width(glyph: &Glyph, char_width_px: f32) -> usize {
+    // A complex-run member's padding cell carries its own grapheme (a
+    // non-blank Char or Composite) plus a POSITIVE `pixel_width` so the
+    // GUI advances x and the TTY can decompose the run one cell each.
+    // But the run's base `Composite` already accounts for the whole
+    // run's width via `composed_cluster_cols` (= GNU's `cmp->width`,
+    // set once in `produce_composite_glyph`, src/term.c:1859; the
+    // caller advances `it->current_x` by it a single time, :1762).
+    // Counting these padding cells again would double-count the run
+    // (the etc/HELLO Arabic/Indic left-shift): so they contribute 0
+    // cols and 0 px, just like the old zero-width padding shape did.
+    if glyph_row_writer::is_run_member_padding(glyph) {
+        return 0;
+    }
+    match &glyph.glyph_type {
+        GlyphType::Stretch { width_cols } => usize::from((*width_cols).max(1)),
+        GlyphType::AutomaticComposite { terminal, .. } => usize::from(terminal.width_cols),
+        GlyphType::Image { width_cols, .. }
+        | GlyphType::Video { width_cols, .. }
+        | GlyphType::Xwidget { width_cols, .. } => usize::from((*width_cols).max(1)),
+        GlyphType::Glyphless { .. } if glyph.pixel_width > 0.0 => {
+            (glyph.pixel_width / char_width_px.max(1.0)).ceil().max(1.0) as usize
+        }
+        // A composed grapheme cluster advances the column by GNU's
+        // `cmp->width` (= `string-width` of the cluster), not a single
+        // cell — combining marks within it contribute 0.
+        GlyphType::Composite { text } => crate::composition::composed_cluster_cols(text),
+        GlyphType::Char { ch } if base_width_cols(*ch) == 0 => 0,
+        _ if glyph.padding && glyph.pixel_width <= 0.0 => 0,
+        _ if glyph.wide => 2,
+        _ => 1,
+    }
+}
+
 impl DisplayRowWriteMetrics {
     pub(crate) const fn new(width_px: f32, width_cols: usize) -> Self {
         Self {
@@ -743,37 +777,10 @@ impl DisplayRowWriteMetrics {
 
     fn from_glyphs(glyphs: &[Glyph], char_width_px: f32) -> Self {
         glyphs.iter().fold(Self::default(), |mut metrics, glyph| {
-            // A complex-run member's padding cell carries its own grapheme (a
-            // non-blank Char or Composite) plus a POSITIVE `pixel_width` so the
-            // GUI advances x and the TTY can decompose the run one cell each.
-            // But the run's base `Composite` already accounts for the whole
-            // run's width via `composed_cluster_cols` (= GNU's `cmp->width`,
-            // set once in `produce_composite_glyph`, src/term.c:1859; the
-            // caller advances `it->current_x` by it a single time, :1762).
-            // Counting these padding cells again would double-count the run
-            // (the etc/HELLO Arabic/Indic left-shift): so they contribute 0
-            // cols and 0 px, just like the old zero-width padding shape did.
             if glyph_row_writer::is_run_member_padding(glyph) {
                 return metrics;
             }
-            let width_cols = match &glyph.glyph_type {
-                GlyphType::Stretch { width_cols } => usize::from((*width_cols).max(1)),
-                GlyphType::AutomaticComposite { terminal, .. } => usize::from(terminal.width_cols),
-                GlyphType::Image { width_cols, .. }
-                | GlyphType::Video { width_cols, .. }
-                | GlyphType::Xwidget { width_cols, .. } => usize::from((*width_cols).max(1)),
-                GlyphType::Glyphless { .. } if glyph.pixel_width > 0.0 => {
-                    (glyph.pixel_width / char_width_px.max(1.0)).ceil().max(1.0) as usize
-                }
-                // A composed grapheme cluster advances the column by GNU's
-                // `cmp->width` (= `string-width` of the cluster), not a single
-                // cell — combining marks within it contribute 0.
-                GlyphType::Composite { text } => crate::composition::composed_cluster_cols(text),
-                GlyphType::Char { ch } if base_width_cols(*ch) == 0 => 0,
-                _ if glyph.padding && glyph.pixel_width <= 0.0 => 0,
-                _ if glyph.wide => 2,
-                _ => 1,
-            };
+            let width_cols = glyph_column_width(glyph, char_width_px);
             let width_px = if glyph.pixel_width > 0.0 {
                 glyph.pixel_width
             } else {
@@ -996,11 +1003,11 @@ pub(crate) fn display_row_text_is_empty(row: &GlyphRow) -> bool {
 pub(crate) struct DisplayRowColumnCount(usize);
 
 impl DisplayRowColumnCount {
-    pub(crate) fn from_row(row: &GlyphRow, char_width_px: f32) -> Self {
+    pub(crate) fn from_text_area(row: &GlyphRow, char_width_px: f32) -> Self {
         Self(
-            row.glyphs
+            row.glyphs[GlyphArea::Text.index()]
                 .iter()
-                .map(|area| DisplayRowWriteMetrics::from_glyphs(area, char_width_px).width_cols())
+                .map(|glyph| glyph_column_width(glyph, char_width_px))
                 .sum(),
         )
     }
@@ -1010,28 +1017,45 @@ impl DisplayRowColumnCount {
     }
 }
 
-/// Pop glyphs until the row fits `target` columns. Returns whether any
-/// popped glyph was a wide glyph or a wide-glyph padding cell: GNU's TTY
-/// truncation overwrites the padding cells of a cut wide character with the
-/// truncation glyph (the back-scan to the last non-padding glyph at
-/// xdisp.c:26611-26615, then one `produce_special_glyphs` per cell from
-/// there to the row's end, :26636-26641) — issue #446's
-/// `ibuffer_truncated_wide_name_at_the_window_edge`: both cells the cut
-/// `日` leaves carry `$`, not blank+`$`.
-pub(crate) fn trim_display_row_text_to_total_columns(
+/// Result of trimming `GlyphArea::Text` to a target column budget.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct TrimmedTextRow {
+    pub(crate) popped_wide: bool,
+    pub(crate) text_cols: DisplayRowColumnCount,
+}
+
+/// Pop trailing `TEXT_AREA` glyphs until `TEXT_AREA` fits `target` columns.
+///
+/// Measures `GlyphArea::Text` strictly (never `LeftMargin` or `RightMargin`),
+/// matching GNU's TTY truncation path (`src/xdisp.c:26608-26650`), which
+/// operates exclusively on `row->glyphs[TEXT_AREA]` / `row->used[TEXT_AREA]`.
+/// Runs in a single O(text_len) pass by subtracting each popped glyph's column
+/// width instead of rescanning the row on every pop.
+///
+/// Returns whether any popped glyph was a wide glyph or a wide-glyph padding
+/// cell (GNU's TTY truncation overwrites the cut wide character's cells with
+/// the truncation glyph — `src/xdisp.c:26611-26641`, issue #446) along with
+/// the remaining `TEXT_AREA` column count.
+pub(crate) fn trim_display_row_text_to_columns(
     row: &mut GlyphRow,
     target: usize,
     char_width_px: f32,
-) -> bool {
+) -> TrimmedTextRow {
+    let mut text_cols = DisplayRowColumnCount::from_text_area(row, char_width_px).get();
+    let text_area = &mut row.glyphs[GlyphArea::Text.index()];
     let mut popped_wide = false;
-    while DisplayRowColumnCount::from_row(row, char_width_px).get() > target {
-        let text_area = &mut row.glyphs[GlyphArea::Text.index()];
+    while text_cols > target {
         let Some(glyph) = text_area.pop() else {
+            text_cols = 0;
             break;
         };
+        text_cols = text_cols.saturating_sub(glyph_column_width(&glyph, char_width_px));
         popped_wide |= glyph.wide || glyph.padding;
     }
-    popped_wide
+    TrimmedTextRow {
+        popped_wide,
+        text_cols: DisplayRowColumnCount(text_cols),
+    }
 }
 
 pub(crate) fn pop_display_row_trailing_text_char(row: &mut GlyphRow, ch: char) -> Option<Glyph> {
@@ -1352,11 +1376,25 @@ pub(crate) struct DisplayRowGlyphSlot {
     width_px: f32,
     width_cols: usize,
     coverage: DisplayRowGlyphCoverage,
+    grouping: DisplayRowGlyphSlotGrouping,
     default_cell_height: bool,
     // Primitive boundary relative to the start of this text append. Source
     // characters and stored glyphs differ for padding and composition.
     text_glyph_offset: Option<usize>,
     selected_primitive_dimensions: Option<neovm_core::window::LogicalCursorDimensions>,
+    /// For glyphs produced from a `'display` replacement string, the owning
+    /// string `(source_id, charpos)` where `charpos` is the 0-based character
+    /// index inside the Lisp string.
+    display_string_origin: Option<(u32, u32)>,
+}
+
+/// Whether contiguous slots sharing a buffer position merge into one output
+/// span or stay individual glyphs (GNU `row->glyphs[TEXT_AREA][it.hpos]`,
+/// `src/dispnew.c:6396-6414`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayRowGlyphSlotGrouping {
+    MergeContiguous,
+    PerGlyph,
 }
 
 /// Source positions and paint primitives are not one-to-one. Composition
@@ -1400,9 +1438,11 @@ impl DisplayRowGlyphSlot {
             coverage: DisplayRowGlyphCoverage::Primitive {
                 source_chars: std::num::NonZeroUsize::MIN,
             },
+            grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
             default_cell_height: false,
             text_glyph_offset: None,
             selected_primitive_dimensions: None,
+            display_string_origin: None,
         }
     }
 
@@ -1421,9 +1461,38 @@ impl DisplayRowGlyphSlot {
         }
     }
 
+    pub(crate) fn with_grouping(mut self, grouping: DisplayRowGlyphSlotGrouping) -> Self {
+        self.grouping = grouping;
+        self
+    }
+
+    pub(crate) fn set_grouping(&mut self, grouping: DisplayRowGlyphSlotGrouping) {
+        self.grouping = grouping;
+    }
+
+    pub(crate) fn grouping(&self) -> DisplayRowGlyphSlotGrouping {
+        self.grouping
+    }
+
     pub(crate) fn with_text_glyph_offset(mut self, offset: usize) -> Self {
         self.text_glyph_offset = Some(offset);
         self
+    }
+
+    pub(crate) fn with_display_string_origin(mut self, origin: Option<(u32, u32)>) -> Self {
+        self.display_string_origin = origin;
+        self
+    }
+
+    pub(crate) const fn display_string_origin(&self) -> Option<(u32, u32)> {
+        self.display_string_origin
+    }
+
+    pub(crate) const fn display_string_charpos(&self) -> Option<u32> {
+        match self.display_string_origin {
+            Some((_, charpos)) => Some(charpos),
+            None => None,
+        }
     }
 
     /// Preserve both dimensions from one emitted primitive, not the aggregate
@@ -2243,19 +2312,29 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     &mut slots,
                 ),
             },
-            DisplayItemKind::SourceMappedText(text) => self.push_text_item(
-                &span,
-                face,
-                item_layout,
-                text.text.as_ref(),
-                DisplayTextClustering::UnicodeFallback,
-                DisplayTextSourceMapping::SourceMapped {
-                    glyph_string_start: text.glyph_string_start.as_ref(),
-                },
-                pointer_appearance.as_ref(),
-                &mut metrics,
-                &mut slots,
-            ),
+            DisplayItemKind::SourceMappedText(text) => {
+                let slots_before = slots.len();
+                let per_glyph = text.is_per_glyph_expansion();
+                let status = self.push_text_item(
+                    &span,
+                    face,
+                    item_layout,
+                    text.text.as_ref(),
+                    DisplayTextClustering::UnicodeFallback,
+                    DisplayTextSourceMapping::SourceMapped {
+                        glyph_string_start: text.glyph_string_start.as_ref(),
+                    },
+                    pointer_appearance.as_ref(),
+                    &mut metrics,
+                    &mut slots,
+                );
+                if per_glyph {
+                    for slot in &mut slots[slots_before..] {
+                        slot.set_grouping(DisplayRowGlyphSlotGrouping::PerGlyph);
+                    }
+                }
+                status
+            }
             kind => {
                 let slot_start = self.position;
                 let slot_source = span.start.clone();
@@ -2441,19 +2520,42 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     }
                 }
                 if !written.is_empty() {
-                    slots.push(
-                        DisplayRowGlyphSlot::with_pointer_appearance(
-                            slot_source,
-                            slot_start.x_px(),
-                            slot_start.col(),
-                            written.width_px(),
-                            written.width_cols(),
-                            pointer_appearance.clone(),
-                        )
-                        .with_selected_primitive(
-                            self.writer.row.glyphs[self.writer.area_index()].get(before_len),
-                        ),
-                    );
+                    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6396-6414`)
+                    // resolves each glyph in `row->glyphs[TEXT_AREA]`
+                    // individually (`^` and `M` for `^M`, each char of an
+                    // acronym, etc.), while a single stretch/image glyph keeps
+                    // its full width.  Emit one slot per non-padding glyph so
+                    // `posn-at-x-y` and `posn-at-point` report single-glyph
+                    // width, `dx`, and `col` for multi-glyph items.
+                    let char_width_px = self.writer.layout.char_width_px;
+                    let appended = &self.writer.row.glyphs[self.writer.area_index()][before_len..];
+                    let mut slot_x = slot_start.x_px();
+                    let mut slot_col = slot_start.col();
+                    for glyph in appended {
+                        if glyph_row_writer::is_run_member_padding(glyph) {
+                            continue;
+                        }
+                        let glyph_cols = glyph_column_width(glyph, char_width_px);
+                        let glyph_px = if glyph.pixel_width > 0.0 {
+                            glyph.pixel_width
+                        } else {
+                            glyph_cols as f32 * char_width_px.max(1.0)
+                        };
+                        slots.push(
+                            DisplayRowGlyphSlot::with_pointer_appearance(
+                                slot_source.clone(),
+                                slot_x,
+                                slot_col,
+                                glyph_px,
+                                glyph_cols,
+                                pointer_appearance.clone(),
+                            )
+                            .with_grouping(DisplayRowGlyphSlotGrouping::PerGlyph)
+                            .with_selected_primitive(Some(glyph)),
+                        );
+                        slot_x += glyph_px;
+                        slot_col += glyph_cols;
+                    }
                 }
                 self.advance(written);
                 metrics.add(written);
@@ -2631,6 +2733,19 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 &self.writer.row.glyphs[self.writer.area_index()],
                 self.writer.layout.char_width_px,
             );
+            let display_string_origin = match source_mapping {
+                DisplayTextSourceMapping::SourceMapped {
+                    glyph_string_start:
+                        Some(DisplaySourcePosition::LispString {
+                            source_id,
+                            char_index,
+                            ..
+                        }),
+                } => u32::try_from(source_id.get())
+                    .ok()
+                    .zip(u32::try_from(char_index.saturating_add(char_offset)).ok()),
+                _ => None,
+            };
             slots.push(
                 DisplayRowGlyphSlot::with_pointer_appearance(
                     source_mapping.slot_source(&span.start, char_offset, byte_offset),
@@ -2644,7 +2759,8 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     ch == '\t' && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                 )
                 .with_text_glyph_offset(before_len - glyph_start)
-                .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len)),
+                .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len))
+                .with_display_string_origin(display_string_origin),
             );
             self.advance(written);
             metrics.add(written);

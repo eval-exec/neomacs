@@ -1526,7 +1526,7 @@ fn routed_segment_item_face_agrees_under_default_remapping() {
         checkpoint_resolved.font_weight,
         neovm_core::face::FontWeight::BOLD.css_weight()
     );
-    assert!(checkpoint_resolved.italic);
+    assert!(checkpoint_resolved.is_italic());
     assert!(
         !routed_segment_item_face_diverges(
             buffer,

@@ -121,6 +121,10 @@ enum ParkRequest {
     },
     /// The already-admitted parent's next closed semantic turn.
     HostContinue(HostRequestKey),
+    /// Cooperative `BetweenCommands` fairness release (E7-P.2 §1.7 Q-B).
+    FairnessSlice {
+        slice: Duration,
+    },
 }
 
 /// The consumer runs only on its restored requesting owner. It cannot borrow
@@ -202,17 +206,18 @@ pub struct MainNativeHandoff<'native> {
 }
 
 impl NativeWaitHandoff for MainNativeHandoff<'_> {
-    fn release(&mut self, permit: RealWaitPermit) {
+    fn release(
+        &mut self,
+        permit: RealWaitPermit,
+    ) -> crate::host_effect::wake::native_wait::ReleaseWaitBound {
         let MainWaitAuthority::Held(baton) =
             std::mem::replace(&mut self.authority, MainWaitAuthority::Transition)
         else {
             std::process::abort()
         };
-        self.authority = MainWaitAuthority::Released(self.control.release_main_wait(
-            permit,
-            baton,
-            self.wait_end,
-        ));
+        let released = self.control.release_main_wait(permit, baton, self.wait_end);
+        self.authority = MainWaitAuthority::Released(released.release);
+        released.wait_bound
     }
 
     fn reacquire(&mut self) {
@@ -309,6 +314,22 @@ pub struct GreenSeat {
 }
 
 impl GreenSeat {
+    pub(crate) fn control(&self) -> &Arc<Control> {
+        &self.control
+    }
+
+    pub(crate) fn baton_ref(&self) -> Option<&TurnRight> {
+        self.baton.as_ref()
+    }
+
+    pub(crate) fn take_baton(&mut self) -> Option<TurnRight> {
+        self.baton.take()
+    }
+
+    pub(crate) fn install_baton(&mut self, right: TurnRight) {
+        self.baton = Some(right);
+    }
+
     pub(crate) fn take_owner_step_baton(
         &mut self,
     ) -> Result<TurnRight, host_service::HostRootError> {
@@ -363,7 +384,7 @@ impl std::fmt::Debug for GreenSeat {
 }
 
 /// Why a thread may not give the Baton up here.
-fn switch_refusal(ctx: &Context) -> Option<&'static str> {
+pub(crate) fn switch_refusal(ctx: &Context) -> Option<&'static str> {
     if ctx.gc_inhibit_depth != 0 {
         Some("Cannot switch threads while garbage collection is inhibited")
     } else if ctx.gc_driver_active {
@@ -509,6 +530,27 @@ impl Context {
         })
     }
 
+    /// Cooperative `BetweenCommands` fairness release (E7-P.2 §1.7 Q-B):
+    /// stows Main's live seat through the single `green_park_impl` path,
+    /// releases `WorldTurn` to `GroupTurn::Idle` for `slice`, resumes Main, and
+    /// delivers any pending `thread-signal` symmetrically with [`Self::green_wait`]
+    /// (MEDIUM #8).
+    pub(crate) fn green_fairness_slice(&mut self, slice: Duration) -> Result<(), Flow> {
+        let Some(key) = self.green_key() else {
+            return Ok(());
+        };
+        self.green_park_impl(
+            ParkRequest::FairnessSlice { slice },
+            |completion| match completion {
+                ParkCompletion::Ordinary => Ok(()),
+                ParkCompletion::Host { .. }
+                | ParkCompletion::Intermediate(_)
+                | ParkCompletion::MainNative(_) => std::process::abort(),
+            },
+        )?;
+        self.green_raise_pending_signal(key)
+    }
+
     /// Consume unpublished admission before collector preflight. Every registry
     /// borrow ends before Context drains a collector; failure leaves drain-only
     /// roots in the World and cannot expose stale registered records.
@@ -571,7 +613,8 @@ impl Context {
             ParkRequest::Host { call, native: _ } => self.green_abandon_prepared_host_call(call),
             ParkRequest::Ordinary(_)
             | ParkRequest::HostContinue(_)
-            | ParkRequest::MainNative { .. } => Ok(()),
+            | ParkRequest::MainNative { .. }
+            | ParkRequest::FairnessSlice { .. } => Ok(()),
         }
     }
 
@@ -760,7 +803,9 @@ impl Context {
     ) -> Result<R, Flow> {
         let Some(seat) = self.green_seat() else {
             return match request {
-                ParkRequest::Ordinary(_) => consume(ParkCompletion::Ordinary),
+                ParkRequest::Ordinary(_) | ParkRequest::FairnessSlice { .. } => {
+                    consume(ParkCompletion::Ordinary)
+                }
                 ParkRequest::Host { .. }
                 | ParkRequest::HostContinue(_)
                 | ParkRequest::MainNative { .. } => Err(signal(
@@ -910,6 +955,11 @@ impl Context {
                 None,
                 None,
             ),
+            ParkRequest::FairnessSlice { slice } => (
+                control.transfer_era_fairness_slice(key, baton, receiver.as_channel(), slice),
+                None,
+                None,
+            ),
             ParkRequest::MainNative { mut wait, wait_end } => {
                 let mut handoff = MainNativeHandoff {
                     control: &control,
@@ -968,7 +1018,29 @@ impl Context {
             let _era_resume_guard = resumed_era.then_some(EraTransitionAbortOnPanic("era-resume"));
             if resumed_era {
                 baton.clear_stowed_for_return();
-                super::carrier_tls::reset_carrier_tls();
+                if !parked_era_tls {
+                    // This Baton worker parked before the parallel era opened
+                    // (Solo mode), so `park_carrier_tls` did not run on the way
+                    // out. Park its stale pre-era carrier TLS now while holding
+                    // the exclusive `TurnRight::Era` before unstowing so
+                    // `reset_carrier_tls_for_resume` observes its parked-TLS
+                    // precondition cleanly (E7-P.2 D2 pre-era Baton survival).
+                    //
+                    // SAFETY: this carrier currently holds the exclusive
+                    // `TurnRight::Era`, World carriers are still stowed, and no
+                    // Lisp/GC/heap loan is live on this OS thread yet.
+                    unsafe { super::carrier_tls::park_carrier_tls() };
+                }
+                match self.reset_carrier_tls_for_resume() {
+                    super::CarrierTlsResume::GreenReinstalled => {}
+                    super::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                        // An era resume always has a Green runtime; the proof
+                        // cannot be satisfied here, so surface the invariant
+                        // and let the fence's unwinding guard take the drop.
+                        debug_assert!(false, "green_park_impl era-resume requires a GreenRuntime");
+                        drop(cleared);
+                    }
+                }
             }
             // Only the returning continuation refreshes its private dispatch
             // header from canonical cells. A peer's function write updates its own
@@ -1168,6 +1240,9 @@ impl Context {
     /// existing wait backend remains responsible for the block.
     #[doc(hidden)]
     pub fn green_select_switch(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
+        if self.in_active_serial_turn() {
+            return self.parallel_select_turn(wait_time);
+        }
         if self.green_seat().is_none() {
             return Ok(SelectTurn::Block(wait_time));
         }
@@ -1473,6 +1548,12 @@ impl Context {
                 None => std::process::abort(),
             };
         }
+        // E6-P.4 Seam 2 (`E6-P4-I2`): if a live parallel keeper era is open,
+        // wake every parked `Participant::Parallel` owner via `Control::close()`,
+        // release Main's `TurnRight::Era` while waiting for all owners to finish
+        // G5 retirement, close the keeper era, and restore `TurnRight::Solo(Baton)`
+        // onto Main before draining carriers and retiring parked roots.
+        self.teardown_live_parallel_era();
         // Every carrier is idle here (no Lisp thread can run after the loop
         // above). Wake and join them deterministically; idle carriers hold no
         // Baton and touch no World state.
@@ -2181,7 +2262,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn green_spawn(&mut self, args: &[Value]) -> Result<Value, Flow> {
-        if self.green_seat().is_none() {
+        if self.green_seat().is_none() && !self.in_active_serial_turn() {
             self.start_green_threads()
                 .map_err(|error| signal("error", vec![Value::string(error.to_string())]))?;
         }
@@ -2191,7 +2272,7 @@ impl Context {
         self.threads.set_thread_current_buffer(id, current);
         let handle = self.threads.thread_handle(id).unwrap_or(Value::NIL);
         let key = ThreadKey::from_id(id);
-        let control = Arc::clone(&self.green_seat().expect("seated").control);
+        let control = self.green_control();
         let receiver = control.register_worker(key);
         self.with_green_runtime(|runtime| {
             runtime.pending_starts.borrow_mut().insert(key, function);
@@ -2401,13 +2482,20 @@ pub(super) fn run_carrier_job(
     // cache resets. This is the first action of a reused job, before
     // `baton.enter` and before any owner or World state is installed. A fresh
     // carrier captures its pristine TLS reference instead.
-    if reused {
+    //
+    // A reused carrier's reset returns the reinstall proof; it travels to the
+    // owner constructor below, which is the only consumer. Dropping it here
+    // (any early return) trips the fence in debug/test builds, because a
+    // thread that has cleared the tables must not run Lisp again.
+    let carrier_reset = if reused {
         super::carrier_tls::carrier_tls_idle_state_and_check();
-        super::carrier_tls::reset_carrier_tls();
+        let cleared = super::carrier_tls::reset_carrier_tls();
         super::carrier_tls::carrier_tls_reset_and_check();
+        Some(cleared)
     } else {
         super::carrier_tls::carrier_tls_job_started();
-    }
+        None
+    };
     #[cfg(test)]
     CARRIER_JOB_THREADS
         .lock()
@@ -2429,7 +2517,10 @@ pub(super) fn run_carrier_job(
     #[cfg(feature = "jit")]
     crate::emacs_core::jit::green_owner::begin_owner_turn();
     unstow_carried_state(&baton);
-    let mut owner = Context::new_green_owner_with_turn(&baton);
+    let mut owner = match carrier_reset {
+        Some(cleared) => Context::new_green_owner_with_turn_after_carrier_reset(&baton, cleared),
+        None => Context::new_green_owner_with_turn(&baton),
+    };
     unstow_owner_state(&mut owner, &baton);
     let completion_id = match owner.threads.get_thread(key.id()) {
         Some(thread) => thread.id(),

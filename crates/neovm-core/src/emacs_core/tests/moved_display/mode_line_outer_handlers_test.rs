@@ -46,7 +46,7 @@ fn mode_line_outer_binding_errors_block_outer_handlers_and_debugger() {
         "#
         ))
         .expect("one-shot watcher and format");
-        eval.redisplay_fn = Some(Box::new(|eval| {
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
             eval.set_variable("fx2-callback-hit", Value::T);
             let window = eval
                 .frame_manager()

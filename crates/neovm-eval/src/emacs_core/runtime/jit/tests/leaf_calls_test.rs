@@ -1261,12 +1261,15 @@ fn value_shim_return_site_does_not_treat_dead_word_as_signal() {
 fn bare_opcode_leaf_return_site_does_not_treat_dead_word_as_signal() {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let ctx_ptr = &mut ev as *mut Context as *mut u8;
-    // SAFETY: sentinel word only; `nth` copies the car word without deref.
+    // SAFETY: sentinel word only; `elt` on a vector copies the element word
+    // without deref. Using a vector (rather than a cons cell) respects the
+    // `ConsCell::set_free_next` invariant that `DEAD` in `car` marks a swept
+    // cons cell (enforced in debug builds by the C1 stale-cons detector).
     let dead = unsafe { Value::from_bits(Value::dead_sentinel_bits()) };
-    let list = Value::cons(dead, Value::NIL);
-    crate::emacs_core::eval::push_scratch_gc_root(list);
+    let vec = Value::vector(vec![dead]);
+    crate::emacs_core::eval::push_scratch_gc_root(vec);
 
-    let f = opcode_fn(Op::Nth, 2);
+    let f = opcode_fn(Op::Elt, 2);
     let leaf = compile_with_knob(
         &f,
         LeafKnob {
@@ -1274,12 +1277,12 @@ fn bare_opcode_leaf_return_site_does_not_treat_dead_word_as_signal() {
             ..LeafKnob::OFF
         },
     );
-    let runs0 = leaf_trampoline_calls(LeafId::Nth);
+    let runs0 = leaf_trampoline_calls(LeafId::Elt);
     // SAFETY: live Context and rooted args for compiled native entry.
-    let run = unsafe { leaf.call(ctx_ptr, &[Value::fixnum(0), list]) };
+    let run = unsafe { leaf.call(ctx_ptr, &[vec, Value::fixnum(0)]) };
     assert!(
-        leaf_trampoline_calls(LeafId::Nth) > runs0,
-        "Op::Nth must engage the bare opcode leaf trampoline"
+        leaf_trampoline_calls(LeafId::Elt) > runs0,
+        "Op::Elt must engage the bare opcode leaf trampoline"
     );
     match run {
         NativeRun::Ok(bits) => {

@@ -1,6 +1,8 @@
 use crate::coords::layout_i64_char_pos_to_lisp_char_pos;
 use crate::display_item::DisplaySourcePosition;
-use crate::display_row::builder::{DisplayRowGlyphSlot, DisplayRowPosition};
+use crate::display_row::builder::{
+    DisplayRowGlyphSlot, DisplayRowGlyphSlotGrouping, DisplayRowPosition,
+};
 use neovm_core::buffer::LispCharPos1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,6 +23,8 @@ pub(crate) struct TextOutputSpan {
     height: f32,
     start: DisplayRowPosition,
     end: DisplayRowPosition,
+    grouping: DisplayRowGlyphSlotGrouping,
+    display_string_charpos: Option<u32>,
 }
 
 impl TextRowOutput {
@@ -61,7 +65,7 @@ impl TextRowOutput {
         let DisplaySourcePosition::Buffer { char_pos, .. } = slot.source() else {
             return None;
         };
-        Some(TextOutputSpan::new(
+        Some(TextOutputSpan::with_grouping(
             layout_i64_char_pos_to_lisp_char_pos(char_pos.get() as i64),
             self.row,
             self.row_y,
@@ -69,6 +73,8 @@ impl TextRowOutput {
             slot.cell_height(self.height, self.default_height),
             slot.start_position(),
             slot.end_position(),
+            slot.grouping(),
+            slot.display_string_charpos(),
         ))
     }
 
@@ -94,6 +100,7 @@ impl TextRowOutput {
 }
 
 impl TextOutputSpan {
+    #[cfg(test)]
     pub(crate) fn new(
         buffer_pos: LispCharPos1,
         row: usize,
@@ -103,6 +110,31 @@ impl TextOutputSpan {
         start: DisplayRowPosition,
         end: DisplayRowPosition,
     ) -> Self {
+        Self::with_grouping(
+            buffer_pos,
+            row,
+            row_y,
+            glyph_y,
+            height,
+            start,
+            end,
+            DisplayRowGlyphSlotGrouping::MergeContiguous,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_grouping(
+        buffer_pos: LispCharPos1,
+        row: usize,
+        row_y: f32,
+        glyph_y: f32,
+        height: f32,
+        start: DisplayRowPosition,
+        end: DisplayRowPosition,
+        grouping: DisplayRowGlyphSlotGrouping,
+        display_string_charpos: Option<u32>,
+    ) -> Self {
         Self {
             buffer_pos,
             row,
@@ -111,7 +143,13 @@ impl TextOutputSpan {
             height,
             start,
             end,
+            grouping,
+            display_string_charpos,
         }
+    }
+
+    pub(crate) fn display_string_charpos(self) -> Option<u32> {
+        self.display_string_charpos
     }
 
     pub(crate) fn buffer_pos(self) -> LispCharPos1 {
@@ -143,7 +181,9 @@ impl TextOutputSpan {
     }
 
     fn can_merge(self, next: Self) -> bool {
-        self.buffer_pos() == next.buffer_pos()
+        self.grouping == DisplayRowGlyphSlotGrouping::MergeContiguous
+            && next.grouping == DisplayRowGlyphSlotGrouping::MergeContiguous
+            && self.buffer_pos() == next.buffer_pos()
             && self.row() == next.row()
             && self.row_y() == next.row_y()
             && self.glyph_y() == next.glyph_y()

@@ -37,7 +37,7 @@ fn context_with_remembered_echo() -> (
         observed.borrow_mut().push(request);
         Ok(Value::NIL)
     }));
-    eval.redisplay_fn = Some(Box::new(|_| {}));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     eval.set_current_message(Some(neovm_value::heap_types::LispString::from_utf8(
         "old echo",
     )));

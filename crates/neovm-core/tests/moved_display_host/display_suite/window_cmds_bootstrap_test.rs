@@ -2708,6 +2708,18 @@ fn gnu_lisp_window_edges_use_logical_outer_and_presented_body_regions() {
             .expect("selected frame")
             .id;
         let wid = ev.frame_manager().get(fid).expect("frame").selected_window;
+        // GNU `WINDOW_{HEADER,TAB}_LINE_HEIGHT` (src/window.h:1020-1043) and
+        // `window_box_height` (src/xdisp.c:1307-1375) gate recorded chrome
+        // heights behind live `window_wants_*_line` predicates.
+        let buf = ev
+            .frame_manager()
+            .get(fid)
+            .and_then(|frame| frame.find_window(wid))
+            .and_then(|window| window.buffer_id())
+            .expect("selected window buffer");
+        let buffer = ev.edit.buffers.get_mut(buf).expect("live buffer");
+        buffer.set_buffer_local("header-line-format", Value::string("HEADER"));
+        buffer.set_buffer_local("tab-line-format", Value::string("TAB"));
         let outer = neomacs_display_protocol::types::Rect::new(144.0, 32.0, 640.0, 480.0);
         let body = neomacs_display_protocol::types::Rect::new(
             body_left,
@@ -2722,6 +2734,11 @@ fn gnu_lisp_window_edges_use_logical_outer_and_presented_body_regions() {
             438.0,
         );
         let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        // GNU `FRAME_INITIAL_P(f)` is `output_method == output_initial`
+        // (src/frame.h:932); a GUI frame is never the initial batch frame, and
+        // `posn-at-point` -> `pos-visible-in-window-p` returns nil on initial
+        // frames (src/xdisp.c:1703).
+        frame.initial = false;
         frame.set_window_system(Some(Value::symbol("neo")));
         frame.char_width = 8.0;
         frame.char_height = 16.0;
@@ -2799,7 +2816,11 @@ fn gnu_lisp_window_edges_use_logical_outer_and_presented_body_regions() {
         )
         .expect("presented GUI geometry");
         let logical_window = frame.find_window_mut(wid).expect("live window");
-        logical_window.set_bounds(crate::window::Rect::new(0.0, 0.0, 80.0, 24.0));
+        // Keep the logical origin (0, 0) distinct from presented outer (144, 32)
+        // while matching the 640x480 outer dimensions so GNU `window_box_height`
+        // (src/xdisp.c:1310, starting from `WINDOW_PIXEL_HEIGHT(w)`) agrees with
+        // the presented 438px body height.
+        logical_window.set_bounds(crate::window::Rect::new(0.0, 0.0, 640.0, 480.0));
         logical_window.set_left_col(18);
         logical_window.set_top_line(2);
         let display = frame
@@ -2843,7 +2864,7 @@ fn gnu_lisp_window_edges_use_logical_outer_and_presented_body_regions() {
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(&result),
             format!(
-                "(0 0 18 2 (0 0 80 24) ({} 22 {} 460) ({} 1 {} 29) 72 72 27 27 {} 438 (#<window {}> 1 (72 . 34) 0 nil 1 (9 . 2) nil (0 . 0) (7 . 17)))",
+                "(0 0 18 2 (0 0 640 480) ({} 22 {} 460) ({} 1 {} 29) 72 72 27 27 {} 438 (#<window {}> 1 (72 . 34) 0 nil 1 (9 . 2) nil (0 . 0) (7 . 17)))",
                 (body_left - outer.x) as i64,
                 (body_right - outer.x) as i64,
                 ((body_left - outer.x) / 8.0).floor() as i64,

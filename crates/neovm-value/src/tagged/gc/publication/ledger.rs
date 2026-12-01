@@ -8,10 +8,11 @@
 //! call it. The core does not implement `Send` or `Sync`: an arbitrary
 //! published address is not that proof.
 
-use super::sync::{AtomicPtr, AtomicU32, Mutex, MutexGuard, Ordering, TryLockError};
+use super::sync::{AtomicPtr, AtomicU32, Mutex, MutexGuard, Ordering, TryLockError, fence};
 use super::{
-    PayloadGeneration, PayloadPlan, PublicationChange, PublicationError, PublicationPayload,
-    PublicationStatistics, RetainedBytes, RetentionLimit, RetentionLimits, RetiredCount,
+    GraceReclaimReport, PayloadGeneration, PayloadPlan, PublicationChange, PublicationError,
+    PublicationPayload, PublicationStatistics, RetainedBytes, RetentionLimit, RetentionLimits,
+    RetiredCount,
 };
 use std::marker::PhantomData;
 use std::mem;
@@ -39,9 +40,13 @@ pub(crate) struct PublicationLedger<P: PublicationPayload> {
     /// Live [`PublicationView`]s of this ledger. Reclaim runs only at zero.
     /// `AtomicU32` is `Sync`, so a view's reference does not add a
     /// `Cell<u32>: Sync` note to the confinement fixture.
-    /// Each update is a relaxed load followed by a relaxed store. That pair
-    /// is sound only because this ledger is `!Send`: one thread owns the
-    /// counter.
+    /// Updated atomically with `fetch_add(AcqRel)` + `fence(SeqCst)` /
+    /// `fetch_sub(Release)` so typed `Send + Sync` wrappers (such as
+    /// `PublishedSymbolTables`) form a Dekker Store-Buffering pair with
+    /// `root.store(Release)` (under `metadata`) + `fence(SeqCst)` +
+    /// `view_depth.load(Acquire)`, preventing a concurrent grace drain from
+    /// observing `view_depth == 0` behind a live view that loaded a retired
+    /// root.
     view_depth: AtomicU32,
     // Keeps `Send`/`Sync` off this generic store. The typed publisher, not an
     // arbitrary pointer, is what may add that proof later.
@@ -137,9 +142,8 @@ impl<P: PublicationPayload> PublicationView<'_, P> {
 
 impl<P: PublicationPayload> Drop for PublicationView<'_, P> {
     fn drop(&mut self) {
-        let depth = self.depth.load(Ordering::Relaxed);
-        debug_assert!(depth > 0, "publication view depth underflow");
-        self.depth.store(depth.saturating_sub(1), Ordering::Relaxed);
+        let prev = self.depth.fetch_sub(1, Ordering::Release);
+        debug_assert!(prev > 0, "publication view depth underflow");
     }
 }
 
@@ -205,18 +209,23 @@ impl<P: PublicationPayload> PublicationLedger<P> {
         Ok(store)
     }
 
-    /// One Acquire load. Later publications do not change this view.
+    /// One Acquire snapshot of the root, ordered against concurrent grace drain
+    /// by a `SeqCst` Dekker fence pair. Later publications do not change this
+    /// view.
     ///
-    /// The view increments [`Self::view_depth`] and its drop decrements it.
-    /// Reclaim does not run while the count is positive. Each of those
-    /// updates is a relaxed load followed by a relaxed store, sound only
-    /// because this ledger is `!Send`.
+    /// Forms a Store-Buffering (Dekker) pair with [`Self::release_retained`]
+    /// and [`Self::drain_predecessors_after_grace`]: the view executes
+    /// `view_depth.fetch_add(1, AcqRel)` -> `fence(SeqCst)` ->
+    /// `root.load(Acquire)`, while replacement executes `root.store(Release)`
+    /// under `metadata` and grace drain executes `metadata` lock ->
+    /// `fence(SeqCst)` -> `view_depth.load(Acquire)`. Thus no live view can
+    /// observe a retired root while a concurrent drain observes `view_depth == 0`.
+    /// Dropping the view decrements `view_depth` with `Release`, synchronizing
+    /// with a subsequent `view_depth.load(Acquire)` before predecessors drop.
     pub(crate) fn view(&self) -> PublicationView<'_, P> {
-        let depth = self.view_depth.load(Ordering::Relaxed);
-        self.view_depth.store(
-            depth.checked_add(1).expect("publication view depth"),
-            Ordering::Relaxed,
-        );
+        let prev = self.view_depth.fetch_add(1, Ordering::AcqRel);
+        assert!(prev < u32::MAX, "publication view depth");
+        fence(Ordering::SeqCst);
         PublicationView {
             address: self.root.load(Ordering::Acquire),
             depth: &self.view_depth,
@@ -254,6 +263,62 @@ impl<P: PublicationPayload> PublicationLedger<P> {
     /// The live root. Callers atomic-load this cell; they do not own it.
     pub(crate) fn slot(&self) -> &AtomicPtr<u8> {
         &self.root
+    }
+
+    /// Drain all retired predecessors (never `current`) once a stop-bound grace
+    /// period guarantees no concurrent reader retains a pointer loaded before
+    /// `current`.
+    ///
+    /// Exclusively for no-hook ledgers (created via [`Self::create`], such as
+    /// `PublishedSymbolTables`). Refuses `Busy` if the metadata mutex is
+    /// contended, if any tracked [`PublicationView`] is still live
+    /// (`view_depth > 0`), or if this is a noting ledger carrying root-bank
+    /// generations (`create_noting` / `finish_noting`). Refuses `Poisoned` if
+    /// the metadata mutex is poisoned (retaining all owners).
+    ///
+    /// # Safety
+    /// The caller must hold a valid stop-bound multi-mutator grace proof
+    /// establishing that zero threads retain any descriptor pointer loaded from
+    /// [`Self::slot`] prior to the current published root.
+    pub(crate) unsafe fn drain_predecessors_after_grace(
+        &self,
+    ) -> Result<GraceReclaimReport, PublicationError<P::Error>> {
+        let mut metadata = self.lock()?;
+        // `metadata` lock synchronizes with prior `release_retained`'s
+        // `root.store(Release)`, and this `fence(SeqCst)` + `load(Acquire)`
+        // completes the Store-Buffering (Dekker) pair against `view()`'s
+        // `view_depth.fetch_add(1, AcqRel)` -> `fence(SeqCst)` -> `root.load(Acquire)`.
+        fence(Ordering::SeqCst);
+        if self.view_depth.load(Ordering::Acquire) > 0 {
+            return Err(PublicationError::Busy);
+        }
+        // Noting consumers manage root-bank generations via
+        // `reclaim_oldest_predecessor`; never drop tracked generations here.
+        if metadata.current_generation.is_some()
+            || metadata.predecessor_generations.iter().any(Option::is_some)
+        {
+            return Err(PublicationError::Busy);
+        }
+        let reclaimed = metadata.predecessors.len();
+        let before_reserved = reserved_capacity_bytes::<P>(&metadata);
+        let mut payload_bytes = 0usize;
+        for owner in &metadata.predecessors {
+            payload_bytes = payload_bytes.saturating_add(owner.retained_bytes().get());
+        }
+        // Never drop `metadata.current` or alter `self.root`.
+        metadata.predecessors.clear();
+        metadata.predecessor_generations.clear();
+        // Shrinking an empty Vec releases its backing allocation without
+        // allocating, restoring `retained_quote` to `current` alone.
+        metadata.predecessors.shrink_to_fit();
+        metadata.predecessor_generations.shrink_to_fit();
+        let freed_reserved =
+            before_reserved.saturating_sub(reserved_capacity_bytes::<P>(&metadata));
+        let freed_bytes = payload_bytes.saturating_add(freed_reserved);
+        Ok(GraceReclaimReport {
+            reclaimed: RetiredCount::new(reclaimed),
+            freed_bytes: RetainedBytes::new(freed_bytes),
+        })
     }
 
     /// Lock, let the caller decide, and reserve when it admits a quote.
@@ -403,7 +468,8 @@ impl<P: PublicationPayload> Admission<'_, P> {
         extra: usize,
         reclaim: impl FnOnce(PayloadGeneration),
     ) {
-        if self.view_depth.load(Ordering::Relaxed) > 0 {
+        fence(Ordering::SeqCst);
+        if self.view_depth.load(Ordering::Acquire) > 0 {
             return;
         }
         if self.metadata.predecessors.len() < self.limits.retired.get() {
@@ -632,9 +698,9 @@ fn take_release_order() -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::{
-        PayloadPlan, PublicationChange, PublicationError, PublicationLedger, PublicationPayload,
-        PublicationView, RetainedBytes, RetentionLimit, RetentionLimits, RetiredCount,
-        take_release_order,
+        Commit, PayloadGeneration, PayloadPlan, PublicationChange, PublicationError,
+        PublicationLedger, PublicationPayload, PublicationView, RetainedBytes, RetentionLimit,
+        RetentionLimits, RetiredCount, take_release_order,
     };
     use std::cell::Cell;
 
@@ -872,5 +938,121 @@ mod tests {
         assert_eq!(statistics.retired, RetiredCount::new(0));
         assert_eq!(statistics.generation, 0);
         assert_eq!(statistics.retained_bytes, RetainedBytes::new(usize::MAX));
+    }
+
+    #[test]
+    fn e7p0_grace_drain_reclaims_retired_preserves_current_and_unblocks_need_grace() {
+        let store = ledger(
+            1,
+            10,
+            RetentionLimits::new(RetainedBytes::new(25), RetiredCount::new(1)),
+        );
+        plan(2);
+        store.prepare().unwrap().publish().unwrap();
+        let current_addr = store.view().published_address();
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(1));
+        plan(3);
+        let Err(refused) = store.prepare() else {
+            panic!("retiree cap kept a prepared transaction");
+        };
+        assert_eq!(
+            refused,
+            PublicationError::NeedGrace(RetentionLimit::Retired)
+        );
+
+        // SAFETY: test owns `store` exclusively and holds no live PublicationView.
+        let report = unsafe { store.drain_predecessors_after_grace() }.unwrap();
+        assert_eq!(report.reclaimed, RetiredCount::new(1));
+        assert!(report.freed_bytes.get() >= 10);
+        let after = store.statistics().unwrap();
+        assert_eq!(after.retired, RetiredCount::new(0));
+        assert_eq!(after.generation, 1);
+        assert_eq!(after.retained_bytes, RetainedBytes::new(10));
+        assert_eq!(store.view().published_address(), current_addr);
+        assert_eq!(read(&store.view()), 2);
+
+        plan(3);
+        store.prepare().unwrap().publish().unwrap();
+        assert_eq!(read(&store.view()), 3);
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(1));
+    }
+
+    #[test]
+    fn e7p0_grace_drain_refuses_busy_while_publication_view_is_live() {
+        let store = ledger(1, 10, RetentionLimits::production());
+        plan(2);
+        store.prepare().unwrap().publish().unwrap();
+        let live_view = store.view();
+        // SAFETY: testing fail-closed refusal while a PublicationView is live.
+        let refused = unsafe { store.drain_predecessors_after_grace() };
+        assert_eq!(refused, Err(PublicationError::Busy));
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(1));
+        assert_eq!(read(&live_view), 2);
+        drop(live_view);
+
+        // SAFETY: `live_view` dropped; test owns `store` exclusively.
+        let report = unsafe { store.drain_predecessors_after_grace() }.unwrap();
+        assert_eq!(report.reclaimed, RetiredCount::new(1));
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(0));
+    }
+
+    #[test]
+    fn e7p0_grace_drain_refuses_poisoned_and_retains_all_owners() {
+        let store = ledger(1, 10, RetentionLimits::production());
+        plan(2);
+        store.prepare().unwrap().publish().unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.hold_metadata_for_test(|| panic!("poison metadata"));
+        }));
+        // SAFETY: testing fail-closed poison retention.
+        let refused = unsafe { store.drain_predecessors_after_grace() };
+        assert_eq!(refused, Err(PublicationError::Poisoned));
+        store.with_retained(|current, predecessors| {
+            assert_eq!(*current.value, 2);
+            assert_eq!(predecessors.len(), 1);
+            assert_eq!(*predecessors[0].value, 1);
+        });
+    }
+
+    #[test]
+    fn e7p0_grace_drain_refuses_busy_when_metadata_mutex_contended() {
+        let store = ledger(1, 10, RetentionLimits::production());
+        plan(2);
+        store.prepare().unwrap().publish().unwrap();
+        let held = store.account(|_| Ok(())).result.unwrap();
+        // SAFETY: testing fail-closed refusal while the metadata mutex is contended.
+        let refused = unsafe { store.drain_predecessors_after_grace() };
+        assert_eq!(refused, Err(PublicationError::Busy));
+        drop(held);
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(1));
+        // SAFETY: lock released and zero views are live.
+        let report = unsafe { store.drain_predecessors_after_grace() }.unwrap();
+        assert_eq!(report.reclaimed, RetiredCount::new(1));
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(0));
+    }
+
+    #[test]
+    fn e7p0_grace_drain_refuses_noting_ledger_and_retains_generations() {
+        let store = PublicationLedger::create_noting(
+            Toy::new(1, 10, 0),
+            RetentionLimits::production(),
+            |_| PayloadGeneration::from_raw(1),
+        )
+        .unwrap();
+        let open = store.account(|_| Ok(Toy::new(2, 10, 1))).result.unwrap();
+        open.finish_noting(
+            |next, _| Ok(Commit::Replace(next)),
+            |_| PayloadGeneration::from_raw(2),
+        )
+        .unwrap();
+        // SAFETY: testing fail-closed refusal on a noting ledger.
+        let refused = unsafe { store.drain_predecessors_after_grace() };
+        assert_eq!(refused, Err(PublicationError::Busy));
+        assert_eq!(store.statistics().unwrap().retired, RetiredCount::new(1));
+        store.with_retained(|current, predecessors| {
+            assert_eq!(*current.value, 2);
+            assert_eq!(predecessors.len(), 1);
+            assert_eq!(*predecessors[0].value, 1);
+        });
     }
 }

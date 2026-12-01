@@ -33,44 +33,46 @@ fn class4_physical_hscroll_retry_publishes_with_last_header_and_quiesces() {
     let observed = requests.clone();
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     crate::font::metrics::test_catalog::enable_metrics(&mut engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        observed.set(observed.get() + 1);
-        let prior = eval.eval_str("nosafe-evals").unwrap().as_fixnum().unwrap();
-        let outcome = engine.redisplay_frame_attempt(eval, frame);
-        let after = eval.eval_str("nosafe-evals").unwrap().as_fixnum().unwrap();
-        assert_eq!(
-            after - prior,
-            2,
-            "hscroll-toggling header exhaustion must stop after one retry (not 13x): {prior}..{after}"
-        );
-        let FrameLayoutAttempt::Prepared(state) = outcome else {
-            panic!("hscroll-toggling header must publish at exhaustion via ExhaustionSnapshot");
-        };
-        assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
-        let header = state
-            .window_matrices
-            .iter()
-            .find(|entry| entry.window_id.get() == window.0 as i64)
-            .unwrap()
-            .matrix
-            .rows
-            .iter()
-            .filter(|row| row.enabled && row.role == GlyphRowRole::HeaderLine)
-            .map(|row| glyphs_logical_text(&row.glyphs[GlyphArea::Text.index()]))
-            .collect::<Vec<_>>()
-            .join("");
-        let expected = format!("NO SAFE {after}");
-        assert!(
-            header.contains(&expected),
-            "published header must show last evaluated string {expected:?}: {header:?}"
-        );
-        let id = neovm_core::window::geometry::PresentationId::new(state.presentation_id.get());
-        eval.frame_manager_mut()
-            .get_mut(frame)
-            .unwrap()
-            .activate_display_presentation(id)
-            .unwrap();
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            observed.set(observed.get() + 1);
+            let prior = eval.eval_str("nosafe-evals").unwrap().as_fixnum().unwrap();
+            let outcome = engine.redisplay_frame_attempt(eval, frame);
+            let after = eval.eval_str("nosafe-evals").unwrap().as_fixnum().unwrap();
+            assert_eq!(
+                after - prior,
+                2,
+                "hscroll-toggling header exhaustion must stop after one retry (not 13x): {prior}..{after}"
+            );
+            let FrameLayoutAttempt::Prepared(state) = outcome else {
+                panic!("hscroll-toggling header must publish at exhaustion via ExhaustionSnapshot");
+            };
+            assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 1);
+            let header = state
+                .window_matrices
+                .iter()
+                .find(|entry| entry.window_id.get() == window.0 as i64)
+                .unwrap()
+                .matrix
+                .rows
+                .iter()
+                .filter(|row| row.enabled && row.role == GlyphRowRole::HeaderLine)
+                .map(|row| glyphs_logical_text(&row.glyphs[GlyphArea::Text.index()]))
+                .collect::<Vec<_>>()
+                .join("");
+            let expected = format!("NO SAFE {after}");
+            assert!(
+                header.contains(&expected),
+                "published header must show last evaluated string {expected:?}: {header:?}"
+            );
+            let id = neovm_core::window::geometry::PresentationId::new(state.presentation_id.get());
+            eval.frame_manager_mut()
+                .get_mut(frame)
+                .unwrap()
+                .activate_display_presentation(id)
+                .unwrap();
+        },
+    ));
 
     eval.redisplay_with_force(false)
         .expect("first bounded exhaustion publish");
@@ -131,21 +133,30 @@ fn no_safe_deleted_frame_settles_without_accepting_and_preserves_other_frame() {
     let observed = requests.clone();
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     crate::font::metrics::test_catalog::enable_metrics(&mut engine);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        observed.set(observed.get() + 1);
-        let outcome = engine.redisplay_frame_attempt(eval, doomed_frame);
-        assert!(
-            matches!(outcome, FrameLayoutAttempt::Aborted),
-            "deleted frame cannot be published even by ExhaustionSnapshot"
-        );
-        assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
-        assert_eq!(eval.gnu_redisplay_hooks_accepted_serial(), accepted_before);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            observed.set(observed.get() + 1);
+            let outcome = engine.redisplay_frame_attempt(eval, doomed_frame);
+            assert!(
+                matches!(outcome, FrameLayoutAttempt::Aborted),
+                "deleted frame cannot be published even by ExhaustionSnapshot"
+            );
+            assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
+            assert_eq!(eval.gnu_redisplay_hooks_accepted_serial(), accepted_before);
+        },
+    ));
 
     eval.gnu_mark_windows_all();
     eval.redisplay_with_force(false)
         .expect("deleted-frame NoSafe episode");
-    assert_eq!(requests.get(), 1);
+    // Deleting a visible frame during the pass drops GNU's
+    // `number_of_visible_frames` (2 -> 1), raising cause 52 and retrying once
+    // (`src/xdisp.c:18158-18177`; attested GNU Emacs 31.1 `linux-gtk3` reports
+    // `pre-count = 2` with `pre-args = (scoped all)` for both deleting the
+    // displayed frame and deleting another visible frame in `header-line-format`).
+    // On the retry pass `doomed_frame` is already dead so `delete-calls` stays
+    // 1 and `redisplay_frame_attempt` aborts without accepting.
+    assert_eq!(requests.get(), 2);
     assert_eq!(eval.eval_str("delete-calls").unwrap().as_fixnum(), Some(1));
     assert!(
         eval.frame_manager().get(doomed_frame).is_none(),

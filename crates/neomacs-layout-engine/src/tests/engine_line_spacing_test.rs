@@ -654,25 +654,12 @@ fn replacement_logical_cursor_tracks_the_selected_visual_slot() {
                 .redisplay_snapshot(window)
                 .unwrap();
             let logical = snapshot.logical_cursor.as_ref().unwrap();
-            // This fixture's line-number marks occupy display slots, not
-            // buffer-text output columns. Keep this oracle independent of the resolver.
-            let expected_output_col: u16 = glyphs[..selected]
-                .iter()
-                .filter(|glyph| {
-                    !glyph.padding
-                        && !matches!(
-                            glyph.provenance,
-                            neomacs_display_protocol::glyph_matrix::GlyphProvenance::Mark
-                        )
-                })
-                .map(|glyph| glyph.materialized_slot_span())
-                .sum();
-            if line_numbers {
-                assert!(expected_col > expected_output_col);
-            }
+            // GNU `maybe_produce_line_number` (`src/xdisp.c:25717-25730`) puts
+            // line numbers in `TEXT_AREA` and increments `it.hpos`, so
+            // `logical.col` and `DisplayPointSnapshot::col` include them.
             assert_eq!(
                 logical.col,
-                i64::from(expected_output_col),
+                i64::from(expected_col),
                 "{replacement}, visible={visible}, line_numbers={line_numbers}"
             );
             assert_eq!(
@@ -1867,6 +1854,15 @@ fn stretch_cursor_only_replay_matches_fresh_width_policy() {
         {
             let (mut eval, frame, _, window) = incr_editing_frame("אxב\n", 800, 240);
             realize_test_gui_frame(&mut eval, frame);
+            // This row is about the width policy of the selected window's
+            // cursor, so the frame holds focus. An unfocused frame draws the
+            // non-selected cursor (GNU xdisp.c:34670), a bar one pixel
+            // narrower.
+            eval.frame_manager_mut()
+                .get_mut(frame)
+                .unwrap()
+                .display_focus =
+                neovm_eval::emacs_core::eval::data::window_state::FrameDisplayFocus::Focused;
             let cursor_type = match style {
                 "box" => Value::T,
                 "bar" => Value::cons(Value::symbol("bar"), Value::fixnum(2)),
@@ -1914,8 +1910,10 @@ fn stretch_cursor_only_replay_matches_fresh_width_policy() {
                 })
                 .unwrap()
                 .pixel_width;
+            // GNU `x_draw_bar_cursor` clamps a bar to its glyph:
+            // `min (cursor_glyph->pixel_width, width)` (src/xterm.c, #882).
             let expected_width = if style == "bar" {
-                2.0
+                2.0_f32.min(glyph_width.max(1.0))
             } else if stretch {
                 glyph_width.max(1.0)
             } else {

@@ -68,6 +68,12 @@ mod chrome_source_acceptance;
 #[path = "config_env_boot.rs"]
 mod config_env_boot;
 
+#[path = "distant_foreground_gui_oracle.rs"]
+mod distant_foreground_gui_oracle;
+
+#[path = "tetris_xpm_color_symbols_gui_oracle.rs"]
+mod tetris_xpm_color_symbols_gui_oracle;
+
 #[path = "desktop_font_startup.rs"]
 mod desktop_font_startup;
 
@@ -79,6 +85,22 @@ mod wayland_font_raster;
 
 #[path = "font_xwayland_parity.rs"]
 mod font_xwayland_parity;
+
+#[path = "cursor_geometry_telemetry.rs"]
+mod cursor_geometry_telemetry;
+
+#[path = "ctl_char_posn_gui_oracle.rs"]
+mod ctl_char_posn_gui_oracle;
+#[path = "cursor_row_walk_gui_oracle.rs"]
+mod cursor_row_walk_gui_oracle;
+#[path = "posn_at_point_gui_oracle.rs"]
+mod posn_at_point_gui_oracle;
+
+#[path = "header_line_recenter_gui_oracle.rs"]
+mod header_line_recenter_gui_oracle;
+
+#[path = "tall_point_row_scroll_gui_oracle.rs"]
+mod tall_point_row_scroll_gui_oracle;
 
 // Only the Linux desktop-font suites (which pin a Linux font package) use
 // this helper; compiling it on other hosts is dead code.
@@ -109,6 +131,9 @@ mod extended_keysyms;
 
 #[path = "face_background_mode_gui_oracle.rs"]
 mod face_background_mode_gui_oracle;
+
+#[path = "merged_face_attributes_gui_oracle.rs"]
+mod merged_face_attributes_gui_oracle;
 
 #[path = "failed_image_display_oracle.rs"]
 mod failed_image_display_oracle;
@@ -145,6 +170,29 @@ mod frame_bar_parameters;
 
 #[path = "frame_resize_oracle.rs"]
 mod frame_resize_oracle;
+
+#[path = "cursor_focus_gui_oracle.rs"]
+mod cursor_focus_gui_oracle;
+
+#[path = "frame_cursor_type_gui_oracle.rs"]
+mod frame_cursor_type_gui_oracle;
+#[path = "frame_native_title_gui_oracle.rs"]
+mod frame_native_title_gui_oracle;
+
+#[path = "drag_selection_motion_gui_oracle.rs"]
+mod drag_selection_motion_gui_oracle;
+
+#[path = "frame_text_height_gui_oracle.rs"]
+mod frame_text_height_gui_oracle;
+
+#[path = "startup_clipboard_quiet.rs"]
+mod startup_clipboard_quiet;
+
+#[path = "tab_bar_hide_gui_oracle.rs"]
+mod tab_bar_hide_gui_oracle;
+
+#[path = "tab_bar_height_gui_oracle.rs"]
+mod tab_bar_height_gui_oracle;
 
 #[path = "gif_disposal_oracle.rs"]
 mod gif_disposal_oracle;
@@ -319,3 +367,30 @@ mod image_api_parity;
 
 #[path = "font_hinting_advances.rs"]
 mod font_hinting_advances;
+
+#[cfg(target_os = "linux")]
+#[path = "presentation_pacing_receipts.rs"]
+mod presentation_pacing_receipts;
+
+#[cfg(target_os = "linux")]
+#[path = "display_debug_dump.rs"]
+mod display_debug_dump;
+
+#[cfg(target_os = "linux")]
+#[path = "disabled_effects_idle.rs"]
+mod disabled_effects_idle;
+
+#[path = "timing_assertion_ratchet.rs"]
+mod timing_assertion_ratchet;
+
+#[cfg(target_os = "linux")]
+#[path = "wayland_drag_selection.rs"]
+mod wayland_drag_selection;
+
+#[cfg(target_os = "linux")]
+#[path = "file_drop_gui_oracle.rs"]
+mod file_drop_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "redisplay_retry_gui_oracle.rs"]
+mod redisplay_retry_gui_oracle;

@@ -39,7 +39,48 @@ struct Observation {
     owner: Option<CollectionReads>,
     state: CaptureState,
 }
+// Pass-local scratch, deliberately thread-local (C4b-redisplay R2, peer
+// ruling amendment §8). The observation is dynamic scope for one producer
+// walk: `Capture` installs it and its Drop (and `Pause`) restore the previous
+// value on every exit path, including unwind, so the slot is empty between
+// jobs (census class `CarrierIntrinsic`). Two invariants make a per-OS-thread
+// slot exactly per-pass under the Baton:
+//  (I1) a pass never migrates OS threads: the whole-pass engine lease keeps
+//       the walk on its owner's stack, and a parked pass stays parked there;
+//  (I2) no other owner's layout runs on a thread while a pass is parked on
+//       it: host-service turns execute with `&mut dyn DisplayHost` only and
+//       never receive a `Context`, so no layout or string read can run there.
+// I2 is enforced by the type boundary (service executors receive only
+// `&mut dyn DisplayHost`, never a `Context`) and at runtime: `Capture::begin`
+// refuses to start a walk while main drives a host-service turn
+// (`Context::in_host_service_turn`), and every writer of a live observation
+// checks the process-wide count. The no-`Context` source scan over the
+// service-executor files is a supplement, not the guard (it has known
+// bypasses: aliases, macros, re-exports). A change that lets
+// foreign-owner layout run on a parked pass's thread must replace this slot
+// with an explicit pass handle first.
 thread_local! { static ACTIVE: RefCell<Option<Observation>> = const { RefCell::new(None) }; }
+
+/// I2 tripwire for every writer of a live observation. Writers below
+/// `Capture::begin` (projection reads, string reads, `pause`) hold no
+/// `Context`, so they ask whether THIS thread drives a host-service turn in
+/// any World. A plain atomic load when no thread does (the common case),
+/// taken only when an observation is actually being written.
+#[inline]
+fn assert_not_in_host_service_turn() {
+    assert!(
+        !neovm_core::emacs_core::eval::host_service_turn_active_here(),
+        "cursor-source observation written inside a host-service turn \
+         (C4b-redisplay R2 invariant I2)"
+    );
+}
+
+/// Whether this thread has no active cursor-source observation: the state
+/// every producer walk must leave behind, normally or by unwinding.
+#[cfg(test)]
+pub(crate) fn no_active_observation() -> bool {
+    ACTIVE.with(|active| active.borrow().is_none())
+}
 
 /// Complete original string observations, kept alive by evaluator-owned roots.
 /// Rc clones preserve the original read certificate across unchanged replay.
@@ -195,7 +236,13 @@ impl CursorSourceDependencies {
 pub(crate) struct Pause(Option<Observation>);
 /// Suspend only the enclosing window's observation while producing chrome.
 pub(crate) fn pause() -> Pause {
-    Pause(ACTIVE.with(|active| active.borrow_mut().take()))
+    Pause(ACTIVE.with(|active| {
+        let taken = active.borrow_mut().take();
+        if taken.is_some() {
+            assert_not_in_host_service_turn();
+        }
+        taken
+    }))
 }
 impl Drop for Pause {
     fn drop(&mut self) {
@@ -215,6 +262,15 @@ impl Capture {
     /// Start an original owner-world witness and a weak evaluator root factory.
     /// A nested walk replaces, rather than merges into, its caller's capture.
     pub(crate) fn begin(context: &Context) -> Self {
+        // Invariant I2 tripwire (see `ACTIVE`): a producer walk must never
+        // start while main drives a host-service turn, or its observation
+        // would nest over a pass parked on this thread. Always on: one atomic
+        // load per walk, and a violation is a silently wrong cursor proof.
+        assert!(
+            !context.in_host_service_turn(),
+            "layout producer walk started inside a host-service turn \
+             (C4b-redisplay R2 invariant I2)"
+        );
         let (_, owner) = collection_reads::capture(|| ());
         let previous = ACTIVE.with(|active| {
             active.replace(Some(Observation {
@@ -293,6 +349,7 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
     let rooted = ACTIVE.with(|active| {
         let mut active = active.borrow_mut();
         let observation = active.as_mut()?;
+        assert_not_in_host_service_turn();
         if !observation
             .owner
             .as_ref()
@@ -366,6 +423,7 @@ pub(crate) fn string_properties(
     if requires_selection {
         ACTIVE.with(|active| {
             if let Some(observation) = active.borrow_mut().as_mut() {
+                assert_not_in_host_service_turn();
                 if observation.state == CaptureState::Ordinary {
                     observation.state = CaptureState::SourceSelectionRequired;
                 }

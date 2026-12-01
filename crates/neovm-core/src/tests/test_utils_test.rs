@@ -602,6 +602,15 @@ pub fn new_green_context() -> Context {
     context
 }
 
+/// The simulated world, explicitly (S3): the default `make-thread` dispatch
+/// is the Green runtime now, so a test whose subject is the simulated engine
+/// constructs it through the named seam instead of relying on the default.
+pub fn new_sim_context() -> Context {
+    let mut context = new_context();
+    neovm_eval::test_support::authority::set_sim_threading_mode_at_construction(&mut context);
+    context
+}
+
 /// Create a cached runtime-startup evaluator for tests that need the full
 /// GNU bootstrap surface.
 ///

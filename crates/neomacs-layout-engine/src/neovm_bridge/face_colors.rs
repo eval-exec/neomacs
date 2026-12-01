@@ -7,18 +7,30 @@
 use super::{NeoColor, NeoFace, ResolvedFace, TerminalColor, color_to_pixel, colors_close};
 use neovm_core::window::FrameId;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 enum FaceVideo {
     #[default]
     Normal,
     Inverse,
 }
 
+/// How GUI `:distant-foreground` decides whether to swap on this realization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum GuiDistantPolicy {
+    /// Fresh realization: swap when `color_distance(bg, fg) < threshold`
+    /// (`src/xfaces.c:1417-1425`).
+    Threshold(i64),
+    /// Frame face-cache hit: keep the realization-time swap decision
+    /// (`lookup_face`, `src/xfaces.c:5064-5093`).
+    Cached(bool),
+}
+
 /// Which GNU realization rule applies to a composed face.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FaceRealization {
-    /// Window-system frames: `load_face_colors` swaps unconditionally.
-    Gui,
+    /// Window-system frames: `load_face_colors` swaps unconditionally and
+    /// applies `:distant-foreground` according to `distant_policy`.
+    Gui { distant_policy: GuiDistantPolicy },
     /// Terminal frames: `realize_tty_face` plus `turn_on_face`.
     Terminal,
 }
@@ -31,7 +43,7 @@ pub(super) enum FaceColorState {
     Realized(FaceColorAttributes),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) struct FaceColorAttributes {
     foreground: TerminalFaceColor,
     background: TerminalFaceColor,
@@ -122,8 +134,20 @@ impl FaceColorAttributes {
         attributes
     }
 
-    pub(super) fn realize(self) -> RealizedFaceColors {
-        self.realize_for(FaceRealization::Gui)
+    pub(super) fn has_distant_foreground(self) -> bool {
+        self.distant_foreground.is_some()
+    }
+
+    pub(super) fn realize(self, near_same_color_threshold: i64) -> RealizedFaceColors {
+        self.realize_for(FaceRealization::Gui {
+            distant_policy: GuiDistantPolicy::Threshold(near_same_color_threshold),
+        })
+    }
+
+    pub(super) fn realize_with_cached_distant(self, use_distant: bool) -> RealizedFaceColors {
+        self.realize_for(FaceRealization::Gui {
+            distant_policy: GuiDistantPolicy::Cached(use_distant),
+        })
     }
 
     /// GNU's terminal realization (`realize_tty_face` plus `turn_on_face`).
@@ -157,12 +181,25 @@ impl FaceColorAttributes {
             }
             FaceVideo::Inverse => (self.background, self.foreground, false),
         };
-        if let Some(distant) = self.distant_foreground
-            && colors_close(foreground.pixel(), background.pixel())
+        // `:distant-foreground` is applied by `load_face_colors`, which only
+        // `realize_gui_face` calls (src/xfaces.c:6386); `realize_tty_face`
+        // never reads it.
+        let mut gui_distant_applied = None;
+        if let FaceRealization::Gui { distant_policy } = kind
+            && let Some(distant) = self.distant_foreground
         {
-            match self.video {
-                FaceVideo::Normal => foreground = distant,
-                FaceVideo::Inverse => background = distant,
+            let use_distant = match distant_policy {
+                GuiDistantPolicy::Threshold(threshold) => {
+                    colors_close(foreground.pixel(), background.pixel(), threshold)
+                }
+                GuiDistantPolicy::Cached(cached) => cached,
+            };
+            gui_distant_applied = Some(use_distant);
+            if use_distant {
+                match self.video {
+                    FaceVideo::Normal => foreground = distant,
+                    FaceVideo::Inverse => background = distant,
+                }
             }
         }
         RealizedFaceColors {
@@ -170,6 +207,7 @@ impl FaceColorAttributes {
             foreground,
             background,
             terminal_inverse,
+            gui_distant_applied,
         }
     }
 }
@@ -181,6 +219,7 @@ pub(super) struct RealizedFaceColors {
     foreground: TerminalFaceColor,
     background: TerminalFaceColor,
     terminal_inverse: bool,
+    gui_distant_applied: Option<bool>,
 }
 
 impl RealizedFaceColors {
@@ -190,6 +229,7 @@ impl RealizedFaceColors {
         (face.bg, face.terminal_bg, face.use_default_background) =
             self.background.materialize_in(FaceColorSlot::Background);
         face.terminal_inverse_video = self.terminal_inverse;
+        face.gui_distant_applied = self.gui_distant_applied;
         face.color_state = FaceColorState::Realized(self.attributes);
     }
 }
@@ -199,7 +239,7 @@ impl RealizedFaceColors {
 /// ANSI has distinct "default foreground" and "default background" values;
 /// a boolean attached to the destination slot cannot represent one after
 /// inverse-video moves it to the other slot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum FaceColorSlot {
     Foreground,
     Background,
@@ -212,7 +252,7 @@ enum FaceColorSlot {
 /// colours through `map_tty_color` and then swaps the results
 /// (src/xfaces.c:6800-6810), so whatever the writer emits for the foreground
 /// must be exactly what was realized for the background.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum TerminalFaceColor {
     Concrete {
         pixel: u32,

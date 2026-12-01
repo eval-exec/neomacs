@@ -93,6 +93,7 @@ mod run_slice;
 mod table_allocation;
 mod table_authority;
 mod weak_policy;
+pub(in crate::tagged::gc) use collection::supported as preflight_era_supported;
 pub use collection::{CollectionError, CollectionReport, MinorCollectionError};
 use gate::RegistryGuard;
 pub use root_slot::OwnerRootSlot;
@@ -140,8 +141,11 @@ pub use native_extent::NativeReturn;
 pub use native_extent::NativeRoots;
 pub use rendezvous::Rendezvous;
 pub use rendezvous::ResumeGcImage;
+pub(in crate::tagged::gc) use rendezvous::TraceWitness;
 pub use rendezvous::{AllStopped, Mode, Phase, PollOutcome, RendezvousError, Request, Snapshot};
 pub use rendezvous::{AllStoppedFailure, ResumeGcImageFailure, RootedRetireFailure, SerialGrant};
+#[doc(hidden)]
+pub use rendezvous::{EraGraceReceipt, SymbolTableGraceReclaim};
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use rendezvous::{OwnerRootAdmission, StoppedRootAdmission};
 pub use rendezvous::{RingClient, SerialClient};

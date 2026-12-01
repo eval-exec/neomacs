@@ -1074,6 +1074,11 @@ x-open-connection	1	3	display	always
 x-get-resource	2	4	display	always
 ns-get-resource	2	2	display	macos
 ns-set-resource	3	3	display	macos
+ns-hide-others	0	0	display	macos
+ns-hide-emacs	1	1	display	macos
+ns-read-file-name	1	5	display	macos
+ns-popup-color-panel	0	1	display	macos
+ns-show-character-palette	0	0	display	macos
 x-list-fonts	1	5	display	always
 window-system	0	1	display	always
 x-server-version	0	1	display	always

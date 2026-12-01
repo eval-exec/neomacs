@@ -81,7 +81,7 @@ fn retired_loan_reopens() {
         let mut ticket = lend_serial_for_test(era, owner, stopped).expect("lend");
         serial_gc_for_test(&mut ticket).expect("serial collection");
         end_serial_for_test(ticket).expect("end after the serial collection");
-        stop_for_test(era).expect("reopen after the ticket returns");
+        let _ = stop_for_test(era).expect("reopen after the ticket returns");
         eprintln!("PENTRY_TSAN case=retired_loan_reopens kind=PRODUCT-SINGLE-THREAD refused=false");
     });
 }

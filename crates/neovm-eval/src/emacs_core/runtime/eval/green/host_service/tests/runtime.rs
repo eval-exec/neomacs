@@ -791,3 +791,44 @@ fn pending_only_teardown_after_main_resume_waits_for_the_real_native_acknowledge
         );
     });
 }
+
+/// C4b-redisplay R2 invariant I2, production funnel: main's native service of
+/// a worker's host request runs with the host-service marker set, and the
+/// marker is clear again once the requester resumes, so `Capture::begin`
+/// refuses layout exactly during service turns. Fails if the marker is not
+/// entered in `MainNativePump::run`.
+#[test]
+fn main_native_service_runs_with_the_host_service_marker_set() {
+    let mut main = green();
+    let seen_inside = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&seen_inside);
+    let control = main.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+    main.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_native_fixture_driver(Box::new(move |_key, _arguments, _wake| {
+                if control.in_host_service_turn() {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                }
+                NativeAdapterStep::Complete(result())
+            }));
+    });
+    assert!(!main.in_host_service_turn());
+    let value = main
+        .eval_str(
+            "(thread-join (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request)))))",
+        )
+        .unwrap();
+    assert_eq!(print_value(&value), "(20 20 t)");
+    assert_eq!(
+        seen_inside.load(Ordering::SeqCst),
+        1,
+        "the native executor ran inside a marked host-service turn"
+    );
+    assert!(
+        !main.in_host_service_turn(),
+        "the marker is cleared once the service drive returns"
+    );
+}

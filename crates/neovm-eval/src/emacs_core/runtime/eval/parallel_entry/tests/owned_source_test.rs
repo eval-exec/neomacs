@@ -242,7 +242,8 @@ fn pentry_e2b_owned_source_foreign_heap_refusal_preserves_current_owner() {
 fn pentry_e2b_owned_source_chain_order_includes_hook_routed_slots() {
     let source = gen1_source();
     let _ = super::super::super::lifecycle::take_source_shell_trace();
-    capture(source).expect("owner parked before the host slots, including both display hooks");
+    let _ =
+        capture(source).expect("owner parked before the host slots, including both display hooks");
     assert_eq!(
         super::super::super::lifecycle::take_source_shell_trace(),
         [

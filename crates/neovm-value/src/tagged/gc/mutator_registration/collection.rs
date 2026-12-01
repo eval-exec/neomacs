@@ -139,7 +139,7 @@ impl CollectionReport {
     }
 }
 
-fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
+pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
     // E3.3 policy: this optional measurement build takes the DESIGN-allowed
     // explicit serial-only telemetry route. A complete stopped aggregation is
     // the named follow-up; returning partial data is never an option. The
@@ -184,11 +184,31 @@ fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
                     // Admission has exclusive serial authority; a stopped job
                     // installs its real AllStopped before reaching this visit.
                     // A weak table is swept by `mark_and_sweep_weak_tables`
-                    // inside the stopped major (E3 slice 1), so it needs no
-                    // test permit. The structural eligibility below still
-                    // refuses a table the stopped sweep cannot own: unhydrated
-                    // storage, an active table authority, or a permanent
-                    // image-resident shell.
+                    // inside the stopped major (E3 slice 1) and stopped minor,
+                    // mutating only the heap-owned hydrated entry index via
+                    // `CollectorTables::edit` -> `KeeperTableMut::edit_storage`
+                    // (the same in-place storage write `pdump/convert.rs`
+                    // `hydrate_parked_weak_tables` performs at load; the
+                    // stopped collector never frees, relocates, or reallocates
+                    // a permanent or mapped shell).
+                    //
+                    // Structural eligibility stays strict: unhydrated storage
+                    // (`pending_entries().is_some()`), an active user-test
+                    // (`depth != 0`), or an active authority word
+                    // (`authority != 0`) are always refused.
+                    //
+                    // Pre- vs post-partition registration proof: once a table
+                    // is permanently black (`header.generation.permanent()`, or
+                    // a mapped table after `promote_and_blacken_world_stopped` set
+                    // `partition_dump && dump_blackened`), the main mark skips
+                    // it, so `mark_and_sweep_weak_tables` reaches it on a
+                    // stopped major iff it is registered in
+                    // `always_swept_weak_tables_set`
+                    // (`mark_sweep.rs:510-523,567-596`). Before partition
+                    // (`!permanently_black`), normal `mark_all()` and
+                    // `seed_all_mapped_children()` trace it into
+                    // `weak_hash_tables`.
+                    //
                     // Depth and the authority word are object metadata. Read
                     // them before inspect: a stopped visit's keeper lease
                     // CASes the word to WRITER, so an in-callback load would
@@ -203,8 +223,13 @@ fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
                         |ht| (ht.weakness, ht.data.pending_entries().is_none()),
                     );
                     let eligible = pending_clear && depth == 0 && authority == 0;
-                    let admitted =
-                        (*header).flags.boxed() && !(*header).generation.permanent() && eligible;
+                    let permanently_black = (*header).generation.permanent()
+                        || (!(*header).flags.boxed() && heap.partition_dump && heap.dump_blackened);
+                    let registered_if_permanent = !permanently_black
+                        || heap
+                            .always_swept_weak_tables_set
+                            .contains(&object.cast_mut());
+                    let admitted = eligible && registered_if_permanent;
                     if weakness.is_some() && !admitted {
                         #[cfg(any(test, feature = "test-support"))]
                         eprintln!("A5 unsupported weak hash payload: {:?}", weakness);
@@ -259,7 +284,7 @@ fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
         inspect(address as *const GcHeader)?;
     }
     for item in &heap.mapped_veclike_objects {
-        inspect(item.header.cast::<GcHeader>())?;
+        inspect(item.header().cast::<GcHeader>())?;
     }
     Ok(())
 }
@@ -957,75 +982,89 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
         }
         let bytes_before = heap.live_bytes();
         let started = std::time::Instant::now();
-        match captured {
-            // SAFETY: the stopped job holds the heap loan and has joined markers.
-            YoungCapture::Major => unsafe { heap.begin_stw_collection() },
-            YoungCapture::Minor(capture) => heap
-                .begin_parallel_minor_collection(capture, self._proof)
-                .map_err(minor_admission)?,
-        }
-        // SAFETY: the matching Baton produced stable frozen World slots;
-        // all buffer/owner borrows ended before the complete stopped job.
-        unsafe {
-            heap.set_marker_chain_head_slots(heads);
-        }
-        for root in roots {
-            heap.seed_root(root);
-        }
-        // Count at the seed site: this is the number of frozen owner root
-        // words the collector actually seeds, not merely the number it read.
-        let mut frozen_root_words = 0usize;
-        for word in words {
-            heap.seed_root(unsafe {
-                /* SAFETY: value-internal construction from a real Value */
-                TaggedValue::from_bits(word)
-            });
-            frozen_root_words += 1;
-        }
-        for item in &images.work {
-            trace_work(heap, item);
-        }
-        // E3.2: the stopped job must not run a native finalizer or SQLite
-        // teardown while it holds the stopped heap loan. The sweep detaches
-        // such payloads into the heap's pending-native batch; the stopped
-        // completion drains it after the loan and before owners resume (the
-        // evaluator's completed-cycle block is the serial backstop).
-        heap.begin_native_deferral();
-        match self.kind {
-            GenerationCycle::Major => {
-                // This scoped keeper job never sends/clones a live heap borrow.
-                // Existing worker MarkAll remains exclusively on its serial path.
-                let mark_started = std::time::Instant::now();
-                heap.mark_all();
-                // E3 slice 1: the same post-mark adapters the serial stop and
-                // incremental termination run. Ephemeron fixpoint, F, fixpoint,
-                // W, then the three explicit reclaims, all before the sweep.
-                // The test `WeakSweepPermit` no longer gates this call, because
-                // admission already accepted the registries this job must
-                // finish. `finish_stopped_mark_adapters` is the one production
-                // order (see the architecture guard).
-                let _ = heap.finish_stopped_mark_adapters();
-                // The weak fixpoint consumes every table it registered; the
-                // serial stop relies on the same post-condition. A leftover
-                // list would mean the sweep never reached fixpoint.
-                debug_assert!(
-                    heap.weak_hash_tables.is_empty(),
-                    "the stopped weak sweep must consume every registered weak table"
-                );
-                heap.finalize_collection(
-                    mark_started.elapsed().as_micros() as u64,
-                    bytes_before,
-                    started,
-                );
-            }
-            GenerationCycle::Minor => {
-                // SAFETY: this stopped job owns the minor cycle it just began.
-                unsafe {
-                    heap.complete_minor_collection();
-                    heap.finish_incremental_sweep_now();
+        // Safe mint: the authority is the borrowed `ParallelStoppedMutatorsProof`
+        // (from `AllStopped`, held by `AllStopped::trace` across this job); the
+        // constructor checks its identity against `heap` and refuses an
+        // unfinished concurrent mark. `collect_stopped_kind` already refused a
+        // busy heap through `CollectorQuiescence::check`.
+        let frozen_root_words = super::super::StoppedWorldProof::with_all_stopped(
+            heap,
+            self._proof,
+            |heap, stopped_proof| {
+                match captured {
+                    // SAFETY: the stopped job holds the heap loan; no marker is
+                    // running (admission refused a busy heap, the mint checked).
+                    YoungCapture::Major => unsafe { heap.begin_stw_collection(stopped_proof) },
+                    YoungCapture::Minor(capture) => heap
+                        .begin_parallel_minor_collection(stopped_proof, capture, self._proof)
+                        .map_err(minor_admission)?,
                 }
-            }
-        }
+                // SAFETY: the matching Baton produced stable frozen World slots;
+                // all buffer/owner borrows ended before the complete stopped job.
+                unsafe {
+                    heap.set_marker_chain_head_slots(heads);
+                }
+                for root in roots {
+                    heap.seed_root(root);
+                }
+                // Count at the seed site: this is the number of frozen owner root
+                // words the collector actually seeds, not merely the number it read.
+                let mut frozen_root_words = 0usize;
+                for word in words {
+                    heap.seed_root(unsafe {
+                        /* SAFETY: value-internal construction from a real Value */
+                        TaggedValue::from_bits(word)
+                    });
+                    frozen_root_words += 1;
+                }
+                for item in &images.work {
+                    heap.trace_collection_work_world_stopped(stopped_proof, item);
+                }
+                // E3.2: the stopped job must not run a native finalizer or SQLite
+                // teardown while it holds the stopped heap loan. The sweep detaches
+                // such payloads into the heap's pending-native batch; the stopped
+                // completion drains it after the loan and before owners resume (the
+                // evaluator's completed-cycle block is the serial backstop).
+                heap.begin_native_deferral();
+                match self.kind {
+                    GenerationCycle::Major => {
+                        // This scoped keeper job never sends/clones a live heap borrow.
+                        // Existing worker MarkAll remains exclusively on its serial path.
+                        let mark_started = std::time::Instant::now();
+                        heap.mark_all();
+                        // E3 slice 1: the same post-mark adapters the serial stop and
+                        // incremental termination run. Ephemeron fixpoint, F, fixpoint,
+                        // W, then the three explicit reclaims, all before the sweep.
+                        // The test `WeakSweepPermit` no longer gates this call, because
+                        // admission already accepted the registries this job must
+                        // finish. `finish_stopped_mark_adapters` is the one production
+                        // order (see the architecture guard).
+                        let _ = heap.finish_stopped_mark_adapters();
+                        // The weak fixpoint consumes every table it registered; the
+                        // serial stop relies on the same post-condition. A leftover
+                        // list would mean the sweep never reached fixpoint.
+                        debug_assert!(
+                            heap.weak_hash_tables.is_empty(),
+                            "the stopped weak sweep must consume every registered weak table"
+                        );
+                        heap.finalize_collection(
+                            stopped_proof,
+                            mark_started.elapsed().as_micros() as u64,
+                            bytes_before,
+                            started,
+                        );
+                    }
+                    GenerationCycle::Minor => {
+                        // SAFETY: this stopped job owns the minor cycle it just began.
+                        unsafe {
+                            heap.complete_minor_collection(stopped_proof);
+                            heap.finish_incremental_sweep_now(stopped_proof);
+                        }
+                    }
+                }
+                Ok::<usize, RendezvousError>(frozen_root_words)
+            },
+        )?;
         facade_mark::CollectorQuiescence::check(heap).map_err(|_| RendezvousError::Publication)?;
         let allocated_count = heap.current_mutator_gc().allocated_count;
         let memory_use_counts = heap.memory_use_counts_snapshot();
@@ -1085,6 +1124,22 @@ struct ImageSession<'a> {
     restored: bool,
 }
 impl<'a> ImageSession<'a> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn hold_for_test(
+        registry: &'a Registry,
+        stopped: &AllStopped<'_>,
+        run: impl FnOnce(),
+    ) -> Result<(), CollectionError> {
+        let (entries, frozen) = {
+            let gate = registry.lock_blocking()?;
+            let _ = stopped.epoch();
+            (gate.entries.clone(), gate.rendezvous.frozen.clone())
+        };
+        let mut session = Self::take(registry, &entries, &frozen)?;
+        run();
+        session.restore()
+    }
+
     fn take(
         registry: &'a Registry,
         entries: &[Arc<MutatorEntry>],
@@ -1158,6 +1213,15 @@ impl<'a> ImageSession<'a> {
         Ok(())
     }
 }
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn hold_collection_images_for_test(
+    registry: &Registry,
+    stopped: &AllStopped<'_>,
+    run: impl FnOnce(),
+) -> Result<(), CollectionError> {
+    ImageSession::hold_for_test(registry, stopped, run)
+}
+
 impl Drop for ImageSession<'_> {
     fn drop(&mut self) {
         if !self.restored {
@@ -1261,66 +1325,68 @@ fn capture_young_with_peers(
     }
 }
 
-fn trace_work(heap: &mut TaggedHeap, work: &CollectionWork) {
-    for word in work
-        .roots
-        .iter()
-        .chain(&work.remembered)
-        .chain(&work.cons_writes)
-    {
-        // SAFETY: world-stopped collector holds `&mut TaggedHeap` before sweep;
-        // all queued owner words stay live for this cycle.
-        heap.seed_root(unsafe { word.value() });
-    }
-    for word in &work.remembered {
-        // SAFETY: same world-stopped collector authority before sweep.
-        let owner = unsafe { word.value() };
-        if !owner.is_cons() && !heap.owner_is_mapped(owner) {
-            if let Some(address) = TaggedHeap::value_heap_addr(owner) {
-                // SAFETY: the pending remembered owner remains retained until
-                // this stopped major consumes its claim, before any sweep.
-                unsafe { &*(address as *const GcHeader) }
-                    .remembered
-                    .store(RememberedState::Unlogged as u8, Ordering::Relaxed);
-            }
+impl TaggedHeap {
+    /// Trace one stopped collector job's queued work. Runs inside the job's
+    /// `StoppedWorldProof::with_all_stopped` closure, before its sweep.
+    fn trace_collection_work_world_stopped(
+        &mut self,
+        stopped: &super::super::StoppedWorldProof<'_>,
+        work: &CollectionWork,
+    ) {
+        for word in work
+            .roots
+            .iter()
+            .chain(&work.remembered)
+            .chain(&work.cons_writes)
+        {
+            // SAFETY: world-stopped collector holds `&mut TaggedHeap` before sweep;
+            // all queued owner words stay live for this cycle.
+            self.seed_root(unsafe { word.value() });
         }
-    }
-    for word in work.remembered.iter().chain(&work.cons_writes) {
-        // SAFETY: same world-stopped collector authority before sweep.
-        heap.push_value_children_to_gray(unsafe { word.value() }, "parallel-written-owner");
-    }
-    for &bits in work.mapped.iter().chain(&work.written_owners) {
-        heap.push_value_children_to_gray(
-            unsafe {
-                /* SAFETY: value-internal construction from a real Value */
-                TaggedValue::from_bits(bits)
-            },
-            "parallel-owner-children",
-        );
-    }
-    for &id in &work.symbols {
-        heap.mark_symbol(id);
-    }
-    for &address in &work.black_headers {
-        let header = address as *mut GcHeader;
-        // SAFETY: the typed birth log retains initialized owned storage until
-        // this complete stopped mark/sweep. Never decode an address as a word.
-        let owner = unsafe {
-            match (*header).kind {
-                HeapObjectKind::String => TaggedValue::from_string_ptr(header.cast()),
-                HeapObjectKind::Float => TaggedValue::from_float_ptr(header.cast()),
-                HeapObjectKind::VecLike => TaggedValue::from_veclike_ptr(header.cast()),
-            }
-        };
-        heap.seed_root(owner);
-    }
-    for region in &work.black_regions {
-        for owner in region.cons_owners() {
-            heap.seed_root(owner);
+        for word in &work.remembered {
+            // SAFETY: same world-stopped collector authority before sweep; the
+            // pending remembered owner remains retained until this stopped cycle
+            // consumes its claim.
+            let owner = unsafe { word.value() };
+            unsafe { self.clear_remembered_header_world_stopped(stopped, owner) };
         }
-        for header in region.float_headers() {
-            // SAFETY: the closed descriptor covers initialized float slots.
-            heap.seed_root(unsafe { TaggedValue::from_float_ptr(header.cast()) });
+        for word in work.remembered.iter().chain(&work.cons_writes) {
+            // SAFETY: same world-stopped collector authority before sweep.
+            self.push_value_children_to_gray(unsafe { word.value() }, "parallel-written-owner");
+        }
+        for &bits in work.mapped.iter().chain(&work.written_owners) {
+            self.push_value_children_to_gray(
+                unsafe {
+                    /* SAFETY: value-internal construction from a real Value */
+                    TaggedValue::from_bits(bits)
+                },
+                "parallel-owner-children",
+            );
+        }
+        for &id in &work.symbols {
+            self.mark_symbol(id);
+        }
+        for &address in &work.black_headers {
+            let header = address as *mut GcHeader;
+            // SAFETY: the typed birth log retains initialized owned storage until
+            // this complete stopped mark/sweep. Never decode an address as a word.
+            let owner = unsafe {
+                match (*header).kind {
+                    HeapObjectKind::String => TaggedValue::from_string_ptr(header.cast()),
+                    HeapObjectKind::Float => TaggedValue::from_float_ptr(header.cast()),
+                    HeapObjectKind::VecLike => TaggedValue::from_veclike_ptr(header.cast()),
+                }
+            };
+            self.seed_root(owner);
+        }
+        for region in &work.black_regions {
+            for owner in region.cons_owners() {
+                self.seed_root(owner);
+            }
+            for header in region.float_headers() {
+                // SAFETY: the closed descriptor covers initialized float slots.
+                self.seed_root(unsafe { TaggedValue::from_float_ptr(header.cast()) });
+            }
         }
     }
 }

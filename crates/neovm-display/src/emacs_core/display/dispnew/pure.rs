@@ -141,40 +141,15 @@ pub fn builtin_redraw_display_in_context(
     Ok(result)
 }
 
-/// GNU frame_redisplay_p (frame.c:452-491), using borrowed frame IDs only.
-/// The owning Context is exclusively borrowed by the caller. Temporary cycle
-/// tracking contains no Lisp state and is not shared across mutator threads.
+/// GNU frame_redisplay_p (frame.c:452-491), delegating to the shared
+/// `FrameManager::frame_redisplay_p`.
 #[cold]
 #[inline(never)]
 fn gnu_frame_redisplay_p(
     frames: &crate::window::FrameManager,
     frame: crate::window::FrameId,
 ) -> bool {
-    let Some(target) = frames.get(frame) else {
-        return false;
-    };
-    if target.effective_window_system().is_some() {
-        return target.visibility.is_visible();
-    }
-    let terminal = target.terminal_id;
-    let mut current = frame;
-    let mut seen = std::collections::HashSet::new();
-    loop {
-        if !seen.insert(current) {
-            return false;
-        }
-        let Some(target) = frames.get(current) else {
-            return false;
-        };
-        if !target.visibility.is_visible() {
-            return false;
-        }
-        if let Some(parent) = frames.frame_parent_id(current) {
-            current = parent;
-        } else {
-            return frames.top_frame_on_terminal(terminal) == Some(current);
-        }
-    }
+    frames.frame_redisplay_p(frame)
 }
 
 /// Publish one actual GNU redraw (dispnew.c:3213-3241), including the terminal
@@ -203,9 +178,13 @@ pub(crate) fn publish_gnu_frame_redraw(
     }) else {
         return;
     };
-    // GNU fset_redisplay is SOME. Redraw never raises global windows ALL or
-    // frame-window-change merely because every glyph must be repainted.
-    eval.gnu_mark_frame_redisplay(frame);
+    // GNU `redraw_frame` (`dispnew.c:3234, 3241`) calls `fset_redisplay (f)`
+    // (SOME, never global windows ALL or frame-window-change) and clears
+    // `f->garbaged = false` after clearing the frame. Raising
+    // `mark_frame_redisplay_requested` also lets single-window fast-path
+    // redisplays retry via `xdisp.c:18054-18067`.
+    eval.mark_frame_redisplay_requested(frame);
+    eval.clear_frame_garbaged(frame);
     for window in windows {
         // Advance the existing retained-body revision for each live target:
         // general presentation invalidation alone may retain stale bodies.

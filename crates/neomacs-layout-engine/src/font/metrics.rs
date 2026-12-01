@@ -465,8 +465,11 @@ fn normalize_shaped_advances(
 struct MetricsCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
     family: String,
+    foundry: Option<String>,
     weight: u16,
     italic: bool,
+    slant: u16,
+    width: u16,
     font_size_centipx: i32,
     device_scale_bits: u32,
     fontset_generation: u64,
@@ -668,15 +671,36 @@ impl MetricsCacheKey {
         device_scale: neomacs_display_protocol::geometry::DeviceScale,
         fontset_generation: u64,
     ) -> Self {
+        let slant = if italic {
+            FontSlant::Italic
+        } else {
+            FontSlant::Normal
+        };
         Self {
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
             family: family.to_string(),
+            foundry: None,
             weight,
             italic,
+            slant: slant.gnu_numeric(),
+            width: FontWidth::Normal.gnu_numeric(),
             font_size_centipx: (font_size * 100.0) as i32,
             device_scale_bits: device_scale.get().to_bits(),
             fontset_generation,
         }
+    }
+
+    fn with_face_style(
+        mut self,
+        foundry: Option<&str>,
+        slant: FontSlant,
+        width: FontWidth,
+    ) -> Self {
+        self.foundry = foundry.filter(|value| !value.is_empty()).map(str::to_owned);
+        self.italic = slant.is_italic();
+        self.slant = slant.gnu_numeric();
+        self.width = width.gnu_numeric();
+        self
     }
 }
 
@@ -688,8 +712,11 @@ impl MetricsCacheKey {
 #[derive(Clone, Copy, Debug)]
 pub struct RealizedFaceFontSelection<'a> {
     family: &'a str,
+    foundry: Option<&'a str>,
     weight: u16,
     italic: bool,
+    slant: FontSlant,
+    width: FontWidth,
     font_size: f32,
     /// Realized fontset. `new` uses the implicit face so callers that are
     /// not measuring a frame face keep one shared order.
@@ -700,11 +727,34 @@ impl<'a> RealizedFaceFontSelection<'a> {
     pub fn new(family: &'a str, weight: u16, italic: bool, font_size: f32) -> Self {
         Self {
             family,
+            foundry: None,
             weight,
             italic,
+            slant: if italic {
+                FontSlant::Italic
+            } else {
+                FontSlant::Normal
+            },
+            width: FontWidth::Normal,
             font_size,
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
         }
+    }
+
+    pub fn with_foundry(mut self, foundry: Option<&'a str>) -> Self {
+        self.foundry = foundry.filter(|value| !value.is_empty());
+        self
+    }
+
+    pub fn with_slant(mut self, slant: FontSlant) -> Self {
+        self.slant = slant;
+        self.italic = slant.is_italic();
+        self
+    }
+
+    pub fn with_width(mut self, width: FontWidth) -> Self {
+        self.width = width;
+        self
     }
 
     /// Name the ASCII face's realized fontset. `frame` keeps two frames'
@@ -1419,6 +1469,26 @@ impl FontMetricsService {
         requests: &[(&str, char, u16, bool, f32, u32)],
         max_bytes: usize,
     ) -> Result<DetachedFontPolicy, crate::font::resolver::FontPolicyCaptureError> {
+        let styled: Vec<_> = requests
+            .iter()
+            .map(|&(family, ch, weight, italic, size, face)| {
+                let slant = if italic {
+                    FontSlant::Italic
+                } else {
+                    FontSlant::Normal
+                };
+                (family, ch, weight, slant, FontWidth::Normal, size, face)
+            })
+            .collect();
+        self.capture_worker_font_policy_for_faces_and_primary(&[], &styled, max_bytes)
+    }
+
+    pub(crate) fn capture_worker_font_policy_for_faces_and_primary(
+        &self,
+        face_families: &[&str],
+        requests: &[(&str, char, u16, FontSlant, FontWidth, f32, u32)],
+        max_bytes: usize,
+    ) -> Result<DetachedFontPolicy, crate::font::resolver::FontPolicyCaptureError> {
         use crate::font::resolver::FontPolicyCaptureError;
         if requests.len() > 128 {
             return Err(FontPolicyCaptureError::Budget);
@@ -1437,12 +1507,13 @@ impl FontMetricsService {
         let (frame, face_epoch) = self.realized_fontset_context();
         let requests: Vec<_> = requests
             .iter()
-            .map(|&(family, ch, weight, italic, size, face)| {
+            .map(|&(family, ch, weight, slant, width, size, face)| {
                 (
                     family,
                     ch,
                     weight,
-                    italic,
+                    slant,
+                    width,
                     self.selection_size(size),
                     crate::font::fallback_order::FaceFontsetId {
                         frame,
@@ -1452,9 +1523,12 @@ impl FontMetricsService {
                 )
             })
             .collect();
-        let characters = crate::font::resolver::FrozenCharacterPolicies::capture_for_fontsets(
-            &requests, remaining,
-        )?;
+        let characters =
+            crate::font::resolver::FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
+                face_families,
+                &requests,
+                remaining,
+            )?;
         let bytes = symbol_bytes
             .checked_add(characters.bytes())
             .ok_or(FontPolicyCaptureError::Budget)?;
@@ -1513,6 +1587,8 @@ impl FontMetricsService {
         let options = identity.font_render_options();
         if self.desktop_font_render_options != options {
             self.desktop_font_render_options = options;
+            #[cfg(target_os = "linux")]
+            self.font_resolver.set_desktop_render_options(options);
             // A second service adopting render options the process already
             // applied must not wipe every frame's fallback order.
             if process_render_options_changed(options) {
@@ -1577,6 +1653,8 @@ impl FontMetricsService {
             .and_then(|identity| identity.font_render_options());
         let policy_changed = options != self.desktop_font_render_options;
         self.desktop_font_render_options = options;
+        #[cfg(target_os = "linux")]
+        self.font_resolver.set_desktop_render_options(options);
         let previous = self.font_catalog.generation();
         let update = FontSelectionUpdate {
             catalog: self.font_catalog.observe(native_change),
@@ -1805,6 +1883,32 @@ impl FontMetricsService {
         Some(opened)
     }
 
+    pub fn open_platform_entity_metrics(
+        &self,
+        matched: &crate::font_backend::PlatformFontMatch,
+        pixel_size: u32,
+        fallback_weight: Option<u16>,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        let metrics =
+            self.font_resolver
+                .open_matched_entity_metrics(matched, pixel_size, fallback_weight)?;
+        self.observe_opened_font_metrics(metrics.ascent, metrics.descent);
+        Some(metrics)
+    }
+
+    pub fn probe_file_entity_metrics(
+        &self,
+        file: &str,
+        pixel_size: u32,
+        weight: Option<u16>,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        let metrics = self
+            .font_resolver
+            .probe_file_entity_metrics(file, pixel_size, weight)?;
+        self.observe_opened_font_metrics(metrics.ascent, metrics.descent);
+        Some(metrics)
+    }
+
     /// Select a frame face through GNU's inherited family/foundry preferences
     /// and materialize that exact winner, preserving its canonical family.
     pub fn open_face_font(
@@ -1876,19 +1980,28 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> MetricsCacheKey {
-        MetricsCacheKey::new(family, weight, italic, font_size, self.device_scale)
+        MetricsCacheKey::new_at_fontset_generation(
+            family,
+            weight,
+            italic,
+            font_size,
+            self.device_scale,
+            self.font_resolver.active_fontset_generation(),
+        )
     }
 
     fn realized_face_font_cache_key(
         &self,
         selection: RealizedFaceFontSelection<'_>,
     ) -> RealizedFaceFontCacheKey {
-        let mut key = self.cache_key(
-            selection.family,
-            selection.weight,
-            selection.italic,
-            selection.font_size,
-        );
+        let mut key = self
+            .cache_key(
+                selection.family,
+                selection.weight,
+                selection.italic,
+                selection.font_size,
+            )
+            .with_face_style(selection.foundry, selection.slant, selection.width);
         key.fontset = selection.fontset;
         key
     }
@@ -2140,14 +2253,10 @@ impl FontMetricsService {
         &self,
         options: neomacs_font_materializer::fontconfig::FontRenderOptions,
     ) -> neomacs_font_materializer::fontconfig::FontRenderOptions {
-        match self.desktop_font_render_options {
-            Some(preferences) => options.for_pgtk(
-                neomacs_font_materializer::fontconfig::SurfaceFontOptions::from_desktop_options(
-                    preferences,
-                ),
-            ),
-            None => options,
-        }
+        crate::font::resolver::apply_desktop_font_render_options(
+            options,
+            self.desktop_font_render_options,
+        )
     }
 
     #[cfg(target_os = "linux")]
@@ -2271,22 +2380,84 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> Option<crate::font_backend::PlatformFontMatch> {
-        let key = self.cache_key(family, weight, italic, font_size);
-        if let Some(cached) = self.primary_match_cache.get(&key) {
-            return cached.clone();
-        }
         let requested_slant = if italic {
             FontSlant::Italic
         } else {
             FontSlant::Normal
         };
+        self.platform_face_match(
+            family,
+            None,
+            weight,
+            requested_slant,
+            FontWidth::Normal,
+            font_size,
+        )
+    }
+
+    fn platform_face_match(
+        &mut self,
+        family: &str,
+        foundry: Option<&str>,
+        weight: u16,
+        slant: FontSlant,
+        width: FontWidth,
+        font_size: f32,
+    ) -> Option<crate::font_backend::PlatformFontMatch> {
+        // Synthetic `neomacs-pin-*` families are internal fontdb handles from
+        // `FontFileCache::pin_exact_face`; never route them into the native
+        // catalog's unconstrained fallback pass.
+        if family.starts_with("neomacs-pin-") {
+            return None;
+        }
+        // Empty family in layout/resolved faces means "unspecified `:family`",
+        // which resolves to `"monospace"` (matching `DisplayRowFace::from_resolved`,
+        // `protocol_face_font_selection`, and `neomacs/src/main.rs`).
+        let family = if family.trim().is_empty() {
+            "monospace"
+        } else {
+            family
+        };
+        // Capture the alternative-family policy and its governing generation
+        // atomically before computing the cache key (no TOCTOU, and isolated on
+        // background worker threads).
+        let (policy, generation) = self.font_resolver.capture_face_family_policy(family)?;
+        self.platform_face_match_with_captured_policy(
+            family, foundry, weight, slant, width, font_size, &policy, generation,
+        )
+    }
+
+    fn platform_face_match_with_captured_policy(
+        &mut self,
+        family: &str,
+        foundry: Option<&str>,
+        weight: u16,
+        slant: FontSlant,
+        width: FontWidth,
+        font_size: f32,
+        policy: &super::policy::CapturedFontFamilyPolicy,
+        generation: u64,
+    ) -> Option<crate::font_backend::PlatformFontMatch> {
+        let key = MetricsCacheKey::new_at_fontset_generation(
+            family,
+            weight,
+            slant.is_italic(),
+            font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(foundry, slant, width);
+        if let Some(cached) = self.primary_match_cache.get(&key) {
+            return cached.clone();
+        }
         let matched = self
             .font_resolver
-            .resolve_primary(
-                family,
+            .resolve_face_policy(
+                policy,
+                foundry,
                 weight,
-                requested_slant,
-                FontWidth::Normal,
+                slant,
+                width,
                 self.selection_size(font_size),
             )
             .and_then(|matched| self.materialize_platform_match(matched));
@@ -2615,12 +2786,13 @@ impl FontMetricsService {
         // selects a different font misses this cache. The face-keyed caches
         // above (`resolved_char_font_cache`, `resolved_cluster_cache`,
         // `text_extents_cache`) carry the fallback-front stamp instead.
-        let key = MetricsCacheKey::new(
+        let key = MetricsCacheKey::new_at_fontset_generation(
             &materialized.font.identity.stable_key,
             materialized.font.weight,
             materialized.selector_slant.is_italic(),
             selection.font_size,
             self.device_scale,
+            self.font_resolver.active_fontset_generation(),
         );
         self.shape_run_with_attrs(text, key, attrs, selection.font_size)
     }
@@ -2882,6 +3054,24 @@ impl FontMetricsService {
             .map(|materialized| materialized.font)
     }
 
+    /// Resolve a face's primary font with full GNU face attributes (family,
+    /// inherited foundry, weight, slant, width, size) so layout, metrics, and
+    /// `(face-font)` open the exact same font entity.
+    pub fn resolved_font_for_face_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> Option<ResolvedFont> {
+        self.materialized_font_for_face_style(
+            selection.family,
+            selection.foundry,
+            selection.weight,
+            selection.slant,
+            selection.width,
+            selection.font_size,
+        )
+        .map(|materialized| materialized.font)
+    }
+
     fn materialized_font_for_face(
         &mut self,
         family: &str,
@@ -2889,28 +3079,109 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> Option<LayoutFontHandle> {
-        let key = self.cache_key(family, weight, italic, font_size);
+        let slant = if italic {
+            FontSlant::Italic
+        } else {
+            FontSlant::Normal
+        };
+        self.materialized_font_for_face_style(
+            family,
+            None,
+            weight,
+            slant,
+            FontWidth::Normal,
+            font_size,
+        )
+    }
+
+    fn materialized_font_for_face_style(
+        &mut self,
+        family: &str,
+        foundry: Option<&str>,
+        weight: u16,
+        slant: FontSlant,
+        width: FontWidth,
+        font_size: f32,
+    ) -> Option<LayoutFontHandle> {
+        let family = if family.trim().is_empty() {
+            "monospace"
+        } else {
+            family
+        };
+        // Capture `(policy, generation)` once and pass it straight into
+        // materialization so `resolved_face_font_cache` and
+        // `primary_match_cache` share the exact same atomic policy snapshot
+        // (no second capture / TOCTOU, and zero live generation reads on
+        // worker threads).
+        let captured = if family.starts_with("neomacs-pin-") {
+            None
+        } else {
+            self.font_resolver.capture_face_family_policy(family)
+        };
+        let generation = captured
+            .as_ref()
+            .map(|(_, generation)| *generation)
+            .unwrap_or_else(|| self.font_resolver.active_fontset_generation());
+        let key = MetricsCacheKey::new_at_fontset_generation(
+            family,
+            weight,
+            slant.is_italic(),
+            font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(foundry, slant, width);
         if let Some(cached) = self.resolved_face_font_cache.get(&key) {
             return cached.clone();
         }
-        let materialized = self.materialize_face_font(family, weight, italic, font_size);
+        let materialized = self.materialize_face_font_style(
+            family,
+            foundry,
+            weight,
+            slant,
+            width,
+            font_size,
+            captured.as_ref().map(|(policy, _)| (policy, generation)),
+        );
         self.resolved_face_font_cache
             .insert(key, materialized.clone());
         materialized
     }
 
-    fn materialize_face_font(
+    fn materialize_face_font_style(
         &mut self,
         family: &str,
+        foundry: Option<&str>,
         weight: u16,
-        italic: bool,
+        slant: FontSlant,
+        width: FontWidth,
         font_size: f32,
+        captured_policy: Option<(&super::policy::CapturedFontFamilyPolicy, u64)>,
     ) -> Option<LayoutFontHandle> {
         // The platform-selected file/index is the primary face identity.
-        // Only the semantic fallback path needs a representative-glyph probe.
-        let resolved_family = self.resolve_family(&self.font_resolver.resolve_family(family), None);
-        let platform = self.platform_primary_match(&resolved_family, weight, italic, font_size);
-        self.materialize_platform_selection(platform, &resolved_family, weight, italic, font_size)
+        // Pass the raw Lisp face family into GNU `font_find_for_lface`
+        // (`resolve_face_font`) so `face-font-family-alternatives` and
+        // inherited foundry preferences are consulted before fallback.
+        let platform = captured_policy.and_then(|(policy, generation)| {
+            self.platform_face_match_with_captured_policy(
+                family, foundry, weight, slant, width, font_size, policy, generation,
+            )
+        });
+        let fallback_family = platform
+            .as_ref()
+            .map(|matched| matched.metadata.family.as_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                self.resolve_family(&self.font_resolver.resolve_family(family), None)
+            });
+        self.materialize_platform_selection(
+            platform,
+            &fallback_family,
+            weight,
+            slant.is_italic(),
+            font_size,
+        )
     }
 
     /// Materialize one already-selected platform face (or the family fallback
@@ -2971,11 +3242,12 @@ impl FontMetricsService {
             weight,
             italic,
         );
-        let (file, face_index, postscript_name, style, stretch) = {
+        let (file, face_index, opened_family, postscript_name, style, stretch) = {
             let face = self.font_system.db().face(font_id)?;
             (
                 fontdb_face_file(face),
                 face.index,
+                opened_font_family(platform.as_ref(), Some(face), resolved_family),
                 Some(face.post_script_name.clone()).filter(|name| !name.is_empty()),
                 face.style,
                 face.stretch,
@@ -2987,7 +3259,7 @@ impl FontMetricsService {
             file.as_deref(),
             face_index,
             postscript_name.clone(),
-            resolved_family,
+            &opened_family,
         );
         let selected_asset = file
             .as_deref()
@@ -3067,7 +3339,7 @@ impl FontMetricsService {
         self.observe_opened_font_vertical_metrics(vertical);
         let font = self.font_instances.intern(identity, replay, font_size, || {
             FontInstanceProperties {
-                family: resolved_family.to_owned(),
+                family: opened_family,
                 full_name: None,
                 postscript_name,
                 // Preserve the resolved CSS weight, not the container face's
@@ -3138,11 +3410,12 @@ impl FontMetricsService {
             &replay,
         );
         self.observe_opened_font_metrics(px_metrics.ascent, px_metrics.descent);
+        let opened_family = opened_font_family(Some(matched), None, family);
         let font = self
             .font_instances
             .intern(identity, replay, effective_size, || {
                 FontInstanceProperties {
-                    family: family.to_owned(),
+                    family: opened_family,
                     full_name: None,
                     postscript_name: matched.identity.postscript_name.clone(),
                     weight: matched.weight().unwrap_or(requested_weight),
@@ -3213,12 +3486,14 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
     ) -> Option<FontVerticalMetrics> {
         if ch.is_ascii() {
-            let key = self.cache_key(
-                selection.family,
-                selection.weight,
-                selection.italic,
-                selection.font_size,
-            );
+            let key = self
+                .cache_key(
+                    selection.family,
+                    selection.weight,
+                    selection.italic,
+                    selection.font_size,
+                )
+                .with_face_style(selection.foundry, selection.slant, selection.width);
             if let Some(cached) = self.resolved_face_font_cache.get(&key) {
                 return cached
                     .as_ref()
@@ -3314,10 +3589,12 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
     ) -> Option<LayoutFontHandle> {
         if ch.is_ascii() {
-            return self.materialized_font_for_face(
+            return self.materialized_font_for_face_style(
                 selection.family,
+                selection.foundry,
                 selection.weight,
-                selection.italic,
+                selection.slant,
+                selection.width,
                 selection.font_size,
             );
         }
@@ -3326,10 +3603,12 @@ impl FontMetricsService {
         // symbol covered by this realized face's ASCII font stays on that font
         // before the base fontset is consulted.
         if self.symbol_font_policy.uses_primary_font_for(ch)
-            && let Some(primary) = self.materialized_font_for_face(
+            && let Some(primary) = self.materialized_font_for_face_style(
                 selection.family,
+                selection.foundry,
                 selection.weight,
-                selection.italic,
+                selection.slant,
+                selection.width,
                 selection.font_size,
             )
             && self.materialized_font_has_char(&primary, ch)
@@ -3445,11 +3724,12 @@ impl FontMetricsService {
                 return None;
             }
         }
-        let (file, face_index, postscript_name, style, stretch) = {
+        let (file, face_index, opened_family, postscript_name, style, stretch) = {
             let face = self.font_system.db().face(font_id)?;
             (
                 fontdb_face_file(face),
                 face.index,
+                opened_font_family(resolved.platform.as_ref(), Some(face), &resolved.family),
                 Some(face.post_script_name.clone()).filter(|name| !name.is_empty()),
                 face.style,
                 face.stretch,
@@ -3459,7 +3739,7 @@ impl FontMetricsService {
             file.as_deref(),
             face_index,
             postscript_name.clone(),
-            &resolved.family,
+            &opened_family,
         );
         let selected_asset = file
             .as_deref()
@@ -3514,7 +3794,7 @@ impl FontMetricsService {
             .font_instances
             .intern(identity, replay, selection.font_size, || {
                 FontInstanceProperties {
-                    family: resolved.family.clone(),
+                    family: opened_family,
                     full_name: None,
                     postscript_name,
                     weight: resolved.weight,
@@ -3617,10 +3897,12 @@ impl FontMetricsService {
         let representative = crate::composition::representative_char_for_cluster(text);
         let materialized = match representative {
             Some(ch) => self.materialized_font_for_realized_face_char(ch, selection),
-            None => self.materialized_font_for_face(
+            None => self.materialized_font_for_face_style(
                 selection.family,
+                selection.foundry,
                 selection.weight,
-                selection.italic,
+                selection.slant,
+                selection.width,
                 selection.font_size,
             ),
         };
@@ -3955,20 +4237,24 @@ impl FontMetricsService {
         ch: char,
         selection: RealizedFaceFontSelection<'_>,
     ) -> ResolvedCharFont {
-        let requested_slant = if selection.italic {
-            FontSlant::Italic
-        } else {
-            FontSlant::Normal
-        };
+        let requested_slant = selection.slant;
         if ch.is_ascii() {
-            let resolved_family =
-                self.resolve_family(&self.font_resolver.resolve_family(selection.family), None);
-            let platform = self.platform_primary_match(
-                &resolved_family,
+            let platform = self.platform_face_match(
+                selection.family,
+                selection.foundry,
                 selection.weight,
-                selection.italic,
+                selection.slant,
+                selection.width,
                 selection.font_size,
             );
+            let resolved_family = platform
+                .as_ref()
+                .map(|matched| matched.metadata.family.as_str())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    self.resolve_family(&self.font_resolver.resolve_family(selection.family), None)
+                });
             // Snap to the family's available/instance weight, matching the
             // font actually opened (and what `build_attrs` renders with), so
             // `font-at` reports the opened instance's weight like GNU — e.g.
@@ -4002,7 +4288,7 @@ impl FontMetricsService {
             ch,
             selection.weight,
             requested_slant,
-            FontWidth::Normal,
+            selection.width,
             self.selection_size(selection.font_size),
             selection.fontset,
         );
@@ -4056,12 +4342,14 @@ impl FontMetricsService {
         ch: char,
         selection: RealizedFaceFontSelection<'_>,
     ) -> f32 {
-        let key = self.cache_key(
-            selection.family,
-            selection.weight,
-            selection.italic,
-            selection.font_size,
-        );
+        let key = self
+            .cache_key(
+                selection.family,
+                selection.weight,
+                selection.italic,
+                selection.font_size,
+            )
+            .with_face_style(selection.foundry, selection.slant, selection.width);
 
         // For ASCII, check the ASCII cache first
         let cp = ch as u32;
@@ -4070,12 +4358,7 @@ impl FontMetricsService {
                 return widths[cp as usize];
             }
             // Fill the whole ASCII cache on miss
-            let widths = self.fill_ascii_widths_inner(
-                selection.family,
-                selection.weight,
-                selection.italic,
-                selection.font_size,
-            );
+            let widths = self.fill_ascii_widths_for_selection(selection);
             let w = widths[cp as usize];
             self.ascii_cache.insert(key, widths);
             return w;
@@ -4146,8 +4429,28 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> [f32; 128] {
+        self.fill_ascii_widths_for_selection(RealizedFaceFontSelection::new(
+            family, weight, italic, font_size,
+        ))
+    }
+
+    fn fill_ascii_widths_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> [f32; 128] {
+        let family = selection.family;
+        let weight = selection.weight;
+        let italic = selection.italic;
+        let font_size = selection.font_size;
         let mut widths = [0.0f32; 128];
-        let materialized = self.materialized_font_for_face(family, weight, italic, font_size);
+        let materialized = self.materialized_font_for_face_style(
+            selection.family,
+            selection.foundry,
+            selection.weight,
+            selection.slant,
+            selection.width,
+            selection.font_size,
+        );
         let glyph_advance = materialized
             .as_ref()
             .map(|font| font.font.glyph_advance)
@@ -4302,8 +4605,16 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> FontMetrics {
-        self.observe_font_metrics(family, weight, italic, font_size)
-            .metrics
+        self.font_metrics_for_selection(RealizedFaceFontSelection::new(
+            family, weight, italic, font_size,
+        ))
+    }
+
+    pub fn font_metrics_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> FontMetrics {
+        self.observe_font_metrics_for_selection(selection).metrics
     }
 
     fn observe_font_metrics(
@@ -4313,13 +4624,35 @@ impl FontMetricsService {
         italic: bool,
         font_size: f32,
     ) -> FontMetricObservation {
-        let key = self.cache_key(family, weight, italic, font_size);
+        self.observe_font_metrics_for_selection(RealizedFaceFontSelection::new(
+            family, weight, italic, font_size,
+        ))
+    }
+
+    fn observe_font_metrics_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> FontMetricObservation {
+        let family = selection.family;
+        let weight = selection.weight;
+        let italic = selection.italic;
+        let font_size = selection.font_size;
+        let key = self
+            .cache_key(family, weight, italic, font_size)
+            .with_face_style(selection.foundry, selection.slant, selection.width);
         if let Some(observation) = self.metrics_cache.get(&key) {
             return *observation;
         }
 
         let primary_override = self
-            .materialized_font_for_face(family, weight, italic, font_size)
+            .materialized_font_for_face_style(
+                selection.family,
+                selection.foundry,
+                selection.weight,
+                selection.slant,
+                selection.width,
+                selection.font_size,
+            )
             .and_then(|font| font.px_metrics);
         let (vertical, advances, effective_size, source) = if let Some(observed) = primary_override
         {
@@ -4399,13 +4732,31 @@ impl FontMetricsService {
         requested_size: f32,
         domain: FrameFontDomain,
     ) -> FrameCellGeometry {
+        self.frame_cell_geometry_for_selection(
+            RealizedFaceFontSelection::new(family, weight, italic, requested_size),
+            requested_size,
+            domain,
+        )
+    }
+
+    /// Resolve and measure the default cell of one graphic frame using the
+    /// face's complete font selection (`family`, `foundry`, `weight`, `slant`,
+    /// `width`), preserving `requested_size` for `FrameFontDomain` checks.
+    pub(crate) fn frame_cell_geometry_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        requested_size: f32,
+        domain: FrameFontDomain,
+    ) -> FrameCellGeometry {
         let Some(requested_size) = domain.graphic_size(requested_size) else {
             return FrameCellGeometry::TerminalCell;
         };
-        let observation = self.observe_font_metrics(family, weight, italic, requested_size.get());
+        let mut selection = selection;
+        selection.font_size = requested_size.get();
+        let observation = self.observe_font_metrics_for_selection(selection);
         tracing::trace!(
             source = ?observation.source,
-            family,
+            family = selection.family,
             font_size = observation.effective_size.unwrap_or(requested_size).get(),
             "publishing graphic frame cell geometry"
         );
@@ -4485,6 +4836,29 @@ impl FontMetricsService {
     pub fn clear_caches(&mut self) {
         self.clear_measurement_caches();
         self.font_resolver.clear_caches();
+    }
+
+    /// Explicit Lisp `(clear-font-cache)` invalidation: force an immediate
+    /// native catalog freshness check (bypassing the 1s poll rate limit and
+    /// publishing a generation edge to secondary `FontMetricsService`
+    /// instances), reload system fontdb state, and drop all measurement,
+    /// resolver, and fallback caches.
+    pub fn clear_font_cache_and_refresh_catalog(&mut self) {
+        let change = self.font_resolver.force_refresh_catalog();
+        #[cfg(not(test))]
+        {
+            neomacs_font_materializer::reset_system_font_system(&mut self.font_system);
+        }
+        #[cfg(test)]
+        {
+            self.font_system = self.test_catalog().font_system();
+        }
+        self.font_file_cache = FontFileCache::new();
+        let _ = self.font_catalog.observe(change);
+        let _ =
+            process_catalog_generation_changed(self.font_resolver.published_catalog_generation());
+        self.clear_caches();
+        self.font_instances.invalidate_catalog_records();
     }
 
     /// Worker-local reset. Catalog, fontset, and symbol-policy changes on
@@ -4577,23 +4951,40 @@ pub fn realize_frame_fonts(
     realize_frame_char_fonts(state, svc);
 }
 
+/// Single seam deriving the concrete family recorded in `FontInstanceProperties`
+/// for every opened font (platform selection, bitmap face, and non-ASCII
+/// fontdb fallback). Always prefers the actually opened font's metadata family,
+/// then the fontdb face's declared family, falling back to `fallback_family`
+/// only when neither carries a name — so an unresolved requested family like
+/// `"Monospace Serif"` can never poison `FontInstanceInterner`.
+fn opened_font_family(
+    platform: Option<&crate::font_backend::PlatformFontMatch>,
+    fontdb_face: Option<&fontdb::FaceInfo>,
+    fallback_family: &str,
+) -> String {
+    platform
+        .map(|matched| matched.metadata.family.as_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            fontdb_face
+                .and_then(|face| face.families.first())
+                .map(|(name, _)| name.clone())
+                .filter(|name| !name.is_empty())
+        })
+        .unwrap_or_else(|| fallback_family.to_owned())
+}
+
 /// Pin the same primary font identity for prepared rows and presented rows.
 /// The caller retains the returned resource when publishing a frame.
 pub(crate) fn realize_face_font(
     face: &mut neomacs_display_protocol::face::Face,
     service: &mut FontMetricsService,
 ) -> Option<ResolvedFont> {
-    let family = if face.font_family.is_empty() {
-        "monospace"
-    } else {
-        face.font_family.as_ref()
+    let font = {
+        let selection = protocol_face_font_selection(service, face.id, face);
+        service.resolved_font_for_face_selection(selection)?
     };
-    let font = service.resolved_font_for_face(
-        family,
-        face.font_weight,
-        face.is_italic(),
-        face.font_size.max(1.0),
-    )?;
     face.default_resolved_font_id = Some(font.id);
     if face.font_file_path.is_none() {
         face.font_file_path = font.identity.file_path.as_deref().map(std::sync::Arc::from);
@@ -4611,13 +5002,28 @@ fn protocol_face_font_selection<'a>(
     } else {
         face.font_family.as_ref()
     };
+    let slant = face
+        .font_slant
+        .and_then(FontSlant::from_gnu_numeric)
+        .unwrap_or(if face.is_italic() {
+            FontSlant::Italic
+        } else {
+            FontSlant::Normal
+        });
+    let width = face
+        .font_width
+        .and_then(FontWidth::from_gnu_numeric)
+        .unwrap_or(FontWidth::Normal);
     let (frame, face_epoch) = service.realized_fontset_context();
     RealizedFaceFontSelection::new(
         primary_family,
         face.font_weight,
-        face.is_italic(),
+        slant.is_italic(),
         face.font_size.max(1.0),
     )
+    .with_foundry(face.font_foundry.as_deref())
+    .with_slant(slant)
+    .with_width(width)
     .with_fontset(frame, face_id.get(), face_epoch)
 }
 

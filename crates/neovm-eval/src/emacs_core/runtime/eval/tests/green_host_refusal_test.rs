@@ -83,3 +83,54 @@ fn hosted_green_start_refuses_display_input_or_both() {
         }
     }
 }
+
+/// Evaluate SRC and print the result (or the signalled error) the way the
+/// thread rows above expect to see it.
+fn eval_printed(ctx: &mut Context, src: &str) -> String {
+    let value = ctx
+        .eval_str(src)
+        .unwrap_or_else(|error| panic!("eval failed for `{src}`: {error:?}"));
+    crate::emacs_core::print::print_value(&value)
+}
+
+/// S3a dormancy (#16805/#16806): the flipped default dispatch is Green, but a
+/// hosted world cannot start the Green runtime until S2 cut 4c lifts the
+/// ThreadAffineHost refusal. `make-thread` must therefore keep the SIMULATED
+/// dispatch in hosted worlds instead of signalling that refusal.
+const HOSTED_MAKE_THREAD_FORM: &str = r#"(condition-case e
+                 (let ((th (make-thread (lambda () 42) "hosted-default")))
+                   (thread-join th)
+                   (list :ok (neomacs-thread-parallel-p th)))
+               (error (list :err e)))"#;
+
+#[test]
+fn hosted_display_default_world_keeps_the_simulated_make_thread_dispatch() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.set_display_host(Box::new(NullDisplayHost));
+    assert_eq!(eval_printed(&mut ctx, HOSTED_MAKE_THREAD_FORM), "(:ok nil)");
+}
+
+#[test]
+fn hosted_input_default_world_keeps_the_simulated_make_thread_dispatch() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.attach_input_receiver(detached_input());
+    assert_eq!(eval_printed(&mut ctx, HOSTED_MAKE_THREAD_FORM), "(:ok nil)");
+}
+
+/// Same dormancy for the opt-in creator: in a hosted world it must fall back
+/// to an ordinary Baton thread with the hint nil, not signal.
+#[test]
+fn hosted_default_world_opt_in_creator_falls_back_to_baton() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.set_display_host(Box::new(NullDisplayHost));
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            r#"(condition-case e
+                 (let ((th (neomacs-make-parallel-thread (lambda () 42))))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))
+               (error (list :err e)))"#
+        ),
+        "(42 nil)"
+    );
+}

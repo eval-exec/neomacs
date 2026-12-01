@@ -1143,7 +1143,7 @@ fn resolved_binding_slot_matches_owned_binding_without_publishing() {
     resolved.font_size = 19.0;
     resolved.font_ascent = 14.0;
     resolved.font_line_height = 19.0;
-    resolved.italic = true;
+    resolved.font_slant = neovm_core::face::FontSlant::Italic;
     resolved.font_weight = 700;
     let id = crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &resolved);
     let expected = attempt.bind_resolved_face(id, resolved.clone()).unwrap();

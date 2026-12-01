@@ -7,6 +7,14 @@ use super::frame_windows::{
 use crate::core::types::DisplayFrameId;
 use crate::render_thread::cursor::{CursorConfigSnapshot, CursorTarget};
 
+/// Read `NEOMACS_DUMP_FRAME_GLYPHS` at most once per process so normal frames
+/// never touch the environment on every ingested presentation.
+pub(crate) fn dump_frame_glyphs_mode() -> Option<&'static str> {
+    static MODE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MODE.get_or_init(|| std::env::var("NEOMACS_DUMP_FRAME_GLYPHS").ok())
+        .as_deref()
+}
+
 #[cfg(feature = "webview")]
 fn collect_frame_webviews(
     frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
@@ -623,6 +631,20 @@ impl RenderApp {
                 }
                 made_progress = true;
 
+                // Bug-report telemetry: layout's cursor rectangle beside the
+                // one the renderer draws (see `cursor_geometry`).
+                {
+                    use neomacs_display_protocol::glyph_matrix::cursor_geometry::{
+                        CursorDrawGeometry, TARGET,
+                    };
+                    if tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
+                        && let Some(geometry) =
+                            CursorDrawGeometry::capture(&display_state.state, &display_state.frame)
+                    {
+                        tracing::debug!(target: TARGET, "frame={} {geometry}", frame_id.get());
+                    }
+                }
+
                 let super::frame_preparation::PreparedFrame {
                     frame,
                     damage: row_damage,
@@ -638,8 +660,9 @@ impl RenderApp {
                 //   by (window, y, x), plus cursors. This is the reusable frontend
                 //   debugging view: any color/face/stipple/position bug is a text diff
                 //   (neomacs-before vs -after, or vs GNU) with no rebuild or screenshot.
-                let dump_frame_glyphs_mode = std::env::var("NEOMACS_DUMP_FRAME_GLYPHS").ok();
-                if matches!(dump_frame_glyphs_mode.as_deref(), Some("1") | Some("full")) {
+                // Cached once via `OnceLock` so normal frames never call `std::env::var`.
+                let dump_frame_glyphs_mode = dump_frame_glyphs_mode();
+                if matches!(dump_frame_glyphs_mode, Some("1") | Some("full")) {
                     let mut char_count = 0usize;
                     let mut bg_count = 0usize;
                     let mut border_count = 0usize;
@@ -813,7 +836,7 @@ impl RenderApp {
                                 )
                             });
                     tracing::info!("all_glyphs:\n{}", all_glyphs);
-                    if dump_frame_glyphs_mode.as_deref() == Some("full") {
+                    if dump_frame_glyphs_mode == Some("full") {
                         tracing::info!(
                             "GLYPH_DUMP_FULL frame={}:\n{}",
                             frame_id,
@@ -830,6 +853,7 @@ impl RenderApp {
                     let cursor_trail_fade_enabled = self.effects.cursor_trail_fade.enabled;
                     let renderer = self.renderer.as_ref();
                     if let Some(window_state) = self.frame_windows.get_mut(frame_id.get()) {
+                        let ingested_presentation = frame.presentation_id;
                         let cursor_config = self.cursor_defaults.config_snapshot();
                         let outcome = Self::ingest_frame_window_root_frame(
                             window_state,
@@ -839,6 +863,7 @@ impl RenderApp {
                             scroll_anchors,
                             reflow_imprints,
                         );
+                        self.toolbar.note_frame_published(ingested_presentation);
                         if let Some(cursor_sync) = outcome.cursor {
                             Self::update_frame_window_cursor_side_effects(
                                 renderer,
@@ -912,6 +937,7 @@ impl RenderApp {
                         );
                         let renderer = self.renderer.as_ref();
                         if window_state.render.update_child_frame(frame) {
+                            self.toolbar.note_frame_published(new_presentation);
                             if let Some((old, old_width, old_height, resize_spec)) =
                                 resize_crossfade
                             {
@@ -1000,6 +1026,7 @@ impl RenderApp {
                             &frame,
                         );
                         if ws.render.update_child_frame(frame) {
+                            self.toolbar.note_frame_published(new_presentation);
                             if let Some((old, old_width, old_height, resize_spec)) =
                                 resize_crossfade
                             {
@@ -1060,6 +1087,7 @@ impl RenderApp {
                         .primary_window_mut()
                         .map(|ws| &mut ws.render)
                     {
+                        let ingested_presentation = frame.presentation_id;
                         let outcome = Self::ingest_top_level_render_frame(
                             primary_frame,
                             frame,
@@ -1068,6 +1096,7 @@ impl RenderApp {
                             scroll_anchors,
                             reflow_imprints,
                         );
+                        self.toolbar.note_frame_published(ingested_presentation);
                         if let Some(transition) = outcome.presentation {
                             self.comms.send_input(
                                 crate::thread_comm::InputEvent::PresentationActivated {

@@ -3,7 +3,7 @@
 //! call), in `verify` mode (a balance check after every compiled form) and in
 //! `on` mode, and compiled code must actually have run.
 
-use crate::emacs_core::eval::{Context, TierIEvent, TierIMode};
+use crate::emacs_core::eval::{Context, TierIEvent, TierIMode, TierIStats};
 use crate::emacs_core::print::format_eval_result;
 use neovm_eval::test_support::authority::{
     clear_tier_i_for_test, configure_tier_i_for_test, set_tier_i_lazy_frames_for_test,
@@ -37,36 +37,45 @@ fn run_with(mode: TierIMode, lazy_frames: bool, src: &str) -> (Vec<String>, Cont
     (results, eval)
 }
 
-/// SRC prints the same under every mode, and compiled code ran.
+/// SRC prints the same under every mode, compiled code ran, and the Verify
+/// pass's Tier-I counters are returned.
+///
+/// Every context is dropped before the next one is built. Since S3 the default
+/// world is Green, and a second live Green context trips
+/// `debug_assert_native_tables_open`; the old harness kept the Verify context
+/// parked across the later runs and pinned whole rows to Sim for it. Dropping
+/// first removes both artifacts, so every row — including the ones whose
+/// subject is threading — runs on the default Green world.
 #[track_caller]
-fn assert_same(src: &str) -> Context {
+fn assert_same(src: &str) -> TierIStats {
     crate::test_utils::init_test_tracing();
-    let (off, _) = run(TierIMode::Off, src);
+    let (off, off_ctx) = run_with(TierIMode::Off, true, src);
+    drop(off_ctx);
     if std::env::var("TIER_I_TEST_DUMP").is_ok() {
         tracing::info!(target: "neovm::tier_i", "tree walker results:\n{}", off.join("\n"));
     }
-    let (verify, eval) = run(TierIMode::Verify, src);
+    let (verify, verify_ctx) = run_with(TierIMode::Verify, true, src);
     assert_eq!(
         off, verify,
         "verify differs from the tree walker for:\n{src}"
     );
-    let parked_eval = eval.park_for_test();
-    let (on, _) = run(TierIMode::On, src);
+    let stats = tier_i_stats_for_test(&verify_ctx);
+    drop(verify_ctx);
+    let (on, on_ctx) = run_with(TierIMode::On, true, src);
     assert_eq!(off, on, "on differs from the tree walker for:\n{src}");
-    let (eager, _) = run_with(TierIMode::Verify, false, src);
+    drop(on_ctx);
+    let (eager, eager_ctx) = run_with(TierIMode::Verify, false, src);
     assert_eq!(
         off, eager,
         "eager frames differ from the tree walker for:\n{src}"
     );
-    let eval = parked_eval
-        .resume_for_test()
-        .expect("resume verify context");
+    drop(eager_ctx);
     assert!(
-        tier_i_stats_for_test(&eval).count(TierIEvent::Run) > 0,
+        stats.count(TierIEvent::Run) > 0,
         "no compiled body ran: {}",
-        tier_i_stats_for_test(&eval).report()
+        stats.report()
     );
-    eval
+    stats
 }
 
 fn last(results: &[String]) -> &str {
@@ -75,7 +84,7 @@ fn last(results: &[String]) -> &str {
 
 #[test]
 fn every_mirrored_special_form() {
-    let eval = assert_same(
+    let stats = assert_same(
         r#"
 (defvar ti-dyn 10)
 (defun ti-sf (n)
@@ -101,7 +110,7 @@ fn every_mirrored_special_form() {
 (list (ti-sf 7) (ti-sf 7) (ti-sf 0))
 "#,
     );
-    assert!(tier_i_stats_for_test(&eval).count(TierIEvent::Compiled) >= 2);
+    assert!(stats.count(TierIEvent::Compiled) >= 2);
 }
 
 #[test]
@@ -192,7 +201,7 @@ fn environment_facts_free_variables_and_special_declarations() {
 
 #[test]
 fn calls_through_function_aliases() {
-    let eval = assert_same(
+    let stats = assert_same(
         r#"
 (defun ti-al-target (x) (list 'target x))
 (defalias 'ti-al-lambda 'ti-al-target)
@@ -222,15 +231,15 @@ fn calls_through_function_aliases() {
 "#,
     );
     assert!(
-        tier_i_stats_for_test(&eval).count(TierIEvent::AliasCall) > 10,
+        stats.count(TierIEvent::AliasCall) > 10,
         "{}",
-        tier_i_stats_for_test(&eval).report()
+        stats.report()
     );
 }
 
 #[test]
 fn lazy_leaf_frames_appear_when_a_leaf_signals() {
-    let eval = assert_same(
+    let stats = assert_same(
         r#"
 (defvar ti-lz-log nil)
 (defun ti-lz-frames ()
@@ -266,7 +275,6 @@ fn lazy_leaf_frames_appear_when_a_leaf_signals() {
       (ti-res (make-hash-table :weakness 'key) t))
 "#,
     );
-    let stats = tier_i_stats_for_test(&eval);
     assert!(stats.count(TierIEvent::LazyLeaf) > 10, "{}", stats.report());
     assert!(
         stats.count(TierIEvent::LazyLeafSignal) >= 6,
@@ -303,7 +311,7 @@ fn errors_and_their_data() {
 
 #[test]
 fn backtrace_frames_inside_compiled_forms() {
-    let eval = assert_same(
+    let stats = assert_same(
         r#"
 (defun ti-bt-probe ()
   (let (frames)
@@ -330,7 +338,7 @@ fn backtrace_frames_inside_compiled_forms() {
 (list (ti-bt-frame 5) (ti-bt-frame 6))
 "#,
     );
-    assert!(tier_i_stats_for_test(&eval).count(TierIEvent::Run) >= 4);
+    assert!(stats.count(TierIEvent::Run) >= 4);
 }
 
 #[test]
@@ -529,7 +537,12 @@ fn closures_identity_and_printing() {
 
 #[test]
 fn threads_turn_tiered_code_off() {
-    let eval = assert_same(
+    // The subject is a world where a thread other than main exists. This row
+    // runs on the DEFAULT world (Green since S3): the tier-I engine must
+    // refuse tiered code once the world is multi-threaded, and this is the
+    // only `TierIEvent::RefuseThreads` assertion in the workspace, so it must
+    // not be pinned to the simulated engine.
+    let stats = assert_same(
         r#"
 (defun ti-thr (x) (let ((y x)) (* y 2)))
 (ti-thr 1)
@@ -538,7 +551,7 @@ fn threads_turn_tiered_code_off() {
 (list (ti-thr 4) (ti-thr 5))
 "#,
     );
-    assert!(tier_i_stats_for_test(&eval).count(TierIEvent::RefuseThreads) > 0);
+    assert!(stats.count(TierIEvent::RefuseThreads) > 0);
 }
 
 #[test]

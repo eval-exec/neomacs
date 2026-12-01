@@ -311,7 +311,8 @@ fn collect_tty_menu_bar_items_uses_selected_window_local_map() {
         .set_buffer_local_map(selected_buffer, local_map)
         .expect("set selected buffer local map");
 
-    let labels: Vec<_> = collect_tty_menu_bar_items_for_frame(&eval, frame_id)
+    let labels: Vec<_> = crate::gui_chrome::BarItemCaches::default()
+        .tty_menu_bar_items_for_frame(&eval, frame_id)
         .into_iter()
         .map(|item| item.label)
         .collect();
@@ -371,8 +372,10 @@ fn menu_bar_item_cache_tracks_temporary_window_selection() {
             .expect("set buffer local map");
     }
 
-    let labels = |eval: &Context| -> Vec<String> {
-        collect_tty_menu_bar_items_for_frame(eval, frame_id)
+    // One shared World-scoped store, as the engine holds it.
+    let mut cache = MenuBarItemsCacheStore::default();
+    let mut labels = |eval: &Context| -> Vec<String> {
+        collect_tty_menu_bar_items_for_frame_cached(eval, frame_id, &mut cache)
             .into_iter()
             .map(|item| item.label)
             .collect()
@@ -438,8 +441,12 @@ fn menu_bar_item_cache_rebuilds_only_at_the_redisplay_invalidation_boundary() {
         .set_buffer_local_map(buffer_a, local_map)
         .expect("set local map");
 
-    let labels = |eval: &Context| -> Vec<String> {
-        collect_tty_menu_bar_items_for_frame(eval, frame_id)
+    // The World-scoped store the presentation engine owns: retained items
+    // persist across collections, so the "cached path" below is the same
+    // store's cached path.
+    let mut cache = MenuBarItemsCacheStore::default();
+    let mut labels = |eval: &Context| -> Vec<String> {
+        collect_tty_menu_bar_items_for_frame_cached(eval, frame_id, &mut cache)
             .into_iter()
             .map(|item| item.label)
             .collect()
@@ -555,8 +562,12 @@ fn offscreen_buffer_modified_state_does_not_rebuild_the_prepared_menu() {
         .set_buffer_local_map(visible, visible_map)
         .expect("set visible local map");
 
-    let labels = |eval: &Context| -> Vec<String> {
-        collect_tty_menu_bar_items_for_frame(eval, frame_id)
+    // The World-scoped store the presentation engine owns: retained items
+    // persist across collections, so the "cached path" below is the same
+    // store's cached path.
+    let mut cache = MenuBarItemsCacheStore::default();
+    let mut labels = |eval: &Context| -> Vec<String> {
+        collect_tty_menu_bar_items_for_frame_cached(eval, frame_id, &mut cache)
             .into_iter()
             .map(|item| item.label)
             .collect()

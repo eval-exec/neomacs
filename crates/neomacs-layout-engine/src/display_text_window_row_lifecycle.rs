@@ -17,15 +17,17 @@ use crate::display_row::special_glyphs::{
     install_text_window_terminal_right_border,
 };
 use crate::display_row::walk_state::{
-    DisplayRowSourceStart, next_window_start_for_partially_visible_point_row,
-    next_window_start_for_point_line_continuation, next_window_start_from_visible_rows,
+    DisplayRowSourceStart, TallPointRowScrollContext, TallPointRowScrollTarget,
+    next_window_start_for_partially_visible_point_row,
+    next_window_start_for_point_line_continuation,
+    next_window_start_for_tall_partially_visible_point_row, next_window_start_from_visible_rows,
     row_next_window_start_charpos, scrollable_row_count,
 };
 use crate::display_status_line::ChromeRowRenderServices;
 use crate::neovm_bridge::{ForwardScrollMeasurement, LayoutBufferView, RustBufferAccess};
 use crate::scroll_policy::{
-    ForwardScroll, LineText, ScrollPolicy, count_lines_bounded, last_usable_row, line_start_above,
-    line_start_below,
+    ForwardScroll, LineText, PartiallyVisiblePointRow, ScrollPolicy, count_lines_bounded,
+    last_usable_row, line_start_above, line_start_below,
 };
 use crate::types::WindowParams;
 use crate::viewport_resolution::{
@@ -364,6 +366,19 @@ pub(crate) fn ordinary_eob_row_admission(
     }
 }
 
+/// Per-attempt scrolling mode for a tall partially visible point row.
+///
+/// Mirrors GNU `redisplay_window`'s `temp_scroll_step` flag (set by
+/// `try_cursor_movement` on cursor-only motion, `src/xdisp.c:20116`) and
+/// single-commit termination (once `try_scrolling` or `recenter:` commits a
+/// start, `redisplay_window` jumps to `done:` without re-scrolling).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TallPointRowScrollMode {
+    pub(crate) temp_scroll_step: bool,
+    pub(crate) already_scrolled: bool,
+    pub(crate) initial_extra_scroll_margin_lines: i64,
+}
+
 pub(crate) struct TextWindowVisibilityRetryRequest<'a, 'buf, B: LayoutBufferView> {
     rows: &'a [DisplayRowSnapshot],
     window_start: i64,
@@ -377,6 +392,7 @@ pub(crate) struct TextWindowVisibilityRetryRequest<'a, 'buf, B: LayoutBufferView
     text_area_bottom: i64,
     scroll_policy: ScrollPolicy,
     scroll_margin: ScrollMargin,
+    tall_point_row_context: Option<TallPointRowScrollContext>,
     forward_viewport_measurement: Option<&'a ForwardViewportMeasurement>,
     buf_access: &'a RustBufferAccess<'buf, B>,
 }
@@ -939,6 +955,7 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             text_area_bottom,
             scroll_policy,
             scroll_margin,
+            tall_point_row_context: None,
             forward_viewport_measurement,
             buf_access,
         }
@@ -952,6 +969,15 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         admission: OrdinaryEobRowAdmission,
     ) -> Self {
         self.ordinary_eob_row_admission = admission;
+        self
+    }
+
+    #[inline]
+    pub(crate) fn with_tall_point_row_context(
+        mut self,
+        context: TallPointRowScrollContext,
+    ) -> Self {
+        self.tall_point_row_context = Some(context);
         self
     }
 
@@ -979,6 +1005,22 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
                 .map(|end_lisp| point_lisp > end_lisp)
                 .unwrap_or(self.point_charpos > self.charpos);
 
+        // When point sits on a laid-out bottom-overflowing row at least as tall
+        // as the text area, row-count `scroll_down_from_available_rows` would
+        // shrink `laid_out_rows` and fire a bogus row-count scroll before
+        // `next_window_start_for_tall_partially_visible_point_row` runs GNU's
+        // pixel-accurate `try_scrolling` + `scroll_margin` loop.
+        let text_area_height = self.text_area_bottom.saturating_sub(self.text_area_top);
+        let point_on_tall_partially_visible_row = self.tall_point_row_context.is_some()
+            && text_area_height > 0
+            && self.rows.iter().any(|row| {
+                row.start_buffer_pos
+                    .zip(row.end_buffer_pos)
+                    .is_some_and(|(start, end)| start <= point_lisp && point_lisp <= end)
+                    && row.height >= text_area_height
+                    && row.y.saturating_add(row.height) > self.text_area_bottom
+            });
+
         // GNU `resize_mini_window` (src/xdisp.c:13361) scrolls a mini-window
         // whose measured content exceeds `max-mini-window-height` so the END
         // (where point sits in an active fido/vertico minibuffer) shows.  This
@@ -986,21 +1028,73 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         // minibuffer is no longer excluded.  An inactive echo-area mini-window
         // has point reset to BEGV, so `point_beyond_visible_span` is false and
         // it never scrolls.
-        let scroll_down = if self.forward_viewport_measurement.is_some()
-            || eob_row_unavailable
-            || visible_progress > self.window_start
+        let scroll_down = if !point_on_tall_partially_visible_row
+            && (self.forward_viewport_measurement.is_some()
+                || eob_row_unavailable
+                || visible_progress > self.window_start)
         {
             self.scroll_down_decision(point_lisp, visible_end_lisp, point_beyond_visible_span)
         } else {
             ViewportDecision::Keep
         };
-        let point_row_window_start = next_window_start_for_partially_visible_point_row(
-            self.rows,
-            self.point_charpos,
-            self.text_area_top,
-            self.text_area_bottom,
-            self.window_start,
-        );
+        let make_cursor_line_fully_visible = self
+            .tall_point_row_context
+            .is_none_or(|ctx| ctx.make_cursor_line_fully_visible);
+        let point_row_window_start = if !make_cursor_line_fully_visible {
+            None
+        } else {
+            next_window_start_for_partially_visible_point_row(
+                self.rows,
+                self.point_charpos,
+                self.text_area_top,
+                self.text_area_bottom,
+                self.window_start,
+            )
+            .map(|fitted| {
+                match self
+                    .scroll_policy
+                    .partially_visible_point_row(self.window_row_capacity(), self.scroll_margin)
+                {
+                    PartiallyVisiblePointRow::FitRow => fitted,
+                    // A recenter that would not move the start forward cannot
+                    // bring the bottom row into view; keep the fitting start.
+                    PartiallyVisiblePointRow::Recenter { lines_above_point } => {
+                        Some(line_start_above(
+                            self.point_charpos,
+                            lines_above_point,
+                            self.accessible_start,
+                            self.buf_access,
+                        ))
+                        .filter(|start| *start > self.window_start)
+                        .unwrap_or(fitted)
+                    }
+                }
+            })
+            .or_else(|| {
+                let ctx = self.tall_point_row_context?;
+                match next_window_start_for_tall_partially_visible_point_row(
+                    self.rows,
+                    self.point_charpos,
+                    self.text_area_top,
+                    self.text_area_bottom,
+                    self.window_start,
+                    self.scroll_policy,
+                    self.scroll_margin,
+                    ctx,
+                )? {
+                    TallPointRowScrollTarget::WindowStart(pos) => Some(pos),
+                    TallPointRowScrollTarget::LinesBeforeCurrentStart(lines) => {
+                        Some(line_start_above(
+                            self.window_start,
+                            lines,
+                            self.accessible_start,
+                            self.buf_access,
+                        ))
+                        .filter(|&pos| pos != self.window_start)
+                    }
+                }
+            })
+        };
         // GNU cursor_row_fully_visible_p tests the screen row, not the
         // remainder of its physical source line. A wrapped line may continue
         // below the viewport while point's row is already completely visible.
@@ -1107,6 +1201,42 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         )
     }
 
+    /// Rows the text area holds, for the scroll-margin and recenter
+    /// arithmetic. GNU measures both against the window box: the forced and
+    /// optional start checks compare `w->cursor.y` with `window_box_height (w)
+    /// - margin * frame_line_height` (src/xdisp.c:20829-20856), `try_scrolling`
+    /// stops at `it.last_visible_y - this_scroll_margin` (src/xdisp.c:19440),
+    /// and `window_scroll_margin` caps the margin by `window_box_height (w) /
+    /// frame_line_height` (src/window.c:6207). Blank space below ZV is still
+    /// window height, so when the laid-out rows reach ZV the remaining text
+    /// area counts in rows of the window's default line height (falling back
+    /// to the last row's height when no context is supplied). Rows that stop
+    /// short of ZV already fill the window and are counted as laid out.
+    fn window_row_capacity(&self) -> usize {
+        let laid_out_rows = self.rows.len();
+        let accessible_end = layout_i64_char_pos_to_lisp_char_pos(self.accessible_end);
+        let reached_accessible_end =
+            self.rows.iter().rev().find_map(|row| row.end_buffer_pos) == Some(accessible_end);
+        if !reached_accessible_end {
+            return laid_out_rows;
+        }
+        let Some(last) = self.rows.last() else {
+            return laid_out_rows;
+        };
+        let blank_row_height = self
+            .tall_point_row_context
+            .map(|ctx| ctx.default_line_height)
+            .filter(|&height| height > 0)
+            .unwrap_or(last.height);
+        if blank_row_height <= 0 {
+            return laid_out_rows;
+        }
+        let blank_height = self
+            .text_area_bottom
+            .saturating_sub(last.y.saturating_add(last.height));
+        laid_out_rows.saturating_add(usize::try_from(blank_height / blank_row_height).unwrap_or(0))
+    }
+
     fn scroll_down_from_available_rows(
         &self,
         point_lisp: LispCharPos1,
@@ -1119,7 +1249,8 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         // not say how many display rows are visible. Keep those two measures
         // separate or a before-string at BOL spuriously shrinks the viewport.
         let laid_out_rows = self.rows.len() as i64;
-        let bottom_row = last_usable_row(laid_out_rows as usize, self.scroll_margin);
+        let window_rows = self.window_row_capacity();
+        let bottom_row = last_usable_row(window_rows, self.scroll_margin);
 
         // Which display row point landed on. Inside the laid-out rows this is
         // exact — it accounts for wrapped lines and for text the display hides.
@@ -1168,12 +1299,10 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
                     window_start,
                 ),
         };
-        match self.scroll_policy.forward_scroll(
-            dy,
-            bounded,
-            laid_out_rows as usize,
-            self.scroll_margin,
-        ) {
+        match self
+            .scroll_policy
+            .forward_scroll(dy, bounded, window_rows, self.scroll_margin)
+        {
             ForwardScroll::Advance { lines } => {
                 advance(lines).map_or(ViewportDecision::Keep, commit)
             }

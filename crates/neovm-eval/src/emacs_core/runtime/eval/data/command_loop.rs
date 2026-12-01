@@ -63,6 +63,10 @@ impl PresentedInteractions {
         id
     }
 
+    pub fn last_issued(&self) -> u64 {
+        self.next_presentation.saturating_sub(1)
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn register_mouse_target(
         &mut self,
@@ -436,6 +440,36 @@ pub(crate) enum MouseEventPayload {
     Drag { start: Value, end: Value },
     /// `(HEAD POSITION COUNT)` for a double/triple click.
     WithClickCount { position: Value, count: u32 },
+}
+
+/// Frame-pixel bounding box of the last glyph reported by `mouse-movement`,
+/// stored on the frame it belongs to (GNU keeps it per display with
+/// `last_mouse_glyph_frame`; the frame stands in for that pointer, and it
+/// lives outside `Context` so the JIT-pinned `Context` layout is unchanged).
+///
+/// Matches GNU Emacs `dpyinfo->last_mouse_glyph` (`src/pgtkterm.c:5929-5944`,
+/// `src/xdisp.c:2789-2820`): while `mouse-fine-grained-tracking` and
+/// `window-resize-pixelwise` are nil, pointer motion remaining inside this box
+/// on the same frame updates `mouse-pixel-position` without
+/// generating redundant `(mouse-movement ...)` events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastMouseMotionGlyph {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl LastMouseMotionGlyph {
+    /// GNU forgets the glyph only on a button event, on leaving or unmapping
+    /// the frame, or on motion over another frame (xterm.c:14740-14773,
+    /// 20938, 21953), never on redisplay, so a redrawn frame keeps it.
+    pub fn contains(self, px: i64, py: i64) -> bool {
+        px >= self.x
+            && px < self.x.saturating_add(self.width.max(1))
+            && py >= self.y
+            && py < self.y.saturating_add(self.height.max(1))
+    }
 }
 
 impl KBoard {
@@ -1159,12 +1193,28 @@ impl KeyboardRuntime {
         self.kboard.set_input_decode_map(map);
     }
 
+    pub(crate) fn set_terminal_input_decode_map(&mut self, terminal_id: u64, map: Value) {
+        if self.active_terminal_id == terminal_id {
+            self.kboard.set_input_decode_map(map);
+        } else if let Some(kboard) = self.parked_kboards.get_mut(&terminal_id) {
+            kboard.set_input_decode_map(map);
+        }
+    }
+
     pub fn input_decode_map(&self) -> Value {
         self.kboard.input_decode_map()
     }
 
     pub(crate) fn set_local_function_key_map(&mut self, map: Value) {
         self.kboard.set_local_function_key_map(map);
+    }
+
+    pub(crate) fn set_terminal_local_function_key_map(&mut self, terminal_id: u64, map: Value) {
+        if self.active_terminal_id == terminal_id {
+            self.kboard.set_local_function_key_map(map);
+        } else if let Some(kboard) = self.parked_kboards.get_mut(&terminal_id) {
+            kboard.set_local_function_key_map(map);
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1215,21 +1265,63 @@ impl KeyboardRuntime {
     }
 
     pub(crate) fn push_key_sequence_input_event(&mut self, event: Value) {
+        let was_empty = self.kboard.current_key_sequence.raw_events().is_empty();
         self.kboard.current_key_sequence.push_input_event(event);
+        if was_empty {
+            self.kboard.command_keys.clear();
+        }
+        self.kboard.command_keys.push(event);
+        self.kboard.raw_command_keys = self.kboard.current_key_sequence.raw_events().to_vec();
     }
 
     pub(crate) fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
+        let old_translated = self.kboard.current_key_sequence.translated_events();
+        if events == old_translated {
+            return;
+        }
+        // Preserve any prefix elements that diverged from `translated_events`
+        // only because of mouse modifier fallback (`double-down-mouse-1` ->
+        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
+        let shared_prefix = old_translated
+            .iter()
+            .zip(events.iter())
+            .take_while(|(old, new)| old == new)
+            .count()
+            .min(self.kboard.command_keys.len());
+        self.kboard.command_keys.truncate(shared_prefix);
+        self.kboard
+            .command_keys
+            .extend_from_slice(&events[shared_prefix..]);
+        self.kboard
+            .current_key_sequence
+            .replace_translated_events(events);
+    }
+
+    /// Replace only `keybuf` (`translated_events`) after mouse modifier
+    /// reduction (`double`/`triple`/`drag` -> simpler click), keeping
+    /// `command_keys` (`this-command-keys-vector` / `(interactive "e")`)
+    /// unstripped as in GNU `read_key_sequence` (`src/keyboard.c:11654-11673`).
+    pub(crate) fn rewrite_key_sequence_mouse_fallback(&mut self, events: Vec<Value>) {
         self.kboard
             .current_key_sequence
             .replace_translated_events(events);
     }
 
     pub(crate) fn rewrite_key_sequence_events(&mut self, events: Vec<Value>) {
+        self.kboard.command_keys = events.clone();
+        self.kboard.raw_command_keys = events.clone();
         self.kboard.current_key_sequence.replace_events(events);
     }
 
     pub(crate) fn key_sequence_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
         self.kboard.current_key_sequence.snapshot()
+    }
+
+    pub(crate) fn command_keys_snapshot(&self) -> (Vec<Value>, Vec<Value>) {
+        (
+            self.kboard.command_keys.clone(),
+            self.kboard.current_key_sequence.raw_events().to_vec(),
+        )
     }
 
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
