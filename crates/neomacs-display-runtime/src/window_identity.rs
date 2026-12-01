@@ -67,25 +67,70 @@ pub(crate) const NEOMACS_APPLICATION: ApplicationIdentity = ApplicationIdentity 
     icon_name: IconName(env!("NEOMACS_GENERATED_ICON_NAME")),
 };
 
+/// Session-level graphical window identity derived from GNU's
+/// `x-resource-name` (`--name`/`-name`, defaulting to the packaged app ID
+/// `"neomacs"`) and `x-resource-class` (defaulting to `"Emacs"`).
+///
+/// Matches GNU Emacs 31.1 (`src/xterm.c:30687-30719`,
+/// `src/pgtkterm.c:7115-7141`, `src/xfns.c:4329-4331, 4550-4552`,
+/// `src/frame.c:7396-7418`):
+/// - Wayland: `instance` becomes `xdg_toplevel.app_id`.
+/// - X11: `WM_CLASS(STRING) = "<instance>", "<class>"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowIdentity {
+    pub instance: String,
+    pub class: String,
+}
+
+impl WindowIdentity {
+    pub fn new(instance: impl Into<String>, class: impl Into<String>) -> Self {
+        Self {
+            instance: instance.into(),
+            class: class.into(),
+        }
+    }
+}
+
+impl Default for WindowIdentity {
+    fn default() -> Self {
+        #[cfg(target_os = "linux")]
+        let instance = NEOMACS_APPLICATION.app_id().as_str().to_owned();
+        #[cfg(not(target_os = "linux"))]
+        let instance = "neomacs".to_owned();
+        Self {
+            instance,
+            class: "Emacs".to_owned(),
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     event_loop: &dyn winit::event_loop::ActiveEventLoop,
+    identity: &WindowIdentity,
 ) -> WindowAttributes {
     use winit::platform::wayland::ActiveEventLoopExtWayland;
-    linux_window_identity(attrs, event_loop.is_wayland())
+    linux_window_identity(attrs, event_loop.is_wayland(), identity)
 }
 
 #[cfg(target_os = "linux")]
-fn linux_window_identity(attrs: WindowAttributes, wayland: bool) -> WindowAttributes {
-    let name = NEOMACS_APPLICATION.app_id().as_str();
+fn linux_window_identity(
+    attrs: WindowAttributes,
+    wayland: bool,
+    identity: &WindowIdentity,
+) -> WindowAttributes {
     if wayland {
+        // winit-wayland passes `general` to `xdg_toplevel.set_app_id`.
         attrs.with_platform_attributes(Box::new(
-            winit::platform::wayland::WindowAttributesWayland::default().with_name(name, name),
+            winit::platform::wayland::WindowAttributesWayland::default()
+                .with_name(identity.instance.clone(), identity.instance.clone()),
         ))
     } else {
+        // winit-x11 writes `WM_CLASS(STRING) = "<instance>", "<general>"`.
         attrs.with_platform_attributes(Box::new(
-            winit::platform::x11::WindowAttributesX11::default().with_name(name, name),
+            winit::platform::x11::WindowAttributesX11::default()
+                .with_name(identity.class.clone(), identity.instance.clone()),
         ))
     }
 }
@@ -94,6 +139,7 @@ fn linux_window_identity(attrs: WindowAttributes, wayland: bool) -> WindowAttrib
 pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
+    _identity: &WindowIdentity,
 ) -> WindowAttributes {
     // Lisp's mouse-wheel-scroll-amount owns lines per detent. Request wheel
     // units so a system multiplier is not applied a second time by mwheel.el.
@@ -108,6 +154,7 @@ pub(crate) fn apply_platform_window_identity(
 pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
+    _identity: &WindowIdentity,
 ) -> WindowAttributes {
     attrs
 }

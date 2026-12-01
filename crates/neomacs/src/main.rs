@@ -1562,6 +1562,10 @@ struct GuiStartupParameters {
     /// published.  Held here like the rest of `pending_request`, so a frame
     /// abandoned before publication leaves nothing for a later one to inherit.
     pending_position: Option<(i32, i32)>,
+    /// Session-level graphical window identity (`x-resource-name` /
+    /// `x-resource-class`) captured when `x-open-connection` initializes the
+    /// display connection.
+    window_identity: Option<neomacs_display_runtime::render_thread::WindowIdentity>,
 }
 
 #[derive(Clone)]
@@ -2006,6 +2010,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 },
                 visibility: request.visibility.into(),
                 decorated: request.decorated,
+                window_identity: startup.window_identity.clone().unwrap_or_default(),
             },
         )
     }
@@ -2059,6 +2064,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
     fn set_gui_resource_database(&mut self, resources: &str) {
         self.resources.set_database(resources);
+    }
+
+    fn set_gui_window_identity(&mut self, instance: &str, class: &str) {
+        // Match GNU GTK3 (`src/xterm.c:30681`, `src/pgtkterm.c:7109`): only
+        // the initial graphical display connection establishes the session's
+        // `prgname` / `WM_CLASS` / Wayland `app_id`.
+        if let Some(startup) = self.gui_startup.as_mut()
+            && startup.window_identity.is_none()
+        {
+            startup.window_identity = Some(
+                neomacs_display_runtime::render_thread::WindowIdentity::new(instance, class),
+            );
+        }
     }
 
     fn gui_resource(
@@ -5000,6 +5018,7 @@ fn run_gui_evaluator_worker(
             primary_frame: Arc::clone(&primary_frame),
             pending_request: None,
             pending_position: None,
+            window_identity: None,
         }),
         last_window_titles: Mutex::new(HashMap::new()),
         last_geometry_hints: Mutex::new(HashMap::new()),

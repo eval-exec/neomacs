@@ -423,6 +423,11 @@ pub trait DisplayHost {
     fn ns_show_panel(&mut self, _panel: neomacs_display_protocol::NsPanelKind) {}
     fn set_gui_resource_database(&mut self, _resources: &str) {}
 
+    /// Record the session's graphical window identity (`x-resource-name` /
+    /// `x-resource-class`) established by `x-open-connection` (GNU
+    /// `x_term_init` / `pgtk_term_init`).
+    fn set_gui_window_identity(&mut self, _instance: &str, _class: &str) {}
+
     /// Return the identity of the graphical connection hosted by this process.
     /// `Ok(None)` means no graphical connection is hosted, so a daemon refuses
     /// graphical frame requests. An error rejects an unsupported display name.

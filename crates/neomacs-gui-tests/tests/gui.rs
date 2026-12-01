@@ -178,6 +178,8 @@ mod cursor_focus_gui_oracle;
 mod frame_cursor_type_gui_oracle;
 #[path = "frame_native_title_gui_oracle.rs"]
 mod frame_native_title_gui_oracle;
+#[path = "window_identity_gui_oracle.rs"]
+mod window_identity_gui_oracle;
 
 #[path = "drag_selection_motion_gui_oracle.rs"]
 mod drag_selection_motion_gui_oracle;

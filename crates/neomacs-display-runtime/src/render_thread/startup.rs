@@ -33,11 +33,12 @@ impl InitialWindowSize {
 
 /// Final logical intent for a native window that has not been allocated yet.
 /// Geometry observations may change size without resetting visibility or chrome.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct InitialWindowPreparation {
     pub size: InitialWindowSize,
     pub visibility: crate::thread_comm::WindowVisibility,
     pub decorated: bool,
+    pub window_identity: crate::window_identity::WindowIdentity,
 }
 
 /// Consuming preparation reply. Success, failure and unwind all wake the native
@@ -364,6 +365,8 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
             {
                 let mut app = Box::new(create(preparation.size));
                 app.startup_commands.append(&mut commands.0);
+                app.frame_windows
+                    .set_window_identity(preparation.window_identity);
                 let primary = app
                     .frame_windows
                     .primary_window_mut()

@@ -2340,6 +2340,8 @@ pub(crate) struct GuiFrameWindowManager {
     /// The NS modifier policy's Option rewrite shape, applied to every live
     /// window and to windows opened later (issue #442).
     pub(super) option_as_alt: neomacs_display_protocol::OptionAsAltShape,
+    /// Session-level graphical window identity (Wayland `app_id`, X11 `WM_CLASS`).
+    window_identity: crate::window_identity::WindowIdentity,
 }
 
 /// A request to create a new OS window.
@@ -2370,7 +2372,16 @@ impl GuiFrameWindowManager {
             chrome_defaults: WindowChrome::default(),
             fps_enabled: false,
             option_as_alt: neomacs_display_protocol::OptionAsAltShape::Both,
+            window_identity: crate::window_identity::WindowIdentity::default(),
         }
+    }
+
+    pub(super) fn set_window_identity(&mut self, identity: crate::window_identity::WindowIdentity) {
+        self.window_identity = identity;
+    }
+
+    pub(super) fn window_identity(&self) -> &crate::window_identity::WindowIdentity {
+        &self.window_identity
     }
 
     pub(super) fn set_font_raster_options(
@@ -2694,7 +2705,11 @@ impl GuiFrameWindowManager {
                 attrs,
                 self.chrome_defaults.decorations_enabled,
             );
-            let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
+            let attrs = crate::window_identity::apply_platform_window_identity(
+                attrs,
+                event_loop,
+                &self.window_identity,
+            );
 
             match event_loop.create_window(attrs) {
                 Ok(window) => {

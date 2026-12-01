@@ -1886,6 +1886,105 @@ fn x_open_connection_arity_errors() {
 }
 
 #[test]
+fn x_open_connection_publishes_gnu_window_identity_for_x11_and_wayland() {
+    crate::test_utils::init_test_tracing();
+
+    struct IdentityRecordingHost {
+        identity: GraphicalDisplayIdentity,
+        recorded: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl DisplayHost for IdentityRecordingHost {
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<GraphicalDisplayIdentity>, String> {
+            if display.is_some_and(|d| d != self.identity.terminal_name()) {
+                return Err("refused".to_owned());
+            }
+            Ok(Some(self.identity.clone()))
+        }
+
+        fn set_gui_window_identity(&mut self, instance: &str, class: &str) {
+            self.recorded
+                .lock()
+                .unwrap()
+                .push((instance.to_owned(), class.to_owned()));
+        }
+
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    // X11 validates `x-resource-name` via GNU `validate_x_resource_name`
+    // (`src/xfns.c:7651`, `src/frame.c:6179-6242`).
+    for (raw_name, expected_instance) in [
+        (Some("scratch-emacs"), "scratch-emacs"),
+        (Some("my.dot*name"), "my_dot_name"),
+        (Some("..."), "emacs"),
+        (Some(""), ""),
+        (None, "emacs"),
+    ] {
+        let mut eval = x_open_connection_test_context();
+        if let Some(name) = raw_name {
+            eval.set_variable("x-resource-name", Value::string(name));
+        } else {
+            eval.set_variable("x-resource-name", Value::NIL);
+        }
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        eval.set_display_host(Box::new(IdentityRecordingHost {
+            identity: GraphicalDisplayIdentity::named(GraphicalBackend::X11, ":42").unwrap(),
+            recorded: Arc::clone(&recorded),
+        }));
+        assert!(
+            builtin_x_open_connection(&mut eval, vec![Value::string(":42")])
+                .unwrap()
+                .is_nil()
+        );
+        assert_eq!(
+            recorded.lock().unwrap().as_slice(),
+            &[(expected_instance.to_owned(), "Emacs".to_owned())]
+        );
+        assert_eq!(
+            display_string_text(&eval.eval_str("x-resource-name").unwrap()).as_deref(),
+            Some(expected_instance)
+        );
+    }
+
+    // Wayland / PGTK passes `x-resource-name` directly without replacing dots
+    // (GNU `src/pgtkfns.c:2145`), preserving reverse-DNS `app_id` values.
+    for raw_name in ["scratch-emacs", "org.example.scratch"] {
+        let mut eval = x_open_connection_test_context();
+        eval.set_variable("x-resource-name", Value::string(raw_name));
+        eval.set_variable("x-resource-class", Value::string("CustomClass"));
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        eval.set_display_host(Box::new(IdentityRecordingHost {
+            identity: GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-7")
+                .unwrap(),
+            recorded: Arc::clone(&recorded),
+        }));
+        assert!(
+            builtin_x_open_connection(&mut eval, vec![Value::string("wayland-7")])
+                .unwrap()
+                .is_nil()
+        );
+        assert_eq!(
+            recorded.lock().unwrap().as_slice(),
+            &[(raw_name.to_owned(), "CustomClass".to_owned())]
+        );
+        assert_eq!(
+            display_string_text(&eval.eval_str("x-resource-name").unwrap()).as_deref(),
+            Some(raw_name)
+        );
+    }
+}
+
+#[test]
 fn x_close_connection_argument_shape_errors() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());

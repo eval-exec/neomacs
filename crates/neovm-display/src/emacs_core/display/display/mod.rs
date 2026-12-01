@@ -3574,26 +3574,27 @@ pub fn builtin_x_open_connection(
         } else {
             Some(requested_display.as_str())
         };
-        let admitted = match eval
+        let admitted_identity = match eval
             .display_host
             .as_ref()
             .map(|host| host.graphical_connection_identity(host_display))
         {
-            Some(Ok(Some(_))) => true,
+            Some(Ok(Some(identity))) => Some(identity),
             Some(Err(reason)) => {
                 tracing::debug!(%requested_display, %reason, "x-open-connection host refused admission");
-                false
+                None
             }
             Some(Ok(None)) => {
                 tracing::debug!(%requested_display, "x-open-connection host has no graphical connection");
-                false
+                None
             }
             None => {
                 tracing::debug!(%requested_display, "x-open-connection has no native display host");
-                false
+                None
             }
         };
-        if admitted {
+        if let Some(identity) = admitted_identity {
+            publish_gui_window_identity(eval, identity.backend());
             if let Some(resources) = resources.as_deref()
                 && let Some(host) = eval.display_host.as_mut()
             {
@@ -3652,11 +3653,51 @@ pub(crate) fn ensure_daemon_graphical_connection(
     if super::terminal::pure::live_terminal_output_method_for_id(TERMINAL_ID)
         != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
     {
+        publish_gui_window_identity(eval, identity.backend());
         eval.initialize_graphical_terminal(identity);
         eval.set_variable("baud-rate", Value::fixnum(19200));
         eval.sync_keyboard_terminal_owner();
     }
     Ok(())
+}
+
+/// Synchronize `x-resource-name` and `x-resource-class` with the display host
+/// when opening a graphical connection.
+///
+/// Matches GNU Emacs 31.1:
+/// - X11 (`src/xfns.c:7651-7656`, `src/frame.c:6179-6242`): calls
+///   `validate_x_resource_name()`, updates `x-resource-name` and
+///   `x-resource-class`, and passes the validated instance name to
+///   `x_term_init` / `gtk_init("--name", ...)`.
+/// - Wayland / PGTK (`src/pgtkfns.c:2145`, `src/pgtkterm.c:7115-7141`): passes
+///   `x-resource-name` directly to `pgtk_term_init` / `gtk_init("--name", ...)`
+///   without replacing dots, preserving reverse-DNS Wayland `app_id`s.
+fn publish_gui_window_identity(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    backend: neomacs_display_protocol::GraphicalBackend,
+) {
+    let class = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceClass)
+        .and_then(|value| display_string_text(&value))
+        .unwrap_or_else(|| "Emacs".into());
+    if backend == neomacs_display_protocol::GraphicalBackend::X11 {
+        let raw_name = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceName)
+            .and_then(|value| display_string_text(&value));
+        let validated = match raw_name {
+            Some(name) => super::display_host::GuiResourceQuery::normalize_instance_name(&name),
+            None => "emacs".into(),
+        };
+        eval.assign("x-resource-name", Value::string(&validated));
+        eval.assign("x-resource-class", Value::string(&class));
+        if let Some(host) = eval.display_host.as_mut() {
+            host.set_gui_window_identity(&validated, &class);
+        }
+    } else if let Some(name) = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceName)
+        .and_then(|value| display_string_text(&value))
+    {
+        if let Some(host) = eval.display_host.as_mut() {
+            host.set_gui_window_identity(&name, &class);
+        }
+    }
 }
 
 /// Context-aware variant of `x-close-connection`.

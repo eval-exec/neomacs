@@ -64,6 +64,7 @@ mod ui_commands;
 mod window_commands;
 mod window_events;
 
+pub use crate::window_identity::WindowIdentity;
 #[cfg(feature = "neo-term")]
 pub use bootstrap::run_render_loop_current_thread_with_terminals;
 pub(crate) use bootstrap::{RenderExitCancellation, retire_render_command_obligations};
