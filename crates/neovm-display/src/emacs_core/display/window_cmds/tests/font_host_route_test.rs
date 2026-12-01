@@ -141,3 +141,26 @@ fn a_worker_sees_the_catalogs_error_like_main() {
         format!("(err {main})")
     );
 }
+
+/// Lead note on 1a, end to end: the scheduler delivers a quit to a worker
+/// while its routed font-size query (`font-match-p` with a float size) is
+/// waiting on main; `font-match-p` delivers the quit instead of answering.
+/// The interruption is the host service's own terminal, injected through
+/// the test-support hook (compiled only for tests and test-support).
+#[test]
+fn a_quit_during_a_workers_font_size_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let form = "(thread-join (make-thread (lambda () \
+                  (condition-case nil \
+                      (list 'answered (font-match-p (font-spec :size 12.0) (font-spec :size 16))) \
+                    (quit 'quit-delivered)))))";
+    // Control: without an interruption the worker answers.
+    assert!(eval(&mut ev, form).starts_with("(answered"));
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    // The interruption settled exactly one hop.
+    assert!(eval(&mut ev, form).starts_with("(answered"));
+}

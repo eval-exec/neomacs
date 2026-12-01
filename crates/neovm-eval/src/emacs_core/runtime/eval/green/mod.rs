@@ -687,6 +687,24 @@ impl Context {
         })
     }
 
+    /// The next host request a worker routes to main settles with a quit
+    /// (QUIT) or a closed host instead of running its host half.
+    pub(crate) fn interrupt_next_host_call_for_test(&self, quit: bool) {
+        use crate::host_effect::native_outcome::{CancelReason, NativeOutcome};
+        let outcome = if quit {
+            NativeOutcome::Interrupted(CancelReason::TargetQuit)
+        } else {
+            NativeOutcome::HostClosed
+        };
+        self.with_green_runtime(|runtime| {
+            runtime
+                .parked
+                .borrow_mut()
+                .services
+                .interrupt_next_host_call(outcome)
+        });
+    }
+
     /// Install the fixture GC handshake and forward the worker thread id.
     ///
     /// The completion sender stored on the service stays the private

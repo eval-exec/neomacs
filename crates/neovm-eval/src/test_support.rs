@@ -2517,6 +2517,25 @@ pub mod authority {
             .collect()
     }
 
+    /// Which terminal the next routed host request settles with.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum HostInterruptionForTest {
+        /// The scheduler delivers a quit to the waiting owner.
+        Quit,
+        /// The session closes under the request.
+        HostClosed,
+    }
+
+    /// FENCE: the next host request a Green worker routes to main settles
+    /// with INTERRUPTION instead of running its host half (a quit or a
+    /// closing session delivered during a live hop). Test-support only.
+    pub fn interrupt_next_host_call_for_test(ctx: &Context, interruption: HostInterruptionForTest) {
+        ctx.interrupt_next_host_call_for_test(matches!(
+            interruption,
+            HostInterruptionForTest::Quit
+        ));
+    }
+
     /// FENCE: install the fixture GC handshake. The private completion
     /// record stays in the host service; only the worker thread id is forwarded.
     pub fn install_host_fixture_completion_for_test(

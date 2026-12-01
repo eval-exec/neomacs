@@ -53,6 +53,11 @@ pub(in crate::emacs_core::eval::green) struct ServiceSession {
     driver: FixtureDriver,
     #[cfg(any(test, feature = "test-support"))]
     completion: FixtureCompletion,
+    /// Test-only: the terminal the next served host request settles with
+    /// instead of running its host half (an interruption delivered during a
+    /// live hop). Upper-crate rows reach it through test-support.
+    #[cfg(any(test, feature = "test-support"))]
+    next_interruption: Option<NativeOutcome>,
 }
 
 impl std::fmt::Debug for ServiceRuntime {
@@ -155,6 +160,8 @@ impl ServiceRuntime {
                 driver: FixtureDriver::Unavailable,
                 #[cfg(any(test, feature = "test-support"))]
                 completion: FixtureCompletion::Unavailable,
+                #[cfg(any(test, feature = "test-support"))]
+                next_interruption: None,
             }));
         }
         match self {
@@ -1101,6 +1108,15 @@ impl ServiceRuntime {
         self.session().completion = FixtureCompletion::Pending { sender, count };
     }
 
+    /// The next served host request settles with OUTCOME (test-only).
+    pub(crate) fn interrupt_next_host_call(&mut self, outcome: NativeOutcome) {
+        self.session().next_interruption = Some(outcome);
+    }
+
+    fn take_next_interruption(&mut self) -> Option<NativeOutcome> {
+        self.session().next_interruption.take()
+    }
+
     /// Called only by the test primitive after a completed exact collection.
     pub(crate) fn finish_fixture_gc(&mut self) -> Result<(), HostRootError> {
         let slot = std::mem::replace(&mut self.session().completion, FixtureCompletion::Completed);
@@ -1217,6 +1233,24 @@ pub(in crate::emacs_core::eval::green) fn serve_main_wake(
     host: Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> ServiceReturn {
     baton.enter();
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let interruption = {
+            let runtime = baton.green_runtime();
+            let Some(runtime) = runtime.as_ref() else {
+                unreachable_service()
+            };
+            runtime
+                .parked
+                .borrow_mut()
+                .services
+                .take_next_interruption()
+        };
+        if let Some(outcome) = interruption {
+            let turn = MainServiceTurn::from_main_wake(key, baton, control, receiver);
+            return turn.serve(move |_| outcome).return_to_requester(control);
+        }
+    }
     #[cfg(test)]
     {
         let driver = {
