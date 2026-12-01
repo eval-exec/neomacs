@@ -378,6 +378,13 @@ pub trait WindowDisplayContextExt {
         buffer_id: BufferId,
     ) -> Option<&WindowDisplaySnapshot>;
 
+    fn fresh_viewport_display_snapshot(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn gnu_window_accuracy(
         &self,
         frame_id: FrameId,
@@ -1059,6 +1066,30 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 symbol_properties_match = recorded.symbol_property_revision == current.symbol_property_revision,
                 "retained row freshness");
             return (recorded == &current).then_some(snapshot);
+        }
+        if let Some(recorded_modiff) = snapshot.buffer_modiff
+            && recorded_modiff != current.buffer.modified_tick
+        {
+            return None;
+        }
+        Some(snapshot)
+    }
+
+    /// Return a shared handle to retained viewport rows while every layout
+    /// input (except generic echo/chrome repaint requests) still matches.
+    fn fresh_viewport_display_snapshot(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
+        let snapshot = self
+            .frame_manager()
+            .get(frame_id)?
+            .shared_redisplay_snapshot(window_id)?;
+        if let Some(recorded) = &snapshot.layout_freshness {
+            return recorded.same_viewport_rows(&current).then_some(snapshot);
         }
         if let Some(recorded_modiff) = snapshot.buffer_modiff
             && recorded_modiff != current.buffer.modified_tick

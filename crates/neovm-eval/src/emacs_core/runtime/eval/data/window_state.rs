@@ -4290,6 +4290,17 @@ impl WindowDisplaySnapshotFreshness {
         placed.redisplay_generation = self.redisplay_generation;
         self == &placed
     }
+
+    /// Every layout input for this window's body rows matches, ignoring only
+    /// generic repaint requests (`redisplay_generation`, e.g. echo-area or
+    /// mode-line updates). `body_redisplay`, source ticks, fonts, faces,
+    /// display variables, fontification hooks, and window/frame placement must
+    /// still match.
+    pub fn same_viewport_rows(&self, current: &Self) -> bool {
+        let mut expected = current.clone();
+        expected.redisplay_generation = self.redisplay_generation;
+        self == &expected
+    }
 }
 
 impl WindowDisplaySnapshot {
@@ -6199,6 +6210,11 @@ impl Frame {
     /// presentation is renderer-active.
     pub fn redisplay_snapshot(&self, id: WindowId) -> Option<&WindowDisplaySnapshot> {
         self.redisplay_cache.get(&id).map(|snapshot| &**snapshot)
+    }
+
+    /// Shared handle to the latest completed redisplay output for WINDOW-ID.
+    pub fn shared_redisplay_snapshot(&self, id: WindowId) -> Option<Arc<WindowDisplaySnapshot>> {
+        self.redisplay_cache.get(&id).cloned()
     }
 
     /// GNU `window_from_coordinates` (src/window.c:1686-1750): the first window

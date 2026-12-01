@@ -114,6 +114,8 @@ mod issue_658_eval_buffer_shorthands;
 mod issue_660_mouse_position_in_root_frame;
 #[path = "issue_898_scroll_margin_eob.rs"]
 mod issue_898_scroll_margin_eob;
+#[path = "issue_909_scroll_line_parity.rs"]
+mod issue_909_scroll_line_parity;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]

@@ -4152,3 +4152,271 @@ fn bottom_scroll_margin_below_tall_zv_row_uses_default_line_height() {
         "blank space below a 3x-tall ZV row must count in default line height, not 3x row height"
     );
 }
+
+#[test]
+fn one_line_scroll_reuses_fresh_viewport_without_full_window_queries() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let text: String = (1..=130)
+        .map(|i| format!("static int line_{i:03}(const struct header *h, size_t idx);\n"))
+        .collect();
+    let (mut eval, frame, _buf_id, window) = incr_editing_frame(&text, 900, 1020);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   scroll-conservatively 100000
+                   scroll-step 1
+                   auto-window-vscroll t
+                   scroll-preserve-screen-position t
+                   scroll-margin 0
+                   fontification-functions
+                   (list (lambda (start)
+                           (put-text-property start (point-max) 'fontified t))))
+             (save-excursion
+               (goto-char (point-min))
+               (let ((i 0))
+                 (while (< i 60)
+                   (forward-line 2)
+                   (let ((ov (make-overlay (point) (point))))
+                     (overlay-put ov 'before-string "T: "))
+                   (setq i (+ i 1)))))
+             (goto-char (point-min))
+             (forward-line 30)
+             (set-window-point nil (point))
+             (set-window-start nil (save-excursion (forward-line -10) (point)) t))"#,
+    )
+    .unwrap();
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity);
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    // Second layout so fontified properties from pass 1 are settled in the snapshot.
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let initial_scale = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .find_window(window)
+        .unwrap()
+        .display()
+        .unwrap()
+        .glyph_matrix_row_scale
+        .current();
+
+    let recorded_scopes: Rc<RefCell<Vec<WindowLayoutQueryScope>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let scopes_sink = recorded_scopes.clone();
+    let mut query = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        scopes_sink.borrow_mut().push(scope);
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install the layout-query handler");
+
+    // 5 consecutive one-line forward scrolls must perform ZERO full-window
+    // Pixels queries and hit scroll_replay on redisplay.
+    for step in 0..5 {
+        recorded_scopes.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up 1))")
+            .unwrap();
+        let scopes = recorded_scopes.borrow().clone();
+        let pixel_queries = scopes
+            .iter()
+            .filter(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. }))
+            .count();
+        assert_eq!(
+            pixel_queries, 0,
+            "scroll-up 1 step {step} must not lay out the whole window via Pixels query: {scopes:?}"
+        );
+        assert!(
+            scopes.is_empty(),
+            "scroll-up 1 step {step} should resolve purely from the fresh viewport snapshot: {scopes:?}"
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        let stats = display.last_layout_stats();
+        assert!(
+            stats.scroll_windows == 1 || stats.prepared_windows == 1,
+            "scroll-up 1 step {step} redisplay must reuse retained rows: {stats:?}"
+        );
+        assert_eq!(stats.full_windows, 0, "scroll-up 1 step {step}: {stats:?}");
+    }
+
+    // 5 consecutive one-line backward scrolls must perform ZERO full-window
+    // Pixels queries (at most a tiny Rows query for the exposed line) and
+    // reuse retained rows on redisplay without growing glyph_matrix_row_scale.
+    for step in 0..5 {
+        recorded_scopes.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down 1))")
+            .unwrap();
+        let scopes = recorded_scopes.borrow().clone();
+        let pixel_queries = scopes
+            .iter()
+            .filter(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. }))
+            .count();
+        assert_eq!(
+            pixel_queries, 0,
+            "scroll-down 1 step {step} must not lay out the whole window via Pixels query: {scopes:?}"
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        let stats = display.last_layout_stats();
+        assert!(
+            stats.scroll_windows == 1 || stats.prepared_windows == 1,
+            "scroll-down 1 step {step} redisplay must reuse retained rows: {stats:?}"
+        );
+        assert_eq!(
+            stats.full_windows, 0,
+            "scroll-down 1 step {step}: {stats:?}"
+        );
+        let current_scale = eval
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .find_window(window)
+            .unwrap()
+            .display()
+            .unwrap()
+            .glyph_matrix_row_scale
+            .current();
+        assert_eq!(
+            current_scale, initial_scale,
+            "scroll-down 1 step {step} must not grow glyph_matrix_row_scale"
+        );
+    }
+}
+
+#[test]
+fn one_line_scroll_matches_canonical_full_query_across_policies() {
+    let run_case = |preserve: &str,
+                    margin: i64,
+                    start_line: i64,
+                    point_line: i64,
+                    point_col: i64,
+                    cmd: &str,
+                    clear_snapshot: bool|
+     -> (i64, i64) {
+        let mut text = String::new();
+        for i in 1..=120 {
+            if i == 25 {
+                // Long wrapped line.
+                text.push_str(&format!("wrapped_{i:03} {}\n", "abcdefghij ".repeat(14)));
+            } else {
+                text.push_str(&format!(
+                    "static int line_{i:03}(const struct header *h, size_t idx);\n"
+                ));
+            }
+        }
+        let (mut eval, frame, _buf_id, window) = incr_editing_frame(&text, 640, 480);
+        realize_test_gui_frame(&mut eval, frame);
+        eval.eval_str(&format!(
+            r#"(progn
+                 (setq mode-line-format nil
+                       header-line-format nil
+                       tab-line-format nil
+                       scroll-conservatively 100000
+                       scroll-step 1
+                       auto-window-vscroll t
+                       scroll-preserve-screen-position {preserve}
+                       scroll-margin {margin})
+                 (save-excursion
+                   (goto-char (point-min))
+                   (let ((i 0))
+                     (while (< i 55)
+                       (forward-line 2)
+                       (let ((ov (make-overlay (point) (point))))
+                         (overlay-put ov 'before-string "T: "))
+                       (setq i (+ i 1)))))
+                 (save-excursion
+                   (goto-char (point-min))
+                   (forward-line 28)
+                   (put-text-property (point) (line-end-position) 'face '(:height 2.0)))
+                 (goto-char (point-min))
+                 (forward-line {start_line})
+                 (set-window-start nil (point) t)
+                 (goto-char (point-min))
+                 (forward-line {point_line})
+                 (forward-char {point_col})
+                 (set-window-point nil (point)))"#
+        ))
+        .unwrap();
+
+        let mut display = crate::font::metrics::test_catalog::layout_engine();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        if clear_snapshot {
+            eval.frame_manager_mut()
+                .get_mut(frame)
+                .unwrap()
+                .remove_redisplay_snapshot(window);
+        }
+
+        let mut query = crate::font::metrics::test_catalog::query_engine();
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            match query.query_window_layout(eval, frame, window, scope) {
+                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .expect("install the layout-query handler");
+
+        eval.eval_str(&format!("(let ((noninteractive nil)) {cmd})"))
+            .unwrap();
+        let ws = eval
+            .eval_str("(window-start)")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let pt = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        (ws, pt)
+    };
+
+    for preserve in ["nil", "t", "'always"] {
+        for margin in [0, 3] {
+            for (start_line, point_line, point_col) in [
+                (20, 20, 5),
+                (20, 23, 10),
+                (20, 30, 12),
+                (20, 44, 4),
+                (20, 46, 0),
+                (24, 24, 3),
+                (25, 28, 6),
+            ] {
+                for cmd in [
+                    "(scroll-up 1)",
+                    "(scroll-down 1)",
+                    "(scroll-up 3)",
+                    "(scroll-down 3)",
+                    "(scroll-up 0)",
+                ] {
+                    let fast = run_case(
+                        preserve, margin, start_line, point_line, point_col, cmd, false,
+                    );
+                    let canonical = run_case(
+                        preserve, margin, start_line, point_line, point_col, cmd, true,
+                    );
+                    assert_eq!(
+                        fast, canonical,
+                        "mismatch for preserve={preserve} margin={margin} start={start_line} pt=({point_line},{point_col}) cmd={cmd}"
+                    );
+                }
+            }
+        }
+    }
+}

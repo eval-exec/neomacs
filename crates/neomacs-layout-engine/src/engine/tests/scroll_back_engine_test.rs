@@ -136,3 +136,96 @@ fn page_sized_backward_scroll_avoids_speculative_reuse() {
     let stats = scroll_and_compare(&mut eval, &mut engine, frame, window, buffer, 30, 38);
     assert_eq!(stats.scroll_windows, 0);
 }
+
+#[test]
+fn gui_backward_scroll_reuses_rows_without_growing_matrix_scale() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::FrameDisplayIdentity;
+
+    let _back = ScrollBackGuard::on();
+    let (mut eval, frame_id, buf_id, window) = incr_editing_frame(&LINE.repeat(120), 800, 600);
+    realize_test_gui_frame(&mut eval, frame_id);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+    eval.eval_str(
+        r#"(save-excursion
+             (goto-char (point-min))
+             (let ((i 0))
+               (while (< i 50)
+                 (forward-line 2)
+                 (let ((ov (make-overlay (point) (point))))
+                   (overlay-put ov 'before-string "T: "))
+                 (setq i (+ i 1)))))"#,
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.set_display_identity(identity);
+
+    scroll_window_to(
+        &mut eval,
+        frame_id,
+        window,
+        buf_id,
+        (30 * LINE.len()) as i64 + 1,
+        40 * LINE.len(),
+    );
+    let initial = engine.redisplay_frame_attempt(&mut eval, frame_id);
+    assert!(matches!(initial, FrameLayoutAttempt::Prepared(_)));
+    let initial_scale = eval
+        .frame_manager()
+        .get(frame_id)
+        .unwrap()
+        .find_window(window)
+        .unwrap()
+        .display()
+        .unwrap()
+        .glyph_matrix_row_scale
+        .current();
+
+    for start_line in (25..30).rev() {
+        scroll_window_to(
+            &mut eval,
+            frame_id,
+            window,
+            buf_id,
+            (start_line * LINE.len()) as i64 + 1,
+            40 * LINE.len(),
+        );
+        let attempt = engine.redisplay_frame_attempt(&mut eval, frame_id);
+        assert!(matches!(attempt, FrameLayoutAttempt::Prepared(_)));
+        let stats = engine.last_layout_stats().clone();
+        assert_eq!(
+            stats.scroll_windows, 1,
+            "start_line={start_line}: GUI backward scroll must hit scroll_replay ({stats:?})"
+        );
+        assert_eq!(
+            stats.full_windows, 0,
+            "start_line={start_line}: GUI backward scroll must not fall back to full layout ({stats:?})"
+        );
+        assert_eq!(
+            stats.relaid_body_rows, 1,
+            "start_line={start_line}: only the exposed row is walked: {stats:?}"
+        );
+        assert!(
+            stats.reused_shifted_rows > 20,
+            "start_line={start_line}: retained rows below must be shifted and reused: {stats:?}"
+        );
+        let current_scale = eval
+            .frame_manager()
+            .get(frame_id)
+            .unwrap()
+            .find_window(window)
+            .unwrap()
+            .display()
+            .unwrap()
+            .glyph_matrix_row_scale
+            .current();
+        assert_eq!(
+            current_scale, initial_scale,
+            "start_line={start_line}: backward scroll must not falsely grow glyph_matrix_row_scale"
+        );
+    }
+}

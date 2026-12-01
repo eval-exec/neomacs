@@ -8,7 +8,7 @@ use neovm_edit::buffer::{Buffer, EmacsByteLen, EmacsBytePos};
 use neovm_value::intern::WellKnown;
 use std::num::NonZeroUsize;
 
-fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsBytePos {
+pub(super) fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsBytePos {
     let region = buffer.accessible_emacs_byte_region();
     let raw_line_start = |position| {
         buffer
@@ -143,6 +143,15 @@ pub(super) fn resolve(
     window: WindowId,
     request: MotionRequest,
 ) -> Result<Option<MeasuredMotion>, Flow> {
+    Ok(resolve_with_snapshot(eval, frame, window, request)?.map(|(motion, _)| motion))
+}
+
+pub(super) fn resolve_with_snapshot(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    request: MotionRequest,
+) -> Result<Option<(MeasuredMotion, WindowDisplaySnapshot)>, Flow> {
     let Some(buffer) = eval.edit.buffers.get(request.buffer) else {
         return Ok(None);
     };
@@ -168,7 +177,7 @@ pub(super) fn resolve(
         if let Some(motion) =
             vertical_motion_on_rows(&snapshot, request, accessible, wrap).settled()
         {
-            return Ok(Some(motion));
+            return Ok(Some((motion, snapshot)));
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.

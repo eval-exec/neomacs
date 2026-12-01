@@ -228,6 +228,18 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             return BufferSourceVisibleLoopOutcome::QueryTargetReached;
         }
 
+        // Edit-sync and backward-scroll walks stop at the synchronized row
+        // boundary via `exhaust_rows(max_rows)`. That intentional stop is not
+        // a glyph-matrix capacity overflow and must not grow
+        // `glyph_matrix_row_scale` or fail an artificial sync horizon check.
+        if self
+            .source_render
+            .output_render()
+            .with_output_target_parts(|mut output, _, _| output.builder().has_edit_sync_reached())
+        {
+            return BufferSourceVisibleLoopOutcome::Complete;
+        }
+
         // A row-count limit can stop the loop exactly before the next desired
         // matrix row. Only a still-visible row with actual source/EOB work is
         // a capacity overflow; an acquisition horizon is a separate outcome.
@@ -246,20 +258,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             text.len(),
             self.progress.charpos(),
         ) {
-            // An artificial byte boundary is never a semantic EOB. Accept it
-            // only if the genuine row transition recorded exact sync first;
-            // otherwise retry before the EOB prelude or tail runs.
-            let synchronized =
-                self.source_render
-                    .output_render()
-                    .with_output_target_parts(|mut output, _, _| {
-                        output.builder().has_edit_sync_reached()
-                    });
-            return if synchronized {
-                BufferSourceVisibleLoopOutcome::Complete
-            } else {
-                BufferSourceVisibleLoopOutcome::SyncHorizonExhausted
-            };
+            return BufferSourceVisibleLoopOutcome::SyncHorizonExhausted;
         }
 
         // A query's acquisition limit is not ZV. Do not emit the EOB
