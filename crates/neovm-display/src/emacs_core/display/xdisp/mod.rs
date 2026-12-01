@@ -13271,10 +13271,14 @@ fn make_chrome_line_position(
 /// The list is four elements long, which is what makes `posn-actual-col-row`
 /// nil (it is `(nth 6 ...)`, lisp/subr.el:2103-2116) while `posn-col-row`
 /// still answers, because that one is derived from `posn-x-y`.
-fn make_frame_position(frame_id: FrameId, x: i64, y: i64) -> Value {
+fn make_frame_position(frame: &crate::window::Frame, x: i64, y: i64) -> Value {
+    let area = frame
+        .frame_posn_internal_border_area(x, y)
+        .map(Value::symbol)
+        .unwrap_or(Value::NIL);
     Value::list(vec![
-        Value::make_frame(frame_id.0),
-        Value::NIL,
+        Value::make_frame(frame.id.0),
+        area,
         Value::cons(Value::fixnum(x), Value::fixnum(y)),
         Value::fixnum(0),
     ])
@@ -13345,7 +13349,7 @@ fn posn_at_x_y_impl(
         };
 
         let Some(hit) = frame.coordinate_hit_with(frame_x, frame_y, None) else {
-            return Ok(make_frame_position(fid, frame_x, frame_y));
+            return Ok(make_frame_position(frame, frame_x, frame_y));
         };
 
         return match hit.coordinate {
@@ -13472,8 +13476,23 @@ fn posn_at_x_y_impl(
     let Some(hit) =
         frame.coordinate_hit_with(frame_x, frame_y, computed.map(|snapshot| (wid, snapshot)))
     else {
-        return Ok(make_frame_position(fid, frame_x, frame_y));
+        return Ok(make_frame_position(frame, frame_x, frame_y));
     };
+    if frame.effective_window_system().is_none()
+        && let Some((child_id, border_part)) = eval
+            .frame_manager()
+            .tty_child_frame_border_position(fid, frame_x, frame_y)
+    {
+        return Ok(Value::list(vec![
+            Value::make_frame(child_id.0),
+            border_part
+                .area_symbol()
+                .map(Value::symbol)
+                .unwrap_or(Value::NIL),
+            Value::cons(Value::fixnum(0), Value::fixnum(0)),
+            Value::fixnum(0),
+        ]));
+    }
 
     match hit.coordinate {
         crate::window::WindowCoordinate::ChromeLine {

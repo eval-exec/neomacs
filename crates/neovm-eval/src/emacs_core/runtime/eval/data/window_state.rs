@@ -6894,6 +6894,66 @@ impl FrameManager {
         Some(current)
     }
 
+    /// Classify a coordinate `(mx, my)` on a TTY root frame that lands on the
+    /// 1-cell decoration border immediately outside a decorated TTY child frame
+    /// with `drag-internal-border` non-nil.
+    ///
+    /// Mirrors GNU `make_lispy_tty_position` (`src/keyboard.c:5713-5775`) and
+    /// its call guard (`src/keyboard.c:5856-5861`).
+    pub fn tty_child_frame_border_position(
+        &self,
+        frame_id: FrameId,
+        mx: i64,
+        my: i64,
+    ) -> Option<(FrameId, InternalBorderPart)> {
+        let frame = self.frames.get(&frame_id)?;
+        if frame.effective_window_system().is_some() {
+            return None;
+        }
+        let root_id = self.root_frame_id(frame_id)?;
+        let has_tty_child_context = frame.is_tty_child_frame()
+            || self
+                .frames_in_reverse_z_order(root_id, RenderFrameVisibility::VisibleOnly)
+                .len()
+                > 1;
+        if !has_tty_child_context {
+            return None;
+        }
+        for candidate_id in self.frame_list() {
+            if candidate_id == root_id || self.root_frame_id(candidate_id) != Some(root_id) {
+                continue;
+            }
+            let Some(child) = self.frames.get(&candidate_id) else {
+                continue;
+            };
+            if child.effective_window_system().is_some()
+                || child.is_undecorated()
+                || !child.drag_internal_border()
+            {
+                continue;
+            }
+            let left = i64::from(child.left_pos);
+            let top = i64::from(child.top_pos);
+            let right = left + i64::from(child.width);
+            let bottom = top + i64::from(child.height);
+            let border_coords = if left == mx + 1 && my >= top && my <= bottom {
+                Some((-1, my - top + 1))
+            } else if right == mx && my >= top && my <= bottom {
+                Some((i64::from(child.width), my - top + 1))
+            } else if top == my + 1 && mx >= left && mx <= right {
+                Some((mx - left + 1, -1))
+            } else if bottom == my && mx >= left && mx <= right {
+                Some((mx - left + 1, i64::from(child.height)))
+            } else {
+                None
+            };
+            if let Some((ix, iy)) = border_coords {
+                return Some((candidate_id, child.internal_border_part(ix, iy)));
+            }
+        }
+        None
+    }
+
     /// Return frames with the same root as FRAME, sorted bottom-to-top.
     ///
     /// The root frame is first.  Children and descendants follow according to
@@ -8088,6 +8148,39 @@ where
     }
 }
 
+/// Part of a frame's internal border under a frame-relative coordinate.
+///
+/// Mirrors GNU Emacs `enum internal_border_part` (`src/frame.h:168-179`) and
+/// `internal_border_parts[]` (`src/keyboard.c:5647-5653`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternalBorderPart {
+    None,
+    LeftEdge,
+    TopLeftCorner,
+    TopEdge,
+    TopRightCorner,
+    RightEdge,
+    BottomRightCorner,
+    BottomEdge,
+    BottomLeftCorner,
+}
+
+impl InternalBorderPart {
+    pub const fn area_symbol(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::LeftEdge => Some("left-edge"),
+            Self::TopLeftCorner => Some("top-left-corner"),
+            Self::TopEdge => Some("top-edge"),
+            Self::TopRightCorner => Some("top-right-corner"),
+            Self::RightEdge => Some("right-edge"),
+            Self::BottomRightCorner => Some("bottom-right-corner"),
+            Self::BottomEdge => Some("bottom-edge"),
+            Self::BottomLeftCorner => Some("bottom-left-corner"),
+        }
+    }
+}
+
 // --- E5-K2 data accessors (stage-4 W2/E5) ---
 
 impl Frame {
@@ -8102,6 +8195,113 @@ impl Frame {
         }
         self.nonnegative_frame_parameter_int(FrameParam::InternalBorderWidth)
             .unwrap_or(0)
+    }
+
+    pub fn drag_internal_border(&self) -> bool {
+        self.parameter_key(FrameParamKey::Unknown(neovm_value::intern::intern(
+            "drag-internal-border",
+        )))
+        .is_some_and(|value| value.is_truthy())
+    }
+
+    pub fn is_tty_child_frame(&self) -> bool {
+        self.effective_window_system().is_none() && self.parent_frame.as_frame_id().is_some()
+    }
+
+    pub fn is_undecorated(&self) -> bool {
+        self.known_parameter(FrameParam::Undecorated)
+            .is_some_and(|value| value.is_truthy())
+    }
+
+    /// Classify `(x, y)` relative to this frame into an internal border edge or
+    /// corner, matching GNU `frame_internal_border_part` (`src/frame.c:3192-3266`).
+    pub fn internal_border_part(&self, x: i64, y: i64) -> InternalBorderPart {
+        let ibw = self.internal_border_width();
+        let border = if ibw > 0 {
+            ibw
+        } else if self.is_tty_child_frame() && !self.is_undecorated() {
+            1
+        } else {
+            0
+        };
+        if border <= 0 {
+            return InternalBorderPart::None;
+        }
+        let external_top = if self.displays_chrome {
+            i64::from(self.external_bar_height())
+        } else {
+            0
+        };
+        let y = y - external_top;
+        let width = i64::from(self.width);
+        let height = i64::from(self.height).saturating_sub(external_top);
+        let offset = (self.char_height.max(1.0).round() as i64).max(border);
+
+        if offset < x && x < width - offset {
+            if 0 <= y && y <= border {
+                InternalBorderPart::TopEdge
+            } else if height - border <= y && y <= height {
+                InternalBorderPart::BottomEdge
+            } else {
+                InternalBorderPart::None
+            }
+        } else if offset < y && y < height - offset {
+            if 0 <= x && x <= border {
+                InternalBorderPart::LeftEdge
+            } else if width - border <= x && x <= width {
+                InternalBorderPart::RightEdge
+            } else {
+                InternalBorderPart::None
+            }
+        } else {
+            let half_width = width / 2;
+            let half_height = height / 2;
+            if 0 <= x && x <= border {
+                if 0 <= y && y <= half_height {
+                    InternalBorderPart::TopLeftCorner
+                } else if half_height < y && y <= height {
+                    InternalBorderPart::BottomLeftCorner
+                } else {
+                    InternalBorderPart::None
+                }
+            } else if width - border <= x && x <= width {
+                if 0 <= y && y <= half_height {
+                    InternalBorderPart::TopRightCorner
+                } else if half_height < y && y <= height {
+                    InternalBorderPart::BottomRightCorner
+                } else {
+                    InternalBorderPart::None
+                }
+            } else if 0 <= y && y <= border {
+                if 0 <= x && x <= half_width {
+                    InternalBorderPart::TopLeftCorner
+                } else if half_width < x && x <= width {
+                    InternalBorderPart::TopRightCorner
+                } else {
+                    InternalBorderPart::None
+                }
+            } else if height - border <= y && y <= height {
+                if 0 <= x && x <= half_width {
+                    InternalBorderPart::BottomLeftCorner
+                } else if half_width < x && x <= width {
+                    InternalBorderPart::BottomRightCorner
+                } else {
+                    InternalBorderPart::None
+                }
+            } else {
+                InternalBorderPart::None
+            }
+        }
+    }
+
+    /// Internal-border area symbol for GNU `make_lispy_position`'s frame branch
+    /// (`src/keyboard.c:6066-6075`).
+    pub fn frame_posn_internal_border_area(&self, x: i64, y: i64) -> Option<&'static str> {
+        if self.internal_border_width() > 0 && self.drag_internal_border() {
+            self.internal_border_part(x, y).area_symbol()
+        } else {
+            None
+        }
     }
 
     /// Tool-bar pixels layout, native height, and `tool-bar-size` reserve.

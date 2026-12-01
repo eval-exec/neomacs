@@ -3298,3 +3298,242 @@ fn read_event_inside_execute_kbd_macro_updates_last_input_event() {
         "((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1))"
     );
 }
+
+#[test]
+fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
+    use crate::window::{
+        FrameParam, PresentedWindowRegions, WindowDisplaySnapshot, geometry::PresentationId,
+    };
+    use neomacs_display_protocol::types::Rect;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let src_buf = eval.buffer_manager_mut().create_buffer("border-src");
+    let child_buf = eval.buffer_manager_mut().create_buffer("border-child");
+    eval.buffer_manager_mut()
+        .get_mut(child_buf)
+        .unwrap()
+        .insert("child text\n");
+    let parent_id = eval
+        .frame_manager_mut()
+        .create_frame("parent-frame", 600, 400, src_buf);
+    let child_id = eval
+        .frame_manager_mut()
+        .create_frame("child-frame", 240, 108, child_buf);
+    let child_win = eval
+        .frame_manager()
+        .get(child_id)
+        .expect("child")
+        .selected_window;
+    {
+        let parent = eval.frame_manager_mut().get_mut(parent_id).unwrap();
+        parent.set_window_system(Some(Value::symbol("neo")));
+    }
+    {
+        let child = eval.frame_manager_mut().get_mut(child_id).unwrap();
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.char_width = 8.0;
+        child.char_height = 17.0;
+        child.parent_frame = Value::make_frame(parent_id.0);
+        child.set_known_parameter(FrameParam::InternalBorderWidth, Value::fixnum(4));
+        child.set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(4));
+        child.set_parameter(Value::symbol("drag-internal-border"), Value::NIL);
+        child.sync_window_area_bounds();
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            child,
+            PresentationId::new(1),
+            vec![WindowDisplaySnapshot {
+                point_rows: None,
+                window_id: child_win,
+                regions: PresentedWindowRegions {
+                    outer: Rect::new(4.0, 4.0, 232.0, 100.0),
+                    text_body: Rect::new(4.0, 4.0, 232.0, 100.0),
+                    ..PresentedWindowRegions::default()
+                },
+                ..WindowDisplaySnapshot::default()
+            }],
+        )
+        .expect("child presentation");
+    }
+
+    // drag-internal-border nil: GNU src/keyboard.c:6059-6093 returns a 4-element
+    // frame posn (CHILD-FRAME nil (X . Y) 0) with no window and no area symbol.
+    let mv_nodrag = eval.make_lispy_movement(120.0, 0.0, child_id.0);
+    let mv_parts = neovm_value::value::list_to_vec(&mv_nodrag).expect("movement event");
+    assert_eq!(mv_parts[0].as_bare_symbol_name(), Some("mouse-movement"));
+    let posn = neovm_value::value::list_to_vec(&mv_parts[1]).expect("frame posn");
+    assert_eq!(
+        posn.len(),
+        4,
+        "GNU make_lispy_position frame branch returns 4-element posn: {}",
+        crate::emacs_core::print::print_value(&mv_parts[1])
+    );
+    assert_eq!(posn[0], Value::make_frame(child_id.0));
+    assert!(posn[1].is_nil());
+    assert_eq!(posn[2], Value::cons(Value::fixnum(120), Value::fixnum(0)));
+
+    // drag-internal-border t: GNU src/keyboard.c:6066-6075 + src/frame.c:3192-3266
+    // fills slot 1 with the exact internal-border part symbol on every edge/corner.
+    eval.frame_manager_mut()
+        .get_mut(child_id)
+        .unwrap()
+        .set_parameter(Value::symbol("drag-internal-border"), Value::T);
+
+    for (x, y, expected_area) in [
+        (0.0, 0.0, "top-left-corner"),
+        (120.0, 0.0, "top-edge"),
+        (120.0, 3.0, "top-edge"),
+        (239.0, 0.0, "top-right-corner"),
+        (0.0, 54.0, "left-edge"),
+        (239.0, 54.0, "right-edge"),
+        (0.0, 107.0, "bottom-left-corner"),
+        (120.0, 107.0, "bottom-edge"),
+        (239.0, 107.0, "bottom-right-corner"),
+    ] {
+        let mv = eval.make_lispy_movement(x, y, child_id.0);
+        let parts = neovm_value::value::list_to_vec(&mv).expect("movement event");
+        let posn = neovm_value::value::list_to_vec(&parts[1]).expect("frame posn");
+        assert_eq!(posn.len(), 4, "({x}, {y}) expected 4-element frame posn");
+        assert_eq!(posn[0], Value::make_frame(child_id.0), "({x}, {y}) frame");
+        assert_eq!(
+            posn[1].as_bare_symbol_name(),
+            Some(expected_area),
+            "({x}, {y}) border part"
+        );
+        assert_eq!(
+            posn[2],
+            Value::cons(Value::fixnum(x as i64), Value::fixnum(y as i64)),
+            "({x}, {y}) coords"
+        );
+    }
+
+    // End-to-end InputEvent::MouseMove with track-mouse = t delivers the same
+    // 4-element frame posn with internal-border part symbol.
+    eval.set_variable("track-mouse", Value::T);
+    let dispatched = eval
+        .handle_read_char_input_event(
+            InputEvent::MouseMove {
+                x: 120.0,
+                y: 0.0,
+                modifiers: Modifiers::none(),
+                target_frame_id: child_id.0,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("mouse-move conversion")
+        .expect("mouse-move event");
+    let dispatched_parts = neovm_value::value::list_to_vec(&dispatched).expect("event list");
+    assert_eq!(
+        dispatched_parts[0].as_bare_symbol_name(),
+        Some("mouse-movement")
+    );
+    let dispatched_posn = neovm_value::value::list_to_vec(&dispatched_parts[1]).expect("posn");
+    assert_eq!(dispatched_posn.len(), 4);
+    assert_eq!(dispatched_posn[0], Value::make_frame(child_id.0));
+    assert_eq!(dispatched_posn[1].as_bare_symbol_name(), Some("top-edge"));
+
+    // child-frame-border-width takes precedence over internal-border-width
+    // (GNU FRAME_INTERNAL_BORDER_WIDTH, src/frame.h:1621-1628).
+    eval.frame_manager_mut()
+        .get_mut(child_id)
+        .unwrap()
+        .set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(0));
+    let mv_zero_cfbw = eval.make_lispy_movement(120.0, 0.0, child_id.0);
+    let posn_zero_cfbw = neovm_value::value::list_to_vec(
+        &neovm_value::value::list_to_vec(&mv_zero_cfbw).unwrap()[1],
+    )
+    .unwrap();
+    assert_eq!(posn_zero_cfbw.len(), 4);
+    assert_eq!(posn_zero_cfbw[0], Value::make_frame(child_id.0));
+    assert!(
+        posn_zero_cfbw[1].is_nil(),
+        "child-frame-border-width 0 suppresses internal border part"
+    );
+
+    // Small child frame (width/height < 2 * offset): GNU src/frame.c:3226-3263
+    // prefers corner parts split at half_width / half_height.
+    let small_child = eval
+        .frame_manager_mut()
+        .create_frame("small-child", 24, 24, child_buf);
+    {
+        let child = eval.frame_manager_mut().get_mut(small_child).unwrap();
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.char_width = 8.0;
+        child.char_height = 17.0;
+        child.parent_frame = Value::make_frame(parent_id.0);
+        child.set_known_parameter(FrameParam::InternalBorderWidth, Value::fixnum(4));
+        child.set_parameter(Value::symbol("drag-internal-border"), Value::T);
+        child.sync_window_area_bounds();
+    }
+    for (x, y, expected) in [
+        (10.0, 0.0, "top-left-corner"),
+        (14.0, 0.0, "top-right-corner"),
+        (10.0, 23.0, "bottom-left-corner"),
+        (14.0, 23.0, "bottom-right-corner"),
+    ] {
+        let mv = eval.make_lispy_movement(x, y, small_child.0);
+        let posn =
+            neovm_value::value::list_to_vec(&neovm_value::value::list_to_vec(&mv).unwrap()[1])
+                .unwrap();
+        assert_eq!(posn.len(), 4);
+        assert_eq!(posn[0], Value::make_frame(small_child.0));
+        assert_eq!(
+            posn[1].as_bare_symbol_name(),
+            Some(expected),
+            "small frame ({x}, {y})"
+        );
+    }
+
+    // TTY child-frame external border (GNU src/keyboard.c:5713-5775):
+    // when a coordinate on a TTY root frame sits on the 1-cell border immediately
+    // outside a decorated TTY child frame with drag-internal-border non-nil,
+    // posn-window is the child frame and posn-area is the border part symbol.
+    let tty_parent = eval
+        .frame_manager_mut()
+        .create_frame("tty-parent", 80, 24, src_buf);
+    let tty_child = eval
+        .frame_manager_mut()
+        .create_frame("tty-child", 20, 10, child_buf);
+    {
+        let parent = eval.frame_manager_mut().get_mut(tty_parent).unwrap();
+        parent.set_window_system(None);
+        parent.char_width = 1.0;
+        parent.char_height = 1.0;
+        parent.sync_window_area_bounds();
+    }
+    {
+        let child = eval.frame_manager_mut().get_mut(tty_child).unwrap();
+        child.set_window_system(None);
+        child.char_width = 1.0;
+        child.char_height = 1.0;
+        child.parent_frame = Value::make_frame(tty_parent.0);
+        child.left_pos = 10;
+        child.top_pos = 5;
+        child.set_parameter(Value::symbol("drag-internal-border"), Value::T);
+        child.sync_window_area_bounds();
+    }
+    // Bottom edge (bottom == my == 15 -> iy = height = 10 -> bottom-edge)
+    let tty_mv_bot = eval.make_lispy_movement(15.0, 15.0, tty_parent.0);
+    let tty_bot_parts = neovm_value::value::list_to_vec(&tty_mv_bot).expect("tty bottom event");
+    let tty_bot_posn = neovm_value::value::list_to_vec(&tty_bot_parts[1]).expect("tty bottom posn");
+    assert_eq!(tty_bot_posn.len(), 4);
+    assert_eq!(tty_bot_posn[0], Value::make_frame(tty_child.0));
+    assert_eq!(tty_bot_posn[1].as_bare_symbol_name(), Some("bottom-edge"));
+
+    // Right edge (right == mx == 30 -> ix = width = 20 -> right-edge)
+    let tty_mv_right = eval.make_lispy_movement(30.0, 10.0, tty_parent.0);
+    let tty_right_parts = neovm_value::value::list_to_vec(&tty_mv_right).expect("tty right event");
+    let tty_right_posn =
+        neovm_value::value::list_to_vec(&tty_right_parts[1]).expect("tty right posn");
+    assert_eq!(tty_right_posn.len(), 4);
+    assert_eq!(tty_right_posn[0], Value::make_frame(tty_child.0));
+    assert_eq!(tty_right_posn[1].as_bare_symbol_name(), Some("right-edge"));
+
+    // Top edge (top == my + 1 -> GNU passes iy = -1 -> child frame, area nil)
+    let tty_mv_top = eval.make_lispy_movement(15.0, 4.0, tty_parent.0);
+    let tty_top_parts = neovm_value::value::list_to_vec(&tty_mv_top).expect("tty top event");
+    let tty_top_posn = neovm_value::value::list_to_vec(&tty_top_parts[1]).expect("tty top posn");
+    assert_eq!(tty_top_posn.len(), 4);
+    assert_eq!(tty_top_posn[0], Value::make_frame(tty_child.0));
+    assert!(tty_top_posn[1].is_nil());
+}

@@ -6320,6 +6320,110 @@ fn posn_at_x_y_outside_every_window_answers_the_frame() {
 }
 
 #[test]
+fn posn_at_x_y_on_child_frame_internal_border_reports_frame_and_drag_part() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let buf_id = eval.edit.buffers.current_buffer().expect("buffer").id();
+    let parent_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-border-parent", 600, 400, buf_id);
+    let child_id = eval
+        .frame_manager_mut()
+        .create_frame("xdisp-border-child", 240, 108, buf_id);
+    let child_win = eval
+        .frame_manager()
+        .get(child_id)
+        .expect("child")
+        .selected_window;
+    {
+        let parent = eval.frame_manager_mut().get_mut(parent_id).unwrap();
+        parent.set_window_system(Some(Value::symbol("neo")));
+    }
+    {
+        let child = eval.frame_manager_mut().get_mut(child_id).unwrap();
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.char_width = 8.0;
+        child.char_height = 17.0;
+        child.parent_frame = Value::make_frame(parent_id.0);
+        child.set_known_parameter(
+            crate::window::FrameParam::InternalBorderWidth,
+            Value::fixnum(4),
+        );
+        child.set_parameter(Value::symbol("child-frame-border-width"), Value::fixnum(4));
+        child.set_parameter(Value::symbol("drag-internal-border"), Value::NIL);
+        child.sync_window_area_bounds();
+        child
+            .prepare_and_activate_display_presentation_for_test(
+                crate::window::geometry::PresentationId::new(1),
+                vec![crate::window::WindowDisplaySnapshot {
+                    point_rows: None,
+                    window_id: child_win,
+                    regions: crate::window::PresentedWindowRegions {
+                        outer: neomacs_display_protocol::types::Rect::new(4.0, 4.0, 232.0, 100.0),
+                        text_body: neomacs_display_protocol::types::Rect::new(
+                            4.0, 4.0, 232.0, 100.0,
+                        ),
+                        ..crate::window::PresentedWindowRegions::default()
+                    },
+                    ..crate::window::WindowDisplaySnapshot::default()
+                }],
+            )
+            .expect("child presentation");
+    }
+
+    let p_nodrag = builtin_posn_at_x_y(
+        &mut eval,
+        vec![
+            Value::fixnum(120),
+            Value::fixnum(0),
+            Value::make_frame(child_id.0),
+        ],
+    )
+    .expect("posn-at-x-y nodrag");
+    let elems = neovm_value::value::list_to_vec(&p_nodrag).expect("list");
+    assert_eq!(elems.len(), 4);
+    assert_eq!(elems[0], Value::make_frame(child_id.0));
+    assert!(elems[1].is_nil());
+    assert_eq!(elems[2], Value::cons(Value::fixnum(120), Value::fixnum(0)));
+
+    eval.frame_manager_mut()
+        .get_mut(child_id)
+        .unwrap()
+        .set_parameter(Value::symbol("drag-internal-border"), Value::T);
+
+    for (x, y, expected) in [
+        (0, 0, "top-left-corner"),
+        (120, 0, "top-edge"),
+        (120, 3, "top-edge"),
+        (239, 0, "top-right-corner"),
+        (0, 54, "left-edge"),
+        (239, 54, "right-edge"),
+        (0, 107, "bottom-left-corner"),
+        (120, 107, "bottom-edge"),
+        (239, 107, "bottom-right-corner"),
+    ] {
+        let p = builtin_posn_at_x_y(
+            &mut eval,
+            vec![
+                Value::fixnum(x),
+                Value::fixnum(y),
+                Value::make_frame(child_id.0),
+            ],
+        )
+        .expect("posn-at-x-y drag");
+        let elems = neovm_value::value::list_to_vec(&p).expect("list");
+        assert_eq!(elems.len(), 4);
+        assert_eq!(elems[0], Value::make_frame(child_id.0));
+        assert_eq!(
+            elems[1].as_bare_symbol_name(),
+            Some(expected),
+            "({x}, {y}) expected {expected}"
+        );
+        assert_eq!(elems[2], Value::cons(Value::fixnum(x), Value::fixnum(y)));
+    }
+}
+
+#[test]
 fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_below_chrome() {
     // GNU `pos_visible_p` (`src/xdisp.c:1815-1816, 2063-2065`) reports Y
     // relative to the window's top edge (including tab-line and header-line),

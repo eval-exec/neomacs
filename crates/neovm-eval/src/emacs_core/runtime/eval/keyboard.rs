@@ -7239,6 +7239,38 @@ impl crate::emacs_core::eval::Context {
     }
 
     #[doc(hidden)]
+    /// GNU `make_lispy_position` frame branch (`src/keyboard.c:6059-6093`):
+    /// when no window owns the coordinate, return a 4-element list
+    /// `(FRAME POSN (X . Y) TIMESTAMP)` with `POSN` set to the internal-border
+    /// part symbol whenever `internal-border-width > 0` and
+    /// `drag-internal-border` is non-nil.
+    fn make_frame_mouse_position(
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+        x: i64,
+        y: i64,
+        area: Option<&'static str>,
+    ) -> Value {
+        let area = area.or_else(|| frame.frame_posn_internal_border_area(x, y));
+        Value::list(vec![
+            Value::make_frame(frame.id.0),
+            area.map(Value::symbol).unwrap_or(Value::NIL),
+            Value::cons(Value::fixnum(x), Value::fixnum(y)),
+            Value::fixnum(0),
+        ])
+    }
+
+    fn make_tty_border_frame_position(
+        frame_id: neovm_value::display_vocab::FrameId,
+        part: crate::emacs_core::eval::data::window_state::InternalBorderPart,
+    ) -> Value {
+        Value::list(vec![
+            Value::make_frame(frame_id.0),
+            part.area_symbol().map(Value::symbol).unwrap_or(Value::NIL),
+            Value::cons(Value::fixnum(0), Value::fixnum(0)),
+            Value::fixnum(0),
+        ])
+    }
+
     fn mouse_posn_descriptor_value(desc: MousePosnDescriptor) -> Value {
         let area_or_pos = match desc.area {
             Some(area) => Value::symbol(area),
@@ -7471,21 +7503,7 @@ impl crate::emacs_core::eval::Context {
         let frame_x = x.round() as i64;
         let frame_y = y.round() as i64;
         if frame.effective_window_system().is_some() && frame.active_presentation().is_some() {
-            return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::make_frame(frame.id.0),
-                area: None,
-                x: frame_x,
-                y: frame_y,
-                metrics: MousePosnMetrics {
-                    point: None,
-                    col: None,
-                    row: None,
-                    width: None,
-                    height: None,
-                    anchor_x: None,
-                    anchor_y: None,
-                },
-            });
+            return Self::make_frame_mouse_position(frame, frame_x, frame_y, None);
         }
         let frame_height = frame.height as i64;
         let menu_bar_height = frame.menu_bar_height as i64;
@@ -7553,39 +7571,23 @@ impl crate::emacs_core::eval::Context {
         // `posn-at-x-y` reaches the same classifier, so the two cannot disagree
         // about the same coordinate.
         let Some(hit) = frame.coordinate_hit(frame_x, frame_y) else {
-            return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::make_frame(frame.id.0),
-                area: None,
-                x: frame_x,
-                y: frame_y.min(frame_height.saturating_sub(1)),
-                metrics: MousePosnMetrics {
-                    point: None,
-                    col: None,
-                    row: None,
-                    width: None,
-                    height: None,
-                    anchor_x: None,
-                    anchor_y: None,
-                },
-            });
+            return Self::make_frame_mouse_position(
+                frame,
+                frame_x,
+                frame_y.min(frame_height.saturating_sub(1)),
+                None,
+            );
         };
+        if frame.effective_window_system().is_none()
+            && let Some((child_id, border_part)) = eval
+                .frames
+                .tty_child_frame_border_position(frame.id, frame_x, frame_y)
+        {
+            return Self::make_tty_border_frame_position(child_id, border_part);
+        }
         let window_id = hit.window;
         let Some(window) = frame.find_window(window_id) else {
-            return Self::mouse_posn_descriptor_value(MousePosnDescriptor {
-                window_or_frame: Value::make_frame(frame.id.0),
-                area: None,
-                x: frame_x,
-                y: frame_y,
-                metrics: MousePosnMetrics {
-                    point: None,
-                    col: None,
-                    row: None,
-                    width: None,
-                    height: None,
-                    anchor_x: None,
-                    anchor_y: None,
-                },
-            });
+            return Self::make_frame_mouse_position(frame, frame_x, frame_y, None);
         };
 
         let fallback_metrics = MousePosnMetrics {
@@ -7787,6 +7789,14 @@ impl crate::emacs_core::eval::Context {
             },
         };
         let Some(window_id) = region.window() else {
+            if area.is_none() {
+                return Some(Self::make_frame_mouse_position(
+                    frame,
+                    x.round() as i64,
+                    y.round() as i64,
+                    None,
+                ));
+            }
             return Some(Self::mouse_posn_descriptor_value(MousePosnDescriptor {
                 window_or_frame: Value::make_frame(frame.id.0),
                 area,
