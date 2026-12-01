@@ -54,6 +54,27 @@ pub(crate) fn perform_font_host(
             host.clear_font_cache();
             FontHostReply::Done
         }
+        FontHostRequest::ResolveForSpec(encoded) => {
+            let request = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => FontSpecRequestWire::into_request(wire),
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(request) = request else {
+                return FontHostReply::HostError("invalid font-spec request".to_owned());
+            };
+            match host.resolve_font_for_spec(request) {
+                Ok(Some(matched)) => {
+                    match crate::host_effect::encoded::encode(&FontSpecMatchWire::from_match(
+                        &matched,
+                    )) {
+                        Ok(encoded) => FontHostReply::SpecMatch(Some(encoded)),
+                        Err(message) => FontHostReply::HostError(message),
+                    }
+                }
+                Ok(None) => FontHostReply::SpecMatch(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
         FontHostRequest::OpeningPixelSize(size) => match opening_size_from_repr(size) {
             Some(size) => match host.font_opening_pixel_size(size) {
                 Ok(pixels) => FontHostReply::PixelSize(pixels),
@@ -144,5 +165,162 @@ impl Context {
             FontHostReply::HostError(message) => Err(signal("error", vec![Value::string(message)])),
             reply => Ok(FontHostOutcome::Ran(reply)),
         }
+    }
+}
+
+/// A `LispString` as Emacs bytes plus multibyteness, for the encoded wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WireText {
+    bytes: Vec<u8>,
+    multibyte: bool,
+}
+
+impl WireText {
+    fn from_lisp(text: &neovm_value::heap_types::LispString) -> Self {
+        Self {
+            bytes: text.as_bytes().to_vec(),
+            multibyte: text.is_multibyte(),
+        }
+    }
+
+    fn into_lisp(self) -> neovm_value::heap_types::LispString {
+        if self.multibyte {
+            neovm_value::heap_types::LispString::from_emacs_bytes(self.bytes)
+        } else {
+            neovm_value::heap_types::LispString::from_unibyte(self.bytes)
+        }
+    }
+}
+
+fn wire_text(text: &Option<neovm_value::heap_types::LispString>) -> Option<WireText> {
+    text.as_ref().map(WireText::from_lisp)
+}
+
+/// `FontSpecResolveRequest` on the encoded wire (class 1b). Weights travel
+/// as their dump codes, slants and widths as GNU numerics.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FontSpecRequestWire {
+    selection: u8,
+    frame: u64,
+    family: Option<WireText>,
+    registry: Option<WireText>,
+    lang: Option<WireText>,
+    weight: Option<u16>,
+    slant: Option<u16>,
+    width: Option<u16>,
+    otf: Option<super::data::fontset_state::StoredOtfSpec>,
+}
+
+impl FontSpecRequestWire {
+    pub fn from_request(request: &super::FontSpecResolveRequest) -> Self {
+        Self {
+            selection: match request.selection {
+                super::FontSpecSelection::Enumerate => 0,
+                super::FontSpecSelection::DriverMatch => 1,
+                super::FontSpecSelection::OpenBySpec => 2,
+            },
+            frame: request.frame_id.0,
+            family: wire_text(&request.family),
+            registry: wire_text(&request.registry),
+            lang: wire_text(&request.lang),
+            weight: request.weight.map(|weight| weight.dump_code()),
+            slant: request.slant.map(|slant| slant.gnu_numeric()),
+            width: request.width.map(|width| width.gnu_numeric()),
+            otf: request.otf.clone(),
+        }
+    }
+
+    fn into_request(self) -> Option<super::FontSpecResolveRequest> {
+        Some(super::FontSpecResolveRequest {
+            selection: match self.selection {
+                0 => super::FontSpecSelection::Enumerate,
+                1 => super::FontSpecSelection::DriverMatch,
+                2 => super::FontSpecSelection::OpenBySpec,
+                _ => return None,
+            },
+            frame_id: FrameId(self.frame),
+            family: self.family.map(WireText::into_lisp),
+            registry: self.registry.map(WireText::into_lisp),
+            lang: self.lang.map(WireText::into_lisp),
+            weight: self
+                .weight
+                .map(neovm_value::display_vocab::FontWeight::from_dump_code),
+            slant: match self.slant {
+                Some(code) => Some(neovm_value::display_vocab::FontSlant::from_gnu_numeric(
+                    code,
+                )?),
+                None => None,
+            },
+            width: match self.width {
+                Some(code) => Some(neovm_value::display_vocab::FontWidth::from_gnu_numeric(
+                    code,
+                )?),
+                None => None,
+            },
+            otf: self.otf,
+        })
+    }
+}
+
+/// `ResolvedFontSpecMatch` on the encoded wire (class 1b).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FontSpecMatchWire {
+    coverage_handle: Option<u32>,
+    family: WireText,
+    foundry: Option<WireText>,
+    registry: Option<WireText>,
+    file: Option<WireText>,
+    weight: Option<u16>,
+    slant: Option<u16>,
+    width: Option<u16>,
+    spacing: Option<i32>,
+    postscript_name: Option<WireText>,
+}
+
+impl FontSpecMatchWire {
+    fn from_match(matched: &super::ResolvedFontSpecMatch) -> Self {
+        Self {
+            coverage_handle: matched.coverage_handle.map(|handle| handle.get()),
+            family: WireText::from_lisp(&matched.family),
+            foundry: wire_text(&matched.foundry),
+            registry: wire_text(&matched.registry),
+            file: wire_text(&matched.file),
+            weight: matched.weight.map(|weight| weight.dump_code()),
+            slant: matched.slant.map(|slant| slant.gnu_numeric()),
+            width: matched.width.map(|width| width.gnu_numeric()),
+            spacing: matched.spacing,
+            postscript_name: wire_text(&matched.postscript_name),
+        }
+    }
+
+    /// The match on the requesting owner; `None` for a damaged payload.
+    pub fn into_match(self) -> Option<super::ResolvedFontSpecMatch> {
+        Some(super::ResolvedFontSpecMatch {
+            coverage_handle: match self.coverage_handle {
+                Some(raw) => Some(neovm_value::display_vocab::FontEntityHandle::new(raw)?),
+                None => None,
+            },
+            family: self.family.into_lisp(),
+            foundry: self.foundry.map(WireText::into_lisp),
+            registry: self.registry.map(WireText::into_lisp),
+            file: self.file.map(WireText::into_lisp),
+            weight: self
+                .weight
+                .map(neovm_value::display_vocab::FontWeight::from_dump_code),
+            slant: match self.slant {
+                Some(code) => Some(neovm_value::display_vocab::FontSlant::from_gnu_numeric(
+                    code,
+                )?),
+                None => None,
+            },
+            width: match self.width {
+                Some(code) => Some(neovm_value::display_vocab::FontWidth::from_gnu_numeric(
+                    code,
+                )?),
+                None => None,
+            },
+            spacing: self.spacing,
+            postscript_name: self.postscript_name.map(WireText::into_lisp),
+        })
     }
 }

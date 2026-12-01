@@ -3168,15 +3168,23 @@ fn match_font_spec_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: neovm_eval::emacs_core::eval::FontSpecResolveRequest,
 ) -> EvalResult {
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(Value::NIL);
+    use neovm_eval::emacs_core::eval::font_host::{
+        FontHostOutcome, FontHostReply, FontHostRequest, FontSpecRequestWire,
     };
-    let matched = host
-        .resolve_font_for_spec(request)
-        .map_err(|err| signal("error", vec![Value::string(err)]))?;
-    let Some(matched) = matched else {
-        return Ok(Value::NIL);
+    // Where the display host is: main directly, a hosted worker over the
+    // host-service hop with an encoded request and match (S3b.1 class 1b).
+    let encoded =
+        neovm_eval::host_effect::encoded::encode(&FontSpecRequestWire::from_request(&request))
+            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    let matched = match eval.font_host(FontHostRequest::ResolveForSpec(encoded))? {
+        FontHostOutcome::Ran(FontHostReply::SpecMatch(Some(matched))) => matched,
+        FontHostOutcome::Ran(_) | FontHostOutcome::NoHost => return Ok(Value::NIL),
     };
+    // A damaged reply is the host's error, never nil.
+    let matched = neovm_eval::host_effect::encoded::decode(&matched)
+        .ok()
+        .and_then(|wire| wire.into_match())
+        .ok_or_else(|| signal("error", vec![Value::string("host reply decoding failed")]))?;
     Ok(build_font_entity_for_spec_match(&matched))
 }
 

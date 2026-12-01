@@ -4507,6 +4507,7 @@ dependencies = [
  "rustix 1.1.6",
  "rustls",
  "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "sha3",

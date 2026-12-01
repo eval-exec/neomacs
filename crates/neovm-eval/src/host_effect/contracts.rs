@@ -337,6 +337,68 @@ pub enum FrameHostReply {
     HostError(String),
 }
 
+/// A typed, encoded payload for host replies whose values the std-only
+/// contract cannot name (S3b.1 class 1b: resolved fonts). The transport
+/// carries opaque bytes; the type parameter is a contract-local MARKER whose
+/// concrete value type and serde codec live in the evaluator
+/// (`host_effect::encoded`), so a request/reply mismatch fails to compile
+/// and no caller touches raw bytes. Construction and access are hidden.
+pub struct Encoded<P> {
+    bytes: Vec<u8>,
+    _payload: PhantomData<fn() -> P>,
+}
+
+impl<P> Encoded<P> {
+    #[doc(hidden)]
+    pub fn from_encoded_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            _payload: PhantomData,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn encoded_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl<P> Clone for Encoded<P> {
+    fn clone(&self) -> Self {
+        Self::from_encoded_bytes(self.bytes.clone())
+    }
+}
+
+impl<P> PartialEq for Encoded<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl<P> Eq for Encoded<P> {}
+
+impl<P> std::fmt::Debug for Encoded<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Encoded")
+            .field("payload", &std::any::type_name::<P>())
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// Marker: an `Encoded` resolved font (`neomacs_display_protocol::font::
+/// ResolvedFont`).
+#[derive(Debug)]
+pub enum ResolvedFontPayload {}
+
+/// Marker: an `Encoded` `find-font`/`font-spec` match request.
+#[derive(Debug)]
+pub enum FontSpecRequestPayload {}
+
+/// Marker: an `Encoded` `find-font`/`font-spec` match.
+#[derive(Debug)]
+pub enum FontSpecMatchPayload {}
+
 /// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
 /// data; the host answers from its font catalog and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +411,8 @@ pub enum FontHostRequest {
     ClearFontCache,
     /// The pixel size the host opens SIZE at (`font-match-p` float sizes).
     OpeningPixelSize(FontOpeningSizeRepr),
+    /// `find-font`/`font-spec` matching (class 1b).
+    ResolveForSpec(Encoded<FontSpecRequestPayload>),
 }
 
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
@@ -368,6 +432,8 @@ pub enum FontHostReply {
     Families(Vec<(Vec<u8>, bool)>),
     Done,
     PixelSize(Option<u32>),
+    /// The match for a `ResolveForSpec` request, if any.
+    SpecMatch(Option<Encoded<FontSpecMatchPayload>>),
     HostError(String),
 }
 

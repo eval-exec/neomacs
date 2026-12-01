@@ -73,6 +73,33 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     fn clear_font_cache(&mut self) {
         self.state.cleared.set(self.state.cleared.get() + 1);
     }
+    fn resolve_font_for_spec(
+        &mut self,
+        request: neovm_eval::emacs_core::eval::FontSpecResolveRequest,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontSpecMatch>, String> {
+        let wanted = request
+            .family
+            .as_ref()
+            .map(|family| family.as_bytes().to_vec());
+        if wanted.as_deref() != Some(b"Neo Mono".as_slice()) {
+            return Ok(None);
+        }
+        Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontSpecMatch {
+            coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(3),
+            family: LispString::new("Neo Mono".to_owned(), false),
+            foundry: Some(LispString::new("neo".to_owned(), false)),
+            registry: Some(LispString::new("iso10646-1".to_owned(), false)),
+            file: Some(LispString::new(
+                "/fonts/neo-mono-\u{e9}.ttf".to_owned(),
+                true,
+            )),
+            weight: Some(neovm_value::display_vocab::FontWeight::from_css_weight(700)),
+            slant: neovm_value::display_vocab::FontSlant::from_gnu_numeric(100),
+            width: neovm_value::display_vocab::FontWidth::from_gnu_numeric(100),
+            spacing: Some(100),
+            postscript_name: Some(LispString::new("NeoMono-Bold".to_owned(), false)),
+        }))
+    }
 }
 
 /// A hosted Green World with the catalog host (cut-4b activation).
@@ -163,4 +190,17 @@ fn a_quit_during_a_workers_font_size_hop_is_delivered() {
     assert_eq!(eval(&mut ev, form), "quit-delivered");
     // The interruption settled exactly one hop.
     assert!(eval(&mut ev, form).starts_with("(answered"));
+}
+
+/// S3b.1 class 1b: `find-font` matching through the encoded carrier. The
+/// worker's entity is the entity main builds from the same match.
+#[test]
+fn a_workers_find_font_matches_like_main() {
+    let (mut ev, _state) = hosted();
+    let form = "(let ((e (find-font (font-spec :family \"Neo Mono\")))) \
+                  (list (font-get e :family) (font-get e :foundry) (font-get e :weight) \
+                        (font-get e :registry) (null (find-font (font-spec :family \"Absent\")))))";
+    let on_main = eval(&mut ev, form);
+    assert_eq!(on_main, "(Neo\\ Mono neo bold iso10646-1 t)");
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
 }
