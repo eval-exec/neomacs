@@ -648,48 +648,16 @@ fn main_direct_image_path_does_not_hop() {
     assert_eq!(eval(&mut ev, worker_form), "quit-delivered");
 }
 
-/// S3b.1 class 4 r2: while worker 1 is suspended across the
-/// `image_element_extent` host hop in `window-text-pixel-size`, worker 2
-/// removes the buffer's `'display` text property (the sole external reference
-/// to the image spec and its `:margin` cons) and forces an exact GC + cons
-/// reuse. With `spec` rooted unconditionally across the hop, there is no crash
-/// or stale read and worker 1 returns the exact margined pixel extent main
-/// produces for that spec.
+/// S3b.1 class 4 hop-roots: while a worker is parked at the return of the
+/// `image_element_extent` host hop in `window-text-pixel-size`, main removes
+/// the buffer's `'display` text property (the sole external reference to the
+/// image spec and its `:margin` cons), clears `buffer-invisibility-spec`, and
+/// forces an exact GC + cons reuse. With `spec` rooted via
+/// `Context::with_host_hop_roots`, there is no crash or stale read and the
+/// worker returns the exact margined pixel extent main produces for that spec.
 #[test]
 fn a_worker_image_element_extent_keeps_spec_rooted_across_hop_gc() {
-    use neovm_eval::emacs_core::subr::SubrSpec;
-    use neovm_value::error::EvalResult;
-
-    fn test_remove_display_and_gc(ctx: &mut Context) -> EvalResult {
-        let buf_id = ctx
-            .edit
-            .buffers
-            .current_buffer()
-            .expect("current buffer")
-            .id();
-        neovm_edit::emacs_core::textprop::builtin_remove_text_properties(
-            ctx,
-            &[
-                Value::fixnum(1),
-                Value::fixnum(2),
-                Value::list(vec![Value::symbol("display"), Value::NIL]),
-            ],
-        )?;
-        ctx.edit
-            .buffers
-            .set_buffer_local_property(buf_id, "buffer-invisibility-spec", Value::NIL)
-            .expect("clear buffer-invisibility-spec");
-        // Force an exact GC while worker 1 is suspended mid-`image_element_extent`,
-        // then churn cons cells to overwrite any unrooted freed cons slots.
-        ctx.gc_collect_exact();
-        let mut acc = Value::NIL;
-        for _ in 0..8192 {
-            acc = Value::cons(Value::cons(Value::fixnum(999), Value::fixnum(999)), acc);
-        }
-        let _ = acc;
-        ctx.gc_collect_exact();
-        Ok(Value::T)
-    }
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
 
     let png = minimal_png_bytes(64, 36);
     let attach_margined_spec = |ev: &mut Context| {
@@ -731,6 +699,7 @@ fn a_worker_image_element_extent_keeps_spec_rooted_across_hop_gc() {
             ],
         )
         .expect("put display property");
+        buf_id
     };
 
     // Baseline on main: 64 + 2*10 = 84 width, 36 + 2*5 = 46 height.
@@ -742,41 +711,42 @@ fn a_worker_image_element_extent_keeps_spec_rooted_across_hop_gc() {
         res
     };
 
-    let (mut ev, state) = setup_world(&png, false);
-    ev.register_subr(SubrSpec::fixed0(
-        "test-remove-display-and-gc",
-        test_remove_display_and_gc,
-    ));
-    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
-        .expect("green runtime starts");
-    ev.set_display_host(Box::new(ImageCatalogHost {
-        state: Rc::clone(&state),
-    }));
-    attach_margined_spec(&mut ev);
-    neovm_eval::emacs_core::eval::image_host::arm_yield_on_next_image_lookup_hop_for_test();
+    let (mut ev, state) = setup_world(&png, true);
+    let buf_id = attach_margined_spec(&mut ev);
 
-    // Deterministic 2-worker schedule at the hop point:
-    // 1. Main spawns w1 (runs `window-text-pixel-size`), then w2 (removes the
-    //    `'display` property, clears `buffer-invisibility-spec`, and forces
-    //    exact GC + cons churn), then joins both.
-    // 2. w1 enters `image_element_extent`, builds `request` (containing
-    //    `ImageSpecIdentity`), and yields inside `image_host_lookup_catalog`
-    //    before sending the request to main.
-    // 3. w2 runs while w1 is suspended right at the hop point (proving
-    //    `test-w1-live-at-gc == t`), drops the sole external references to
-    //    `spec` and `invis_spec`, runs exact GC, and churns cons cells.
-    // 4. w1 resumes, completes the `green_host_image` lookup on main, and
-    //    reads `image_spec_margins(&spec)` / `image_spec_ascent(&spec)`.
-    let result = eval(
+    // Park the worker right at the return of `image_host_lookup_catalog`
+    // (before `image_spec_margins(&spec)` / `image_spec_ascent(&spec)`).
+    park_worker_at_next_host_call_return_for_test(
         &mut ev,
-        "(progn
-           (setq test-w1-live-at-gc nil)
-           (setq test-w1 (make-thread (lambda () (window-text-pixel-size nil 1 2))))
-           (setq test-w2 (make-thread (lambda ()
-                                        (setq test-w1-live-at-gc (thread-live-p test-w1))
-                                        (test-remove-display-and-gc))))
-           (list (thread-join test-w1) (thread-join test-w2) test-w1-live-at-gc))",
+        "image-worker",
+        "(window-text-pixel-size nil 1 2)",
     );
     assert_eq!(state.lookup_requests.borrow().len(), 1);
-    assert_eq!(result, format!("({expected} t t)"));
+
+    // Drop the sole external references to the image spec and invisibility spec
+    // on main, then force exact GC + cons churn while the worker is parked.
+    neovm_edit::emacs_core::textprop::builtin_remove_text_properties(
+        &mut ev,
+        &[
+            Value::fixnum(1),
+            Value::fixnum(2),
+            Value::list(vec![Value::symbol("display"), Value::NIL]),
+        ],
+    )
+    .expect("remove display property");
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buf_id, "buffer-invisibility-spec", Value::NIL)
+        .expect("clear buffer-invisibility-spec");
+    ev.gc_collect_exact();
+    eval(
+        &mut ev,
+        "(let ((i 0) (acc nil))
+           (while (< i 4096)
+             (setq acc (cons (cons 999 999) acc) i (+ i 1)))
+           nil)",
+    );
+    ev.gc_collect_exact();
+
+    assert_eq!(eval(&mut ev, "(thread-join image-worker)"), expected);
 }

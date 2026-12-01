@@ -2665,8 +2665,7 @@ fn resolve_display_element(
             )
         });
 
-    // TODO(host-hop-roots): switch to Context::with_host_hop_roots once peer's shared helper lands.
-    let root_scope = if needs_when_eval || may_hop_image {
+    let root_scope = if needs_when_eval {
         let scope = eval.save_specpdl_roots();
         for value in [display, object, prop_env.invis_spec]
             .into_iter()
@@ -2681,9 +2680,19 @@ fn resolve_display_element(
         None
     };
 
+    let hop_roots: Vec<Value> = if !needs_when_eval && may_hop_image {
+        [display, object, prop_env.invis_spec]
+            .into_iter()
+            .chain(specs.iter().copied())
+            .filter(|value| value.is_heap_object())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let is_buffer_object = object.is_buffer();
     let mut ran_lisp = false;
-    let outcome = (|| -> Result<Option<ResolvedDisplay>, Flow> {
+    let outcome = eval.with_host_hop_roots(&hop_roots, |eval| {
         let mut resolved: Option<DisplayElement> = None;
         let mut string_from_display_prop = false;
         let mut tty_fringe_direct_advance = false;
@@ -2855,7 +2864,7 @@ fn resolve_display_element(
             element,
             tty_fringe_direct_advance,
         }))
-    })();
+    });
 
     if may_hop_image && eval.display_host.is_none() {
         prop_env.refresh(eval, buffer_id);
@@ -3149,12 +3158,7 @@ fn image_element_extent(
     // Green worker `image_host_lookup_catalog` yields the Baton, so another
     // thread may remove the buffer/overlay `display` property and trigger GC
     // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
-    // TODO(host-hop-roots): switch to Context::with_host_hop_roots once peer's shared helper lands.
-    let root_scope = eval.save_specpdl_roots();
-    if spec.is_heap_object() {
-        eval.push_specpdl_root(spec);
-    }
-    let result = (|| -> Result<Option<ElementExtent>, Flow> {
+    eval.with_host_hop_roots(&[spec], |eval| {
         let Some(live_frame) = eval.frame_manager().get(frame) else {
             return Ok(None);
         };
@@ -3227,9 +3231,7 @@ fn image_element_extent(
             ascent,
             descent: (height - ascent).max(0.0),
         }))
-    })();
-    eval.restore_specpdl_roots(root_scope);
-    result
+    })
 }
 
 /// One overlay string anchored at the scan position, with the metadata GNU's

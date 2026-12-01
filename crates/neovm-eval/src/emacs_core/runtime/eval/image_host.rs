@@ -148,23 +148,6 @@ fn host_error_flow(message: String) -> Flow {
     signal("error", vec![Value::string(message)])
 }
 
-#[cfg(any(test, feature = "test-support"))]
-static YIELD_NEXT_IMAGE_LOOKUP_HOP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Test hook: yield the Green worker to another runnable thread right at the
-/// next routed `image_host_lookup_catalog` hop so a concurrent thread can
-/// mutate buffer properties and force exact GC while the worker is suspended
-/// inside `image_element_extent`.
-///
-/// TODO(host-hop-roots): replace with peer's shared test_support main-side
-/// pre-serve hook once it lands on main.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub fn arm_yield_on_next_image_lookup_hop_for_test() {
-    YIELD_NEXT_IMAGE_LOOKUP_HOP.store(true, std::sync::atomic::Ordering::Release);
-}
-
 impl Context {
     /// Whether this owner has access to a display host for image operations,
     /// either directly on main or via the hosted Green host-service hop.
@@ -229,10 +212,6 @@ impl Context {
         }
         if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
             return Ok(None);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if YIELD_NEXT_IMAGE_LOOKUP_HOP.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            self.green_park_runnable_for_test()?;
         }
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
