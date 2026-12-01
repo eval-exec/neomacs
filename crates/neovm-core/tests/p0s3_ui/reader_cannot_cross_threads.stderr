@@ -20,7 +20,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
  ::: $RUST/core/src/ptr/non_null.rs
   |
   |   pub struct NonNull<T: PointeeSized> {
-  |   ----------------------------------- doesn't satisfy `NonNull<TaggedHeap>: std::marker::Sync`
+  |   ----------------------------------- doesn't satisfy `NonNull<FloatObj>: std::marker::Sync` or `NonNull<TaggedHeap>: std::marker::Sync`
   |
  ::: $RUST/alloc/src/rc.rs
   |
@@ -55,6 +55,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           `Cell<usize>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `std::sync::mpsc::Receiver<gc::gc_thread::ConcurrentMarkResult>: std::marker::Sync`
+          which is required by `RootBatchReader<'static>: Send`
+          `NonNull<FloatObj>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `*mut HashTableObj: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`

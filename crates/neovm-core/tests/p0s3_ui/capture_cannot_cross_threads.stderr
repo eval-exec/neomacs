@@ -12,7 +12,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
  ::: $RUST/core/src/ptr/non_null.rs
   |
   |   pub struct NonNull<T: PointeeSized> {
-  |   ----------------------------------- doesn't satisfy `NonNull<[Cell<usize>; 8192]>: Send`
+  |   ----------------------------------- doesn't satisfy `NonNull<FloatObj>: Send` or `NonNull<[Cell<usize>; 8192]>: Send`
   |
  ::: $RUST/alloc/src/rc.rs
   |
@@ -31,6 +31,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           `Rc<()>: Send`
           which is required by `ConcurrentMarkCapture<'static>: Send`
           `*mut GcHeader: Send`
+          which is required by `ConcurrentMarkCapture<'static>: Send`
+          `NonNull<FloatObj>: Send`
           which is required by `ConcurrentMarkCapture<'static>: Send`
           `*mut HashTableObj: Send`
           which is required by `ConcurrentMarkCapture<'static>: Send`
