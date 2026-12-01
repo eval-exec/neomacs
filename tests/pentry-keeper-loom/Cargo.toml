@@ -34,3 +34,7 @@ path = "tests/seam.rs"
 [[test]]
 name = "tsan_scaffold"
 path = "tests/tsan_scaffold.rs"
+
+[[test]]
+name = "parallel_select"
+path = "tests/parallel_select.rs"

@@ -31,7 +31,7 @@ fn chrome_context(name: &'static str) -> (Context, Rc<RefCell<Vec<String>>>) {
         .expect("initial local format");
     let rendered = Rc::new(RefCell::new(Vec::new()));
     let observed = rendered.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         // Chrome formats are BUFFER_OBJFWD slots. The bufferless variable
         // view deliberately has no value for these forwarded descriptors.
         let format = eval

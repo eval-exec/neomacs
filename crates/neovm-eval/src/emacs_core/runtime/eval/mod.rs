@@ -94,7 +94,7 @@ pub(crate) use world::WorldSlot;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use world::sole_owner::SoleOwnerDriver;
-pub use world::{ContextShutdownError, ObarrayWriteAccess, WorldEra};
+pub use world::{ContextShutdownError, DisplayAuthorityError, ObarrayWriteAccess, WorldEra};
 pub(crate) use world::{OwnedRootRegistryView, WorldView};
 
 pub(crate) mod subr_abi;
@@ -2704,7 +2704,7 @@ pub type FontListFilter<'a> = dyn FnMut(&ListedFontEntity) -> Result<bool, Flow>
 /// GNU separates entity listing/selection from the font driver's `match`
 /// operation. A driver match is authoritative, not another style-filtered
 /// list (notably, ftfont_match deliberately omits Fontconfig style fields).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontSpecSelection {
     #[default]
     Enumerate,
@@ -2926,6 +2926,7 @@ pub struct FontPxProbeResult {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontEntityMetricsRequest {
     pub frame_id: neovm_value::display_vocab::FrameId,
+    pub handle: Option<neovm_value::display_vocab::FontEntityHandle>,
     pub family: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,
     pub file: Option<neovm_value::heap_types::LispString>,
@@ -3739,10 +3740,12 @@ pub struct Context {
     /// `neomacs-bin` sets this callback to run the layout engine and send
     /// the resulting `FrameGlyphBuffer` to the render thread.
     ///
-    /// `None` in batch mode (no display).
+    /// `None` in batch mode (no display). The callback reports whether it
+    /// painted ([`RedisplayOutcome`]); readers record the displayed state
+    /// only for a painted frame (C4b-redisplay R4).
     #[allow(clippy::type_complexity)]
     // frontend callback seam avoids a core/layout dependency cycle
-    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self)>>,
+    pub redisplay_fn: Option<Box<dyn FnMut(&mut Self) -> RedisplayOutcome>>,
     /// First non-local mode-line exit deferred across the frontend's void
     /// redisplay callback. Each Context belongs to one mutator at a time;
     /// independent mutators own independent slots. Flow owns its payload's
@@ -5229,9 +5232,40 @@ impl Context {
     #[doc(hidden)]
     pub fn sync_keyboard_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
         if sym_id == input_decode_map_symbol() {
-            self.command_loop.keyboard.set_input_decode_map(value);
+            let terminal_id = self
+                .input_decode_map_keyboard_forwarder()
+                .and_then(|forwarder| forwarder.binding_owner())
+                .map(|owner| owner.terminal())
+                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+            self.command_loop
+                .keyboard
+                .set_terminal_input_decode_map(terminal_id, value);
         } else if sym_id == local_function_key_map_symbol() {
-            self.command_loop.keyboard.set_local_function_key_map(value);
+            let terminal_id = self
+                .local_function_key_map_keyboard_forwarder()
+                .and_then(|forwarder| forwarder.binding_owner())
+                .map(|owner| owner.terminal())
+                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+            self.command_loop
+                .keyboard
+                .set_terminal_local_function_key_map(terminal_id, value);
+        }
+    }
+
+    pub(super) fn sync_keyboard_runtime_binding_for_terminal(
+        &mut self,
+        terminal_id: u64,
+        sym_id: SymId,
+        value: Value,
+    ) {
+        if sym_id == input_decode_map_symbol() {
+            self.command_loop
+                .keyboard
+                .set_terminal_input_decode_map(terminal_id, value);
+        } else if sym_id == local_function_key_map_symbol() {
+            self.command_loop
+                .keyboard
+                .set_terminal_local_function_key_map(terminal_id, value);
         }
     }
 
@@ -5386,6 +5420,14 @@ impl Context {
         } else if is_top_level_lexenv_sentinel(self.lexenv) {
             self.lexenv = Value::NIL;
         }
+    }
+
+    /// True when the evaluator's OS process wait backend (`polling::Poller`)
+    /// has already been initialized. Pre-fork zygote parents assert this is
+    /// `false` right before `fork()` so forked children never share one poller.
+    #[doc(hidden)]
+    pub fn has_process_wait_backend(&self) -> bool {
+        self.processes.has_wait_backend()
     }
 
     /// Reset transient evaluator state at a completed top-level boundary.
@@ -7580,6 +7622,12 @@ pub mod case_table_adapter;
 pub mod case_tables;
 pub mod display_query_hooks;
 pub mod font_shape;
+pub(crate) mod frontend_seams;
+pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
+#[cfg(any(test, feature = "test-support"))]
+pub use frontend_seams::{
+    redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,
+};
 mod gc_pacing;
 mod green_select;
 pub mod hooks_proof;
@@ -7639,13 +7687,21 @@ pub(crate) enum MainNativeWaitObservation {
 
 pub(crate) use admission::ThreadingMode;
 pub(crate) use green::GreenStartError;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]
-pub use green::{SelectTurn, green_make_thread, green_world};
+pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_here};
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};
+#[cfg(not(feature = "contract-fixtures"))]
+pub(crate) use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
+#[cfg(feature = "contract-fixtures")]
+#[doc(hidden)]
+pub use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
 mod owner_mirrors;
 pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
@@ -8002,7 +8058,7 @@ pub(crate) fn park_carrier_tls() {
 /// roots, and profiling counters. Clearing the native containers of `Copy`
 /// `Value`s never dereferences a heap object. The next owner's
 /// `install_native_tables` repopulates the tables.
-pub(crate) fn reset_carrier_tls() {
+pub(in crate::emacs_core::eval) fn reset_carrier_tls() {
     #[cfg(any(test, feature = "vm-profile"))]
     var_fast::reset_carrier_tls();
     cconv_memo::reset_carrier_tls();

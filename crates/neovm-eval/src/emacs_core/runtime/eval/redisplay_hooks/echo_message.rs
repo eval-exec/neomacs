@@ -23,6 +23,14 @@ impl Context {
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
                 .is_some_and(|value| value.is_truthy())
             || self.redisplay_fn.is_none()
+            // Another owner's echo preparation is parked in Lisp: keep the
+            // committed geometry; the next complete redisplay sizes the echo
+            // area (no echo state or redisplay follows a busy preparation).
+            || self.frontend_prepare_lent_elsewhere()
+            // Another owner's redisplay is in progress (GNU `redisplaying_p`):
+            // no frame update from here, the holder's pass sizes the echo area
+            // (xdisp.c:13768).
+            || self.world_redisplay_held_by_other()
         {
             return Ok(Value::NIL);
         }

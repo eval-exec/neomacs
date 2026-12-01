@@ -51,6 +51,7 @@ const PIXEL_SCROLL_PRECISION_MODE: ScrollSymbol =
     ScrollSymbol::new(WellKnown::PixelScrollPrecisionMode);
 const PRE_COMMAND_HOOK: ScrollSymbol = ScrollSymbol::new(WellKnown::PreCommandHook);
 const ELDOC_LAST_MESSAGE: ScrollSymbol = ScrollSymbol::new(WellKnown::EldocLastMessage);
+const MOUSE_WHEEL_CLICK_EVENT: ScrollSymbol = ScrollSymbol::new(WellKnown::MouseWheelClickEvent);
 const NEOMACS_SCROLL_DEFINITION: ScrollSymbol =
     ScrollSymbol::new(WellKnown::NeomacsScrollDefinition);
 const WINDOW_SCROLL_FUNCTIONS: ScrollSymbol = ScrollSymbol::new(WellKnown::WindowScrollFunctions);
@@ -107,6 +108,30 @@ pub trait ScrollContextExt {
     fn compositor_scrolling_enabled(&self, window: crate::window::WindowId) -> bool;
 
     fn permits_compositor_pixel_scroll(&self, window: crate::window::WindowId) -> bool;
+}
+
+fn scroll_bound_variable(
+    ctx: &Context,
+    window: crate::window::WindowId,
+    variable: &ScrollSymbol,
+) -> Option<Value> {
+    let symbol_mode = ctx.symbol_mode();
+    let frame = ctx.frame_manager().selected_frame()?;
+    let buffer = frame
+        .find_window(window)
+        .and_then(|window| window.buffer_id())
+        .and_then(|id| ctx.buffer_manager().get(id))?;
+    let symbol = neovm_eval::emacs_core::builtins::symbols::resolve_variable_alias_id_in_obarray(
+        ctx.obarray(),
+        variable.value().as_symbol_id(symbol_mode)?,
+    )
+    .ok()?;
+    let value = ctx
+        .obarray()
+        .read_localized_in_buffer(symbol, buffer)
+        .or_else(|| buffer.buffer_local_value_id(symbol))
+        .or_else(|| ctx.builtin_var_value(symbol))?;
+    (!value.is_unbound()).then_some(value)
 }
 
 impl ScrollContextExt for Context {
@@ -210,6 +235,7 @@ impl ScrollContextExt for Context {
             if !matches!(
                 name,
                 "eldoc-pre-command-refresh-echo-area"
+                    | "mwheel-filter-click-events"
                     | "neomacs--release-startup-gc-ceiling"
                     | "tooltip-hide"
             ) {
@@ -217,6 +243,12 @@ impl ScrollContextExt for Context {
             }
             if name == "eldoc-pre-command-refresh-echo-area"
                 && variable(&ELDOC_LAST_MESSAGE).is_none_or(|value| !value.is_nil())
+            {
+                return false;
+            }
+            if name == "mwheel-filter-click-events"
+                && scroll_bound_variable(self, window, &MOUSE_WHEEL_CLICK_EVENT)
+                    .is_none_or(|value| value == WHEEL_UP.value() || value == WHEEL_DOWN.value())
             {
                 return false;
             }

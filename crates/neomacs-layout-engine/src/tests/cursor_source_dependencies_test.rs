@@ -534,3 +534,117 @@ fn completed_body_seal_restores_nested_capture_without_merging_source_domains() 
         "the restored outer observation retains its origin"
     );
 }
+
+/// R2 amendment §8 invariant: the thread-local observation is pass-scoped. A
+/// producer walk that unwinds out of a nested capture (a Lisp callback error
+/// or panic inside the pass) restores every guard, leaving no observation for
+/// the next pass on this thread to inherit.
+#[test]
+fn capture_and_pause_leave_no_observation_after_unwind() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let source = context
+        .eval_str("(setq neo-unwind-source (copy-sequence \"unwind\"))")
+        .unwrap();
+    assert!(no_active_observation());
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _outer = Capture::begin(&context);
+        string_properties(
+            source,
+            &StringSourceRootScope::Rooted(context.owned_root_retainer()),
+        );
+        let _paused = pause();
+        let _inner = Capture::begin(&context);
+        assert!(!no_active_observation());
+        panic!("a pass unwinding mid-walk");
+    }));
+    assert!(unwound.is_err());
+    assert!(
+        no_active_observation(),
+        "an unwound walk must not leave its observation for the next pass"
+    );
+
+    // A fresh pass after the unwind starts from an empty observation: its
+    // seal contains only what it read, not the unwound walk's source.
+    let fresh = Capture::begin(&context);
+    let sealed = fresh.finish().expect("an empty walk still seals");
+    assert!(sealed.unchanged());
+    assert!(no_active_observation());
+}
+
+/// R2 amendment §8, invariant I2 tripwire: a producer walk refuses to start
+/// while main drives a host-service turn, and starts normally once the turn
+/// ends. Without the check a foreign walk on main's thread would nest its
+/// observation over a display pass parked there.
+#[test]
+fn capture_refuses_to_begin_inside_a_host_service_turn() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    context
+        .eval_str("(thread-join (make-thread (lambda () nil)))")
+        .expect("start the Green runtime");
+    assert!(!context.in_host_service_turn());
+    let turn = context
+        .enter_host_service_turn_for_test()
+        .expect("a started Green runtime");
+    assert!(context.in_host_service_turn());
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _capture = Capture::begin(&context);
+    }));
+    assert!(
+        refused.is_err(),
+        "a walk must not start inside a service turn"
+    );
+    assert!(
+        no_active_observation(),
+        "the refused walk installed nothing"
+    );
+    drop(turn);
+    assert!(!context.in_host_service_turn());
+    let capture = Capture::begin(&context);
+    assert!(capture.finish().is_some());
+    assert!(no_active_observation());
+}
+
+/// C4b-redisplay R5 row 7: while main's OS thread holds the host-service
+/// marker (it drives a service turn and has handed the Baton out), a Green
+/// worker begins and finishes a cursor-source capture on ITS thread: I2 is a
+/// same-thread property (R4 per-thread marker). The marker is the test-support
+/// stimulus on main's thread; the real `MainNativePump::run` cannot run here
+/// with a layout-capable worker (it needs a hosted World, refused until cut-4c;
+/// the neovm-eval C4b pump fixture has no layout engine).
+fn r5_worker_capture(context: &mut Context) -> neovm_core::emacs_core::error::EvalResult {
+    assert!(
+        !context.in_host_service_turn(),
+        "the worker's thread drives no turn"
+    );
+    let capture = Capture::begin(context);
+    assert!(capture.finish().is_some(), "the worker's capture sealed");
+    assert!(
+        no_active_observation(),
+        "the worker's capture left nothing behind"
+    );
+    Ok(Value::T)
+}
+
+#[test]
+fn a_worker_capture_runs_while_main_drives_a_host_service_turn() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    context.register_subr(neovm_eval::emacs_core::subr::SubrSpec::fixed0(
+        "r5-worker-capture",
+        r5_worker_capture,
+    ));
+    context
+        .eval_str("(thread-join (make-thread (lambda () nil)))")
+        .expect("start the Green runtime");
+    let turn = context
+        .enter_host_service_turn_for_test()
+        .expect("a started Green runtime");
+    assert!(
+        context.in_host_service_turn(),
+        "main's thread is inside the turn"
+    );
+    let value = context
+        .eval_str("(thread-join (make-thread (lambda () (r5-worker-capture))))")
+        .expect("worker capture");
+    assert!(value.is_truthy(), "the worker's capture ran: {value:?}");
+    drop(turn);
+}

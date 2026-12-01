@@ -114,42 +114,45 @@ fn real_mini_scroll_log(case: MiniScrollCase) -> String {
     let paints = Rc::new(Cell::new(0));
     let paint_calls = paints.clone();
     let mut producer = LayoutEngine::new_without_font_metrics();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        paint_calls.set(paint_calls.get() + 1);
-        assert!(
-            eval.gnu_redisplay_transaction_active(),
-            "real GNU transaction owns frame production"
-        );
-        let FrameLayoutAttempt::Prepared(presentation) =
-            producer.redisplay_frame_attempt(eval, frame)
-        else {
-            panic!("real frame producer aborted");
-        };
-        let presentation_id =
-            neovm_core::window::geometry::PresentationId::new(presentation.presentation_id.get());
-        let windows = {
-            let frame = eval.frame_manager_mut().get_mut(frame).expect("live frame");
-            frame
-                .activate_display_presentation(presentation_id)
-                .expect("accept produced presentation");
-            frame.all_leaf_ids()
-        };
-        for window in &windows {
-            if let Some(buffer) = eval
-                .frame_manager()
-                .get(frame)
-                .and_then(|frame| frame.find_window(*window))
-                .and_then(neovm_core::window::Window::buffer_id)
-            {
-                eval.buffer_manager()
-                    .get(buffer)
-                    .expect("displayed buffer")
-                    .reset_unchanged_region();
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            paint_calls.set(paint_calls.get() + 1);
+            assert!(
+                eval.gnu_redisplay_transaction_active(),
+                "real GNU transaction owns frame production"
+            );
+            let FrameLayoutAttempt::Prepared(presentation) =
+                producer.redisplay_frame_attempt(eval, frame)
+            else {
+                panic!("real frame producer aborted");
+            };
+            let presentation_id = neovm_core::window::geometry::PresentationId::new(
+                presentation.presentation_id.get(),
+            );
+            let windows = {
+                let frame = eval.frame_manager_mut().get_mut(frame).expect("live frame");
+                frame
+                    .activate_display_presentation(presentation_id)
+                    .expect("accept produced presentation");
+                frame.all_leaf_ids()
+            };
+            for window in &windows {
+                if let Some(buffer) = eval
+                    .frame_manager()
+                    .get(frame)
+                    .and_then(|frame| frame.find_window(*window))
+                    .and_then(neovm_core::window::Window::buffer_id)
+                {
+                    eval.buffer_manager()
+                        .get(buffer)
+                        .expect("displayed buffer")
+                        .reset_unchanged_region();
+                }
             }
-        }
-        eval.note_gnu_frame_display_accepted(frame, windows);
-        let _ = eval.gnu_take_tty_frame_redraw(frame);
-    }));
+            eval.note_gnu_frame_display_accepted(frame, windows);
+            let _ = eval.gnu_take_tty_frame_redraw(frame);
+        },
+    ));
     if case == MiniScrollCase::FinalNewline {
         // Exact source prefix used by the frozen GNU final-newline probe.
         eval.eval_str(r#"(insert "input\n")"#)

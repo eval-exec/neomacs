@@ -97,7 +97,9 @@ impl crate::emacs_core::Context {
         }));
         let paints = Rc::new(Cell::new(0));
         let observed = paints.clone();
-        eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+            observed.set(observed.get() + 1)
+        }));
         eval.redisplay().expect("accept an ordinary baseline first");
         assert_eq!(paints.get(), 1);
         paints.set(0);

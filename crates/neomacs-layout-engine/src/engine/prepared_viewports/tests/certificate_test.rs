@@ -217,6 +217,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         reused_row_snapshots: Vec::new(),
         reused_points: Vec::new(),
         reused_point_rows: None,
+        reused_display_strings: Default::default(),
         walk_start: crate::types::PartialBodyWalkStart::new(0),
         exposed_row_base: 4,
         exposed_row_count: 0,

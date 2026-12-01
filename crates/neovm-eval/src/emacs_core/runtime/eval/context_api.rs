@@ -191,6 +191,16 @@ impl Context {
         &self.tagged_heap
     }
 
+    /// Identity of this Context's World heap: one value for every owner of a
+    /// World and distinct across Worlds. A cache keyed by it is World-scoped,
+    /// which is what the display caches use instead of a per-Context id
+    /// (C4b-redisplay R2, audit §3a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn world_identity(&self) -> u64 {
+        self.tagged_heap.tagged_heap_identity() as u64
+    }
+
     /// Mint a shared [`neovm_value::tagged::gc::HeapRef`] tied to `&self`.
     #[inline(always)]
     pub fn heap_ref(&self) -> neovm_value::tagged::gc::HeapRef<'_> {
@@ -322,13 +332,6 @@ impl Context {
     #[inline(always)]
     pub fn edit(&self) -> &neovm_edit::buffer::EditRuntime {
         &self.edit
-    }
-
-    /// R-b (PC11-F f2): mutable edit runtime for fixture setup that needs it.
-    #[doc(hidden)]
-    #[inline(always)]
-    pub fn edit_mut(&mut self) -> &mut neovm_edit::buffer::EditRuntime {
-        &mut self.edit
     }
 
     /// Non-swappable exclusive capability over the edit runtime.
@@ -608,7 +611,9 @@ impl Context {
         &self.edit.buffers
     }
 
-    /// Public mutable access to the buffer manager.
+    /// Test-only mutable access to the buffer manager (production code must
+    /// use [`Self::buffer_manager_view_mut`]; see #844 Slice 2a).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn buffer_manager_mut(&mut self) -> &mut BufferManager {
         &mut self.edit.buffers
     }
@@ -1109,33 +1114,6 @@ impl Context {
         &mut self.coding_systems
     }
 
-    /// Split borrow: the frame manager and the buffer manager, mutably.
-    ///
-    /// One method borrows the whole Context; callers that need both managers
-    /// at once (the display layer's window/frame edits) cannot split fields
-    /// through separate getters.  This returns the two disjoint borrows that
-    /// field syntax used to provide.
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_and_buffers_mut(&mut self) -> (&mut FrameManager, &mut BufferManager) {
-        (&mut self.frames, &mut self.edit.buffers)
-    }
-
-    /// Split borrow: the frame manager by shared reference and the buffer
-    /// manager mutably (window-buffer sync reads frames, writes buffers).
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_read_and_buffers_mut(&mut self) -> (&FrameManager, &mut BufferManager) {
-        (&self.frames, &mut self.edit.buffers)
-    }
-
-    /// Split borrow: the process manager and the buffer manager, mutably.
-    #[doc(hidden)]
-    #[inline]
-    pub fn processes_and_buffers_mut(&mut self) -> (&mut ProcessManager, &mut BufferManager) {
-        (&mut self.processes, &mut self.edit.buffers)
-    }
-
     /// Split borrow: the process manager mutably and the thread manager by
     /// shared reference (status publication reads the current thread).
     #[doc(hidden)]
@@ -1276,110 +1254,28 @@ impl Context {
         )
     }
 
-    /// Split borrow: the frame manager and buffer manager mutably, and the two
-    /// minibuffer selection slots mutably.
+    /// Set a runtime variable binding by symbol id through the bounded
+    /// value/forwarder path without exposing `&mut BufferManager` or raw
+    /// authority parts to callers outside `neovm-eval`.
     #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_buffers_and_minibuffer_selection_mut(
+    pub fn set_runtime_binding_by_sym_id(
         &mut self,
-    ) -> (
-        &mut FrameManager,
-        &mut BufferManager,
-        &mut Option<neovm_edit::emacs_core::display_metrics::WindowId>,
-        &mut Option<neovm_edit::emacs_core::display_metrics::WindowId>,
-    ) {
-        (
-            &mut self.frames,
-            &mut self.edit.buffers,
-            &mut self.minibuffer_selected_window,
-            &mut self.active_minibuffer_window,
-        )
-    }
-
-    /// Same split as [`Self::frame_manager_buffers_and_minibuffer_selection_mut`],
-    /// passed to `body` so the borrows end when `body` returns.
-    ///
-    /// Test builds record those borrows on the minibuffer manager for the
-    /// duration of `body`, including unwind. A minibuffer mode hook reads
-    /// that flag and must not run while it is set. The flag is a `Cell` on
-    /// the manager, not a thread-local.
-    #[doc(hidden)]
-    pub fn with_frame_buffers_and_minibuffer_selection_mut<R>(
-        &mut self,
-        body: impl FnOnce(
-            &mut FrameManager,
-            &mut BufferManager,
-            &mut Option<neovm_edit::emacs_core::display_metrics::WindowId>,
-            &mut Option<neovm_edit::emacs_core::display_metrics::WindowId>,
-        ) -> R,
-    ) -> R {
-        #[cfg(any(test, feature = "test-support"))]
-        let _guard = MinibufferFieldBorrowGuard::enter(&self.minibuffers.field_borrows_live);
-        body(
-            &mut self.frames,
-            &mut self.edit.buffers,
-            &mut self.minibuffer_selected_window,
-            &mut self.active_minibuffer_window,
-        )
-    }
-
-    /// Split borrow: the obarray by shared reference and the buffer manager
-    /// mutably (casing property modes borrow the obarray while editing text).
-    #[doc(hidden)]
-    #[inline]
-    pub fn obarray_and_buffers_mut(&mut self) -> (&Obarray, &mut BufferManager) {
-        (&self.obarray, &mut self.edit.buffers)
-    }
-
-    /// Split borrow for a specpdl-rooted runtime binding write: the buffer
-    /// manager mutably, the owner slab mutably (when bound), the specpdl by
-    /// shared reference, and the obarray view mutably.
-    ///
-    /// # Safety
-    ///
-    /// The caller must hold the one-owner phase for this Context and use the
-    /// parts only for the bounded `with_legacy_value_write` publication that
-    /// retires before it returns.  The owner slab and specpdl are authority
-    /// state: mutating them outside that publication can break the World/owner
-    /// and binding-stack invariants.
-    #[doc(hidden)]
-    #[inline]
-    pub unsafe fn runtime_binding_parts_mut(
-        &mut self,
-    ) -> (
-        &mut BufferManager,
-        Option<&mut owner_bindings::OwnerSlab>,
-        &[SpecBinding],
-        &mut ObarrayView,
-    ) {
-        (
-            &mut self.edit.buffers,
-            self.owner.slab_mut(),
-            self.specpdl.as_slice(),
-            &mut self.obarray,
-        )
-    }
-
-    /// Split borrow: the buffer manager mutably and the obarray view mutably.
-    ///
-    /// The view half is the non-swappable [`ObarrayViewMut`] capability.
-    #[doc(hidden)]
-    #[inline]
-    pub fn buffers_and_obarray_view_mut(&mut self) -> (&mut BufferManager, ObarrayViewMut<'_>) {
-        (
-            &mut self.edit.buffers,
-            ObarrayViewMut::new(&mut self.obarray),
-        )
-    }
-
-    /// Split borrow: the obarray and owner bindings by shared reference, and
-    /// the buffer manager mutably (syntax scans read variables, edit text).
-    #[doc(hidden)]
-    #[inline]
-    pub fn variable_view_and_buffers_mut(
-        &mut self,
-    ) -> (&Obarray, &owner_bindings::OwnerSlot, &mut BufferManager) {
-        (&self.obarray, &self.owner, &mut self.edit.buffers)
+        sym_id: SymId,
+        value: Value,
+    ) -> Result<Option<BufferId>, Flow> {
+        let buffers = &mut self.edit.buffers;
+        let owner = self.owner.slab_mut();
+        let specpdl = self.specpdl.as_slice();
+        let obarray_view = &mut self.obarray;
+        // SAFETY: this storage helper only updates a runtime variable through
+        // the bounded value/forwarder path. It never runs Lisp watchers or
+        // modifies canonical dispatch words, and returns no borrowed manager
+        // or interior reference.
+        unsafe {
+            obarray_view.with_legacy_value_write(|obarray| {
+                super::set_runtime_binding(obarray, buffers, owner, specpdl, sym_id, value)
+            })
+        }
     }
 
     /// Split borrow: the frame manager by shared reference and the display
@@ -1390,24 +1286,6 @@ impl Context {
         &mut self,
     ) -> (&FrameManager, &mut Option<Box<dyn DisplayHost>>) {
         (&self.frames, &mut self.display_host)
-    }
-
-    /// Split borrow: the frame manager, buffer manager and display host, all
-    /// mutably.
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_buffers_and_display_host_mut(
-        &mut self,
-    ) -> (
-        &mut FrameManager,
-        &mut BufferManager,
-        &mut Option<Box<dyn DisplayHost>>,
-    ) {
-        (
-            &mut self.frames,
-            &mut self.edit.buffers,
-            &mut self.display_host,
-        )
     }
 
     /// Split borrow: the process manager and the coding-system manager, both
@@ -1469,7 +1347,8 @@ impl Context {
 
     /// Test-support split borrow for the mode-line formatting tests: the
     /// obarray and owner bindings by shared reference, the frame and process
-    /// managers by shared reference, and the buffer manager mutably.
+    /// managers by shared reference, and the buffer manager via its
+    /// non-swappable [`neovm_edit::buffer::BufferManagerMut`] capability.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[inline]
@@ -1480,78 +1359,15 @@ impl Context {
         &Obarray,
         &owner_bindings::OwnerSlot,
         &FrameManager,
-        &mut BufferManager,
+        neovm_edit::buffer::BufferManagerMut<'_>,
         &ProcessManager,
     ) {
         (
             &self.obarray,
             &self.owner,
             &self.frames,
-            &mut self.edit.buffers,
+            neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers),
             &self.processes,
-        )
-    }
-
-    /// Split borrow for variable reads that also scroll a window: the obarray
-    /// and owner bindings by shared reference, the frame and buffer managers
-    /// mutably.
-    #[doc(hidden)]
-    #[inline]
-    pub fn variable_view_and_frames_buffers_mut(
-        &mut self,
-    ) -> (
-        &Obarray,
-        &owner_bindings::OwnerSlot,
-        &mut FrameManager,
-        &mut BufferManager,
-    ) {
-        (
-            &self.obarray,
-            &self.owner,
-            &mut self.frames,
-            &mut self.edit.buffers,
-        )
-    }
-
-    /// Split borrow: the frame manager and buffer manager mutably, and the
-    /// minibuffer manager by shared reference.
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_buffers_and_minibuffers_mut(
-        &mut self,
-    ) -> (&mut FrameManager, &mut BufferManager, &MinibufferManager) {
-        (&mut self.frames, &mut self.edit.buffers, &self.minibuffers)
-    }
-
-    /// Split borrow: the process manager (mutable), the thread manager
-    /// (shared), and the buffer manager (mutable).  Status publication reads
-    /// the current thread while mutating a process record and syncing its
-    /// mark in the buffer manager.
-    #[doc(hidden)]
-    #[inline]
-    pub fn processes_threads_and_buffers_mut(
-        &mut self,
-    ) -> (&mut ProcessManager, &ThreadManager, &mut BufferManager) {
-        (&mut self.processes, &self.threads, &mut self.edit.buffers)
-    }
-
-    /// Split borrow: processes and buffers mutably, threads and coding
-    /// systems by shared reference (process creation reads both).
-    #[doc(hidden)]
-    #[inline]
-    pub fn processes_threads_buffers_and_coding_systems_mut(
-        &mut self,
-    ) -> (
-        &mut ProcessManager,
-        &ThreadManager,
-        &mut BufferManager,
-        &mut CodingSystemManager,
-    ) {
-        (
-            &mut self.processes,
-            &self.threads,
-            &mut self.edit.buffers,
-            &mut self.coding_systems,
         )
     }
 
@@ -2172,9 +1988,9 @@ impl Context {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
             self.observe_keyboard_input_frame(frame_id);
         } else {
-            self.command_loop
-                .keyboard
-                .select_terminal(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
+            self.select_input_terminal_kboard(
+                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            );
         }
     }
 
@@ -2186,9 +2002,9 @@ impl Context {
         if let Some(frame_id) = self.keyboard_input_frame(emacs_frame_id) {
             self.select_input_frame_kboard(frame_id);
         } else {
-            self.command_loop
-                .keyboard
-                .select_terminal(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
+            self.select_input_terminal_kboard(
+                crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
+            );
         }
     }
 
@@ -2246,10 +2062,8 @@ impl Context {
     }
 
     fn select_input_frame_kboard(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
-        if let Some(frame) = self.frames.get(frame_id) {
-            self.command_loop
-                .keyboard
-                .select_terminal(frame.terminal_id);
+        if let Some(terminal_id) = self.frames.get(frame_id).map(|frame| frame.terminal_id) {
+            self.select_input_terminal_kboard(terminal_id);
         }
     }
 

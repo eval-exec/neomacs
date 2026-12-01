@@ -1043,6 +1043,69 @@ fn test_parse_cursor_spec_invalid_cons_falls_back_hollow_like_gnu() {
     assert_eq!(spec.bar_width, CursorBarWidth::DEFAULT);
 }
 
+/// GNU `get_window_cursor_type` (xdisp.c:34670): the SELECTED window of a
+/// window-system frame without the display's focus (`f != highlight_frame`)
+/// gets the non-selected cursor. A box becomes hollow, a bar one pixel
+/// narrower, and `cursor-in-non-selected-windows` nil hides it. The same
+/// window on a focused frame keeps its own cursor, and a terminal frame has
+/// no highlight frame to lose.
+#[test]
+fn test_effective_cursor_spec_selected_window_of_an_unfocused_frame_is_non_selected() {
+    use neovm_eval::emacs_core::eval::data::window_state::FrameDisplayFocus;
+    let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = evaluator.buffer_manager_mut().create_buffer("*cursor*");
+    let frame_id = evaluator
+        .frame_manager_mut()
+        .create_frame("test", 800, 600, buf_id);
+    let spec_for = |evaluator: &neovm_eval::emacs_core::eval::Context| {
+        let frame = evaluator.frame_manager().get(frame_id).unwrap();
+        let buffer = evaluator.buffer_manager().get(buf_id).unwrap();
+        effective_cursor_spec(frame, buffer, WindowCursorRole::Active, false, Value::T)
+    };
+
+    // A terminal frame: active means the window's own cursor.
+    assert_eq!(
+        spec_for(&evaluator).unwrap().cursor_kind,
+        CursorKind::FilledBox
+    );
+
+    let frame = evaluator.frame_manager_mut().get_mut(frame_id).unwrap();
+    frame.set_window_system(Some(Value::symbol("neo")));
+    assert_eq!(
+        frame.display_focus,
+        FrameDisplayFocus::Unfocused,
+        "no FocusIn yet"
+    );
+    assert_eq!(
+        spec_for(&evaluator).unwrap().cursor_kind,
+        CursorKind::HollowBox
+    );
+
+    if let Some(buf) = evaluator.buffer_manager_mut().get_mut(buf_id) {
+        buf.set_buffer_local("cursor-type", Value::symbol("bar"));
+    }
+    let unfocused_bar = spec_for(&evaluator).unwrap();
+    assert_eq!(unfocused_bar.cursor_kind, CursorKind::Bar);
+    assert_eq!(unfocused_bar.bar_width, CursorBarWidth::new(1));
+
+    if let Some(buf) = evaluator.buffer_manager_mut().get_mut(buf_id) {
+        buf.set_buffer_local("cursor-in-non-selected-windows", Value::NIL);
+    }
+    assert_eq!(
+        spec_for(&evaluator).unwrap().cursor_kind,
+        CursorKind::NoCursor
+    );
+
+    evaluator
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .unwrap()
+        .display_focus = FrameDisplayFocus::Focused;
+    let focused_bar = spec_for(&evaluator).unwrap();
+    assert_eq!(focused_bar.cursor_kind, CursorKind::Bar);
+    assert_eq!(focused_bar.bar_width, CursorBarWidth::new(2));
+}
+
 #[test]
 fn test_effective_cursor_spec_nonselected_box_becomes_hollow() {
     let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
@@ -3011,7 +3074,7 @@ fn test_face_resolver_default() {
     assert!(df.use_default_foreground);
     assert!(df.use_default_background);
     assert_eq!(df.font_weight, FontWeight::NORMAL.css_weight()); // 400
-    assert!(!df.italic);
+    assert!(!df.is_italic());
     assert!(!df.overstrike);
     assert!(!df.extend);
     assert_eq!(df.underline_style, 0);
@@ -3220,11 +3283,9 @@ fn face_resolver_box_styles_use_gnu_codes() {
 
     for (name, style, _) in styles {
         let mut face = NeoFace::new(name);
-        face.box_border = neovm_core::face::FaceDecoration::Enabled(neovm_core::face::BoxBorder {
-            color: None,
-            width: 1,
-            style,
-        });
+        face.box_border = neovm_core::face::FaceDecoration::Enabled(
+            neovm_core::face::BoxBorder::uniform(None, 1, style),
+        );
         table.define(name, face);
     }
 
@@ -3298,7 +3359,7 @@ fn test_face_resolver_face_property_precedes_font_lock_face() {
     let resolved = resolver.face_at_pos(&buf, 3, &mut next_check);
 
     assert_eq!(resolved.font_weight, FontWeight::BOLD.css_weight());
-    assert!(!resolved.italic);
+    assert!(!resolved.is_italic());
 }
 
 #[test]
@@ -3394,7 +3455,7 @@ fn face_for_overlay_string_uses_text_property_but_ignores_overlay_face() {
     let normal_text_face = resolver.face_at_pos(buf, 0, &mut normal_next_check);
     assert_eq!(normal_text_face.font_weight, FontWeight::BOLD.css_weight());
     assert!(
-        normal_text_face.italic,
+        normal_text_face.is_italic(),
         "normal buffer text should include overlay face"
     );
 
@@ -3405,7 +3466,7 @@ fn face_for_overlay_string_uses_text_property_but_ignores_overlay_face() {
         FontWeight::BOLD.css_weight()
     );
     assert!(
-        !overlay_string_face.italic,
+        !overlay_string_face.is_italic(),
         "GNU overlay string base face ignores overlay faces"
     );
 }
@@ -3453,7 +3514,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(buffer_text.font_weight, FontWeight::BOLD.css_weight());
-    assert!(buffer_text.italic);
+    assert!(buffer_text.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let overlay_string = resolver.base_face_for_origin(
@@ -3467,7 +3528,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(overlay_string.font_weight, FontWeight::BOLD.css_weight());
-    assert!(!overlay_string.italic);
+    assert!(!overlay_string.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let display_property = resolver.base_face_for_origin(
@@ -3480,7 +3541,7 @@ fn face_policy_resolves_display_origin_base_faces() {
         &mut next_check,
     );
     assert_eq!(display_property.font_weight, FontWeight::BOLD.css_weight());
-    assert!(display_property.italic);
+    assert!(display_property.is_italic());
 
     let mut next_check = buf.point_max_char_pos().get();
     let default_face = resolver.base_face_for_origin(
@@ -4751,4 +4812,645 @@ fn frame_params_capture_owned_minibuffer_sibling_without_height_heuristics() {
     frame.minibuffer_window = None;
     let captured = frame_params_from_neovm(frame, &faces, runtime.variables());
     assert!(!captured.has_minibuffer_sibling);
+}
+
+/// GNU `color_distance` (src/xfaces.c:4768-4789). The expected values are the
+/// pinned 31.1 oracle's `(color-distance A B)` on a GTK frame.
+#[test]
+fn color_distance_matches_gnu() {
+    for (a, b, gnu) in [
+        (0x00F0F0F0, 0x00C6C7C7, 15486),
+        (0x00333333, 0x00333334, 2),
+        (0x00000000, 0x00FFFFFF, 589805),
+        (0x004078F2, 0x00C6C7C7, 75282),
+        (0x00FF0000, 0x0000FF00, 425970),
+        (0x00808080, 0x007F7F7F, 9),
+        (0x00383A42, 0x00FAFAFA, 329119),
+        (0x00B0B0B0, 0x00D8D8D8, 14512),
+    ] {
+        assert_eq!(super::color_distance(a, b), gnu, "{a:06x} vs {b:06x}");
+    }
+}
+
+/// #853: Doom's `lsp-face-highlight-textual` is `#f0f0f0` on `#c6c7c7` with
+/// `:distant-foreground` `#1b2229`. GNU's distance is 15486, under the 30000
+/// threshold, so a GUI frame paints the distant color; the 31.1 oracle's
+/// glyphs are `#1B2229`. A pair at 75282 keeps its own foreground.
+#[test]
+fn face_resolver_applies_distant_foreground_below_gnu_threshold() {
+    let _evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut table = FaceTable::new();
+    let mut near = NeoFace::new("near-distant");
+    near.foreground = Some(NeoColor::rgb(0xF0, 0xF0, 0xF0));
+    near.background = Some(NeoColor::rgb(0xC6, 0xC7, 0xC7));
+    near.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    table.define("near-distant", near);
+    let mut far = NeoFace::new("far-distant");
+    far.foreground = Some(NeoColor::rgb(0x40, 0x78, 0xF2));
+    far.background = Some(NeoColor::rgb(0xC6, 0xC7, 0xC7));
+    far.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    table.define("far-distant", far);
+
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
+    assert_eq!(resolver.resolve_named_face("near-distant").fg, 0x001B2229);
+    assert_eq!(resolver.resolve_named_face("far-distant").fg, 0x004078F2);
+}
+
+/// #873: GNU's `merge_face_heights` (src/xfaces.c:2253-2270) multiplies a
+/// float `:height` against the inherited height in tenths of a point and
+/// truncates to an integer before `POINT_TO_PIXEL` converts to pixels.
+/// At 99.5 DPI with default `:height 101` (opened as 14 px), a 1.4 mode line
+/// merges to `trunc(101 * 1.4) = 141` tenths -> `19 px` (height 23 px), not
+/// `round(14 * 1.4) = 20 px` (height 24 px).
+#[test]
+fn graphic_relative_face_height_merges_in_tenths_of_a_point_like_gnu() {
+    let _evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut table = FaceTable::new();
+    let mut default = NeoFace::new("default");
+    default.height = Some(FaceHeight::Absolute(101));
+    table.define("default", default);
+
+    let mut mode_line = NeoFace::new("mode-line");
+    mode_line.height = Some(FaceHeight::Relative(1.4));
+    table.define("mode-line", mode_line);
+
+    let mut header_line = NeoFace::new("header-line");
+    header_line.inherit = Some(Value::symbol("mode-line"));
+    table.define("header-line", header_line);
+
+    let mut nested = NeoFace::new("nested-relative");
+    nested.inherit = Some(Value::symbol("mode-line"));
+    nested.height = Some(FaceHeight::Relative(1.2));
+    table.define("nested-relative", nested);
+
+    let mut resolver = FaceResolver::new_with_font_sizing(
+        &table,
+        0x00FFFFFF,
+        0x00000000,
+        14.0,
+        Some("x".into()),
+        crate::font::sizing::FontSizing::for_layout_dpi(99.5265),
+    );
+    resolver.retain_opened_default_font_size(
+        crate::font::frame_metrics::GraphicFontSizePx::new(14.0).unwrap(),
+    );
+
+    assert_eq!(resolver.default_face().font_size, 14.0);
+    assert_eq!(resolver.resolve_named_face("mode-line").font_size, 19.0);
+    assert_eq!(resolver.resolve_named_face("header-line").font_size, 19.0);
+    // trunc(141 * 1.2) = 169 tenths -> round(16.9 * 99.5265 / 72.27) = 23 px.
+    assert_eq!(
+        resolver.resolve_named_face("nested-relative").font_size,
+        23.0
+    );
+
+    // Same contract at 99.0 DPI with default :height 102:
+    // trunc(102 * 1.4) = 142 tenths -> round(14.2 * 99.0 / 72.27) = 19 px.
+    let mut table_99 = FaceTable::new();
+    let mut default_99 = NeoFace::new("default");
+    default_99.height = Some(FaceHeight::Absolute(102));
+    table_99.define("default", default_99);
+    let mut ml_99 = NeoFace::new("mode-line");
+    ml_99.height = Some(FaceHeight::Relative(1.4));
+    table_99.define("mode-line", ml_99);
+    let mut resolver_99 = FaceResolver::new_with_font_sizing(
+        &table_99,
+        0x00FFFFFF,
+        0x00000000,
+        14.0,
+        Some("x".into()),
+        crate::font::sizing::FontSizing::for_layout_dpi(99.0),
+    );
+    resolver_99.retain_opened_default_font_size(
+        crate::font::frame_metrics::GraphicFontSizePx::new(14.0).unwrap(),
+    );
+    assert_eq!(resolver_99.resolve_named_face("mode-line").font_size, 19.0);
+}
+
+/// #879: GUI `:distant-foreground` must read the live
+/// `face-near-same-color-threshold` variable on frame realization
+/// (`src/xfaces.c:1417-1425`, `7737-7749`), including `0` (disabling the swap),
+/// negative values, large values, and re-realization after `(clear-face-cache)`.
+#[test]
+fn layout_engine_respects_customized_face_near_same_color_threshold() {
+    use neomacs_display_protocol::Color;
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("*distant-threshold*");
+    eval.buffer_manager_mut().set_current(buffer);
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("distant-threshold", 800, 240, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).expect("frame");
+        f.set_window_system(Some(Value::symbol("neo")));
+        f.install_gnu_gui_default_parameters();
+    }
+    assert!(eval.frame_manager_mut().select_frame(frame));
+    let window = eval
+        .frame_manager()
+        .get(frame)
+        .expect("frame")
+        .selected_window;
+
+    eval.eval_str(
+        r##"(progn
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil)
+             (insert "N\nF\n")
+             (put-text-property 1 2 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (put-text-property 3 4 'face
+               '(:foreground "#4078f2" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (goto-char (point-min)))"##,
+    )
+    .expect("setup buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+
+    let sample_colors = |engine: &mut crate::engine::LayoutEngine,
+                         eval: &mut neovm_core::emacs_core::Context|
+     -> (Color, Color) {
+        let crate::engine::FrameLayoutAttempt::Prepared(state) =
+            engine.redisplay_frame_attempt(eval, frame)
+        else {
+            panic!("frame layout aborted");
+        };
+        let state = state.into_state();
+        let matrix = &state
+            .window_matrices
+            .iter()
+            .find(|m| m.window_id.get() == window.0 as i64)
+            .expect("window matrix")
+            .matrix;
+        let mut near_fg = None;
+        let mut far_fg = None;
+        for row in matrix
+            .rows
+            .iter()
+            .filter(|r| r.enabled && r.role == GlyphRowRole::Text)
+        {
+            for glyph in &row.glyphs[GlyphArea::Text.index()] {
+                if let GlyphType::Char { ch } = glyph.glyph_type {
+                    let fg = state.faces.get(&glyph.face_id).expect("face").foreground;
+                    match ch {
+                        'N' => near_fg = Some(fg),
+                        'F' => far_fg = Some(fg),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        (
+            near_fg.expect("near glyph 'N'"),
+            far_fg.expect("far glyph 'F'"),
+        )
+    };
+
+    let distant = Color::from_pixel(0x001B2229);
+    let near_own = Color::from_pixel(0x00F0F0F0);
+    let far_own = Color::from_pixel(0x004078F2);
+
+    // Default threshold (30000): near (15486 < 30000) swaps, far (75282) keeps own.
+    assert_eq!(sample_colors(&mut engine, &mut eval), (distant, far_own));
+
+    // Setting threshold to 0 + (clear-face-cache) disables the swap.
+    eval.eval_str("(progn (setq face-near-same-color-threshold 0) (clear-face-cache))")
+        .expect("set threshold 0");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (near_own, far_own));
+
+    // Raising threshold to 100000 + (clear-face-cache) swaps far (75282 < 100000) too.
+    eval.eval_str("(progn (setq face-near-same-color-threshold 100000) (clear-face-cache))")
+        .expect("set threshold 100000");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (distant, distant));
+
+    // Exact boundary: color_distance(#f0f0f0, #c6c7c7) == 15486 (strict `<`).
+    eval.eval_str("(progn (setq face-near-same-color-threshold 15486) (clear-face-cache))")
+        .expect("set threshold 15486");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (near_own, far_own));
+
+    eval.eval_str("(progn (setq face-near-same-color-threshold 15487) (clear-face-cache))")
+        .expect("set threshold 15487");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (distant, far_own));
+
+    // Negative threshold disables the swap.
+    eval.eval_str("(progn (setq face-near-same-color-threshold -1) (clear-face-cache))")
+        .expect("set threshold -1");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (near_own, far_own));
+
+    // Bignum fitting i64 (GNU intmax_t): swaps both.
+    eval.eval_str(
+        "(progn (setq face-near-same-color-threshold (1+ most-positive-fixnum)) (clear-face-cache))",
+    )
+    .expect("set bignum threshold");
+    assert_eq!(sample_colors(&mut engine, &mut eval), (distant, distant));
+}
+
+/// #879: Unit coverage of `FaceResolver::new_with_font_sizing_and_threshold`
+/// across strict `<` boundaries, zero/negative thresholds, identical colors
+/// (`color_distance == 0`), large thresholds, and `:inverse-video t`.
+#[test]
+fn face_resolver_respects_customized_near_same_color_threshold() {
+    let _evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut table = FaceTable::new();
+
+    // distance(#f0f0f0, #c6c7c7) == 15486
+    let mut near = NeoFace::new("near-distant");
+    near.foreground = Some(NeoColor::rgb(0xF0, 0xF0, 0xF0));
+    near.background = Some(NeoColor::rgb(0xC6, 0xC7, 0xC7));
+    near.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    table.define("near-distant", near);
+
+    // distance(#4078f2, #c6c7c7) == 75282
+    let mut far = NeoFace::new("far-distant");
+    far.foreground = Some(NeoColor::rgb(0x40, 0x78, 0xF2));
+    far.background = Some(NeoColor::rgb(0xC6, 0xC7, 0xC7));
+    far.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    table.define("far-distant", far);
+
+    // distance(#808080, #808080) == 0
+    let mut identical = NeoFace::new("identical-distant");
+    identical.foreground = Some(NeoColor::rgb(0x80, 0x80, 0x80));
+    identical.background = Some(NeoColor::rgb(0x80, 0x80, 0x80));
+    identical.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    table.define("identical-distant", identical);
+
+    // inverse-video swaps distant color into background slot (`src/xfaces.c:1420-1424`)
+    let mut inverse = NeoFace::new("inverse-near-distant");
+    inverse.foreground = Some(NeoColor::rgb(0xF0, 0xF0, 0xF0));
+    inverse.background = Some(NeoColor::rgb(0xC6, 0xC7, 0xC7));
+    inverse.distant_foreground = Some(NeoColor::rgb(0x1B, 0x22, 0x29));
+    inverse.inverse_video = Some(true);
+    table.define("inverse-near-distant", inverse);
+
+    let resolver_for = |threshold: i64| {
+        FaceResolver::new_with_font_sizing_and_threshold(
+            &table,
+            0x00FFFFFF,
+            0x00000000,
+            14.0,
+            Some("neo".into()),
+            crate::font::sizing::FontSizing::native_gui(),
+            threshold,
+        )
+    };
+
+    // 0 and negative disable even identical-color swaps (strict `0 < 0` is false).
+    for threshold in [-100, -1, 0] {
+        let r = resolver_for(threshold);
+        assert_eq!(r.resolve_named_face("near-distant").fg, 0x00F0F0F0);
+        assert_eq!(r.resolve_named_face("far-distant").fg, 0x004078F2);
+        assert_eq!(r.resolve_named_face("identical-distant").fg, 0x00808080);
+        let inv = r.resolve_named_face("inverse-near-distant");
+        assert_eq!(inv.fg, 0x00C6C7C7);
+        assert_eq!(inv.bg, 0x00F0F0F0);
+    }
+
+    // Threshold 1 swaps identical colors (0 < 1) but not distance 15486.
+    let r1 = resolver_for(1);
+    assert_eq!(r1.resolve_named_face("identical-distant").fg, 0x001B2229);
+    assert_eq!(r1.resolve_named_face("near-distant").fg, 0x00F0F0F0);
+
+    // Exact boundary at 15486 (strict `<` keeps own) vs 15487 (swaps).
+    let r_eq_near = resolver_for(15_486);
+    assert_eq!(r_eq_near.resolve_named_face("near-distant").fg, 0x00F0F0F0);
+    assert_eq!(
+        r_eq_near.resolve_named_face("inverse-near-distant").bg,
+        0x00F0F0F0
+    );
+
+    let r_gt_near = resolver_for(15_487);
+    assert_eq!(r_gt_near.resolve_named_face("near-distant").fg, 0x001B2229);
+    assert_eq!(r_gt_near.resolve_named_face("far-distant").fg, 0x004078F2);
+    let inv_swapped = r_gt_near.resolve_named_face("inverse-near-distant");
+    assert_eq!(inv_swapped.fg, 0x00C6C7C7);
+    assert_eq!(inv_swapped.bg, 0x001B2229);
+
+    // Exact boundary at 75282 vs 75283 and large threshold (i64::MAX).
+    assert_eq!(
+        resolver_for(75_282).resolve_named_face("far-distant").fg,
+        0x004078F2
+    );
+    assert_eq!(
+        resolver_for(75_283).resolve_named_face("far-distant").fg,
+        0x001B2229
+    );
+    assert_eq!(
+        resolver_for(i64::MAX).resolve_named_face("far-distant").fg,
+        0x001B2229
+    );
+}
+
+/// #879: `frame_params_from_neovm` captures `face-near-same-color-threshold`
+/// from the evaluator's variables, including `0`, negative values, and bignums
+/// fitting `i64` (GNU `DEFVAR_INT` / `intmax_t`).
+#[test]
+fn frame_params_capture_face_near_same_color_threshold() {
+    let mut runtime = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut buffers = BufferManager::new();
+    let buffer = buffers.create_buffer("*threshold-params*");
+    let mut frames = FrameManager::new();
+    let frame_id = frames.create_frame("threshold-params", 800, 600, buffer);
+    let frame = frames.get(frame_id).expect("frame");
+    let faces = FaceTable::new();
+
+    assert_eq!(
+        frame_params_from_neovm(frame, &faces, runtime.variables()).face_near_same_color_threshold,
+        30_000
+    );
+
+    for (form, expected) in [
+        ("(setq face-near-same-color-threshold 0)", 0i64),
+        ("(setq face-near-same-color-threshold -5)", -5i64),
+        ("(setq face-near-same-color-threshold 100000)", 100_000i64),
+        (
+            "(setq face-near-same-color-threshold (1+ most-positive-fixnum))",
+            2_305_843_009_213_693_952i64,
+        ),
+    ] {
+        runtime.eval_str(form).expect(form);
+        assert_eq!(
+            frame_params_from_neovm(frame, &faces, runtime.variables())
+                .face_near_same_color_threshold,
+            expected,
+            "after {form}"
+        );
+    }
+}
+
+/// #885: Changing `face-near-same-color-threshold` WITHOUT `(clear-face-cache)`
+/// must keep serving already-realized faces at their realization-time colors
+/// across unrelated relayouts (buffer edits, frame resizes), while brand-new
+/// faces never realized on the frame use the live threshold, and
+/// `(clear-face-cache)` invalidates all cached realizations
+/// (`lookup_face` `src/xfaces.c:5064-5093`, `face_change` `:3098-3105`,
+/// `load_face_colors` `:1417-1425`).
+#[test]
+fn layout_engine_face_cache_keeps_realization_time_threshold_until_clear_face_cache() {
+    use neomacs_display_protocol::Color;
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("*distant-cache-885*");
+    eval.buffer_manager_mut().set_current(buffer);
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("distant-cache-885", 800, 240, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).expect("frame");
+        f.set_window_system(Some(Value::symbol("neo")));
+        f.install_gnu_gui_default_parameters();
+    }
+    assert!(eval.frame_manager_mut().select_frame(frame));
+    let window = eval
+        .frame_manager()
+        .get(frame)
+        .expect("frame")
+        .selected_window;
+
+    eval.eval_str(
+        r##"(progn
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil)
+             (insert "N\nF\nU\n")
+             (put-text-property 1 2 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (put-text-property 3 4 'face
+               '(:foreground "#4078f2" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (put-text-property 5 6 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229" :underline t))
+             (goto-char (point-min)))"##,
+    )
+    .expect("setup buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+
+    let sample_char = |engine: &mut crate::engine::LayoutEngine,
+                       eval: &mut neovm_core::emacs_core::Context,
+                       target: char|
+     -> (Color, Option<Color>) {
+        let crate::engine::FrameLayoutAttempt::Prepared(state) =
+            engine.redisplay_frame_attempt(eval, frame)
+        else {
+            panic!("frame layout aborted");
+        };
+        let state = state.into_state();
+        let matrix = &state
+            .window_matrices
+            .iter()
+            .find(|m| m.window_id.get() == window.0 as i64)
+            .expect("window matrix")
+            .matrix;
+        for row in matrix
+            .rows
+            .iter()
+            .filter(|r| r.enabled && r.role == GlyphRowRole::Text)
+        {
+            for glyph in &row.glyphs[GlyphArea::Text.index()] {
+                if let GlyphType::Char { ch } = glyph.glyph_type
+                    && ch == target
+                {
+                    let face = state.faces.get(&glyph.face_id).expect("face");
+                    return (face.foreground, face.underline_color);
+                }
+            }
+        }
+        panic!("glyph {target:?} not found");
+    };
+
+    let distant = Color::from_pixel(0x001B2229);
+    let near_own = Color::from_pixel(0x00F0F0F0);
+    let far_own = Color::from_pixel(0x004078F2);
+
+    // 1. Initial realization at default threshold (30000).
+    assert_eq!(sample_char(&mut engine, &mut eval, 'N').0, distant);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'F').0, far_own);
+    assert_eq!(
+        sample_char(&mut engine, &mut eval, 'U'),
+        (distant, Some(distant))
+    );
+
+    // 2. Set threshold to 0 WITHOUT `(clear-face-cache)`, then force an
+    //    unrelated relayout (buffer edit + brand-new bold face 'B').
+    eval.eval_str(
+        r##"(progn
+             (setq face-near-same-color-threshold 0)
+             (erase-buffer)
+             (insert "NN\nFF\nUU\nBB\n")
+             (put-text-property 1 3 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (put-text-property 4 6 'face
+               '(:foreground "#4078f2" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (put-text-property 7 9 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229" :underline t))
+             (put-text-property 10 12 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229" :weight bold))
+             (goto-char (point-min)))"##,
+    )
+    .expect("edit buffer without clear-face-cache");
+
+    // Already-realized faces MUST keep their realization-time colors (GNU lookup_face hit).
+    assert_eq!(sample_char(&mut engine, &mut eval, 'N').0, distant);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'F').0, far_own);
+    assert_eq!(
+        sample_char(&mut engine, &mut eval, 'U'),
+        (distant, Some(distant))
+    );
+    // Brand-new face 'B' (never realized before on this frame) realizes with live threshold 0.
+    assert_eq!(sample_char(&mut engine, &mut eval, 'B').0, near_own);
+
+    // 3. Raise threshold to 100000 WITHOUT `(clear-face-cache)` + unrelated edit:
+    //    'F' stays far_own (cached at 30000) and 'B' stays near_own (cached at 0).
+    eval.eval_str(
+        r##"(progn
+             (setq face-near-same-color-threshold 100000)
+             (goto-char (point-max))
+             (insert "!\n")
+             (goto-char (point-min)))"##,
+    )
+    .expect("edit buffer after raising threshold without clear");
+    assert_eq!(sample_char(&mut engine, &mut eval, 'N').0, distant);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'F').0, far_own);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'B').0, near_own);
+
+    // 4. After `(clear-face-cache)`, every face re-realizes with the live threshold (100000 -> all swap).
+    eval.eval_str("(clear-face-cache)")
+        .expect("clear-face-cache");
+    assert_eq!(sample_char(&mut engine, &mut eval, 'N').0, distant);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'F').0, distant);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'B').0, distant);
+
+    // 5. Set threshold to 0 + `(clear-face-cache)` -> all near faces revert to own fg.
+    eval.eval_str("(progn (setq face-near-same-color-threshold 0) (clear-face-cache))")
+        .expect("set 0 + clear-face-cache");
+    assert_eq!(sample_char(&mut engine, &mut eval, 'N').0, near_own);
+    assert_eq!(sample_char(&mut engine, &mut eval, 'F').0, far_own);
+    assert_eq!(
+        sample_char(&mut engine, &mut eval, 'U'),
+        (near_own, Some(near_own))
+    );
+    assert_eq!(sample_char(&mut engine, &mut eval, 'B').0, near_own);
+}
+
+/// #885: GNU's face cache is per-frame (`FRAME_FACE_CACHE(f)`). A face
+/// realized on frame 1 before `setq face-near-same-color-threshold` stays
+/// cached on frame 1 across unrelated relayouts, while frame 2 realizes that
+/// face for the first time using the live threshold.
+#[test]
+fn layout_engine_face_cache_threshold_is_per_frame() {
+    use neomacs_display_protocol::Color;
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("*distant-per-frame*");
+    eval.buffer_manager_mut().set_current(buffer);
+    let frame1 = eval
+        .frame_manager_mut()
+        .create_frame("distant-f1", 800, 240, buffer);
+    let frame2 = eval
+        .frame_manager_mut()
+        .create_frame("distant-f2", 800, 240, buffer);
+    for frame in [frame1, frame2] {
+        let f = eval.frame_manager_mut().get_mut(frame).expect("frame");
+        f.set_window_system(Some(Value::symbol("neo")));
+        f.install_gnu_gui_default_parameters();
+    }
+    assert!(eval.frame_manager_mut().select_frame(frame1));
+    let win1 = eval
+        .frame_manager()
+        .get(frame1)
+        .expect("frame1")
+        .selected_window;
+    let win2 = eval
+        .frame_manager()
+        .get(frame2)
+        .expect("frame2")
+        .selected_window;
+
+    eval.eval_str(
+        r##"(progn
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil)
+             (insert "N\n")
+             (put-text-property 1 2 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (goto-char (point-min)))"##,
+    )
+    .expect("setup buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+
+    let sample_frame = |engine: &mut crate::engine::LayoutEngine,
+                        eval: &mut neovm_core::emacs_core::Context,
+                        frame: neovm_core::window::FrameId,
+                        window: neovm_core::window::WindowId|
+     -> Color {
+        let crate::engine::FrameLayoutAttempt::Prepared(state) =
+            engine.redisplay_frame_attempt(eval, frame)
+        else {
+            panic!("frame layout aborted");
+        };
+        let state = state.into_state();
+        let matrix = &state
+            .window_matrices
+            .iter()
+            .find(|m| m.window_id.get() == window.0 as i64)
+            .expect("window matrix")
+            .matrix;
+        for row in matrix
+            .rows
+            .iter()
+            .filter(|r| r.enabled && r.role == GlyphRowRole::Text)
+        {
+            for glyph in &row.glyphs[GlyphArea::Text.index()] {
+                if let GlyphType::Char { ch: 'N' } = glyph.glyph_type {
+                    return state.faces.get(&glyph.face_id).expect("face").foreground;
+                }
+            }
+        }
+        panic!("glyph 'N' not found");
+    };
+
+    let distant = Color::from_pixel(0x001B2229);
+    let near_own = Color::from_pixel(0x00F0F0F0);
+
+    // Realize on frame 1 at default threshold 30000 -> distant.
+    assert_eq!(sample_frame(&mut engine, &mut eval, frame1, win1), distant);
+
+    // Lower threshold to 0 WITHOUT `(clear-face-cache)` and edit the buffer.
+    eval.eval_str(
+        r##"(progn
+             (setq face-near-same-color-threshold 0)
+             (erase-buffer)
+             (insert "NN\n")
+             (put-text-property 1 3 'face
+               '(:foreground "#f0f0f0" :background "#c6c7c7" :distant-foreground "#1b2229"))
+             (goto-char (point-min)))"##,
+    )
+    .expect("edit buffer");
+
+    // Frame 2 has never realized this face -> uses live threshold 0 (near_own).
+    assert_eq!(sample_frame(&mut engine, &mut eval, frame2, win2), near_own);
+    // Frame 1 keeps its cached realization-time distant color until `(clear-face-cache)`.
+    assert_eq!(sample_frame(&mut engine, &mut eval, frame1, win1), distant);
+
+    eval.eval_str("(clear-face-cache)")
+        .expect("clear-face-cache");
+    assert_eq!(sample_frame(&mut engine, &mut eval, frame1, win1), near_own);
 }

@@ -208,6 +208,14 @@ Also see `mouse-wheel-tilt-scroll'."
   (if (eq (event-basic-type last-input-event) mouse-wheel-click-event)
       (setq this-command 'ignore)))
 
+;; When `mouse-wheel-click-event' is not a vertical wheel event, this
+;; standard hook is a no-op during wheel scrolling.  Redefinition or
+;; advice revokes compositor scroll prediction.
+(when (or (not (fboundp 'advice--p))
+          (not (advice--p (symbol-function 'mwheel-filter-click-events))))
+  (put 'mwheel-filter-click-events 'neomacs--scroll-definition
+       (symbol-function 'mwheel-filter-click-events)))
+
 (defvar mwheel-scroll-up-function 'scroll-up
   "Function that does the job of scrolling upward.")
 

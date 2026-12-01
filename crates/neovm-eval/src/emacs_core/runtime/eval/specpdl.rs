@@ -1255,8 +1255,15 @@ impl Context {
             .obarray
             .forwarder(binding.sym_id)
             .and_then(|fwd| fwd.as_kboard_obj_fwd())
+            && keyboard
+                .exchange_for_owner(binding.owner, binding.old_value)
+                .is_some()
         {
-            keyboard.exchange_for_owner(binding.owner, binding.old_value);
+            self.sync_keyboard_runtime_binding_for_terminal(
+                binding.owner.terminal(),
+                binding.sym_id,
+                binding.old_value,
+            );
         }
         Ok(())
     }
@@ -1275,13 +1282,19 @@ impl Context {
             .forwarder(saved.sym_id)
             .and_then(|fwd| fwd.as_kboard_obj_fwd())
             .and_then(|keyboard| keyboard.exchange_for_owner(saved.owner, saved.old_value));
-        if let Some(current) = current
-            && let Some(SpecBinding::NativeUnwind {
+        if let Some(current) = current {
+            self.sync_keyboard_runtime_binding_for_terminal(
+                saved.owner.terminal(),
+                saved.sym_id,
+                saved.old_value,
+            );
+            if let Some(SpecBinding::NativeUnwind {
                 action: NativeUnwindAction::KeyboardBinding(binding),
             }) = self.specpdl.get_mut(index)
-        {
-            neovm_value::tagged::gc::note_root_overwrite(binding.old_value);
-            binding.old_value = current;
+            {
+                neovm_value::tagged::gc::note_root_overwrite(binding.old_value);
+                binding.old_value = current;
+            }
         }
         true
     }
@@ -2214,8 +2227,9 @@ impl Context {
                 && let Some(window) = self.frames.lookup_window_mut(window_id)
                 && window.buffer_id() == Some(restored_buffer)
             {
+                let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers);
                 crate::emacs_core::eval::data::window_markers::set_window_point_with_marker(
-                    &mut self.edit.buffers,
+                    &mut buffers,
                     window,
                     point,
                 );

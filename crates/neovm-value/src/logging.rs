@@ -18,14 +18,147 @@
 //! `try_init`), so events from crates using the `log` facade
 //! (e.g. `cosmic-text`, `wgpu`) flow into the tracing subscriber.
 
+use std::collections::VecDeque;
+use std::fmt;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use parking_lot::Mutex;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::Layer;
 use tracing_subscriber::Registry;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+
+/// Tracing target owned by the cursor-geometry telemetry (`neomacs::cursor_geometry`).
+/// Consumed verbatim by the display debug bundle without re-deriving cursor fields.
+pub const CURSOR_GEOMETRY_TARGET: &str = "neomacs::cursor_geometry";
+
+const CURSOR_GEOMETRY_RING_CAP: usize = 64;
+
+static CURSOR_GEOMETRY_CAPTURE: AtomicBool = AtomicBool::new(false);
+static CURSOR_GEOMETRY_RING: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+
+fn cursor_geometry_ring() -> &'static Mutex<VecDeque<String>> {
+    CURSOR_GEOMETRY_RING
+        .get_or_init(|| Mutex::new(VecDeque::with_capacity(CURSOR_GEOMETRY_RING_CAP)))
+}
+
+/// Enable or disable in-process capture of `neomacs::cursor_geometry` DEBUG
+/// events into the bounded ring buffer used by `neomacs-dump-display-state`.
+///
+/// Rebuilds tracing's callsite interest cache so `tracing::enabled!(target:
+/// "neomacs::cursor_geometry", Level::DEBUG)` observes the change immediately
+/// while remaining zero-cost when off. Returns the previous state.
+pub fn set_cursor_geometry_capture(enabled: bool) -> bool {
+    let previous = CURSOR_GEOMETRY_CAPTURE.swap(enabled, Ordering::SeqCst);
+    if previous != enabled {
+        tracing::callsite::rebuild_interest_cache();
+    }
+    previous
+}
+
+/// Whether in-process `neomacs::cursor_geometry` capture is currently enabled.
+pub fn cursor_geometry_capture_enabled() -> bool {
+    CURSOR_GEOMETRY_CAPTURE.load(Ordering::Relaxed)
+}
+
+/// Return a snapshot of the most recent `neomacs::cursor_geometry` log lines
+/// (oldest first, bounded to the last 64 events).
+pub fn snapshot_cursor_geometry_lines() -> Vec<String> {
+    cursor_geometry_ring().lock().iter().cloned().collect()
+}
+
+/// Clear buffered `neomacs::cursor_geometry` lines (used by tests).
+pub fn clear_cursor_geometry_lines() {
+    cursor_geometry_ring().lock().clear();
+}
+
+#[derive(Default)]
+struct CursorGeometryMessageVisitor {
+    message: Option<String>,
+    extras: Vec<String>,
+}
+
+impl tracing::field::Visit for CursorGeometryMessageVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.message = Some(format!("{value:?}"));
+        } else {
+            self.extras.push(format!("{}={value:?}", field.name()));
+        }
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.message = Some(value.to_string());
+        } else {
+            self.extras.push(format!("{}={value}", field.name()));
+        }
+    }
+}
+
+struct CursorGeometryCaptureFilter;
+
+impl<S: tracing::Subscriber> tracing_subscriber::layer::Filter<S> for CursorGeometryCaptureFilter {
+    fn enabled(
+        &self,
+        metadata: &tracing::Metadata<'_>,
+        _ctx: &tracing_subscriber::layer::Context<'_, S>,
+    ) -> bool {
+        // `tracing::enabled!` builds `Kind::HINT` metadata (neither `is_event`
+        // nor `is_span`), so exclude spans rather than requiring `is_event()`.
+        !metadata.is_span()
+            && metadata.target() == CURSOR_GEOMETRY_TARGET
+            && CURSOR_GEOMETRY_CAPTURE.load(Ordering::Relaxed)
+    }
+
+    fn callsite_enabled(
+        &self,
+        metadata: &'static tracing::Metadata<'static>,
+    ) -> tracing::subscriber::Interest {
+        if !metadata.is_span()
+            && metadata.target() == CURSOR_GEOMETRY_TARGET
+            && CURSOR_GEOMETRY_CAPTURE.load(Ordering::Relaxed)
+        {
+            tracing::subscriber::Interest::always()
+        } else {
+            tracing::subscriber::Interest::never()
+        }
+    }
+
+    fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
+        Some(tracing::metadata::LevelFilter::DEBUG)
+    }
+}
+
+struct CursorGeometryCaptureLayer;
+
+impl<S: tracing::Subscriber> Layer<S> for CursorGeometryCaptureLayer {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if event.metadata().target() != CURSOR_GEOMETRY_TARGET {
+            return;
+        }
+        let mut visitor = CursorGeometryMessageVisitor::default();
+        event.record(&mut visitor);
+        let line = match (visitor.message, visitor.extras.is_empty()) {
+            (Some(msg), true) => msg,
+            (Some(msg), false) => format!("{msg} {}", visitor.extras.join(" ")),
+            (None, false) => visitor.extras.join(" "),
+            (None, true) => return,
+        };
+        let mut ring = cursor_geometry_ring().lock();
+        if ring.len() >= CURSOR_GEOMETRY_RING_CAP {
+            ring.pop_front();
+        }
+        ring.push_back(line);
+    }
+}
 
 /// Where the default writer sends tracing output for a given binary.
 ///
@@ -169,8 +302,101 @@ pub(crate) fn init_for_tests() {
     let _ = init(LogTarget::Test);
 }
 
+/// Every Cranelift crate in `Cargo.lock` (hyphens are module-path underscores).
+///
+/// Cranelift logs its own work at INFO and DEBUG, and `cranelift_jit::backend` is the loud one: at INFO it emits
+/// `defining function <id>: <the entire CLIF body>` -- one log event carrying hundreds of IR lines per compiled
+/// Lisp function (issue #865: ~1 MB per startup for a large config, and the reason our own bug-report template
+/// tells users to type `cranelift_*=off` by hand). These targets default to WARN so a normal launch is quiet.
+///
+/// The list must track `Cargo.lock`; `cranelift_crate_list_covers_cargo_lock` fails when a `cranelift-*` crate is
+/// added without being listed here, so this cannot silently fall behind.
+const CRANELIFT_CRATES: &[&str] = &[
+    "cranelift_assembler_x64",
+    "cranelift_assembler_x64_meta",
+    "cranelift_bforest",
+    "cranelift_bitset",
+    "cranelift_codegen",
+    "cranelift_codegen_meta",
+    "cranelift_codegen_shared",
+    "cranelift_control",
+    "cranelift_entity",
+    "cranelift_frontend",
+    "cranelift_isle",
+    "cranelift_jit",
+    "cranelift_module",
+    "cranelift_native",
+    "cranelift_object",
+    "cranelift_srcgen",
+];
+
+/// Whether `RUST_LOG` names a Cranelift target itself.
+///
+/// When it does, the user's directives are used verbatim and nothing is appended: an explicit
+/// `RUST_LOG=info,cranelift_jit=debug` must still give a JIT developer the IR. Only a specification that says
+/// nothing about Cranelift gets the quiet defaults.
+///
+/// A leading `-` (`RUST_LOG=-cranelift_jit`, the form that silences a target) names Cranelift too, so it counts
+/// as configured and keeps its directive unchanged.
+fn rust_log_configures_cranelift(spec: &str) -> bool {
+    rust_log_names_any(spec, CRANELIFT_CRATES)
+}
+
+/// `fontdb` reports every font file it cannot parse at WARN: one line per
+/// unparseable bitmap font on the system (776 lines, 157 KB, on a host with
+/// `proggyfonts`, #883). A user cannot act on that, and GNU prints nothing
+/// comparable, so it is kept at ERROR unless `RUST_LOG` names `fontdb`.
+const FONTDB_CRATES: &[&str] = &["fontdb"];
+
+/// Whether SPEC has a directive for one of CRATES (or a module inside one),
+/// including the `-target` form that silences it.
+fn rust_log_names_any(spec: &str, crates: &[&str]) -> bool {
+    spec.split(',').any(|directive| {
+        let target = directive
+            .split('=')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('-')
+            .replace('-', "_");
+        crates.iter().any(|crate_name| {
+            target == *crate_name || target.starts_with(&format!("{crate_name}::"))
+        })
+    })
+}
+
+/// Build the process env filter.
+///
+/// - The base is the user's `RUST_LOG`, or `warn` when it is unset.
+/// - Every Cranelift crate is pinned at WARN unless `RUST_LOG` names one. With no `RUST_LOG` the base already is
+///   `warn`, so nothing is appended for them.
+/// - `fontdb` is pinned at ERROR unless `RUST_LOG` names it, also with no `RUST_LOG` (#883).
+/// - Each pin is appended after the user's directives, and only for a group the user did not name, so an explicit
+///   directive is never overridden.
+fn env_filter_spec(rust_log: Option<&str>) -> String {
+    let mut out = rust_log.unwrap_or("warn").to_string();
+    if let Some(spec) = rust_log
+        && !rust_log_configures_cranelift(spec)
+    {
+        for crate_name in CRANELIFT_CRATES {
+            out.push(',');
+            out.push_str(crate_name);
+            out.push_str("=warn");
+        }
+    }
+    if !rust_log.is_some_and(|spec| rust_log_names_any(spec, FONTDB_CRATES)) {
+        for crate_name in FONTDB_CRATES {
+            out.push(',');
+            out.push_str(crate_name);
+            out.push_str("=error");
+        }
+    }
+    out
+}
+
 fn make_env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"))
+    let spec = env_filter_spec(std::env::var("RUST_LOG").ok().as_deref());
+    EnvFilter::try_new(&spec).unwrap_or_else(|_| EnvFilter::new("warn"))
 }
 
 /// Resolve the log file path from environment.
@@ -265,6 +491,24 @@ fn file_layer_for(
     open_file_layer(&path)
 }
 
+/// Whether a `RUST_LOG` directive string explicitly enables DEBUG/TRACE
+/// logging for `neomacs::cursor_geometry` (or globally).
+fn rust_log_enables_cursor_geometry(rust_log: &str) -> bool {
+    rust_log.split(',').any(|raw| {
+        let tok = raw.trim();
+        if tok.eq_ignore_ascii_case("debug") || tok.eq_ignore_ascii_case("trace") {
+            return true;
+        }
+        if let Some((target, level)) = tok.split_once('=') {
+            target.trim() == CURSOR_GEOMETRY_TARGET
+                && (level.trim().eq_ignore_ascii_case("debug")
+                    || level.trim().eq_ignore_ascii_case("trace"))
+        } else {
+            false
+        }
+    })
+}
+
 fn init_inner(target: LogTarget) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     // Note: `tracing_subscriber::fmt::Subscriber::try_init` (which the
     // `.try_init()` call below ultimately runs) installs the log→tracing
@@ -296,6 +540,22 @@ fn init_inner(target: LogTarget) -> Option<tracing_appender::non_blocking::Worke
     if let Some(layer) = file {
         layers.push(layer);
     }
+    // Zero-cost-when-off per-layer filtered ring buffer for
+    // `neomacs::cursor_geometry` events consumed verbatim by
+    // `M-x neomacs-dump-display-state`. If the user launched with
+    // `RUST_LOG=...,neomacs::cursor_geometry=debug`, pre-arm capture so
+    // lines emitted before the dump command runs are already buffered.
+    if std::env::var("RUST_LOG")
+        .ok()
+        .is_some_and(|val| rust_log_enables_cursor_geometry(&val))
+    {
+        CURSOR_GEOMETRY_CAPTURE.store(true, Ordering::SeqCst);
+    }
+    layers.push(
+        CursorGeometryCaptureLayer
+            .with_filter(CursorGeometryCaptureFilter)
+            .boxed(),
+    );
     // GC trace is an explicit stderr diagnostic even for silent batch/TUI
     // logging. Keep this separate from RUST_LOG and the normal writers so
     // TRACE=1 alone exposes the generation labels without changing Lisp output.
@@ -323,4 +583,208 @@ fn init_inner(target: LogTarget) -> Option<tracing_appender::non_blocking::Worke
         eprintln!("warning: tracing subscriber init failed: {e}");
     }
     file_guard
+}
+
+#[cfg(test)]
+mod cursor_geometry_capture_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_geometry_capture_is_off_by_default_and_toggles_live() {
+        // Build an isolated subscriber mirroring default `RUST_LOG=warn` so
+        // ambient developer-shell `RUST_LOG=debug` does not mask the filter.
+        let subscriber = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_test_writer()
+                    .with_filter(EnvFilter::new("warn")),
+            )
+            .with(CursorGeometryCaptureLayer.with_filter(CursorGeometryCaptureFilter));
+
+        tracing::subscriber::with_default(subscriber, || {
+            set_cursor_geometry_capture(false);
+            clear_cursor_geometry_lines();
+            assert!(!cursor_geometry_capture_enabled());
+            assert!(
+                !tracing::enabled!(target: CURSOR_GEOMETRY_TARGET, tracing::Level::DEBUG),
+                "cursor_geometry target must stay disabled under default warn filter when capture is off"
+            );
+
+            tracing::debug!(
+                target: CURSOR_GEOMETRY_TARGET,
+                "frame=1 stage=draw presentation=0 skipped=true"
+            );
+            assert!(
+                snapshot_cursor_geometry_lines().is_empty(),
+                "events emitted while off must not be buffered"
+            );
+
+            let prev = set_cursor_geometry_capture(true);
+            assert!(!prev);
+            assert!(cursor_geometry_capture_enabled());
+            assert!(
+                tracing::enabled!(target: CURSOR_GEOMETRY_TARGET, tracing::Level::DEBUG),
+                "set_cursor_geometry_capture(true) must enable neomacs::cursor_geometry at DEBUG"
+            );
+
+            tracing::debug!(
+                target: CURSOR_GEOMETRY_TARGET,
+                "frame=1 stage=layout presentation=7 window=3 hscroll=0 vscroll=0"
+            );
+            tracing::debug!(
+                target: CURSOR_GEOMETRY_TARGET,
+                "frame=1 stage=draw presentation=7 window=3 drawn_in_row=true"
+            );
+
+            let lines = snapshot_cursor_geometry_lines();
+            assert_eq!(lines.len(), 2);
+            assert!(lines[0].contains("stage=layout presentation=7"));
+            assert!(lines[1].contains("stage=draw presentation=7"));
+
+            let was_enabled = set_cursor_geometry_capture(false);
+            assert!(was_enabled);
+            assert!(!cursor_geometry_capture_enabled());
+            assert!(
+                !tracing::enabled!(target: CURSOR_GEOMETRY_TARGET, tracing::Level::DEBUG),
+                "set_cursor_geometry_capture(false) must disable neomacs::cursor_geometry again"
+            );
+        });
+    }
+
+    #[test]
+    fn rust_log_parser_detects_cursor_geometry_directives() {
+        assert!(!rust_log_enables_cursor_geometry("warn"));
+        assert!(!rust_log_enables_cursor_geometry(
+            "info,neomacs::cursor_geometry=warn"
+        ));
+        assert!(rust_log_enables_cursor_geometry(
+            "warn,neomacs::cursor_geometry=debug"
+        ));
+        assert!(rust_log_enables_cursor_geometry(
+            "neomacs::cursor_geometry=trace"
+        ));
+        assert!(rust_log_enables_cursor_geometry("debug"));
+    }
+}
+
+#[cfg(test)]
+mod env_filter_tests {
+    use super::*;
+
+    /// The reported behaviour: a plain `RUST_LOG=info` makes `cranelift_jit::backend` emit
+    /// `defining function <id>: <CLIF body>` once per compiled Lisp function (#865, ~1 MB per startup with a large
+    /// config). The filter must leave every Cranelift crate at WARN while keeping the user's own level.
+    #[test]
+    fn cranelift_targets_default_to_warn_under_a_plain_rust_log() {
+        let spec = env_filter_spec(Some("info"));
+        assert!(
+            spec.starts_with("info"),
+            "the user's level must be preserved: {spec}"
+        );
+        for crate_name in CRANELIFT_CRATES {
+            assert!(
+                spec.contains(&format!("{crate_name}=warn")),
+                "`{crate_name}` must be pinned to warn in `{spec}`"
+            );
+        }
+    }
+
+    /// No `RUST_LOG`: `warn` for everything, which already covers Cranelift, and `fontdb` kept at ERROR (#883).
+    #[test]
+    fn absent_rust_log_is_warn_with_fontdb_at_error() {
+        assert_eq!(env_filter_spec(None), "warn,fontdb=error");
+    }
+
+    /// #883: `fontdb`'s per-font WARN lines stay off under a plain `RUST_LOG` too, and a user who names `fontdb`
+    /// gets exactly their directive.
+    #[test]
+    fn fontdb_defaults_to_error_unless_rust_log_names_it() {
+        let spec = env_filter_spec(Some("info"));
+        assert!(spec.starts_with("info,"), "{spec}");
+        assert!(spec.ends_with(",fontdb=error"), "{spec}");
+        for named in [
+            "fontdb=warn",
+            "info,fontdb=warn",
+            "info,fontdb::loader=debug",
+            "info,-fontdb",
+        ] {
+            let spec = env_filter_spec(Some(named));
+            assert!(
+                !spec.contains("fontdb=error"),
+                "`{named}` names fontdb, so it must not be pinned: {spec}"
+            );
+            assert!(spec.starts_with(named), "{spec}");
+        }
+    }
+
+    /// The pins must actually apply: the built filter drops a `fontdb` WARN by default and keeps it when asked.
+    #[test]
+    fn fontdb_pin_filters_a_warn_record() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let enabled = |rust_log: Option<&str>| {
+            let filter = EnvFilter::try_new(env_filter_spec(rust_log)).unwrap();
+            let subscriber = tracing_subscriber::registry().with(filter);
+            tracing::subscriber::with_default(
+                subscriber,
+                || tracing::enabled!(target: "fontdb", tracing::Level::WARN),
+            )
+        };
+        assert!(!enabled(None));
+        assert!(!enabled(Some("info")));
+        assert!(enabled(Some("fontdb=warn")));
+    }
+
+    /// A user who names a Cranelift target gets their specification verbatim -- including a JIT developer who wants
+    /// the IR back. Nothing is appended, so their directive cannot be overridden by ours.
+    #[test]
+    fn an_explicit_cranelift_directive_is_used_verbatim() {
+        for spec in [
+            "info,cranelift_jit=debug",
+            "cranelift_codegen=trace",
+            "warn,cranelift_jit::backend=info",
+            "info,cranelift-jit=debug",
+            // The negative form silences the target; appending `=warn` would
+            // override a directive the user wrote.
+            "info,-cranelift_jit",
+            "-cranelift_codegen",
+        ] {
+            assert_eq!(
+                env_filter_spec(Some(spec)),
+                format!("{spec},fontdb=error"),
+                "`{spec}` must be respected unchanged; only the fontdb pin is appended"
+            );
+        }
+    }
+
+    /// A directive that merely *contains* the word must not count as configuring Cranelift.
+    #[test]
+    fn unrelated_targets_do_not_disable_the_default() {
+        let spec = env_filter_spec(Some("info,neovm_jit_dump=debug"));
+        assert!(spec.contains("cranelift_jit=warn"), "{spec}");
+        assert!(spec.starts_with("info,neovm_jit_dump=debug"), "{spec}");
+    }
+
+    /// The list must track `Cargo.lock`: a new `cranelift-*` crate that is not pinned here would start logging at
+    /// the user's global level again, which is exactly the bug. This fails closed on the next dependency addition.
+    #[test]
+    fn cranelift_crate_list_covers_cargo_lock() {
+        const LOCK: &str = include_str!("../../../Cargo.lock");
+        let mut missing = Vec::new();
+        for line in LOCK.lines() {
+            let Some(name) = line.strip_prefix("name = \"cranelift-") else {
+                continue;
+            };
+            let Some(name) = name.strip_suffix('"') else {
+                continue;
+            };
+            let module = format!("cranelift_{}", name.replace('-', "_"));
+            if !CRANELIFT_CRATES.contains(&module.as_str()) {
+                missing.push(format!("cranelift-{name} -> {module}"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Cargo.lock has Cranelift crates missing from CRANELIFT_CRATES: {missing:?}"
+        );
+    }
 }

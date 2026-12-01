@@ -2708,6 +2708,261 @@ fn decode_eol_bytes_in_place_matches_allocating_converter() {
     }
 }
 
+#[test]
+fn decode_eol_bytes_and_adjust_runs_preserves_charset_runs_across_dos_and_mac() {
+    crate::test_utils::init_test_tracing();
+    use crate::emacs_core::coding::ResolvedEol;
+    use neovm_value::value::StringTextPropertyRun;
+
+    let prop = Value::list(vec![Value::symbol("charset"), Value::symbol("iso-8859-1")]);
+
+    // Multibyte DOS: "é\r\nb\r\n" -> "é\nb\n" (chars 0..6 -> 0..4), 2 CRs deleted.
+    let mut mb_bytes = "é\r\nb\r\n".as_bytes().to_vec();
+    let mut mb_runs = vec![StringTextPropertyRun {
+        start: 0,
+        end: 6,
+        plist: prop,
+    }];
+    let deleted =
+        decode_eol_bytes_and_adjust_runs(&mut mb_bytes, &mut mb_runs, ResolvedEol::Dos, true);
+    assert_eq!(deleted, 2);
+    assert_eq!(mb_bytes, "é\nb\n".as_bytes());
+    assert_eq!(mb_runs.len(), 1);
+    assert_eq!((mb_runs[0].start, mb_runs[0].end), (0, 4));
+
+    // Unibyte DOS: internal UTF-8 bytes of "ééé\r\n" (8 bytes, 5 chars -> run 0..5).
+    // The CR at byte offset 6 is past end=5, so the run stays 0..5 while 1 CR is deleted.
+    let mut uni_bytes = "ééé\r\n".as_bytes().to_vec();
+    let mut uni_runs = vec![StringTextPropertyRun {
+        start: 0,
+        end: 5,
+        plist: prop,
+    }];
+    let deleted =
+        decode_eol_bytes_and_adjust_runs(&mut uni_bytes, &mut uni_runs, ResolvedEol::Dos, false);
+    assert_eq!(deleted, 1);
+    assert_eq!(uni_bytes, "ééé\n".as_bytes());
+    assert_eq!(uni_runs.len(), 1);
+    assert_eq!((uni_runs[0].start, uni_runs[0].end), (0, 5));
+
+    // Unibyte DOS where CR precedes end: "a\r\né" (5 bytes, 4 chars -> run 0..4).
+    // CR at byte offset 1 < 4 shrinks the run to 0..3.
+    let mut uni_early = "a\r\né".as_bytes().to_vec();
+    let mut uni_early_runs = vec![StringTextPropertyRun {
+        start: 0,
+        end: 4,
+        plist: prop,
+    }];
+    let deleted = decode_eol_bytes_and_adjust_runs(
+        &mut uni_early,
+        &mut uni_early_runs,
+        ResolvedEol::Dos,
+        false,
+    );
+    assert_eq!(deleted, 1);
+    assert_eq!(uni_early, "a\né".as_bytes());
+    assert_eq!(uni_early_runs.len(), 1);
+    assert_eq!((uni_early_runs[0].start, uni_early_runs[0].end), (0, 3));
+
+    // Mac EOL replaces CR in place without changing length or interval endpoints.
+    let mut mac_bytes = "a\rb\r".as_bytes().to_vec();
+    let mut mac_runs = vec![StringTextPropertyRun {
+        start: 0,
+        end: 4,
+        plist: prop,
+    }];
+    let deleted =
+        decode_eol_bytes_and_adjust_runs(&mut mac_bytes, &mut mac_runs, ResolvedEol::Mac, true);
+    assert_eq!(deleted, 0);
+    assert_eq!(mac_bytes, b"a\nb\n");
+    assert_eq!((mac_runs[0].start, mac_runs[0].end), (0, 4));
+}
+
+#[test]
+fn decode_units_dos_trailing_cr_parity_matches_gnu() {
+    crate::test_utils::init_test_tracing();
+    // GNU `decode_coding_charset` (`src/coding.c:5511-5521`) pairs consecutive CRs
+    // via `byte_after_cr`: odd trailing CR runs leave the final CR unconsumed;
+    // even trailing CR runs consume all bytes.
+    let cases: &[(&[u8], usize, bool)] = &[
+        (b"\r", 0, true),
+        (b"\r\r", 2, false),
+        (b"\r\r\r", 2, true),
+        (b"a\rb\r", 3, true),
+        (b"a\r\r", 3, false),
+        (b"a\r\nb\r", 4, true),
+        (b"a\r\nb\r\r", 6, false),
+    ];
+    for &(input, expected_consumed, expected_unconsumed) in cases {
+        assert_eq!(
+            has_unconsumed_trailing_cr_under_dos(input),
+            expected_unconsumed,
+            "parity helper mismatch for {input:?}"
+        );
+        let decoded = decode_units(input, DosEolLookahead::Required, |unit, sink| {
+            let b = unit.byte()?;
+            sink.push(u32::from(b), Some(intern("koi8-r")));
+            Ok(())
+        });
+        assert_eq!(
+            decoded.consumed.bytes(),
+            expected_consumed,
+            "decode_units consumed mismatch for {input:?}"
+        );
+    }
+}
+
+#[test]
+fn decode_coding_string_iso_latin_1_and_9_dos_pure_ascii_mark_charset_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    for (coding, expected_charset) in [
+        ("iso-latin-1-dos", "iso-8859-1"),
+        ("iso-latin-9-dos", "iso-8859-15"),
+    ] {
+        let src = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+            b"a\r\nb\r\n".to_vec(),
+        ));
+        let out = builtin_decode_coding_string(vec![src, Value::symbol(coding)])
+            .expect("decode must succeed");
+        let ls = out.as_lisp_string().expect("must return LispString");
+        assert_eq!(ls.as_bytes(), b"a\nb\n");
+        let props = get_string_text_properties_for_value(out)
+            .expect("decoded string should carry charset property across DOS EOL");
+        assert_eq!(props.len(), 1);
+        assert_eq!((props[0].start, props[0].end), (0, 4));
+        assert_eq!(
+            props[0].plist,
+            Value::list(vec![
+                Value::symbol("charset"),
+                Value::symbol(expected_charset),
+            ])
+        );
+    }
+}
+
+/// Neomacs safety invariant (deliberate divergence from GNU Emacs 31.1
+/// `src/coding.c:2641-2650`, where re-encoding an unencodable non-ASCII
+/// `default_char` leaves `charset == NULL` and dereferences
+/// `CHARSET_DIMENSION(NULL)`): `encode_via_emacs_mule` falls back to ASCII
+/// space instead of crashing.
+#[test]
+fn encode_via_emacs_mule_unencodable_non_ascii_default_char_falls_back_safely() {
+    crate::test_utils::init_test_tracing();
+    let source = neovm_value::heap_types::LispString::from_utf8("a\u{1F600}b");
+    let unencodable_dc = Some(0x1F600);
+    assert_eq!(
+        encode_via_emacs_mule_legacy(&source, 0x1F600),
+        b"a b".to_vec()
+    );
+    assert_eq!(
+        encode_via_emacs_mule_prepared_with_default(&source, 0x1F600),
+        b"a b".to_vec()
+    );
+    assert_eq!(
+        encode_via_emacs_mule(&source, unencodable_dc),
+        b"a b".to_vec()
+    );
+}
+
+#[test]
+fn multibyte_decode_segmenter_distinguishes_raw_byte8_from_literal_chars() {
+    use neovm_value::emacs_char;
+    use neovm_value::heap_types::LispString;
+
+    assert!(!lisp_string_has_literal_multibyte_chars(
+        &LispString::from_unibyte(vec![0xc3, 0xa9])
+    ));
+    assert!(!lisp_string_has_literal_multibyte_chars(
+        &LispString::from_utf8("ascii")
+    ));
+
+    // Pure raw byte8 in multibyte storage has no literal multibyte chars.
+    let mut byte8_only = Vec::new();
+    let mut buf = [0u8; emacs_char::MAX_MULTIBYTE_LENGTH];
+    for b in [0xc3u8, 0xa9u8] {
+        let n = emacs_char::char_string(emacs_char::unibyte_to_char(b), &mut buf);
+        byte8_only.extend_from_slice(&buf[..n]);
+    }
+    assert!(!lisp_string_has_literal_multibyte_chars(
+        &LispString::from_emacs_bytes(byte8_only)
+    ));
+
+    // Mixed: 'a', raw byte #xe9, literal U+3042, raw byte #xf1.
+    let mut mixed = vec![b'a'];
+    let n = emacs_char::char_string(emacs_char::unibyte_to_char(0xe9), &mut buf);
+    mixed.extend_from_slice(&buf[..n]);
+    let lit_start = mixed.len();
+    mixed.extend_from_slice("あ".as_bytes());
+    let lit_end = mixed.len();
+    let n = emacs_char::char_string(emacs_char::unibyte_to_char(0xf1), &mut buf);
+    mixed.extend_from_slice(&buf[..n]);
+
+    let s = LispString::from_emacs_bytes(mixed.clone());
+    assert!(lisp_string_has_literal_multibyte_chars(&s));
+    let segs = split_multibyte_decode_segments(&s);
+    assert_eq!(
+        segs,
+        vec![
+            MultibyteDecodeSegment::RawBytes(vec![b'a', 0xe9]),
+            MultibyteDecodeSegment::LiteralMultibyte(&mixed[lit_start..lit_end]),
+            MultibyteDecodeSegment::RawBytes(vec![0xf1]),
+        ]
+    );
+    assert_eq!(
+        multibyte_detection_bytes(&segs),
+        vec![b'a', 0xe9, b' ', 0xf1]
+    );
+
+    let pure_lit = LispString::from_utf8("é\r\n");
+    let pure_segs = split_multibyte_decode_segments(&pure_lit);
+    assert_eq!(
+        multibyte_detection_bytes(&pure_segs),
+        vec![0xc3, 0xa9, b'\r', b'\n']
+    );
+}
+
+#[test]
+fn iso2022_preserves_ctext_extended_segments_as_raw_bytes() {
+    crate::test_utils::init_test_tracing();
+    let spec = crate::emacs_core::coding::Iso2022Spec {
+        initial: [
+            Some(intern("ascii")),
+            Some(intern("latin-iso8859-1")),
+            None,
+            None,
+        ],
+        reg_usage: (0, 1),
+        request: Vec::new(),
+        flags: enumflags2::BitFlags::empty(),
+        full_support: true,
+        safe_charsets: None,
+    };
+    let mut state = Iso2022DecodeState::default();
+    let input = [0x1b, b'%', b'G', 0xc3, 0xa9, 0x1b, b'%', b'@'];
+    let decoded = decode_via_iso2022(&input, &spec, &[], &mut state, DosEolLookahead::NotRequired);
+    let mut chars = Vec::new();
+    let mut pos = 0usize;
+    while pos < decoded.bytes.len() {
+        let (ch, len) = neovm_value::emacs_char::string_char(&decoded.bytes[pos..]);
+        chars.push(ch.code());
+        pos += len;
+    }
+    assert_eq!(
+        chars,
+        vec![
+            0x1b,
+            u32::from(b'%'),
+            u32::from(b'G'),
+            neovm_value::emacs_char::unibyte_to_char(0xc3),
+            neovm_value::emacs_char::unibyte_to_char(0xa9),
+            0x1b,
+            u32::from(b'%'),
+            u32::from(b'@'),
+        ]
+    );
+    assert!(!state.embedded_utf8);
+}
+
 #[cfg(test)]
 #[path = "gdh_utf8_unibyte.rs"]
 mod gdh_utf8_unibyte;

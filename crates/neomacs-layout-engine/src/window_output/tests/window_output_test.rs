@@ -400,6 +400,52 @@ fn display_progress_sink_merges_contiguous_slots_for_same_buffer_position() {
 }
 
 #[test]
+fn display_progress_sink_preserves_per_glyph_slots_for_same_buffer_position() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("output-emitter-per-glyph-slots", 320, 120, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let mut emitter = WindowOutputEmitter::new(frame_id, window_id, 0, 0.0, 0.0);
+    emitter.begin_update(&mut eval);
+    emitter.begin_text_row(&mut eval, 0, 0, 0.0, 0.0);
+    let source = DisplaySourcePosition::buffer(BufferId(7), CharPos0::new(0), EmacsBytePos::new(0));
+    emitter.emit_text_progress(
+        &mut eval,
+        TextRowOutput::new(0, 0.0, 0.0, 16.0),
+        &DisplayRowAppendProgress::from_positions(
+            DisplayRowPosition::new(8.0, 1),
+            DisplayRowPosition::new(24.0, 3),
+            DisplayRowAppendStatus::Complete,
+            vec![
+                DisplayRowGlyphSlot::new(source.clone(), 8.0, 1, 8.0, 1).with_grouping(
+                    crate::display_row::builder::DisplayRowGlyphSlotGrouping::PerGlyph,
+                ),
+                DisplayRowGlyphSlot::new(source, 16.0, 2, 8.0, 1).with_grouping(
+                    crate::display_row::builder::DisplayRowGlyphSlotGrouping::PerGlyph,
+                ),
+            ],
+        ),
+    );
+
+    let point = emitter
+        .point_for_buffer_pos(LispCharPos1::ONE)
+        .expect("first per-glyph display point");
+    assert_eq!(emitter.display_point_len(), 2);
+    assert_eq!((point.x, point.col, point.width), (8, 1, 8));
+}
+
+#[test]
 fn display_progress_sink_advances_without_points_for_non_buffer_slots() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval
@@ -618,7 +664,7 @@ fn text_matrix_row_output_finishes_with_matrix_metrics() {
 }
 
 #[test]
-fn record_text_window_display_range_updates_matching_last_window_info() {
+fn record_text_window_display_range_updates_its_own_window_info() {
     let mut builder = DisplayOutputBuilder::new();
     builder.add_output_window_info(window_info(41));
     builder.install_window_metadata(
@@ -656,6 +702,38 @@ fn record_text_window_display_range_updates_matching_last_window_info() {
     let info = builder.window_infos().last().expect("window info");
     assert_eq!(info.window_start, 7);
     assert_eq!(info.window_end, 19);
+
+    // Window 42's info arrives after its range, as in the engine, where the
+    // info is added only once the body walk has reached its final start.
+    builder.add_output_window_info(window_info(42));
+    let info = builder.window_infos().last().expect("window info");
+    assert_eq!(info.window_id.get(), 42);
+    assert_eq!(info.window_start, 11);
+    assert_eq!(info.window_end, 23);
+    let first = &builder.window_infos()[0];
+    assert_eq!((first.window_start, first.window_end), (7, 19));
+}
+
+/// The engine adds a window's `WindowInfo` after its body walk recorded the
+/// display range, and later windows' infos may already follow. The range
+/// must still reach its own window, whatever its position in the list.
+#[test]
+fn a_display_range_reaches_its_window_info_whatever_the_order() {
+    let mut builder = DisplayOutputBuilder::new();
+    builder.add_output_window_info(window_info(3));
+    builder.add_output_window_info(window_info(4));
+    record_text_window_display_range(
+        TextWindowOutputTarget::from_builder(&mut builder),
+        TextWindowDisplayRange {
+            window_id: 3,
+            window_start: LispCharPos1::new(3678),
+            window_end: LispCharPos1::new(4567),
+        },
+    );
+    let body = &builder.window_infos()[0];
+    assert_eq!((body.window_start, body.window_end), (3678, 4567));
+    let mini = &builder.window_infos()[1];
+    assert_eq!(mini.window_end, 1, "another window's range does not leak");
 }
 
 #[test]
@@ -1033,6 +1111,7 @@ fn publish_text_window_decorative_cursor_installs_cursor_item_and_effects_only()
         TextWindowOutputTarget::from_builder(&mut builder),
         TextWindowDecorativeCursor {
             window_id: 77,
+            clip_window_id: None,
             slot_id: DisplaySlotId {
                 window_id: neomacs_display_protocol::types::DisplayWindowId::new(77),
                 row: 3,

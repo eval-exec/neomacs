@@ -398,7 +398,7 @@ pub struct LispBufferLocalValue {
     ///
     /// Written only through [`LispBufferLocalValue::set_where`], which keeps
     /// [`Self::where_buf_id`] in step.
-    pub where_buf: AtomicTaggedValue,
+    pub(crate) where_buf: AtomicTaggedValue,
     /// The raw [`BufferId`](crate::value::buffer_vocab::BufferId) of `where_buf`, or
     /// [`NO_WHERE_BUF`] when it is not a buffer: the read fast path's
     /// where-buffer test as one integer compare. Comparing the object meant
@@ -467,6 +467,18 @@ impl LispBufferLocalValue {
     #[inline]
     pub fn valcell_atomic(&self) -> Value {
         self.valcell.load_atomic()
+    }
+
+    /// Read the cached buffer (or `Value::NIL` for the global default).
+    #[inline]
+    pub fn where_buf(&self) -> Value {
+        self.where_buf.get()
+    }
+
+    /// Atomically load the cached buffer (or `Value::NIL` for the global default).
+    #[inline]
+    pub fn where_buf_atomic(&self) -> Value {
+        self.where_buf.load_atomic()
     }
 
     /// Point the cache at `buf` (a buffer, or `Value::NIL` for the global
@@ -2004,7 +2016,9 @@ impl Obarray {
             }
             keyword
         };
-        if keyword
+        // A keyword interned after its World admitted threads was born on
+        // the VOID projection; GNU makes it PLAINVAL (lread.c:4685).
+        if keyword && !self.leave_void_projection(id, Value::keyword_id(id))
             && let Some(mut write) = self.cell_write(id)
             && let ArmMut::Plain(plain) = write.arm()
             // Only initialize if not already set (idempotent).
@@ -2016,6 +2030,34 @@ impl Obarray {
         self.members_epoch += 1;
         // GNU's `intern_sym` push order; completion reverses it per bucket.
         self.member_order.push(id);
+    }
+
+    /// Give ID's cell, born on its World's VOID projection
+    /// ([`projection::born_projected`]), its plain arm back holding VALUE.
+    /// Admission leaves every constant unprojected (`admission_plan`), so a
+    /// symbol that becomes a constant after admission must not keep the
+    /// projection it was born on: a keyword's self-value stored into the
+    /// projected cell was lost, and the keyword read as void. Returns
+    /// whether the cell was on VOID. A cell with a descriptor of its own
+    /// (written since its birth) keeps it; no production path makes such a
+    /// cell constant after admission.
+    #[cold]
+    #[inline(never)]
+    fn leave_void_projection(&mut self, id: SymId, value: Value) -> bool {
+        if !self
+            .thread_projection_of(id)
+            .is_some_and(|projection| projection.is_void())
+        {
+            return false;
+        }
+        let Some(mut write) = self.cell_write(id) else {
+            return false;
+        };
+        let ArmMut::Forwarded(forwarded) = write.arm() else {
+            unreachable!("a projected cell is forwarded");
+        };
+        forwarded.reveal_projection(RevealedCell::Plain(value));
+        true
     }
 
     fn clear_global_member(&mut self, id: SymId) -> bool {
@@ -3593,6 +3635,9 @@ impl Obarray {
     ) {
         if id == intern("window-system") {
             fwd.use_selected_keyboard();
+        } else if id == intern("input-decode-map") || id == intern("local-function-key-map") {
+            fwd.use_selected_keyboard();
+            fwd.claim_initial_keyboard(0);
         }
         if !self.forward_cell(id, fwd.header()) {
             return;
@@ -4637,6 +4682,10 @@ impl Obarray {
         self.ensure_global_member_if_canonical(id);
         self.ensure_slot(id)
             .set_trapped_write(SymbolTrappedWrite::NoWrite);
+        // GNU `make_symbol_constant` keeps a void variable void; only the
+        // projection it may have been born on goes (constants are never
+        // projected).
+        self.leave_void_projection(id, Value::UNBOUND);
     }
 
     // ------------------------------------------------------------------

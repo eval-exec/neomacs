@@ -415,3 +415,293 @@ fn green_jit_switch_native_select_keeps_its_fine_timeout_while_idle() {
         0
     );
 }
+
+/// Task #222 (Neomacs-internal; GNU has no parallel thread creator):
+/// An opt-in parallel owner calling `accept-process-output` on a live network
+/// process must handle both zero-timeout (`SelectTurn::Block`) and bounded wait
+/// with early OS I/O readiness wake while Main is blocked in `thread-join`.
+#[test]
+fn task222_parallel_owner_accept_process_output_wakes_early_and_handles_zero_timeout() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback listener");
+    let port = listener.local_addr().expect("listener addr").port();
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        let (mut stream, _) = listener.accept()?;
+        std::thread::sleep(Duration::from_millis(40));
+        stream.write_all(b"hello-from-par")?;
+        stream.flush()?;
+        Ok(())
+    });
+
+    let mut context = crate::test_utils::new_green_context();
+    assert!(
+        context.processes().green_select_handle().is_some(),
+        "test requires the real Green OS select poller"
+    );
+    let started = Instant::now();
+    let form = format!(
+        r#"(let ((th (neomacs-make-parallel-thread
+                      (lambda ()
+                        (let* ((acc "")
+                               (proc (make-network-process
+                                      :name "t222-net"
+                                      :host "127.0.0.1"
+                                      :service {port}
+                                      :family 'ipv4
+                                      :noquery t
+                                      :filter (lambda (_p chunk)
+                                                (setq acc (concat acc chunk))))))
+                          ;; Zero-timeout path (`SelectTurn::Block(ZERO)`).
+                          (accept-process-output proc 0)
+                          ;; Bounded wait must wake promptly on socket readiness,
+                          ;; not wait out the full 3.0s timeout.
+                          (while (and (string-equal acc "")
+                                      (eq (process-status proc) 'open))
+                            (accept-process-output proc 3.0))
+                          (delete-process proc)
+                          acc))
+                      "t222-accept-proc")))
+             (list (neomacs-thread-parallel-p th)
+                   (thread-join th)
+                   (thread-last-error th)))"#
+    );
+    let out = eval_print(&mut context, &form);
+    let elapsed = started.elapsed();
+    server.join().expect("server thread").expect("server write");
+    assert_eq!(out, r#"(t "hello-from-par" nil)"#);
+    assert!(
+        elapsed >= Duration::from_millis(30) && elapsed < Duration::from_secs(2),
+        "accept-process-output inside parallel owner missed early OS readiness wake: elapsed={elapsed:?}"
+    );
+}
+
+/// Task #222 (Neomacs-internal; GNU has no parallel thread creator):
+/// `sit-for` (from `subr.el`, routing through `sleep-for` / `read-event` /
+/// `green_select_switch`) inside an opt-in parallel owner must succeed without
+/// hard-erroring.
+#[test]
+fn task222_parallel_owner_sit_for_succeeds() {
+    let mut context = crate::test_utils::runtime_startup_context();
+    let out = eval_print(
+        &mut context,
+        r#"(let ((th (neomacs-make-parallel-thread
+                      (lambda () (sit-for 0.03))
+                      "t222-sit-for")))
+             (list (neomacs-thread-parallel-p th)
+                   (thread-join th)
+                   (thread-last-error th)))"#,
+    );
+    assert_eq!(out, "(t t nil)");
+}
+
+/// Task #222 deterministic row (d) at the `neovm-system` wait-funnel seam:
+/// under `switch_refusal` (`gc_inhibit_depth > 0` via `define-hash-table-test`),
+/// `accept-process-output` inside an admitted parallel owner takes
+/// `SelectTurn::Block` in `wait/mod.rs` without falling into Sim
+/// `Flow::thread_blocked` or `sim_release_point`.
+#[test]
+fn task222_parallel_owner_switch_refusal_select_never_hits_sim_release_point() {
+    let mut context = crate::test_utils::new_green_context();
+    let out = eval_print(
+        &mut context,
+        r#"(progn
+             (define-hash-table-test 't222-sys-inhibit-test
+               (lambda (a b)
+                 (accept-process-output nil 0.005)
+                 (equal a b))
+               #'sxhash-equal)
+             (let ((th (neomacs-make-parallel-thread
+                        (lambda ()
+                          (let ((ht (make-hash-table :test 't222-sys-inhibit-test)))
+                            (puthash 'k1 99 ht)
+                            (accept-process-output nil 0)
+                            (list (gethash 'k1 ht) 'ok)))
+                        "t222-sys-det-d")))
+               (list (neomacs-thread-parallel-p th)
+                     (thread-join th)
+                     (thread-last-error th))))"#,
+    );
+    assert_eq!(out, "(t (99 ok) nil)");
+}
+
+/// Task #222 Blocker 1 live regression: Main holds `NativePollLease(NativeMain)`
+/// across `(sleep-for 0.10)` (releasing `WorldTurn` while parked and reacquiring
+/// `WorldTurn` before dropping `NativePollLease`) while an admitted parallel
+/// owner holds `WorldTurn` inside a `switch_refusal` (`gc_inhibit_depth > 0`)
+/// and runs `(accept-process-output nil 0.02)` (`SelectTurn::Block(20ms)` ->
+/// `ProcessWaitBackend::wait_for_events(20ms)`). Must complete cleanly with
+/// ZERO AB-BA deadlock.
+#[test]
+fn task222_main_native_sleep_and_parallel_switch_refusal_no_ab_ba_deadlock() {
+    let mut context = crate::test_utils::new_green_context();
+    assert!(
+        context.processes().green_select_handle().is_some(),
+        "test requires the real Green OS select poller"
+    );
+    let dir = tempfile::tempdir().expect("tempdir for deterministic handoff flag");
+    let flag_path = dir.path().join("main-parked");
+    let flag_path_bg = flag_path.clone();
+    let flag_str = flag_path.to_string_lossy().replace('\\', "\\\\");
+
+    // Deterministically synchronize via `arm_main_ordinary_select_park_for_test`
+    // so the parallel owner enters `switch_refusal` -> `accept-process-output`
+    // ONLY after Main is parked inside `MainNative` holding `NativePollLease(NativeMain)`.
+    let (parked, ack, completion, wake) =
+        neovm_eval::test_support::authority::arm_main_ordinary_select_park_for_test(&mut context);
+    let coordinator = std::thread::spawn(move || -> std::io::Result<()> {
+        parked
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Main never parked"))?;
+        std::fs::write(&flag_path_bg, b"go")?;
+        ack.send(()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Main dropped ack receiver")
+        })?;
+        Ok(())
+    });
+
+    let started = Instant::now();
+    let form = format!(
+        r#"(progn
+             (define-hash-table-test 't222-ab-ba-test
+               (lambda (a b)
+                 (accept-process-output nil 0.02)
+                 (equal a b))
+               #'sxhash-equal)
+             (setq t222-ab-ba-par
+                   (neomacs-make-parallel-thread
+                    (lambda ()
+                      ;; Wait until `arm_main_ordinary_select_park_for_test`
+                      ;; confirms Main holds `NativePollLease(NativeMain)`.
+                      (while (null (file-exists-p "{flag_str}"))
+                        (thread-yield))
+                      (let ((ht (make-hash-table :test 't222-ab-ba-test)))
+                        (puthash 'k1 123 ht)
+                        (list (gethash 'k1 ht) 'done)))
+                    "t222-ab-ba"))
+             ;; Main enters `MainNative` (`NativePollLease(NativeMain)` held
+             ;; across `WorldTurn` release + `reacquire()`).
+             (sleep-for 0.12)
+             (list (neomacs-thread-parallel-p t222-ab-ba-par)
+                   (thread-join t222-ab-ba-par)
+                   (thread-last-error t222-ab-ba-par)))"#
+    );
+    let out = eval_print(&mut context, &form);
+    let elapsed = started.elapsed();
+    let coord_res = coordinator.join().expect("coordinator thread");
+    if coord_res.is_err() {
+        wake();
+    }
+    coord_res.expect("Main parked in MainNative");
+    assert_eq!(
+        completion
+            .recv_timeout(Duration::from_secs(5))
+            .expect("Main select-park completion"),
+        Ok(())
+    );
+    assert_eq!(out, "(t (123 done) nil)");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "MainNative + parallel switch_refusal must not AB-BA deadlock: elapsed={elapsed:?}"
+    );
+}
+
+/// Regression for Task #222 (`WaitProcessService::PollContended` writable path):
+/// while Main is deterministically parked in `MainNative` holding
+/// `NativePollLease(NativeMain)`, a parallel owner under `switch_refusal`
+/// creates a `:nowait` TCP connection and polls it via `accept-process-output`.
+/// Because `wait_for_backend_events` returns `None` under poller contention,
+/// `WaitProcessService::PollContended` must advance the `:nowait` TCP connect
+/// completion and read the peer's reply without stalling until Main wakes.
+#[test]
+fn task222_parallel_owner_nowait_connect_completes_under_contended_poller() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback listener");
+    let port = listener.local_addr().expect("listener addr").port();
+    let mut context = crate::test_utils::new_green_context();
+    assert!(
+        context.processes().green_select_handle().is_some(),
+        "test requires the real Green OS select poller"
+    );
+    let dir = tempfile::tempdir().expect("tempdir for deterministic handoff flag");
+    let flag_path = dir.path().join("main-parked");
+    let flag_path_bg = flag_path.clone();
+    let flag_str = flag_path.to_string_lossy().replace('\\', "\\\\");
+
+    let (parked, ack, completion, wake) =
+        neovm_eval::test_support::authority::arm_main_ordinary_select_park_for_test(&mut context);
+    let (release, until_finished) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || -> std::io::Result<()> {
+        parked
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "Main never parked"))?;
+        std::fs::write(&flag_path_bg, b"go")?;
+        ack.send(()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Main dropped ack receiver")
+        })?;
+        let (mut stream, _) = listener.accept()?;
+        stream.write_all(b"pong")?;
+        stream.flush()?;
+        match until_finished.recv_timeout(Duration::from_secs(5)) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => Ok(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "evaluator did not release server",
+            )),
+        }
+    });
+
+    let started = Instant::now();
+    let form = format!(
+        r#"(progn
+             (setq t222-nw-open nil t222-nw-out nil t222-nw-init nil)
+             (define-hash-table-test 't222-nw-test
+               (lambda (a b)
+                 (let ((p (make-network-process
+                            :name "t222-nw-client" :host "127.0.0.1"
+                            :service {port} :family 'ipv4 :nowait t :noquery t
+                            :sentinel (lambda (proc ev)
+                                        (if (string-equal ev "open\n")
+                                          (setq t222-nw-open (process-status proc))))
+                            :filter (lambda (_proc text)
+                                      (setq t222-nw-out text)))))
+                   (setq t222-nw-init (process-status p))
+                   (unwind-protect
+                       (let ((tries 0))
+                         (while (and (null t222-nw-out) (< tries 25))
+                           (setq tries (1+ tries))
+                           (accept-process-output p 0.02)))
+                     (delete-process p)))
+                 (equal a b))
+               #'sxhash-equal)
+             (setq t222-nw-par
+                   (neomacs-make-parallel-thread
+                    (lambda ()
+                      (while (null (file-exists-p "{flag_str}"))
+                        (thread-yield))
+                      (let ((ht (make-hash-table :test 't222-nw-test)))
+                        (puthash 'k1 7 ht)
+                        (list (gethash 'k1 ht) t222-nw-init t222-nw-open t222-nw-out)))
+                    "t222-nw"))
+             (sleep-for 0.25)
+             (list (neomacs-thread-parallel-p t222-nw-par)
+                   (thread-join t222-nw-par)
+                   (thread-last-error t222-nw-par)))"#
+    );
+    let out = eval_print(&mut context, &form);
+    let elapsed = started.elapsed();
+    drop(release);
+    let server_res = server.join().expect("server thread");
+    if server_res.is_err() {
+        wake();
+    }
+    server_res.expect("Main parked and server accepted :nowait connect");
+    assert_eq!(
+        completion
+            .recv_timeout(Duration::from_secs(5))
+            .expect("Main select-park completion"),
+        Ok(())
+    );
+    assert_eq!(out, "(t (7 connect open \"pong\") nil)");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "contended-poller :nowait connect must complete cleanly: elapsed={elapsed:?}"
+    );
+}

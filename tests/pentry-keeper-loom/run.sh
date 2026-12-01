@@ -14,9 +14,9 @@ if [[ $# -gt 0 ]]; then
   exec taskset -c 0-3,14-31 cargo nextest run --manifest-path "$manifest" "$@"
 fi
 taskset -c 0-3,14-31 env -u RUST_LOG PENTRY_PREEMPTIONS=2 \
-  cargo nextest run --manifest-path "$manifest" --test keeper --test safety_gate --test-threads 1 --success-output final
+  cargo nextest run --manifest-path "$manifest" --test keeper --test safety_gate --test parallel_select --test-threads 1 --success-output final
 taskset -c 0-3,14-31 env -u RUST_LOG PENTRY_PREEMPTIONS=3 \
-  cargo nextest run --manifest-path "$manifest" --test keeper --test safety_gate --test-threads 1 --success-output final
+  cargo nextest run --manifest-path "$manifest" --test keeper --test safety_gate --test parallel_select --test-threads 1 --success-output final
 taskset -c 0-3,14-31 env -u RUST_LOG \
   cargo nextest run --manifest-path "$manifest" --test seam --test-threads 1 --success-output final
 exec taskset -c 0-3,14-31 env -u RUST_LOG \

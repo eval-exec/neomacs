@@ -216,8 +216,7 @@ fn div_cx389_process_query_before_after_exit() {
 	(got (accept-process-output p 2))
 	(sat (sit-for 0.05))
 	(eof (progn (process-send-eof p) t)))
-    (while (process-live-p p)
-      (accept-process-output p 0.1))
+    (neovm--oracle-settle-process p 600)
     (list before
 	  (process-name p)
 	  (process-command p)

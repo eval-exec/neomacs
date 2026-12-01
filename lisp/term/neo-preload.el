@@ -17,15 +17,234 @@
 ;; expose the same command even before the GUI terminal layer is loaded.
 (global-set-key [XF86WakeUp] #'ignore)
 
+(defvar isearch-mode-map)
+(defvar minibuffer-local-isearch-map)
+(defvar ns-input-file)
+(defvar ns-pop-up-frames)
+(defvar command-line-default-directory)
+(declare-function print-buffer "lpr" ())
+(declare-function ns-hide-emacs "nsfns.m" (on))
+(declare-function ns-hide-others "nsfns.m" ())
+(declare-function ns-read-file-name "nsfns.m"
+                  (prompt &optional dir mustmatch init dir-only-p))
+(declare-function ns-show-character-palette "nsfns.m" ())
+(declare-function ns-find-file "term/neo-preload" ())
+(declare-function gui-set-selection "select" (type data))
+(declare-function gui-get-selection "select" (&optional type data-type))
+
+(defvar neomacs--darwin-super-bindings-installed nil
+  "Non-nil once `neomacs--install-darwin-super-bindings' has run.
+Prevents reloading `term/neo-preload' from `term/neo-win' after user
+`init.el' from overwriting user rebindings of Cmd (`super') keys.")
+
+(defun neomacs--install-darwin-isearch-super-bindings ()
+  "Install macOS Nextstep-like `super' bindings in isearch keymaps.
+Mirrors GNU 31.1 `lisp/term/ns-win.el:122-129'."
+  (define-key minibuffer-local-isearch-map [?\s-f]
+    'isearch-forward-exit-minibuffer)
+  (define-key isearch-mode-map [?\s-f] 'isearch-repeat-forward)
+  (define-key minibuffer-local-isearch-map [?\s-F]
+    'isearch-reverse-exit-minibuffer)
+  (define-key isearch-mode-map [?\s-F] 'isearch-repeat-backward))
+
+(defun neomacs--install-darwin-super-bindings ()
+  "Install macOS Nextstep-like Cmd (`super') keybindings.
+Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:100-158'.  Called only
+when `system-type' is `darwin' so Linux and Windows keymaps stay
+identical to GNU GTK/X11.
+
+NS-only commands from GNU `ns-win.el' are all ported on `darwin':
+- `ns-prev-frame' (`s-~'): pure Elisp `(other-frame -1)', defined here.
+- `ns-print-buffer' (`s-p'): ported verbatim from GNU `ns-win.el:625-640'.
+- `ns-do-hide-emacs' (`s-h'): calls `ns-hide-emacs'.
+- `ns-do-hide-others' (`s-H', `M-s-h'): calls `ns-hide-others'.
+- `ns-open-file-using-panel' (`s-o'), `ns-write-file-using-panel' (`s-S'),
+  `ns-find-file': ported from GNU `ns-win.el:469-523' over `ns-read-file-name'.
+- `ns-popup-color-panel' (`s-C'): native AppKit `NSColorPanel' subr.
+- `ns-do-show-character-palette' (`C-s-SPC'): ported from GNU
+  `ns-win.el:588-590' over `ns-show-character-palette'.
+- `ns-copy-including-secondary' (`s-c') and `ns-paste-secondary' (`s-y'):
+  ported verbatim from GNU `ns-win.el:707-715'."
+  (unless (boundp 'ns-input-file)
+    (set 'ns-input-file nil))
+  (unless (boundp 'ns-pop-up-frames)
+    (set 'ns-pop-up-frames 'fresh))
+  (unless (fboundp 'ns-prev-frame)
+    (fset 'ns-prev-frame
+          (lambda ()
+            "Switch to previous visible frame."
+            (interactive)
+            (other-frame -1))))
+  ;; Ask user for confirm before printing.  Due to Kevin Rodgers.
+  ;; Ported verbatim from GNU Emacs 31.1 `lisp/term/ns-win.el:625-640'.
+  (unless (fboundp 'ns-print-buffer)
+    (defalias 'ns-print-buffer
+      (lambda ()
+        "Interactive front-end to `print-buffer': asks for user confirmation first."
+        (interactive)
+        (if (and (called-interactively-p 'interactive)
+                 (or (listp last-nonmenu-event)
+                     (and (char-or-string-p (event-basic-type last-command-event))
+                          (memq 'super (event-modifiers last-command-event)))))
+            (let ((last-nonmenu-event (if (listp last-nonmenu-event)
+                                          last-nonmenu-event
+                                        ;; Fake it:
+                                        '(mouse-1 POSITION 1))))
+              (if (y-or-n-p (format "Print buffer %s? " (buffer-name)))
+                  (print-buffer)
+                (error "Canceled")))
+          (print-buffer)))))
+  ;; Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:570-578'.
+  (unless (fboundp 'ns-do-hide-emacs)
+    (defalias 'ns-do-hide-emacs
+      (lambda ()
+        (interactive)
+        (ns-hide-emacs t))))
+  (unless (fboundp 'ns-do-hide-others)
+    (defalias 'ns-do-hide-others
+      (lambda ()
+        (interactive)
+        (ns-hide-others))))
+  ;; Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:469-523'.
+  (unless (fboundp 'ns-find-file)
+    (defalias 'ns-find-file
+      (lambda ()
+        "Do a `find-file' with the `ns-input-file' as argument."
+        (interactive)
+        (let* ((f (file-truename
+                   (expand-file-name (pop ns-input-file)
+                                     command-line-default-directory)))
+               (file (find-file-noselect f))
+               (bufwin1 (get-buffer-window file 'visible))
+               (bufwin2 (get-buffer-window "*scratch*" 'visible)))
+          (cond
+           (bufwin1
+            (select-frame (window-frame bufwin1))
+            (raise-frame (window-frame bufwin1))
+            (select-window bufwin1))
+           ((and (eq ns-pop-up-frames 'fresh) bufwin2)
+            (when (fboundp 'ns-hide-emacs) (ns-hide-emacs 'activate))
+            (select-frame (window-frame bufwin2))
+            (raise-frame (window-frame bufwin2))
+            (select-window bufwin2)
+            (find-file f))
+           (ns-pop-up-frames
+            (when (fboundp 'ns-hide-emacs) (ns-hide-emacs 'activate))
+            (let ((pop-up-frames t)) (pop-to-buffer file nil)))
+           (t
+            (when (fboundp 'ns-hide-emacs) (ns-hide-emacs 'activate))
+            (find-file f)))))))
+  (unless (fboundp 'ns-open-file-using-panel)
+    (defalias 'ns-open-file-using-panel
+      (lambda ()
+        "Pop up open-file panel, and load the result in a buffer."
+        (interactive)
+        ;; Prompt dir defaultName isLoad initial.
+        (setq ns-input-file (ns-read-file-name "Select File to Load" nil t nil))
+        (if ns-input-file
+            (and (setq ns-input-file (list ns-input-file)) (ns-find-file))))))
+  (unless (fboundp 'ns-write-file-using-panel)
+    (defalias 'ns-write-file-using-panel
+      (lambda ()
+        "Pop up save-file panel, and save buffer in resulting name."
+        (interactive)
+        (let (ns-output-file)
+          ;; Prompt dir defaultName isLoad initial.
+          (setq ns-output-file (ns-read-file-name "Save As" nil nil nil))
+          (if ns-output-file
+              (progn
+                (message "%s" ns-output-file)
+                (write-file ns-output-file))
+            (message nil))))))
+  ;; Ported from GNU Emacs 31.1 `lisp/term/ns-win.el:588-590'.
+  (unless (fboundp 'ns-do-show-character-palette)
+    (defalias 'ns-do-show-character-palette
+      (lambda ()
+        (interactive)
+        (ns-show-character-palette))))
+  ;; Ported verbatim from GNU Emacs 31.1 `lisp/term/ns-win.el:707-715'.
+  (unless (fboundp 'ns-copy-including-secondary)
+    (defalias 'ns-copy-including-secondary
+      (lambda ()
+        (interactive)
+        (call-interactively 'kill-ring-save)
+        (gui-set-selection 'SECONDARY (buffer-substring (point) (mark t))))))
+  (unless (fboundp 'ns-paste-secondary)
+    (defalias 'ns-paste-secondary
+      (lambda ()
+        (interactive)
+        (insert (gui-get-selection 'SECONDARY)))))
+  ;; Nextstep-like bindings for command key sequences (ns-win.el:101-158).
+  (define-key global-map [?\s-,] 'customize)
+  (define-key global-map [?\s-'] 'next-window-any-frame)
+  (define-key global-map [?\s-`] 'other-frame)
+  (define-key global-map [?\s-~] 'ns-prev-frame)
+  (define-key global-map [?\s--] 'center-line)
+  (define-key global-map [?\s-:] 'ispell)
+  (define-key global-map [?\s-?] 'info)
+  (define-key global-map [?\s-^] 'kill-some-buffers)
+  (define-key global-map [?\s-&] 'kill-current-buffer)
+  (define-key global-map [?\s-C] 'ns-popup-color-panel)
+  (define-key global-map [?\s-D] 'dired)
+  (define-key global-map [?\s-E] 'edit-abbrevs)
+  (define-key global-map [?\s-L] 'shell-command)
+  (define-key global-map [?\s-M] 'manual-entry)
+  (define-key global-map [?\s-S] 'ns-write-file-using-panel)
+  (define-key global-map [?\s-a] 'mark-whole-buffer)
+  (define-key global-map [?\s-c] 'ns-copy-including-secondary)
+  (define-key global-map [?\s-d] 'isearch-repeat-backward)
+  (define-key global-map [?\s-e] 'isearch-yank-kill)
+  (define-key global-map [?\s-f] 'isearch-forward)
+  (define-key esc-map [?\s-f] 'isearch-forward-regexp)
+  (define-key global-map [?\s-F] 'isearch-backward)
+  (define-key esc-map [?\s-F] 'isearch-backward-regexp)
+  (define-key global-map [?\s-g] 'isearch-repeat-forward)
+  (define-key global-map [?\s-h] 'ns-do-hide-emacs)
+  (define-key global-map [?\s-H] 'ns-do-hide-others)
+  (define-key global-map [?\M-\s-h] 'ns-do-hide-others)
+  (define-key global-map [?\s-j] 'exchange-point-and-mark)
+  (define-key global-map [?\s-k] 'kill-current-buffer)
+  (define-key global-map [?\s-l] 'goto-line)
+  (define-key global-map [?\s-m] 'iconify-frame)
+  (define-key global-map [?\s-n] 'make-frame)
+  (define-key global-map [?\s-o] 'ns-open-file-using-panel)
+  (define-key global-map [?\s-p] 'ns-print-buffer)
+  (define-key global-map [?\s-q] 'save-buffers-kill-emacs)
+  (define-key global-map [?\s-s] 'save-buffer)
+  (define-key global-map [?\s-t] 'menu-set-font)
+  (define-key global-map [?\s-u] 'revert-buffer)
+  (define-key global-map [?\s-v] 'yank)
+  (define-key global-map [?\s-w] 'delete-frame)
+  (define-key global-map [?\s-x] 'kill-region)
+  (define-key global-map [?\s-y] 'ns-paste-secondary)
+  (define-key global-map [?\s-z] 'undo)
+  (define-key global-map [?\s-+] 'text-scale-adjust)
+  (define-key global-map [?\s-=] 'text-scale-adjust)
+  (define-key global-map [?\s--] 'text-scale-adjust)
+  (define-key global-map [?\s-0] 'text-scale-adjust)
+  (define-key global-map [?\s-|] 'shell-command-on-region)
+  (define-key global-map [s-kp-bar] 'shell-command-on-region)
+  (define-key global-map [?\C-\s- ] 'ns-do-show-character-palette)
+  (define-key global-map [s-right] 'move-end-of-line)
+  (define-key global-map [s-left] 'move-beginning-of-line)
+  (if (and (boundp 'isearch-mode-map)
+           (boundp 'minibuffer-local-isearch-map))
+      (neomacs--install-darwin-isearch-super-bindings)
+    (eval-after-load 'isearch #'neomacs--install-darwin-isearch-super-bindings))
+  (setq neomacs--darwin-super-bindings-installed t))
+
 ;; GNU's NS port installs separate bindings for the physical Cmd-Q chord
 ;; (`term/ns-win.el:141') and the application's `ns-power-off' non-key event
-;; (`term/ns-win.el:177,195'). Both initially save buffers and quit; rebinding
-;; the chord must preserve the application-menu route. Keep these dump-safe
-;; defaults on Darwin, including batch/TTY sessions, as GNU's NS dump does.
+;; (`term/ns-win.el:177,195'), along with the Nextstep-like Cmd (`super')
+;; keybindings (`term/ns-win.el:101-158').  Both Cmd-Q and `ns-power-off'
+;; initially save buffers and quit; rebinding the chord must preserve the
+;; application-menu route.  Keep these dump-safe defaults on Darwin,
+;; including batch/TTY sessions, as GNU's NS dump does.
 (when (eq system-type 'darwin)
   (make-non-key-event 'ns-power-off)
   (global-set-key [ns-power-off] #'save-buffers-kill-emacs)
-  (global-set-key [?\s-q] #'save-buffers-kill-emacs))
+  (unless neomacs--darwin-super-bindings-installed
+    (neomacs--install-darwin-super-bindings)))
 
 ;; `x-gtk-use-system-tooltips' has no C declaration in any GNU build: it is an
 ;; alias that term/x-win.el installs onto the `use-system-tooltips' DEFVAR_BOOL

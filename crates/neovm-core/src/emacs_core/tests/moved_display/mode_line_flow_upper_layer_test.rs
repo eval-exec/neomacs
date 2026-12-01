@@ -95,7 +95,7 @@ fn mode_line_frame_title_throw_restores_edit_adjusted_point() {
     let format = eval.eval_str(r#"'(:eval (progn (goto-char 1) (insert "XY") (goto-char 7) (garbage-collect) (throw 'escaped "escaped")))"#)
         .expect("frame title format");
     eval.set_variable("fx2-title-format", format);
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         let frame = eval
             .frame_manager()
             .selected_frame()

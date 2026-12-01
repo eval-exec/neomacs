@@ -1045,13 +1045,26 @@ impl TaggedValue {
     /// Get the car of a cons cell. Panics if not a cons.
     #[inline(always)]
     pub fn cons_car(self) -> Self {
-        unsafe { (*self.xcons_ptr()).car.get() }
+        let car = unsafe { (*self.xcons_ptr()).car.get() };
+        debug_assert!(
+            !car.is_dead(),
+            "C1 violation: cons_car read a swept/DEAD cons cell"
+        );
+        car
     }
 
     /// Get the cdr of a cons cell. Panics if not a cons.
     #[inline(always)]
     pub fn cons_cdr(self) -> Self {
-        unsafe { (*self.xcons_ptr()).cdr() }
+        // SAFETY: `self.xcons_ptr()` proved a live cons cell.
+        unsafe {
+            let cell = &*self.xcons_ptr();
+            debug_assert!(
+                !cell.car.get().is_dead(),
+                "C1 violation: cons_cdr read a swept/DEAD cons cell"
+            );
+            cell.cdr()
+        }
     }
 
     /// Read only after the caller has established that no capture is active
@@ -1069,11 +1082,16 @@ impl TaggedValue {
         }
         // An admitted cons has exact tag TAG_CONS. Subtracting it
         // recovers the same aligned base and permits a field displacement.
-        unsafe {
+        let car = unsafe {
             (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell))
                 .car
                 .get()
-        }
+        };
+        debug_assert!(
+            !car.is_dead(),
+            "C1 violation: cons_car_unobserved read a swept/DEAD cons cell"
+        );
+        car
     }
 
     /// Same capture precondition as [`Self::cons_car_unobserved`].
@@ -1087,7 +1105,15 @@ impl TaggedValue {
         }
         // An admitted cons has exact tag TAG_CONS. Subtracting it
         // recovers the same aligned base and permits a field displacement.
-        unsafe { (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell)).cdr() }
+        // SAFETY: `is_cons()` proved TAG_CONS on an admitted live cons cell.
+        unsafe {
+            let cell = &*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell);
+            debug_assert!(
+                !cell.car.get().is_dead(),
+                "C1 violation: cons_cdr_unobserved read a swept/DEAD cons cell"
+            );
+            cell.cdr()
+        }
     }
 
     /// Car of a cons the caller has already proved.
@@ -1100,7 +1126,12 @@ impl TaggedValue {
     pub unsafe fn cons_car_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
         super::collection_reads::observe(self);
-        unsafe { (*((self.0 & !TAG_MASK) as *const ConsCell)).car.get() }
+        let car = unsafe { (*((self.0 & !TAG_MASK) as *const ConsCell)).car.get() };
+        debug_assert!(
+            !car.is_dead(),
+            "C1 violation: cons_car_unchecked read a swept/DEAD cons cell"
+        );
+        car
     }
 
     /// Cdr of a cons the caller has already proved.
@@ -1112,7 +1143,15 @@ impl TaggedValue {
     pub unsafe fn cons_cdr_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
         super::collection_reads::observe(self);
-        unsafe { (*((self.0 & !TAG_MASK) as *const ConsCell)).cdr() }
+        // SAFETY: caller upholds `self.is_cons()` and live cell contract.
+        unsafe {
+            let cell = &*((self.0 & !TAG_MASK) as *const ConsCell);
+            debug_assert!(
+                !cell.car.get().is_dead(),
+                "C1 violation: cons_cdr_unchecked read a swept/DEAD cons cell"
+            );
+            cell.cdr()
+        }
     }
 
     /// Unobserved car of a cons the caller has already proved.
@@ -1125,11 +1164,16 @@ impl TaggedValue {
     #[inline(always)]
     pub unsafe fn cons_car_unobserved_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
-        unsafe {
+        let car = unsafe {
             (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell))
                 .car
                 .get()
-        }
+        };
+        debug_assert!(
+            !car.is_dead(),
+            "C1 violation: cons_car_unobserved_unchecked read a swept/DEAD cons cell"
+        );
+        car
     }
 
     /// Unobserved cdr of a cons the caller has already proved.
@@ -1140,7 +1184,15 @@ impl TaggedValue {
     #[inline(always)]
     pub unsafe fn cons_cdr_unobserved_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
-        unsafe { (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell)).cdr() }
+        // SAFETY: caller upholds `self.is_cons()` and live cell contract.
+        unsafe {
+            let cell = &*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell);
+            debug_assert!(
+                !cell.car.get().is_dead(),
+                "C1 violation: cons_cdr_unobserved_unchecked read a swept/DEAD cons cell"
+            );
+            cell.cdr()
+        }
     }
 
     /// Set the car of a cons cell. Panics if not a cons.

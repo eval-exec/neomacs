@@ -240,9 +240,13 @@ reads its post-set value."
   ;; the render thread and suppress the Emacs-side blink timer.
   (neomacs--setup-cursor-blink)
 
-  ;; Enable pixel-precise scrolling for smooth touchpad support.
+  ;; Enable pixel-precise scrolling for smooth touchpad support while
+  ;; preserving `make-cursor-line-fully-visible' (GNU default t) so
+  ;; `-Q' matches GNU Emacs cursor-row scrolling semantics.
   (when (fboundp 'pixel-scroll-precision-mode)
-    (pixel-scroll-precision-mode 1)))
+    (let ((saved (default-value 'make-cursor-line-fully-visible)))
+      (pixel-scroll-precision-mode 1)
+      (setq-default make-cursor-line-fully-visible saved))))
 
 ;; Do the actual window system setup here.
 (cl-defmethod window-system-initialization (&context (window-system neo)
@@ -594,11 +598,16 @@ Files are opened via the standard `dnd-protocol-alist' handlers."
   (interactive "e")
   (let* ((window (posn-window (event-start event)))
          (urls (car (cdr (cdr event)))))
-    (when (windowp window)
-      (select-window window))
+    (cond ((window-live-p window)
+           (select-window window))
+          ((frame-live-p window)
+           (select-frame window)))
     (raise-frame)
+    (setq window (selected-window))
     (when (listp urls)
-      (dnd-handle-multiple-urls window urls 'private))))
+      (dnd-handle-multiple-urls window urls 'private)
+      (when (window-live-p window)
+        (set-buffer (window-buffer window))))))
 
 (define-key special-event-map [drag-n-drop] #'neomacs-drag-n-drop)
 
@@ -637,14 +646,6 @@ the backend menu accelerator is used if present; otherwise fall back to
                    (cdar (minor-mode-key-binding (vector 'menu-bar menu)))
                    (mouse-menu-bar-map))
                   (posn-at-x-y x 0 frame t) nil t)))))
-
-;; Font size adjustment (Super +/-/0)
-(global-set-key (kbd "s-=") #'global-text-scale-adjust)
-(global-set-key (kbd "s-+") #'global-text-scale-adjust)
-(global-set-key (kbd "s--")
-  (lambda () (interactive) (global-text-scale-adjust -1)))
-(global-set-key (kbd "s-0")
-  (lambda () (interactive) (global-text-scale-adjust 0)))
 
 ;;; Scroll indicators
 
@@ -747,6 +748,129 @@ Applied at the render level."
   "Per-buffer cursor effect profile.
 The value is one entry or a list of entries in `neomacs-effects' format.
 Only cursor effects are used when rendering this buffer's cursor.")
+
+;;; Display / cursor debug state dump (issue #855)
+
+(defconst neomacs--display-debug-capture-timeout 2.0
+  "Seconds `neomacs-dump-display-state' waits for fresh cursor geometry.")
+
+(defun neomacs--display-debug-bundle ()
+  "Return the live display debug bundle as a JSON alist.
+Reading it also arms in-process `neomacs::cursor_geometry' capture."
+  (json-parse-string (neomacs--frame-snapshot nil 'display-debug)
+                     :object-type 'alist :array-type 'array
+                     :null-object :null :false-object :false))
+
+(defun neomacs--display-debug-new-stages (before after)
+  "Return the geometry stages logged in AFTER that BEFORE did not have.
+BEFORE and AFTER are bundles from `neomacs--display-debug-bundle'.  The
+result is a list of the symbols `layout' and `draw'."
+  (let ((old (append (alist-get 'cursor_geometry_log before) nil))
+        stages)
+    (dolist (line (append (alist-get 'cursor_geometry_log after) nil))
+      (unless (member line old)
+        (when (and (string-match-p " stage=layout " line) (not (memq 'layout stages)))
+          (push 'layout stages))
+        (when (and (string-match-p " stage=draw " line) (not (memq 'draw stages)))
+          (push 'draw stages))))
+    stages))
+
+(defun neomacs-dump-display-state (&optional path)
+  "Write a JSON debug bundle of live Neomacs display state to PATH.
+The bundle holds the render thread's last-presented state (presentation
+id, frame sequence, retained-static vs. full-render path, scale/surface
+size, cursor blink/visibility/inverse-video, animation override, and
+input-scroll offset) and the frame snapshot, both captured BEFORE any
+redisplay, so a stale frame is recorded as it was.
+
+It then arms in-process `neomacs::cursor_geometry' capture, forces one
+redisplay, and waits up to `neomacs--display-debug-capture-timeout'
+seconds for a fresh `stage=layout' and `stage=draw' pair.  So, unlike
+earlier versions, the command may repaint the frame; the pre-redisplay
+state above is what a repaint could change.  The bundle's
+`cursor_geometry_log' holds those lines (with any earlier ones, when
+`RUST_LOG' pre-armed the target), and `post_redisplay_last_presented'
+the render state after that redisplay.  If the pair does not arrive in
+time, the bundle is still written and `cursor_geometry_capture_error'
+says which stage was missing; otherwise that field is null.  No
+environment variable is needed.  Capture stays armed afterwards in a
+bounded 64-line ring, so later dumps also carry multi-frame history.
+
+The JSON bundle includes visible buffer text in `frame_snapshot.text';
+review and remove any private content before sharing it publicly.
+
+When called interactively without a prefix argument, or via
+`Help -> Dump Display Debug State', writes immediately without opening the
+minibuffer so the active window and cursor state are captured undisturbed.
+With a prefix argument (`C-u'), prompts for the destination file.
+
+When PATH is nil, uses `$NEOMACS_DEBUG_DISPLAY_DUMP' if set (treating an
+existing directory as a target folder), or otherwise creates a timestamped
+file in `temporary-file-directory'.  Returns the written file path."
+  (interactive (list (when current-prefix-arg
+                       (read-file-name "Write display debug state to: "))))
+  (let* ((env-path (getenv "NEOMACS_DEBUG_DISPLAY_DUMP"))
+         (default-name (format "neomacs-display-debug-%d-%d.json"
+                               (emacs-pid)
+                               (floor (float-time))))
+         (target
+          (cond
+           ((and (stringp path) (not (string-empty-p path)))
+            (if (file-directory-p path)
+                (expand-file-name default-name path)
+              (expand-file-name path)))
+           ((and (stringp env-path) (not (string-empty-p env-path)))
+            (if (file-directory-p env-path)
+                (expand-file-name default-name env-path)
+              (expand-file-name env-path)))
+           (t
+            (expand-file-name default-name temporary-file-directory))))
+         ;; The unhealed state first: no redisplay has run yet.
+         (before (neomacs--display-debug-bundle))
+         (started (float-time))
+         (deadline (+ started neomacs--display-debug-capture-timeout))
+         after stages)
+    (force-window-update)
+    (while (progn
+             (redisplay t)
+             (setq after (neomacs--display-debug-bundle)
+                   stages (neomacs--display-debug-new-stages before after))
+             (and (not (and (memq 'layout stages) (memq 'draw stages)))
+                  (< (float-time) deadline)))
+      (sit-for 0.05))
+    (let ((bundle (copy-sequence before))
+          (missing (delq nil (list (unless (memq 'layout stages) "stage=layout")
+                                   (unless (memq 'draw stages) "stage=draw")))))
+      (setf (alist-get 'cursor_geometry_log bundle)
+            (alist-get 'cursor_geometry_log after))
+      (setf (alist-get 'cursor_geometry_capture_enabled bundle)
+            (alist-get 'cursor_geometry_capture_enabled after))
+      (setf (alist-get 'post_redisplay_last_presented bundle)
+            (alist-get 'last_presented after))
+      (setf (alist-get 'cursor_geometry_capture_error bundle)
+            (if missing
+                (format "no fresh %s line within %.1f s of a forced redisplay"
+                        (string-join missing " or ")
+                        neomacs--display-debug-capture-timeout)
+              :null))
+      (setf (alist-get 'cursor_geometry_capture_wait_ms bundle)
+            (round (* 1000 (- (float-time) started))))
+      (let ((coding-system-for-write 'no-conversion))
+        (with-temp-file target
+          (set-buffer-multibyte nil)
+          (insert (json-serialize bundle :null-object :null :false-object :false))))
+      (message
+       (if missing
+           "Wrote display debug state to %s (forced a repaint; cursor geometry incomplete: %s; see cursor_geometry_capture_error)"
+         "Wrote display debug state to %s (forced a repaint for fresh cursor geometry; capture stays armed, 64-line ring)")
+       target (string-join missing ", ")))
+    target))
+
+(when (boundp 'menu-bar-help-menu)
+  (define-key-after menu-bar-help-menu [neomacs-dump-display-state]
+    '(menu-item "Dump Display Debug State" neomacs-dump-display-state
+                :help "Write live display and cursor debug snapshot to a JSON file")
+    'send-emacs-bug-report))
 
 ;; Provide the feature
 ;; The customization surface: one option per property for the slots people

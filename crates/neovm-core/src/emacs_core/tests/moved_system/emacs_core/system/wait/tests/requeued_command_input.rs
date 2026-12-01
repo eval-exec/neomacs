@@ -26,11 +26,13 @@ fn timer_requeued_command_input_completes_the_first_service_pass() {
 
     let repaints = Rc::new(RefCell::new(Vec::new()));
     let observed = Rc::clone(&repaints);
-    context.redisplay_fn = Some(Box::new(move |context| {
-        observed
-            .borrow_mut()
-            .push(context.peek_unread_command_event());
-    }));
+    context.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |context| {
+            observed
+                .borrow_mut()
+                .push(context.peek_unread_command_event());
+        },
+    ));
 
     let outcome = context
         .service_wait_request_first_pass(&WaitRequest::read_command_input_until(
@@ -65,7 +67,7 @@ fn redisplay_consumed_input_does_not_leave_stale_command_completion() {
         "timer-list",
         Value::list(vec![Value::from(GnuTimerTimestamp::now())]),
     );
-    context.redisplay_fn = Some(Box::new(|context| {
+    context.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|context| {
         assert_eq!(context.pop_unread_command_event(), Some(Value::fixnum(120)));
     }));
     let request = WaitRequest::read_command_input_forever();

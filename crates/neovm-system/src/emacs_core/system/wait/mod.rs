@@ -996,6 +996,10 @@ impl WaitServiceOutcome {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 enum WaitProcessService {
     Poll,
+    /// Post-select fallback when the shared OS poller was leased by another
+    /// owner (`IdleScheduler`/`NativeMain`) so `wait_for_backend_events`
+    /// returned `None` instead of decoding OS readiness directly.
+    PollContended,
     Ready(ProcessWaitEvents),
 }
 
@@ -1012,6 +1016,14 @@ impl WaitBlockActivity {
         Self {
             notification_wakeup: false,
             process_service: WaitProcessService::Poll,
+        }
+    }
+
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    fn poll_contended() -> Self {
+        Self {
+            notification_wakeup: false,
+            process_service: WaitProcessService::PollContended,
         }
     }
 
@@ -1384,6 +1396,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 events.ready_processes_ref().contains(&id)
                     || events.writable_processes_ref().contains(&id)
             }
+            // When the shared OS poller was leased by `IdleScheduler`/`NativeMain`
+            // so `wait_for_backend_events` returned `PollContended`, allow the TLS
+            // handshake loop to attempt one nonblocking `advance_handshake()` turn
+            // rather than stalling in the wait loop.
+            (ProcessWaitPolicy::TlsHandshake(_), WaitProcessService::PollContended) => true,
             _ => false,
         };
         let mut outcome = self.service_wait_request_processes(
@@ -1483,6 +1500,9 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitProcessService::Poll => {
                 self.poll_process_output_for_service_request(&process_request)?
             }
+            WaitProcessService::PollContended => {
+                self.poll_process_output_with_writable_for_service_request(&process_request)?
+            }
             WaitProcessService::Ready(events) => {
                 self.poll_ready_process_output_for_service_request(events, &process_request)?
             }
@@ -1539,11 +1559,12 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitStatusNotifySite::after_the_block(),
         )?;
         let activity = if self.processes().has_wait_notification_backend() {
-            let events = self
-                .processes()
+            self.processes()
                 .wait_for_backend_events(Duration::ZERO, ProcessWaitBackendInterest::ProcessesOnly)
-                .unwrap_or_default();
-            WaitBlockActivity::from_source_events(events)
+                .map_or_else(
+                    WaitBlockActivity::poll_contended,
+                    WaitBlockActivity::from_source_events,
+                )
         } else {
             WaitBlockActivity::poll()
         };
@@ -1926,7 +1947,10 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // must not occupy the one OS thread. The caller that released the
         // global lock continues. `thread-signal` does not wake the park
         // (src/thread.c:974-982). A poll or a forever wait stays here.
-        if self.threads().current_thread_id() != 0 && !self.green_threads_running() {
+        if self.threads().current_thread_id() != 0
+            && !self.green_threads_running()
+            && !self.green_runtime_started()
+        {
             if let Some(remaining) = request.deadline.remaining(Instant::now()) {
                 if !remaining.is_zero() {
                     return Err(neovm_value::error::Flow::thread_blocked(
@@ -1941,8 +1965,10 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // The simulated backend has one OS thread, so the release
         // `thread_select` performs (src/thread.c:613-643) is its only
         // chance to run created workers and resume unblocked waiters.
-        // Green and no-thread cases are a single flag test inside.
-        self.sim_release_point(neovm_eval::emacs_core::threads::SimReleasePoint::Select)?;
+        // Green (Baton and parallel owners) and no-thread cases skip this.
+        if !self.green_runtime_started() {
+            self.sim_release_point(neovm_eval::emacs_core::threads::SimReleasePoint::Select)?;
+        }
         // GNU FD_CLRs skipping channels for this one select and bounds that
         // select by the minimum `read_output_delay` (src/process.c:5684-5709).
         // `next_wait_request_timeout` already applied the minimum. A
@@ -1965,12 +1991,15 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 // sets this itself (see `wait_for_next_host_input_event`); the
                 // poller path must set it explicitly around the block.
                 let restore = self.begin_waiting_for_user_input_if_requested(request);
-                let events = self
+                let activity = self
                     .processes()
                     .wait_for_backend_events(wait_time, interest)
-                    .unwrap_or_default();
+                    .map_or_else(
+                        WaitBlockActivity::poll_contended,
+                        WaitBlockActivity::from_source_events,
+                    );
                 self.end_waiting_for_user_input(restore);
-                Ok(WaitBlockActivity::from_source_events(events))
+                Ok(activity)
             }
             WaitBlock::HostInputChannel => self
                 .wait_for_next_host_input_event(wait_time, request.sets_waiting_for_user_input())
@@ -2006,7 +2035,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 ProcessWaitBackendInterest::NotificationsAndProcesses,
             )
             .map_or_else(
-                WaitBlockActivity::poll,
+                WaitBlockActivity::poll_contended,
                 WaitBlockActivity::from_source_events,
             )
     }

@@ -1428,12 +1428,11 @@ impl<'a> LoadDecoder<'a> {
                 std::ptr::copy_nonoverlapping(slots.as_ptr(), ptr, slots.len());
             }
         }
+        // SAFETY: `mapped_slots_ptr_for_object` returns an aligned `*mut TaggedValue`
+        // into the private `PROT_READ | PROT_WRITE` pdump heap mapping covering
+        // `slots.len()` initialized words that outlives this `LispValueVec`.
         Ok(Some(unsafe {
-            LispValueVec::mapped(
-                ptr.cast::<neovm_value::tagged::header::AtomicTaggedValue>()
-                    .cast_const(),
-                slots.len(),
-            )
+            LispValueVec::mapped_from_pdump_bytes(ptr.cast::<u8>().cast_const(), slots.len())
         }))
     }
 
@@ -1446,12 +1445,11 @@ impl<'a> LoadDecoder<'a> {
         let Some(ptr) = self.mapped_slots_ptr_for_object(id, expected_len)? else {
             return Ok(None);
         };
+        // SAFETY: `mapped_slots_ptr_for_object` returns an aligned `*mut TaggedValue`
+        // into the private `PROT_READ | PROT_WRITE` pdump heap mapping covering
+        // `expected_len` pre-baked words that outlives this `LispValueVec`.
         Ok(Some(unsafe {
-            LispValueVec::mapped(
-                ptr.cast::<neovm_value::tagged::header::AtomicTaggedValue>()
-                    .cast_const(),
-                expected_len,
-            )
+            LispValueVec::mapped_from_pdump_bytes(ptr.cast::<u8>().cast_const(), expected_len)
         }))
     }
 
@@ -2504,11 +2502,11 @@ impl<'a> LoadDecoder<'a> {
                     let restored_obj = restored
                         .as_char_table_obj()
                         .expect("make-char-table returned char-table");
-                    table.set_default(restored_obj.defalt.get());
-                    table.set_parent(restored_obj.parent.get());
-                    table.set_purpose(restored_obj.purpose.get());
-                    table.set_ascii(restored_obj.ascii.get());
-                    table.copy_contents(&restored_obj.contents.each_ref().map(|cell| cell.get()));
+                    table.set_default(restored_obj.defalt());
+                    table.set_parent(restored_obj.parent());
+                    table.set_purpose(restored_obj.purpose());
+                    table.set_ascii(restored_obj.ascii());
+                    table.copy_contents(&restored_obj.contents_values());
                     table.copy_extras(restored_obj.extras.as_slice());
                 });
             }
@@ -3061,10 +3059,11 @@ pub(crate) unsafe fn materialize_bytecode_from_extras_at(value: Value) -> ByteCo
     });
 
     let constants = if header.const_count > 0 {
-        let slots_ptr = unsafe { base.offset(header.const_rel as isize) }
-            .cast::<neovm_value::tagged::header::AtomicTaggedValue>();
+        let slots_ptr = unsafe { base.offset(header.const_rel as isize) };
+        // SAFETY: `const_rel` addresses `const_count` aligned, initialized
+        // `TaggedValue` words in the live private `PROT_READ | PROT_WRITE` pdump image.
         unsafe {
-            neovm_value::tagged::header::LispValueVec::mapped(
+            neovm_value::tagged::header::LispValueVec::mapped_from_pdump_bytes(
                 slots_ptr,
                 header.const_count as usize,
             )
@@ -4574,11 +4573,12 @@ pub(crate) fn dump_coding_system_manager(
     csm: &CodingSystemManager,
 ) -> DumpCodingSystemManager {
     DumpCodingSystemManager {
-        systems_syms: OrderedDumpEntries::by_key(&csm.systems, |entry| entry.0.to_raw())
+        systems_syms: csm
+            .dump_ordered_systems()
             .into_iter()
             .map(|(k, v)| {
                 (
-                    dump_sym_id(*k),
+                    dump_sym_id(k),
                     DumpCodingSystemInfo {
                         name_sym: Some(dump_sym_id(v.name)),
                         name: None,
@@ -4978,6 +4978,7 @@ fn dump_face(encoder: &mut DumpEncoder, f: &Face) -> DumpFace {
         box_border: f.box_border.enabled().map(|b| DumpBoxBorder {
             color: b.color.map(|c| dump_color(&c)),
             width: b.width,
+            vertical_width: b.vertical_width,
             style: dump_box_style(&b.style),
         }),
         inverse_video: f.inverse_video,
@@ -6909,11 +6910,11 @@ pub(crate) fn load_mode_registry(
 }
 
 fn rebuild_coding_alias_order(
-    systems: &HashMap<SymId, CodingSystemInfo>,
+    systems: &[(SymId, CodingSystemInfo)],
     aliases: &HashMap<SymId, SymId>,
 ) -> HashMap<SymId, Vec<SymId>> {
     let mut order: HashMap<SymId, Vec<SymId>> =
-        systems.keys().copied().map(|id| (id, vec![id])).collect();
+        systems.iter().map(|(id, _)| (*id, vec![*id])).collect();
     let mut alias_pairs: Vec<(SymId, SymId)> = aliases.iter().map(|(k, v)| (*k, *v)).collect();
     alias_pairs.sort_by(|(left, _), (right, _)| {
         intern::resolve_sym(*left).cmp(intern::resolve_sym(*right))
@@ -6931,7 +6932,9 @@ pub(crate) fn load_coding_system_manager(
     decoder: &mut LoadDecoder,
     dcsm: &DumpCodingSystemManager,
 ) -> CodingSystemManager {
-    let systems: HashMap<SymId, CodingSystemInfo> = if dcsm.systems_syms.is_empty() {
+    // Preserve `dcsm.systems_syms` / `dcsm.systems` Vec order so
+    // `CodingSystemManager::from_dump` restores `definition_order` faithfully.
+    let systems: Vec<(SymId, CodingSystemInfo)> = if dcsm.systems_syms.is_empty() {
         dcsm.systems
             .iter()
             .map(|(k, v)| {
@@ -7533,6 +7536,7 @@ fn load_face(decoder: &mut LoadDecoder, df: &DumpFace) -> Face {
             FaceDecoration::Enabled(BoxBorder {
                 color: b.color.map(|c| load_color(&c)),
                 width: b.width,
+                vertical_width: b.vertical_width,
                 style: match b.style {
                     DumpBoxStyle::Simple => BoxStyle::Simple,
                     DumpBoxStyle::Flat => BoxStyle::Flat,

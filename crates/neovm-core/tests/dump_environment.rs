@@ -150,7 +150,17 @@ fn assert_dump_environment(mode: LoadupDumpMode, test_name: &str) {
         );
     } else {
         let mut restored = load_from_dump(&dump_path).expect("restore the dump");
+        assert_eq!(
+            restored.tagged_heap().bytes_since_gc_exact(),
+            0,
+            "pdump restore must not charge image-baseline objects to bytes_since_gc"
+        );
         activate_runtime_evaluator(&mut restored, role).expect("activate the runtime environment");
+        assert_eq!(
+            restored.tagged_heap().bytes_since_gc_exact(),
+            0,
+            "post-image activation must not charge baseline subr/forwarder/init objects to bytes_since_gc"
+        );
         assert_eq!(
             format_eval_result(&restored.eval_str(
                 r#"

@@ -25,8 +25,12 @@ pub(in crate::emacs_core::eval) enum HostSessionActivationError {
 impl Context {
     /// Cold hosted activation: the cut-4 flip.
     ///
-    /// Runs at host attach. Only a Green World activates, so the default
-    /// GUI/TTY path stays on the serial installer until S3. The main owner is
+    /// Runs at host attach. Only a Green World activates. S3 made Green the
+    /// default dispatch, so the GUI/TTY path now takes the owned local arm;
+    /// that is cut-4b's hosted wiring and it is independent of whether the
+    /// Green *runtime* can start (a hosted World cannot start it until S2
+    /// cut 4c, so its `make-thread` still uses the simulated engine). The
+    /// main owner is
     /// the only consumer of the World's one authority: the value authorizes
     /// this one installation and is then dropped; the installed arm holds no
     /// host instance, so a second attach keeps the arm and sees the current
@@ -35,7 +39,7 @@ impl Context {
     pub(in crate::emacs_core::eval) fn activate_host_session(
         &mut self,
     ) -> Result<(), HostSessionActivationError> {
-        if self.threading_mode() != super::admission::ThreadingMode::Green {
+        if self.threading_mode() != super::ThreadingMode::Green {
             return Err(HostSessionActivationError::NotGreen);
         }
         if matches!(self.green_key(), Some(super::green::ThreadKey::Worker(_))) {
@@ -194,8 +198,13 @@ mod tests {
     }
 
     #[test]
-    fn default_mode_hosted_stays_uninstalled() {
-        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    fn sim_mode_hosted_stays_uninstalled() {
+        // S3 made the Green runtime the default `make-thread` dispatch, so the
+        // world that must stay uninstalled is the simulated one, explicitly.
+        let mut ctx = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
         assert_eq!(
             ctx.activate_host_session(),
             Err(HostSessionActivationError::NotGreen)
@@ -209,7 +218,7 @@ mod tests {
 
     #[test]
     fn green_cold_activation_installs_local_and_reattach_keeps_it() {
-        use crate::emacs_core::eval::admission::ThreadingMode;
+        use crate::emacs_core::eval::ThreadingMode;
 
         let mut ctx =
             Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
@@ -227,7 +236,7 @@ mod tests {
 
     #[test]
     fn worker_context_cannot_activate() {
-        use crate::emacs_core::eval::admission::ThreadingMode;
+        use crate::emacs_core::eval::ThreadingMode;
 
         let mut ctx =
             Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());

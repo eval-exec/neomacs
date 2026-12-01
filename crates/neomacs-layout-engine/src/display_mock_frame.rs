@@ -52,8 +52,21 @@ pub(crate) fn resolved_mock_face(
         resolved.use_default_foreground = face.use_default_foreground;
         resolved.use_default_background = face.use_default_background;
         resolved.font_family = face.font_family.clone();
+        resolved.font_foundry = face.font_foundry.clone();
         resolved.font_weight = face.font_weight;
-        resolved.italic = face.attributes.contains(FaceAttributes::ITALIC);
+        let slant = face
+            .font_slant
+            .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
+            .unwrap_or(if face.attributes.contains(FaceAttributes::ITALIC) {
+                neovm_core::face::FontSlant::Italic
+            } else {
+                neovm_core::face::FontSlant::Normal
+            });
+        resolved.font_slant = slant;
+        resolved.font_width = face
+            .font_width
+            .and_then(neovm_core::face::FontWidth::from_gnu_numeric)
+            .unwrap_or(neovm_core::face::FontWidth::Normal);
         let sizing = crate::font::sizing::FontSizing::native_gui();
         resolved.font_size =
             crate::font::sizing::points_to_layout_pixels(face.font_size, sizing.layout_dpi());
@@ -395,16 +408,40 @@ pub(crate) fn layout_mock_frame_content(
     let default_family = default_face
         .map(|f| f.font_family.as_ref())
         .unwrap_or("monospace");
+    let default_foundry = default_face.and_then(|f| f.font_foundry.as_deref());
     let default_weight = default_face.map(|f| f.font_weight).unwrap_or(400);
-    let default_italic = default_face
-        .map(|f| f.attributes.contains(FaceAttributes::ITALIC))
-        .unwrap_or(false);
+    let default_slant = default_face
+        .and_then(|f| {
+            f.font_slant
+                .and_then(neovm_core::face::FontSlant::from_gnu_numeric)
+        })
+        .unwrap_or_else(|| {
+            if default_face.is_some_and(|f| f.attributes.contains(FaceAttributes::ITALIC)) {
+                neovm_core::face::FontSlant::Italic
+            } else {
+                neovm_core::face::FontSlant::Normal
+            }
+        });
+    let default_width = default_face
+        .and_then(|f| {
+            f.font_width
+                .and_then(neovm_core::face::FontWidth::from_gnu_numeric)
+        })
+        .unwrap_or(neovm_core::face::FontWidth::Normal);
 
     let ascent = font_metrics
         .as_mut()
         .map(|fm| {
-            fm.font_metrics(default_family, default_weight, default_italic, default_size)
-                .ascent
+            let selection = crate::font::metrics::RealizedFaceFontSelection::new(
+                default_family,
+                default_weight,
+                default_slant.is_italic(),
+                default_size,
+            )
+            .with_foundry(default_foundry)
+            .with_slant(default_slant)
+            .with_width(default_width);
+            fm.font_metrics_for_selection(selection).ascent
         })
         .unwrap_or(char_h * 0.8);
     let mock_face_table = FaceTable::new();
@@ -426,7 +463,7 @@ pub(crate) fn layout_mock_frame_content(
         default_size,
         default_family,
         default_weight,
-        default_italic,
+        default_slant.is_italic(),
         char_w,
         char_h
     );

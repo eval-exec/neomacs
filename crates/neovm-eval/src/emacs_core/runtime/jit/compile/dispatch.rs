@@ -925,7 +925,9 @@ fn compiled_cons_store(cell: Value, value: Value, cdr: bool) -> bool {
     let observed = if lo <= address && address < hi {
         #[cfg(test)]
         CONS_OBSERVATION_QUERIES.with(|count| count.set(count.get() + 1));
-        is_observed(cell.bits())
+        // SAFETY: `cell` passed the Cons tag check above; cons observation
+        // queries side-bitmap metadata only and never dereferences `cell`.
+        unsafe { is_observed(cell.bits()) }
     } else {
         false
     };
@@ -2503,7 +2505,7 @@ pub(crate) fn subr_spec_armed_reference(
 /// slot class (A0..A5 => 0..=5).
 #[cfg(feature = "jit")]
 #[derive(Clone, Copy)]
-struct FixedBuiltinEntry {
+pub(super) struct FixedBuiltinEntry {
     fn_ptr: usize,
     slots: usize,
 }
@@ -2542,7 +2544,7 @@ union ScreenedFn {
 /// slot's epoch with it before trusting the cache.
 #[cfg(feature = "jit")]
 #[inline]
-fn screen_fixed_builtin(target: Value, nargs: usize) -> Option<FixedBuiltinEntry> {
+pub(super) fn screen_fixed_builtin(target: Value, nargs: usize) -> Option<FixedBuiltinEntry> {
     use crate::emacs_core::eval::subr_abi::{SubrFn, SubrObj};
     use neovm_value::tagged::header::VecLikeType;
     let ptr = target.as_veclike_ptr()?;
@@ -2625,7 +2627,7 @@ fn screen_fixed_builtin(target: Value, nargs: usize) -> Option<FixedBuiltinEntry
 /// call, and `entry` must be a valid screened fixed-arity builtin entry.
 #[cfg(feature = "jit")]
 #[inline(always)]
-unsafe fn run_screened_fixed_builtin(
+pub(super) unsafe fn run_screened_fixed_builtin(
     ctx: &mut Context,
     sym_id: SymId,
     entry: FixedBuiltinEntry,

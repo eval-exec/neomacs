@@ -48,6 +48,10 @@ pub struct MonitorInfo {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Optional usable workarea `[x, y, width, height]` in the same coordinate
+    /// convention as `(x, y, width, height)` (for example macOS `visibleFrame`
+    /// excluding menu bar and Dock). Falls back to full monitor geometry when `None`.
+    pub workarea: Option<[i32; 4]>,
     pub scale: f64,
     pub width_mm: i32,
     pub height_mm: i32,
@@ -165,6 +169,18 @@ pub enum InputEvent {
         request_id: GuiResizeRequestId,
         emacs_frame_id: u64,
     },
+    /// Native window outer top-left position changed (in Emacs display pixels:
+    /// macOS points on AppKit, physical pixels on X11).
+    WindowMoved {
+        x: i32,
+        y: i32,
+        emacs_frame_id: u64,
+    },
+    /// Native window fullscreen/maximized state changed externally or via WM.
+    WindowFullscreenChanged {
+        mode: WindowFullscreenMode,
+        emacs_frame_id: u64,
+    },
     WindowClose {
         /// Emacs frame_id of the window being closed
         emacs_frame_id: u64,
@@ -228,20 +244,17 @@ pub enum InputEvent {
         index: i32,
         token: Option<neomacs_display_protocol::menu::MenuToken>,
     },
-    /// File(s) dropped onto the window.
+    /// File(s) dropped onto a frame window.
     ///
-    /// Carries no position. GNU builds a drop's position with
-    /// `make_lispy_position` (src/keyboard.c, `DRAG_N_DROP_EVENT`) — the same
-    /// posn a mouse click gets, naming the window, the part of it, and the
-    /// buffer position under the pointer — so the eventual target here is the
-    /// presentation-qualified route `PresentedPointer` already takes, not a
-    /// pair of surface coordinates. A pair sitting here would be the wrong
-    /// answer waiting to be used: it is the pointer's position on the root
-    /// surface, while everything a drop has to be resolved against belongs to
-    /// the presentation, and the two are different pixels for the length of a
-    /// pane morph.
+    /// Carries the same presentation-qualified `(position, target)` pair as
+    /// [`PositionedPointerInput`] so the evaluator resolves the drop location
+    /// against the immutable displayed presentation (mirroring GNU's
+    /// `make_lispy_position` in `src/keyboard.c`, `DRAG_N_DROP_EVENT`) rather
+    /// than bare root-surface coordinates.
     FileDrop {
         paths: Vec<String>,
+        position: PointerPosition,
+        target: PointerTarget,
     },
     /// Toolbar button clicked (index into toolbar items)
     ToolBarClick {
@@ -409,6 +422,23 @@ pub enum WindowCommand {
         frame: FrameRef,
         visibility: WindowVisibility,
     },
+    /// Perform a macOS NSApplication hide/unhide/activate/hide-others action
+    /// (`ns-hide-emacs` / `ns-hide-others`, GNU `src/nsfns.m:2161-2201`).
+    NsHideApplication {
+        action: neomacs_display_protocol::NsApplicationHideAction,
+    },
+    /// Run a modal macOS `NSOpenPanel` / `NSSavePanel` (`ns-read-file-name`,
+    /// GNU `src/nsfns.m:1758-1883`) on the AppKit main thread and send back
+    /// the chosen path (`Some(path)`) or `None` if cancelled.
+    NsRunFilePanel {
+        request: neomacs_display_protocol::NsFilePanelRequest,
+        reply: crossbeam_channel::Sender<Option<String>>,
+    },
+    /// Show a modeless macOS panel (`ns-popup-color-panel` /
+    /// `ns-show-character-palette`, GNU `src/nsfns.m:1705-1713, 3745-3756`).
+    NsShowPanel {
+        panel: neomacs_display_protocol::NsPanelKind,
+    },
     /// Move a GUI frame's outer window to Emacs pixel coordinates.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetWindowPosition { frame: FrameRef, x: i32, y: i32 },
@@ -518,6 +548,8 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         /// Whether the renderer may materialize animation this source
         /// computes itself (SVG SMIL). The disabled default is GNU's
@@ -546,6 +578,8 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         /// See [`AssetCommand::ImageLoadFile::animation`].
         animation: neomacs_display_protocol::ImageAnimationPolicy,
@@ -594,6 +628,11 @@ pub enum AssetCommand {
         /// Admission ticket of the shared decoder at clear time. Decodes
         /// submitted after it were requested after the clear and survive.
         through: u64,
+        /// Highest presentation ID issued by the evaluator when the clear ran.
+        /// Chrome/toolbar icons remain unrealized until a strictly newer frame
+        /// presentation arrives, so stale or pre-clear queued frames cannot
+        /// repopulate the cleared image cache before the next redisplay.
+        cleared_after_presentation: u64,
     },
     /// Recompute the renderer's retained-image usage and publish it, then
     /// acknowledge.
@@ -615,6 +654,14 @@ pub enum AssetCommand {
     /// a healthy device. Sent by the hidden `neomacs--debug-lose-device`
     /// builtin; never used in production paths.
     DebugSimulateDeviceLoss,
+    /// On-demand diagnostic snapshot of the render thread's last-presented
+    /// cursor, window, and cursor-context row state for every live frame
+    /// (`M-x neomacs-dump-display-state` / `neomacs--frame-snapshot`
+    /// `'display-debug`).
+    CaptureDisplayDebugState {
+        reply:
+            crossbeam_channel::Sender<Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>>,
+    },
     /// Backend-neutral embedded-browser operation.
     WebView(neomacs_webview::WebViewCommand),
     /// Create a shader surface (docs/display-engine/SHADER_SURFACES.md)
@@ -1263,6 +1310,8 @@ impl RenderComms {
             event,
             InputEvent::WindowResize { .. }
                 | InputEvent::WindowResizeRequestCompleted { .. }
+                | InputEvent::WindowMoved { .. }
+                | InputEvent::WindowFullscreenChanged { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
@@ -1286,6 +1335,8 @@ impl RenderComms {
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
+            InputEvent::WindowMoved { .. } => "window-moved",
+            InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",

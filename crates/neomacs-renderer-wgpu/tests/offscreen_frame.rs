@@ -1014,6 +1014,72 @@ fn negative_box_line_width_paints_an_inset_border() {
     );
 }
 
+#[test]
+fn asymmetric_box_line_width_paints_vertical_and_horizontal_edges_independently() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
+    frame.background = Color::BLACK;
+    let face_id = FaceId::new(22);
+    frame.set_face(
+        face_id,
+        Color::WHITE,
+        Some(Color::BLACK),
+        400,
+        false,
+        0,
+        None,
+        0,
+        None,
+        0,
+        None,
+    );
+    let face = frame.faces.get_mut(&face_id).unwrap();
+    face.attributes |= FaceAttributes::BOX;
+    face.box_type = BoxType::Line;
+    face.box_color = Some(Color::GREEN);
+    // GNU `(VWIDTH . HWIDTH)` = `(5 . -1)`: left/right edges are 5 px wide,
+    // top/bottom edges are 1 px tall.
+    face.box_line_width = neomacs_display_protocol::face::BoxLineWidth::from_gnu_pair(5, -1);
+    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame.add_stretch(20.0, 20.0, 40.0, 20.0, Color::BLACK, face_id, false);
+
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let buf = read_back(&h);
+    let is_green = |p: [u8; 4]| p[1] > 180 && p[1] > p[0] + 80 && p[1] > p[2] + 80;
+    let is_black = |p: [u8; 4]| p[0] < 30 && p[1] < 30 && p[2] < 30;
+    // Top horizontal edge is 1 px tall (y=20 green, y=22 black at x=40).
+    assert!(is_green(px(&buf, 40, 20)), "top edge y=20 must be green");
+    assert!(
+        is_black(px(&buf, 40, 22)),
+        "top edge must be 1 px tall, got {:?}",
+        px(&buf, 40, 22)
+    );
+    // Left vertical edge is 5 px wide (x=24 green, x=26 black at y=30).
+    assert!(
+        is_green(px(&buf, 24, 30)),
+        "left edge must be 5 px wide (x=24 green), got {:?}",
+        px(&buf, 24, 30)
+    );
+    assert!(
+        is_black(px(&buf, 26, 30)),
+        "interior past 5 px left edge (x=26) must be black, got {:?}",
+        px(&buf, 26, 30)
+    );
+}
+
 fn boxed_one_cell_frame() -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLACK;
@@ -1990,6 +2056,186 @@ fn assert_filled_box_composite_matches_full_render(animated: Option<AnimatedCurs
     );
 }
 
+/// #607 Stage 2B Mechanism B: `composite_retained_scene_with_cursor` must
+/// match the full render bit-for-bit across settled/in-flight/blinked-off
+/// cursors while issuing exactly 1 `Queue::submit` (vs 3 for the uncoalesced
+/// blit + cursor + scissored-cell path), and must preserve ordering when
+/// followed by a downstream consumer (`place_native_content_with_opacity`).
+#[test]
+fn coalesced_retained_composite_matches_full_render_and_submits_once() {
+    let mut h = try_harness().expect("wgpu adapter required for coalesced retained composite test");
+    h.renderer.effects.cursor_color_cycle.enabled = false;
+    let frame = filled_box_frame();
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+
+    let (_ts, vs) = make_tex(&h.renderer, "coalesced-static");
+    h.renderer.render_frame_glyphs(
+        &vs,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let bg = h.renderer.create_texture_bind_group(&vs);
+    let cells = [neomacs_renderer_wgpu::renderer::RetainedCursorCellDraw {
+        mini: &frame,
+        scissor: (20, 16, 10, 18),
+    }];
+
+    for (label, cursor_visible, animated) in [
+        ("settled-visible", true, None),
+        (
+            "in-flight-rect",
+            true,
+            Some(AnimatedCursor {
+                window_id: DisplayWindowId::new(1),
+                x: 20.0,
+                y: 38.0,
+                width: 10.0,
+                height: 18.0,
+                corners: None,
+                frame_id: DisplayFrameId::new(0),
+            }),
+        ),
+        (
+            "in-flight-corners",
+            true,
+            Some(AnimatedCursor {
+                window_id: DisplayWindowId::new(1),
+                x: 20.0,
+                y: 18.0,
+                width: 10.0,
+                height: 18.0,
+                corners: Some([(20.0, 18.0), (30.0, 20.0), (30.0, 36.0), (20.0, 34.0)]),
+                frame_id: DisplayFrameId::new(0),
+            }),
+        ),
+        ("blinked-off", false, None),
+    ] {
+        let (ta, va) = make_tex(&h.renderer, "coalesced-full");
+        h.renderer.render_frame_glyphs(
+            &va,
+            &frame,
+            &mut h.atlas,
+            mapping_for(&frame, W, H),
+            cursor_visible,
+            animated,
+            None,
+            None,
+            None,
+            None,
+        );
+        let full = read_tex(&h.renderer, &ta);
+
+        let (tc, vc) = make_tex(&h.renderer, "coalesced-comp");
+        let submits_before = h.renderer.queue_submit_count();
+        h.renderer.composite_retained_scene_with_cursor(
+            &vc,
+            &bg,
+            &frame,
+            mapping_for(&frame, W, H),
+            cursor_visible,
+            animated,
+            None,
+            if cursor_visible { &cells } else { &[] },
+            Some(&mut h.atlas),
+        );
+        let submits = h.renderer.queue_submit_count() - submits_before;
+        assert_eq!(
+            submits, 1,
+            "{label}: composite_retained_scene_with_cursor must issue exactly 1 queue.submit, got {submits}"
+        );
+        let comp = read_tex(&h.renderer, &tc);
+
+        let mut max_diff = 0i32;
+        for y in 0..H {
+            for x in 0..W {
+                let a = pxb(&full, x, y);
+                let b = pxb(&comp, x, y);
+                for c in 0..4 {
+                    max_diff = max_diff.max((a[c] as i32 - b[c] as i32).abs());
+                }
+            }
+        }
+        assert!(
+            max_diff <= 2,
+            "{label}: coalesced composite must match full render, max_diff={max_diff}"
+        );
+    }
+
+    // Ordering proof relative to a subsequent consumer pass: composite into a
+    // pooled SnapshotLease (submit 1), then place_native_content_with_opacity
+    // reading that lease into the destination view (submit 2). Total submits
+    // must be exactly 2 and the final pixels must match the full render.
+    let lease = h
+        .renderer
+        .acquire_snapshot(neomacs_renderer_wgpu::SnapshotSize::new(W, H).unwrap())
+        .expect("snapshot lease");
+    let (td, vd) = make_tex(&h.renderer, "coalesced-native-dst");
+    let submits_before = h.renderer.queue_submit_count();
+    h.renderer.composite_retained_scene_with_cursor(
+        lease.view(),
+        &bg,
+        &frame,
+        mapping_for(&frame, W, H),
+        true,
+        None,
+        None,
+        &cells,
+        Some(&mut h.atlas),
+    );
+    let placement = neomacs_renderer_wgpu::renderer::NativeContentPlacement::new(
+        neomacs_renderer_wgpu::renderer::RenderTarget::new(
+            &vd,
+            mapping_for(&frame, W, H).surface(),
+        ),
+        &lease,
+    )
+    .expect("native content placement");
+    h.renderer
+        .place_native_content_with_opacity(placement, frame.background, 1.0);
+    let submits = h.renderer.queue_submit_count() - submits_before;
+    assert_eq!(
+        submits, 2,
+        "coalesced composite (1) + downstream native placement (1) must be 2 strictly ordered submits, got {submits}"
+    );
+    let placed = read_tex(&h.renderer, &td);
+
+    let (tf, vf) = make_tex(&h.renderer, "coalesced-native-ref");
+    h.renderer.render_frame_glyphs(
+        &vf,
+        &frame,
+        &mut h.atlas,
+        mapping_for(&frame, W, H),
+        true,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let full = read_tex(&h.renderer, &tf);
+    let mut max_diff = 0i32;
+    for y in 0..H {
+        for x in 0..W {
+            let a = pxb(&full, x, y);
+            let b = pxb(&placed, x, y);
+            for c in 0..4 {
+                max_diff = max_diff.max((a[c] as i32 - b[c] as i32).abs());
+            }
+        }
+    }
+    assert!(
+        max_diff <= 2,
+        "downstream consumer reading coalesced composite must see completed pixels, max_diff={max_diff}"
+    );
+}
+
 #[test]
 fn filled_box_vertical_motion_keeps_destination_text_normal_until_arrival() {
     let Some(mut h) = try_harness() else {
@@ -2264,6 +2510,7 @@ fn drive_banded_load(
         ImageRotation::None,
         realization,
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageColorSymbols::empty(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -2706,6 +2953,7 @@ fn a_failed_banded_decode_leaves_no_partial_texture() {
         ImageRotation::None,
         ImageRealization::with_device_scale(1.0, 1.0),
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageColorSymbols::empty(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),

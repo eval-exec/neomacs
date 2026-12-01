@@ -85,6 +85,12 @@ pub(super) struct CursorState {
     pub(super) start_w: f32,
     pub(super) start_h: f32,
     pub(super) anim_start_time: neomacs_display_protocol::frame_time::EventTime,
+    // Adaptive retarget timing: when a new target arrives before the previous
+    // motion finishes (or within `anim_duration` of the previous target move),
+    // cap the active duration to the retarget interval so rapid key repeat
+    // stays with point while single moves and jumps keep their full trail.
+    last_target_move_time: Option<neomacs_display_protocol::frame_time::EventTime>,
+    retarget_duration_cap: Option<f32>,
     // 4-corner spring trail state (TL, TR, BR, BL)
     pub(super) corner_springs: [CornerSpring; 4],
     corner_easing: [CornerEase; 4],
@@ -134,6 +140,8 @@ impl CursorState {
             start_w: 0.0,
             start_h: 0.0,
             anim_start_time: at,
+            last_target_move_time: None,
+            retarget_duration_cap: None,
             corner_springs: [CornerSpring {
                 x: 0.0,
                 y: 0.0,
@@ -174,6 +182,8 @@ impl CursorState {
         self.size_transition_duration = config.cursor_size_transition.duration.as_secs_f32();
         if !self.anim_enabled {
             self.animating = false;
+            self.last_target_move_time = None;
+            self.retarget_duration_cap = None;
         }
         if !self.size_transition_enabled {
             self.size_animating = false;
@@ -211,9 +221,18 @@ impl CursorState {
         self.size_transition_duration = config.size_transition_duration;
         if !self.anim_enabled {
             self.animating = false;
+            self.last_target_move_time = None;
+            self.retarget_duration_cap = None;
         }
         if !self.size_transition_enabled {
             self.size_animating = false;
+        }
+    }
+
+    fn effective_anim_duration(&self) -> f32 {
+        match self.retarget_duration_cap {
+            Some(cap) => self.anim_duration.min(cap),
+            None => self.anim_duration,
         }
     }
 
@@ -236,6 +255,8 @@ impl CursorState {
             self.current_w = new_target.width;
             self.current_h = new_target.height;
             self.animating = false;
+            self.last_target_move_time = None;
+            self.retarget_duration_cap = None;
             let corners = Self::target_corners(&new_target);
             for (spring, (x, y)) in self.corner_springs.iter_mut().zip(corners) {
                 spring.x = x;
@@ -248,6 +269,26 @@ impl CursorState {
             self.prev_target_cx = new_target.x + new_target.width / 2.0;
             self.prev_target_cy = new_target.y + new_target.height / 2.0;
         } else if target_moved {
+            // Advance any in-progress motion up to `at` before capturing the new
+            // start position so elapsed time between the previous render frame
+            // and a mid-frame target arrival is not discarded.
+            if self.animating && at > self.last_anim_time {
+                self.tick_animation(at);
+            }
+            let prev_interval = self
+                .last_target_move_time
+                .map(|prev| at.saturating_since(prev).as_secs_f32());
+            let is_retarget = self.animating
+                || prev_interval.is_some_and(|interval| interval < self.anim_duration);
+            self.retarget_duration_cap = if is_retarget {
+                let interval = prev_interval
+                    .unwrap_or_else(|| at.saturating_since(self.anim_start_time).as_secs_f32());
+                Some(interval)
+            } else {
+                None
+            };
+            self.last_target_move_time = Some(at);
+
             self.animating = true;
             self.last_anim_time = at;
             self.start_x = self.current_x;
@@ -261,11 +302,13 @@ impl CursorState {
                     new_target.x + new_target.width * 0.5,
                     new_target.y + new_target.height * 0.5,
                 );
+                let adjust_for_distance =
+                    self.distance_length_adjust && self.retarget_duration_cap.is_none();
                 for (i, spring) in self.corner_springs.iter_mut().enumerate() {
                     self.corner_easing[i] = CornerEase {
                         start: (spring.x, spring.y),
                         progress: 0.0,
-                        length_multiplier: if self.distance_length_adjust {
+                        length_multiplier: if adjust_for_distance {
                             (center.0 - spring.x)
                                 .hypot(center.1 - spring.y)
                                 .log10()
@@ -305,10 +348,15 @@ impl CursorState {
                     .unwrap();
                 dots.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-                let base_dur = self.anim_duration;
+                let base_dur = self.effective_anim_duration();
+                let min_corner_dur = if self.retarget_duration_cap.is_some() {
+                    0.002
+                } else {
+                    0.01
+                };
                 for (rank, &(_dot, corner_idx)) in dots.iter().enumerate() {
                     let factor = 1.0 - self.trail_size * (rank as f32 / 3.0);
-                    let duration_i = (base_dur * factor).max(0.01);
+                    let duration_i = (base_dur * factor).max(min_corner_dur);
                     let omega_i = 4.0 / duration_i;
 
                     self.corner_springs[corner_idx].target_x = new_corners[corner_idx].0;
@@ -376,6 +424,8 @@ impl CursorState {
         self.target = None;
         self.animating = false;
         self.size_animating = false;
+        self.last_target_move_time = None;
+        self.retarget_duration_cap = None;
     }
 
     pub(super) fn is_animating(&self) -> bool {
@@ -405,7 +455,7 @@ impl CursorState {
                 // Bar: thin vertical line
                 let x0 = target.x;
                 let y0 = target.y;
-                let x1 = target.x + bar_w;
+                let x1 = target.x + CursorStyle::bar_paint_width(bar_w, target.width);
                 let y1 = target.y + target.height;
                 [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
             }
@@ -413,7 +463,7 @@ impl CursorState {
                 // Underline: thin horizontal line at bottom
                 let x0 = target.x;
                 let y0 = target.y + target.height - hbar_h;
-                let x1 = target.x + target.width;
+                let x1 = target.x + CursorStyle::hbar_paint_width(target.width);
                 let y1 = target.y + target.height;
                 [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
             }
@@ -456,6 +506,7 @@ impl CursorState {
                     target.x + target.width * 0.5,
                     target.y + target.height * 0.5,
                 );
+                let base_duration = self.effective_anim_duration();
                 for (i, corner) in self.corner_springs.iter_mut().enumerate() {
                     let timing = &mut self.corner_easing[i];
                     let dx = center.0 - corner.x;
@@ -472,7 +523,7 @@ impl CursorState {
                     // Same per-corner clock as Neovide: the leading corners
                     // advance faster, and longer jumps take logarithmically longer.
                     let corner_dt = dt * (1.0 + self.trail_size.clamp(0.0, 1.0) * alignment);
-                    let duration = self.anim_duration * timing.length_multiplier;
+                    let duration = base_duration * timing.length_multiplier;
                     timing.progress = if duration > 0.0 {
                         (timing.progress + corner_dt / duration).min(1.0)
                     } else {
@@ -509,7 +560,16 @@ impl CursorState {
                 }
             }
             CursorAnimStyle::Exponential => {
-                let factor = 1.0 - (-self.anim_speed * dt).exp();
+                let speed = match self.retarget_duration_cap {
+                    Some(cap) if cap > 0.0 => self.anim_speed.max(4.0 / cap),
+                    Some(_) => f32::INFINITY,
+                    None => self.anim_speed,
+                };
+                let factor = if speed.is_finite() {
+                    1.0 - (-speed * dt).exp()
+                } else {
+                    1.0
+                };
                 let dx = target.x - self.current_x;
                 let dy = target.y - self.current_y;
                 let dw = target.width - self.current_w;
@@ -596,8 +656,9 @@ impl CursorState {
                 // cases -- 0.0/0.0 is NaN and only snaps because `f32::min`
                 // discards NaN, and a negative duration would run backwards
                 // and never reach 1.0 at all.
-                let raw_t = if self.anim_duration > 0.0 {
-                    (elapsed / self.anim_duration).min(1.0)
+                let duration = self.effective_anim_duration();
+                let raw_t = if duration > 0.0 {
+                    (elapsed / duration).min(1.0)
                 } else {
                     1.0
                 };
@@ -644,6 +705,7 @@ impl CursorState {
             spring.vy = 0.0;
         }
         self.animating = false;
+        self.retarget_duration_cap = None;
     }
 
     /// Tick cursor size transition, returns true if size changed (needs redraw).

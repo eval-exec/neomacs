@@ -87,7 +87,9 @@ fn file_restore_initializes_only_missing_gnu_configuration_hook() {
         .create_frame("restored", 80, 24, buffer);
     let called = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = called.clone();
-    loaded.redisplay_fn = Some(Box::new(move |_| observed.set(true)));
+    loaded.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(true)
+    }));
     loaded.redisplay().expect("first restored GNU redisplay");
     assert!(called.get(), "configuration pass must reach the frontend");
 }

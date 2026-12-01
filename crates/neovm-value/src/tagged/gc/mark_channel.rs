@@ -154,14 +154,17 @@ impl MarkExitSlot {
     /// Test-only: clear the installed receiver without clearing the active
     /// side-table (for `MissingCompletion` failure fixtures).
     ///
-    /// Not gated on `#[cfg(test)]` because `tagged/gc/tests/` fixtures are also
-    /// compiled under `feature = "test-support"`, and trybuild mounts this file
-    /// directly via `#[path]` where `test-support` is not declared. Requiring
-    /// `unsafe` prevents safe code in `tagged::gc` from invoking it.
+    /// Absent from production builds (#859 item 1). Compiled for the crate's
+    /// tests, for `feature = "test-support"` (whose `tagged/gc/tests/`
+    /// fixtures call it), and under `cfg(trybuild)`, which trybuild sets for
+    /// the `heap_capability_ui` contract that mounts this file via `#[path]`
+    /// to prove the call needs `unsafe` (E0133). Requiring `unsafe` still
+    /// keeps safe code in those builds from invoking it.
     ///
     /// # Safety
     /// No real concurrent marker may be using this slot (serial synthetic
     /// fixture only).
+    #[cfg(any(test, feature = "test-support", trybuild))]
     #[doc(hidden)]
     pub(super) unsafe fn clear_for_test(&mut self) {
         self.0 = None;
@@ -170,10 +173,12 @@ impl MarkExitSlot {
     /// Test-only: tear down an inert sentinel receiver AND remove `heap` from
     /// the active side-table (when no real worker ever ran).
     ///
-    /// Same `#[doc(hidden)]` + `unsafe fn` rationale as [`Self::clear_for_test`].
+    /// Same gating, `#[doc(hidden)]` and `unsafe fn` rationale as
+    /// [`Self::clear_for_test`].
     ///
     /// # Safety
     /// No real concurrent marker may have been launched on `heap`.
+    #[cfg(any(test, feature = "test-support", trybuild))]
     #[doc(hidden)]
     pub(super) unsafe fn clear_sentinel_for_test(&mut self, heap: super::HeapIdentity) {
         self.0 = None;
@@ -205,6 +210,18 @@ impl ConcurrentMarkFlag {
     #[inline(always)]
     pub(super) const fn get(&self) -> bool {
         self.0
+    }
+
+    /// Read the active flag from a raw `*const ConcurrentMarkFlag` without
+    /// materializing `&TaggedHeap` (value-gc C4).
+    ///
+    /// # Safety
+    /// `ptr` must point to a live, initialized `ConcurrentMarkFlag`.
+    #[inline(always)]
+    pub(super) unsafe fn is_running_from_raw(ptr: *const Self) -> bool {
+        // SAFETY: `ConcurrentMarkFlag` is `#[repr(transparent)]` over `bool`,
+        // and caller upholds pointer validity.
+        unsafe { core::ptr::read(ptr.cast::<bool>()) }
     }
 
     /// Transition the concurrent-mark active flag.
@@ -344,8 +361,16 @@ mod tests {
                 Err(MarkFinishError::PoisonedCollectorState)
             ));
             assert!(
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| heap.sweep_objects()))
-                    .is_err(),
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // SAFETY: serial fixture; the row probes sweep_objects' own refusal.
+                    unsafe {
+                        super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                            &mut heap,
+                            |heap, stopped| heap.sweep_objects(stopped),
+                        )
+                    }
+                }))
+                .is_err(),
                 "sweep_objects must refuse while concurrent mark is unfinished"
             );
             assert!(
@@ -355,7 +380,16 @@ mod tests {
             );
             assert!(
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    heap.finalize_collection(0, 0, std::time::Instant::now())
+                    // SAFETY: serial fixture probing finalize_collection refusal on
+                    // poisoned mark channel (`concurrent_mark_running` is false).
+                    unsafe {
+                        super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                            &mut heap,
+                            |heap, stopped| {
+                                heap.finalize_collection(stopped, 0, 0, std::time::Instant::now())
+                            },
+                        )
+                    }
                 }))
                 .is_err(),
                 "finalize_collection must refuse while concurrent mark is unfinished"
@@ -404,8 +438,16 @@ mod tests {
                 Err(MarkFinishError::PoisonedCollectorState)
             ));
             assert!(
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| heap_a.sweep_objects()))
-                    .is_err()
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // SAFETY: serial fixture; the row probes sweep_objects' own refusal.
+                    unsafe {
+                        super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                            &mut heap_a,
+                            |heap, stopped| heap.sweep_objects(stopped),
+                        )
+                    }
+                }))
+                .is_err()
             );
 
             // On heap_b: fields look active with heap_a's channel, yet take_for_finish
@@ -489,21 +531,40 @@ mod tests {
         );
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                heap.finish_incremental_sweep()
+                // SAFETY: serial fixture probing finish_incremental_sweep refusal on
+                // poisoned mark channel (`concurrent_mark_running` is false).
+                unsafe {
+                    super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                        &mut heap,
+                        |heap, stopped| heap.finish_incremental_sweep(stopped),
+                    )
+                }
             }))
             .is_err(),
             "finish_incremental_sweep must fail closed"
         );
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                heap.begin_old_sweep_world_stopped()
+                // SAFETY: serial fixture probing begin_old_sweep_world_stopped refusal.
+                unsafe {
+                    super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                        &mut heap,
+                        |heap, stopped| heap.begin_old_sweep_world_stopped(stopped),
+                    )
+                }
             }))
             .is_err(),
             "begin_old_sweep_world_stopped must fail closed"
         );
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                heap.sweep_old_objects_slice(1)
+                // SAFETY: serial fixture probing sweep_old_objects_slice refusal.
+                unsafe {
+                    super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                        &mut heap,
+                        |heap, stopped| heap.sweep_old_objects_slice(stopped, 1),
+                    )
+                }
             }))
             .is_err(),
             "sweep_old_objects_slice must fail closed"
@@ -512,7 +573,13 @@ mod tests {
         heap.generational.major_in_progress = true;
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                heap.trace_black_born_children_world_stopped()
+                // SAFETY: serial fixture; the row probes the helper's own refusal.
+                unsafe {
+                    super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                        &mut heap,
+                        |heap, stopped| heap.trace_black_born_children_world_stopped(stopped),
+                    )
+                }
             }))
             .is_err(),
             "trace_black_born_children_world_stopped must fail closed"
@@ -577,8 +644,14 @@ mod tests {
             Err(CollectorQuiescenceError::CollectorBusy)
         ));
         assert!(matches!(
-            // SAFETY: serial fixture probing minor admission refusal.
-            unsafe { heap.begin_minor_collection() },
+            // SAFETY: serial fixture probing minor admission refusal
+            // (`concurrent_mark_running` is false).
+            unsafe {
+                super::super::StoppedWorldProof::with_unchecked_admission_for_test(
+                    &mut heap,
+                    |heap, stopped| heap.begin_minor_collection(stopped),
+                )
+            },
             Err(MinorCollectionAdmissionError::CollectorBusy)
         ));
         assert!(matches!(

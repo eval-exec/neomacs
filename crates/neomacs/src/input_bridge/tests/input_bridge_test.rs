@@ -502,6 +502,7 @@ fn monitor_changes_convert_to_core_monitor_snapshot() {
             y: 20,
             width: 1920,
             height: 1080,
+            workarea: Some([10, 50, 1920, 1000]),
             scale: 1.5,
             width_mm: 510,
             height_mm: 290,
@@ -516,6 +517,7 @@ fn monitor_changes_convert_to_core_monitor_snapshot() {
             assert_eq!(monitors[0].name.as_deref(), Some("DP-1"));
             assert_eq!(monitors[0].width, 1920);
             assert_eq!(monitors[0].height, 1080);
+            assert_eq!(monitors[0].workarea, Some([10, 50, 1920, 1000]));
             assert_eq!(monitors[0].scale, 1.5);
         }
         other => panic!("unexpected event: {other:?}"),
@@ -637,4 +639,124 @@ fn tracked_pointer_receipt_wraps_the_action_after_its_position_observation() {
     progress.consumed(delivered.clone());
     drop(progress.begin_command());
     assert!(receipt.acknowledged_by(&progress.checkpoint()));
+}
+
+#[test]
+fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
+    let presented = DisplayEvent::FileDrop {
+        paths: vec!["/tmp/dropped.txt".to_string(), "/tmp/my folder".to_string()],
+        position: PointerPosition {
+            x: 64.0,
+            y: 92.0,
+            target_frame_id: 42,
+        },
+        target: PointerTarget::Presented {
+            presentation: 9,
+            hit: None,
+        },
+    };
+    let events: Vec<_> = super::convert_display_event(&presented)
+        .into_iter()
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        &events[0],
+        KbInputEvent::PresentedRegion {
+            presentation: 9,
+            hit: None,
+            x: 64.0,
+            y: 92.0,
+            target_frame_id: 42,
+        }
+    ));
+    match &events[1] {
+        KbInputEvent::FileDrop {
+            paths,
+            x,
+            y,
+            target_frame_id,
+        } => {
+            assert_eq!(paths, &["/tmp/dropped.txt", "/tmp/my folder"]);
+            assert_eq!(*x, 64.0);
+            assert_eq!(*y, 92.0);
+            assert_eq!(*target_frame_id, 42);
+        }
+        other => panic!("expected KbInputEvent::FileDrop, got {other:?}"),
+    }
+
+    let unpresented = DisplayEvent::FileDrop {
+        paths: vec!["/tmp/plain.txt".to_string()],
+        position: PointerPosition {
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7,
+        },
+        target: PointerTarget::Unpresented,
+    };
+    let events: Vec<_> = super::convert_display_event(&unpresented)
+        .into_iter()
+        .collect();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        KbInputEvent::FileDrop {
+            paths,
+            x: 12.0,
+            y: 18.0,
+            target_frame_id: 7,
+        } if paths == &["/tmp/plain.txt"]
+    ));
+}
+
+#[test]
+fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
+    let moved = convert_display_event(&DisplayEvent::WindowMoved {
+        x: -1440,
+        y: 120,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        moved,
+        Some(KbInputEvent::WindowMoved {
+            x: -1440,
+            y: 120,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let unmaximized = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::None,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        unmaximized,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Windowed,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let maximized = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::Maximized,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        maximized,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Maximized,
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let fullboth = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
+        mode: WindowFullscreenMode::Fullboth,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        fullboth,
+        Some(KbInputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Fullboth,
+            emacs_frame_id: 42,
+        })
+    ));
 }

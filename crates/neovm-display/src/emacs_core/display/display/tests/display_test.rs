@@ -4196,6 +4196,7 @@ fn graphical_display_dimensions_use_monitor_extent() {
         y: 0,
         width: 3024,
         height: 1964,
+        workarea: None,
         scale: 2.0,
         width_mm: 0,
         height_mm: 0,
@@ -4254,6 +4255,162 @@ fn eval_x_display_mm_queries_accept_selected_gui_display() {
         assert!(
             dimension.is_nil() || dimension.as_fixnum().is_some(),
             "an unavailable physical dimension is nil; an available one is an integer"
+        );
+    }
+}
+
+#[test]
+fn graphical_display_mm_dimensions_aggregate_monitor_geometry() {
+    crate::test_utils::init_test_tracing();
+    use neovm_eval::emacs_core::builtins::{NeomacsMonitorInfo, set_neomacs_monitor_info};
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+
+    // Single monitor at origin: returns its exact physical mm dimensions.
+    set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        workarea: None,
+        scale: 1.0,
+        width_mm: 325,
+        height_mm: 203,
+        name: Some("Single".into()),
+    }]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(325)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![Value::make_frame(fid.0)]).unwrap(),
+        Value::fixnum(203)
+    );
+
+    // Side-by-side monitors (same y = 0): widths sum, height takes max (GNU pgtkfns.c:2040-2105).
+    set_neomacs_monitor_info(vec![
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 527,
+            height_mm: 296,
+            name: Some("Left".into()),
+        },
+        NeomacsMonitorInfo {
+            x: 1920,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 597,
+            height_mm: 336,
+            name: Some("Right".into()),
+        },
+    ]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(527 + 597)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::fixnum(336)
+    );
+
+    // Vertically stacked monitors (same x = 0): heights sum, width takes max.
+    set_neomacs_monitor_info(vec![
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 527,
+            height_mm: 296,
+            name: Some("Top".into()),
+        },
+        NeomacsMonitorInfo {
+            x: 0,
+            y: 1080,
+            width: 1280,
+            height: 800,
+            workarea: None,
+            scale: 1.0,
+            width_mm: 344,
+            height_mm: 215,
+            name: Some("Bottom".into()),
+        },
+    ]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::fixnum(527)
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::fixnum(296 + 215)
+    );
+
+    // Unknown / zero physical dimensions must return nil rather than invent a DPI.
+    set_neomacs_monitor_info(vec![NeomacsMonitorInfo {
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        workarea: None,
+        scale: 1.0,
+        width_mm: 0,
+        height_mm: 0,
+        name: Some("Unknown".into()),
+    }]);
+    assert_eq!(
+        builtin_x_display_mm_width(&mut eval, vec![]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        builtin_x_display_mm_height(&mut eval, vec![]).unwrap(),
+        Value::NIL
+    );
+    set_neomacs_monitor_info(vec![]);
+}
+
+#[test]
+fn graphical_display_screens_backing_store_and_save_under_accept_gui_frame() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let fid = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+
+    for designator in [vec![], vec![Value::make_frame(fid.0)]] {
+        assert_eq!(
+            builtin_x_display_screens(&mut eval, designator.clone()).unwrap(),
+            Value::fixnum(1)
+        );
+        let expected_backing_store = if cfg!(target_os = "macos") {
+            Value::symbol("buffered")
+        } else if cfg!(target_os = "linux") {
+            Value::symbol("when-mapped")
+        } else {
+            Value::NIL
+        };
+        assert_eq!(
+            builtin_x_display_backing_store(&mut eval, designator.clone()).unwrap(),
+            expected_backing_store
+        );
+        assert_eq!(
+            builtin_x_display_save_under(&mut eval, designator).unwrap(),
+            Value::NIL
         );
     }
 }
@@ -5622,4 +5779,83 @@ fn native_menu_result_rejects_a_previous_session_or_revision() {
         super::popup_menu_selection(&keys(42, 3), expected),
         Some(super::NativePopupSelection::Entry(1))
     ));
+}
+#[test]
+fn classify_ns_hide_emacs_arg_matches_gnu_contract() {
+    crate::test_utils::init_test_tracing();
+    use neomacs_display_protocol::NsApplicationHideAction;
+
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::NIL),
+        NsApplicationHideAction::Unhide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("activate")),
+        NsApplicationHideAction::Activate
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("activate-front")),
+        NsApplicationHideAction::ActivateFront
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::T),
+        NsApplicationHideAction::Hide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::fixnum(1)),
+        NsApplicationHideAction::Hide
+    );
+    assert_eq!(
+        super::classify_ns_hide_emacs_arg(Value::symbol("other")),
+        NsApplicationHideAction::Hide
+    );
+}
+
+#[test]
+fn build_ns_file_panel_request_matches_gnu_contract() {
+    crate::test_utils::init_test_tracing();
+    use neomacs_display_protocol::NsFilePanelKind;
+
+    // 1. Save panel: mustmatch nil, dir-only-p nil; falls back to default-directory.
+    let save = super::build_ns_file_panel_request(
+        Value::string("Save As"),
+        Some(Value::NIL),
+        Some(Value::NIL),
+        Some(Value::string("/nonexistent/dir/report.txt")),
+        Some(Value::NIL),
+        Some("/tmp"),
+    );
+    assert_eq!(save.kind, NsFilePanelKind::Save);
+    assert_eq!(save.prompt.as_deref(), Some("Save As"));
+    assert_eq!(save.directory.as_deref(), Some("/tmp"));
+    assert_eq!(save.initial_name.as_deref(), Some("report.txt"));
+
+    // 2. Open file panel: mustmatch t, dir-only-p nil; init pointing to an existing
+    //    directory produces empty/None initial name (GNU nsfns.m:1836).
+    let open = super::build_ns_file_panel_request(
+        Value::string("Select File to Load"),
+        Some(Value::string("/var")),
+        Some(Value::T),
+        Some(Value::string("/tmp")),
+        Some(Value::NIL),
+        Some("/fallback"),
+    );
+    assert_eq!(open.kind, NsFilePanelKind::OpenFile);
+    assert_eq!(open.prompt.as_deref(), Some("Select File to Load"));
+    assert_eq!(open.directory.as_deref(), Some("/var"));
+    assert_eq!(open.initial_name, None);
+
+    // 3. Open directory panel: dir-only-p t takes precedence over mustmatch; non-string prompt -> None.
+    let dir_only = super::build_ns_file_panel_request(
+        Value::NIL,
+        None,
+        Some(Value::NIL),
+        None,
+        Some(Value::T),
+        Some("/tmp"),
+    );
+    assert_eq!(dir_only.kind, NsFilePanelKind::OpenDirectory);
+    assert_eq!(dir_only.prompt, None);
+    assert_eq!(dir_only.directory.as_deref(), Some("/tmp"));
+    assert_eq!(dir_only.initial_name, None);
 }

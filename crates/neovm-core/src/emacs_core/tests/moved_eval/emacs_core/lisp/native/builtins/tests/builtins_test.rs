@@ -15708,7 +15708,7 @@ fn message_eval_stores_echo_text_without_immediate_redisplay() {
     let redisplay_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let redisplay_count_capture = std::sync::Arc::clone(&redisplay_count);
 
-    eval.redisplay_fn = Some(Box::new(move |_ev| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_ev| {
         redisplay_count_capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }));
 

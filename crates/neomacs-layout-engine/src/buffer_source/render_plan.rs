@@ -27,11 +27,15 @@ use crate::display_row::face_state::{
 use crate::display_row::geometry::{DisplayRowLimit, DisplayRowVisibilityLimit};
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::display_row::overlay_string::BufferOverlayStringTextRowRenderContext;
-use crate::display_row::walk_state::{FaceScanCheckpoint, LineNumberFieldLayout};
+use crate::display_row::walk_state::{
+    FaceScanCheckpoint, LineNumberFieldLayout, TallPointRowScrollContext,
+};
 use crate::display_status_line::{
     ChromeRowRenderServices, WindowChromeRowsRenderOutcome, WindowChromeRowsRenderRequest,
 };
-use crate::display_text_window_row_lifecycle::{TextWindowBeginRequest, TextWindowFinishState};
+use crate::display_text_window_row_lifecycle::{
+    TallPointRowScrollMode, TextWindowBeginRequest, TextWindowFinishState,
+};
 use crate::font::metrics::FontMetricsService;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::{
@@ -121,6 +125,7 @@ fn render_or_retain_window_chrome(
     render_services: ChromeRowRenderServices<'_, '_>,
     source: WindowChromeRowSource<'_>,
     eval_mode: crate::display_status_line::WindowChromeEvalMode<'_>,
+    pass_records: &mut crate::pass_records::PassRecords,
 ) -> Result<
     (
         WindowChromeMetrics,
@@ -157,6 +162,7 @@ fn render_or_retain_window_chrome(
         render_services,
         memo,
         eval_mode,
+        pass_records,
     ) {
         WindowChromeRowsRenderOutcome::Rendered {
             metrics,
@@ -722,6 +728,7 @@ impl BufferSourceOutputSetup {
         state: BufferSourceRenderAttemptContext<'_, '_, FS>,
         request: WindowChromeRowsRenderRequest<'_, '_>,
         params: &WindowParams,
+        pass_records: &mut crate::pass_records::PassRecords,
     ) -> BufferSourceRenderAttemptOutcome {
         let (
             mut output,
@@ -766,6 +773,7 @@ impl BufferSourceOutputSetup {
             services,
             WindowChromeRowSource::Recompute,
             chrome_eval_mode,
+            pass_records,
         );
         // This query needs chrome metrics, never a chrome-only presentation.
         // Discard its scratch grid on success and source invalidation alike;
@@ -798,12 +806,7 @@ impl BufferSourceDefaultFacePlan {
         let metrics = if measurement_mode.uses_concrete_font_geometry()
             && let Some(service) = font_metrics
         {
-            let metrics = service.font_metrics(
-                &face.font_family,
-                face.font_weight,
-                face.italic,
-                face.font_size,
-            );
+            let metrics = service.font_metrics_for_selection(face.font_selection());
             DisplayRowFallbackMetrics::from_font_metrics(metrics)
         } else {
             fallback_metrics
@@ -899,8 +902,10 @@ impl BufferSourceOutputSetup {
         walk_setup: &mut BufferSourceWalkSetup,
         state: BufferSourceRenderAttemptContext<'_, '_, FS>,
         chrome_request: WindowChromeRowsRenderRequest<'_, '_>,
+        pass_records: &mut crate::pass_records::PassRecords,
         remaining_visibility_retries: usize,
         forward_viewport_measurement: Option<ForwardViewportMeasurement>,
+        tall_point_row_scroll_mode: TallPointRowScrollMode,
         local_display_policy: BufferWindowLocalDisplayPolicy,
         line_number_field: LineNumberFieldLayout,
         geometry: &BufferWindowGeometry,
@@ -983,6 +988,7 @@ impl BufferSourceOutputSetup {
             self.body_install_context.display_text_row_base(),
             self.row_visibility_limit.max_rows,
         )
+        .with_row_visibility_limit(self.row_visibility_limit)
         .with_continuation_row_prelude(row_prelude_context, params);
         let loop_context = BufferSourceLoopRequestContext::new(
             buffer_id,
@@ -1029,6 +1035,7 @@ impl BufferSourceOutputSetup {
             self.row_limit,
             self.retry_bounds,
             forward_viewport_measurement,
+            tall_point_row_scroll_mode,
             self.body_install_context,
             reserve_right_special_col,
             reserve_right_border_col,
@@ -1172,11 +1179,13 @@ impl BufferSourceOutputSetup {
 
             // Seed the emitter's point-independent body half, then publish the
             // (unchanged) redisplay positions for the mode-line chrome.
+            output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
             output_emitter.seed_cursor_only_body(
                 replay.body_row_snapshots,
                 replay.points,
                 replay.point_rows,
             );
+            output_emitter.reuse_display_strings(replay.display_strings);
             let char_to_byte = |pos: neovm_core::buffer::CharPos0| {
                 neovm_core::buffer::EmacsBytePos::new(
                     buf_access.charpos_to_bytepos(pos.get() as i64) as usize,
@@ -1318,6 +1327,7 @@ impl BufferSourceOutputSetup {
                         chrome_memo.as_ref(),
                     ),
                     chrome_eval_mode,
+                    pass_records,
                 ) {
                     Ok(metrics) => metrics,
                     Err(changed) => return changed.into(),
@@ -1630,10 +1640,21 @@ impl BufferSourceOutputSetup {
                 use crate::display_text_window_row_lifecycle::TextWindowCursorPublishStatus;
                 let point = scroll.new_point.max(0) as usize;
                 let point_row_on_screen = match cursor_status {
-                    // The cursor snapshot is text-area relative.
+                    // The cursor snapshot is text-area relative. A settled
+                    // tall row at window-absolute vpos 0 (no header-line above
+                    // it) cannot be scrolled any higher (GNU xdisp.c:19333), so
+                    // edit replay accepts it without forcing ReplayMispredicted.
                     TextWindowCursorPublishStatus::Published => {
                         output_emitter.phys_cursor().is_some_and(|cursor| {
                             (cursor.y + cursor.height) as f32 <= geometry.text_height + 0.5
+                                || (cursor.row == 0
+                                    && cursor.y >= 0
+                                    && (cursor.y as f32) < geometry.text_height
+                                    && output_emitter
+                                        .rows()
+                                        .iter()
+                                        .find(|r| r.row == 0)
+                                        .is_some_and(|r| (r.height as f32) >= geometry.text_height))
                         })
                     }
                     TextWindowCursorPublishStatus::NoWindowCursor => output
@@ -1664,6 +1685,35 @@ impl BufferSourceOutputSetup {
                         rows.sort_by_key(|row| row.row);
                         let text_top = (layout_box.body().y - params.bounds.y).round() as i64;
                         let text_bottom = visible_bottom.round() as i64;
+                        let point_row_prefix_height = rows
+                            .iter()
+                            .find_map(|row| {
+                                let start = row
+                                    .start_buffer_pos
+                                    .map(crate::coords::lisp_char_pos_to_layout_i64)
+                                    .unwrap_or(i64::MAX);
+                                let end = row
+                                    .end_buffer_pos
+                                    .map(crate::coords::lisp_char_pos_to_layout_i64)
+                                    .unwrap_or(i64::MIN);
+                                (start <= scroll.new_point && scroll.new_point <= end)
+                                    .then_some(row.row)
+                            })
+                            .and_then(|row| {
+                                output_emitter.max_glyph_height_on_row_before_pos(
+                                    row,
+                                    crate::coords::layout_i64_char_pos_to_lisp_char_pos(
+                                        scroll.new_point,
+                                    ),
+                                )
+                            });
+                        let point_row_ends_at_eob_without_newline =
+                            crate::display_row::walk_state::point_row_ends_at_eob_without_newline(
+                                &rows,
+                                scroll.new_point,
+                                source.accessible_end(),
+                                buf_access,
+                            );
                         let retry =
                             crate::display_text_window_row_lifecycle::TextWindowVisibilityRetryRequest::new(
                                 &rows,
@@ -1680,6 +1730,22 @@ impl BufferSourceOutputSetup {
                                 None,
                                 buf_access,
                             )
+                            .with_tall_point_row_context(TallPointRowScrollContext {
+                                default_line_height: geometry.char_height.round().max(1.0) as i64,
+                                scroll_step: params.scroll_step,
+                                make_cursor_line_fully_visible: params
+                                    .make_cursor_line_fully_visible,
+                                is_minibuffer: params.is_minibuffer(),
+                                has_vscroll: params.vscroll != 0,
+                                force_start: params.force_start,
+                                temp_scroll_step: false,
+                                already_scrolled_this_redisplay: tall_point_row_scroll_mode
+                                    .already_scrolled,
+                                initial_extra_scroll_margin_lines: tall_point_row_scroll_mode
+                                    .initial_extra_scroll_margin_lines,
+                                point_row_prefix_height,
+                                point_row_ends_at_eob_without_newline,
+                            })
                             .decide();
                         let retry_plan = BufferSourceRetryPlan::from_post_loop(
                             params.window_id,
@@ -1704,6 +1770,12 @@ impl BufferSourceOutputSetup {
                                 retry_plan.should_retry(remaining_visibility_retries).map(
                                     |window_start| BufferSourceRenderAttemptOutcome::Retry {
                                         window_start,
+                                        tall_point_row_settled: retry_plan
+                                            .is_tall_point_row_settled(
+                                            crate::scroll_policy::ScrollPolicy::from_window_params(
+                                                params,
+                                            ),
+                                        ),
                                     },
                                 )
                             })
@@ -1717,11 +1789,13 @@ impl BufferSourceOutputSetup {
                     return outcome.unwrap_or(BufferSourceRenderAttemptOutcome::ReplayMispredicted);
                 }
             }
+            output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
             output_emitter.push_reused_body(
                 scroll.reused_row_snapshots,
                 scroll.reused_points,
                 scroll.reused_point_rows,
             );
+            output_emitter.push_reused_display_strings(scroll.reused_display_strings);
             output_emitter.normalize_body_start_cols();
 
             let redisplay_positions = scroll_positions.unwrap_or_else(|| {
@@ -1941,6 +2015,7 @@ impl BufferSourceOutputSetup {
                         chrome_memo.as_ref(),
                     ),
                     chrome_eval_mode,
+                    pass_records,
                 ) {
                     Ok(metrics) => metrics,
                     Err(changed) => return changed.into(),
@@ -2078,7 +2153,12 @@ impl BufferSourceOutputSetup {
             } else {
                 retry_plan.log_retry(window_start, remaining_visibility_retries);
                 output.restore_retry_checkpoint(retry_checkpoint);
-                return BufferSourceRenderAttemptOutcome::Retry { window_start };
+                return BufferSourceRenderAttemptOutcome::Retry {
+                    window_start,
+                    tall_point_row_settled: retry_plan.is_tall_point_row_settled(
+                        crate::scroll_policy::ScrollPolicy::from_window_params(params),
+                    ),
+                };
             }
         }
 
@@ -2246,6 +2326,7 @@ impl BufferSourceOutputSetup {
             render_services.reborrow(),
             chrome_source,
             chrome_eval_mode,
+            pass_records,
         ) {
             Ok(metrics) => metrics,
             Err(changed) => return changed.into(),

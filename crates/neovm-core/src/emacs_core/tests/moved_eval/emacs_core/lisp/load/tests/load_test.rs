@@ -3343,9 +3343,9 @@ fn bootstrap_runtime_cached_gui_surface_restores_window_system_surface() {
 
 fn assert_gnu_runtime_window_sequence_after_preload(eval: &mut Context) -> crate::window::WindowId {
     use crate::window::{SplitDirection, SplitPlacement};
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let frame_id =
-        crate::emacs_core::window_cmds::seed_batch_startup_frame_in_state(frames, buffers);
+        crate::emacs_core::window_cmds::seed_batch_startup_frame_in_state(frames, &mut buffers);
     let frame = eval
         .frame_manager()
         .get(frame_id)
@@ -3797,7 +3797,7 @@ fn bootstrap_minibuffer_complete_and_exit_accepts_exact_must_match_input() {
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let minibuf_id = eval.edit.buffers.create_buffer(" *Minibuf-exact*");
     crate::emacs_core::minibuffer::install_minibuffer_buffer_text(
-        &mut eval.edit.buffers,
+        &mut eval.buffer_manager_view_mut(),
         minibuf_id,
         &neovm_value::heap_types::LispString::from_utf8("Insert buffer: "),
         Some(&neovm_value::heap_types::LispString::from_utf8(
@@ -4528,26 +4528,28 @@ fn bootstrap_runtime_mx_eager_completion_services_printable_input_before_quit() 
 
     let (eager_seen_tx, eager_seen_rx) = std::sync::mpsc::sync_channel(1);
     let (printable_seen_tx, printable_seen_rx) = std::sync::mpsc::sync_channel(1);
-    eval.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
-        if let Some(text) = eval
-            .edit
-            .buffers
-            .current_buffer()
-            .map(|buffer| buffer.buffer_string())
-        {
-            let eager_background_ran = eval
-                .obarray()
-                .symbol_value_copied("neo-mx-eager-background-count")
-                .and_then(|value| value.as_int())
-                .is_some_and(|count| count > 0);
-            if text.contains("M-x ") && eager_background_ran {
-                let _ = eager_seen_tx.try_send(());
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |eval: &mut Context| {
+            if let Some(text) = eval
+                .edit
+                .buffers
+                .current_buffer()
+                .map(|buffer| buffer.buffer_string())
+            {
+                let eager_background_ran = eval
+                    .obarray()
+                    .symbol_value_copied("neo-mx-eager-background-count")
+                    .and_then(|value| value.as_int())
+                    .is_some_and(|count| count > 0);
+                if text.contains("M-x ") && eager_background_ran {
+                    let _ = eager_seen_tx.try_send(());
+                }
+                if text.contains("M-x f") {
+                    let _ = printable_seen_tx.try_send(());
+                }
             }
-            if text.contains("M-x f") {
-                let _ = printable_seen_tx.try_send(());
-            }
-        }
-    }));
+        },
+    ));
 
     let tx = HostInputPublisher::install(&mut eval);
     let sender = std::thread::spawn(move || {
@@ -8459,22 +8461,24 @@ fn call_interactively_switch_to_buffer_does_not_redisplay_between_argument_read_
         .expect("selected frame");
     let observed_outside_minibuffer = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed_in_redisplay = std::sync::Arc::clone(&observed_outside_minibuffer);
-    eval.redisplay_fn = Some(Box::new(move |eval: &mut Context| {
-        if eval.active_minibuffer_window_id().is_none() {
-            let name = eval
-                .frame_manager()
-                .get(frame_id)
-                .and_then(|frame| frame.selected_window())
-                .and_then(|window| window.buffer_id())
-                .and_then(|buffer| eval.edit.buffers.get(buffer))
-                .map(|buffer| buffer.name_runtime_string_owned())
-                .unwrap_or_else(|| "<missing>".to_string());
-            observed_in_redisplay
-                .lock()
-                .expect("observation lock")
-                .push(name);
-        }
-    }));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
+        move |eval: &mut Context| {
+            if eval.active_minibuffer_window_id().is_none() {
+                let name = eval
+                    .frame_manager()
+                    .get(frame_id)
+                    .and_then(|frame| frame.selected_window())
+                    .and_then(|window| window.buffer_id())
+                    .and_then(|buffer| eval.edit.buffers.get(buffer))
+                    .map(|buffer| buffer.name_runtime_string_owned())
+                    .unwrap_or_else(|| "<missing>".to_string());
+                observed_in_redisplay
+                    .lock()
+                    .expect("observation lock")
+                    .push(name);
+            }
+        },
+    ));
 
     let tx = HostInputPublisher::install(&mut eval);
     for ch in "buffer-completion-tar".chars() {

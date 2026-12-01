@@ -462,3 +462,113 @@ fn oracle_prop_real_last_command_var_exists() {
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
     assert_ok_eq("t", &o, &n);
 }
+
+#[test]
+fn oracle_interactive_e_preserves_unstripped_mouse_fallback_event() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((posn (list (selected-window) 1 '(0 . 0) 0))
+      (results nil))
+  (dolist (spec (list (list 'double-down-mouse-1 2)
+                      (list 'triple-down-mouse-1 3)))
+    (let ((map (make-sparse-keymap))
+          (got nil))
+      (define-key map [down-mouse-1]
+        (lambda (ev)
+          (interactive "e")
+          (setq got
+                (list (car ev)
+                      (event-modifiers ev)
+                      (mapcar #'car-safe (append (this-command-keys-vector) nil))
+                      (mapcar #'car-safe (append (this-single-command-keys) nil))
+                      (mapcar #'car-safe (append (this-single-command-raw-keys) nil))
+                      (car-safe last-command-event)
+                      (car-safe last-input-event)
+                      (car-safe last-nonmenu-event)))))
+      (let ((overriding-local-map map))
+        (execute-kbd-macro (vector (list (nth 0 spec) posn (nth 1 spec)))))
+      (push got results)))
+  (let ((map (make-sparse-keymap)))
+    (define-key map [down-mouse-1] #'ignore)
+    (let ((overriding-local-map map)
+          (unread-command-events (list (list 'double-down-mouse-1 posn 2))))
+      (let ((rks (read-key-sequence-vector nil)))
+        (push (list (mapcar #'car-safe (append rks nil))
+                    (mapcar #'car-safe (append (this-command-keys-vector) nil))
+                    (car-safe last-input-event)
+                    (car-safe last-nonmenu-event))
+              results))))
+  (let ((map (make-sparse-keymap))
+        (got nil))
+    (define-key map (kbd "RET")
+      (lambda ()
+        (interactive)
+        (setq got (list (append (this-command-keys-vector) nil)
+                        (append (this-single-command-raw-keys) nil)
+                        last-command-event
+                        last-input-event))))
+    (let ((overriding-local-map map))
+      (execute-kbd-macro [return]))
+    (push got results))
+  (nreverse results))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((double-down-mouse-1 (double down) (double-down-mouse-1) (double-down-mouse-1) (double-down-mouse-1) down-mouse-1 double-down-mouse-1 down-mouse-1) (triple-down-mouse-1 (triple down) (triple-down-mouse-1) (triple-down-mouse-1) (triple-down-mouse-1) down-mouse-1 triple-down-mouse-1 down-mouse-1) ((down-mouse-1) (double-down-mouse-1) double-down-mouse-1 down-mouse-1) ((13) (return) 13 return))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_read_event_inside_kbd_macro_updates_last_input_event() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((posn (list (selected-window) 1 '(0 . 0) 0))
+      (results nil))
+  ;; 1. Unbounded (read-event) inside execute-kbd-macro updates last-input-event
+  ;;    (visible both in the handler and in post-command-hook) without bumping
+  ;;    num-nonmacro-input-events.
+  (let* ((map (make-sparse-keymap))
+         (in-cmd nil)
+         (in-post nil)
+         (post-command-hook
+          (list (lambda ()
+                  (setq in-post (list (car-safe last-command-event)
+                                      (car-safe last-input-event)))))))
+    (define-key map [down-mouse-1]
+      (lambda (_ev)
+        (interactive "e")
+        (let* ((before num-nonmacro-input-events)
+               (nxt (read-event)))
+          (setq in-cmd (list (car-safe nxt)
+                             (car-safe last-command-event)
+                             (car-safe last-input-event)
+                             (- num-nonmacro-input-events before))))))
+    (let ((overriding-local-map map))
+      (execute-kbd-macro (vector (list 'down-mouse-1 posn)
+                                 (list 'mouse-1 posn))))
+    (push (list in-cmd in-post) results))
+  ;; 2. Timed (read-event nil nil 1) inside execute-kbd-macro also updates last-input-event.
+  (let ((map (make-sparse-keymap))
+        (got nil))
+    (define-key map [down-mouse-1]
+      (lambda (_ev)
+        (interactive "e")
+        (let* ((before num-nonmacro-input-events)
+               (nxt (read-event nil nil 1)))
+          (setq got (list (car-safe nxt)
+                          (car-safe last-input-event)
+                          (- num-nonmacro-input-events before))))))
+    (let ((overriding-local-map map))
+      (execute-kbd-macro (vector (list 'down-mouse-1 posn)
+                                 (list 'mouse-1 posn))))
+    (push got results))
+  ;; 3. unread-command-events path remains intact.
+  (let ((unread-command-events (list (list 'mouse-1 posn)))
+        (last-input-event 'stale))
+    (let ((ev (read-event)))
+      (push (list (car-safe ev) (car-safe last-input-event)) results)))
+  (nreverse results))"#;
+    let expect = expect_test::expect![[
+        r#""OK (((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1)) (mouse-1 mouse-1 0) (mouse-1 mouse-1))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

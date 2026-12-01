@@ -837,22 +837,37 @@ mod tests {
         // The same calls on a serial Context with an identical host return the
         // same values; the direct bodies are the serial lowering.
         let _parked_ctx = ctx.park_for_test();
-        let mut serial = Context::new(crate::test_utils::unit_runtime());
+        // `Context::new` is Green since S3, and a Green hosted world activates
+        // the owned-local arm, so the serial arm must be built explicitly or
+        // this comparison is OwnedLocalMain vs OwnedLocalMain (vacuous).
+        let mut serial = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
         serial.set_display_host(Box::new(RecordingClipboardHost::default()));
+        assert_eq!(
+            serial.selection_phase(),
+            SelectionPhase::Uninstalled,
+            "the serial arm must be built Sim (Green hosted activates the owned-local arm)"
+        );
         let serial_set =
             super::super::builtin_neomacs_clipboard_set(&mut serial, vec![Value::string("wire")]);
         let serial_get = super::super::builtin_neomacs_clipboard_get(&mut serial, vec![]);
         assert_same_batch(set, serial_set);
         assert_same_batch(got, serial_get);
 
-        // Default mode must not activate. The one-authority-stays-untaken
-        // assertion lives in activation_owner::tests::
-        // default_mode_hosted_stays_uninstalled, where the eval-scoped take
-        // accessor is nameable.
+        // The simulated world must not activate (S3 pinned the Green runtime
+        // as the default, so the non-activating arm is now explicit). The
+        // one-authority-stays-untaken assertion lives in
+        // activation_owner::tests::sim_mode_hosted_stays_uninstalled, where
+        // the eval-scoped take accessor is nameable.
         drop(serial);
-        let mut default_mode = Context::new(crate::test_utils::unit_runtime());
-        default_mode.set_display_host(Box::new(RecordingClipboardHost::default()));
-        assert_eq!(default_mode.selection_phase(), SelectionPhase::Uninstalled);
+        let mut sim_mode = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
+        sim_mode.set_display_host(Box::new(RecordingClipboardHost::default()));
+        assert_eq!(sim_mode.selection_phase(), SelectionPhase::Uninstalled);
     }
 
     #[test]
@@ -984,11 +999,20 @@ mod cut4b {
     }
 
     fn serial_context() -> (Context, Rc<RefCell<ClipboardState>>) {
-        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+        // Built Sim on purpose: `Context::new` is Green since S3, and every
+        // cut-4b equivalence row compares the routed Green arm against this
+        // one — a Green context here would compare Routed with OwnedLocalMain.
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Sim, crate::test_utils::unit_runtime());
         let state = Rc::new(RefCell::new(ClipboardState::default()));
         ctx.set_display_host(Box::new(SharedClipboardHost {
             state: Rc::clone(&state),
         }));
+        assert_eq!(
+            ctx.selection_phase(),
+            crate::emacs_core::eval::activation::SelectionPhase::Uninstalled,
+            "the serial arm must not activate a hosted selection phase"
+        );
         (ctx, state)
     }
 

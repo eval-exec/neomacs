@@ -623,6 +623,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
 
         fn glyph_text_metrics(
             &mut self,
+            _eval: &mut Context,
             _font: Value,
             _ch: u32,
         ) -> Option<neovm_value::display_vocab::GlyphTextMetrics> {

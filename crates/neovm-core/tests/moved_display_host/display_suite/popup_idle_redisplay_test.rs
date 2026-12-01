@@ -98,7 +98,7 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
     let full_redraws = Rc::new(Cell::new(0));
     let redraw_counter = full_redraws.clone();
     let redraw_flag = force_full_redraw.clone();
-    eval.redisplay_fn = Some(Box::new(move |ctx| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |ctx| {
         counter.set(counter.get() + 1);
         if redraw_flag.swap(false, Ordering::AcqRel) {
             redraw_counter.set(redraw_counter.get() + 1);

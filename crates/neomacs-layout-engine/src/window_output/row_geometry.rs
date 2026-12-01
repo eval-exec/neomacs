@@ -58,7 +58,15 @@ pub(super) struct WindowRowGeometry {
     /// glyph of its own. Recorded rather than published on the spot so that
     /// closing the row is the only thing that can publish it.
     current_row_terminator: Option<DisplayRowTerminator>,
+    /// Embedded-newline terminator inside a `'display` replacement string
+    /// (e.g. `\n` in `"AB\nCD"`), published as an insertion boundary at the
+    /// row's end pen even when earlier glyphs on the same row share the same
+    /// covered `buffer_pos`.
+    current_row_display_string_terminator: Option<DisplayRowTerminator>,
     current_row_progress: Option<CurrentRowProgress>,
+    last_newline_ascent: Option<i64>,
+    current_row_line_number_cols: usize,
+    line_number_cols: i64,
 }
 
 impl WindowRowGeometry {
@@ -82,7 +90,11 @@ impl WindowRowGeometry {
             current_row_end_source: DisplayRowEndSource::Buffer,
             truncated_end_buffer_pos: None,
             current_row_terminator: None,
+            current_row_display_string_terminator: None,
             current_row_progress: None,
+            last_newline_ascent: None,
+            current_row_line_number_cols: 0,
+            line_number_cols: 0,
         }
     }
 
@@ -143,13 +155,16 @@ impl WindowRowGeometry {
     }
 
     pub(super) fn finish(self, body_origin_y: i64) -> PreparedWindowRows {
-        PreparedWindowRows::with_point_rows(
+        let mut prepared = PreparedWindowRows::with_point_rows(
             self.points,
             self.point_rows,
             self.rows,
             self.text_row_base,
             body_origin_y,
-        )
+        );
+        prepared.trailing_newline_ascent = self.last_newline_ascent;
+        prepared.line_number_cols = self.line_number_cols;
+        prepared
     }
 
     /// Seed the body half of this emitter from a prior clean pass (Phase 1
@@ -244,7 +259,11 @@ impl WindowRowGeometry {
             if row.start_buffer_pos.is_none() {
                 continue;
             }
-            row.start_col = 0;
+            row.start_col = if row.start_x > 0 {
+                self.line_number_cols
+            } else {
+                0
+            };
             if row.end_x == row.start_x {
                 row.end_col = row.start_col;
             }
@@ -294,6 +313,70 @@ impl WindowRowGeometry {
         self.point_for_buffer_pos(pos)
     }
 
+    /// Rightmost `x + width` among drawn points at `pos` on `row`, so a cursor
+    /// anchored immediately after a multi-glyph replacement aligns past its
+    /// final glyph rather than its first.
+    pub(super) fn last_point_right_edge_for_lisp_buffer_pos_on_row(
+        &self,
+        row: i64,
+        pos: LispCharPos1,
+    ) -> Option<i64> {
+        let mut right_edge: Option<i64> = None;
+        let mut observe = |point: &DisplayPointSnapshot| {
+            if point.row == row && point.buffer_pos == pos {
+                let end_x = point.x.saturating_add(point.width);
+                right_edge = Some(right_edge.map_or(end_x, |cur| cur.max(end_x)));
+            }
+        };
+        if let Some(frozen) = &self.point_rows {
+            for frozen_row in &frozen.rows {
+                if frozen_row.row() == row {
+                    for point in frozen_row.points() {
+                        observe(&point);
+                    }
+                }
+            }
+        }
+        for point in &self.points {
+            observe(point);
+        }
+        right_edge
+    }
+
+    /// Maximum rendered glyph height on `row` strictly before `pos`, matching
+    /// GNU `it->max_ascent + it->max_descent` at `PT` in `line_bottom_y`
+    /// (`src/xdisp.c:1511-1543`). Returns `None` when `pos` is at BOL (no
+    /// glyphs precede `pos` on `row`).
+    pub(super) fn max_glyph_height_on_row_before_pos(
+        &self,
+        row: i64,
+        pos: LispCharPos1,
+    ) -> Option<i64> {
+        let mut max_h: Option<i64> = None;
+        let mut observe = |point: &DisplayPointSnapshot| {
+            if point.row == row
+                && point.buffer_pos < pos
+                && point.role == neovm_core::window::DisplayPointRole::Glyph
+            {
+                let h = point.height.max(1);
+                max_h = Some(max_h.map_or(h, |cur| cur.max(h)));
+            }
+        };
+        if let Some(frozen) = &self.point_rows {
+            for point_row in &frozen.rows {
+                if point_row.points().next().is_some_and(|p| p.row == row) {
+                    for point in point_row.points() {
+                        observe(&point);
+                    }
+                }
+            }
+        }
+        for point in &self.points {
+            observe(point);
+        }
+        max_h
+    }
+
     pub(super) fn row_metrics(&self) -> &[RowMetricsSnapshot] {
         &self.row_metrics
     }
@@ -317,6 +400,7 @@ impl WindowRowGeometry {
         // A restore rewinds the row to a checkpoint taken while it was still
         // being filled, so by construction the row had not ended yet.
         self.current_row_terminator = None;
+        self.current_row_display_string_terminator = None;
     }
 
     pub(super) fn restore_current_row_pen(&mut self, x: f32, col: usize) {
@@ -357,6 +441,7 @@ impl WindowRowGeometry {
         y: i64,
         x: i64,
     ) {
+        self.current_row_line_number_cols = 0;
         self.current_row_progress = Some(CurrentRowProgress {
             display_row_index,
             row,
@@ -366,6 +451,29 @@ impl WindowRowGeometry {
             start_col: col,
             start_x: x,
         });
+    }
+
+    pub(super) fn current_row_line_number_cols(&self) -> usize {
+        self.current_row_line_number_cols
+    }
+
+    pub(super) fn note_window_line_number_cols(&mut self, cols: i64) {
+        self.line_number_cols = self.line_number_cols.max(cols.max(0));
+    }
+
+    /// Record the glyph column count of the line-number prefix rendered in
+    /// `TEXT_AREA` for the current row (GNU `maybe_produce_line_number`,
+    /// `src/xdisp.c:25717-25730`).
+    pub(super) fn note_current_row_line_number_cols(&mut self, cols: usize) {
+        self.current_row_line_number_cols = cols;
+        self.line_number_cols = self.line_number_cols.max(cols as i64);
+        if let Some(progress) = self.current_row_progress.as_mut()
+            && progress.col == 0
+        {
+            let gutter = cols as i64;
+            progress.start_col = gutter;
+            progress.col = gutter;
+        }
     }
 
     pub(super) fn update_current_row_progress(&mut self, row: i64, col: i64, y: i64, x: i64) {
@@ -386,9 +494,15 @@ impl WindowRowGeometry {
         self.current_row_last_display_pos = Some(buffer_pos);
     }
 
-    pub(super) fn note_display_string_row_end(&mut self, buffer_pos: LispCharPos1) {
+    pub(super) fn note_display_string_row_end(
+        &mut self,
+        buffer_pos: LispCharPos1,
+        cell: Option<super::DisplayRowTerminatorCell>,
+    ) {
         self.note_display_buffer_pos(buffer_pos);
         self.current_row_end_source = DisplayRowEndSource::DisplayStringNewline;
+        self.current_row_display_string_terminator =
+            cell.map(|cell| DisplayRowTerminator::new(buffer_pos, cell));
     }
 
     pub(super) fn note_display_string_wrap(&mut self, buffer_pos: LispCharPos1) {
@@ -483,6 +597,9 @@ impl WindowRowGeometry {
     /// be closed having recorded a terminator and published no slot for it.
     pub(super) fn note_row_terminator(&mut self, terminator: DisplayRowTerminator) {
         self.note_display_buffer_pos(terminator.pos);
+        if terminator.cell.ascent > 0.0 {
+            self.last_newline_ascent = Some(terminator.cell.ascent.round() as i64);
+        }
         self.current_row_terminator = Some(terminator);
     }
 
@@ -495,16 +612,41 @@ impl WindowRowGeometry {
     /// exactly one point per position, because `point_for_buffer_pos` binary
     /// searches `points` and `point_at_coords` takes the last point at or
     /// before a column.
-    fn publish_row_terminator_slot(&mut self, progress: &CurrentRowProgress, row_height: f32) {
+    fn publish_row_terminator_slot(
+        &mut self,
+        progress: &CurrentRowProgress,
+        row_height: f32,
+    ) -> Option<(i64, i64, i64, LispCharPos1)> {
+        if let Some(terminator) = self.current_row_display_string_terminator.take() {
+            if !self.points.iter().any(|point| {
+                point.row == progress.row
+                    && point.x == progress.x
+                    && point.col == progress.col
+                    && point.buffer_pos == terminator.pos
+            }) {
+                self.points.push(DisplayPointSnapshot {
+                    role: neovm_core::window::DisplayPointRole::InsertionBoundary,
+                    buffer_pos: terminator.pos,
+                    x: progress.x,
+                    y: progress.y,
+                    width: terminator.cell.width.max(0.0).round() as i64,
+                    height: row_height.max(terminator.cell.height).max(1.0).round() as i64,
+                    row: progress.row,
+                    col: progress.col,
+                });
+                return Some((progress.row, progress.x, progress.col, terminator.pos));
+            }
+            return None;
+        }
         let Some(terminator) = self.current_row_terminator.take() else {
-            return;
+            return None;
         };
-        if self
-            .points
-            .iter()
-            .any(|point| point.row == progress.row && point.buffer_pos == terminator.pos)
-        {
-            return;
+        if self.points.iter().any(|point| {
+            point.row == progress.row
+                && point.buffer_pos == terminator.pos
+                && point.role.is_position()
+        }) {
+            return None;
         }
         self.points.push(DisplayPointSnapshot {
             role: if self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
@@ -522,6 +664,7 @@ impl WindowRowGeometry {
             row: progress.row,
             col: progress.col,
         });
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -568,7 +711,7 @@ impl WindowRowGeometry {
             width,
             height,
             self.text_row_base + row as i64,
-            col,
+            col.saturating_add(self.current_row_line_number_cols),
         );
     }
 
@@ -579,7 +722,7 @@ impl WindowRowGeometry {
     pub(super) fn push_text_hidden_display_point(
         &mut self,
         buffer_pos: LispCharPos1,
-        glyph_x: f32,
+        line_x: f32,
         glyph_y: f32,
         width: f32,
         height: f32,
@@ -591,7 +734,7 @@ impl WindowRowGeometry {
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::Glyph,
             buffer_pos,
-            x: (glyph_x - self.text_x).round() as i64,
+            x: line_x.round() as i64,
             y: (glyph_y - self.window_top).round() as i64,
             width: width.max(0.0).round() as i64,
             height: height.max(1.0).round() as i64,
@@ -660,7 +803,10 @@ impl WindowRowGeometry {
         self.truncated_end_buffer_pos = Some(end);
     }
 
-    pub(super) fn push_text_row(&mut self, metrics: DisplayTextRowMetrics) {
+    pub(super) fn push_text_row(
+        &mut self,
+        metrics: DisplayTextRowMetrics,
+    ) -> Option<(i64, i64, i64, LispCharPos1)> {
         let DisplayTextRowMetrics {
             y: row_y_start,
             height: row_height,
@@ -681,7 +827,8 @@ impl WindowRowGeometry {
         // the slot is part of closing a row rather than a step a caller can
         // forget. The push must precede the `take()`s below, which clear the
         // row's first/last display positions.
-        self.publish_row_terminator_slot(&row_progress, row_height);
+        let emitted_display_string_end =
+            self.publish_row_terminator_slot(&row_progress, row_height);
         if let Some(point_rows) = &mut self.point_rows {
             if !self.points.is_empty() {
                 let index = point_rows.rows.len();
@@ -719,6 +866,7 @@ impl WindowRowGeometry {
             row_height.max(1.0),
             row_ascent.max(0.0).min(row_height.max(1.0)),
         ));
+        emitted_display_string_end
     }
 
     fn push_chrome_row(&mut self, row: DisplayRowSnapshot) {

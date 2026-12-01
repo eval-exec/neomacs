@@ -50,9 +50,12 @@ pub(crate) use harness::{
 pub use harness::{PerfError, PerfHarness, RunReport, RunRequest};
 #[cfg(test)]
 pub(crate) use harness::{perf_data_sample_count, profile_verdict};
-pub use host::{HostProvenance, MachinePolicy};
+pub use host::{HostProvenance, LOCAL_HIGH_LOAD_THRESHOLD, MachinePolicy, MeasurementProvenance};
 #[cfg(test)]
-pub(crate) use host::{cpu_list_contains, validate_machine_policy};
+pub(crate) use host::{
+    collect_host_provenance_with_loadavg, cpu_list_contains, parse_loadavg_1m,
+    validate_cohort_load_policy, validate_machine_policy,
+};
 pub use native_video::{
     NativeVideoComparisonIdentity, NativeVideoDecoderKind, NativeVideoExecutionIdentity,
     NativeVideoFrameFormat, NativeVideoFrameRate, NativeVideoGpuTimingStatus,
@@ -65,11 +68,15 @@ pub use profile::{
 };
 #[cfg(test)]
 pub(crate) use profile_gate::ProfileGate;
-#[cfg(test)]
-pub(crate) use suite::{SUITE_ARTIFACT_SCHEMA_VERSION, evaluate_suite, read_history_link};
 pub use suite::{
-    SuiteArtifact, SuiteGateMetric, SuiteHistoryLink, SuiteId, SuiteRegression, SuiteReport,
+    InstructionCalibration, NonConvertibleTimingReason, SuiteArtifact, SuiteDrift, SuiteDriftSkip,
+    SuiteDriftSkipReason, SuiteGateMetric, SuiteHistoryLink, SuiteId, SuiteRegression, SuiteReport,
     SuiteRequest, SuiteScenario, SuiteScenarioResult, SuiteVerdict,
+};
+#[cfg(test)]
+pub(crate) use suite::{
+    SUITE_ARTIFACT_SCHEMA_VERSION, SuiteEvaluationContext, evaluate_suite,
+    evaluate_suite_with_context, read_history_link,
 };
 
 /// The workspace root of the machine running this code: nextest's runtime

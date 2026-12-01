@@ -146,7 +146,7 @@ fn div_cx26_process_thread_combo() {
   ;; Drain the process to completion (no-op the incidental sentinel) so the
   ;; status read does not race the child's exit on either engine.
   (set-process-sentinel p #'ignore)
-  (while (process-live-p p) (accept-process-output p 1))
+  (neovm--oracle-settle-process p 600)
   (while (accept-process-output p 0))
   (let ((p-status (process-status p)))
     (thread-join t1)

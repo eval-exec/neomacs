@@ -270,8 +270,15 @@ mod release_point;
 
 use completion::SimCompletion;
 pub(crate) use completion::{CompletingThread, CompletionExit, RetiredCompletion};
+// The same gate as the seam itself: dependency builds (neovm-core's dev edge)
+// carry `test-support` with `cfg(test)` off, and `test_support::authority`
+// re-exports the OFF direction to them.
 #[doc(hidden)]
 pub use opt_in::{builtin_neomacs_make_parallel_thread, builtin_neomacs_thread_parallel_p};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use opt_in::{
+    with_parallel_admission_disabled_for_test, with_parallel_admission_enabled_for_test,
+};
 #[doc(hidden)]
 pub use release_point::SimReleasePoint;
 
@@ -762,6 +769,9 @@ pub fn builtin_thread_join(
     if ctx.green_threads_running() {
         return ctx.green_thread_join(&args);
     }
+    if ctx.in_active_serial_turn() {
+        return ctx.parallel_thread_join(&args);
+    }
     expect_args("thread-join", &args, 1)?;
     let id = expect_thread_id(&ctx.threads, &args[0])?;
     if id == ctx.threads.current_thread_id() {
@@ -963,6 +973,10 @@ pub fn builtin_thread_yield(
 ) -> EvalResult {
     if ctx.green_threads_running() {
         return ctx.green_thread_yield(&args);
+    }
+    if ctx.in_active_serial_turn() {
+        expect_args("thread-yield", &args, 0)?;
+        return ctx.parallel_thread_yield();
     }
     expect_args("thread-yield", &args, 0)?;
     // GNU `Fthread_yield` (src/thread.c:725-740, `yield_callback`) releases
@@ -1251,6 +1265,9 @@ pub fn builtin_mutex_lock(
     if ctx.green_threads_running() {
         return ctx.green_mutex_lock(id);
     }
+    if ctx.in_active_serial_turn() {
+        return ctx.parallel_mutex_lock(id);
+    }
     match ctx.threads.mutex_lock(id) {
         MutexAcquisition::Acquired => Ok(Value::NIL),
         MutexAcquisition::DepthExhausted => Err(mutex_depth_limit()),
@@ -1459,6 +1476,9 @@ pub fn builtin_condition_wait(
 ) -> EvalResult {
     expect_args("condition-wait", &args, 1)?;
     let id = expect_cv_id(&ctx.threads, &args[0])?;
+    if ctx.in_active_serial_turn() {
+        return ctx.parallel_condition_wait(id);
+    }
     let mutex_id = ctx.threads.condition_variable_mutex(id);
     if !ctx.threads.mutex_owned_by_current_thread(mutex_id) {
         return Err(condition_mutex_not_held());

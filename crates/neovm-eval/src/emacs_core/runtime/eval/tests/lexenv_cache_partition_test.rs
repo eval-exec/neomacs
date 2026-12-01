@@ -99,3 +99,68 @@ fn crafted_lexenv_constant_binding_survives_dynamic_reads() {
         ])
     );
 }
+
+#[test]
+fn park_owner_and_resume_owner_clear_lexenv_caches() {
+    use super::super::LexenvSpecialCacheEntry;
+
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let sym = intern("e8p4-lexenv-park-clear-sym");
+    let binding = Value::cons(Value::from_sym_id(sym), Value::fixnum(123));
+    let lexenv = Value::cons(binding, Value::T);
+    let lexenv_bits = lexenv.bits();
+    let slot = lexenv_assq_slot(lexenv_bits, sym);
+
+    // Populate both raw-address-keyed lexenv caches before parking.
+    assert_eq!(
+        ev.lexenv_lookup_cached_in(lexenv, sym),
+        Some(Value::fixnum(123))
+    );
+    ev.lexenv_special_cache.push(LexenvSpecialCacheEntry {
+        lexenv_bits,
+        symbol: sym,
+        declared_special: true,
+    });
+    assert!(
+        ev.lexenv_assq_cache
+            .find_at(slot, lexenv_bits, sym)
+            .is_some()
+    );
+    assert_eq!(ev.lexenv_special_cache.find(lexenv_bits, sym), Some(true));
+
+    // Parking MUST clear both caches so no unrooted cons addresses sit in a
+    // parked Context while another thread collects and recycles cons cells.
+    let parked = ev.park_owner();
+    assert!(
+        ev.lexenv_assq_cache
+            .find_at(slot, lexenv_bits, sym)
+            .is_none(),
+        "park_owner must clear lexenv_assq_cache"
+    );
+    assert!(
+        ev.lexenv_special_cache.find(lexenv_bits, sym).is_none(),
+        "park_owner must clear lexenv_special_cache"
+    );
+
+    // Repopulate to verify resume_owner also clears defensively on resume.
+    assert_eq!(
+        ev.lexenv_lookup_cached_in(lexenv, sym),
+        Some(Value::fixnum(123))
+    );
+    ev.lexenv_special_cache.push(LexenvSpecialCacheEntry {
+        lexenv_bits,
+        symbol: sym,
+        declared_special: true,
+    });
+    ev.resume_owner(parked);
+    assert!(
+        ev.lexenv_assq_cache
+            .find_at(slot, lexenv_bits, sym)
+            .is_none(),
+        "resume_owner must clear lexenv_assq_cache"
+    );
+    assert!(
+        ev.lexenv_special_cache.find(lexenv_bits, sym).is_none(),
+        "resume_owner must clear lexenv_special_cache"
+    );
+}

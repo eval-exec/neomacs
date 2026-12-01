@@ -56,7 +56,7 @@ fn gnu_mode_line_exit_restores_callback_restrictions_and_reentry() {
     eval.push_specpdl_root(expected);
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         observed.set(observed.get() + 1);
         assert!(eval.gnu_redisplay_transaction_active());
         let buffer = eval.edit.buffers.get(buffer_id).expect("redisplay buffer");
@@ -101,7 +101,7 @@ fn gnu_mode_line_exit_restores_callback_restrictions_and_reentry() {
 fn gnu_mode_line_exit_prevents_signature_commit_after_callback_acceptance() {
     let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = context();
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         crate::test_utils::mock_redisplay::accept_all_frames(eval);
         eval.defer_mode_line_display_flow(Flow::throw(
             Value::symbol("accepted-mode-line-exit"),
@@ -130,7 +130,9 @@ fn gnu_pending_mode_line_exit_precedes_inhibited_or_rendererless_skip() {
         let calls = Rc::new(Cell::new(0));
         if renderer {
             let observed = calls.clone();
-            eval.redisplay_fn = Some(Box::new(move |_| observed.set(observed.get() + 1)));
+            eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+                observed.set(observed.get() + 1)
+            }));
             eval.set_variable("inhibit-redisplay", Value::T);
         }
         eval.defer_mode_line_display_flow(Flow::throw(
@@ -152,7 +154,7 @@ fn gnu_pending_mode_line_exit_precedes_inhibited_or_rendererless_skip() {
 fn legacy_hook_policy_preserves_fallible_mode_line_callback_exit() {
     let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = context();
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         eval.defer_mode_line_display_flow(Flow::throw(
             Value::symbol("legacy-mode-line-exit"),
             Value::fixnum(31),

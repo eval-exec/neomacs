@@ -55,9 +55,9 @@ fn div_cx337_process_sentinel_exit_and_signal_events() {
     ;; accept-process-output targets a single process, so the two async
     ;; sentinels can fire in either order.  Wait for the tagged events and
     ;; assert their payloads independent of that delivery order.
-    (while (process-live-p p1) (accept-process-output p1 1))
+    (neovm--oracle-settle-process p1 600)
     (while (not (assq :exit events)) (accept-process-output p1 1))
-    (while (process-live-p p2) (accept-process-output p2 1))
+    (neovm--oracle-settle-process p2 600)
     (while (not (assq :sig events)) (accept-process-output p2 1))
     (while (accept-process-output nil 0))
     (list (assq :exit events)

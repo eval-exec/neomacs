@@ -99,3 +99,51 @@ pub struct TabBarItem {
     pub selected: bool,
     pub is_separator: bool,
 }
+/// Application-level hide/unhide/activate action for macOS Nextstep commands
+/// (`ns-hide-emacs` / `ns-hide-others`, GNU Emacs `src/nsfns.m:2161-2201`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsApplicationHideAction {
+    /// Hide the entire Emacs application (`[NSApp hide: NSApp]`).
+    Hide,
+    /// Unhide Emacs if hidden (`[NSApp unhide: NSApp]`).
+    Unhide,
+    /// Unhide Emacs and make it the active application
+    /// (`[NSApp unhide: NSApp]` + `[NSApp activateIgnoringOtherApps: YES]`).
+    Activate,
+    /// Unhide Emacs and activate only its frontmost frame
+    /// (`[NSApp unhide: NSApp]` +
+    /// `[[NSRunningApplication currentApplication] activateWithOptions: ...]`).
+    ActivateFront,
+    /// Hide all applications other than Emacs
+    /// (`[NSApp hideOtherApplications: NSApp]`).
+    HideOthers,
+}
+
+/// Kind of macOS native file panel (`ns-read-file-name`, GNU `src/nsfns.m:1758-1883`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsFilePanelKind {
+    /// Save panel (`NSSavePanel`): `mustmatch` nil and `dir-only-p` nil.
+    Save,
+    /// Open file panel (`NSOpenPanel`, files only): `mustmatch` non-nil and `dir-only-p` nil.
+    OpenFile,
+    /// Open directory panel (`NSOpenPanel`, directories only): `dir-only-p` non-nil.
+    OpenDirectory,
+}
+
+/// Request payload for `ns-read-file-name` (`src/nsfns.m:1758-1883`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NsFilePanelRequest {
+    pub kind: NsFilePanelKind,
+    pub prompt: Option<String>,
+    pub directory: Option<String>,
+    pub initial_name: Option<String>,
+}
+
+/// Kind of modeless macOS native panel (`ns-popup-color-panel`, `ns-show-character-palette`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum NsPanelKind {
+    /// macOS color panel (`[NSApp orderFrontColorPanel: NSApp]`, GNU `src/nsfns.m:1705-1713`).
+    ColorPanel,
+    /// macOS character palette (`[NSApp orderFrontCharacterPalette: ...]`, GNU `src/nsfns.m:3745-3756`).
+    CharacterPalette,
+}

@@ -16,13 +16,16 @@ fn tty_child_mode_line_throw_discards_staged_presentations_before_activation() {
                mode-line-format nil header-line-format nil tab-line-format nil)",
     )
     .expect("display variables");
-    let root_buffer = eval.buffer_manager_mut().create_buffer("tty-flow-root");
-    let child_buffer = eval.buffer_manager_mut().create_buffer("tty-flow-child");
+    let root_buffer = eval
+        .buffer_manager_view_mut()
+        .create_buffer("tty-flow-root");
+    let child_buffer = eval
+        .buffer_manager_view_mut()
+        .create_buffer("tty-flow-child");
     for buffer_id in [root_buffer, child_buffer] {
-        eval.buffer_manager_mut()
-            .get_mut(buffer_id)
-            .expect("display buffer")
-            .insert("body\n");
+        eval.buffer_manager_view_mut()
+            .insert_into_buffer(buffer_id, "body\n")
+            .expect("display buffer");
     }
     let root = eval
         .frame_manager_mut()
@@ -34,7 +37,7 @@ fn tty_child_mode_line_throw_discards_staged_presentations_before_activation() {
         .get_mut(child)
         .expect("child")
         .parent_frame = Value::make_frame(root.0);
-    super::disable_cosmic_metrics_for_test();
+    super::disable_cosmic_metrics_for_test(&eval);
     let (_, initial_children) = run_tty_layout_tree(&mut eval).expect("initial TTY tree");
     assert_eq!(
         initial_children.len(),
@@ -65,7 +68,7 @@ fn tty_child_mode_line_throw_discards_staged_presentations_before_activation() {
              (set-buffer original)))",
     )
     .expect("install and invalidate the throwing child mode line");
-    eval.redisplay_fn = Some(Box::new(|eval| {
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(|eval| {
         assert!(
             run_tty_layout_tree(eval).is_none(),
             "a child exit aborts the tree"

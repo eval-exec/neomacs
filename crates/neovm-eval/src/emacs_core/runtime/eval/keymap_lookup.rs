@@ -1548,8 +1548,9 @@ pub fn key_event_to_emacs_event(event: &KeyEvent) -> Value {
                     0x5E => Some(30),
                     // _ → 31
                     0x5F => Some(31),
-                    // Space/? → 0 (NUL) — Emacs convention
-                    0x20 => Some(0),
+                    // Note: Space (0x20) is NOT folded to 0 by GNU make_ctrl_char
+                    // (src/keyboard.c:2178-2213); C-SPC keeps ctrl_modifier + 0x20
+                    // so [?\C- ] and [?\C-\s- ] resolve in key-binding and GUI input.
                     _ => None,
                 };
                 if let Some(cc) = ctrl_char {

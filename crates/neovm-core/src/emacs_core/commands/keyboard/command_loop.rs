@@ -139,6 +139,16 @@ impl CommandLoopHost for Context {
             self.command_loop_mut().running = true;
         }
 
+        // GNU `recursive_edit_1` (keyboard.c:739): a recursive edit or
+        // minibuffer read entered from inside redisplay (Edebug of a
+        // fontification function, a `read-string` in a redisplay hook) must
+        // be able to redisplay, so `redisplaying_p` is cleared and not
+        // restored. The `exit` that ends the recursive edit is caught by its
+        // own command loop (keyboard.c:1130-1135), so the interrupted
+        // redisplay then RESUMES with the marker clear (GNU's comment at
+        // keyboard.c:733-737 about unwinding it is stale).
+        self.release_world_redisplay_marker();
+
         if increment_depth {
             self.command_loop_mut().recursive_depth += 1;
             // GNU Frecursive_edit raises update_mode_lines after entering.
@@ -151,16 +161,15 @@ impl CommandLoopHost for Context {
         // caller's dynamic environment, as GNU macros.c does.
         let specpdl_count = self.specpdl().len();
         let result = (|| -> EvalResult {
-            self.try_specbind_or_unwind_to(
-                specpdl_count,
-                CommandLoopSymbol::InhibitRedisplay.id(),
-                Value::NIL,
-            )?;
-            self.try_specbind_or_unwind_to(
-                specpdl_count,
-                UNDO_AUTO_UNDOABLY_CHANGED_BUFFERS.id(),
-                Value::NIL,
-            )?;
+            // E7-P D1 / HIGH #5: atomically bind GNU's two outer
+            // `recursive_edit_1` baseline symbols (`inhibit-redisplay`,
+            // `undo-auto--undoably-changed-buffers`) and, when entering the
+            // outermost interactive command loop on Main, mint the unforgeable
+            // `CommandLoopBaselineGuard` witness. Returns `None` in nested
+            // `recursive-edit`, minibuffers, kbd-macro reentry, non-Main
+            // threads, and noninteractive batch runs.
+            let _parallel_baseline_guard =
+                self.enter_command_loop_baseline_scope(specpdl_count, increment_depth)?;
 
             // GNU `command_loop` installs its `exit` catch only for a recursive
             // command loop or an active minibuffer (`command_loop_level > 0 ||
@@ -571,6 +580,7 @@ impl CommandLoopHost for Context {
             }
 
             self.service_gui_command_boundary()?;
+            self.parallel_between_commands_boundary()?;
 
             // Retained through hooks, point adjustment and finalization. A
             // mid-command redisplay must not acknowledge unfinished input.
@@ -1381,10 +1391,16 @@ fn sync_current_buffer_to_selected_window(eval: &mut crate::emacs_core::eval::Co
     let Some(frame_id) = eval.frame_manager().selected_frame().map(|frame| frame.id) else {
         return;
     };
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
-        frames, buffers, frame_id,
+        frames,
+        &mut buffers,
+        frame_id,
     );
-    crate::emacs_core::window_cmds::sync_selected_window_buffer_in_state(frames, buffers, frame_id);
+    crate::emacs_core::window_cmds::sync_selected_window_buffer_in_state(
+        frames,
+        &mut buffers,
+        frame_id,
+    );
     let _ = eval.sync_current_buffer_runtime_state();
 }

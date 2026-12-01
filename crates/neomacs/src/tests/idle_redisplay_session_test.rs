@@ -20,13 +20,15 @@ fn an_idle_redisplay_skips_layout_in_a_real_session() {
         36,
         bootstrap_tty_display_config(Interactivity::Interactive),
     );
-    super::super::frame_layout::disable_cosmic_metrics_for_test();
+    super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     let layouts = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counter = layouts.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        counter.set(counter.get() + 1);
-        let _ = run_tty_layout_tree(eval);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            counter.set(counter.get() + 1);
+            let _ = run_tty_layout_tree(eval);
+        },
+    ));
     eval.eval_str(
         "(progn (switch-to-buffer (get-buffer-create \"idle.el\")) \
                 (dotimes (i 200) (insert (format \"(defun f%d ()\\n\\t%d)\\n\" i i))) \
@@ -59,13 +61,15 @@ fn plain_next_line_reuses_retained_rows_after_noop_echo_clear() {
         36,
         bootstrap_tty_display_config(Interactivity::Interactive),
     );
-    super::super::frame_layout::disable_cosmic_metrics_for_test();
+    super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
     let layouts = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let layout_counter = layouts.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        layout_counter.set(layout_counter.get() + 1);
-        let _ = run_tty_layout_tree(eval);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            layout_counter.set(layout_counter.get() + 1);
+            let _ = run_tty_layout_tree(eval);
+        },
+    ));
     super::super::frame_layout::install_window_layout_query_fn(&mut eval);
 
     // Count actual canonical queries while retaining the frontend's real

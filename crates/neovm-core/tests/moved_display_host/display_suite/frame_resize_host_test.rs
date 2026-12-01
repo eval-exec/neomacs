@@ -573,6 +573,218 @@ fn older_completion_does_not_retire_a_newer_identical_resize_target() {
     fixture.assert_geometry(100, 35, 560);
 }
 
+#[test]
+fn window_moved_event_updates_frame_position_and_left_top_parameters() {
+    let mut fixture = ChromeResizeFixture::new();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str(
+                "(list (frame-position) (frame-parameter nil 'left) (frame-parameter nil 'top))"
+            )
+            .unwrap(),
+        Value::list(vec![
+            Value::cons(Value::fixnum(0), Value::fixnum(0)),
+            Value::NIL,
+            Value::NIL,
+        ])
+    );
+
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 250,
+            y: 190,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .unwrap();
+
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str(
+                "(list (frame-position) (frame-parameter nil 'left) (frame-parameter nil 'top))"
+            )
+            .unwrap(),
+        Value::list(vec![
+            Value::cons(Value::fixnum(250), Value::fixnum(190)),
+            Value::fixnum(250),
+            Value::fixnum(190),
+        ])
+    );
+
+    // Secondary monitor positioned to the left of the primary display produces
+    // negative outer coordinates; those must round-trip intact.
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: -1440,
+            y: 120,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .unwrap();
+
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str(
+                "(list (frame-position) (frame-parameter nil 'left) (frame-parameter nil 'top))"
+            )
+            .unwrap(),
+        Value::list(vec![
+            Value::cons(Value::fixnum(-1440), Value::fixnum(120)),
+            Value::fixnum(-1440),
+            Value::fixnum(120),
+        ])
+    );
+}
+
+#[test]
+fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserves_partial_modes() {
+    use neovm_value::display_vocab::FrameFullscreen;
+
+    let mut fixture = ChromeResizeFixture::new();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((fullscreen . maximized)))")
+        .unwrap();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::symbol("maximized")
+    );
+
+    // External WM resize/unmaximize reports the new geometry and windowed state.
+    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
+        width: 700,
+        height: 400,
+        scale_factor: 1.0,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Windowed,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::NIL
+    );
+
+    // WM-driven maximize and fullboth updates reflect on the frame parameter.
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Maximized,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::symbol("maximized")
+    );
+
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Fullboth,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::symbol("fullboth")
+    );
+
+    // Preserve explicit `fullscreen` symbol when WM reports fullboth, and clear
+    // it when WM restores windowed mode.
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((fullscreen . fullscreen)))")
+        .unwrap();
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Fullboth,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::symbol("fullscreen")
+    );
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Windowed,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::NIL
+    );
+
+    // Partial modes not tracked by winit (`fullwidth` / `fullheight`) are not
+    // clobbered by a windowed notification.
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((fullscreen . fullwidth)))")
+        .unwrap();
+    tx.send(
+        neovm_eval::emacs_core::eval::keyboard::InputEvent::WindowFullscreenChanged {
+            fullscreen: FrameFullscreen::Windowed,
+            emacs_frame_id: fixture.frame_id.0,
+        },
+    )
+    .unwrap();
+    fixture.eval.sync_pending_resize_events();
+    assert_eq!(
+        fixture
+            .eval
+            .eval_str("(frame-parameter nil 'fullscreen)")
+            .unwrap(),
+        Value::symbol("fullwidth")
+    );
+}
+
 impl ChromeResizeFixture {
     fn new() -> Self {
         crate::test_utils::init_test_tracing();
@@ -935,6 +1147,50 @@ fn first_tool_bar_allocation_grows_only_when_the_explicit_size_omitted_the_bar()
         tool_bar_state(&marked),
         crate::window::ToolkitToolBar::Allocated
     );
+}
+
+/// #864: an init file's `set-frame-size` is still in flight when the first
+/// redisplay allocates the tool bar. GNU's grow keeps `FRAME_TEXT_HEIGHT`,
+/// which already holds the request because `xg_frame_set_char_size` waited
+/// for it. The grow must keep the requested text size, not the size the frame
+/// had before the request.
+#[cfg(target_os = "linux")]
+#[test]
+fn tool_bar_allocation_during_an_explicit_resize_keeps_the_requested_text_size() {
+    let mut fixture = ChromeResizeFixture::new();
+    clear_tool_bar_allocation(&mut fixture);
+    fixture.requests.borrow_mut().clear();
+    fixture.eval.eval_str("(set-frame-size nil 90 40)").unwrap();
+    let request = fixture.requests.borrow()[0].clone();
+    assert_eq!(
+        (request.width, request.height),
+        (720, 640 + fixture.menu_height)
+    );
+    let toolbar = fixture
+        .eval
+        .frame_manager()
+        .get(fixture.frame_id)
+        .unwrap()
+        .tool_bar_height;
+    assert!(toolbar > 0);
+    fixture.requests.borrow_mut().clear();
+    // No native answer yet: the frame still has its pre-request pixels.
+    crate::emacs_core::frame::note_linux_toolkit_tool_bar_allocation(
+        &mut fixture.eval,
+        fixture.frame_id,
+        true,
+    );
+    assert_eq!(fixture.requests.borrow().len(), 1);
+    let grown = fixture.requests.borrow()[0].clone();
+    assert_eq!(
+        (grown.width, grown.height),
+        (720, 640 + toolbar + fixture.menu_height),
+        "the grow keeps the 90x40 text area the in-flight request asked for"
+    );
+    // The stale answer to the first request, then the grow's own answer.
+    fixture.acknowledge(&request);
+    fixture.acknowledge(&grown);
+    fixture.assert_geometry(90, 40, 640);
 }
 
 #[cfg(target_os = "linux")]

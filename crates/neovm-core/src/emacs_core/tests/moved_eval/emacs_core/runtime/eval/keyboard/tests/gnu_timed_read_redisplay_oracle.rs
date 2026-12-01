@@ -113,7 +113,7 @@ fn gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle() {
     let mut eval = crate::test_utils::runtime_startup_context();
     // The callback provides a frontend for NeoVM's non-batch redisplay path;
     // GNU exposes the same hooks above by permitting its initial batch frame.
-    eval.redisplay_fn = Some(Box::new(|_| {}));
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     let actual_neovm = eval
         .eval_str(TIMED_READ_REDISPLAY_FORM)
         .expect("evaluate the timed readers through their Lisp entry points");

@@ -35,7 +35,7 @@ fn idle_context() -> (Context, std::rc::Rc<std::cell::Cell<usize>>) {
     .expect("setup");
     let layouts = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counter = layouts.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         counter.set(counter.get() + 1);
         // A layout acknowledges the buffers it displayed (the engine's
         // `reset_unchanged_region`, GNU's `mark_window_display_accurate`).
@@ -117,7 +117,7 @@ fn a_forced_idle_redisplay_lays_out_a_change_made_after_the_last_layout() {
     let changed_after = std::rc::Rc::new(std::cell::Cell::new(false));
     let flag = changed_after.clone();
     let counter = layouts.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         counter.set(counter.get() + 1);
         acknowledge_current_buffer(eval);
         if !flag.replace(true) {

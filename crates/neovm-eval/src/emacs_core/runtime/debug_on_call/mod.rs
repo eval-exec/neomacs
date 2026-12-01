@@ -287,6 +287,10 @@ impl Context {
         let debugger = self
             .builtin_var_value(debugger_symbol())
             .unwrap_or(Value::NIL);
+        // eval.c:301-305: "Resetting redisplaying_p to 0 makes sure that debug
+        // output is displayed if the debugger is invoked during redisplay."
+        // Not restored on return, as in GNU.
+        self.release_world_redisplay_marker();
         // GNU's four `specbind`s, in GNU's order (`src/eval.c:306-314`).
         // `debugger-may-continue` is `debug_while_redisplaying ? Qnil : Qt`
         // there; this port has no redisplay re-entry to detect, and in batch

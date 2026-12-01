@@ -66,15 +66,19 @@ impl Control {
     /// `main_excluded` and running QD2 deadlock detection so surviving blocked
     /// Baton threads wake cleanly and an already-parked carrier slot never
     /// wedges — HIGH-2).
-    fn finish_era(&self, mut baton: TurnRight) {
+    pub(super) fn finish_era(&self, mut baton: TurnRight) {
         const DEADLOCK_POLL: std::time::Duration = std::time::Duration::from_millis(5);
         loop {
             enum EraFinishStep {
                 CaseIi {
+                    baton: TurnRight,
                     requester: super::GroupRequestSender,
                     port: Option<super::GroupPort>,
                 },
-                Dispatch(NextOwner),
+                Dispatch {
+                    baton: TurnRight,
+                    next: NextOwner,
+                },
                 EndToIdle,
             }
             let step = {
@@ -88,36 +92,44 @@ impl Control {
                         let Some(requester) = era.requester.clone() else {
                             std::process::abort();
                         };
-                        era.turn = GroupTurn::Requested;
+                        let port = era.port.take();
+                        state.set_era_turn(GroupTurn::Requested);
                         EraFinishStep::CaseIi {
+                            baton,
                             requester,
-                            port: era.port.take(),
+                            port,
                         }
                     } else {
-                        let EraState::EraOpen(era) = &mut state.era else {
-                            std::process::abort();
-                        };
-                        era.turn = GroupTurn::Idle;
+                        Self::release_group_turn_to_idle(&mut state, baton);
                         EraFinishStep::EndToIdle
                     }
                 } else if let Some(turn) = Self::pick_service(&mut state) {
-                    EraFinishStep::Dispatch(NextOwner::Native(turn))
+                    EraFinishStep::Dispatch {
+                        baton,
+                        next: NextOwner::Native(turn),
+                    }
                 } else {
                     match Self::pick(&mut state) {
-                        Some((key, None)) => EraFinishStep::Dispatch(NextOwner::Resume(key)),
+                        Some((key, None)) => EraFinishStep::Dispatch {
+                            baton,
+                            next: NextOwner::Resume(key),
+                        },
                         Some((_, Some(_))) | None => {
-                            let EraState::EraOpen(era) = &mut state.era else {
-                                std::process::abort();
-                            };
-                            era.turn = GroupTurn::Idle;
+                            Self::release_group_turn_to_idle(&mut state, baton);
                             EraFinishStep::EndToIdle
                         }
                     }
                 }
             };
+            #[cfg(test)]
+            self.observe_finish_era_step_for_test();
             match step {
-                EraFinishStep::CaseIi { requester, port } => {
-                    Self::give_back_era_turn(baton);
+                EraFinishStep::CaseIi {
+                    baton: returning,
+                    requester,
+                    port,
+                } => {
+                    Self::give_back_era_turn(returning);
                     if requester.request_tail().is_err() {
                         return;
                     }
@@ -130,15 +142,15 @@ impl Control {
                     };
                     continue;
                 }
-                EraFinishStep::Dispatch(next) => {
+                EraFinishStep::Dispatch { baton, next } => {
                     let (target, wake) = Self::wake_for(next, baton);
                     self.send_wake(target, wake);
                     return;
                 }
                 EraFinishStep::EndToIdle => {
-                    // Case (i): no eligible Baton thread right now; end the
-                    // interval before waiting.
-                    Self::give_back_era_turn(baton);
+                    // Case (i): `release_group_turn_to_idle` already sent
+                    // `WorldReturn` before storing `GroupTurn::Idle` under
+                    // `Control.state`.
                 }
             }
 
@@ -151,7 +163,7 @@ impl Control {
                 }
                 let action = {
                     let mut state = self.state();
-                    if state.senders.is_empty() {
+                    if state.baton_participants_empty() {
                         IdleAction::Done
                     } else {
                         let turn = match &state.era {
@@ -216,7 +228,7 @@ impl Control {
                     }
                     IdleAction::WaitDeadline(deadline) => {
                         let state = self.state();
-                        if state.senders.is_empty()
+                        if state.baton_participants_empty()
                             || !matches!(
                                 &state.era,
                                 EraState::EraOpen(era) if era.turn == GroupTurn::Idle
@@ -234,23 +246,23 @@ impl Control {
                         );
                     }
                     IdleAction::CheckDeadlock => {
-                        // QD2: if keeper confirms no live parallel owner and
-                        // empty ring, wake surviving blocked Baton threads and
-                        // hand off a fresh WorldTurn (matching non-era finish's
-                        // NoRunnable path) so the carrier never wedges.
-                        if self.query_era_idle_for_deadlock() {
+                        // D8 (Q2a): BEFORE check under lock -> IdleQuery
+                        // outside lock -> AFTER check under lock verifying
+                        // unchanged epoch, all Baton and Parallel participants
+                        // in deadlock waits, and all enrolled owners accounted
+                        // for. Wake surviving blocked threads and hand off a
+                        // fresh WorldTurn so the carrier never wedges.
+                        if let Some((epoch_before, enrolled_owners)) =
+                            self.query_era_idle_for_deadlock()
+                        {
                             let port = {
                                 let mut state = self.state();
-                                let still_idle = matches!(
-                                    &state.era,
-                                    EraState::EraOpen(era) if era.turn == GroupTurn::Idle
-                                );
-                                let any_live_progress = Self::eligible_runnable_count(&state) > 0
-                                    || Self::queued_native_work(&state) == super::NativeWork::Ready
-                                    || state.waits.select_len() > 0
-                                    || state.physical.get(&ThreadKey::Main)
-                                        == Some(&OwnerLocation::NativeReleased);
-                                if still_idle && !any_live_progress && !state.senders.is_empty() {
+                                if Self::confirm_era_deadlock_after(
+                                    &state,
+                                    epoch_before,
+                                    enrolled_owners,
+                                ) && !state.baton_participants_empty()
+                                {
                                     state.closing = true;
                                     let blocked: Vec<ThreadKey> = state
                                         .waits
@@ -277,7 +289,7 @@ impl Control {
                             continue;
                         }
                         let state = self.state();
-                        if state.senders.is_empty()
+                        if state.baton_participants_empty()
                             || !matches!(
                                 &state.era,
                                 EraState::EraOpen(era) if era.turn == GroupTurn::Idle

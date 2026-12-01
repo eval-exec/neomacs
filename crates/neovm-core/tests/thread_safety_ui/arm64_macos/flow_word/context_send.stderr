@@ -72,7 +72,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    | |     T: ?Sized,
    | |     #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global,
    | | > {
-   | |_- doesn't satisfy 17 bounds
+   | |_- doesn't satisfy 18 bounds
 ...
    | / pub struct Weak<
    | |     T: ?Sized,
@@ -196,7 +196,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
            which is required by `neovm_core::Context: Send`
-           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) + 'static): Send`
+           `(dyn for<'a> FnMut(&'a mut neovm_core::Context) -> RedisplayOutcome + 'static): Send`
            which is required by `neovm_core::Context: Send`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, RedisplayMiniGeometryRequest) -> Result<TaggedValue, Flow> + 'static): Send`
            which is required by `neovm_core::Context: Send`
@@ -229,6 +229,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Cell<Option<neovm_core::emacs_core::eval::activation::ActivationAuthority>>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `Cell<bool>: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
+           `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
+           `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: Send`
@@ -265,6 +269,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `*mut (): Send`
            which is required by `neovm_core::Context: Send`
            `*mut GcHeader: Send`
+           which is required by `neovm_core::Context: Send`
+           `Rc<(dyn std::any::Any + 'static)>: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<eval::tier_i::compile::TierCode>: Send`
            which is required by `neovm_core::Context: Send`
@@ -436,11 +442,11 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `*mut SqliteObj: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
+           `(dyn std::any::Any + 'static): Send`
+           which is required by `neovm_core::Context: Send`
            `Rc<OverlayList>: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<()>: std::marker::Sync`
-           which is required by `neovm_core::Context: Send`
-           `(dyn std::any::Any + 'static): Send`
            which is required by `neovm_core::Context: Send`
            `UnsafeCell<TaggedValue>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
@@ -449,4 +455,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `*const TaggedValue: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `*const CharTableObj: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
+           `NonNull<collection_reads::store_state::WorldObservations>: Send`
            which is required by `neovm_core::Context: Send`

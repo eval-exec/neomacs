@@ -274,15 +274,17 @@ fn class2_mode_line_eval_source_invalidated_publishes_last_evaluated_mode_line()
         engine
     }));
     let engine_cb = engine_cell.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        observed_requests.set(observed_requests.get() + 1);
-        let mut engine = engine_cb.borrow_mut();
-        let outcome = engine.redisplay_frame_attempt(eval, frame);
-        let FrameLayoutAttempt::Prepared(state) = outcome else {
-            panic!("chrome SourceInvalidated exhaustion must publish via ExhaustionSnapshot");
-        };
-        *published_cb.borrow_mut() = Some(state);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            observed_requests.set(observed_requests.get() + 1);
+            let mut engine = engine_cb.borrow_mut();
+            let outcome = engine.redisplay_frame_attempt(eval, frame);
+            let FrameLayoutAttempt::Prepared(state) = outcome else {
+                panic!("chrome SourceInvalidated exhaustion must publish via ExhaustionSnapshot");
+            };
+            *published_cb.borrow_mut() = Some(state);
+        },
+    ));
 
     eval.gnu_mark_windows_all();
     eval.redisplay_with_force(false)
@@ -607,19 +609,21 @@ fn controls_non_local_flow_strict_snapshot_and_ordinary_perf() {
         crate::font::metrics::test_catalog::enable_metrics(&mut engine);
         let ran = std::rc::Rc::new(std::cell::Cell::new(false));
         let ran_cb = ran.clone();
-        eval.redisplay_fn = Some(Box::new(move |eval| {
-            ran_cb.set(true);
-            let outcome = engine.redisplay_frame_attempt(eval, frame);
-            assert!(
-                matches!(outcome, FrameLayoutAttempt::Aborted),
-                "non-local throw must abort, never fall back to ExhaustionSnapshot"
-            );
-            assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
-            assert!(
-                eval.has_mode_line_display_flow(),
-                "deferred non-local flow must remain pending"
-            );
-        }));
+        eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+            move |eval| {
+                ran_cb.set(true);
+                let outcome = engine.redisplay_frame_attempt(eval, frame);
+                assert!(
+                    matches!(outcome, FrameLayoutAttempt::Aborted),
+                    "non-local throw must abort, never fall back to ExhaustionSnapshot"
+                );
+                assert_eq!(engine.last_layout_stats().exhaustion_snapshot_passes, 0);
+                assert!(
+                    eval.has_mode_line_display_flow(),
+                    "deferred non-local flow must remain pending"
+                );
+            },
+        ));
         let caught = eval
             .eval_str("(catch 'abort-tag (redisplay t) 'did-not-throw)")
             .expect("catch must receive the thrown value");
@@ -779,17 +783,19 @@ fn n3_exhaustion_snapshot_aborts_on_unexpected_tty_face_mutation() {
     let aborted = std::rc::Rc::new(std::cell::Cell::new(false));
     let aborted_cb = aborted.clone();
     let mut engine = LayoutEngine::new_without_font_metrics();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
-        let outcome = engine.redisplay_frame_attempt(eval, frame);
-        let calls = eval.eval_str("n3-hl-calls").unwrap().as_fixnum();
-        let mutated = eval.eval_str("n3-tty-mutated").unwrap().is_truthy();
-        assert!(
-            matches!(outcome, FrameLayoutAttempt::Aborted),
-            "N3 guard must abort ExhaustionSnapshot when face_change_count moves mid-snapshot (calls={calls:?}, mutated={mutated}, passes={})",
-            engine.last_layout_stats().exhaustion_snapshot_passes
-        );
-        aborted_cb.set(true);
-    }));
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let outcome = engine.redisplay_frame_attempt(eval, frame);
+            let calls = eval.eval_str("n3-hl-calls").unwrap().as_fixnum();
+            let mutated = eval.eval_str("n3-tty-mutated").unwrap().is_truthy();
+            assert!(
+                matches!(outcome, FrameLayoutAttempt::Aborted),
+                "N3 guard must abort ExhaustionSnapshot when face_change_count moves mid-snapshot (calls={calls:?}, mutated={mutated}, passes={})",
+                engine.last_layout_stats().exhaustion_snapshot_passes
+            );
+            aborted_cb.set(true);
+        },
+    ));
 
     eval.gnu_mark_windows_all();
     eval.redisplay_with_force(false)

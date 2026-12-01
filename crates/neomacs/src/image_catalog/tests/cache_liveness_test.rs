@@ -19,9 +19,15 @@ use std::{
     thread,
 };
 
-const FIXTURE: &str = "startup::image_catalog::cache_liveness_test::owned_cache_policy_fixture";
 const CASE_ENV: &str = "NEOMACS_TEST_CACHE_POLICY_CASE";
 const RESULT_ENV: &str = "NEOMACS_TEST_CACHE_POLICY_RESULT";
+
+fn fixture_test_path() -> String {
+    match module_path!().split_once("::") {
+        Some((_, rest)) => format!("{rest}::owned_cache_policy_fixture"),
+        None => "owned_cache_policy_fixture".to_owned(),
+    }
+}
 
 #[test]
 fn pre_gpu_cache_query_does_not_wait_for_later_evaluator_readiness() {
@@ -79,10 +85,11 @@ fn run_owned(case: &str) {
         .keep();
     let result_path = directory.join("result.json");
     let output = fs::File::create(directory.join("child.log")).unwrap();
+    let fixture = fixture_test_path();
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            FIXTURE,
+            fixture.as_str(),
             "--ignored",
             "--nocapture",
             "--test-threads=1",
@@ -164,6 +171,7 @@ fn retry_load_file_request(
         size: ImageSizeSpec::new(AxisSize::Native, AxisSize::Native),
         rotation: Default::default(),
         colors: Default::default(),
+        color_symbols: Default::default(),
         mask: Default::default(),
         animation: neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         frame: Default::default(),
@@ -293,12 +301,14 @@ fn owned_cache_policy_fixture() {
             // This is the evaluator's real clear/read pair before it could
             // publish later first-frame readiness. Nobody services commands.
             assert!(!state.renderer_can_retain_images());
-            let _ = catalog.invalidate(ImageInvalidation::All);
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation: 0,
+            });
             assert_eq!(catalog.cached_size_bytes(), 0);
             assert!(started.elapsed() < Duration::from_secs(2));
             assert!(matches!(
                 receiver.try_recv().unwrap(),
-                RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0 })
+                RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0, .. })
             ));
             assert!(
                 receiver.is_empty(),
@@ -369,7 +379,9 @@ fn owned_cache_policy_fixture() {
                     .unwrap();
             }
             assert!(receiver.is_full());
-            let _ = catalog.invalidate(ImageInvalidation::All);
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation: 0,
+            });
             assert!(started.elapsed() >= CACHE_USAGE_SYNC_DEADLINE);
             assert_eq!(
                 receiver.len(),
@@ -391,7 +403,7 @@ fn owned_cache_policy_fixture() {
                 assert!(
                     matches!(
                         first,
-                        RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0 })
+                        RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0, .. })
                     ),
                     "a pending clear must precede the usage publish; got {first:?}"
                 );
@@ -488,7 +500,9 @@ fn owned_cache_policy_fixture() {
             }
             assert!(receiver.is_full());
             let invalidation_started = Instant::now();
-            let _ = catalog.invalidate(ImageInvalidation::All);
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation: 0,
+            });
             assert!(invalidation_started.elapsed() >= CACHE_USAGE_SYNC_DEADLINE);
             assert_eq!(
                 receiver.len(),
@@ -527,7 +541,9 @@ fn owned_cache_policy_fixture() {
                         }
                     };
                     match command {
-                        RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0 }) => {
+                        RenderCommand::Asset(AssetCommand::ClearImageCache {
+                            through: 0, ..
+                        }) => {
                             order.push("clear".to_owned());
                             bytes = 0;
                         }
@@ -603,7 +619,9 @@ fn owned_cache_policy_fixture() {
             }
             assert!(receiver.is_full());
             let clear_started = Instant::now();
-            let _ = catalog.invalidate(ImageInvalidation::All);
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation: 0,
+            });
             assert!(clear_started.elapsed() >= CACHE_USAGE_SYNC_DEADLINE);
 
             // Native service stays withheld throughout this public lookup.
@@ -690,7 +708,9 @@ fn owned_cache_policy_fixture() {
             }
             assert!(receiver.is_full());
             let invalidation_started = Instant::now();
-            let _ = catalog.invalidate(ImageInvalidation::All);
+            let _ = catalog.invalidate(ImageInvalidation::All {
+                cleared_after_presentation: 0,
+            });
             assert!(invalidation_started.elapsed() >= CACHE_USAGE_SYNC_DEADLINE);
             assert_eq!(
                 receiver.len(),
@@ -771,7 +791,9 @@ fn owned_cache_policy_fixture() {
                         }
                     };
                     match command {
-                        RenderCommand::Asset(AssetCommand::ClearImageCache { through: 0 }) => {
+                        RenderCommand::Asset(AssetCommand::ClearImageCache {
+                            through: 0, ..
+                        }) => {
                             order.push("clear".to_owned());
                             bytes = 0;
                             next_state.publish_cache_usage(ImageCacheUsage::new(0, 0));

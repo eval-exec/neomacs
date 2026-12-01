@@ -65,7 +65,8 @@ fn legacy_lets(ev: &Context) -> usize {
 
 #[test]
 fn admission_needs_a_green_world_and_is_sticky() {
-    let mut sim = crate::test_utils::new_context();
+    // S3: the default dispatch is Green, so the non-Green world is named.
+    let mut sim = crate::test_utils::new_sim_context();
     assert!(matches!(
         admit_threads_refusal_for_test(&mut sim),
         Err(AdmissionRefusal::NotGreen)
@@ -255,6 +256,159 @@ fn a_symbol_born_after_admission_starts_on_void_and_holds_values() {
     );
 }
 
+/// GNU `intern_sym` (lread.c:4682-4690): a name starting with `:` interned
+/// in the initial obarray becomes a PLAINVAL constant whose value is itself,
+/// whatever its cell held. Admission never projects a constant
+/// (`admission_plan`), so a keyword interned after admission must not stay
+/// on the VOID projection it was born on: before the fix its self-value was
+/// dropped and evaluating it signalled `void-variable`. GNU 31.1 prints
+/// both lists below.
+#[test]
+fn a_keyword_born_after_admission_is_a_self_evaluating_constant() {
+    let mut ev = green();
+    admit_threads_refusal_for_test(&mut ev).expect("admission");
+    // Every form names its keyword only through `read-from-string`, so the
+    // keyword is born now, after admission, not when the test form is read.
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(let ((k (car (read-from-string ":tad-kw-later"))))
+                 (list (eval k) (eval k t) (symbol-value k) (boundp k)
+                       (keywordp k) (special-variable-p k)))"#
+        ),
+        "(:tad-kw-later :tad-kw-later :tad-kw-later t t t)"
+    );
+    let id = intern(":tad-kw-later");
+    assert!(
+        ev.obarray().thread_projection_of(id).is_none(),
+        "a keyword is never thread-projected"
+    );
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(let ((k (intern ":tad-kw-set")))
+                 (list (set k k)
+                       (condition-case e (set k 1) (error e))
+                       (condition-case e (eval (list 'let (list (list k 1)) k) t)
+                         (error (car e)))
+                       (symbol-value k)))"#
+        ),
+        "(:tad-kw-set (setting-constant :tad-kw-set) setting-constant :tad-kw-set)"
+    );
+}
+
+/// The oracle form: after a Lisp thread ran, a keyword read for the first
+/// time evaluates to itself, dynamically and lexically, and `intern` makes
+/// one too (GNU 31.1: `(:tad-kw-a :tad-kw-b :tad-kw-c)`).
+#[test]
+fn a_keyword_read_after_a_thread_ran_evaluates_to_itself() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(progn
+                 (thread-join (make-thread (lambda () 1)))
+                 (list (condition-case e (eval (car (read-from-string ":tad-kw-a"))) (error e))
+                       (condition-case e (eval (car (read-from-string ":tad-kw-b")) t) (error e))
+                       (condition-case e (symbol-value (intern ":tad-kw-c")) (error e))))"#
+        ),
+        "(:tad-kw-a :tad-kw-b :tad-kw-c)"
+    );
+}
+
+/// A keyword first interned on a worker is a constant on main, and one
+/// first interned on main is one on a worker (GNU 31.1:
+/// `((:tad-kw-w :tad-kw-w t) (:tad-kw-m :tad-kw-m t))`).
+#[test]
+fn a_keyword_interned_on_one_thread_evaluates_to_itself_on_another() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(progn
+                 (thread-join (make-thread (lambda () (intern ":tad-kw-w"))))
+                 (let ((m (intern ":tad-kw-m")))
+                   (list (let ((w (intern-soft ":tad-kw-w")))
+                           (list (eval w) (symbol-value w) (boundp w)))
+                         (thread-join
+                          (make-thread
+                           (lambda ()
+                             (let ((m (intern-soft ":tad-kw-m")))
+                               (list (eval m) (symbol-value m) (boundp m)))))))))"#
+        ),
+        "((:tad-kw-w :tad-kw-w t) (:tad-kw-m :tad-kw-m t))"
+    );
+}
+
+/// GNU makes a `:` name self-valued only in the initial obarray
+/// (lread.c:4682 `BASE_EQ (obarray, initial_obarray)`): one interned into
+/// another obarray after admission stays an ordinary void, settable
+/// variable (GNU 31.1: `(nil nil void-variable 1 1)`).
+#[test]
+fn a_colon_symbol_in_another_obarray_after_admission_is_an_ordinary_variable() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(progn
+                 (thread-join (make-thread (lambda () 1)))
+                 (let* ((ob (obarray-make))
+                        (k (intern ":tad-kw-ob" ob)))
+                   (list (boundp k) (keywordp k)
+                         (condition-case e (symbol-value k) (error (car e)))
+                         (set k 1) (symbol-value k))))"#
+        ),
+        "(nil nil void-variable 1 1)"
+    );
+}
+
+/// `symbol-value`, `default-value`, `boundp` and `default-boundp` agree on
+/// a keyword made after admission, and it refuses a new value (GNU 31.1:
+/// `(:tad-kw-d :tad-kw-d t t (setting-constant :tad-kw-d) (setting-constant :tad-kw-d))`).
+#[test]
+fn a_keyword_made_after_admission_reads_alike_and_refuses_writes() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(progn
+                 (thread-join (make-thread (lambda () 1)))
+                 (let ((k (intern ":tad-kw-d")))
+                   (list (symbol-value k) (default-value k) (boundp k) (default-boundp k)
+                         (condition-case e (set k 1) (error e))
+                         (condition-case e (set-default k 1) (error e)))))"#
+        ),
+        "(:tad-kw-d :tad-kw-d t t (setting-constant :tad-kw-d) (setting-constant :tad-kw-d))"
+    );
+}
+
+/// A void variable made constant after admission leaves the VOID
+/// projection too (constants are never projected) and stays void, as GNU
+/// `make_symbol_constant` leaves it.
+#[test]
+fn a_constant_made_after_admission_is_unprojected_and_stays_void() {
+    let mut ev = green();
+    admit_threads_refusal_for_test(&mut ev).expect("admission");
+    let id = intern("tad-const-later");
+    ev.obarray_mut().ensure_symbol_id(id);
+    assert!(
+        ev.obarray()
+            .thread_projection_of(id)
+            .expect("born projected")
+            .is_void()
+    );
+    ev.obarray_mut().set_constant_id(id);
+    assert!(ev.obarray().thread_projection_of(id).is_none());
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(list (condition-case e (symbol-value 'tad-const-later) (error e)) \
+                   (condition-case e (set 'tad-const-later 1) (error e)))"
+        ),
+        "((void-variable tad-const-later) (setting-constant tad-const-later))"
+    );
+}
+
 #[test]
 fn a_void_variable_stays_on_void_until_written() {
     let mut ev = green();
@@ -423,8 +577,8 @@ fn rss_kib() -> u64 {
 }
 
 /// Cold inventory of admission on the loaded runtime image: the cells it
-/// projects, how many own a descriptor, its time and memory. Run inside
-/// `tmp/v10x/sandbox-run.sh` with `--run-ignored only`.
+/// projects, how many own a descriptor, its time and memory. Enable with
+/// `--features perf-probes`.
 #[test]
 #[cfg(feature = "perf-probes")]
 fn admission_inventory_probe() {

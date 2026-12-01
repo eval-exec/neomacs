@@ -6,7 +6,8 @@ impl TaggedHeap {
     /// keeps newly promoted Boxes outside the cursor whose marks we reset.
     #[cold]
     #[inline(never)]
-    pub(super) fn begin_old_sweep_world_stopped(&mut self) {
+    pub(super) fn begin_old_sweep_world_stopped(&mut self, stopped: &StoppedWorldProof<'_>) {
+        stopped.assert_stopped(self, "begin_old_sweep_world_stopped");
         assert!(
             !self.has_unfinished_concurrent_mark(),
             "begin_old_sweep_world_stopped cannot run while a concurrent mark is unfinished"
@@ -20,7 +21,12 @@ impl TaggedHeap {
 
     #[cold]
     #[inline(never)]
-    pub(super) fn sweep_old_objects_slice(&mut self, budget: usize) -> usize {
+    pub(super) fn sweep_old_objects_slice(
+        &mut self,
+        stopped: &StoppedWorldProof<'_>,
+        budget: usize,
+    ) -> usize {
+        stopped.assert_stopped(self, "sweep_old_objects_slice");
         assert!(
             !self.has_unfinished_concurrent_mark(),
             "sweep_old_objects_slice cannot free objects while a concurrent mark is unfinished"
@@ -40,7 +46,7 @@ impl TaggedHeap {
                 debug_assert!(header.tenured && !header.generation.permanent());
                 self.generational.old_sweep_pending = header.gc_link();
                 if header.is_marked_at(self.mark_parity) {
-                    self.link_old_object_world_stopped(ptr);
+                    self.link_old_object_world_stopped(stopped, ptr);
                 } else {
                     self.non_cons_object_addrs.remove(&(ptr as usize));
                     self.unregister_vector_object(ptr);
@@ -60,7 +66,7 @@ impl TaggedHeap {
     /// live-bit walks include old slots and exclude permanent image survivors.
     #[cold]
     #[inline(never)]
-    pub(super) fn recompute_old_bytes_world_stopped(&mut self) {
+    pub(super) fn recompute_old_bytes_world_stopped(&mut self, _stopped: &StoppedWorldProof<'_>) {
         if !self.generational.enabled {
             return;
         }
@@ -98,7 +104,10 @@ impl TaggedHeap {
     /// ordinary-old Boxes join the existing first-partition permanent walk.
     #[cold]
     #[inline(never)]
-    pub(super) fn join_old_boxes_for_partition_world_stopped(&mut self) {
+    pub(super) fn join_old_boxes_for_partition_world_stopped(
+        &mut self,
+        _stopped: &StoppedWorldProof<'_>,
+    ) {
         if !self.generational.enabled {
             return;
         }

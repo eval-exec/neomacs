@@ -149,10 +149,7 @@ fn div_cx45_process_env_coding_narrow_output_filter_hash_mega() {
     (let ((p (make-process :name "neo-cx45-pe" :command '("echo" "output")
                            :buffer buf :sentinel #'ignore)))
       (set-process-query-on-exit-flag p nil)
-      (let ((i 0))
-        (while (and (process-live-p p) (< i 20))
-          (accept-process-output p 0.05)
-          (setq i (1+ i)))))
+      (neovm--oracle-settle-process p 600))
     (prog1 (list env-val coding-out
                  (with-current-buffer buf (widen) (buffer-string)))
       (kill-buffer buf))))

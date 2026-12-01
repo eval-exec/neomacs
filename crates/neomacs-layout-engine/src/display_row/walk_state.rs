@@ -6,10 +6,11 @@ use crate::display_row::geometry::DisplayRowGeometryState;
 use crate::display_row::geometry::{DisplayRowMarker, DisplayRowStartMarker};
 use crate::display_source::{DisplaySourceResumeCursor, DisplaySourceTextPosition};
 use crate::neovm_bridge::{LayoutBufferView, RustBufferAccess};
+use crate::scroll_policy::{SCROLL_CONSERVATIVELY_LIMIT, ScrollPolicy};
 use crate::types::LineWrapMode;
 use neomacs_display_protocol::types::Color;
 use neovm_core::buffer::LispCharPos1;
-use neovm_core::window::DisplayRowSnapshot;
+use neovm_core::window::{DisplayRowSnapshot, ScrollMargin};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WordWrapBreakCandidate {
@@ -215,6 +216,7 @@ impl HscrollConsumedTextDisposition {
 pub(crate) struct LineNumberRenderState {
     current_line: i64,
     point_line: i64,
+    last_numbered_line: Option<i64>,
     phase: LineNumberRenderPhase,
 }
 
@@ -748,7 +750,7 @@ impl TextRowTransitionStatePolicy {
         match self.line_number {
             TextRowLineNumberTransition::BufferNewline => line_numbers.advance_line(),
             TextRowLineNumberTransition::DisplayStringNewline => {
-                line_numbers.mark_continuation_row()
+                line_numbers.mark_display_string_break()
             }
             TextRowLineNumberTransition::Keep => {}
         }
@@ -1014,6 +1016,7 @@ impl LineNumberRenderState {
         Self {
             current_line,
             point_line,
+            last_numbered_line: None,
             phase: if enabled {
                 LineNumberRenderPhase::Pending(LineNumberRowPrefix::Numbered)
             } else {
@@ -1036,6 +1039,19 @@ impl LineNumberRenderState {
     pub(crate) fn advance_line(&mut self) {
         self.current_line += 1;
         self.arm_prefix(LineNumberRowPrefix::Numbered);
+    }
+
+    /// Row break triggered by a synthetic newline (pushed `display` string or
+    /// display-table vector `?\n`) without crossing a buffer `'\n'` at the
+    /// break itself. Prints the current line number only if `current_line` has
+    /// advanced since the last numbered row (e.g. a previous display vector for
+    /// `'\n'` finished mid-row); otherwise reserves a blank continuation gutter.
+    pub(crate) fn mark_display_string_break(&mut self) {
+        if self.last_numbered_line != Some(self.current_line) {
+            self.arm_prefix(LineNumberRowPrefix::Numbered);
+        } else {
+            self.mark_continuation_row();
+        }
     }
 
     /// GNU `maybe_produce_line_number` renders a blank (width-reserved, no
@@ -1120,9 +1136,14 @@ impl LineNumberRenderState {
         };
 
         let content = match prefix {
-            LineNumberRowPrefix::Numbered => LineNumberTextPrefixContent::Number(
-                self.display_number(mode, current_absolute, offset),
-            ),
+            LineNumberRowPrefix::Numbered => {
+                self.last_numbered_line = Some(self.current_line);
+                LineNumberTextPrefixContent::Number(self.display_number(
+                    mode,
+                    current_absolute,
+                    offset,
+                ))
+            }
             LineNumberRowPrefix::ReservedBlank(_) => LineNumberTextPrefixContent::Blank,
         };
         let face = if matches!(
@@ -1425,7 +1446,7 @@ pub(crate) fn next_window_start_for_partially_visible_point_row(
         start <= point && point <= end
     })?;
     let point_row = &rows[point_row_index];
-    if point_row.height > text_area_height {
+    if point_row.height >= text_area_height {
         return None;
     }
 
@@ -1451,6 +1472,351 @@ pub(crate) fn next_window_start_for_partially_visible_point_row(
     }
 
     None
+}
+
+/// Window-level inputs GNU `cursor_row_fully_visible_p` and `try_scrolling`
+/// consult when point lands on a partially visible bottom row at least as tall
+/// as the window's text area (GNU `src/xdisp.c:19310-19704, 20098-20126,
+/// 21052-21245`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TallPointRowScrollContext {
+    pub(crate) default_line_height: i64,
+    pub(crate) scroll_step: i64,
+    pub(crate) make_cursor_line_fully_visible: bool,
+    pub(crate) is_minibuffer: bool,
+    pub(crate) has_vscroll: bool,
+    pub(crate) force_start: bool,
+    pub(crate) temp_scroll_step: bool,
+    pub(crate) already_scrolled_this_redisplay: bool,
+    /// Initial `extra_scroll_margin_lines` / `last_line_misfit` (`src/xdisp.c:19390`).
+    /// Starts at `0` on the initial pass (both cursor-only and `try_window`
+    /// with `TRY_WINDOW_CHECK_MARGINS` returning `-1` on a bottom-overflowing
+    /// tall row), and `1` only when continuing after an off-screen scroll-down
+    /// pass that already ran `extra = 0`.
+    pub(crate) initial_extra_scroll_margin_lines: i64,
+    /// Maximum rendered glyph height on `point_row` strictly before `point`
+    /// (`it->max_ascent + it->max_descent` in GNU `line_bottom_y`,
+    /// `src/xdisp.c:1511-1543`). `None` at BOL so GNU falls back to
+    /// `last_height` (previous row's height).
+    pub(crate) point_row_prefix_height: Option<i64>,
+    /// Whether `point_row` reaches `ZV` (`IT_EOB`) without a trailing newline
+    /// and without truncation (`partial_line_height`, `src/xdisp.c:11647-11652`).
+    pub(crate) point_row_ends_at_eob_without_newline: bool,
+}
+
+/// Target returned by [`next_window_start_for_tall_partially_visible_point_row`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TallPointRowScrollTarget {
+    /// Set `window-start` to an exact layout charpos from the laid-out rows.
+    WindowStart(i64),
+    /// Move `window-start` backward by `lines` buffer lines above `current_start`
+    /// (GNU `recenter:` when `move_it_vertically_backward` steps above the
+    /// current viewport start, e.g. under a header-line where `w->cursor.vpos > 0`).
+    LinesBeforeCurrentStart(i64),
+}
+
+/// Whether `point`'s row ends at `accessible_end` (`ZV`) without a trailing
+/// newline and without truncation (GNU `partial_line_height`'s `IT_EOB` branch,
+/// `src/xdisp.c:11647-11652`).
+pub(crate) fn point_row_ends_at_eob_without_newline<B: LayoutBufferView>(
+    rows: &[DisplayRowSnapshot],
+    point: i64,
+    accessible_end: i64,
+    buf_access: &RustBufferAccess<'_, B>,
+) -> bool {
+    let Some(point_row) = rows.iter().find(|row| {
+        let start = row_start_charpos(row).unwrap_or(i64::MAX);
+        let end = row_end_charpos(row).unwrap_or(i64::MIN);
+        start <= point && point <= end
+    }) else {
+        return false;
+    };
+    if point_row.truncated_end_buffer_pos.is_some() {
+        return false;
+    }
+    let Some(end_lisp) = point_row.end_buffer_pos.map(LispCharPos1::as_i64) else {
+        return false;
+    };
+    if end_lisp < accessible_end {
+        return false;
+    }
+    let end_byte = buf_access.lisp_charpos_to_bytepos(end_lisp);
+    !matches!(buf_access.byte_at(end_byte), Some(b'\n'))
+}
+
+/// Choose the next `window-start` when point sits on a partially visible bottom
+/// row at least as tall as the text area (`point_row.height >= text_area_height`).
+///
+/// Mirrors GNU Emacs 31.1 (`src/xdisp.c`):
+/// - `cursor_row_fully_visible_p` (`xdisp.c:19310-19336`) suppresses scrolling
+///   when `make-cursor-line-fully-visible` is nil, for minibuffers, non-zero
+///   `vscroll`, forced starts (`force_p == false`), window-absolute `vpos == 0`,
+///   or after a scroll has already committed in this redisplay.
+/// - `try_cursor_movement` (`xdisp.c:20110-20125`) checks strict
+///   `row->height > window_box_height(w)` before setting `temp_scroll_step`;
+///   an exact-height row (`row->height == text_area_height`) on cursor-only
+///   motion passes `cursor_row_fully_visible_p(w, false, ...)` and does not scroll.
+/// - `try_scrolling` (`xdisp.c:19380-19704`) runs when `scroll-conservatively`
+///   or `scroll-step` is non-zero, or when cursor-only motion sets
+///   `temp_scroll_step = true`. `scroll_max` uses
+///   `max(scroll_step, scroll_conservatively, temp_scroll_step)` while the
+///   conservative per-iteration clamp uses `scroll_conservatively`. `dy` and
+///   `scroll_down_p` persist across `too_near_end:` when `to_y < 0` or
+///   `to_y >= y_before`, `line_bottom_y` uses `point_row_prefix_height` before
+///   falling back to `last_height` at BOL, `partial_line_height` returns `0` at
+///   untruncated `IT_EOB` when `vis_height >= line_h`, and any overshoot past
+///   `point_row_index` fails (`w->cursor.vpos < 0`) into `recenter:`.
+/// - When `try_scrolling` is skipped or fails, `recenter:` (`xdisp.c:21169-21237`)
+///   steps backward from `point_row` via the shared
+///   [`neovm_core::window::geometry::move_it_vertically_backward_row_index`],
+///   resets to `point_row` if `moved_px >= text_area_height` (`xdisp.c:21232`),
+///   and steps backward above `current_start` when shortfall remains.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn next_window_start_for_tall_partially_visible_point_row(
+    rows: &[DisplayRowSnapshot],
+    point: i64,
+    text_area_top: i64,
+    text_area_bottom: i64,
+    current_start: i64,
+    scroll_policy: ScrollPolicy,
+    scroll_margin: ScrollMargin,
+    ctx: TallPointRowScrollContext,
+) -> Option<TallPointRowScrollTarget> {
+    let text_area_height = text_area_bottom.saturating_sub(text_area_top);
+    if text_area_height <= 0 {
+        return None;
+    }
+    let first_body_idx = rows
+        .iter()
+        .position(|row| row.start_buffer_pos.is_some())
+        .unwrap_or(0);
+    let point_row_index = rows.iter().position(|row| {
+        let start = row_start_charpos(row).unwrap_or(i64::MAX);
+        let end = row_end_charpos(row).unwrap_or(i64::MIN);
+        start <= point && point <= end
+    })?;
+    let point_row = &rows[point_row_index];
+    if point_row.height < text_area_height {
+        return None;
+    }
+
+    let row_bottom = point_row.y.saturating_add(point_row.height);
+    if row_bottom <= text_area_bottom {
+        return None;
+    }
+    if !ctx.make_cursor_line_fully_visible
+        || ctx.already_scrolled_this_redisplay
+        || ctx.is_minibuffer
+        || ctx.has_vscroll
+        || ctx.force_start
+        || point_row.row == 0
+        || (point_row.height == text_area_height && ctx.temp_scroll_step)
+    {
+        return None;
+    }
+
+    let line_h = ctx.default_line_height.max(1);
+    let viewport_rows = (text_area_height / line_h).max(1);
+    let margin_lines = scroll_margin.lines(viewport_rows);
+    let margin_px = margin_lines.saturating_mul(line_h);
+
+    let row_candidate = |idx: usize| -> Option<i64> {
+        if idx <= first_body_idx {
+            return None;
+        }
+        row_start_charpos(&rows[idx])
+            .or_else(|| row_next_window_start_charpos(&rows[idx - 1]))
+            .filter(|&pos| pos > current_start)
+    };
+
+    let enters_try_scrolling =
+        !matches!(scroll_policy, ScrollPolicy::Recenter) || ctx.temp_scroll_step;
+    if enters_try_scrolling {
+        let is_unlimited = matches!(scroll_policy, ScrollPolicy::Unlimited);
+        let (is_conservative, conservative_cap_px, scroll_max_px) = match scroll_policy {
+            ScrollPolicy::Unlimited => (
+                true,
+                SCROLL_CONSERVATIVELY_LIMIT
+                    .saturating_add(1)
+                    .saturating_mul(line_h),
+                SCROLL_CONSERVATIVELY_LIMIT.saturating_mul(line_h),
+            ),
+            ScrollPolicy::Conservative { max_lines } => {
+                let cap = max_lines.max(1).saturating_mul(line_h);
+                let max_lines_eff = ctx
+                    .scroll_step
+                    .max(max_lines)
+                    .max(i64::from(ctx.temp_scroll_step))
+                    .clamp(0, 1_000_000);
+                (true, cap, max_lines_eff.saturating_mul(line_h))
+            }
+            ScrollPolicy::Step { lines } => {
+                let max_px = lines.clamp(1, 1_000_000).saturating_mul(line_h);
+                (false, max_px, max_px)
+            }
+            ScrollPolicy::Recenter => (false, line_h, line_h),
+        };
+        let point_line_bottom_delta = ctx
+            .point_row_prefix_height
+            .unwrap_or_else(|| {
+                if point_row_index > first_body_idx {
+                    rows[point_row_index - 1].height
+                } else {
+                    line_h
+                }
+            })
+            .max(1);
+        let mut start_idx = first_body_idx;
+        let mut extra: i64 = ctx.initial_extra_scroll_margin_lines.max(0);
+        let mut dy: i64 = 0;
+        let mut scroll_down_p = false;
+        let mut succeeded = false;
+
+        loop {
+            let start_y = rows[start_idx].y;
+            let y_before = point_row.y.saturating_sub(start_y);
+            let vis_height = text_area_height.saturating_sub(y_before);
+            let partial_height = if ctx.point_row_ends_at_eob_without_newline {
+                if vis_height < line_h { vis_height } else { 0 }
+            } else {
+                vis_height.max(0)
+            };
+            let scroll_margin_y = text_area_height
+                .saturating_sub(partial_height)
+                .saturating_sub(margin_px)
+                .saturating_sub(extra.saturating_mul(line_h));
+            let to_y = scroll_margin_y.saturating_sub(1);
+
+            // GNU `move_it_to(&it, PT, -1, scroll_margin_y - 1, -1, MOVE_TO_POS | MOVE_TO_Y)`:
+            // negative `to_y` disables the Y stop (`src/xdisp.c:10996, 11010`), and
+            // `to_y >= y_before` reaches `PT` first. In both cases `PT > CHARPOS(it)`
+            // is false and `dy` / `scroll_down_p` keep their prior-iteration values.
+            if to_y >= 0 && to_y < y_before {
+                let mut y0 = y_before;
+                for row in &rows[start_idx..point_row_index] {
+                    let rel_bottom = row.y.saturating_add(row.height).saturating_sub(start_y);
+                    if rel_bottom > to_y {
+                        y0 = rel_bottom;
+                        break;
+                    }
+                }
+                dy = y_before
+                    .saturating_add(point_line_bottom_delta)
+                    .saturating_sub(y0);
+                if dy > scroll_max_px {
+                    break;
+                }
+                if dy > 0 {
+                    scroll_down_p = true;
+                }
+            }
+
+            if scroll_down_p {
+                let amount_to_scroll = if is_conservative {
+                    dy.max(line_h).min(conservative_cap_px)
+                } else {
+                    scroll_max_px
+                };
+                if amount_to_scroll <= 0 {
+                    break;
+                }
+                let mut next_idx = start_idx;
+                if is_unlimited {
+                    // GNU `src/xdisp.c:19548-19570`: step one screen line at a
+                    // time while `line_bottom_y(&it1) - start_y < amount_to_scroll`.
+                    let start_row_h = rows[start_idx].height.max(1);
+                    let mut y_acc = 0i64;
+                    loop {
+                        let row_h = rows[next_idx].height.max(1);
+                        y_acc = y_acc.saturating_add(row_h);
+                        next_idx += 1;
+                        let line_bottom = y_acc.saturating_add(row_h);
+                        if next_idx > point_row_index
+                            || line_bottom.saturating_sub(start_row_h) >= amount_to_scroll
+                        {
+                            break;
+                        }
+                    }
+                } else {
+                    let mut lifted = 0i64;
+                    while next_idx <= point_row_index && lifted < amount_to_scroll {
+                        lifted = lifted.saturating_add(rows[next_idx].height.max(1));
+                        next_idx += 1;
+                    }
+                    if next_idx == start_idx {
+                        next_idx += 1;
+                    }
+                }
+                if next_idx > point_row_index {
+                    // Overshot past `PT`: `try_window` leaves `w->cursor.vpos = -1`
+                    // -> `SCROLLING_FAILED` -> `recenter:`.
+                    break;
+                }
+                start_idx = next_idx;
+            }
+
+            // GNU `cursor_row_fully_visible_p` (`src/xdisp.c:19332-19334`)
+            // stops early only when `w->cursor.vpos == 0` (window-absolute,
+            // so `rows[first_body_idx].row == 0`) or `extra > 1` (`!force_p`).
+            // Under a header-line (`rows[first_body_idx].row > 0`), landing
+            // `start_idx == point_row_index` at `extra <= 1` keeps iterating.
+            let point_at_window_vpos_zero =
+                start_idx == point_row_index && rows[first_body_idx].row == 0;
+            if point_at_window_vpos_zero || extra > 1 {
+                succeeded = true;
+                break;
+            }
+            extra += 1;
+        }
+
+        if succeeded {
+            return if start_idx == first_body_idx {
+                None
+            } else {
+                row_candidate(start_idx).map(TallPointRowScrollTarget::WindowStart)
+            };
+        }
+    }
+
+    let last_line_misfit = i64::from(ctx.initial_extra_scroll_margin_lines > 0);
+    let centering_position = if matches!(scroll_policy, ScrollPolicy::Unlimited) {
+        text_area_height
+            .saturating_sub(line_h.saturating_mul(1 + margin_lines + last_line_misfit))
+            .max(margin_px)
+    } else {
+        text_area_height / 2
+    };
+    let body_rows = &rows[first_body_idx..];
+    let rel_point_idx = point_row_index - first_body_idx;
+    let rel_recenter_idx = neovm_core::window::geometry::move_it_vertically_backward_row_index(
+        body_rows,
+        rel_point_idx,
+        centering_position,
+        text_area_height,
+        line_h,
+    );
+    let recenter_idx = first_body_idx + rel_recenter_idx;
+    let moved_px = point_row.y.saturating_sub(rows[recenter_idx].y);
+    // GNU `xdisp.c:21232-21237`: if stepping backward pushed `point_row` at or
+    // below `text_area_height` (`it.current_y <= 0`), start at `point_row`.
+    if moved_px >= text_area_height {
+        return row_candidate(point_row_index).map(TallPointRowScrollTarget::WindowStart);
+    }
+    if recenter_idx == first_body_idx && current_start > 0 {
+        let remaining = centering_position.saturating_sub(moved_px);
+        let threshold = text_area_height.min(line_h.saturating_mul(2) / 3);
+        if remaining > threshold {
+            let mut extra_lines = remaining / line_h;
+            if remaining % line_h > threshold {
+                extra_lines = extra_lines.saturating_add(1);
+            }
+            return Some(TallPointRowScrollTarget::LinesBeforeCurrentStart(
+                extra_lines.max(1),
+            ));
+        }
+    }
+
+    row_candidate(recenter_idx).map(TallPointRowScrollTarget::WindowStart)
 }
 
 pub(crate) fn next_window_start_for_point_line_continuation<B: LayoutBufferView>(

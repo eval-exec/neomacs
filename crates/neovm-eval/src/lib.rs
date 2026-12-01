@@ -3,6 +3,16 @@
 //! Extracted from `neovm-core`; the core crate keeps its stable module
 //! paths as re-exports.
 
+// The carrier-TLS clear -> install obligation travels as a `#[must_use]`
+// proof (`green::carrier_tls::ClearedNativeTables`). A bare statement that
+// discards it must be a hard error in every profile, so this deny is part of
+// the fence, not a style preference: a cleared table set with no reinstall
+// leaves the thread able to run Lisp against empty subr tables (#871 /
+// #16441). `let _ = proof;` and `mem::forget(proof)` cannot be lint-denied in
+// Rust; those forms are caught at runtime in debug/test builds by the proof's
+// Drop, and flagged statically by the carrier-reset tripwire.
+#![deny(unused_must_use)]
+
 pub mod emacs_core;
 /// One host-cfg classification shared by the registration plan, the H3b
 /// bootstrap snapshot and the T6 order gate.
@@ -88,4 +98,12 @@ pub mod pentry_e2_custody {
         CustodyFailureNotice, ExportReservation, KeeperCustodyFailure, KeeperReadyRequest,
         RestoredKeeper, ReturnedSerialTicket, StoppedKeeper, SuspendedKeeper,
     };
+}
+
+/// Contract-fixture names for the dormant E4-P2 C1 owner-slab lease.
+/// Production builds keep these types crate-private; items stay `#[doc(hidden)]`.
+#[cfg(feature = "contract-fixtures")]
+#[doc(hidden)]
+pub mod owner_slab_lease_contract {
+    pub use crate::emacs_core::eval::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
 }

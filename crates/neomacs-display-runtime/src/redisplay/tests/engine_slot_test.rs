@@ -1,0 +1,161 @@
+//! R2 red rows: the presentation engine is taken for the whole pass and
+//! restored on every exit; `redisplaying_p` is derived from the slot.
+//!
+//! These rows are written before `with_engine`/`redisplaying_p` exist (red:
+//! E0599). The implementation is `EngineSlot::{Idle, InPass}` plus a Drop
+//! lease; a second pass while InPass returns early and never overrides the
+//! owner marker.
+
+use super::*;
+
+#[test]
+fn engine_slot_take_restore_and_redisplaying_p() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    assert!(
+        !runtime.redisplaying_p(),
+        "an idle runtime is not redisplaying"
+    );
+
+    let observed = runtime.with_engine(|_engine| {
+        assert!(
+            runtime.redisplaying_p(),
+            "the whole-pass lease marks InPass"
+        );
+        assert!(
+            runtime.with_engine(|_| ()).is_none(),
+            "a second pass while InPass returns early"
+        );
+        FrameLayoutAttempt::Aborted
+    });
+    assert!(matches!(observed, Some(FrameLayoutAttempt::Aborted)));
+    assert!(
+        !runtime.redisplaying_p(),
+        "the lease restored the idle engine"
+    );
+    assert!(
+        runtime.with_engine(|_| ()).is_some(),
+        "a later pass succeeds after the restore"
+    );
+}
+
+#[test]
+fn engine_slot_restores_after_panic() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    let abandoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        runtime.with_engine(|_| panic!("abandon the pass"));
+    }));
+    assert!(abandoned.is_err(), "the fixture pass panics");
+    assert!(
+        !runtime.redisplaying_p(),
+        "an abandoned pass must not leave the slot InPass"
+    );
+    assert!(
+        runtime.with_engine(|_| ()).is_some(),
+        "a later pass succeeds after the owner-death-style abandon"
+    );
+}
+
+/// R4: an owner parked inside a Lisp callback of a reentrant query holds the
+/// query engine across the Baton. Another owner's pass that finishes then must
+/// not borrow over it; the parked engine takes the new seed on its next use.
+#[test]
+fn pass_commit_never_borrows_over_a_parked_reentrant_query() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    *runtime.reentrant_query_engine.borrow_mut() =
+        Some(WindowLayoutQueryEngine::new_without_font_metrics());
+    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+
+    let committed = runtime.with_engine(|_| ());
+    assert!(committed.is_some(), "the pass ran and committed");
+    assert!(
+        runtime.reentrant_query_seed_stale.get(),
+        "the held query engine is marked for a resync"
+    );
+
+    drop(parked_query);
+    assert!(runtime.with_engine(|_| ()).is_some());
+    assert!(
+        !runtime.reentrant_query_seed_stale.get(),
+        "a later commit synchronizes the released engine and clears the debt"
+    );
+}
+
+/// The deferred resync is consumed by the query engine's next use: the flag
+/// clears exactly there (fails if the stale flag is never consumed).
+#[test]
+fn a_deferred_query_seed_is_consumed_by_the_next_query() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    let parked_query = runtime.reentrant_query_engine.borrow_mut();
+    assert!(runtime.with_engine(|_| ()).is_some());
+    assert!(runtime.reentrant_query_seed_stale.get());
+    drop(parked_query);
+    {
+        let engine = runtime.synced_reentrant_query_engine();
+        assert!(engine.is_some(), "the released engine is available");
+    }
+    assert!(
+        !runtime.reentrant_query_seed_stale.get(),
+        "the next use resynchronized from the committed seed"
+    );
+    // While another holder has it, the helper refuses instead of borrowing.
+    let held = runtime.reentrant_query_engine.borrow_mut();
+    assert!(runtime.synced_reentrant_query_engine().is_none());
+    drop(held);
+}
+
+/// R4 review N7: which refusals count as "display busy" for the watching
+/// thread: a borrow conflict counts; an InPass slot counts only when another
+/// OS thread owns the pass (the same thread's nested attempt is not busy).
+/// R5: refusals are recorded only inside a watch, and the entry goes when the
+/// watch ends, so the table holds nothing for threads not mid-call.
+#[test]
+fn take_engine_counts_only_foreign_holders_inside_a_watch() {
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    // Outside any watch: a refusal leaves no entry behind.
+    {
+        let _held = runtime.engine.borrow_mut();
+        assert!(runtime.take_engine().is_none());
+    }
+    assert_eq!(runtime.busy_watch_entries(), 0, "no watch, no entry");
+
+    // Borrow conflict inside a watch: counts.
+    {
+        let watch = runtime.begin_busy_watch();
+        {
+            let _held = runtime.engine.borrow_mut();
+            assert!(runtime.take_engine().is_none());
+        }
+        assert!(watch.saw_refusal(), "a borrow conflict counts");
+    }
+    assert_eq!(
+        runtime.busy_watch_entries(),
+        0,
+        "the entry went with the watch"
+    );
+
+    // InPass owned by this thread: a nested attempt, not busy.
+    {
+        let watch = runtime.begin_busy_watch();
+        let nested = runtime.with_engine(|_| runtime.take_engine().is_none());
+        assert_eq!(nested, Some(true));
+        assert!(
+            !watch.saw_refusal(),
+            "the same thread's nested attempt does not count"
+        );
+    }
+
+    // InPass owned by another thread: busy for this one.
+    *runtime.engine.borrow_mut() = EngineSlot::InPass {
+        owner: std::thread::spawn(|| std::thread::current().id())
+            .join()
+            .unwrap(),
+    };
+    {
+        let watch = runtime.begin_busy_watch();
+        assert!(runtime.take_engine().is_none());
+        assert!(watch.saw_refusal(), "another thread's pass counts");
+    }
+    assert_eq!(runtime.busy_watch_entries(), 0);
+    *runtime.engine.borrow_mut() =
+        EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
+}

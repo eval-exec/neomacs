@@ -44,7 +44,7 @@ fn resumed_tty_invalidates_idle_redisplay() {
     ));
     let layouts = Rc::new(Cell::new(0));
     let observed = Rc::clone(&layouts);
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         observed.set(observed.get() + 1);
         eval.edit
             .buffers

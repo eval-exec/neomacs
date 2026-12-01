@@ -90,7 +90,7 @@ impl TaggedHeap {
     /// all registered mutators. Today the iterator yields exactly one.
     #[cold]
     #[inline(never)]
-    pub(super) fn seed_generational_remembered(&mut self) {
+    pub(super) fn seed_generational_remembered(&mut self, stopped: &StoppedWorldProof<'_>) {
         if !self.generational.enabled {
             return;
         }
@@ -117,7 +117,7 @@ impl TaggedHeap {
                 self.push_value_children_to_gray(owner, "generational-remembered");
             }
         }
-        self.trace_dirty_card_owners_world_stopped();
+        self.trace_dirty_card_owners_world_stopped(stopped);
     }
 
     /// Merge current-mutator persistent additions only under collector
@@ -135,12 +135,71 @@ impl TaggedHeap {
         self.mapped_remembered.extend(additions);
     }
 
+    /// Whether a remembered non-cons owner carries a heap-owned `GcHeader`
+    /// whose `remembered` claim must be checked and cleared at a stop.
+    ///
+    /// Mapped pdump objects have no heap-owned `remembered` claim; they are
+    /// tracked via `r_mapped_seen` / `mapped_remembered` instead. For
+    /// `HashTableObj`, `header.flags.boxed()` is authoritative (`with_boxed()`
+    /// has only two call sites — `TaggedHeap::link_veclike` and parallel owner
+    /// linking in `cons_storage.rs` — and `HashTableObj` has no arena page
+    /// class). Checking `!self.owner_is_mapped(owner) || header.flags.boxed()`
+    /// keeps all stopped clearers symmetric with `TableMut::edit` even if a
+    /// heap-boxed object's address falls inside a non-contiguous
+    /// `[dump_addr_lo, dump_addr_hi)` span.
+    ///
+    /// # Safety
+    /// `owner` must be a live, initialized non-cons heap or mapped object
+    /// retained through the current stopped collection before sweep.
+    pub(super) unsafe fn remembered_owner_has_header_claim(
+        &self,
+        owner: TaggedValue,
+    ) -> Option<*const GcHeader> {
+        if owner.is_cons() {
+            return None;
+        }
+        let addr = Self::value_heap_addr(owner)?;
+        let header = addr as *const GcHeader;
+        // SAFETY: caller guarantees `owner` points to a live initialized `GcHeader`.
+        if !self.owner_is_mapped(owner) || unsafe { (*header).flags.boxed() } {
+            Some(header)
+        } else {
+            None
+        }
+    }
+
+    /// Clear a remembered non-cons owner's `header.remembered` claim when the
+    /// owner carries a heap-owned header claim. Shared by every stopped
+    /// clearer (`reset_generational_remembered_world_stopped` and
+    /// `trace_collection_work_world_stopped` in `mutator_registration::collection`).
+    /// Both hold a `StoppedWorldProof`.
+    ///
+    /// # Safety
+    /// All mutators/appenders are stopped, the collector holds exclusive heap
+    /// access before sweep, and `owner` names a live remembered object.
+    pub(super) unsafe fn clear_remembered_header_world_stopped(
+        &self,
+        _stopped: &StoppedWorldProof<'_>,
+        owner: TaggedValue,
+    ) {
+        // SAFETY: caller upholds stop-all exclusion and live-owner contract.
+        if let Some(header) = unsafe { self.remembered_owner_has_header_claim(owner) } {
+            // SAFETY: all appenders are stopped and no header has been freed yet.
+            unsafe { &*header }
+                .remembered
+                .store(RememberedState::Unlogged as u8, Ordering::Relaxed);
+        }
+    }
+
     /// Reset claims before a major traces old objects, and at termination
     /// after P-all. No owner is freed until this drain is complete. Facts
     /// appended during the later cooperative sweep belong to the next cycle.
     #[cold]
     #[inline(never)]
-    pub(super) fn reset_generational_remembered_world_stopped(&mut self) {
+    pub(super) fn reset_generational_remembered_world_stopped(
+        &mut self,
+        stopped: &StoppedWorldProof<'_>,
+    ) {
         if !self.generational.enabled {
             return;
         }
@@ -149,7 +208,7 @@ impl TaggedHeap {
         // chunk's slot was logged when its summary went dirty, so cleaning
         // the logged slots cleans every card. Only conses have cards; slot
         // owners leave through their logged headers below.
-        self.scan_dirty_card_slots_world_stopped();
+        self.scan_dirty_card_slots_world_stopped(stopped);
         let slots = self
             .card_slots_mut()
             .map(CardSlots::take_dirty)
@@ -165,17 +224,13 @@ impl TaggedHeap {
             mutator.remembered_cache.fill(0);
         }
         for owner in owners {
-            if self.owner_is_mapped(owner) {
-                continue;
-            }
             // Owned conses are remembered by their cards, never logged.
-            debug_assert!(!owner.is_cons(), "an owned cons in the remembered set");
-            if let Some(addr) = Self::value_heap_addr(owner) {
-                // All appenders are stopped, and no header has been freed.
-                unsafe { &*(addr as *const GcHeader) }
-                    .remembered
-                    .store(RememberedState::Unlogged as u8, Ordering::Relaxed);
-            }
+            debug_assert!(
+                !owner.is_cons() || self.owner_is_mapped(owner),
+                "an owned cons in the remembered set"
+            );
+            // SAFETY: all appenders are stopped, and no header has been freed.
+            unsafe { self.clear_remembered_header_world_stopped(stopped, owner) };
         }
     }
 
@@ -198,24 +253,21 @@ impl TaggedHeap {
 
     #[cfg(any(any(test, feature = "test-support"), debug_assertions))]
     fn remembered_membership_is_valid(&self, owner: TaggedValue) -> bool {
-        if owner.is_cons() || self.owner_is_mapped(owner) {
+        // SAFETY: `owner` is a live heap or mapped object checked under stop/test.
+        let Some(header) = (unsafe { self.remembered_owner_has_header_claim(owner) }) else {
             return true;
-        }
-        if let Some(addr) = Self::value_heap_addr(owner) {
-            let header = unsafe { &*(addr as *const GcHeader) };
-            !header.is_remembered()
-                || self.mapped_remembered.contains(&owner.bits())
-                || self
-                    .generational
-                    .r_seed
-                    .iter()
-                    .any(|value| value.bits() == owner.bits())
-                || self
-                    .mutators()
-                    .any(|m| m.remset.iter().any(|value| value.bits() == owner.bits()))
-        } else {
-            true
-        }
+        };
+        let header = unsafe { &*header };
+        !header.is_remembered()
+            || self.mapped_remembered.contains(&owner.bits())
+            || self
+                .generational
+                .r_seed
+                .iter()
+                .any(|value| value.bits() == owner.bits())
+            || self
+                .mutators()
+                .any(|m| m.remset.iter().any(|value| value.bits() == owner.bits()))
     }
 }
 
@@ -251,9 +303,14 @@ impl TaggedHeap {
     /// # Safety
     ///
     /// Starts a minor cycle that later frees unmarked young objects. The
-    /// caller has stopped every mutator and holds the only live heap borrow.
+    /// caller supplies a live [`StoppedWorldProof`] bound to this heap and
+    /// holds the only live heap borrow.
     #[doc(hidden)]
-    pub unsafe fn begin_minor_collection(&mut self) -> Result<(), MinorCollectionAdmissionError> {
+    pub unsafe fn begin_minor_collection(
+        &mut self,
+        stopped: &StoppedWorldProof<'_>,
+    ) -> Result<(), MinorCollectionAdmissionError> {
+        stopped.assert_stopped(self, "begin_minor_collection");
         // Admission precedes EVERY mutation, even for a GEN0 heap. Joining a
         // worker alone does not finish its major's residual mark or sweep.
         self.check_minor_admission()?;
@@ -290,7 +347,7 @@ impl TaggedHeap {
                     .expect("minor capture uses this heap canonical registry");
             })
             .expect("minor admission returned every young-only loan");
-        self.begin_captured_minor_marking();
+        self.begin_captured_minor_marking(stopped);
         Ok(())
     }
 
@@ -309,9 +366,11 @@ impl TaggedHeap {
     #[cold]
     pub(super) fn begin_parallel_minor_collection(
         &mut self,
+        stopped: &StoppedWorldProof<'_>,
         capture: super::cons_allocator::CapturedParallelYoung,
         _proof: &scan_contract::ParallelStoppedMutatorsProof<'_>,
     ) -> Result<(), ParallelMinorAdmissionError> {
+        stopped.assert_stopped(self, "begin_parallel_minor_collection");
         self.check_minor_admission()?;
         capture.check_heap(self.heap_identity())?;
         if self.generational.verify {
@@ -332,18 +391,18 @@ impl TaggedHeap {
                 },
             )??;
         }
-        self.begin_captured_minor_marking();
+        self.begin_captured_minor_marking(stopped);
         Ok(())
     }
 
     #[inline(always)]
-    fn begin_captured_minor_marking(&mut self) {
+    fn begin_captured_minor_marking(&mut self, stopped: &StoppedWorldProof<'_>) {
         self.generational.cycle = GenerationCycle::Minor;
         self.generational.promo.clear();
         self.incremental_mark_us = 0;
         self.pace_mark_start = None;
         self.pace_mark_start_bytes = self.bytes_since_gc();
-        self.begin_collection_with(false);
+        self.begin_collection_with(stopped, false);
         self.mark_in_progress = true;
     }
 
@@ -355,17 +414,19 @@ impl TaggedHeap {
     /// # Safety
     ///
     /// Promotes survivors and starts the sweep that frees the rest. The
-    /// caller holds the only live heap borrow from the matching
+    /// caller supplies a live [`StoppedWorldProof`] bound to this heap and
+    /// holds the only live heap borrow from the matching
     /// [`Self::begin_minor_collection`].
     #[doc(hidden)]
-    pub unsafe fn complete_minor_collection(&mut self) {
+    pub unsafe fn complete_minor_collection(&mut self, stopped: &StoppedWorldProof<'_>) {
+        stopped.assert_stopped(self, "complete_minor_collection");
         self.assert_no_owner_cons_reserves();
         assert!(self.generational.cycle == GenerationCycle::Minor);
         self.close_alloc_regions();
         let bytes_before = self.live_bytes;
         self.incremental_drain_all();
-        // SAFETY: this entry owns the minor cycle's sweep.
-        unsafe { self.incremental_finish(bytes_before, std::time::Instant::now()) };
+        // SAFETY: this entry owns the minor cycle's sweep and forwards `stopped`.
+        unsafe { self.incremental_finish(stopped, bytes_before, std::time::Instant::now()) };
     }
 
     #[inline]
@@ -391,7 +452,7 @@ impl TaggedHeap {
     /// has joined; no mutator can publish a store until this finishes.
     #[cold]
     #[inline(never)]
-    pub(super) fn promote_survivors_world_stopped(&mut self) {
+    pub(super) fn promote_survivors_world_stopped(&mut self, stopped: &StoppedWorldProof<'_>) {
         if !self.generational.enabled {
             return;
         }
@@ -408,7 +469,7 @@ impl TaggedHeap {
             // itself. A marked one behind a clean card was reached another
             // way, but the next minor would miss it.
             self.verify_dump_partition();
-            self.verify_old_cons_edge_cards_world_stopped();
+            self.verify_old_cons_edge_cards_world_stopped(stopped);
         }
         let partition_first = self.partition_dump && !self.dump_blackened;
         let mut headers = std::mem::take(&mut self.generational.promo);
@@ -494,7 +555,7 @@ impl TaggedHeap {
             })
             .expect("promotion requires every young-only loan returned");
         if self.generational.verify {
-            self.verify_age_mirror_world_stopped();
+            self.verify_age_mirror_world_stopped(stopped);
         }
         let newly_promoted_cons_bytes = promoted.saturating_mul(size_of::<ConsCell>());
         self.generational.old_bytes = self
@@ -510,7 +571,7 @@ impl TaggedHeap {
             newly_promoted_header_bytes.saturating_add(newly_promoted_cons_bytes),
         );
         if !partition_first {
-            self.clear_black_births_world_stopped();
+            self.clear_black_births_world_stopped(stopped);
         }
     }
 
@@ -518,7 +579,7 @@ impl TaggedHeap {
     /// prevents a new collection until deferred first-partition promotion ends.
     #[cold]
     #[inline(never)]
-    pub(super) fn clear_black_births_world_stopped(&mut self) {
+    pub(super) fn clear_black_births_world_stopped(&mut self, _stopped: &StoppedWorldProof<'_>) {
         for mutator in self.mutators_mut() {
             debug_assert!(mutator.black_cons_region_start.is_none());
             debug_assert!(mutator.black_float_region_start.is_none());
@@ -545,7 +606,11 @@ impl TaggedHeap {
 
     /// Add a promoted Box survivor to the old list under collector exclusion.
     #[inline]
-    pub(super) unsafe fn link_old_object_world_stopped(&mut self, ptr: *mut GcHeader) {
+    pub(super) unsafe fn link_old_object_world_stopped(
+        &mut self,
+        _stopped: &StoppedWorldProof<'_>,
+        ptr: *mut GcHeader,
+    ) {
         let header = unsafe { &mut *ptr };
         debug_assert!(header.tenured && !header.generation.permanent());
         header.marked.store(UNMARKED_AT_REST, Ordering::Relaxed);
@@ -630,7 +695,7 @@ impl TaggedHeap {
 
     /// Find the dirty chunk slots by scanning the summaries. With every
     /// mutator stopped.
-    pub(super) fn scan_dirty_card_slots_world_stopped(&mut self) {
+    pub(super) fn scan_dirty_card_slots_world_stopped(&mut self, _stopped: &StoppedWorldProof<'_>) {
         let Some(census) = self.census.as_deref_mut() else {
             return;
         };
@@ -715,11 +780,11 @@ impl TaggedHeap {
     /// With every mutator stopped; an aliased card only adds owners.
     #[cold]
     #[inline(never)]
-    fn trace_dirty_card_owners_world_stopped(&mut self) {
+    fn trace_dirty_card_owners_world_stopped(&mut self, stopped: &StoppedWorldProof<'_>) {
         if self.card_table().is_none() {
             return;
         }
-        self.scan_dirty_card_slots_world_stopped();
+        self.scan_dirty_card_slots_world_stopped(stopped);
         let slots = self.card_slots().map_or(0, |slots| slots.dirty().len());
         for slot_index in 0..slots {
             let Some((chunk, blocks)) = self.dirty_slot_blocks(slot_index) else {
@@ -773,7 +838,10 @@ impl TaggedHeap {
     /// mode with every mutator stopped, before promotion and the card reset.
     #[cold]
     #[inline(never)]
-    pub(super) fn verify_old_cons_edge_cards_world_stopped(&self) {
+    pub(super) fn verify_old_cons_edge_cards_world_stopped(
+        &self,
+        _stopped: &StoppedWorldProof<'_>,
+    ) {
         for block in &self.cons_blocks {
             for word in 0..cons_mark_words(block.next_index()) {
                 let mut old = block.trailer().old_word(word);
@@ -800,7 +868,7 @@ impl TaggedHeap {
     /// major promotion, the only writers of either copy.
     #[cold]
     #[inline(never)]
-    fn verify_age_mirror_world_stopped(&self) {
+    fn verify_age_mirror_world_stopped(&self, _stopped: &StoppedWorldProof<'_>) {
         for block in &self.cons_blocks {
             assert!(
                 block.trailer().ages_match_old_bits(),

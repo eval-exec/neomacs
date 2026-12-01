@@ -3842,7 +3842,7 @@ pub(crate) fn format_mode_line_from_state(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     frames: &crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
     args: Vec<Value>,
 ) -> Result<Option<Value>, Flow> {
@@ -3875,8 +3875,12 @@ pub(crate) fn format_mode_line_from_state(
         // dynamic `symbols-with-pos-enabled` binding.
         neovm_value::tagged::SymbolMode::Bare,
     );
-    let pctx =
-        build_mode_line_percent_context(frames, &*buffers, args.get(2), StoredTarget::NoProperties);
+    let pctx = build_mode_line_percent_context(
+        frames,
+        &**buffers,
+        args.get(2),
+        StoredTarget::NoProperties,
+    );
     let mut result = ModeLineRendered::default();
     let needs_eval = format_mode_line_recursive_in_state(
         vars,
@@ -4133,9 +4137,9 @@ fn render_mode_line_target<T: mode_line_walk::WalkPolicy>(
         request.target,
     );
     pctx.eval_policy = request.eval_policy;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     pctx.point
-        .enter_context(frames, buffers, request.point_selection);
+        .enter_context(frames, &buffers, request.point_selection);
     let mut rendered = ModeLineRendered::default();
     let _accumulator_roots = mode_line_gc::ScratchRoots::new();
     mode_line_walk::with_root_scope(eval, |eval| {
@@ -4406,7 +4410,7 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     frames: &crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     processes: &neovm_eval::emacs_core::eval::data::process_state::ProcessManager,
     args: &[Value],
     mut eval_form: impl FnMut(&Value, &neovm_edit::buffer::BufferManager) -> Result<Value, Flow>,
@@ -4446,7 +4450,7 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
         );
         let pctx = build_mode_line_percent_context(
             frames,
-            &*buffers,
+            &**buffers,
             args.get(2),
             StoredTarget::NoProperties,
         );
@@ -7789,9 +7793,11 @@ fn selected_line_pixel_height(
         .selected_frame()
         .is_some_and(|frame| frame.id == fid)
     {
-        let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         crate::emacs_core::window_cmds::remember_selected_window_point_in_state(
-            frames, buffers, fid,
+            frames,
+            &mut buffers,
+            fid,
         );
     }
     let row_height = |snapshot: &WindowDisplaySnapshot| {
@@ -8580,13 +8586,13 @@ pub fn builtin_pos_visible_in_window_p_ctx(
     if let Some(visibility) = live_position_visibility(eval, args.get(1), args.first())? {
         return Ok(visibility.into_lisp(args.get(2).is_some_and(|value| value.is_truthy())));
     }
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    pos_visible_in_window_p_impl(frames, buffers, args)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    pos_visible_in_window_p_impl(frames, &mut buffers, args)
 }
 
 fn pos_visible_in_window_p_impl(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("pos-visible-in-window-p", &args, 0, 3)?;
@@ -8782,13 +8788,13 @@ pub fn builtin_window_line_height(
             return Ok(Value::NIL);
         }
     }
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    window_line_height_impl(frames, buffers, noninteractive, args)
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    window_line_height_impl(frames, &mut buffers, noninteractive, args)
 }
 
 fn window_line_height_impl(
     frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     noninteractive: bool,
     args: &[Value],
 ) -> EvalResult {
@@ -8822,17 +8828,22 @@ fn window_line_height_impl(
     {
         let line_spec = args.first().copied().unwrap_or(Value::NIL);
         let metrics = if line_spec.is_nil() {
+            // GNU reads point's row from the current matrix redisplay just
+            // built (`w->cursor.vpos`, window.c:2090-2097). The caller proved
+            // that matrix current, so the completed redisplay answers; the
+            // renderer's active presentation may still lag it.
             resolve_exact_visible_metrics(
                 frames,
                 buffers,
                 args.get(1),
                 None,
-                PositionGeometrySource::Presented,
+                PositionGeometrySource::Redisplay,
             )?
             .and_then(|(_, metrics)| {
+                let vpos = snapshot.output_row_for_body_row(metrics.row);
                 snapshot
-                    .row_metrics(metrics.row)
-                    .map(|row| snapshot_text_row_line_metrics(snapshot, row))
+                    .row_metrics(vpos)
+                    .map(|row| snapshot_row_line_metrics(row, vpos))
             })
         } else if let Some(selector) = WindowLineSelector::from_lisp_value(line_spec) {
             snapshot_chrome_line_metrics(snapshot, selector)
@@ -9336,15 +9347,15 @@ pub fn builtin_tool_bar_height_ctx(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = match args.first().filter(|frame| !frame.is_nil()) {
         Some(frame) => super::window_cmds::resolve_frame_id_in_state(
             frames,
-            buffers,
+            &mut buffers,
             Some(frame),
             crate::emacs_core::window_cmds::FrameDomain::Any,
         )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, buffers),
+        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
     };
     let frame = eval
         .frame_manager()
@@ -9380,15 +9391,15 @@ pub fn builtin_tab_bar_height_ctx(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let fid = match args.first().filter(|frame| !frame.is_nil()) {
         Some(frame) => super::window_cmds::resolve_frame_id_in_state(
             frames,
-            buffers,
+            &mut buffers,
             Some(frame),
             crate::emacs_core::window_cmds::FrameDomain::Any,
         )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, buffers),
+        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
     };
     let frame = eval
         .frame_manager()
@@ -9751,16 +9762,15 @@ fn snapshot_text_rows(snapshot: &WindowDisplaySnapshot) -> Vec<&DisplayRowSnapsh
     rows
 }
 
-fn snapshot_text_row_line_metrics(
-    snapshot: &WindowDisplaySnapshot,
-    row: &DisplayRowSnapshot,
-) -> WindowLineMetrics {
-    let top_chrome_rows = snapshot.top_chrome_rows();
-    let top_chrome_height = snapshot.top_chrome_height();
+/// GNU `Fwindow_line_height`'s `found_row` (window.c:2153-2156): YPOS is the
+/// row's `y`, measured from the window top with the tab and header lines
+/// included. VPOS is the caller's: the matrix row for LINE nil, the text-row
+/// index for an integer LINE.
+fn snapshot_row_line_metrics(row: &DisplayRowSnapshot, vpos: i64) -> WindowLineMetrics {
     WindowLineMetrics {
         height: row.height,
-        vpos: row.row - top_chrome_rows,
-        ypos: row.y - top_chrome_height,
+        vpos,
+        ypos: row.y,
         offbot: 0,
     }
 }
@@ -9779,7 +9789,7 @@ fn snapshot_text_line_metrics(
         return None;
     }
     rows.get(idx as usize)
-        .map(|row| snapshot_text_row_line_metrics(snapshot, row))
+        .map(|row| snapshot_row_line_metrics(row, idx))
 }
 
 fn resolve_live_window_display_context(
@@ -10324,13 +10334,380 @@ fn take_position_query_flow(
     Ok(())
 }
 
+/// Where GNU `pos_visible_p` (xdisp.c) takes the X of a character displayed
+/// from a display vector.  Its walk stops on the vector's LAST glyph, so it
+/// re-walks from window start to the previous position and reports the x
+/// reached after consuming that character (the "Hack alert" branch).  That
+/// re-walk has not produced the line-number glyphs when the previous
+/// character starts its row, so the gutter is not in that x, and at a row
+/// start it takes the glyph row's x.  `posn-at-point' inherits the result
+/// through `posn-at-x-y'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DisplayVectorRewalk {
+    /// The position starts its line or the window: GNU reports the row's x.
+    RowStart,
+    /// GNU reports the x reached after this previous position.
+    AfterPrevious(LispCharPos1),
+}
+
+impl DisplayVectorRewalk {
+    /// `None` unless POS shows its character through a non-empty display
+    /// vector, which is when GNU's walk ends in GET_FROM_DISPLAY_VECTOR:
+    /// - an entry of the display table `window_display_table' selects
+    ///   (window.c): the window's own table, else `buffer-display-table'
+    ///   (its default included), else `standard-display-table', counted
+    ///   only when it is a `DISP_TABLE_P' table (disptab.h);
+    /// - otherwise a C0 control other than TAB and newline, or DEL, which
+    ///   GNU shows as a `^X' or `\\ooo' escape vector.
+    /// An EMPTY vector displays nothing, so GNU's walk does not stop on it.
+    /// A `display' property on the character, or a `glyphless-char-display'
+    /// mapping for it, sends GNU down other branches (handle_stop's string,
+    /// image and stretch methods; IT_GLYPHLESS), so neither is a vector here.
+    fn for_position(
+        eval: &neovm_eval::emacs_core::eval::Context,
+        window_id: WindowId,
+        buffer_id: neovm_edit::buffer::BufferId,
+        window_start: LispCharPos1,
+        pos: LispCharPos1,
+    ) -> Option<Self> {
+        let buffer = eval.edit.buffers.get(buffer_id)?;
+        let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
+        let ch = buffer.char_after_emacs_byte_pos(byte)?;
+        let after_newline = buffer.char_before_emacs_byte_pos(byte) == Some('\n');
+        let vars = eval.variables();
+        let table = [
+            eval.frame_manager().window_display_table(window_id),
+            vars.value_in_buffer_by_name(Some(buffer), "buffer-display-table")
+                .unwrap_or(Value::NIL),
+            vars.value_in_buffer_by_name(Some(buffer), "standard-display-table")
+                .unwrap_or(Value::NIL),
+        ]
+        .into_iter()
+        .find(|table| display_table_p(*table));
+        let graphical = eval
+            .frame_manager()
+            .frame_list()
+            .into_iter()
+            .filter_map(|fid| eval.frame_manager().get(fid))
+            .find(|frame| frame.find_window(window_id).is_some())
+            .is_some_and(|frame| frame.effective_window_system().is_some());
+        let glyphless = vars
+            .value_in_buffer_by_name(Some(buffer), "glyphless-char-display")
+            .is_some_and(|table| glyphless_method_p(table, ch, graphical));
+        let displayed_by_vector = match table
+            .and_then(|table| neovm_value::chartab::ct_lookup(&table, ch as i64).ok())
+            .filter(|entry| entry.is_vector())
+        {
+            Some(entry) => entry
+                .as_vector_data()
+                .is_some_and(|glyphs| !glyphs.is_empty()),
+            None => !glyphless && ((ch < ' ' && ch != '\t' && ch != '\n') || ch == '\u{7f}'),
+        };
+        if !displayed_by_vector {
+            return None;
+        }
+        // `get-char-property' for WINDOW: text property, or an overlay that
+        // applies to this window (an overlay's `window' property can limit
+        // it to another one).
+        let display =
+            neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
+                eval.variables(),
+                &eval.edit.buffers,
+                neovm_eval::emacs_core::eval::data::window_state::char_property_window_lookup(
+                    Some(&eval.frame_manager()),
+                ),
+                &[
+                    Value::fixnum(pos.as_i64()),
+                    Value::symbol("display"),
+                    Value::make_window(window_id.0),
+                ],
+            )
+            .is_ok_and(|spec| replacing_display_spec_p(spec, graphical));
+        if display {
+            return None;
+        }
+        if pos.as_i64() < 2 || window_start >= pos || after_newline {
+            return Some(Self::RowStart);
+        }
+        Some(Self::AfterPrevious(LispCharPos1::new(pos.as_i64() - 1)))
+    }
+
+    /// The x GNU reports, given point's own glyph x, the x where its row's
+    /// text starts after the line-number gutter, and the previous
+    /// position's display point.  Every x here is in Neomacs's text-area
+    /// coordinates, which already carry GNU's hscroll subtraction.
+    ///
+    /// GNU's re-walk stops after the previous character.  It has produced
+    /// the line number only once it has emitted a glyph past the row's
+    /// first column.  So the gutter is in the reported x only when the
+    /// previous character is a visible glyph past column 0.  In every
+    /// other case GNU reports point's own gutter-less x, which is the
+    /// previous character's unscrolled end less the hscroll:
+    /// - the previous character starts the row;
+    /// - it is hidden by the hscroll;
+    /// - it straddles the hscroll edge;
+    /// - it is under the left-truncation mark;
+    /// - point starts its line.
+    fn reported_x(
+        self,
+        glyph_x: i64,
+        gutter_x: i64,
+        previous_point: impl FnOnce(LispCharPos1) -> Option<PreviousPoint>,
+    ) -> i64 {
+        // A position the hscroll hides already carries GNU's x: its own
+        // unscrolled start less the hscroll, with no gutter.
+        if glyph_x < 0 {
+            return glyph_x;
+        }
+        match self {
+            Self::RowStart => glyph_x - gutter_x,
+            Self::AfterPrevious(previous) => match previous_point(previous) {
+                Some(PreviousPoint::Visible { x, width, col }) if col > 0 => x + width,
+                Some(PreviousPoint::Visible { .. } | PreviousPoint::Hidden) | None => {
+                    glyph_x - gutter_x
+                }
+            },
+        }
+    }
+}
+
+/// The x where ROW's text starts after the line-number gutter: the first
+/// drawn glyph's x less the columns before it.  Cells before the first
+/// drawn glyph -- the left-truncation mark and the visible part of a
+/// character straddling the hscroll edge -- are whole columns.
+fn row_gutter_x(snapshot: &WindowDisplaySnapshot, row: i64, column_width: i64) -> i64 {
+    let lnum_cols = snapshot.line_number_cols;
+    snapshot
+        .iter_row_points(row)
+        .filter(|point| point.role.is_position())
+        .min_by_key(|point| point.col)
+        .map_or(0, |point| {
+            point.x - point.col.saturating_sub(lnum_cols) * column_width
+        })
+}
+
+/// The previous position as `DisplayVectorRewalk::reported_x' needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PreviousPoint {
+    /// Hidden by the hscroll: no glyph of its own is on the row.
+    Hidden,
+    /// Drawn on the row at X with WIDTH, in display column COL.
+    Visible { x: i64, width: i64, col: i64 },
+}
+
+impl PreviousPoint {
+    fn from_display_point(point: &crate::window::DisplayPointSnapshot, hidden: bool) -> Self {
+        // Hidden is decided from the position's column against the hscroll,
+        // not from the marker drawn at the first visible column: that
+        // marker may stand on a visible character.
+        if hidden || point.x < 0 || !point.role.is_position() {
+            Self::Hidden
+        } else {
+            Self::Visible {
+                x: point.x,
+                width: point.width,
+                col: point.col,
+            }
+        }
+    }
+}
+
+/// The display-vector rewalk for POS in WINDOW_ID's buffer, if any.
+/// Whether GNU's `lookup_glyphless_char_display' (xdisp.c) gives CH a
+/// glyphless method in TABLE: the table needs an extra slot, a (GUI . TTY)
+/// entry is split by frame kind, and only a known method or a string
+/// counts (`acronym' only as a string); anything else falls back to nil.
+fn glyphless_method_p(table: Value, ch: char, graphical: bool) -> bool {
+    if !table.is_char_table()
+        || table
+            .as_char_table_obj()
+            .is_none_or(|obj| obj.extras.is_empty())
+    {
+        return false;
+    }
+    let Ok(mut method) = neovm_value::chartab::ct_lookup(&table, ch as i64) else {
+        return false;
+    };
+    if method.is_cons() {
+        method = if graphical {
+            method.cons_car()
+        } else {
+            method.cons_cdr()
+        };
+    }
+    // `acronym' is a method only as a string (GLYPHLESS_DISPLAY_ACRONYM,
+    // xdisp.c); the bare symbol is not one of the accepted methods.
+    method.is_string()
+        || ["zero-width", "thin-space", "empty-box", "hex-code"]
+            .into_iter()
+            .any(|name| method == Value::symbol(name))
+}
+
+/// Whether a `display' property value REPLACES the text it covers, which
+/// sends GNU's iterator to a string, image, stretch or fringe instead of the
+/// character.  This follows handle_display_spec and
+/// handle_single_display_spec (xdisp.c):
+/// - `(disable-eval SPEC)' is SPEC with evaluation off;
+/// - a list or vector of specs replaces when one of them does;
+/// - `(when FORM . SPEC)' applies SPEC when FORM is `t'.  When FORM is nil,
+///   or evaluation is disabled, it does not apply.  A FORM that needs
+///   evaluating is NOT evaluated here, so such a spec is treated as not
+///   applying; GNU would `dsafe_eval' it;
+/// - `(left-fringe ...)' and `(right-fringe ...)' always replace;
+/// - `((margin LOCATION) VALUE)' with LOCATION nil, `left-margin' or
+///   `right-margin', or a bare VALUE, replaces when VALUE is valid: a
+///   string, an image spec on a graphical frame, a `(space ...)' spec, or
+///   an `xwidget' spec.
+/// `(raise ...)', `(height ...)', `(space-width ...)', `(slice ...)' and
+/// the like only modify how the character is drawn.
+fn replacing_display_spec_p(spec: Value, graphical: bool) -> bool {
+    // `(disable-eval SPEC)' only stops evaluation, and nothing is evaluated
+    // here, so it is SPEC.
+    let mut spec = spec;
+    if spec.is_cons() && spec.cons_car() == Value::symbol("disable-eval") {
+        let rest = spec.cons_cdr();
+        spec = if rest.is_cons() {
+            rest.cons_car()
+        } else {
+            Value::NIL
+        };
+    }
+    let symbol = |value: Value, name: &'static str| value == Value::symbol(name);
+    // handle_display_spec walks SPEC as a list of specs unless its head
+    // names a single spec (xdisp.c handle_display_spec): `image',
+    // `xwidget', `space', `when', `slice', `space-width', `height', `raise',
+    // a `(margin ...)' cons, `left-fringe', `right-fringe', `min-width', or
+    // nil.  A string head, as in ("CR" (raise 0.2)), is a list.
+    let list_of_specs = |spec: Value| {
+        if !spec.is_cons() {
+            return false;
+        }
+        let head = spec.cons_car();
+        if head.is_nil() || (head.is_cons() && symbol(head.cons_car(), "margin")) {
+            return false;
+        }
+        ![
+            "image",
+            "xwidget",
+            "space",
+            "when",
+            "slice",
+            "space-width",
+            "height",
+            "raise",
+            "left-fringe",
+            "right-fringe",
+            "min-width",
+        ]
+        .into_iter()
+        .any(|name| symbol(head, name))
+    };
+    let single = |spec: Value| -> bool {
+        let mut spec = spec;
+        if spec.is_cons() && symbol(spec.cons_car(), "when") {
+            let rest = spec.cons_cdr();
+            if !rest.is_cons() {
+                return false;
+            }
+            let form = rest.cons_car();
+            spec = rest.cons_cdr();
+            // Only a literal `t' applies without evaluation; see above.
+            if !form.is_t() {
+                return false;
+            }
+        }
+        if spec.is_cons()
+            && (symbol(spec.cons_car(), "left-fringe") || symbol(spec.cons_car(), "right-fringe"))
+            && spec.cons_cdr().is_cons()
+        {
+            return true;
+        }
+        let mut value = spec;
+        if spec.is_cons() && spec.cons_car().is_cons() {
+            let head = spec.cons_car();
+            if symbol(head.cons_car(), "margin") {
+                let location = head.cons_cdr();
+                let location = if location.is_cons() {
+                    location.cons_car()
+                } else {
+                    Value::NIL
+                };
+                if location.is_nil()
+                    || symbol(location, "left-margin")
+                    || symbol(location, "right-margin")
+                {
+                    let rest = spec.cons_cdr();
+                    value = if rest.is_cons() {
+                        rest.cons_car()
+                    } else {
+                        rest
+                    };
+                }
+            }
+        }
+        value.is_string()
+            || (value.is_cons()
+                && ((graphical && symbol(value.cons_car(), "image"))
+                    || symbol(value.cons_car(), "space")
+                    || symbol(value.cons_car(), "xwidget")))
+    };
+    if spec.is_nil() {
+        return false;
+    }
+    // A list or vector of specs: GNU walks each element.
+    if list_of_specs(spec) {
+        let mut rest = spec;
+        while rest.is_cons() {
+            if single(rest.cons_car()) {
+                return true;
+            }
+            rest = rest.cons_cdr();
+        }
+        return false;
+    }
+    if let Some(items) = spec.as_vector_data() {
+        return items.iter().any(single);
+    }
+    single(spec)
+}
+
+/// GNU `DISP_TABLE_P' (disptab.h): a char-table whose purpose is
+/// `display-table' and which has the 18 display-table extra slots.
+fn display_table_p(table: Value) -> bool {
+    table.is_char_table()
+        && table.as_char_table_obj().is_some_and(|obj| {
+            obj.purpose() == Value::symbol("display-table") && obj.extras.len() == 18
+        })
+}
+
+struct ResolvedPositionVisibility {
+    visibility: PositionVisibility,
+    computed: Option<WindowDisplaySnapshot>,
+    source: PositionGeometrySource,
+}
+
 fn live_position_visibility(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     window: Option<&Value>,
     position: Option<&Value>,
 ) -> Result<Option<PositionVisibility>, Flow> {
+    Ok(
+        live_position_visibility_with_snapshot(eval, window, position)?
+            .map(|resolved| resolved.visibility),
+    )
+}
+
+fn live_position_visibility_with_snapshot(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    window: Option<&Value>,
+    position: Option<&Value>,
+) -> Result<Option<ResolvedPositionVisibility>, Flow> {
     let Some((fid, wid)) = resolve_live_window_identity(&eval.frame_manager(), window)? else {
-        return Ok(Some(PositionVisibility::NotVisible));
+        return Ok(Some(ResolvedPositionVisibility {
+            visibility: PositionVisibility::NotVisible,
+            computed: None,
+            source: PositionGeometrySource::Redisplay,
+        }));
     };
     let frame = eval.frame_manager().get(fid).expect("resolved live frame");
     let Some(Window::Leaf {
@@ -10338,10 +10715,15 @@ fn live_position_visibility(
         window_start,
         point,
         bounds,
+        hscroll,
         ..
     }) = frame.find_window(wid)
     else {
-        return Ok(Some(PositionVisibility::NotVisible));
+        return Ok(Some(ResolvedPositionVisibility {
+            visibility: PositionVisibility::NotVisible,
+            computed: None,
+            source: PositionGeometrySource::Redisplay,
+        }));
     };
     let buffer_id = *buffer_id;
     let buffer = eval
@@ -10352,6 +10734,12 @@ fn live_position_visibility(
     let start = *window_start;
     let beg = buffer.point_min_lisp_char_pos();
     let end = buffer.point_max_lisp_char_pos();
+    let ends_with_newline = beg < end
+        && buffer.char_before_emacs_byte_pos(buffer.accessible_emacs_byte_region().end())
+            == Some('\n');
+    let graphical = frame.effective_window_system().is_some();
+    let default_ascent = frame.font_cell_ascent().round() as i64;
+    let window_hscroll = *hscroll as i64;
     let fallback_height = bounds.height.round() as i64;
     let last_row = position.is_some_and(|value| value.is_t());
     let pos = if last_row {
@@ -10362,7 +10750,11 @@ fn live_position_visibility(
             value,
         )?;
         if raw < start.as_i64() || raw < beg.as_i64() || raw > end.as_i64() {
-            return Ok(Some(PositionVisibility::NotVisible));
+            return Ok(Some(ResolvedPositionVisibility {
+                visibility: PositionVisibility::NotVisible,
+                computed: None,
+                source: PositionGeometrySource::Redisplay,
+            }));
         }
         Some(LispCharPos1::new(raw))
     } else {
@@ -10379,55 +10771,222 @@ fn live_position_visibility(
         )
     };
     if start < beg || start > end || pos.is_some_and(|pos| pos < start || pos < beg || pos > end) {
-        return Ok(Some(PositionVisibility::NotVisible));
+        return Ok(Some(ResolvedPositionVisibility {
+            visibility: PositionVisibility::NotVisible,
+            computed: None,
+            source: PositionGeometrySource::Redisplay,
+        }));
     }
-    let measure = |snapshot: &WindowDisplaySnapshot| {
-        let pos = pos.or_else(|| {
-            snapshot
-                .rows
-                .iter()
-                .rev()
-                .find_map(|row| row.start_buffer_pos)
-        });
-        let Some(point) = pos.and_then(|pos| snapshot.point_for_buffer_pos(pos)) else {
-            return PositionVisibility::NotVisible;
+    let rewalk =
+        pos.and_then(|pos| DisplayVectorRewalk::for_position(eval, wid, buffer_id, start, pos));
+    let column_width = frame.char_width.round().max(1.0) as i64;
+    let measure = |snapshot: &WindowDisplaySnapshot,
+                   publication: Option<&crate::window::geometry::PresentationGeometry>|
+     -> Result<PositionVisibility, Flow> {
+        let top_chrome = if snapshot.has_materialized_regions() {
+            (snapshot.regions.text_body.y - snapshot.regions.outer.y)
+                .round()
+                .max(0.0) as i64
+        } else {
+            snapshot.top_chrome_height()
         };
-        let (row, y) = snapshot.text_body_position(point.row, point.y);
-        let row_height = snapshot
-            .row_metrics(point.row)
-            .map_or(point.height, |row| row.height);
-        let body_height = if snapshot.regions_materialized {
+        let body_height = if snapshot.has_materialized_regions() {
             snapshot.regions.text_body.height.round() as i64
         } else {
             fallback_height - snapshot.top_chrome_height() - snapshot.mode_line_height
         };
-        let top = (-y).max(0);
-        let bottom = (y + row_height - body_height).max(0);
-        let height = (row_height - top - bottom).max(0);
-        if height == 0 {
-            PositionVisibility::NotVisible
-        } else if top == 0 && bottom == 0 {
-            PositionVisibility::Fully { x: point.x, y }
+        if pos.is_none() {
+            // GNU `pos_visible_p (w, -1, ...)` (`src/xdisp.c:1773, 2075-2114`):
+            // `move_it_to` with `MOVE_TO_Y` stops at whichever comes first:
+            //   1. EOB (`IT_EOB`), either at the end of a non-newline-terminated
+            //      final row or on the trailing empty row after a final `\n`;
+            //   2. the start (`to_x = 0`) of the last visible screen line.
+            let last_visible = snapshot.rows.iter().rev().find(|row| {
+                row.start_buffer_pos.is_some() && {
+                    let (_, row_body_y) = snapshot.text_body_position(row.row, row.y);
+                    row_body_y < body_height
+                }
+            });
+            let Some(last_row) = last_visible else {
+                return Ok(PositionVisibility::NotVisible);
+            };
+            let (body_row, last_body_y) = snapshot.text_body_position(last_row.row, last_row.y);
+            let hscroll_px = window_hscroll.saturating_mul(column_width);
+            if beg == end {
+                return Ok(PositionVisibility::Fully {
+                    x: -hscroll_px,
+                    y: top_chrome + last_body_y.max(0),
+                });
+            }
+            if ends_with_newline && last_row.start_buffer_pos == Some(end) {
+                // GNU resets `it.max_ascent = 0` after the final `\n`
+                // (`src/xdisp.c:11206`) while leaving `it.ascent` at that `\n`
+                // glyph's ascent (0 on TTY, font ascent on GUI), so line 2099
+                // reports `current_y + 0 - it.ascent` with `x = -hscroll_px`
+                // (before line-number prefix production).
+                let ascent = if graphical {
+                    snapshot.trailing_newline_ascent.unwrap_or(default_ascent)
+                } else {
+                    0
+                };
+                return Ok(PositionVisibility::Fully {
+                    x: -hscroll_px,
+                    y: top_chrome + last_body_y - ascent,
+                });
+            }
+            let report_x = if !ends_with_newline
+                && last_row
+                    .end_buffer_pos
+                    .is_some_and(|row_end| row_end >= end)
+                && let Some(eob_point) = snapshot.point_for_buffer_pos(end)
+                && eob_point.row == last_row.row
+            {
+                eob_point.x
+            } else {
+                -hscroll_px
+            };
+            let top = (-last_body_y).max(0);
+            let bottom = (last_body_y + last_row.height - body_height).max(0);
+            let height = (last_row.height - top - bottom).max(0);
+            let window_y = top_chrome + last_body_y.max(0);
+            return if height == 0 {
+                Ok(PositionVisibility::NotVisible)
+            } else if top == 0 && bottom == 0 {
+                Ok(PositionVisibility::Fully {
+                    x: report_x,
+                    y: window_y,
+                })
+            } else {
+                Ok(PositionVisibility::Partially {
+                    x: report_x,
+                    y: window_y,
+                    top,
+                    bottom,
+                    height,
+                    row: body_row,
+                })
+            };
+        }
+        let target_pos = pos;
+        let point = target_pos.and_then(|pos| snapshot.point_for_buffer_pos(pos));
+        let (x, row, body_y, row_height) = if let Some(point) = point {
+            // The left-truncation marker standing on a position the hscroll
+            // hides is not that position's glyph; answer as hidden so the
+            // caller re-walks for the hidden point, as GNU walks every call.
+            if point.role == crate::window::DisplayPointRole::OverlaidMarker
+                && target_pos.is_some_and(|pos| snapshot.position_hidden_by_hscroll(pos))
+            {
+                return Ok(PositionVisibility::NotVisible);
+            }
+            let x = rewalk.map_or(point.x, |rewalk| {
+                rewalk.reported_x(
+                    point.x,
+                    row_gutter_x(snapshot, point.row, column_width),
+                    |previous| {
+                        let hidden = snapshot.position_hidden_by_hscroll(previous);
+                        // Multi-glyph items (`^M`, display-table vectors,
+                        // display strings) publish one point per glyph with
+                        // the same `buffer_pos`: GNU's re-walk checks whether
+                        // `previous` started past column 0 and ends at its
+                        // final glyph's right edge.
+                        let mut first_on_row: Option<crate::window::DisplayPointSnapshot> = None;
+                        let mut last_on_row: Option<crate::window::DisplayPointSnapshot> = None;
+                        for candidate in snapshot.iter_row_points(point.row) {
+                            if candidate.buffer_pos == previous && candidate.role.is_position() {
+                                if first_on_row.is_none() {
+                                    first_on_row = Some(candidate.clone());
+                                }
+                                last_on_row = Some(candidate);
+                            }
+                        }
+                        if let (Some(first), Some(last)) = (first_on_row, last_on_row) {
+                            let mut combined = last;
+                            combined.col = first.col.saturating_sub(snapshot.line_number_cols);
+                            Some(PreviousPoint::from_display_point(&combined, hidden))
+                        } else {
+                            snapshot.point_for_buffer_pos(previous).map(|mut prev| {
+                                prev.col = prev.col.saturating_sub(snapshot.line_number_cols);
+                                PreviousPoint::from_display_point(&prev, hidden)
+                            })
+                        }
+                    },
+                )
+            });
+            let (row, body_y) = snapshot.text_body_position(point.row, point.y);
+            let row_height = snapshot
+                .row_metrics(point.row)
+                .map_or(point.height, |row| row.height);
+            (x, row, body_y, row_height)
+        } else if let (Some(target), Some(publication)) = (target_pos, publication)
+            && !snapshot.position_hidden_by_hscroll(target)
+        {
+            // Presented GUI snapshots can represent a position hidden by
+            // invisibility or a replacing display property via `HiddenOnRow`.
+            match resolve_presented_buffer_position(publication, wid, target)
+                .map_err(geometry_query_flow)?
+            {
+                PresentedBufferPosition::Visible(presented) => {
+                    let body = presented.in_text_body();
+                    (
+                        body.x().get().round() as i64,
+                        presented.row(),
+                        body.y().get().round() as i64,
+                        presented.height().get().round().max(1.0) as i64,
+                    )
+                }
+                PresentedBufferPosition::NotVisible | PresentedBufferPosition::Unavailable => {
+                    return Ok(PositionVisibility::NotVisible);
+                }
+            }
         } else {
-            PositionVisibility::Partially {
-                x: point.x,
-                y: y.max(0),
+            return Ok(PositionVisibility::NotVisible);
+        };
+        let top = (-body_y).max(0);
+        let bottom = (body_y + row_height - body_height).max(0);
+        let height = (row_height - top - bottom).max(0);
+        // GNU `pos_visible_p` (`src/xdisp.c:1815-1816, 2063-2065`) reports Y
+        // relative to the window's top edge, clamped below `window_top_y =
+        // WINDOW_TAB_LINE_HEIGHT + WINDOW_HEADER_LINE_HEIGHT`, so feeding
+        // `(X, Y)` directly into `Fposn_at_x_y` lands in the text area rather
+        // than on any header-line or tab-line.
+        let window_y = top_chrome + body_y.max(0);
+        if height == 0 {
+            Ok(PositionVisibility::NotVisible)
+        } else if top == 0 && bottom == 0 {
+            Ok(PositionVisibility::Fully { x, y: window_y })
+        } else {
+            Ok(PositionVisibility::Partially {
+                x,
+                y: window_y,
                 top,
                 bottom,
                 height,
                 row,
-            }
+            })
         }
     };
-    if let Some(snapshot) = eval.fresh_window_display_snapshot(fid, wid, buffer_id) {
-        let visibility = measure(snapshot);
+    let retained_valid = retained_rows_answer_for_live_window(eval, window)?;
+    if retained_valid
+        && let Some(frame) = eval.frame_manager().get(fid)
+        && let Some(snapshot) = frame.redisplay_snapshot(wid)
+    {
+        let publication = frame
+            .effective_window_system()
+            .is_some()
+            .then(|| frame.completed_presentation_geometry())
+            .flatten();
+        let visibility = measure(snapshot, publication)?;
         // A position the hscroll hides has no point in the snapshot; GNU
         // still reports it (left of the text area), so re-walk for it below
         // as GNU re-walks for every call.
         let hidden = matches!(visibility, PositionVisibility::NotVisible)
             && pos.is_some_and(|pos| snapshot.position_hidden_by_hscroll(pos));
         if !hidden {
-            return Ok(Some(visibility));
+            return Ok(Some(ResolvedPositionVisibility {
+                visibility,
+                computed: None,
+                source: PositionGeometrySource::Redisplay,
+            }));
         }
     }
     let scope = pos.map_or(crate::window::WindowLayoutQueryScope::Viewport, |target| {
@@ -10440,10 +10999,36 @@ fn live_position_visibility(
         matches!(&outcome, crate::window::WindowLayoutQueryOutcome::Failed(_)),
     )?;
     match outcome {
-        crate::window::WindowLayoutQueryOutcome::Ready(query) => {
-            Ok(query.into_geometry().as_ref().map(measure))
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
+            Some(geometry) => {
+                let visibility = measure(&geometry, None)?;
+                Ok(Some(ResolvedPositionVisibility {
+                    visibility,
+                    computed: Some(geometry),
+                    source: PositionGeometrySource::Redisplay,
+                }))
+            }
+            None => Ok(None),
+        },
+        crate::window::WindowLayoutQueryOutcome::Unavailable => {
+            if !retained_valid
+                && let Some(frame) = eval.frame_manager().get(fid)
+                && let Some(snapshot) = frame.redisplay_snapshot(wid)
+            {
+                let publication = frame
+                    .effective_window_system()
+                    .is_some()
+                    .then(|| frame.active_presentation_geometry())
+                    .flatten();
+                let visibility = measure(snapshot, publication)?;
+                return Ok(Some(ResolvedPositionVisibility {
+                    visibility,
+                    computed: None,
+                    source: PositionGeometrySource::Presented,
+                }));
+            }
+            Ok(None)
         }
-        crate::window::WindowLayoutQueryOutcome::Unavailable => Ok(None),
         crate::window::WindowLayoutQueryOutcome::LayoutBusy => Err(signal(
             LispCondition::Error,
             vec![Value::string(
@@ -10469,6 +11054,7 @@ struct ExactVisibleMetrics {
     height: i64,
     row: i64,
     col: i64,
+    posn_string: Value,
 }
 
 impl ExactVisibleMetrics {
@@ -10525,6 +11111,7 @@ fn exact_metrics_from_point(
         height: (point.height().get().round() as i64).max(1),
         row: point.row(),
         col: point.column(),
+        posn_string: Value::NIL,
     }
 }
 
@@ -10544,6 +11131,7 @@ fn exact_metrics_from_redisplay_point(
         height: point.height.max(1),
         row: body_row,
         col: point.col,
+        posn_string: Value::NIL,
     }
 }
 
@@ -10621,6 +11209,7 @@ fn approximate_point_at_coords(
                             height: 0,
                             row: query_row,
                             col: query_col,
+                            posn_string: Value::NIL,
                         },
                         ApproxMatrixPosition {
                             row: query_row,
@@ -10657,6 +11246,7 @@ fn approximate_point_at_coords(
                     height: 0,
                     row: query_row,
                     col: query_col,
+                    posn_string: Value::NIL,
                 },
                 ApproxMatrixPosition {
                     row: query_row,
@@ -10692,6 +11282,7 @@ fn approximate_point_at_coords(
             height: 0,
             row: query_row,
             col: query_col,
+            posn_string: Value::NIL,
         },
         matrix_position,
     ))
@@ -10747,93 +11338,6 @@ fn resolve_presented_buffer_position(
             | GeometryQueryError::InvalidGeometry(_)),
         ) => Err(error),
     }
-}
-
-/// Resolve exact `posn` geometry, recomputing the window when redisplay has
-/// left nothing behind.
-///
-/// GNU never faces this question: `Fposn_at_point` goes through
-/// `Fpos_visible_in_window_p` -> `pos_visible_p`, which runs `start_display`
-/// from `w->start` and `move_it_to` on *every* call (src/xdisp.c:1772-1774),
-/// and `buffer_posn_from_coords` does the same (src/dispnew.c:6277-6286). The
-/// only glyph-matrix read in that whole path fills in the WIDTH/HEIGHT cell of
-/// the posn and is guarded — `if (it_vpos < w->current_matrix->nrows &&
-/// row->enabled_p) ... else { *width = *height = 0; }` — so a window that has
-/// never been displayed costs GNU one cell of a ten-element list, measured:
-/// cold, `emacs -nw` answers `(83 (20 . 0) 0 nil 83 (20 . 0) nil (0 . 0)
-/// (0 . 0))` where warm it answers `... (1 . 0)`.
-///
-/// This port serves the same query from the retained redisplay snapshot, which
-/// is the same rows and cheaper, so it stays the preferred source. When there
-/// is none, ask the frontend to run the canonical row producer for this one
-/// window rather than answering nil — that is the same seam `(window-end
-/// WINDOW t)` already uses, and its rule is the rule here: there is no second
-/// approximation algorithm.
-fn resolve_exact_visible_metrics_with_layout(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    window: Option<&Value>,
-    pos: Option<&Value>,
-) -> Result<Option<(WindowId, ExactVisibleMetrics)>, Flow> {
-    let Some((fid, wid)) = resolve_live_window_identity(&eval.frame_manager(), window)? else {
-        return Ok(None);
-    };
-    // Prefer retained rows only while they are still VALID for the live
-    // window.  Their columns are window-relative and therefore meaningless
-    // without the horizontal origin they were produced at; see the freshness
-    // note in `compute_live_window_geometry`.
-    let retained_rows_valid = retained_rows_answer_for_live_window(eval, window)?;
-    if retained_rows_valid
-        && let Some(found) = resolve_exact_visible_metrics(
-            &eval.frame_manager(),
-            &eval.edit.buffers,
-            window,
-            pos,
-            PositionGeometrySource::Redisplay,
-        )?
-    {
-        return Ok(Some(found));
-    }
-    let Some(pos_lisp) =
-        resolve_live_target_position(&eval.frame_manager(), &eval.edit.buffers, fid, wid, pos)?
-    else {
-        return Ok(None);
-    };
-    if let Some(geometry) = compute_live_window_geometry_scope(
-        eval,
-        fid,
-        wid,
-        crate::window::WindowLayoutQueryScope::Position { target: pos_lisp },
-    )? {
-        return Ok(geometry.point_for_buffer_pos(pos_lisp).map(|point| {
-            (
-                wid,
-                with_tty_posn_extent(
-                    exact_metrics_from_redisplay_point(&geometry, &point),
-                    eval.frame_manager()
-                        .get(fid)
-                        .is_some_and(|frame| frame.effective_window_system().is_none()),
-                    eval.frame_manager().get(fid),
-                    wid,
-                    &point,
-                ),
-            )
-        }));
-    }
-    if retained_rows_valid {
-        return Ok(None);
-    }
-    // No recompute was available.  Rows that are merely STALE are still the
-    // closest thing to GNU's unconditional re-walk that exists here, so they
-    // answer rather than nothing -- which is exactly what they did before the
-    // preference above, so the freshness gate can only replace a stale answer
-    // with a recomputed one and never with silence.
-    resolve_exact_visible_metrics(
-        &eval.frame_manager(),
-        &eval.edit.buffers,
-        window,
-        pos,
-        PositionGeometrySource::Presented,
-    )
 }
 
 /// Whether the retained row map for WINDOW still describes the live window.
@@ -11059,13 +11563,33 @@ fn make_text_area_position(window_id: WindowId, metrics: ExactVisibleMetrics) ->
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(metrics.x), Value::fixnum(metrics.y)),
         Value::fixnum(0),
-        Value::NIL,
+        metrics.posn_string,
         Value::fixnum(metrics.point.as_i64()),
         Value::cons(Value::fixnum(metrics.col), Value::fixnum(metrics.row)),
         Value::NIL,
         Value::cons(Value::fixnum(metrics.dx), Value::fixnum(metrics.dy)),
         Value::cons(Value::fixnum(object_width), Value::fixnum(object_height)),
     ])
+}
+
+fn materialize_display_string_posn(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    snapshot: &WindowDisplaySnapshot,
+    output_row: i64,
+    x: i64,
+    col: i64,
+    buffer_pos: LispCharPos1,
+) -> Value {
+    let Some((root, charpos)) = snapshot
+        .display_strings
+        .lookup(output_row, x, col, buffer_pos)
+    else {
+        return Value::NIL;
+    };
+    let Ok(materialized) = eval.materialize(root) else {
+        return Value::NIL;
+    };
+    Value::cons(materialized.value(), Value::fixnum(i64::from(charpos)))
 }
 
 fn validate_posn_pixel_coordinate(value: Value) -> Result<i64, Flow> {
@@ -11904,6 +12428,13 @@ fn resolve_posn_at_xy_window(
 }
 
 /// `(posn-at-point &optional POS WINDOW)` evaluator-backed variant.
+///
+/// Follows GNU `Fposn_at_point` (`src/keyboard.c:13059-13102`): ask
+/// `pos-visible-in-window-p` for `(X Y [RTOP ...])`, reject `X < -1`
+/// (hscrolled out of view; `-1` is permitted for an overflowing R2L newline),
+/// adjust negative `Y` by `RTOP` when partially visible, and build the posn
+/// through `posn-at-x-y` over the same visibility snapshot so no second layout
+/// walk is run.
 #[doc(hidden)]
 pub fn builtin_posn_at_point(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -11915,32 +12446,49 @@ pub fn builtin_posn_at_point(
         args.get(1),
         crate::emacs_core::window_cmds::WindowDomain::Live,
     )?;
-    let Some((window_id, metrics)) =
-        resolve_exact_visible_metrics_with_layout(eval, args.get(1), args.first())?
+    let on_initial_frame = resolve_live_window_identity(&eval.frame_manager(), args.get(1))?
+        .and_then(|(fid, _)| eval.frame_manager().get(fid))
+        .is_some_and(|frame| frame.initial);
+    if on_initial_frame {
+        let symbol_mode = eval.symbol_mode();
+        if let Some(pos) = args.first()
+            && !pos.is_nil()
+            && !pos.is_t()
+            && !pos.is_symbol_named("t", symbol_mode)
+        {
+            neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(
+                &eval.edit.buffers,
+                pos,
+            )?;
+        }
+        return Ok(Value::NIL);
+    }
+    let Some(resolved) = live_position_visibility_with_snapshot(eval, args.get(1), args.first())?
     else {
         return Ok(Value::NIL);
     };
-    // GNU `Fposn_at_point` (src/keyboard.c:13073-13097) builds the posn from
-    // `pos-visible-in-window-p's (X Y): "Point invisible due to hscrolling?
-    // X can be -1 when a newline in a R2L line overflows into the left
-    // fringe", so X < -1 answers nil, and X = -1 goes through
-    // `posn-at-x-y' like any other coordinate.
-    if metrics.x < -1 {
+    let (x, mut y, aux_rtop) = match resolved.visibility {
+        PositionVisibility::NotVisible => return Ok(Value::NIL),
+        PositionVisibility::Fully { x, y } => (x, y, None),
+        PositionVisibility::Partially { x, y, top, .. } => (x, y, Some(top)),
+    };
+    // Point invisible due to hscrolling? X can be -1 when a newline in an
+    // R2L line overflows into the left fringe (`src/keyboard.c:13088-13097`).
+    if x < -1 {
         return Ok(Value::NIL);
     }
-    if metrics.x == -1 {
-        let window = args.get(1).copied().unwrap_or(Value::NIL);
-        return builtin_posn_at_x_y(
-            eval,
-            vec![
-                Value::fixnum(metrics.x),
-                Value::fixnum(metrics.y),
-                window,
-                Value::NIL,
-            ],
-        );
+    if let Some(rtop) = aux_rtop
+        && y < 0
+    {
+        y = y.saturating_add(rtop);
     }
-    Ok(make_text_area_position(window_id, metrics))
+    let window = args.get(1).copied().unwrap_or(Value::NIL);
+    posn_at_x_y_impl(
+        eval,
+        resolved.computed.as_ref(),
+        resolved.source,
+        vec![Value::fixnum(x), Value::fixnum(y), window, Value::NIL],
+    )
 }
 
 /// `(posn-at-x-y X Y &optional FRAME-OR-WINDOW WHOLE)` evaluator-backed variant.
@@ -11969,8 +12517,7 @@ pub fn builtin_posn_at_x_y(
         }
         None => (None, PositionGeometrySource::Presented),
     };
-    let (frames, buffers) = eval.frame_manager_and_buffers_mut();
-    posn_at_x_y_impl(frames, buffers, computed.as_ref(), source, args)
+    posn_at_x_y_impl(eval, computed.as_ref(), source, args)
 }
 
 /// Run the canonical row producer when the live window has no current rows.
@@ -12206,11 +12753,72 @@ impl TextAreaClick {
         self,
         metrics: ExactVisibleMetrics,
         point: &crate::window::DisplayPointSnapshot,
+        tty_cell_grid: bool,
     ) -> ExactVisibleMetrics {
+        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`):
+        // `*dx = to_x - it.current_x; *dy = *y - it.current_y;`.
+        // On a terminal cell grid (`column_width == 1`), multi-cell glyphs such
+        // as TAB emit one 1-column glyph per cell, so a click within the
+        // glyph's horizontal span lands on `it.current_x == click_x` (`dx = 0`)
+        // while clicks left of the glyph (e.g. in the line-number gutter) or on
+        // EOL/EOB boundaries still report `click_x - glyph_x`.
+        // GNU `move_it_in_display_line_to` (`src/xdisp.c:10185`) skips
+        // `maybe_produce_line_number` when `to_x == it->first_visible_x`
+        // (`self.x == 0`), so clicking x=0 of a line-numbered row stops before
+        // the gutter with both `dx = 0` and `col = 0`.
+        let at_gutter_col0 = self.x == 0 && metrics.x > 0;
+        let dx = if at_gutter_col0 {
+            0
+        } else if tty_cell_grid
+            && point.role == crate::window::DisplayPointRole::Glyph
+            && self.x >= metrics.x
+            && self.x < metrics.x.saturating_add(point.width.max(1))
+        {
+            0
+        } else {
+            self.x.saturating_sub(metrics.x)
+        };
+        let col = if at_gutter_col0 {
+            0
+        } else {
+            point.column_for_click(self.x, self.column_width)
+        };
         ExactVisibleMetrics {
             x: self.x,
             y: self.y,
-            col: point.column_for_click(self.x, self.column_width),
+            dx,
+            dy: self.y.saturating_sub(metrics.y),
+            col,
+            ..metrics
+        }
+    }
+
+    fn apply_presented(
+        self,
+        metrics: ExactVisibleMetrics,
+        point: crate::window::geometry::SnapshotPointGeometry,
+    ) -> ExactVisibleMetrics {
+        // GNU `buffer_posn_from_coords` (`src/dispnew.c:6347-6348`) and
+        // `move_it_in_display_line_to` (`src/xdisp.c:10185`): when `to_x == 0`
+        // (`self.x == 0`) on a line-numbered row, GNU skips
+        // `maybe_produce_line_number`, so both `dx` and `col` are 0.
+        let at_gutter_col0 = self.x == 0 && metrics.x > 0;
+        let dx = if at_gutter_col0 {
+            0
+        } else {
+            self.x.saturating_sub(metrics.x)
+        };
+        let col = if at_gutter_col0 {
+            0
+        } else {
+            point.column_for_click(self.x, self.column_width)
+        };
+        ExactVisibleMetrics {
+            x: self.x,
+            y: self.y,
+            dx,
+            dy: self.y.saturating_sub(metrics.y),
+            col,
             ..metrics
         }
     }
@@ -12364,8 +12972,7 @@ fn make_frame_position(frame_id: FrameId, x: i64, y: i64) -> Value {
 }
 
 fn posn_at_x_y_impl(
-    frames: &mut crate::window::FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManager,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     computed: Option<&WindowDisplaySnapshot>,
     source: PositionGeometrySource,
     args: Vec<Value>,
@@ -12374,16 +12981,20 @@ fn posn_at_x_y_impl(
     let x = validate_posn_pixel_coordinate(*args.first().unwrap())?;
     let y = validate_posn_pixel_coordinate(*args.get(1).unwrap())?;
     let whole = args.get(3).is_some_and(|v| v.is_truthy());
-    let Some((fid, wid, window_relative_input)) = resolve_posn_at_xy_window(frames, args.get(2))?
+    let Some((fid, wid, window_relative_input)) =
+        resolve_posn_at_xy_window(eval.frame_manager(), args.get(2))?
     else {
         return Ok(Value::NIL);
     };
-    let Some(frame) = frames.get(fid) else {
+    let Some(frame) = eval.frame_manager().get(fid) else {
         return Ok(Value::NIL);
     };
     let Some(window_ref) = frame.find_window(wid) else {
         return Ok(Value::NIL);
     };
+
+    let column_width = frame.char_width.max(1.0).round() as i64;
+    let line_height = frame.char_height.max(1.0).round() as i64;
 
     if computed.is_none() && frame.effective_window_system().is_some() {
         let publication = match source {
@@ -12396,22 +13007,24 @@ fn posn_at_x_y_impl(
                 vec![Value::string("GUI frame has no presented geometry")],
             )
         })?;
-        let query = if window_relative_input {
-            if whole {
-                crate::window::geometry::WindowCoordinateQuery::in_whole_window(
+        let (frame_x, frame_y) = if window_relative_input {
+            let win_geom = publication
+                .resolve(crate::window::geometry::WindowGeometryQuery::new(
                     publication.presentation(),
                     wid,
-                    x,
-                    y,
-                )
+                ))
+                .map_err(geometry_query_flow)?;
+            let outer_origin = win_geom.outer_in_frame().origin();
+            let body_origin = win_geom.text_body_origin_in_window();
+            let left_offset = if whole {
+                0
             } else {
-                crate::window::geometry::WindowCoordinateQuery::in_text_body(
-                    publication.presentation(),
-                    wid,
-                    x,
-                    y,
-                )
-            }
+                body_origin.x().get().round() as i64
+            };
+            (
+                outer_origin.x().get().round() as i64 + left_offset + x,
+                outer_origin.y().get().round() as i64 + y,
+            )
         } else {
             let point = match map_live_frame_coordinate_to_presentation(frame, publication, x, y)
                 .map_err(geometry_query_flow)?
@@ -12419,21 +13032,92 @@ fn posn_at_x_y_impl(
                 PresentedFrameCoordinate::Content(point) => point,
                 PresentedFrameCoordinate::Expose => return Ok(Value::NIL),
             };
-            crate::window::geometry::WindowCoordinateQuery::in_frame(
-                publication.presentation(),
-                wid,
-                point,
-            )
+            (point.x().round() as i64, point.y().round() as i64)
         };
-        return match publication.resolve(query) {
-            Ok(point) => Ok(make_text_area_position(
-                wid,
-                exact_metrics_from_point(point),
-            )),
-            Err(crate::window::geometry::GeometryQueryError::CoordinateNotVisible { .. }) => {
-                Ok(Value::NIL)
+
+        let Some(hit) = frame.coordinate_hit_with(frame_x, frame_y, None) else {
+            return Ok(make_frame_position(fid, frame_x, frame_y));
+        };
+
+        return match hit.coordinate {
+            crate::window::WindowCoordinate::ChromeLine {
+                line,
+                window_x,
+                window_y,
+            } => {
+                let unfilled = WindowDisplaySnapshot::default();
+                let retained = frame.redisplay_snapshot(hit.window).unwrap_or(&unfilled);
+                let window_height = hit.geometry.bottom_y - hit.geometry.top_y;
+                let chrome = retained.chrome_line_hit(
+                    line,
+                    window_x,
+                    window_y,
+                    window_height,
+                    line_height,
+                    column_width,
+                );
+                Ok(make_chrome_line_position(
+                    hit.window, line, window_x, window_y, chrome,
+                ))
             }
-            Err(error) => Err(geometry_query_flow(error)),
+            crate::window::WindowCoordinate::Buffer {
+                part,
+                window_x,
+                window_y,
+                at,
+            } => {
+                let (report_x, report_y) = match part {
+                    crate::window::WindowPart::Text => (at.text_area_x(), at.text_area_y()),
+                    crate::window::WindowPart::LeftMargin
+                    | crate::window::WindowPart::RightMargin
+                    | crate::window::WindowPart::LeftFringe
+                    | crate::window::WindowPart::RightFringe => (window_x, at.text_area_y()),
+                    _ => (window_x, window_y),
+                };
+                let query = crate::window::geometry::WindowCoordinateQuery::in_text_body(
+                    publication.presentation(),
+                    hit.window,
+                    at.text_area_x(),
+                    at.window_y(),
+                );
+                match publication.resolve(query) {
+                    Ok(point) => {
+                        let click = TextAreaClick::new(report_x, report_y, column_width);
+                        let mut metrics =
+                            click.apply_presented(exact_metrics_from_point(point), point);
+                        if part == crate::window::WindowPart::Text
+                            && let Some(snapshot) = match source {
+                                PositionGeometrySource::Redisplay => {
+                                    frame.redisplay_snapshot(hit.window)
+                                }
+                                PositionGeometrySource::Presented => frame
+                                    .active_window_presentation(hit.window)
+                                    .map(|presented| presented.display_snapshot()),
+                            }
+                        {
+                            let output_row = snapshot
+                                .body_rows
+                                .iter()
+                                .find(|row| row.body_row == point.row())
+                                .map(|row| row.output_row)
+                                .unwrap_or(point.row());
+                            metrics.posn_string = materialize_display_string_posn(
+                                eval,
+                                snapshot,
+                                output_row,
+                                point.in_text_body().x().get().round() as i64,
+                                point.column(),
+                                point.buffer_pos(),
+                            );
+                        }
+                        Ok(make_window_part_position(hit.window, part, metrics))
+                    }
+                    Err(crate::window::geometry::GeometryQueryError::CoordinateNotVisible {
+                        ..
+                    }) => Ok(Value::NIL),
+                    Err(error) => Err(geometry_query_flow(error)),
+                }
+            }
         };
     }
 
@@ -12443,21 +13127,33 @@ fn posn_at_x_y_impl(
     // window and which part they land on. The window the caller named is an
     // ORIGIN for the conversion, not the answer -- which is why a Y one row
     // past a window with no mode line answers the minibuffer window below it.
-    let column_width = frame.char_width.max(1.0).round() as i64;
-    let line_height = frame.char_height.max(1.0).round() as i64;
     let (frame_x, frame_y) = if window_relative_input {
-        let bounds = *window_ref.bounds();
-        let left_offset = if whole {
-            0
+        let active_snapshot = computed.or_else(|| frame.redisplay_snapshot(wid));
+        if let Some(snapshot) = active_snapshot
+            && snapshot.has_materialized_regions()
+        {
+            let outer = snapshot.regions.outer;
+            let left_offset = if whole {
+                0
+            } else {
+                (snapshot.regions.text_body.x - outer.x).round().max(0.0) as i64
+            };
+            (
+                outer.x.round() as i64 + left_offset + x,
+                outer.y.round() as i64 + y,
+            )
         } else {
-            computed
-                .or_else(|| frame.redisplay_snapshot(wid))
-                .map_or(0, |snapshot| snapshot.text_area_left_offset)
-        };
-        (
-            bounds.x.round() as i64 + left_offset + x,
-            bounds.y.round() as i64 + y,
-        )
+            let bounds = *window_ref.bounds();
+            let left_offset = if whole {
+                0
+            } else {
+                active_snapshot.map_or(0, |snapshot| snapshot.text_area_left_offset)
+            };
+            (
+                bounds.x.round() as i64 + left_offset + x,
+                bounds.y.round() as i64 + y,
+            )
+        }
     } else {
         (x, y)
     };
@@ -12527,8 +13223,23 @@ fn posn_at_x_y_impl(
             if let Some(snapshot) = snapshot {
                 let click = TextAreaClick::new(report_x, report_y, column_width);
                 if let Some(point) = snapshot.point_at_coords(at) {
-                    let mut metrics =
-                        click.apply(exact_metrics_from_redisplay_point(snapshot, &point), &point);
+                    let tty_cell_grid =
+                        frame.effective_window_system().is_none() && column_width == 1;
+                    let mut metrics = click.apply(
+                        exact_metrics_from_redisplay_point(snapshot, &point),
+                        &point,
+                        tty_cell_grid,
+                    );
+                    if part == crate::window::WindowPart::Text {
+                        metrics.posn_string = materialize_display_string_posn(
+                            eval,
+                            snapshot,
+                            point.row,
+                            point.x,
+                            point.col,
+                            point.buffer_pos,
+                        );
+                    }
                     if part == crate::window::WindowPart::Text
                         && frame.effective_window_system().is_none()
                         && frame.posn_object_extent_mode().enabled()
@@ -12536,7 +13247,7 @@ fn posn_at_x_y_impl(
                         let first_visible_x = frame.find_window(hit.window).map_or(0, |window| {
                             let at_eob = window
                                 .buffer_id()
-                                .and_then(|buffer| buffers.get(buffer))
+                                .and_then(|buffer| eval.buffer_manager().get(buffer))
                                 .is_some_and(|buffer| {
                                     point.buffer_pos == buffer.point_max_lisp_char_pos()
                                 });
@@ -12570,7 +13281,8 @@ fn posn_at_x_y_impl(
             // Use the identity `resolve_posn_at_xy_window` already produced
             // for this call.  Re-resolving `args.get(2)` here would apply the
             // window-only rule to a FRAME-OR-WINDOW argument.
-            let Some(ctx) = live_window_display_context_for(frames, buffers, fid, wid)? else {
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let Some(ctx) = live_window_display_context_for(frames, &mut buffers, fid, wid)? else {
                 return Ok(Value::NIL);
             };
             let (metrics, matrix_position) =
@@ -12579,8 +13291,12 @@ fn posn_at_x_y_impl(
                         (metrics, matrix_position)
                     }
                     Some(ApproxPointAtCoords::NeedsAllText) => {
-                        let Some(ctx) =
-                            live_window_display_context_with_all_text(frames, buffers, fid, wid)?
+                        let Some(ctx) = live_window_display_context_with_all_text(
+                            frames,
+                            &mut buffers,
+                            fid,
+                            wid,
+                        )?
                         else {
                             return Ok(Value::NIL);
                         };
@@ -12601,7 +13317,8 @@ fn posn_at_x_y_impl(
             let matrix_column = matrix_position.column;
             let mut metrics =
                 TextAreaClick::new(report_x, report_y, column_width).apply_to_metrics(metrics);
-            if part == crate::window::WindowPart::Text
+            if let Some(frame) = frames.get(fid)
+                && part == crate::window::WindowPart::Text
                 && frame.effective_window_system().is_none()
                 && frame.posn_object_extent_mode().enabled()
             {
@@ -12684,11 +13401,12 @@ fn snapshot_request_from_args(
             Some("text-faces") => SnapshotFormat::TextFaces,
             Some("json") => SnapshotFormat::Json,
             Some("json-geometry") => SnapshotFormat::JsonGeometry,
+            Some("display-debug") => SnapshotFormat::DisplayDebug,
             _ => {
                 return Err(signal(
                     "error",
                     vec![Value::string(format!(
-                        "Invalid frame snapshot format: {value} (use text, text-faces, json or json-geometry)"
+                        "Invalid frame snapshot format: {value} (use text, text-faces, json, json-geometry or display-debug)"
                     ))],
                 ));
             }
@@ -12697,18 +13415,23 @@ fn snapshot_request_from_args(
     Ok(SnapshotRequest { target, format })
 }
 
-/// Force a full redisplay, then run the frontend snapshot hook.
+/// Force a full redisplay (except for `DisplayDebug`, which inspects the live
+/// unhealed state without redisplaying), then run the frontend snapshot hook.
 ///
-/// The redisplay first is essential: `redisplay_with_force` performs the
-/// marker/point syncs, `pre-redisplay-function`, and auto-hscroll that
-/// layout correctness depends on (GNU `redisplay_internal` preamble). The
-/// hook then lays out the target frames on demand and serializes. The
-/// take/call/reinstall dance mirrors `redisplay_fn` (eval.rs).
+/// For layout snapshot formats, redisplay first is essential:
+/// `redisplay_with_force` performs the marker/point syncs,
+/// `pre-redisplay-function`, and auto-hscroll that layout correctness depends
+/// on (GNU `redisplay_internal` preamble). For `DisplayDebug`, forcing a
+/// redisplay would heal stale-frame / cursor-lag bugs before capturing them,
+/// so it is deliberately skipped. The take/call/reinstall dance mirrors
+/// `redisplay_fn` (eval.rs).
 fn run_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: &SnapshotRequest,
 ) -> Result<String, Flow> {
-    eval.redisplay_with_force(true)?;
+    if !matches!(request.format, SnapshotFormat::DisplayDebug) {
+        eval.redisplay_with_force(true)?;
+    }
     let Some(mut hook) = eval.frame_snapshot_fn.take() else {
         return Err(signal(
             "error",

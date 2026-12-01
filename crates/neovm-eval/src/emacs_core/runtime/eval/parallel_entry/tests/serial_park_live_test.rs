@@ -60,16 +60,15 @@ fn with_live_era(
     let private = Value::string(label);
     source.lexenv = private;
     let (shell, start) = close(source).prepare_era().unwrap();
-    let (tx, rx) = mpsc::channel();
     let service = std::thread::spawn(move || {
-        let outcome = keeper_serve(start, |keeper| body(keeper));
-        match outcome {
-            Ok((end, ())) => tx.send(Ok(end)).expect("send keeper end"),
-            Err(failure) => tx.send(Err(failure.notice())).expect("send keeper notice"),
-        }
+        keeper_serve(start, |keeper| body(keeper))
+            .map(|(end, ())| end)
+            .map_err(|failure| failure.notice())
     });
-    let outcome = rx.recv().expect("keeper outcome");
-    service.join().expect("keeper service thread");
+    let outcome = match service.join() {
+        Ok(outcome) => outcome,
+        Err(payload) => std::panic::resume_unwind(payload),
+    };
     let end = outcome.unwrap_or_else(|notice| panic!("{label}: era refused: {notice:?}"));
     assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
     let returned = shell.accept_return(end).unwrap();
@@ -93,8 +92,19 @@ fn with_poisoned_era<R: Send + 'static>(
         drop(outcome);
     });
     // Bounded, so a driver that never ends fails here instead of hanging.
-    let report = rx.recv_timeout(BOUND).expect("the keeper outcome");
-    service.join().expect("keeper service thread");
+    let report = match rx.recv_timeout(BOUND) {
+        Ok(report) => report,
+        Err(mpsc::RecvTimeoutError::Disconnected) => match service.join() {
+            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(()) => panic!("{label}: keeper service exited without sending outcome"),
+        },
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            panic!("{label}: keeper outcome timed out after {BOUND:?}");
+        }
+    };
+    if let Err(payload) = service.join() {
+        std::panic::resume_unwind(payload);
+    }
     report
 }
 
@@ -155,6 +165,7 @@ struct DriverKit<'era> {
     home: SerialHome,
     inbox: mpsc::Sender<KeeperMsg>,
     grants: mpsc::Receiver<GrantMsg>,
+    publishing_owners: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// OWNER's standalone Context, kept dormant.
@@ -178,6 +189,7 @@ impl<'era> DriverKit<'era> {
             activate(self.permit, self.home.heap, self.home.owner),
             self.inbox,
             self.grants,
+            self.publishing_owners,
         );
         (state, self.home, port)
     }
@@ -209,6 +221,7 @@ fn enroll_driver<'k>(
         },
         inbox: inbox.clone(),
         grants,
+        publishing_owners: driver.publishing_owners_counter(),
     }
 }
 
@@ -398,6 +411,7 @@ fn l67a_c3_a_parked_turn_gives_its_stop_back_and_resumes_in_a_later_one() {
                 let _ = notices_tx.send(queued);
             },
         );
+        let publishing = driver.publishing_owners_counter();
         let o = enroll_driver(era, &mut driver, &inbox, O);
         let b = enroll_driver(era, &mut driver, &inbox, B);
         let slow = era.register(L, 0).expect("register L");
@@ -497,6 +511,7 @@ fn l67a_c3_a_parked_turn_gives_its_stop_back_and_resumes_in_a_later_one() {
                         _ => {}
                     }
                 }
+                wait_until_publishing_settled(&publishing, "l67a-c3-r1 before releasing L");
                 l_go_tx.send(()).expect("tell L");
                 let s1 = parked.recv_timeout(BOUND).expect("O parked");
                 b_done.recv_timeout(BOUND).expect("B's turn ran");
@@ -766,6 +781,27 @@ fn l67a_an_owner_unwinding_mid_turn_poisons_and_wakes_the_rest() {
 
 const L: u64 = 7204;
 
+/// State-gated bounded wait until every requester has exited
+/// `ChannelPort::with_published_receipt` and dropped its `PublishingGuard`
+/// (`publishing_owners == 0`).
+///
+/// Without this barrier before releasing a pending stop, a requester that has
+/// already enqueued `KeeperMsg::Request` can still hold `publishing_owners > 0`
+/// under host CPU saturation when the first owner in the batch finishes its
+/// turn; `Driver::serve_owner` (`has_publishing_owners()`) then legitimately
+/// ends the stop early and splits the batch across two stops.
+fn wait_until_publishing_settled(publishing: &std::sync::atomic::AtomicUsize, context: &str) {
+    let deadline = Instant::now() + BOUND;
+    while publishing.load(Ordering::SeqCst) != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "{context}: publishing_owners did not settle to 0 within {BOUND:?} (still {})",
+            publishing.load(Ordering::SeqCst)
+        );
+        std::thread::yield_now();
+    }
+}
+
 /// D-10 (K8 r2). Running owner L has not met the stop A's request started.
 /// Each bounded attempt comes back pending and leaves the request standing:
 /// the keeper serves its inbox, so D's later request joins the same stop,
@@ -782,6 +818,7 @@ fn l67a_a_slow_owner_delays_the_stop_and_poisons_nothing() {
                 let _ = notices_tx.send((pending.clone(), queued));
             },
         );
+        let publishing = driver.publishing_owners_counter();
         let a = enroll_driver(era, &mut driver, &inbox, O);
         let d = enroll_driver(era, &mut driver, &inbox, B);
         let slow = era.register(L, 0).expect("register the slow owner");
@@ -845,6 +882,7 @@ fn l67a_a_slow_owner_delays_the_stop_and_poisons_nothing() {
                         first_pending = Some(pending);
                         d_go_tx.send(()).expect("tell D");
                     } else if queued == 2 {
+                        wait_until_publishing_settled(&publishing, "l67a-slow before releasing L");
                         l_go_tx.send(()).expect("tell L");
                         return (first_pending, pending);
                     }
@@ -1051,6 +1089,7 @@ fn l67a_driver_serves_its_snapshot_in_order_and_a_later_request_next_stop() {
                 }
             },
         );
+        let publishing = driver.publishing_owners_counter();
         let kits = [O, B, C, L].map(|owner| enroll_driver(era, &mut driver, &relay_tx, owner));
         drop(relay_tx);
         let order = Order::default();
@@ -1096,6 +1135,7 @@ fn l67a_driver_serves_its_snapshot_in_order_and_a_later_request_next_stop() {
                     }
                 }
                 relayed.recv_timeout(BOUND).expect("L's request is relayed");
+                wait_until_publishing_settled(&publishing, "l67a-fifo before releasing stop 1");
                 release_tx.send(()).expect("release the keeper");
             });
             assert_eq!(driver.run(), DriverEnd::Drained);
@@ -1850,7 +1890,11 @@ fn l67b_a_collection_blocks_idle_and_raises_the_waiter_word() {
             });
             assert_eq!(driver.run(), DriverEnd::Drained);
             let (queued, before) = runner.join().expect("the group");
-            assert!(!queued, "a queued collection is not idle");
+            assert_eq!(
+                queued,
+                crate::emacs_core::eval::parallel_entry::driver_core::IdleStatus::Busy,
+                "a queued collection is not idle"
+            );
             assert!(!before, "nothing waited when the World was lent");
         });
     });
@@ -1960,16 +2004,15 @@ fn with_live_era_with_garbage(
     let survivor_word = survivor.heap_word_for_test();
     source.tagged_heap.close_alloc_regions();
     let (shell, start) = close(source).prepare_era().unwrap();
-    let (tx, rx) = mpsc::channel();
     let service = std::thread::spawn(move || {
-        let outcome = keeper_serve(start, |keeper| body(keeper, survivor_word, garbage));
-        match outcome {
-            Ok((end, ())) => tx.send(Ok(end)).expect("send keeper end"),
-            Err(failure) => tx.send(Err(failure.notice())).expect("send keeper notice"),
-        }
+        keeper_serve(start, |keeper| body(keeper, survivor_word, garbage))
+            .map(|(end, ())| end)
+            .map_err(|failure| failure.notice())
     });
-    let outcome = rx.recv().expect("keeper outcome");
-    service.join().expect("keeper service thread");
+    let outcome = match service.join() {
+        Ok(outcome) => outcome,
+        Err(payload) => std::panic::resume_unwind(payload),
+    };
     let end = outcome.unwrap_or_else(|notice| panic!("{label}: era refused: {notice:?}"));
     assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
     let returned = shell.accept_return(end).unwrap();
@@ -2043,7 +2086,11 @@ fn l67a_collection_request_rides_batch_stop_once() {
                         let idle = barrier_rx
                             .recv_timeout(BOUND)
                             .expect("driver drained Collect during Pending");
-                        assert!(!idle, "driver must not be idle while stop is pending");
+                        assert_eq!(
+                            idle,
+                            crate::emacs_core::eval::parallel_entry::driver_core::IdleStatus::Busy,
+                            "driver must not be idle while stop is pending"
+                        );
                         l_go_tx.send(()).expect("release L");
                         return;
                     }
@@ -2568,7 +2615,11 @@ fn l67a_slow_owner_delays_empty_ring_collect_then_completes() {
                 let idle = barrier_rx
                     .recv_timeout(BOUND)
                     .expect("driver drained Collect 2 during Pending");
-                assert!(!idle, "driver must not be idle while stop is pending");
+                assert_eq!(
+                    idle,
+                    crate::emacs_core::eval::parallel_entry::driver_core::IdleStatus::Busy,
+                    "driver must not be idle while stop is pending"
+                );
                 l_go_tx.send(()).expect("release L");
             });
             assert_eq!(driver.run(), DriverEnd::Drained);
@@ -3423,6 +3474,7 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
                         activate(owner_kit.permit, home.heap, home.owner),
                         owner_kit.inbox,
                         owner_kit.grants,
+                        owner_kit.publishing_owners,
                     );
                     ready_tx.send(()).expect("signal serial owner ready");
 
@@ -3459,8 +3511,13 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
                             "L6.7c (a): debt must remain >= gc_threshold for the keeper's next stop"
                         );
                         assert!(
-                            ev.gc_inhibit_depth_for_test() >= 1,
-                            "L6.7c (a): SerialTurn must hold RAII GC inhibit guard"
+                            ev.in_active_serial_turn(),
+                            "Q4-(b): SerialTurn must mark ACTIVE_SERIAL_TURN to inhibit threshold GC"
+                        );
+                        assert_eq!(
+                            ev.gc_inhibit_depth_for_test(),
+                            0,
+                            "Q4-(b): SerialTurn must not bump gc_inhibit_depth"
                         );
                         threshold
                     });
@@ -3571,6 +3628,7 @@ fn l67c_b_serial_turn_cons_without_safepoint_closes_alloc_regions_on_detach() {
                         activate(owner_kit.permit, home.heap, home.owner),
                         owner_kit.inbox,
                         owner_kit.grants,
+                        owner_kit.publishing_owners,
                     );
                     ready_tx.send(()).expect("signal serial owner ready");
 
@@ -3634,57 +3692,57 @@ fn l67c_a_serial_turn_gc_inhibit_guard_restores_depth_on_normal_and_unwind() {
 
     let ev = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(ev.gc_inhibit_depth_for_test(), 0);
+    assert!(!ev.in_active_serial_turn());
     let mut state = OwnerSerialState::new(77, Box::new(ev))
         .ok()
         .expect("fresh Context detaches");
 
-    // Turn 1: depth == 1 across with_world, panic unwind inside with_world
-    // (caught while turn is live), and park/resume (depth does not accumulate).
+    // Turn 1: ACTIVE_SERIAL_TURN is live (while gc_inhibit_depth stays 0 under
+    // `#14342` Q4-(b)) across with_world, caught panic unwind inside with_world,
+    // and park/resume.
     let mut t1 = state.begin(Local(77)).ok().expect("turn 1 begins");
     t1.with_world(|ctx| {
+        assert!(
+            ctx.in_active_serial_turn(),
+            "Q4-(b): ACTIVE_SERIAL_TURN must be active inside SerialTurn"
+        );
         assert_eq!(
             ctx.gc_inhibit_depth_for_test(),
-            1,
-            "L6.7c (a): depth must be 1 inside SerialTurn"
+            0,
+            "Q4-(b): SerialTurn must leave gc_inhibit_depth == 0"
         );
     });
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         t1.with_world(|ctx| {
-            assert_eq!(
-                ctx.gc_inhibit_depth_for_test(),
-                1,
-                "depth must remain 1 before unwind inside with_world"
-            );
+            assert!(ctx.in_active_serial_turn());
+            assert_eq!(ctx.gc_inhibit_depth_for_test(), 0);
             panic!("intentional unwind inside SerialTurn::with_world");
         });
     }));
     assert!(unwound.is_err(), "panic must unwind out of with_world");
     t1.with_world(|ctx| {
-        assert_eq!(
-            ctx.gc_inhibit_depth_for_test(),
-            1,
-            "depth must remain 1 after caught unwind inside with_world"
+        assert!(
+            ctx.in_active_serial_turn(),
+            "ACTIVE_SERIAL_TURN must remain set after caught unwind inside with_world"
         );
+        assert_eq!(ctx.gc_inhibit_depth_for_test(), 0);
     });
     let (parked, _) = t1.park("wait").ok().expect("turn 1 parks");
     let mut resumed = parked.resume(Local(77)).ok().expect("turn 1 resumes");
     resumed.with_world(|ctx| {
-        assert_eq!(
-            ctx.gc_inhibit_depth_for_test(),
-            1,
-            "park/resume must restore and re-enter depth == 1 (no leak)"
+        assert!(
+            ctx.in_active_serial_turn(),
+            "park/resume must clear and re-enter ACTIVE_SERIAL_TURN cleanly"
         );
+        assert_eq!(ctx.gc_inhibit_depth_for_test(), 0);
     });
     let _ = resumed.end().ok().expect("turn 1 ends");
 
-    // Turn 2: fresh begin after end must still see depth == 1 (not 2).
+    // Turn 2: fresh begin after end must re-enter ACTIVE_SERIAL_TURN with depth == 0.
     let mut t2 = state.begin(Local(77)).ok().expect("turn 2 begins");
     t2.with_world(|ctx| {
-        assert_eq!(
-            ctx.gc_inhibit_depth_for_test(),
-            1,
-            "end must restore depth to 0 so the next turn starts at 1"
-        );
+        assert!(ctx.in_active_serial_turn());
+        assert_eq!(ctx.gc_inhibit_depth_for_test(), 0);
     });
     let _ = t2.end().ok().expect("turn 2 ends");
 }
@@ -3819,6 +3877,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         activate(b_kit.permit, home.heap, home.owner),
                         b_kit.inbox,
                         b_kit.grants,
+                        b_kit.publishing_owners,
                     );
                     let receipt = port
                         .publish_idle_receipt_for_test()
@@ -3859,6 +3918,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
                     let granted = port.request_turn().ok().expect("O granted");
@@ -4014,6 +4074,7 @@ fn l67c_c_serial_turn_garbage_collect_preserves_parked_turn_only_roots_and_recla
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let granted = port.request_turn().ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
@@ -4097,6 +4158,7 @@ fn l67c_c_serial_turn_inner_inhibit_suppresses_explicit_garbage_collect() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
                     let granted = port.request_turn().ok().expect("O granted");
@@ -4151,6 +4213,104 @@ fn l67c_c_serial_turn_inner_inhibit_suppresses_explicit_garbage_collect() {
     );
 }
 
+/// `#15237` Q4-(b) `inhibit_base` condition proof:
+/// Removing `gc_inhibit_depth += 1` from `SerialHost::enter_turn` sets
+/// `with_world_collectible`'s `inhibit_base = 0` so:
+/// 1. Normal `with_world_collectible` (`gc_inhibit_depth == 0`) sees
+///    `is_explicit_gc_inhibited() == false` and routes explicit `(garbage-collect)`
+///    through the keeper while threshold GC stays inhibited (`in_active_serial_turn()`).
+/// 2. An OUTER `gc_inhibit_depth > 0` active BEFORE entering `with_world_collectible`
+///    keeps `is_explicit_gc_inhibited() == true` and suppresses explicit `(garbage-collect)`
+///    with zero keeper collect stops (never accidentally allowing GC under an outer inhibit).
+/// 3. Leaving the outer inhibit restores explicit `(garbage-collect)` routing cleanly.
+#[test]
+fn l67c_c_q4b_outer_and_nested_inhibit_base_preservation() {
+    with_l67c_c_green_era(
+        "l67c-c-q4b-inhibit-base",
+        |_src| {},
+        |era| {
+            let (inbox, inbox_rx) = mpsc::channel();
+            let mut driver = Driver::new(era, inbox_rx);
+            let o_kit = enroll_driver(era, &mut driver, &inbox, O);
+            drop(inbox);
+
+            let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
+            let (retire_tx, retire_rx) = mpsc::channel::<()>();
+
+            std::thread::scope(|scope| {
+                let _panic_guard = KeeperPanicGuard { keeper: era };
+                let owner = scope.spawn(move || {
+                    let ctx = world_handle.spawn_unseated_serial_context_for_test();
+                    let mut state = OwnerSerialState::new(o_kit.home.owner, Box::new(ctx))
+                        .ok()
+                        .expect("O detaches");
+                    let home = o_kit.home;
+                    let mut raw_port = ChannelPort::new(
+                        home.owner,
+                        activate(o_kit.permit, home.heap, home.owner),
+                        o_kit.inbox,
+                        o_kit.grants,
+                        o_kit.publishing_owners,
+                    );
+                    let mut port = EpochPort::new(&mut raw_port);
+                    let granted = port.request_turn().ok().expect("O granted");
+                    let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
+                        .ok()
+                        .expect("O begins");
+
+                    // Simulate a genuine outer GC inhibit present BEFORE entering
+                    // `with_world_collectible`.
+                    turn.with_world(|ev| {
+                        assert_eq!(ev.gc_inhibit_depth_for_test(), 0);
+                        assert!(ev.in_active_serial_turn());
+                        ev.set_gc_inhibit_depth_for_test(1);
+                    });
+                    turn.with_world_collectible(&mut port, standalone, |ev| {
+                        let gc0 = ev.tagged_heap.gc_collections();
+                        assert_eq!(ev.active_serial_collect_inhibit_base(), Some(0));
+                        assert!(
+                            ev.is_explicit_gc_inhibited(),
+                            "outer gc_inhibit_depth == 1 must stay inhibited inside with_world_collectible"
+                        );
+                        assert_eq!(eval(ev, "(garbage-collect)"), "nil");
+                        assert_eq!(
+                            ev.tagged_heap.gc_collections(),
+                            gc0,
+                            "outer inhibit must take zero keeper collect stops"
+                        );
+                        ev.set_gc_inhibit_depth_for_test(0);
+                        assert!(
+                            !ev.is_explicit_gc_inhibited(),
+                            "clearing outer inhibit restores explicit GC inside with_world_collectible"
+                        );
+                        let stats = ev
+                            .eval_str("(garbage-collect)")
+                            .expect("explicit (garbage-collect) runs once depth == 0");
+                        assert!(
+                            neovm_value::value::list_to_vec(&stats).is_some_and(|b| !b.is_empty())
+                        );
+                        assert_eq!(ev.tagged_heap.gc_collections(), gc0 + 1);
+                    });
+                    turn.end(&mut port).ok().expect("O ends");
+                    let grants = port.grants();
+                    retire(raw_port.exit());
+                    retire_rx.recv_timeout(BOUND).expect("teardown");
+                    drop(state);
+                    grants
+                });
+                assert_eq!(driver.run(), DriverEnd::Drained);
+                retire_tx.send(()).expect("allow drop");
+                let grants = owner.join().expect("O joined");
+                assert_eq!(
+                    grants.len(),
+                    2,
+                    "exactly one keeper collect stop (none during outer inhibit, one after)"
+                );
+            });
+        },
+    );
+}
+
 /// Row 4: `(garbage-collect-maybe 10)` inside `with_world_collectible` routes
 /// through the keeper when allocation exceeds `threshold / 10`, resets debt,
 /// and a subsequent `(garbage-collect-maybe 1)` returns `nil` without collecting.
@@ -4181,6 +4341,7 @@ fn l67c_c_serial_turn_garbage_collect_maybe_routes_through_keeper_when_threshold
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
                     let granted = port.request_turn().ok().expect("O granted");
@@ -4294,6 +4455,7 @@ fn l67c_c_serial_turn_collect_poisoned_era_fails_closed_without_direct_gc() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let granted = port.request_turn().ok().expect("O Turn 1 granted");
                     let mut gc_before_call = before;
@@ -4440,6 +4602,7 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                         activate(b_kit.permit, home.heap, home.owner),
                         b_kit.inbox,
                         b_kit.grants,
+                        b_kit.publishing_owners,
                     );
                     let receipt = port
                         .publish_idle_receipt_for_test()
@@ -4478,6 +4641,7 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let mut fault_port = PanicDuringHeadHoldPort {
                         port: &mut raw_port,
@@ -4602,6 +4766,7 @@ fn l67c_c_serial_turn_collect_preserves_jit_redefined_function_pin() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let granted = port.request_turn().ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
@@ -4769,6 +4934,7 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                         activate(b_kit.permit, home.heap, home.owner),
                         b_kit.inbox,
                         b_kit.grants,
+                        b_kit.publishing_owners,
                     );
                     let receipt = port
                         .publish_idle_receipt_for_test()
@@ -4807,6 +4973,7 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let mut fault_port = PermanentFailDuringHeadHoldPort {
                         port: &mut raw_port,
@@ -4908,6 +5075,7 @@ fn l67c_c_raw_with_world_inhibits_explicit_gc_and_direct_collect() {
                         activate(o_kit.permit, home.heap, home.owner),
                         o_kit.inbox,
                         o_kit.grants,
+                        o_kit.publishing_owners,
                     );
                     let granted = port.request_turn().ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
@@ -4961,4 +5129,80 @@ fn l67c_c_raw_with_world_inhibits_explicit_gc_and_direct_collect() {
             });
         },
     );
+}
+
+#[test]
+fn phase_0c_detach_serial_owner_for_collect_panics_inside_heap_mut_closure() {
+    with_l67c_c_green_era(
+        "phase-0c-detach-for-collect-guard",
+        |_src| {},
+        |era| {
+            let (inbox, inbox_rx) = mpsc::channel();
+            let mut driver = Driver::new(era, inbox_rx);
+            let o_kit = enroll_driver(era, &mut driver, &inbox, O);
+            drop(inbox);
+
+            let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
+            let (retire_tx, retire_rx) = mpsc::channel::<()>();
+
+            std::thread::scope(|scope| {
+                let _panic_guard = KeeperPanicGuard { keeper: era };
+                let owner = scope.spawn(move || {
+                    let ctx = world_handle.spawn_unseated_serial_context_for_test();
+                    let mut state = OwnerSerialState::new(o_kit.home.owner, Box::new(ctx))
+                        .ok()
+                        .expect("O detaches");
+                    let home = o_kit.home;
+                    let mut raw_port = ChannelPort::new(
+                        home.owner,
+                        activate(o_kit.permit, home.heap, home.owner),
+                        o_kit.inbox,
+                        o_kit.grants,
+                        o_kit.publishing_owners,
+                    );
+                    let mut port = EpochPort::new(&mut raw_port);
+                    let granted = port.request_turn().ok().expect("O granted");
+                    let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
+                        .ok()
+                        .expect("O begins");
+                    turn.with_world_collectible(&mut port, standalone, |ev| {
+                        let v = ev.eval_str("(vector 1 2)").expect("allocate vector");
+                        neovm_value::tagged::mutate::with_vector_data_mut(v, |outer| {
+                            outer[0] = neovm_value::value::Value::fixnum(30);
+                            // Calls `bridge(ev)` -> `detach_serial_owner_for_collect`
+                            // directly without passing through `gc_collect_from_current_roots_impl_flow`.
+                            let panicked =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    let _ = ev.gc_collect_serial_turn();
+                                }));
+                            assert!(
+                                panicked.is_err(),
+                                "detach_serial_owner_for_collect inside active heap mutation closure must panic before AbortOnPanic"
+                            );
+                            assert_eq!(outer[0], neovm_value::value::Value::fixnum(30));
+                        })
+                        .expect("vector mutation succeeded");
+                    });
+                    turn.end(&mut port)
+                        .ok()
+                        .expect("O ends cleanly after caught panic");
+                    drop(port);
+                    retire(raw_port.exit());
+                    retire_rx.recv_timeout(BOUND).expect("teardown");
+                    drop(state);
+                });
+                assert_eq!(driver.run(), DriverEnd::Drained);
+                retire_tx.send(()).expect("allow drop");
+                owner.join().expect("O joined");
+            });
+        },
+    );
+}
+
+#[test]
+#[should_panic(expected = "sentinel body panic must surface")]
+fn l67a_with_live_era_propagates_body_panic_without_recv_error_masking() {
+    with_live_era("l67a-panic-prop", |_era| {
+        panic!("sentinel body panic must surface");
+    });
 }

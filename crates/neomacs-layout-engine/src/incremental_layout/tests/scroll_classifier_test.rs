@@ -208,6 +208,53 @@ fn cursor_replay_margin_uses_viewport_capacity_not_emitted_rows() {
     );
 }
 
+/// GNU `try_window` (`src/xdisp.c:21718`) checks `w->cursor.y` against the
+/// bottom scroll margin even when the cursor row ends at ZV: moving point
+/// onto a ZV row inside the bottom margin must decline cursor-only replay so
+/// redisplay can scroll.
+#[test]
+fn cursor_replay_declines_zv_row_inside_bottom_scroll_margin() {
+    let mut retained = synthetic_matrix(0, 10); // 10 rows in a 10-row viewport
+    retained.key.viewport_rows = 10;
+    retained.key.scroll_margin = ScrollMargin::from_lisp_values(3, Some(0.5));
+    // Mark the last row as ending at ZV (e.g. a 10-line buffer in a 10-row window).
+    MatrixRow::make_mut(retained.matrix.rows.last_mut().unwrap()).ends_at_zv = true;
+    let mut current = retained.key.clone();
+    current.point = 95; // row 9 (ZV), past last_usable_row = 10 - 1 - 3 = 6
+    assert_eq!(
+        retained.cursor_only_replay(&current).err(),
+        Some(CursorOnlyDecline::PointMoveMayScrollDown),
+        "moving point onto a ZV row inside the bottom scroll margin must decline"
+    );
+}
+
+/// Issue #898: localized edit replay (`BelowReuse::Prove` / `Off`) never
+/// re-derives `window_start`, so it must decline whenever `scroll-margin > 0`
+/// (matching GNU `try_window_id`, src/xdisp.c:23091-23115, and
+/// `edit_sync::sync_layout_conditions`).
+#[test]
+fn edit_replay_declines_when_scroll_margin_is_nonzero() {
+    let mut retained = synthetic_matrix(0, 5);
+    retained.key.scroll_margin = ScrollMargin::from_lisp_values(9, Some(0.25));
+    let mut current = retained.key.clone();
+    current.buffer_size += 6;
+    current.chars_modified_tick += 1;
+    current.point = 45;
+    let damage = EditDamage::new(40, 46, 6, 1);
+    assert!(
+        retained
+            .edit_replay_with(&current, damage, edit_sync::BelowReuse::Prove)
+            .is_none(),
+        "Prove edit replay must decline when scroll-margin is non-zero"
+    );
+    assert!(
+        retained
+            .edit_replay_with(&current, damage, edit_sync::BelowReuse::Off)
+            .is_none(),
+        "above-only edit replay must decline when scroll-margin is non-zero"
+    );
+}
+
 #[test]
 fn scroll_replay_detects_whole_row_scroll_down() {
     let m = synthetic_matrix(0, 5); // rows start at 0,10,20,30,40

@@ -122,6 +122,11 @@ pub(crate) enum BufferSourceHscrollSkipAction {
     LineBreak {
         source_char: DisplaySourceStepChar,
     },
+    DisplayVectorLineBreak {
+        source_char: DisplaySourceStepChar,
+        mid_display_vector: bool,
+        crossed_buffer_newline: bool,
+    },
     Text {
         source_char: DisplaySourceStepChar,
         disposition: HscrollConsumedTextDisposition,
@@ -130,22 +135,40 @@ pub(crate) enum BufferSourceHscrollSkipAction {
 
 impl BufferSourceHscrollSkipAction {
     pub(crate) fn is_line_break(self) -> bool {
-        matches!(self, Self::LineBreak { .. })
+        matches!(
+            self,
+            Self::LineBreak { .. } | Self::DisplayVectorLineBreak { .. }
+        )
+    }
+
+    pub(crate) fn line_break_transition(self) -> DisplayRowLineBreakTransitionPlan {
+        match self {
+            Self::DisplayVectorLineBreak {
+                crossed_buffer_newline: false,
+                ..
+            } => DisplayRowLineBreakTransitionPlan::display_string_line_break(),
+            _ => DisplayRowLineBreakTransitionPlan::hscroll_line_break(),
+        }
     }
 
     pub(crate) fn ch_start_byte_idx(self) -> usize {
         match self {
-            Self::LineBreak { source_char } | Self::Text { source_char, .. } => {
-                source_char.start_byte_idx()
-            }
+            Self::LineBreak { source_char }
+            | Self::DisplayVectorLineBreak { source_char, .. }
+            | Self::Text { source_char, .. } => source_char.start_byte_idx(),
         }
     }
 
     pub(crate) fn end_charpos(self) -> i64 {
         match self {
-            Self::LineBreak { source_char } | Self::Text { source_char, .. } => {
-                source_char.start_charpos() + 1
-            }
+            Self::DisplayVectorLineBreak {
+                source_char,
+                mid_display_vector: true,
+                ..
+            } => source_char.start_charpos(),
+            Self::LineBreak { source_char }
+            | Self::DisplayVectorLineBreak { source_char, .. }
+            | Self::Text { source_char, .. } => source_char.start_charpos() + 1,
         }
     }
 
@@ -154,9 +177,9 @@ impl BufferSourceHscrollSkipAction {
     /// hscrolled-off prefix. Point below this charpos lies hidden.
     pub(crate) fn hidden_prefix_end_charpos(self) -> i64 {
         match self {
-            Self::LineBreak { source_char } | Self::Text { source_char, .. } => {
-                source_char.start_charpos()
-            }
+            Self::LineBreak { source_char }
+            | Self::DisplayVectorLineBreak { source_char, .. }
+            | Self::Text { source_char, .. } => source_char.start_charpos(),
         }
     }
 
@@ -176,6 +199,7 @@ impl BufferSourceHscrollSkipAction {
                 ..
             } => Some((target, visible_remainder)),
             Self::LineBreak { .. }
+            | Self::DisplayVectorLineBreak { .. }
             | Self::Text {
                 disposition: HscrollConsumedTextDisposition::Hidden,
                 ..
@@ -192,7 +216,15 @@ impl BufferSourceHscrollSkipAction {
     ) {
         if self.is_line_break() {
             *x = content_x;
-            output_emitter.note_display_buffer_pos(LispCharPos1::new(self.end_charpos()));
+            let note_pos = match self {
+                Self::DisplayVectorLineBreak {
+                    source_char,
+                    mid_display_vector: true,
+                    ..
+                } => source_char.start_charpos() + 1,
+                _ => self.end_charpos(),
+            };
+            output_emitter.note_display_buffer_pos(LispCharPos1::new(note_pos));
             row_extend.clear();
         }
     }
@@ -324,10 +356,20 @@ impl BufferSourceHscrollSkipAction {
             HorizontalScrollTruncationTarget::FirstVisibleSourceGlyph => row_progress.x(),
             HorizontalScrollTruncationTarget::LineNumberPrefix => render_context.text_area_left(),
         };
+        let marker_pos = if target == HorizontalScrollTruncationTarget::LineNumberPrefix
+            && visible_remainder == HorizontalScrollVisibleRemainder::None
+        {
+            // When `LineNumberPrefix` lands on an exact hscroll column
+            // boundary, `self` is the last fully hidden character, so the
+            // first visible position is the character immediately after it.
+            LispCharPos1::new(self.end_charpos() + 1)
+        } else {
+            LispCharPos1::new(self.end_charpos())
+        };
         source_render
             .output_emitter()
             .push_text_overlaid_marker_point(
-                LispCharPos1::new(self.end_charpos()),
+                marker_pos,
                 marker_x,
                 row_geometry.y(),
                 metrics.char_width(),
@@ -351,6 +393,7 @@ impl BufferSourceHscrollSkipAction {
             // construction.  Moving it over the prefix must not consume a
             // body column; the next source character starts at `content_x`.
             row_progress.apply_position(body_position);
+            source_render.move_text_output_to(row_geometry, body_position);
         }
         let cursor_anchor = row_progress.row_position();
         if visible_remainder != HorizontalScrollVisibleRemainder::None {
@@ -359,12 +402,15 @@ impl BufferSourceHscrollSkipAction {
                 active_face_id,
                 match self {
                     Self::Text { source_char, .. } => source_char.start_charpos().max(0) as usize,
-                    Self::LineBreak { .. } => unreachable!("line breaks have no visible remainder"),
+                    Self::LineBreak { .. } | Self::DisplayVectorLineBreak { .. } => {
+                        unreachable!("line breaks have no visible remainder")
+                    }
                 },
                 metrics.char_width(),
                 cursor_anchor,
             );
             row_progress.apply_position(end);
+            source_render.move_text_output_to(row_geometry, end);
         }
         Some(cursor_anchor)
     }
@@ -647,6 +693,30 @@ pub(crate) fn hscroll_skip_char_steps() -> usize {
     HSCROLL_SKIP_CHAR_STEPS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+fn hscroll_text_display_columns(
+    text: &str,
+    tab_width: i32,
+    consumed_columns: i32,
+) -> (i32, Option<char>) {
+    let mut cols = 0i32;
+    let mut first = None;
+    let tw = tab_width.max(1);
+    for ch in text.chars() {
+        if first.is_none() {
+            first = Some(ch);
+        }
+        if ch == '\t' {
+            let cur = consumed_columns.saturating_add(cols);
+            cols = cols.saturating_add(((cur / tw + 1) * tw) - cur);
+        } else if is_wide_char(ch) {
+            cols = cols.saturating_add(2);
+        } else {
+            cols = cols.saturating_add(1);
+        }
+    }
+    (cols, first)
+}
+
 pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     text: &[u8],
     position: &mut DisplaySourceTextPosition,
@@ -654,9 +724,265 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     tab_width: i32,
     buffer: &B,
     text_start_byte: usize,
+    window_id: Option<u64>,
 ) -> Option<BufferSourceHscrollSkipAction> {
     #[cfg(test)]
     HSCROLL_SKIP_CHAR_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if position.byte_idx() >= text.len() {
+        return None;
+    }
+
+    if position.dpvec_index() == 0 && crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
+        let saved_position = *position;
+        let cur_charpos_i64 = position.charpos();
+        let cur_charpos = CharPos0::new(cur_charpos_i64.max(0) as usize);
+        let cur_byte = EmacsBytePos::new(text_start_byte.saturating_add(position.byte_idx()));
+        let slice_end_byte = EmacsBytePos::new(text_start_byte.saturating_add(text.len()));
+        let point_max_byte = buffer.layout_point_max_emacs_byte_pos();
+
+        // 1. Invisible span (GNU `handle_invisible_prop`): consume hidden text
+        //    without breaking on hidden newlines.
+        let prop_access =
+            crate::neovm_bridge::RustTextPropAccess::new_for_optional_window(buffer, window_id);
+        let (invis, next_vis_charpos) = prop_access.check_invisible(cur_charpos_i64);
+        if invis.hidden() && next_vis_charpos > cur_charpos_i64 {
+            let target_char = CharPos0::new(next_vis_charpos as usize);
+            let target_byte = buffer.layout_char_pos_to_emacs_byte_pos(target_char);
+            if target_byte > slice_end_byte && slice_end_byte < point_max_byte {
+                *position = saved_position;
+                return None;
+            }
+            let first_char = position.consume_step_char(text)?;
+            let target_rel = target_byte
+                .get()
+                .saturating_sub(text_start_byte)
+                .min(text.len());
+            while position.byte_idx() < target_rel {
+                if position.consume_step_char(text).is_none() {
+                    break;
+                }
+            }
+            let disposition = if matches!(
+                invis,
+                crate::neovm_bridge::InvisibleStatus::Hidden { ellipsis: true, .. }
+            ) {
+                let ellipsis = crate::neovm_bridge::buffer_invisible_ellipsis_text(buffer)
+                    .unwrap_or_else(|| "...".to_string());
+                let (cols, first) = hscroll_text_display_columns(
+                    &ellipsis,
+                    tab_width,
+                    hscroll_skip.consumed_columns(),
+                );
+                if cols > 0 {
+                    hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
+                        first.unwrap_or('.'),
+                        cols,
+                    ))
+                } else {
+                    HscrollConsumedTextDisposition::Hidden
+                }
+            } else {
+                HscrollConsumedTextDisposition::Hidden
+            };
+            return Some(BufferSourceHscrollSkipAction::Text {
+                source_char: first_char,
+                disposition,
+            });
+        }
+
+        // 2. Replacing `display` property/overlay (string, stretch, media, etc.).
+        if let Some(repl) =
+            crate::neovm_bridge::display_replacement_span_at(buffer, cur_byte, window_id)
+        {
+            if !repl.is_stretch {
+                if repl.end_byte > slice_end_byte && slice_end_byte < point_max_byte {
+                    *position = saved_position;
+                    return None;
+                }
+                let first_char = position.consume_step_char(text)?;
+                let target_rel = repl
+                    .end_byte
+                    .get()
+                    .saturating_sub(text_start_byte)
+                    .min(text.len());
+                while position.byte_idx() < target_rel {
+                    if position.consume_step_char(text).is_none() {
+                        break;
+                    }
+                }
+                if repl.breaks_row {
+                    return Some(BufferSourceHscrollSkipAction::LineBreak {
+                        source_char: first_char,
+                    });
+                }
+                let disposition = if let Some(ref repl_text) = repl.string_text {
+                    let (cols, first) = hscroll_text_display_columns(
+                        repl_text,
+                        tab_width,
+                        hscroll_skip.consumed_columns(),
+                    );
+                    if cols > 0 {
+                        hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
+                            first.unwrap_or(' '),
+                            cols,
+                        ))
+                    } else {
+                        HscrollConsumedTextDisposition::Hidden
+                    }
+                } else {
+                    HscrollConsumedTextDisposition::Hidden
+                };
+                return Some(BufferSourceHscrollSkipAction::Text {
+                    source_char: first_char,
+                    disposition,
+                });
+            }
+        }
+
+        // 3. Valid static `composition` property spanning 1+ chars (may include `\n`).
+        let comp_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            buffer,
+            Value::symbol(&crate::fixed_symbols::COMPOSITION),
+        );
+        if let Some(comp) = comp_lookup
+            .text_value_at(buffer, cur_byte)
+            .and_then(neovm_core::emacs_core::composite::composition_display_text_for_property)
+        {
+            let count = comp.char_len().max(1);
+            let first_char = position.consume_step_char(text)?;
+            for _ in 1..count {
+                if position.consume_step_char(text).is_none() {
+                    if slice_end_byte < point_max_byte {
+                        *position = saved_position;
+                        return None;
+                    }
+                    break;
+                }
+            }
+            let (cols, first) = hscroll_text_display_columns(
+                comp.text(),
+                tab_width,
+                hscroll_skip.consumed_columns(),
+            );
+            let disposition = if cols > 0 {
+                hscroll_skip.consume_display_item(HorizontalScrollDisplayItem::glyph(
+                    first.unwrap_or(first_char.ch()),
+                    cols,
+                ))
+            } else {
+                HscrollConsumedTextDisposition::Hidden
+            };
+            return Some(BufferSourceHscrollSkipAction::Text {
+                source_char: first_char,
+                disposition,
+            });
+        }
+
+        // 4. Automatic composition span starting at or covering `cur_charpos`.
+        let auto_spans = buffer.layout_automatic_composition_spans();
+        if !auto_spans.is_empty() {
+            let idx = auto_spans.partition_point(|span| span.end() <= cur_charpos);
+            if let Some(span) = auto_spans.get(idx)
+                && span.start() <= cur_charpos
+                && cur_charpos < span.end()
+            {
+                let remain = span.end().get().saturating_sub(cur_charpos.get()).max(1);
+                let first_char = position.consume_step_char(text)?;
+                for _ in 1..remain {
+                    if position.consume_step_char(text).is_none() {
+                        if slice_end_byte < point_max_byte {
+                            *position = saved_position;
+                            return None;
+                        }
+                        break;
+                    }
+                }
+                let cols = if is_wide_char(first_char.ch()) { 2 } else { 1 };
+                let disposition = hscroll_skip.consume_display_item(
+                    HorizontalScrollDisplayItem::glyph(first_char.ch(), cols),
+                );
+                return Some(BufferSourceHscrollSkipAction::Text {
+                    source_char: first_char,
+                    disposition,
+                });
+            }
+        }
+    }
+
+    // When a display table maps the character at `position` to a glyph vector,
+    // iterate element-by-element starting at `position.dpvec_index()` (GNU
+    // `next_element_from_display_vector`), so an embedded `?\n` breaks the row
+    // leaving suffix glyphs at the same buffer charpos, and hitting the hscroll
+    // boundary mid-vector leaves the remaining suffix visible on this row.
+    if crate::neovm_bridge::buffer_has_active_display_table(buffer) {
+        let peek = position.peek_step_char(text)?;
+        let spec_columns = if position.dpvec_index() == 0 {
+            hscroll_display_spec_columns(
+                buffer,
+                text_start_byte + peek.start_byte_idx(),
+                hscroll_skip.consumed_columns(),
+            )
+        } else {
+            None
+        };
+        if spec_columns.is_none() {
+            let ec = neovm_core::emacs_core::emacs_char::EmacsChar::from_char(peek.ch());
+            if let Some(glyphs) = crate::neovm_bridge::buffer_display_table_glyphs(buffer, ec) {
+                let start_idx = position.dpvec_index();
+                let total_chars = glyphs.text.chars().count();
+                let tw = tab_width.max(1);
+                for (rel, g) in glyphs.text.chars().skip(start_idx).enumerate() {
+                    let next_idx = start_idx + rel + 1;
+                    if g == '\n' {
+                        if next_idx < total_chars {
+                            position.set_dpvec_index(next_idx);
+                            return Some(BufferSourceHscrollSkipAction::DisplayVectorLineBreak {
+                                source_char: peek,
+                                mid_display_vector: true,
+                                crossed_buffer_newline: false,
+                            });
+                        }
+                        let source_char = position.consume_step_char(text)?;
+                        return Some(BufferSourceHscrollSkipAction::DisplayVectorLineBreak {
+                            source_char,
+                            mid_display_vector: false,
+                            crossed_buffer_newline: peek.ch() == '\n',
+                        });
+                    }
+                    let cols = if g == '\t' {
+                        let cur = hscroll_skip.consumed_columns();
+                        ((cur / tw + 1) * tw) - cur
+                    } else if is_wide_char(g) {
+                        2
+                    } else {
+                        1
+                    };
+                    let disposition = hscroll_skip
+                        .consume_display_item(HorizontalScrollDisplayItem::glyph(g, cols));
+                    if !matches!(disposition, HscrollConsumedTextDisposition::Hidden) {
+                        if next_idx < total_chars {
+                            position.set_dpvec_index(next_idx);
+                            return Some(BufferSourceHscrollSkipAction::Text {
+                                source_char: peek,
+                                disposition,
+                            });
+                        }
+                        let source_char = position.consume_step_char(text)?;
+                        return Some(BufferSourceHscrollSkipAction::Text {
+                            source_char,
+                            disposition,
+                        });
+                    }
+                }
+                let source_char = position.consume_step_char(text)?;
+                return Some(BufferSourceHscrollSkipAction::Text {
+                    source_char,
+                    disposition: HscrollConsumedTextDisposition::Hidden,
+                });
+            }
+        }
+    }
+
     let source_char = position.consume_step_char(text)?;
     // A `(space :align-to N)` / `(space :width N)` spec on the skipped char
     // occupies its RESOLVED width, not one column: GNU's hscroll move
@@ -701,6 +1027,12 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
     query_target: Option<i64>,
 ) -> Option<DisplaySourceTextPosition> {
     if hscroll_skip.consumed_columns() != 0 || !buffer.layout_long_line_optimizations_p() {
+        return None;
+    }
+    // When resuming mid-display-vector or when display tables, compositions, or
+    // display/invisible properties can split or collapse newlines, fall back to
+    // the element-aware hscroll walk instead of jumping to raw `b'\n'`.
+    if position.dpvec_index() > 0 || crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
         return None;
     }
     let configured_columns = hscroll_skip.configured_columns();
@@ -916,7 +1248,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
                 .output_emitter()
                 .push_text_hidden_display_point(
                     LispCharPos1::new(target + 1),
-                    context.content_x + hidden_col as f32 * char_width,
+                    hidden_col as f32 * char_width,
                     row_build.row_geometry.y(),
                     char_width,
                     row_build.row_geometry.height(),
@@ -946,7 +1278,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
                 context.content_x,
             );
             let row_position = progress.row_position();
-            let line_break_transition = DisplayRowLineBreakTransitionPlan::hscroll_line_break();
+            let line_break_transition = hscroll_action.line_break_transition();
             let next_row_start = hscroll_action
                 .line_break_next_row_start(row_source_start)
                 .expect("hscroll line break next row start");
@@ -978,6 +1310,14 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
                 row_position.col(),
                 context.metrics.row_height(),
             );
+        }
+
+        if matches!(
+            hscroll_action,
+            BufferSourceHscrollSkipAction::Text { source_char, .. } if source_char.ch() == '\n'
+        ) && progress.dpvec_index() == 0
+        {
+            row_carryover.line_numbers.resume_after_replacement(1);
         }
 
         let marker_cell_position = progress.row_position();
@@ -2143,7 +2483,10 @@ pub(crate) enum DisplayRowEnd {
     BufferNewline { cell: DisplayRowTerminatorCell },
     /// The row ends where a `display` string's own newline ended the display
     /// line, consuming no buffer character.
-    DisplayStringNewline,
+    DisplayStringNewline {
+        cell: Option<DisplayRowTerminatorCell>,
+        string_pos: Option<(u32, u32)>,
+    },
 }
 
 pub(crate) struct BufferSourceLineBreakRenderRequest<'a> {
@@ -2431,6 +2774,11 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                     .as_ref()
                     .map_or(metrics.row_height(), |height| height.newline_height),
             )
+            .with_ascent(
+                resolved_height
+                    .as_ref()
+                    .map_or(metrics.ascent(), |height| height.newline_ascent),
+            )
         };
         line_break_action.apply_before_row_transition(
             row_build.row_geometry,
@@ -2673,13 +3021,27 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
                 },
             );
         }
+        let display_string_pos = self
+            .display_string_line_break
+            .and_then(DisplayReplacementStringLineBreak::display_string_pos);
+        let display_string_cell = display_string_pos.map(|_| {
+            let metrics = self
+                .display_string_line_break
+                .map(DisplayReplacementStringLineBreak::metrics)
+                .unwrap_or_else(|| context.active_face_state.metrics());
+            DisplayRowTerminatorCell::new(metrics.char_width(), metrics.row_height())
+                .with_ascent(metrics.ascent())
+        });
         line_break_action.apply_before_row_transition(
             row_build.row_geometry,
             row_carryover.trailing_whitespace,
             row_build.row_extend,
             row_build.box_face,
             source_render.output_emitter(),
-            DisplayRowEnd::DisplayStringNewline,
+            DisplayRowEnd::DisplayStringNewline {
+                cell: display_string_cell,
+                string_pos: display_string_pos,
+            },
             context.content_x,
             &mut progress,
         );
@@ -2816,8 +3178,8 @@ impl BufferSourceLineBreakSourceAction {
             DisplayRowEnd::BufferNewline { cell } => {
                 output_emitter.note_row_terminator(DisplayRowTerminator::new(row_end_pos, cell))
             }
-            DisplayRowEnd::DisplayStringNewline => {
-                output_emitter.note_display_string_row_end(row_end_pos)
+            DisplayRowEnd::DisplayStringNewline { cell, string_pos } => {
+                output_emitter.note_display_string_row_end(row_end_pos, cell, string_pos)
             }
         }
     }
@@ -2884,13 +3246,28 @@ impl BufferSourceLineBreakSourceAction {
         x: f32,
         col: usize,
     ) {
-        if !target.is_missing() || !self.point_matches(point_charpos) {
+        let captures = if self.consumes_buffer_newline() {
+            // A buffer newline's glyph is the last glyph of point's row, so
+            // it is the `glyph_after' for point on an empty display vector
+            // earlier in that row: GNU `set_cursor_from_row' looks for it
+            // only among the row's own glyphs (src/xdisp.c, Step 1).
+            target.should_capture_visible_glyph_at(self.charpos, point_charpos)
+        } else {
+            target.is_missing() && self.point_matches(point_charpos)
+        };
+        if !captures {
             return;
         }
         capture_cursor_approximation(
             target,
             self.cursor_info(active_face_state, row_geometry, x, col),
         );
+    }
+
+    /// Whether this break is a buffer newline rather than one inside a
+    /// `display` string, which consumes no buffer character.
+    fn consumes_buffer_newline(self) -> bool {
+        self.next_charpos > self.charpos
     }
 }
 

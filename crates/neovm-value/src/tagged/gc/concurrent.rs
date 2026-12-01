@@ -134,17 +134,30 @@ impl TaggedHeap {
     /// is no trace and sweep behind the call, and promoting then would tenure
     /// every load transient (the stop-the-world first cycle promotes inside
     /// `complete_collection`).
-    pub fn finish_first_partition_cycle(&mut self) {
+    ///
+    /// # Safety
+    /// Same stopped-world contract as the other collector-protocol entries:
+    /// `stopped` vouches that no mutator or marker runs. The entry also
+    /// refuses (in release) a pending mark or sweep, because
+    /// `promote_and_blacken_world_stopped` relinks `all_objects` on the premise that the
+    /// sweep has completed.
+    #[doc(hidden)]
+    pub unsafe fn finish_first_partition_cycle(&mut self, stopped: &StoppedWorldProof<'_>) {
+        stopped.assert_stopped(self, "finish_first_partition_cycle");
+        assert!(
+            !self.mark_in_progress && !self.sweep_in_progress,
+            "finish_first_partition_cycle: the cycle's mark or sweep has not drained"
+        );
         self.assert_no_owner_cons_reserves();
         if !self.partition_dump || self.dump_blackened || !self.first_cycle_concurrent {
             self.first_cycle_concurrent = false;
             return;
         }
-        self.promote_and_blacken();
+        self.promote_and_blacken_world_stopped(stopped);
         self.dump_blackened = true;
-        self.recompute_old_bytes_world_stopped();
+        self.recompute_old_bytes_world_stopped(stopped);
         if self.generational.enabled {
-            self.refresh_generation_major_baseline_world_stopped();
+            self.refresh_generation_major_baseline_world_stopped(stopped);
         }
         self.first_cycle_concurrent = false;
     }
@@ -169,10 +182,12 @@ impl TaggedHeap {
     /// # Safety
     ///
     /// Starts a stop-the-world cycle whose later sweep frees unmarked
-    /// objects. The caller has joined any concurrent marker and holds the
-    /// only live heap borrow.
+    /// objects. The caller supplies a live [`StoppedWorldProof`] bound to this
+    /// heap, has joined any concurrent marker, and holds the only live heap
+    /// borrow.
     #[doc(hidden)]
-    pub unsafe fn begin_stw_collection(&mut self) {
+    pub unsafe fn begin_stw_collection(&mut self, stopped: &StoppedWorldProof<'_>) {
+        stopped.assert_stopped(self, "begin_stw_collection");
         self.assert_no_owner_cons_reserves();
         assert!(
             !self.has_unfinished_concurrent_mark(),
@@ -189,14 +204,14 @@ impl TaggedHeap {
             // The drained first cycle kept its births for the permanent
             // splice. This explicit entry cancels that splice; its fresh
             // full trace must decide liveness without the previous logs.
-            self.clear_black_births_world_stopped();
+            self.clear_black_births_world_stopped(stopped);
             self.first_cycle_concurrent = false;
             self.staged_mapped_cons_scan = None;
             self.staged_mapped_veclikes = None;
         }
         // A stop-the-world first partition cycle pre-marks the image before
         // its flat seed (`premark_mapped_image`).
-        self.begin_collection_with(true);
+        self.begin_collection_with(stopped, true);
     }
 
     /// True while the background GC thread is marking (between the start and
@@ -211,6 +226,12 @@ impl TaggedHeap {
     /// heap. Cold consumer-side gate protecting finish, sweep, collection
     /// start, and drop against whole-field overwrites or swaps of
     /// `concurrent_mark_running` / `gc_exited`.
+    /// Concurrent-mark launch count, mod 2^16 (see the field's doc).
+    #[inline]
+    pub(super) fn mark_launch_epoch(&self) -> u64 {
+        u64::from(self.mark_launch_epoch)
+    }
+
     #[inline]
     pub(super) fn has_unfinished_concurrent_mark(&self) -> bool {
         self.concurrent_mark_running()
@@ -241,9 +262,15 @@ impl TaggedHeap {
         // start slots filled below.
         self.last_remembered_seed_us = 0;
         self.last_remembered_seed_roots = 0;
-        // SAFETY: this entry point is the stop-the-world start; the caller
-        // holds the stopped world and no concurrent marker runs.
-        unsafe { self.begin_collection() };
+        self.generational.cycle = generational::GenerationCycle::Major;
+        // SAFETY: `raw_concurrent_begin` is the stop-the-world start of a
+        // concurrent cycle before the worker thread launches; `proof` vouches
+        // for exclusive stopped admission and no concurrent marker is running.
+        unsafe {
+            StoppedWorldProof::with_stopped_world(self, |heap, stopped| {
+                heap.begin_collection_with(stopped, false)
+            })
+        };
         // Route this handshake's `begin_collection` phase costs to the START
         // slots (this entry point is exclusively the concurrent start).
         self.handshake.start_count += 1;
@@ -536,6 +563,7 @@ impl TaggedHeap {
         self.close_alloc_regions();
         // SAFETY: see above; lockstep start handshake before sending the job.
         unsafe { self.concurrent_mark_running.set(true) };
+        self.mark_launch_epoch = self.mark_launch_epoch.wrapping_add(1);
         // Keep the write-barrier fast path reaching `record_heap_write` so the
         // SATB log fires even with owner-tracking Disabled / no partition:
         // the window becomes ALL.
@@ -1296,6 +1324,11 @@ impl TaggedHeap {
         value: TaggedValue,
         update: impl FnOnce(&mut crate::heap_types::threading::ThreadChildren) -> R,
     ) -> Option<R> {
+        if !value.is_veclike() {
+            return None;
+        }
+        let raw = (value.bits() & !crate::tagged::value::TAG_MASK) as usize;
+        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter_object(raw);
         if value.veclike_type()? != VecLikeType::Thread {
             return None;
         }
@@ -1313,8 +1346,6 @@ impl TaggedHeap {
         // retained by the caller until this non-yielding closure returns.
         let object = unsafe { &mut *ptr };
         let before = object.owned_bytes();
-        #[cfg(any(test, debug_assertions, feature = "test-support"))]
-        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter();
         let result = update(&mut object.payload.children);
         self.note_allocation_bytes(object.owned_bytes().saturating_sub(before));
         Some(result)
@@ -1335,6 +1366,11 @@ impl TaggedHeap {
         value: TaggedValue,
         update: impl FnOnce(&mut crate::heap_types::threading::ThreadNativeState) -> R,
     ) -> Option<R> {
+        if !value.is_veclike() {
+            return None;
+        }
+        let raw = (value.bits() & !crate::tagged::value::TAG_MASK) as usize;
+        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter_object(raw);
         if value.veclike_type()? != VecLikeType::Thread {
             return None;
         }
@@ -1347,8 +1383,6 @@ impl TaggedHeap {
         if unsafe { (*ptr).payload.id().heap_identity() } != self.heap_identity() {
             return None;
         }
-        #[cfg(any(test, debug_assertions, feature = "test-support"))]
-        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter();
         // SAFETY: the validated live object is exclusively borrowed only for
         // the non-yielding closure; this view cannot introduce Lisp children.
         Some(update(unsafe { &mut (*ptr).payload.native }))
@@ -1368,6 +1402,11 @@ impl TaggedHeap {
         value: TaggedValue,
         update: impl FnOnce(&mut crate::heap_types::threading::MutexPayload) -> R,
     ) -> Option<R> {
+        if !value.is_veclike() {
+            return None;
+        }
+        let raw = (value.bits() & !crate::tagged::value::TAG_MASK) as usize;
+        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter_object(raw);
         if value.veclike_type()? != VecLikeType::Mutex {
             return None;
         }
@@ -1382,8 +1421,6 @@ impl TaggedHeap {
         // retained by the caller until this non-yielding closure returns.
         let object = unsafe { &mut *ptr };
         let before = object.owned_bytes();
-        #[cfg(any(test, debug_assertions, feature = "test-support"))]
-        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter();
         let result = update(&mut object.payload);
         self.note_allocation_bytes(object.owned_bytes().saturating_sub(before));
         Some(result)
@@ -1402,6 +1439,11 @@ impl TaggedHeap {
         value: TaggedValue,
         update: impl FnOnce(&mut crate::heap_types::threading::CondVarPayload) -> R,
     ) -> Option<R> {
+        if !value.is_veclike() {
+            return None;
+        }
+        let raw = (value.bits() & !crate::tagged::value::TAG_MASK) as usize;
+        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter_object(raw);
         if value.veclike_type()? != VecLikeType::CondVar {
             return None;
         }
@@ -1416,8 +1458,6 @@ impl TaggedHeap {
         // retained by the caller until this non-yielding closure returns.
         let object = unsafe { &mut *ptr };
         let before = object.owned_bytes();
-        #[cfg(any(test, debug_assertions, feature = "test-support"))]
-        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter();
         let result = update(&mut object.payload);
         self.note_allocation_bytes(object.owned_bytes().saturating_sub(before));
         Some(result)

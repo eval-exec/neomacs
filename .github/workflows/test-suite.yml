@@ -25,6 +25,7 @@ on:
           - neomacs-melpa-direct-windows-tests
           - compile-contracts
           - neovm-eval-tests
+          - neovm-doctests
           - compile-contracts-macos
           - gnu-emacs-oracle
           - gnu-emacs-oracle-macos
@@ -572,6 +573,12 @@ jobs:
           NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
           NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
           NEOVM_LIBFAKETIME_SO: ${{ steps.oracle.outputs.libfaketime }}
+        # Pool sizing, not a reservation: every test still runs concurrently,
+        # three at a time on this 3-vCPU runner. The profile's 24-slot pool
+        # put about 8 verify-mode tests (each a GNU plus a Neomacs process) on
+        # every core. minimax_advanced_ttt_full_game went from 12.2s
+        # serialized to 107.9s, and minimax_tictactoe_with_moves from 83.5s
+        # past a 360s watchdog (PR #891 runs 46144326637 and 46156792652).
         run: >-
           cargo nextest run
           --archive-file neomacs-macos-tests.tar.zst
@@ -579,14 +586,16 @@ jobs:
           --workspace-remap "$GITHUB_WORKSPACE"
           -E 'package(neovm-oracle-tests) and (test(/^oracle_backend_quit_binding::/) | test(/org_mode/) | test(/orgexport_/) | test(~process_attributes) | test(/oracle_harness/) | test(/system_info/) | test(/user_env_load_locale_state/) | test(/misc_strict_edge_semantics/) | test(/case_428/) | test(/case_444/) | test(/file_name_runtime/) | test(/file_remote_tramp/) | test(/file_ops_deep/) | test(/float_operations_comprehensive/) | test(/member_alist_semantics/) | test(/jit_flonum_semantics/) | test(/conversion_format_semantics/) | test(/merge_ordered_lists_semantics/) | test(/oracle_command_line_max_length_is_derived_from_this_editors_stack_rlimit/) | test(/file::attributes_strict_edge_semantics/) | test(/load_history_semantics/) | test(/load_suffixes_semantics/) | test(/name_case_insensitive_strict_edge_semantics/) | test(/snarf_documentation_last_writer/) | test(/^trigonometry::/) | test(/^platform_host_semantics::/) | test(/^compare::case_table::/) | test(/^oracle_divergence::divergence::coding_process::/) | test(/^oracle_divergence_combo_complex::divergence_combo_complex::case_083::/) | test(/^oracle_combination::combination::signal_processing_advanced::/) | test(/^file::acl_strict_edge_semantics::/) | test(/^inotify_public_semantics::/) | test(/^oracle_divergence::divergence::process_async_extra_runtime::/) | test(/^oracle_divergence::divergence::unicode_normalization::/) | test(/^process::wait_semantics::/) | test(/^process::pty_output_vs_exit_semantics::/) | test(/^string::comparison_comprehensive::/) | test(/^oracle_combination::combination::/))'
           --partition hash:${{ matrix.partition }}/3 --no-fail-fast
+          --test-threads num-cpus
 
   # The compile-fail contracts build only with the `contract-fixtures`
   # feature, so the default suites and the shard matrix never run them and
   # this standalone job is their home. It needs the workspace checkout, not
   # the nextest archive, and it stays out of the shard matrix. The runners go
-  # through nextest like every other test; .config/nextest.toml runs them one
-  # at a time (trybuild serializes its scratch project behind one lock) with a
-  # watchdog sized for a fixture crate build instead of a unit test.
+  # through nextest like every other test, in parallel. They queue on
+  # trybuild's single scratch-project lock, and .config/nextest.toml gives them
+  # a watchdog sized for a fixture crate build plus that queueing instead of a
+  # unit test.
   compile-contracts:
     name: compile contracts (linux x86_64)
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all' || github.event.inputs.job == 'compile-contracts' }}
@@ -702,6 +711,40 @@ jobs:
 
       - name: Run the release-native-depth mint regressions
         run: cargo nextest run -p neovm-eval --lib --features release-native-depth -E 'test(n5_release_)'
+
+  # cargo nextest does not execute doctests, so the doc-comment contracts in
+  # neovm-value, neovm-eval, and neovm-core had no CI runner (#863). Running
+  # each crate in its own `cargo test --doc` invocation avoids unifying
+  # neovm-core/neovm-eval's `[dev-dependencies]` (`neovm-value/test-support`)
+  # onto neovm-value, and scripts/ci/run-doctests.py also verifies declared
+  # `compile_fail,E0xxx` diagnostics and refuses `ignored` doctests.
+  neovm-doctests:
+    name: neovm doctests (linux x86_64)
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all' || github.event.inputs.job == 'neovm-doctests' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+    steps:
+      - *checkout
+      - *prepare_workspace_tmp
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-neovm-doctests-linux-x86_64
+          cache-shared-key: linux-x86_64-dev
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: false
+
+      - name: Self-test the doctest runner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_run_doctests.py' -v
+
+      - name: Run isolated doctests with compile_fail diagnostic verification
+        run: python3 -I scripts/ci/run-doctests.py
 
   # The same contracts on the arm64 macOS toolchain. rustc on aarch64-apple-darwin
   # orders and caps its E0277/E0599 notes differently, so the suite keeps
@@ -1078,7 +1121,7 @@ jobs:
     # The batch entry expands to four identically named jobs, one per hash
     # partition (see the matrix comment); the matrix's `partition` value is
     # what identifies a shard in the UI.  Do not suffix this name: CI
-    # watchers key per-job baselines on it (tmp/v10x/ci/ci-watch.sh), and a
+    # watchers key per-job baselines on it, and a
     # renamed job would lose its baseline.
     name: MELPA ${{ matrix.suite }} compatibility and GNU parity (linux x86_64)
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all') && ((needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success')) }}
@@ -1287,6 +1330,9 @@ jobs:
       - name: Prepare pinned display font fixtures
         run: python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
 
+      - name: Install software OpenGL runtime
+        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+
       - name: Run display stack tests
         run: |
           cargo nextest run \
@@ -1294,27 +1340,6 @@ jobs:
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \
             --workspace-remap "$GITHUB_WORKSPACE" \
-            --no-fail-fast
-
-      - name: Install software OpenGL runtime
-        run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
-
-      - name: Render with compute-less OpenGL
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          EGL_PLATFORM: surfaceless
-          MESA_GL_VERSION_OVERRIDE: "3.3"
-          MESA_GLES_VERSION_OVERRIDE: "3.0"
-          MESA_GLSL_VERSION_OVERRIDE: "330"
-          MESA_EXTENSION_OVERRIDE: -GL_ARB_compute_shader
-        run: |
-          cargo nextest run \
-            --archive-file neomacs-workspace-tests.tar.zst \
-            --extract-to "$TMPDIR/nextest" \
-            --extract-overwrite \
-            --workspace-remap "$GITHUB_WORKSPACE" \
-            --run-ignored only \
-            -E 'package(neomacs-renderer-wgpu) and test(compute_less_gl)' \
             --no-fail-fast
 
   neomacs-prefix-face-tui-parity:
@@ -1428,25 +1453,16 @@ jobs:
       - name: Prepare pinned GUI package fixtures
         run: bash scripts/ci/setup-gui-test-packages.sh
 
-      # The standalone Native display contract workflow is disabled. Keep its
-      # display-runtime scroll-input coverage in automatic CI by running it
-      # from the same archive; native_display itself is already part of
-      # package(neomacs-gui-tests).
-      #
-      # Two passes over the same archive.  The remaining serial pass holds
-      # only tests whose assertions are measurements of a live compositor:
-      # the input-to-presentation latency rows, the resize/presentation pixel
-      # rows, the calibrated Wayland font raster rows, and the display-runtime
-      # scroll-input units.  A sibling sharing the runner's cores invalidates
-      # those budgets.
-      #
-      # native_menus and the live desktop-font suites are receipt-gated and
-      # run in the bulk pass: menu input starts only after the primary
-      # surface's first presentation (no fixed settle), and the desktop-font
-      # stages wait for the observed GSettings change plus the native
-      # presentation receipt, capped only by the 60 s process timeout.  They
-      # no longer depend on a 20 s per-stage budget, so concurrency no longer
-      # turns load into a failure.
+      # Single parallel pass over the GUI test archive.  Every Linux GUI row
+      # in this pass owns a private Xvfb/Sway compositor and asserts state
+      # transitions with generous hang-avoidance caps (including stalled
+      # scroll, page-key receipts, resize presentation, Wayland font raster,
+      # native menus, live desktop fonts, and the sustained-stream state
+      # rows); none shares an exclusive desktop resource or enforces a
+      # load-sensitive latency deadline.  (The pure in-memory
+      # `neomacs-display-runtime` `scroll_input` unit tests already run in the
+      # display unit-test job above, and `native_display` is part of
+      # `package(neomacs-gui-tests)`.)
       #
       # The two `continuous_120hz_` scenarios are NOT in this pass. They are
       # calibrated performance gates: native_scrolling/budget.rs judges the
@@ -1463,24 +1479,25 @@ jobs:
       # Both scenarios passed there (2026-11-18, i9-14900K, llvmpipe median
       # 2.9-3.3 ms, tier SoftwareVulkanFast). The dispatch-only
       # scroll120-cohort workflow covers the same scenarios' analysis.
-      - name: Run serialized input and presentation-budget scenarios
-        run: |
-          cargo nextest run \
-            --archive-file neomacs-workspace-tests.tar.zst \
-            --extract-to "$TMPDIR/nextest" \
-            -E '(package(neomacs-gui-tests) and (test(~presents_while_command_is_stalled) or test(~presents_resolved_destination_while_command_is_stalled) or test(~presents_pixels_while_evaluator_is_stalled) or test(~have_confirmed_input_latency) or test(~resize_presentation::) or test(~wayland_font_raster::))) or (package(neomacs-display-runtime) and test(scroll_input))' \
-            --workspace-remap "$GITHUB_WORKSPACE" \
-            --test-threads 1 \
-            --no-fail-fast
-
+      #
+      # Any `gpu_only_` GUI row is ALSO excluded here: this runner builds
+      # Weston with `-Drenderer-gl=false` (pixman-only, no hardware GPU/EGL),
+      # which forces `QualityMode::SoftwareCompatibility` where dynamic cursor
+      # motion is disabled by policy. Excluding `~gpu_only_` keeps CI's green
+      # pass strictly scoped to what software CI actually verifies (e.g.
+      # Phase 1 geometry-hint dedup + wire receipts) so it cannot be misread
+      # as GPU-only Phase 2 cursor-motion verification. Run GPU-only rows on a
+      # hardware GPU host instead:
+      #
+      #   NEOMACS_GUI_TEST_BINARY=target/release/neomacs \
+      #     cargo nextest run -p neomacs-gui-tests -E 'test(gpu_only_)'
       - name: Run real GUI tests
         if: ${{ !cancelled() }}
         run: |
           cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
-            --extract-overwrite \
-            -E 'package(neomacs-gui-tests) and not (test(~continuous_120hz_) or test(~presents_while_command_is_stalled) or test(~presents_resolved_destination_while_command_is_stalled) or test(~presents_pixels_while_evaluator_is_stalled) or test(~have_confirmed_input_latency) or test(~resize_presentation::) or test(~wayland_font_raster::))' \
+            -E 'package(neomacs-gui-tests) and not test(~continuous_120hz_) and not test(~gpu_only_)' \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --test-threads 4 \
             --no-fail-fast

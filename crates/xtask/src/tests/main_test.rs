@@ -645,14 +645,127 @@ printf 'args=%s\nemacs=%s\nhome=%s\n' "$*" "$EMACS" "$HOME" > "$DOOM_TEST_REPORT
     assert!(!report.contains(&format!("home={}\n", caller_home.display())));
 }
 
+/// Every way a nextest config can make a test wait for pool slots: a
+/// `threads-required` on a profile or override (any value: a number, including
+/// one equal to the pool, `"num-cpus"` or `"num-test-threads"`), a
+/// `test-group` assignment, a `max-threads` key, any `[test-groups]` table
+/// (top level or per profile), or a profile with `test-threads <= 1` (nextest
+/// reads `n <= 0` as `num_cpus + n`, clamped to 1).  Parsed as TOML, so comments, spacing and
+/// inline-table overrides cannot hide a key.
+fn nextest_pool_slot_reservations(nextest: &str) -> Vec<String> {
+    const RESERVATION_KEYS: [&str; 3] = ["threads-required", "test-group", "max-threads"];
+    let config: toml::Table = toml::from_str(nextest).expect("nextest config parses as TOML");
+    let mut found = Vec::new();
+    if let Some(groups) = config.get("test-groups") {
+        found.push(format!("[test-groups] = {groups}"));
+    }
+    let Some(profiles) = config.get("profile").and_then(toml::Value::as_table) else {
+        return found;
+    };
+    for (name, profile) in profiles {
+        let Some(profile) = profile.as_table() else {
+            continue;
+        };
+        // nextest reads a non-positive count as num_cpus + n, clamped to 1, so
+        // `test-threads = -999` is as sequential as `test-threads = 1`.
+        if let Some(threads) = profile
+            .get("test-threads")
+            .and_then(toml::Value::as_integer)
+            .filter(|&n| n <= 1)
+        {
+            found.push(format!("[profile.{name}] test-threads = {threads}"));
+        }
+        if let Some(groups) = profile.get("test-groups") {
+            found.push(format!("[profile.{name}.test-groups] = {groups}"));
+        }
+        for key in RESERVATION_KEYS {
+            if let Some(value) = profile.get(key) {
+                found.push(format!("[profile.{name}] {key} = {value}"));
+            }
+        }
+        let overrides = profile
+            .get("overrides")
+            .and_then(toml::Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for entry in overrides.iter().filter_map(toml::Value::as_table) {
+            for key in RESERVATION_KEYS {
+                if let Some(value) = entry.get(key) {
+                    let filter = entry
+                        .get("filter")
+                        .map(ToString::to_string)
+                        .unwrap_or_default();
+                    found.push(format!(
+                        "[profile.{name}.overrides] {filter}: {key} = {value}"
+                    ));
+                }
+            }
+        }
+    }
+    found
+}
+
 #[test]
-fn nextest_serializes_melpa_package_processes() {
+fn nextest_never_reserves_the_whole_test_pool() {
     let nextest = include_str!(concat!(
         env!("CARGO_WORKSPACE_DIR"),
         "/.config/nextest.toml"
     ));
     assert!(nextest.contains("filter = 'package(neomacs-melpa-tests)'"));
-    assert!(nextest.contains("threads-required = \"num-test-threads\""));
+    // Every test runs in parallel: a family that is sensitive to contention
+    // must have its test fixed, not reserve pool slots (whole or numeric).
+    let reserving = nextest_pool_slot_reservations(nextest);
+    assert!(
+        reserving.is_empty(),
+        "pool-slot reservations: {reserving:?}"
+    );
+}
+
+#[test]
+fn nextest_pool_slot_guard_rejects_every_reservation_shape() {
+    let rejected = [
+        // numeric, below the pool
+        "[[profile.default.overrides]]\nfilter = 'test(a)'\nthreads-required = 4\n",
+        // numeric, equal to the pool: drains it like num-test-threads
+        "[profile.default]\ntest-threads = 24\n[[profile.default.overrides]]\nfilter = 'test(a)'\nthreads-required = 24\n",
+        "[[profile.default.overrides]]\nfilter = 'test(a)'\nthreads-required = \"num-cpus\"\n",
+        "[[profile.default.overrides]]\nfilter = 'test(a)'\nthreads-required = \"num-test-threads\"\n",
+        // a non-default profile
+        "[[profile.oracle-slow.overrides]]\nfilter = 'test(a)'\nthreads-required = 2\n",
+        // on the profile itself
+        "[profile.ci]\nthreads-required = 2\n",
+        // test groups
+        "[test-groups]\nserial = { max-threads = 1 }\n",
+        "[[profile.default.overrides]]\nfilter = 'test(a)'\ntest-group = 'serial'\n",
+        "[[profile.default.overrides]]\nfilter = 'test(a)'\nmax-threads = 1\n",
+        // a sequential profile
+        "[profile.ci]\ntest-threads = 1\n",
+        // nextest clamps num_cpus + n to 1, so these are sequential too
+        "[profile.ci]\ntest-threads = 0\n",
+        "[profile.ci]\ntest-threads = -999\n",
+        // a per-profile group table, whether or not nextest accepts it
+        "[profile.ci.test-groups]\nserial = { max-threads = 1 }\n",
+        // inline-table overrides and odd spacing
+        "[profile.default]\noverrides = [ { filter = 'test(a)', \"threads-required\"=3 } ]\n",
+    ];
+    for shape in rejected {
+        assert!(
+            !nextest_pool_slot_reservations(shape).is_empty(),
+            "guard accepted a reservation shape:\n{shape}"
+        );
+    }
+    let accepted = [
+        "[profile.default]\ntest-threads = 24\n",
+        "[profile.default]\ntest-threads = \"num-cpus\"\n",
+        "# threads-required = 4 in a comment is not a key\n[[profile.default.overrides]]\nfilter = 'test(a)'\nslow-timeout = { period = \"60s\", terminate-after = 1 }\n",
+    ];
+    for shape in accepted {
+        assert_eq!(
+            nextest_pool_slot_reservations(shape),
+            Vec::<String>::new(),
+            "guard rejected a non-reservation:\n{shape}"
+        );
+    }
 }
 
 #[test]
@@ -928,6 +1041,190 @@ fn parse_release_uses_release_bin_dir() {
     let options = parse_options(&["--release"]);
     assert_eq!(options.profile, BuildProfile::Release);
     assert_eq!(options.bin_dir, PathBuf::from("/repo/target/release"));
+}
+
+#[test]
+fn parse_release_fast_uses_release_fast_bin_dir() {
+    let options = parse_options(&["--profile", "release-fast"]);
+    assert_eq!(options.profile, BuildProfile::ReleaseFast);
+    assert_eq!(options.bin_dir, PathBuf::from("/repo/target/release-fast"));
+}
+
+#[test]
+fn parse_dev_allows_byte_compile() {
+    // `dev` may byte-compile: the penalty is hardware-dependent (measured
+    // minutes, not hours), so the pipeline warns instead of refusing.
+    let options = parse_options(&["--profile", "dev"]);
+    assert_eq!(options.profile, BuildProfile::Dev);
+    assert!(!options.no_byte_compile);
+    assert_eq!(options.bin_dir, PathBuf::from("/repo/target/debug"));
+
+    let options = parse_options(&["--profile", "dev", "--no-byte-compile"]);
+    assert_eq!(options.profile, BuildProfile::Dev);
+    assert!(options.no_byte_compile);
+    assert_eq!(options.bin_dir, PathBuf::from("/repo/target/debug"));
+}
+
+#[test]
+fn parse_debug_is_rejected_with_dev_hint() {
+    let err = FreshBuildOptions::parse(
+        PathBuf::from("/repo"),
+        ["--profile", "debug", "--no-byte-compile"]
+            .into_iter()
+            .map(OsString::from),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("--profile dev"), "{err}");
+    assert!(err.contains("release-fast"), "{err}");
+}
+
+#[test]
+fn parse_check_needs_no_profile() {
+    let options = parse_options(&["--check"]);
+    assert!(options.check);
+    assert_eq!(options.profile, BuildProfile::Release);
+    assert_eq!(options.bin_dir, PathBuf::from("/repo/target/release"));
+}
+
+#[test]
+fn parse_check_rejects_dry_run() {
+    let err = FreshBuildOptions::parse_with_env(
+        PathBuf::from("/repo"),
+        ["--check", "--dry-run"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("--check"), "{err}");
+    assert!(err.contains("--dry-run"), "{err}");
+}
+
+#[test]
+fn parse_incremental_is_the_default() {
+    let options = parse_options(&["--release"]);
+    assert_eq!(options.bootstrap_clean_mode, BootstrapCleanMode::Auto);
+    assert!(!options.no_byte_compile);
+
+    let explicit = parse_options(&["--release", "--incremental"]);
+    assert_eq!(
+        explicit.bootstrap_clean_mode,
+        BootstrapCleanMode::ExplicitIncremental
+    );
+}
+
+#[test]
+fn parse_bootstrap_clean_is_accepted() {
+    let options = parse_options(&["--release", "--bootstrap-clean"]);
+    assert_eq!(
+        options.bootstrap_clean_mode,
+        BootstrapCleanMode::ForceBootstrapClean
+    );
+    assert!(!options.no_byte_compile);
+}
+
+#[test]
+fn parse_bootstrap_clean_rejects_incremental() {
+    let err = FreshBuildOptions::parse_with_env(
+        PathBuf::from("/repo"),
+        ["--release", "--bootstrap-clean", "--incremental"]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("--bootstrap-clean"), "{err}");
+    assert!(err.contains("--incremental"), "{err}");
+}
+
+#[test]
+fn parse_incremental_rejects_no_byte_compile() {
+    let err = FreshBuildOptions::parse_with_env(
+        PathBuf::from("/repo"),
+        ["--release", "--incremental", "--no-byte-compile"]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("--incremental"), "{err}");
+    assert!(err.contains("--no-byte-compile"), "{err}");
+}
+
+#[test]
+fn bytecode_plan_defaults_to_incremental_and_opts_into_bootstrap_clean() {
+    let incremental = BytecodePlan::of(&parse_options(&["--release"]));
+    assert!(!incremental.is_bootstrap_clean());
+    assert!(incremental.bootstrap_clean_proof().is_none());
+
+    let explicit = BytecodePlan::of(&parse_options(&["--release", "--incremental"]));
+    assert!(!explicit.is_bootstrap_clean());
+
+    let bootstrap = BytecodePlan::of(&parse_options(&["--release", "--bootstrap-clean"]));
+    assert!(bootstrap.is_bootstrap_clean());
+    assert!(bootstrap.bootstrap_clean_proof().is_some());
+
+    let keep = BytecodePlan::of(&parse_options(&["--release", "--no-byte-compile"]));
+    assert!(!keep.is_bootstrap_clean());
+    assert!(keep.bootstrap_clean_proof().is_none());
+}
+
+/// GNU's `make bootstrap` removes the Info files before building
+/// (doc/misc/Makefile.in:297), so every manual is compiled again; plain `make`
+/// recompiles only what the prerequisites select.
+#[test]
+fn info_selection_follows_the_resolved_bootstrap_clean_build() {
+    use BytecodePlan::{Bootstrap, Incremental, KeepExisting};
+
+    // An incremental build, and one that keeps the bytecode.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release"]),
+            Incremental(WillRecompileLisp(()))
+        ),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--incremental"]),
+            Incremental(WillRecompileLisp(()))
+        ),
+        InfoSelection::Stale
+    );
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--no-byte-compile"]),
+            KeepExisting
+        ),
+        InfoSelection::Stale
+    );
+
+    // A build that escalated to a bootstrap-clean sweep, with no flag given.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release"]),
+            Bootstrap(WillRecompileLisp(()))
+        ),
+        InfoSelection::All
+    );
+    // One asked for with the flag.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--bootstrap-clean"]),
+            Bootstrap(WillRecompileLisp(()))
+        ),
+        InfoSelection::All
+    );
+    // The flag was asked for, whatever the bytecode plan makes of it.
+    assert_eq!(
+        info_selection(
+            &parse_options(&["--release", "--bootstrap-clean", "--no-byte-compile"]),
+            KeepExisting
+        ),
+        InfoSelection::All
+    );
 }
 
 #[test]
@@ -1238,6 +1535,616 @@ fn bytecode_rebuild_with_dependencies_follows_newer_dependency_elc() {
         &source,
         &[dependency]
     ));
+}
+
+#[test]
+fn check_reports_missing_bytecode() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::write(lisp.join("foo.el"), "(provide 'foo)\n").unwrap();
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(report.has_work());
+    assert_eq!(report.compile_main.files, vec![lisp.join("foo.el")]);
+    assert_eq!(report.compile_main.total, 2, "loadup.el + foo.el");
+}
+
+#[test]
+fn check_fresh_tree_has_no_work() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::write(lisp.join("foo.el"), "(provide 'foo)\n").unwrap();
+    write_fresh_elc(&lisp.join("foo.el"));
+
+    // A built tree has a matching v2 fresh-build stamp beside its binary;
+    // without one, default fresh-build will auto-escalate to bootstrap-clean.
+    let options = check_options(&root);
+    write_matching_bootstrap_stamp(&options);
+
+    let report = crate::rebuild_check::check(&options).unwrap();
+
+    assert!(!report.has_work(), "{report:?}");
+    assert!(!report.bootstrap_needed());
+    assert!(report.compile_main.files.is_empty());
+    assert!(report.subdirs_changed.is_empty());
+}
+
+#[test]
+fn check_propagates_rebuild_to_transitive_dependents() {
+    let (root, lisp) = check_fixture(
+        "COMPILE_FIRST =\nMAIN_FIRST =\n\
+         $(lisp)/foo.elc: $(lisp)/base.elc\n\
+         $(lisp)/bar.elc: $(lisp)/foo.elc\n",
+    );
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::write(lisp.join("base.el"), "(provide 'base)\n").unwrap();
+    fs::write(lisp.join("foo.el"), "(require 'base)\n").unwrap();
+    write_fresh_elc(&lisp.join("foo.el"));
+    fs::write(lisp.join("bar.el"), "(require 'foo)\n").unwrap();
+    write_fresh_elc(&lisp.join("bar.el"));
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    let files = &report.compile_main.files;
+
+    assert!(files.contains(&lisp.join("base.el")));
+    assert!(
+        files.contains(&lisp.join("foo.el")),
+        "a stale dependency makes foo stale"
+    );
+    assert!(
+        files.contains(&lisp.join("bar.el")),
+        "the rebuild must propagate transitively"
+    );
+}
+
+#[test]
+fn check_compile_main_dependency_rule_selects_a_fresh_compile_first_source() {
+    let (root, lisp) = check_fixture(
+        "COMPILE_FIRST = $(lisp)/emacs-lisp/foo.elc\n\
+         MAIN_FIRST =\n\
+         $(lisp)/emacs-lisp/foo.elc: $(lisp)/base.elc\n",
+    );
+    fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let foo = lisp.join("emacs-lisp/foo.el");
+    fs::write(&foo, "(require 'base)\n").unwrap();
+    let base = lisp.join("base.el");
+    fs::write(&base, "(provide 'base)\n").unwrap();
+    write_fresh_elc(&foo);
+    // base.elc newer than foo.elc: COMPILE_FIRST's mtime check skips foo,
+    // but compile-main's dependency rule selects it.
+    write_elc_newer_than(&base, &foo.with_extension("elc"));
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert_eq!(report.compile_first.total, 1);
+    assert!(
+        report.compile_first.files.is_empty(),
+        "COMPILE_FIRST only checks mtime, and foo.elc is current"
+    );
+    assert!(
+        report.compile_main.files.contains(&foo),
+        "compile-main's newer-dependency-bytecode rule must select foo"
+    );
+    assert_eq!(report.compile_main.total, 3, "loadup.el, base.el, foo.el");
+}
+
+#[test]
+fn check_keeps_a_fresh_source_when_dependency_bytecode_is_older() {
+    let (root, lisp) = check_fixture(
+        "COMPILE_FIRST = $(lisp)/emacs-lisp/foo.elc\n\
+         MAIN_FIRST =\n\
+         $(lisp)/emacs-lisp/foo.elc: $(lisp)/base.elc\n",
+    );
+    fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let foo = lisp.join("emacs-lisp/foo.el");
+    fs::write(&foo, "(require 'base)\n").unwrap();
+    let base = lisp.join("base.el");
+    fs::write(&base, "(provide 'base)\n").unwrap();
+    write_fresh_elc(&base);
+    // foo.elc newer than base.elc: nothing is out of date.
+    write_elc_newer_than(&foo, &base.with_extension("elc"));
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(
+        report.compile_first.files.is_empty() && report.compile_main.files.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_reports_a_dangling_subdirs_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let pkg = lisp.join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    symlink("missing-target", pkg.join("subdirs.el")).unwrap();
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert!(
+        report.subdirs_changed.contains(&pkg),
+        "the updater would remove the dangling link, so it is out of date: {report:?}"
+    );
+
+    update_subdirs_file(&pkg).unwrap();
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert!(
+        !report.subdirs_changed.contains(&pkg),
+        "the removed link must not be reported again: {report:?}"
+    );
+}
+
+#[test]
+fn check_reports_stale_leim_generation_and_its_bytecode() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let source = root.join("leim/CXTERM-DIC/Punct.tit");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    // Older than the output, so only the dictionary change is stale.
+    let converter = lisp.join("international/titdic-cnv.el");
+    fs::create_dir_all(converter.parent().unwrap()).unwrap();
+    fs::write(&converter, "").unwrap();
+    let output = lisp.join("leim/quail/Punct.el");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, "(provide 'Punct)\n").unwrap();
+    write_fresh_elc(&output);
+    write_file_newer_than(&source, "tit", &output);
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert_eq!(report.generated.leim, vec![output.clone()]);
+    assert_eq!(report.generated.leim_total, 1);
+    assert!(
+        report.compile_main.files.contains(&output),
+        "a regenerated .el makes its current .elc stale"
+    );
+}
+
+#[test]
+fn check_reports_a_generated_output_missing_from_the_tree() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let source = root.join("leim/CXTERM-DIC/Punct.tit");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "tit\n").unwrap();
+    let output = lisp.join("leim/quail/Punct.el");
+    // The output does not exist: generation creates it, and compile-main must
+    // then compile it even though compile_main_sources cannot see it yet.
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(report.generated.leim.contains(&output));
+    assert!(report.compile_main.files.contains(&output), "{report:?}");
+}
+
+#[test]
+fn check_reports_leim_list_when_a_dictionary_changes() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    // Both prerequisites are present and older than the list below, so the
+    // mtime rule is genuinely false before the dictionary changes.
+    let converter = lisp.join("international/titdic-cnv.el");
+    fs::create_dir_all(converter.parent().unwrap()).unwrap();
+    fs::write(&converter, "").unwrap();
+    fs::write(lisp.join("international/quail.el"), "").unwrap();
+    for rule in crate::LEIM_GENERATION_RULES {
+        for rel in rule.output_rels {
+            let output = lisp.join(rel);
+            fs::create_dir_all(output.parent().unwrap()).unwrap();
+            fs::write(&output, "").unwrap();
+        }
+    }
+    let ext = root.join("leim/leim-ext.el");
+    fs::create_dir_all(ext.parent().unwrap()).unwrap();
+    fs::write(&ext, "").unwrap();
+    let list = lisp.join("leim/leim-list.el");
+    write_file_newer_than(&list, "list", &ext);
+    // Every prerequisite is older than the list, so the mtime rule alone
+    // calls it current; the changed dictionary must still mark it stale.
+    let source = root.join("leim/CXTERM-DIC/Punct.tit");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    write_file_newer_than(&source, "tit", &lisp.join("leim/quail/Punct.el"));
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(
+        report
+            .generated
+            .leim
+            .contains(&lisp.join("leim/quail/Punct.el"))
+    );
+    assert!(report.generated.leim_list, "{report:?}");
+}
+
+#[test]
+fn check_leim_converter_is_a_prerequisite() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let source = root.join("leim/CXTERM-DIC/Punct.tit");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "tit\n").unwrap();
+    let output = lisp.join("leim/quail/Punct.el");
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(&output, "(provide 'Punct)\n").unwrap();
+    write_fresh_elc(&output);
+    let converter = lisp.join("international/titdic-cnv.el");
+    fs::create_dir_all(converter.parent().unwrap()).unwrap();
+    write_file_newer_than(&converter, "converter", &output);
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert_eq!(report.generated.leim, vec![output.clone()]);
+    assert!(
+        report.compile_main.files.contains(&output),
+        "the regenerated dictionary's bytecode is stale"
+    );
+}
+
+#[test]
+fn check_leim_list_updater_is_a_prerequisite() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let converter = lisp.join("international/titdic-cnv.el");
+    fs::create_dir_all(converter.parent().unwrap()).unwrap();
+    fs::write(&converter, "").unwrap();
+    for rule in crate::LEIM_GENERATION_RULES {
+        for rel in rule.output_rels {
+            let output = lisp.join(rel);
+            fs::create_dir_all(output.parent().unwrap()).unwrap();
+            fs::write(&output, "").unwrap();
+        }
+    }
+    let ext = root.join("leim/leim-ext.el");
+    fs::create_dir_all(ext.parent().unwrap()).unwrap();
+    fs::write(&ext, "").unwrap();
+    let list = lisp.join("leim/leim-list.el");
+    write_file_newer_than(&list, "list", &ext);
+    let quail = lisp.join("international/quail.el");
+    write_file_newer_than(&quail, "quail", &list);
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(report.generated.leim.is_empty());
+    assert!(
+        report.generated.leim_list,
+        "a newer list updater must mark the list stale"
+    );
+}
+
+#[test]
+fn loaddefs_contents_find_a_removed_source() {
+    let tempdir = tempdir();
+    fs::write(tempdir.join("present.el"), "").unwrap();
+    assert!(!loaddefs_contents_reference_missing_source(
+        ";;; Generated autoloads from present.el\n",
+        &tempdir
+    ));
+    assert!(loaddefs_contents_reference_missing_source(
+        ";;; Generated autoloads from gone.el\n",
+        &tempdir
+    ));
+    assert!(!loaddefs_contents_reference_missing_source(
+        ";;; unrelated\n",
+        &tempdir
+    ));
+}
+
+#[test]
+fn loaddefs_files_with_missing_sources_find_the_generated_file() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let pkg = lisp.join("pkg");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(pkg.join("gone.el"), "").unwrap();
+    let loaddefs = pkg.join("loaddefs.el");
+    fs::write(&loaddefs, ";;; Generated autoloads from gone.el\n").unwrap();
+
+    let options = check_options(&root);
+    let paths = pipeline_paths(&options);
+    assert!(
+        loaddefs_files_with_missing_sources(&paths)
+            .unwrap()
+            .is_empty()
+    );
+
+    fs::remove_file(pkg.join("gone.el")).unwrap();
+    let affected = loaddefs_files_with_missing_sources(&paths).unwrap();
+    assert!(affected.contains(&loaddefs), "{affected:?}");
+}
+
+/// A source can select a named output with a file-local
+/// `generated-autoload-file` or a `;;;###foo-autoload` cookie; that output is
+/// not `<dir>/loaddefs.el` (`cl-loaddefs.el`, `calc-loaddefs.el`, ...).  It
+/// records the same sections and must be scanned too.
+#[test]
+fn loaddefs_files_with_missing_sources_scan_named_secondary_outputs() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let generated = lisp.join("emacs-lisp");
+    fs::create_dir_all(&generated).unwrap();
+    fs::write(generated.join("cl-extra.el"), "").unwrap();
+    let named = generated.join("cl-loaddefs.el");
+    fs::write(&named, ";;; Generated autoloads from cl-extra.el\n").unwrap();
+
+    let options = check_options(&root);
+    let paths = pipeline_paths(&options);
+    assert!(
+        loaddefs_files_with_missing_sources(&paths)
+            .unwrap()
+            .is_empty(),
+        "a present source must not invalidate the named output"
+    );
+
+    fs::remove_file(generated.join("cl-extra.el")).unwrap();
+    let affected = loaddefs_files_with_missing_sources(&paths).unwrap();
+    assert!(affected.contains(&named), "{affected:?}");
+}
+
+/// With the primary output still present the generator stays in update mode
+/// and skips surviving sources older than it, so deleting only the affected
+/// secondary file would rebuild that file without their sections.  A missing
+/// recorded source must therefore force the full-regeneration path by
+/// removing the primary sources, while secondary seeds and bytecode stay.
+#[test]
+fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode() {
+    let repo = tempdir();
+    let lisp = repo.join("lisp");
+    fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
+    for stem in ["loaddefs", "emacs-lisp/cl-loaddefs"] {
+        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
+        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+    }
+    fs::write(lisp.join("theme-loaddefs.el"), ";; themes\n").unwrap();
+    fs::write(
+        lisp.join("emacs-lisp/cl-loaddefs.el"),
+        ";;; Generated autoloads from gone.el\n",
+    )
+    .unwrap();
+
+    let options = FreshBuildOptions {
+        repo_root: repo.clone(),
+        runtime_root: repo.clone(),
+        bin_dir: repo.join("target/release"),
+        profile: BuildProfile::Release,
+        production_capabilities: ProductionCapabilities::for_host().unwrap(),
+        cargo_jobs: CargoJobBudget::Inherit,
+        dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::Auto,
+        native_comp: false,
+        skip_build: false,
+        no_byte_compile: false,
+        features: Vec::new(),
+        aot_preload: AotPreloadMode::Disabled,
+    };
+    let paths = PipelinePaths {
+        lisp_root: lisp.clone(),
+        ..pipeline_paths(&options)
+    };
+    let plan = BytecodePlan::of(&options);
+
+    remove_primary_loaddefs_for_regeneration(
+        plan,
+        &options,
+        &paths,
+        &lisp.join("loaddefs.el"),
+        &lisp.join("theme-loaddefs.el"),
+    )
+    .unwrap();
+
+    assert!(
+        !lisp.join("loaddefs.el").exists(),
+        "the primary source must go so the generator stops updating in place"
+    );
+    assert!(!lisp.join("theme-loaddefs.el").exists());
+    assert!(
+        lisp.join("emacs-lisp/cl-loaddefs.el").is_file(),
+        "secondary outputs must remain loadable seeds during the scrape"
+    );
+    assert!(
+        lisp.join("loaddefs.elc").is_file(),
+        "incremental mode never deletes bytecode it did not prove stale"
+    );
+    fs::remove_dir_all(&repo).ok();
+}
+
+/// An output that receives no surviving definitions is never rewritten by the
+/// generator (it groups collected definitions by output file), so its section
+/// for the deleted source would survive the full regeneration.  The
+/// post-generation sweep must remove it while keeping healthy outputs.
+#[test]
+fn incremental_cleanup_removes_secondary_outputs_still_recording_a_removed_source() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let generated = lisp.join("emacs-lisp");
+    fs::create_dir_all(&generated).unwrap();
+    fs::write(generated.join("live.el"), "").unwrap();
+    let healthy = generated.join("cl-loaddefs.el");
+    fs::write(&healthy, ";;; Generated autoloads from live.el\n").unwrap();
+    let orphaned = lisp.join("calc/calc-loaddefs.el");
+    fs::create_dir_all(orphaned.parent().unwrap()).unwrap();
+    fs::write(&orphaned, ";;; Generated autoloads from gone.el\n").unwrap();
+
+    let mut options = check_options(&root);
+    options.check = false;
+    assert_eq!(
+        options.bootstrap_clean_mode,
+        BootstrapCleanMode::Auto,
+        "auto-escalating incremental is the default"
+    );
+    let paths = pipeline_paths(&options);
+
+    remove_loaddefs_outputs_still_recording_a_removed_source(
+        BytecodePlan::of(&options),
+        &options,
+        &paths,
+    )
+    .unwrap();
+
+    assert!(
+        !orphaned.exists(),
+        "an output with no surviving definitions keeps its stale section \
+         unless the sweep removes it"
+    );
+    assert!(
+        healthy.is_file(),
+        "an output that still records present sources must stay"
+    );
+}
+
+#[test]
+fn leim_list_generation_prefers_newer_sources_before_loading_quail() {
+    let args = leim_list_generation_args(Path::new("lisp/leim"));
+    let prefer_newer = args
+        .iter()
+        .position(|arg| arg == "(setq load-prefer-newer t)")
+        .expect("the updater must not load a stale quail.elc");
+    let load_quail = args
+        .iter()
+        .position(|arg| arg == "international/quail")
+        .unwrap();
+    assert!(
+        prefer_newer < load_quail,
+        "load-prefer-newer must be set before quail is loaded"
+    );
+}
+
+/// The updater saves `leim-list.el` before returning, so a failed step can
+/// leave a file that mtime-passes as current and skips the leim-ext.el
+/// append on the next incremental run.  The failure must remove it.
+#[cfg(unix)]
+#[test]
+fn failed_leim_list_generation_removes_the_partial_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = tempdir();
+    let lisp = repo.join("lisp");
+    fs::create_dir_all(lisp.join("leim")).unwrap();
+    fs::create_dir_all(repo.join("leim")).unwrap();
+    fs::write(repo.join("leim/leim-ext.el"), "").unwrap();
+
+    let bin_dir = repo.join("target/release");
+    fs::create_dir_all(&bin_dir).unwrap();
+    let bootstrap = bin_dir.join("bootstrap-neomacs");
+    fs::write(
+        &bootstrap,
+        "#!/bin/sh\necho partial > lisp/leim/leim-list.el\nexit 3\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let options = FreshBuildOptions {
+        repo_root: repo.clone(),
+        runtime_root: repo.clone(),
+        bin_dir,
+        profile: BuildProfile::Release,
+        production_capabilities: ProductionCapabilities::for_host().unwrap(),
+        cargo_jobs: CargoJobBudget::Inherit,
+        dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::Auto,
+        native_comp: false,
+        skip_build: false,
+        no_byte_compile: false,
+        features: Vec::new(),
+        aot_preload: AotPreloadMode::Disabled,
+    };
+    let paths = pipeline_paths(&options);
+
+    run_leim_list_generation(&options, &paths, &[]).expect_err("the step must fail");
+    assert!(
+        !lisp.join("leim/leim-list.el").exists(),
+        "a failed update left a partial list that would pass an mtime check"
+    );
+    fs::remove_dir_all(&repo).ok();
+}
+
+#[test]
+fn check_custom_finder_follows_gnu_file_presence() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::write(lisp.join("cus-dep.el"), "").unwrap();
+    fs::write(lisp.join("finder.el"), "").unwrap();
+    fs::write(lisp.join("cus-load.el"), "").unwrap();
+    fs::write(lisp.join("finder-inf.el"), "").unwrap();
+
+    let options = check_options(&root);
+    let paths = pipeline_paths(&options);
+    // GNU's cus-load.el and finder-inf.el rules have no prerequisites: a
+    // completed tree is up to date, and only a missing output regenerates.
+    assert!(
+        custom_dependencies_generation_job(&paths)
+            .unwrap()
+            .is_none()
+    );
+    assert!(finder_data_generation_job(&paths).unwrap().is_none());
+    let report = crate::rebuild_check::check(&options).unwrap();
+    assert!(report.generated.custom_finder.is_empty(), "{report:?}");
+
+    fs::remove_file(lisp.join("cus-load.el")).unwrap();
+    assert!(
+        custom_dependencies_generation_job(&paths)
+            .unwrap()
+            .is_some()
+    );
+    let report = crate::rebuild_check::check(&options).unwrap();
+    assert_eq!(report.generated.custom_finder, vec!["cus-load.el"]);
+}
+
+#[test]
+fn check_reports_stale_semantic_grammar() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let grammar = lisp.join("cedet/semantic/bovine/grammar.el");
+    fs::create_dir_all(grammar.parent().unwrap()).unwrap();
+    fs::write(&grammar, "(provide 'grammar)\n").unwrap();
+    let output = lisp.join("cedet/semantic/bovine/c-by.el");
+    fs::write(&output, "(provide 'c-by)\n").unwrap();
+    let source = root.join("admin/grammars/c.by");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    write_file_newer_than(&source, "grammar", &output);
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert_eq!(report.generated.semantic, vec![output]);
+    assert_eq!(report.generated.semantic_total, 1);
+}
+
+#[test]
+fn check_reports_leim_list_regeneration() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let leim_ext = root.join("leim/leim-ext.el");
+    fs::create_dir_all(leim_ext.parent().unwrap()).unwrap();
+    fs::write(&leim_ext, "").unwrap();
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+
+    assert!(report.generated.leim_list);
+}
+
+#[test]
+fn check_reports_subdirs_drift_and_round_trips_through_update() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::create_dir_all(lisp.join("pkg")).unwrap();
+
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert_eq!(report.subdirs_changed, vec![lisp.clone()]);
+    assert_eq!(report.subdirs_total, 2, "lisp and lisp/pkg are scanned");
+
+    update_subdirs_file(&lisp).unwrap();
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert!(
+        report.subdirs_changed.is_empty(),
+        "a freshly generated subdirs.el must be up to date"
+    );
 }
 
 #[test]
@@ -2422,6 +3329,8 @@ fn generated_unidata_source_files_match_gnu_gen_clean_shape() {
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
         cargo_jobs: CargoJobBudget::Inherit,
         dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::Auto,
         native_comp: false,
         skip_build: false,
         no_byte_compile: false,
@@ -2841,6 +3750,46 @@ fn motion_parity_audit_stamps_the_frame_and_the_window_height() {
     );
 }
 
+/// A minimal Lisp tree for `--check`: `lisp/Makefile.in`, `lisp/loadup.el`,
+/// and whatever sources the test adds under `lisp/`.
+fn check_fixture(makefile: &str) -> (PathBuf, PathBuf) {
+    let root = tempdir();
+    let lisp = root.join("lisp");
+    fs::create_dir_all(&lisp).unwrap();
+    fs::write(lisp.join("Makefile.in"), makefile).unwrap();
+    fs::write(lisp.join("loadup.el"), "").unwrap();
+    (root, lisp)
+}
+
+fn check_options(root: &Path) -> FreshBuildOptions {
+    FreshBuildOptions::parse_with_env(
+        root.to_path_buf(),
+        ["--check"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap()
+}
+
+fn write_fresh_elc(source: &Path) {
+    write_elc_newer_than(source, source);
+}
+
+fn write_file_newer_than(path: &Path, contents: &str, older: &Path) {
+    let older_mtime = fs::metadata(older).unwrap().modified().unwrap();
+    for attempt in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(path, format!("{contents} {attempt}\n")).unwrap();
+        if fs::metadata(path).unwrap().modified().unwrap() > older_mtime {
+            return;
+        }
+    }
+    panic!(
+        "{} did not become newer than {}",
+        path.display(),
+        older.display()
+    );
+}
+
 fn tempdir() -> PathBuf {
     let dir = repository_root().join("tmp").join(format!(
         "xtask-tests-{}-{}",
@@ -3092,6 +4041,8 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
         cargo_jobs: CargoJobBudget::Inherit,
         dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::Auto,
         native_comp: false,
         skip_build: false,
         no_byte_compile: true,
@@ -3153,6 +4104,8 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
         cargo_jobs: CargoJobBudget::Inherit,
         dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::ForceBootstrapClean,
         native_comp: false,
         skip_build: false,
         no_byte_compile: false,
@@ -3216,6 +4169,8 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
         cargo_jobs: CargoJobBudget::Inherit,
         dry_run: false,
+        check: false,
+        bootstrap_clean_mode: BootstrapCleanMode::ForceBootstrapClean,
         native_comp: false,
         skip_build: false,
         no_byte_compile: false,
@@ -3513,4 +4468,935 @@ fn motion_parity_delta_scores_a_fixed_probe_as_fixed() {
             && combined.contains("[frame 80x23]"),
         "the delta must report the fix, the zero, and the frame:\n{combined}"
     );
+}
+
+fn write_matching_bootstrap_stamp(options: &FreshBuildOptions) {
+    let paths = pipeline_paths(options);
+    fs::create_dir_all(paths.final_bin.parent().unwrap()).unwrap();
+    if !paths.final_bin.exists() {
+        fs::write(&paths.final_bin, b"fake neomacs binary\n").unwrap();
+    }
+    let fingerprint = bootstrap_inputs::compute_fingerprint(options, &paths).unwrap();
+    neomacs_test_env::fresh_build_stamp::write_stamp_with_bootstrap_inputs(
+        &paths.final_bin,
+        &paths.lisp_root,
+        &fingerprint,
+    )
+    .unwrap();
+}
+
+/// Build a hermetic repo fixture with NO `.git` directory, fresh Lisp bytecode,
+/// generated outputs, bootstrap-sensitive Rust/reference inputs, and a matching
+/// `v2` fresh-build stamp.
+fn bootstrap_escalation_fixture() -> (PathBuf, PathBuf, FreshBuildOptions, PipelinePaths) {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    fs::write(lisp.join("leaf.el"), "(provide 'leaf)\n").unwrap();
+    write_fresh_elc(&lisp.join("leaf.el"));
+    fs::write(
+        lisp.join("cus-load.el"),
+        ";; generated custom -*- no-byte-compile: t -*-\n",
+    )
+    .unwrap();
+    fs::write(
+        lisp.join("finder-inf.el"),
+        ";; generated finder -*- no-byte-compile: t -*-\n",
+    )
+    .unwrap();
+    fs::create_dir_all(lisp.join("leim/quail")).unwrap();
+    fs::write(lisp.join("leim/quail/Punct.el"), ";; generated leim\n").unwrap();
+    write_fresh_elc(&lisp.join("leim/quail/Punct.el"));
+    fs::write(
+        lisp.join("leim/leim-list.el"),
+        ";; generated leim list -*- no-byte-compile: t -*-\n",
+    )
+    .unwrap();
+    fs::create_dir_all(lisp.join("cedet/semantic/bovine")).unwrap();
+    fs::write(
+        lisp.join("cedet/semantic/bovine/c-by.el"),
+        ";; generated semantic\n",
+    )
+    .unwrap();
+    write_fresh_elc(&lisp.join("cedet/semantic/bovine/c-by.el"));
+
+    // Bootstrap-sensitive Rust inputs across xtask, build.rs, pdump, and *generated*.rs.
+    let xtask_src = root.join("crates/xtask/src/main.rs");
+    fs::create_dir_all(xtask_src.parent().unwrap()).unwrap();
+    fs::write(&xtask_src, "// xtask generator v1\n").unwrap();
+
+    let core_build_rs = root.join("crates/neovm-core/build.rs");
+    fs::create_dir_all(core_build_rs.parent().unwrap()).unwrap();
+    fs::write(&core_build_rs, "// neovm-core build.rs v1\n").unwrap();
+
+    let pdump_src = root.join("crates/neovm-eval/src/emacs_core/runtime/pdump/mod.rs");
+    fs::create_dir_all(pdump_src.parent().unwrap()).unwrap();
+    fs::write(&pdump_src, "// pdump v1\n").unwrap();
+
+    let generated_rs = root.join("crates/neovm-eval/src/upper_subrs.generated.rs");
+    fs::create_dir_all(generated_rs.parent().unwrap()).unwrap();
+    fs::write(&generated_rs, "// upper subrs v1\n").unwrap();
+
+    // Reference inputs read by the generators.
+    let leim_ext = root.join("leim/leim-ext.el");
+    fs::create_dir_all(leim_ext.parent().unwrap()).unwrap();
+    fs::write(&leim_ext, ";; leim ext v1\n").unwrap();
+
+    let grammar = root.join("admin/grammars/c.by");
+    fs::create_dir_all(grammar.parent().unwrap()).unwrap();
+    fs::write(&grammar, ";; c.by v1\n").unwrap();
+
+    let cus_dep = lisp.join("cus-dep.el");
+    fs::write(&cus_dep, ";; cus-dep v1\n").unwrap();
+    write_fresh_elc(&cus_dep);
+
+    let unidata_src = root.join("admin/unidata/UnicodeData.txt");
+    fs::create_dir_all(unidata_src.parent().unwrap()).unwrap();
+    fs::write(&unidata_src, "0041;LATIN CAPITAL LETTER A\n").unwrap();
+
+    let options = FreshBuildOptions::parse_with_env(
+        root.clone(),
+        ["--release"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let paths = pipeline_paths(&options);
+    assert!(
+        !root.join(".git").exists(),
+        "escalation must work without a .git directory"
+    );
+    write_matching_bootstrap_stamp(&options);
+    (root, lisp, options, paths)
+}
+
+#[test]
+fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
+    let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
+    write_fresh_elc(&lisp.join("loadup.el"));
+    let xtask_src = root.join("crates/xtask/src/main.rs");
+    fs::create_dir_all(xtask_src.parent().unwrap()).unwrap();
+    fs::write(&xtask_src, "// generator v1\n").unwrap();
+
+    let options = check_options(&root);
+    // Missing stamp on an otherwise fresh Lisp tree must report work needed
+    // because a default fresh-build will auto-escalate to bootstrap-clean.
+    let missing_report = crate::rebuild_check::check(&options).unwrap();
+    assert!(
+        missing_report.has_work(),
+        "missing fresh-build stamp must report bootstrap work needed"
+    );
+    assert!(missing_report.bootstrap_needed());
+    assert!(matches!(
+        missing_report.bootstrap_drift,
+        bootstrap_inputs::BootstrapInputDrift::StampMissing { .. }
+    ));
+
+    // Once stamped, --check settles to up-to-date.
+    write_matching_bootstrap_stamp(&options);
+    let clean_report = crate::rebuild_check::check(&options).unwrap();
+    assert!(!clean_report.has_work(), "{clean_report:?}");
+    assert!(!clean_report.bootstrap_needed());
+
+    // Mutate a bootstrap-sensitive Rust input -> --check reports bootstrap
+    // needed and names the drifted path.
+    fs::write(&xtask_src, "// generator v2\n").unwrap();
+    let drifted_report = crate::rebuild_check::check(&options).unwrap();
+    assert!(drifted_report.has_work());
+    assert!(drifted_report.bootstrap_needed());
+    assert_eq!(
+        drifted_report.bootstrap_drift.changed_paths(),
+        &["crates/xtask/src/main.rs".to_string()]
+    );
+    let summary = drifted_report
+        .bootstrap_drift
+        .drift_summary(&root)
+        .expect("drift summary");
+    assert!(
+        summary.contains("inputs drifted") && summary.contains("crates/xtask/src/main.rs"),
+        "{summary}"
+    );
+
+    // Explicit --incremental --check reflects the opt-out (does not report
+    // bootstrap work when Lisp artifacts themselves are fresh).
+    let inc_check_options = FreshBuildOptions::parse_with_env(
+        root.clone(),
+        ["--check", "--incremental"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let opt_out_report = crate::rebuild_check::check(&inc_check_options).unwrap();
+    assert!(!opt_out_report.bootstrap_needed());
+    assert!(!opt_out_report.has_work(), "{opt_out_report:?}");
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// TDD case (1): changing any bootstrap-sensitive Rust or reference input on
+/// an incremental tree promotes default `fresh-build` to `Bootstrap`, performs
+/// the full clean sweep, and updates the stamp so the next run settles back to
+/// `Incremental`.
+#[test]
+fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_settles() {
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+
+    for (rel, updated) in [
+        ("crates/xtask/src/main.rs", "// xtask generator v2\n"),
+        ("crates/neovm-core/build.rs", "// neovm-core build.rs v2\n"),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/pdump/mod.rs",
+            "// pdump v2\n",
+        ),
+        (
+            "crates/neovm-eval/src/upper_subrs.generated.rs",
+            "// upper subrs v2\n",
+        ),
+        ("leim/leim-ext.el", ";; leim ext v2\n"),
+        ("admin/grammars/c.by", ";; c.by v2\n"),
+        ("lisp/cus-dep.el", ";; cus-dep v2\n"),
+    ] {
+        // Restore generated artifacts before each sub-case so we prove the
+        // clean sweep removes them again on each drift class.
+        write_fresh_elc(&lisp.join("leaf.el"));
+        fs::write(lisp.join("cus-load.el"), ";; generated custom\n").unwrap();
+        fs::write(lisp.join("leim/quail/Punct.el"), ";; generated leim\n").unwrap();
+        fs::write(
+            lisp.join("cedet/semantic/bovine/c-by.el"),
+            ";; generated semantic\n",
+        )
+        .unwrap();
+
+        fs::write(root.join(rel), updated).unwrap();
+
+        let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+        assert!(
+            plan.is_bootstrap_clean(),
+            "editing {rel} must auto-escalate default fresh-build to Bootstrap"
+        );
+        match &resolution.decision {
+            BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
+                assert_eq!(drift.changed_paths(), &[rel.to_string()]);
+                let reason = drift.escalation_reason(&root).unwrap();
+                assert!(
+                    reason.contains("auto-escalated to bootstrap-clean:")
+                        && reason.contains(rel)
+                        && reason.contains("changed since last stamp"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected AutoEscalatedBootstrapClean for {rel}, got {other:?}"),
+        }
+
+        // The bootstrap-clean sweep removes existing bytecode and generated
+        // Lisp sources before regeneration.
+        apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
+        assert!(
+            !lisp.join("leaf.elc").exists(),
+            "escalated bootstrap sweep must delete existing .elc ({rel})"
+        );
+        assert!(!lisp.join("cus-load.el").exists());
+        assert!(!lisp.join("leim/quail/Punct.el").exists());
+        assert!(!lisp.join("cedet/semantic/bovine/c-by.el").exists());
+
+        // Writing the final stamp updates the recorded fingerprint so a
+        // subsequent default run settles back to Incremental.
+        finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+        let (next_plan, next_resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+        assert!(
+            !next_plan.is_bootstrap_clean(),
+            "after stamp update, the next default run must settle back to Incremental ({rel})"
+        );
+        assert_eq!(
+            next_resolution.decision,
+            BootstrapPlanDecision::IncrementalClean
+        );
+    }
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// TDD case (2): a pure leaf `lisp/*.el` edit does NOT escalate to Bootstrap
+/// (stays Incremental and keeps unrelated `.elc` and generated sources intact),
+/// and build-generated outputs inside `admin/unidata/` do not cause false drift.
+#[test]
+fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+
+    // Mutate a leaf Lisp source (and create build-generated outputs inside
+    // admin/unidata that fresh-build itself writes during a run).
+    write_file_newer_than(
+        &lisp.join("leaf.el"),
+        "(provide 'leaf) ;; edited",
+        &lisp.join("leaf.elc"),
+    );
+    fs::write(root.join("admin/unidata/unidata.txt"), "generated\n").unwrap();
+    fs::write(root.join("admin/unidata/unidata-gen.elc"), ";ELC\n").unwrap();
+
+    let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(
+        !plan.is_bootstrap_clean(),
+        "a leaf lisp/*.el edit must stay Incremental"
+    );
+    assert_eq!(resolution.decision, BootstrapPlanDecision::IncrementalClean);
+
+    // Incremental sweep leaves existing .elc and generated sources untouched.
+    apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
+    assert!(lisp.join("loadup.elc").is_file());
+    assert!(lisp.join("cus-load.el").is_file());
+    assert!(lisp.join("leim/quail/Punct.el").is_file());
+
+    // --check agrees: no bootstrap needed, only leaf.el needs byte-compilation.
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert!(!report.bootstrap_needed());
+    assert_eq!(report.compile_main.files, vec![lisp.join("leaf.el")]);
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// TDD case (3): a missing stamp or an unreadable (legacy/unknown-header) stamp
+/// escalates once and then settles back to Incremental once a valid stamp is
+/// written.
+#[test]
+fn missing_or_legacy_stamp_escalates_once_then_settles() {
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+
+    // Case 3a: stamp missing.
+    fs::remove_file(neomacs_test_env::fresh_build_stamp::stamp_path(
+        &paths.final_bin,
+    ))
+    .unwrap();
+    let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(plan.is_bootstrap_clean());
+    assert!(matches!(
+        resolution.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::StampMissing { .. }
+        )
+    ));
+    apply_bootstrap_clean_sweep(plan, &options, &paths).unwrap();
+    assert!(!lisp.join("leaf.elc").exists());
+
+    finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+    let (settled_plan, settled_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(!settled_plan.is_bootstrap_clean());
+    assert_eq!(
+        settled_res.decision,
+        BootstrapPlanDecision::IncrementalClean
+    );
+
+    // Case 3b: a legacy/unknown stamp header is unreadable, so it escalates.
+    fs::write(
+        neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin),
+        "NEOMACS-FRESH-BUILD-STAMP v1\nbinary_sha256 00\nlisp_manifest_sha256 00\nlisp_files 0\n",
+    )
+    .unwrap();
+    let (v1_plan, v1_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(v1_plan.is_bootstrap_clean());
+    assert!(matches!(
+        v1_res.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::StampUnreadable { .. }
+        )
+    ));
+    finalize_fresh_build_stamp(&paths, &v1_res).unwrap();
+    let (settled_plan, settled_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(!settled_plan.is_bootstrap_clean());
+    assert_eq!(
+        settled_res.decision,
+        BootstrapPlanDecision::IncrementalClean
+    );
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Explicit `--incremental` opts out of auto-escalation when bootstrap inputs
+/// drifted, keeps existing outputs, and preserves the prior stamp fingerprint
+/// so the next default run still sees the un-bootstrapped drift.
+#[test]
+fn explicit_incremental_honors_opt_out_without_clearing_drift() {
+    let (root, lisp, auto_options, paths) = bootstrap_escalation_fixture();
+    let inc_options = FreshBuildOptions::parse_with_env(
+        root.clone(),
+        ["--release", "--incremental"]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+
+    fs::write(root.join("crates/xtask/src/main.rs"), "// drifted\n").unwrap();
+
+    let (plan, resolution) = resolve_bootstrap_plan(&inc_options, &paths).unwrap();
+    assert!(
+        !plan.is_bootstrap_clean(),
+        "--incremental must honor explicit opt-out"
+    );
+    assert!(matches!(
+        resolution.decision,
+        BootstrapPlanDecision::ExplicitIncrementalOptOut(
+            bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
+        )
+    ));
+    apply_bootstrap_clean_sweep(plan, &inc_options, &paths).unwrap();
+    assert!(
+        lisp.join("leaf.elc").is_file(),
+        "--incremental opt-out must keep existing bytecode"
+    );
+
+    // Finalizing the stamp after an opt-out must preserve the old bootstrap
+    // fingerprint so the next default run still escalates.
+    finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+    let (next_auto_plan, next_auto_res) = resolve_bootstrap_plan(&auto_options, &paths).unwrap();
+    assert!(
+        next_auto_plan.is_bootstrap_clean(),
+        "an --incremental opt-out must not silently mark drifted bootstrap inputs clean"
+    );
+    assert!(matches!(
+        next_auto_res.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
+        )
+    ));
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r3 Finding #1 (RED before fix): editing a COMPILE_FIRST byte-compiler file
+/// declared in lisp/Makefile.in must auto-escalate default fresh-build to
+/// Bootstrap and report bootstrap needed in --check.
+#[test]
+fn compile_first_byte_compiler_edit_auto_escalates() {
+    let (root, lisp) = check_fixture(
+        "COMPILE_FIRST = $(lisp)/emacs-lisp/macroexp.elc \\\n\
+         \t$(lisp)/emacs-lisp/bytecomp.elc\n\
+         MAIN_FIRST =\n",
+    );
+    fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
+    write_fresh_elc(&lisp.join("loadup.el"));
+    for name in ["emacs-lisp/macroexp.el", "emacs-lisp/bytecomp.el"] {
+        fs::write(lisp.join(name), ";; compiler v1\n").unwrap();
+        write_fresh_elc(&lisp.join(name));
+    }
+    let options = FreshBuildOptions::parse_with_env(
+        root.clone(),
+        ["--release"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let paths = pipeline_paths(&options);
+    write_matching_bootstrap_stamp(&options);
+
+    fs::write(lisp.join("emacs-lisp/bytecomp.el"), ";; compiler v2\n").unwrap();
+
+    let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(
+        plan.is_bootstrap_clean(),
+        "editing COMPILE_FIRST bytecomp.el must auto-escalate to Bootstrap"
+    );
+    assert_eq!(
+        match &resolution.decision {
+            BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => drift.changed_paths(),
+            other => panic!("expected AutoEscalatedBootstrapClean, got {other:?}"),
+        },
+        &["lisp/emacs-lisp/bytecomp.el".to_string()]
+    );
+    let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+    assert!(report.bootstrap_needed());
+    assert!(report.has_work());
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r3 Finding #2 (RED before fix): editing crates/xtask/compile-deps.el or
+/// crates/xtask/Cargo.toml must auto-escalate default fresh-build to Bootstrap.
+#[test]
+fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
+    let (root, _lisp, options, paths) = bootstrap_escalation_fixture();
+    fs::write(root.join("crates/xtask/compile-deps.el"), ";; deps v1\n").unwrap();
+    fs::write(
+        root.join("crates/xtask/Cargo.toml"),
+        "[package]\nname = \"xtask\"\n",
+    )
+    .unwrap();
+    write_matching_bootstrap_stamp(&options);
+
+    for (rel, updated) in [
+        ("crates/xtask/compile-deps.el", ";; deps v2\n"),
+        (
+            "crates/xtask/Cargo.toml",
+            "[package]\nname = \"xtask\"\nversion = \"0.0.22\"\n",
+        ),
+    ] {
+        fs::write(root.join(rel), updated).unwrap();
+        let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+        assert!(
+            plan.is_bootstrap_clean(),
+            "editing {rel} must auto-escalate to Bootstrap"
+        );
+        match &resolution.decision {
+            BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
+                assert_eq!(drift.changed_paths(), &[rel.to_string()]);
+            }
+            other => panic!("expected AutoEscalatedBootstrapClean for {rel}, got {other:?}"),
+        }
+        let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+        assert!(report.bootstrap_needed(), "--check must report {rel} drift");
+        finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+    }
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r3 Findings #3, #5, and Item 8 (RED before fix): direct Lisp generator
+/// modules, outer dump-path Rust sources, and non-generated preloaded core
+/// Lisp files must auto-escalate, while generated preloaded outputs never
+/// trigger self-drift.
+#[test]
+fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate() {
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+    fs::write(
+        lisp.join("loadup.el"),
+        "(load \"subr\")\n(load \"international/cp51932\")\n(load \"international/charprop\")\n",
+    )
+    .unwrap();
+    write_fresh_elc(&lisp.join("loadup.el"));
+
+    let watched = [
+        ("lisp/cedet/semantic/grammar.el", ";; semantic grammar v1\n"),
+        ("lisp/cedet/semantic/grm-wy-boot.el", ";; grm-wy-boot v1\n"),
+        ("lisp/emacs-lisp/generate-lisp-file.el", ";; gen v1\n"),
+        ("lisp/emacs-lisp/lisp-mnt.el", ";; lisp-mnt v1\n"),
+        ("lisp/international/emoji.el", ";; emoji v1\n"),
+        ("lisp/subr.el", ";; subr v1\n"),
+        ("lisp/emacs-lisp/cl-macs.el", ";; cl-macs v1\n"),
+        ("lisp/emacs-lisp/rx.el", ";; rx v1\n"),
+        (
+            "crates/neovm-core/src/emacs_core/commands/system_entries/mod.rs",
+            "// dump-emacs-portable v1\n",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/jit/aot.rs",
+            "// aot preload v1\n",
+        ),
+    ];
+    for (rel, content) in watched {
+        let full = root.join(rel);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(&full, content).unwrap();
+    }
+    write_matching_bootstrap_stamp(&options);
+
+    // Generated outputs named in loadup.el must NOT cause self-drift when
+    // created or rewritten during a build.
+    fs::create_dir_all(lisp.join("international")).unwrap();
+    fs::write(lisp.join("loaddefs.el"), ";; generated loaddefs\n").unwrap();
+    fs::write(lisp.join("international/cp51932.el"), ";; gen cp51932\n").unwrap();
+    fs::write(lisp.join("international/charprop.el"), ";; gen charprop\n").unwrap();
+    let (plan, res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(
+        !plan.is_bootstrap_clean(),
+        "generated preloaded outputs must not cause self-drift: {:?}",
+        res.decision
+    );
+
+    for (rel, initial) in watched {
+        fs::write(root.join(rel), format!("{initial};; edited\n")).unwrap();
+        let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+        assert!(
+            plan.is_bootstrap_clean(),
+            "editing {rel} must auto-escalate to Bootstrap"
+        );
+        match &resolution.decision {
+            BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
+                assert_eq!(drift.changed_paths(), &[rel.to_string()]);
+            }
+            other => panic!("expected AutoEscalatedBootstrapClean for {rel}, got {other:?}"),
+        }
+        finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+    }
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r3 Finding #4 (RED before fix): an escalated or explicit Bootstrap plan
+/// must force `admin/unidata/` regeneration (unidata.txt, unidata-gen.elc,
+/// uni-*.el, charprop.el, and extra unidata files) even when all existing
+/// outputs have newer mtimes than the inputs (e.g. after git checkout/revert
+/// or rsync -a).
+#[cfg(unix)]
+#[test]
+fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+    let admin = root.join("admin/unidata");
+    let intl = lisp.join("international");
+    fs::create_dir_all(&admin).unwrap();
+    fs::create_dir_all(&intl).unwrap();
+
+    // Minimal unidata-gen.el declaring one uni-name.el target (must start its
+    // own line to match unidata_generated_lisp_file_names_from_str).
+    fs::write(
+        admin.join("unidata-gen.el"),
+        "(defconst unidata-gen-table\n  '(\n    (\"uni-name.el\" name)\n    (\"uni-category.el\" category)))\n",
+    )
+    .unwrap();
+    for input in [
+        "UnicodeData.txt",
+        "BidiMirroring.txt",
+        "BidiBrackets.txt",
+        "emoji-test.txt",
+        "Scripts.txt",
+        "ScriptExtensions.txt",
+        "PropertyValueAliases.txt",
+        "confusables.txt",
+        "IdnaMappingTable.txt",
+    ] {
+        fs::write(admin.join(input), format!("input {input}\n")).unwrap();
+    }
+    fs::write(intl.join("emoji.el"), ";; emoji\n").unwrap();
+
+    // Create ALL outputs with timestamps strictly NEWER than every input so
+    // an mtime-only check considers every unidata output up to date.
+    let sentinel_input = admin.join("IdnaMappingTable.txt");
+    write_file_newer_than(
+        &admin.join("unidata.txt"),
+        "STALE_UNIDATA_TXT",
+        &sentinel_input,
+    );
+    write_file_newer_than(&admin.join("unidata-gen.elc"), "STALE_ELC", &sentinel_input);
+    for out in [
+        "uni-name.el",
+        "uni-category.el",
+        "charprop.el",
+        "emoji-labels.el",
+        "uni-scripts.el",
+        "uni-confusable.el",
+        "idna-mapping.el",
+    ] {
+        write_file_newer_than(&intl.join(out), ";; stale", &sentinel_input);
+    }
+
+    // Install a stub bootstrap-neomacs that logs invocations and writes
+    // markers to outputs.
+    let log_file = root.join("bootstrap-calls.log");
+    fs::create_dir_all(paths.bootstrap.parent().unwrap()).unwrap();
+    fs::write(
+        &paths.bootstrap,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> \"{}\"\n\
+             case \"$*\" in\n\
+               *batch-byte-compile*) printf 'RECOMPILED_ELC\\n' > \"{}/unidata-gen.elc\" ;;\n\
+               *unidata-gen-file*) printf ';; fresh unifile\\n' > \"${{10}}\" ;;\n\
+               *unidata-gen-charprop*) printf ';; fresh charprop\\n' > \"${{10}}\" ;;\n\
+               *emoji--generate-file*) printf ';; fresh emoji\\n' > \"$8\" ;;\n\
+               *unidata-gen-scripts*) printf ';; fresh scripts\\n' > \"${{10}}\" ;;\n\
+               *unidata-gen-confusable*) printf ';; fresh confusable\\n' > \"${{10}}\" ;;\n\
+               *unidata-gen-idna-mapping*) printf ';; fresh idna\\n' > \"${{10}}\" ;;\n\
+             esac\n\
+             exit 0\n",
+            log_file.display(),
+            admin.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&paths.bootstrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Force-bootstrap run must regenerate ALL unidata artifacts despite
+    // outputs having newer mtimes than every input.
+    let force_opts = FreshBuildOptions {
+        bootstrap_clean_mode: BootstrapCleanMode::ForceBootstrapClean,
+        ..options.clone()
+    };
+    let (bootstrap_plan, _) =
+        BytecodePlan::resolve(&force_opts, bootstrap_inputs::BootstrapInputDrift::Clean);
+    run_unidata_lisp_generation(&force_opts, &paths, &[], bootstrap_plan).unwrap();
+
+    let unidata_txt = fs::read_to_string(admin.join("unidata.txt")).unwrap();
+    assert!(
+        !unidata_txt.contains("STALE_UNIDATA_TXT"),
+        "Bootstrap must regenerate admin/unidata/unidata.txt regardless of mtime"
+    );
+    assert_eq!(
+        fs::read_to_string(admin.join("unidata-gen.elc")).unwrap(),
+        "RECOMPILED_ELC\n",
+        "Bootstrap must recompile admin/unidata/unidata-gen.elc regardless of mtime"
+    );
+    assert_eq!(
+        fs::read_to_string(intl.join("uni-name.el")).unwrap(),
+        ";; fresh unifile\n",
+        "Bootstrap must overwrite stale uni-name.el regardless of mtime"
+    );
+    assert_eq!(
+        fs::read_to_string(intl.join("charprop.el")).unwrap(),
+        ";; fresh charprop\n",
+        "Bootstrap must overwrite stale charprop.el regardless of mtime"
+    );
+    let calls = fs::read_to_string(&log_file).unwrap_or_default();
+    for expected in [
+        "batch-byte-compile",
+        "unidata-gen-file",
+        "unidata-gen-charprop",
+        "emoji--generate-file",
+        "unidata-gen-scripts",
+        "unidata-gen-confusable",
+        "unidata-gen-idna-mapping",
+    ] {
+        assert!(
+            calls.contains(expected),
+            "Bootstrap must invoke {expected} even when outputs are newer:\n{calls}"
+        );
+    }
+
+    // Conversely, Incremental with newer outputs must NOT re-run unidata.
+    fs::remove_file(&log_file).unwrap();
+    let (inc_plan, _) =
+        BytecodePlan::resolve(&options, bootstrap_inputs::BootstrapInputDrift::Clean);
+    run_unidata_lisp_generation(&options, &paths, &[], inc_plan).unwrap();
+    assert!(
+        !log_file.exists(),
+        "Incremental must skip up-to-date unidata outputs"
+    );
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Additional hardening: a corrupted/unreadable stamp auto-escalates and
+/// `--no-byte-compile` never clears un-bootstrapped input drift.
+#[test]
+fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprint() {
+    let (root, _lisp, options, paths) = bootstrap_escalation_fixture();
+
+    // 1. Corrupt the stamp -> Auto must escalate with StampUnreadable.
+    let stamp = neomacs_test_env::fresh_build_stamp::stamp_path(&paths.final_bin);
+    fs::write(&stamp, "NEOMACS-FRESH-BUILD-STAMP v2\nbroken\n").unwrap();
+    let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(plan.is_bootstrap_clean());
+    assert!(matches!(
+        resolution.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::StampUnreadable { .. }
+        )
+    ));
+    finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+
+    // 2. Drift a bootstrap-sensitive input, then run --no-byte-compile ->
+    // stays KeepExisting and preserves the prior stamp fingerprint so a
+    // subsequent default run still detects the drift and escalates.
+    fs::write(root.join("crates/xtask/src/main.rs"), "// drifted again\n").unwrap();
+    let nbc_options = FreshBuildOptions::parse_with_env(
+        root.clone(),
+        ["--release", "--no-byte-compile"]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let (nbc_plan, nbc_res) = resolve_bootstrap_plan(&nbc_options, &paths).unwrap();
+    assert!(!nbc_plan.is_bootstrap_clean());
+    assert_eq!(nbc_res.decision, BootstrapPlanDecision::KeepExisting);
+    finalize_fresh_build_stamp(&paths, &nbc_res).unwrap();
+
+    let (after_plan, after_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(
+        after_plan.is_bootstrap_clean(),
+        "--no-byte-compile must not silently clear un-bootstrapped input drift"
+    );
+    assert!(matches!(
+        after_res.decision,
+        BootstrapPlanDecision::AutoEscalatedBootstrapClean(
+            bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
+        )
+    ));
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r4 Item 8 (RED before fix): the entire `lisp/emacs-lisp/` compiler/macro
+/// tree (including pcase, gv, subr-x, cl-lib, inline — closed as a class),
+/// semantic grammar drivers (`bovine/grammar.el`, `wisent/grammar.el`), and
+/// `crates/neovm-core/build_support/` must auto-escalate on edit, while
+/// generated outputs inside `lisp/emacs-lisp/` (`cl-loaddefs.el`, `subdirs.el`,
+/// `*.elc`) must never cause self-drift.
+#[test]
+fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
+    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+
+    let watched = [
+        ("lisp/emacs-lisp/pcase.el", ";; pcase v1\n"),
+        ("lisp/emacs-lisp/gv.el", ";; gv v1\n"),
+        ("lisp/emacs-lisp/subr-x.el", ";; subr-x v1\n"),
+        ("lisp/emacs-lisp/cl-lib.el", ";; cl-lib v1\n"),
+        ("lisp/emacs-lisp/inline.el", ";; inline v1\n"),
+        ("lisp/cedet/semantic/bovine/grammar.el", ";; bovine v1\n"),
+        ("lisp/cedet/semantic/wisent/grammar.el", ";; wisent v1\n"),
+        (
+            "crates/neovm-core/build_support/generated_lisp.rs",
+            "// generated_lisp v1\n",
+        ),
+    ];
+    for (rel, content) in watched {
+        let full = root.join(rel);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(&full, content).unwrap();
+    }
+    write_matching_bootstrap_stamp(&options);
+
+    // Generated outputs inside lisp/emacs-lisp/ must NOT cause self-drift.
+    fs::write(lisp.join("emacs-lisp/cl-loaddefs.el"), ";; generated\n").unwrap();
+    fs::write(lisp.join("emacs-lisp/subdirs.el"), ";; generated\n").unwrap();
+    fs::write(lisp.join("emacs-lisp/pcase.elc"), ";ELC\n").unwrap();
+    let (clean_plan, clean_res) = resolve_bootstrap_plan(&options, &paths).unwrap();
+    assert!(
+        !clean_plan.is_bootstrap_clean(),
+        "generated files under lisp/emacs-lisp/ must not trigger self-drift: {:?}",
+        clean_res.decision
+    );
+
+    for (rel, initial) in watched {
+        fs::write(root.join(rel), format!("{initial};; edited\n")).unwrap();
+        let (plan, resolution) = resolve_bootstrap_plan(&options, &paths).unwrap();
+        assert!(
+            plan.is_bootstrap_clean(),
+            "editing {rel} must auto-escalate to Bootstrap"
+        );
+        match &resolution.decision {
+            BootstrapPlanDecision::AutoEscalatedBootstrapClean(drift) => {
+                assert_eq!(drift.changed_paths(), &[rel.to_string()]);
+            }
+            other => panic!("expected AutoEscalatedBootstrapClean for {rel}, got {other:?}"),
+        }
+        let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
+        assert!(report.bootstrap_needed(), "--check must report {rel} drift");
+        finalize_fresh_build_stamp(&paths, &resolution).unwrap();
+    }
+
+    fs::remove_dir_all(&root).ok();
+}
+
+/// r4 real-workspace sanity guard (RED before fix): compute the bootstrap
+/// fingerprint on the actual checkout and assert that compiler/macro libraries,
+/// derived COMPILE_FIRST/preloaded/semantic drivers, and Rust generator/dumper
+/// sources are present while generated outputs and ordinary leaf Lisp files
+/// outside `lisp/emacs-lisp/` are absent.
+#[test]
+fn real_workspace_bootstrap_fingerprint_covers_compiler_macros_and_excludes_generated_and_leaf() {
+    let repo = repository_root();
+    let options = FreshBuildOptions::parse_with_env(
+        repo.clone(),
+        ["--release"].into_iter().map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let paths = pipeline_paths(&options);
+    let fp = bootstrap_inputs::compute_fingerprint(&options, &paths).unwrap();
+
+    for required in [
+        // COMPILE_FIRST compiler infrastructure
+        "lisp/emacs-lisp/macroexp.el",
+        "lisp/emacs-lisp/cconv.el",
+        "lisp/emacs-lisp/byte-opt.el",
+        "lisp/emacs-lisp/bytecomp.el",
+        "lisp/emacs-lisp/loaddefs-gen.el",
+        "lisp/emacs-lisp/radix-tree.el",
+        // Core macro/inline libraries missed by loadup.el sed parsing
+        "lisp/emacs-lisp/pcase.el",
+        "lisp/emacs-lisp/gv.el",
+        "lisp/emacs-lisp/subr-x.el",
+        "lisp/emacs-lisp/cl-lib.el",
+        "lisp/emacs-lisp/inline.el",
+        "lisp/emacs-lisp/cl-macs.el",
+        "lisp/emacs-lisp/rx.el",
+        "lisp/emacs-lisp/generate-lisp-file.el",
+        "lisp/emacs-lisp/lisp-mnt.el",
+        // Preloaded core Lisp outside lisp/emacs-lisp/
+        "lisp/subr.el",
+        "lisp/custom.el",
+        "lisp/emacs-lisp/byte-run.el",
+        "lisp/emacs-lisp/backquote.el",
+        "lisp/emacs-lisp/cl-preloaded.el",
+        "lisp/emacs-lisp/oclosure.el",
+        // Semantic grammar drivers and generator control files
+        "lisp/cedet/semantic/grammar.el",
+        "lisp/cedet/semantic/grm-wy-boot.el",
+        "lisp/cedet/semantic/bovine/grammar.el",
+        "lisp/cedet/semantic/wisent/grammar.el",
+        "lisp/international/emoji.el",
+        // Rust xtask / build.rs / build_support / pdump / outer dump paths
+        "crates/xtask/compile-deps.el",
+        "crates/xtask/Cargo.toml",
+        "crates/neovm-core/build.rs",
+        "crates/neovm-core/build_support/generated_lisp.rs",
+        "crates/neovm-core/src/emacs_core/commands/system_entries/mod.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/jit/aot.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/pdump/mod.rs",
+    ] {
+        assert!(
+            fp.entries.contains_key(required),
+            "real-tree bootstrap fingerprint must include {required}"
+        );
+    }
+
+    // Native-comp COMPILE_FIRST files are included too (both via lisp/emacs-lisp/
+    // and parse_compile_first_sources when --native-comp is enabled).
+    let native_options = FreshBuildOptions::parse_with_env(
+        repo,
+        ["--release", "--native-comp"]
+            .into_iter()
+            .map(OsString::from),
+        ParseEnv::default(),
+    )
+    .unwrap();
+    let native_fp =
+        bootstrap_inputs::compute_fingerprint(&native_options, &pipeline_paths(&native_options))
+            .unwrap();
+    for native_file in [
+        "lisp/emacs-lisp/comp.el",
+        "lisp/emacs-lisp/comp-cstr.el",
+        "lisp/emacs-lisp/comp-common.el",
+        "lisp/emacs-lisp/comp-run.el",
+    ] {
+        assert!(
+            native_fp.entries.contains_key(native_file),
+            "native-comp bootstrap fingerprint must include {native_file}"
+        );
+    }
+
+    // Generated outputs must never appear (prevents self-drift).
+    for generated in [
+        "lisp/loaddefs.el",
+        "lisp/ldefs-boot.el",
+        "lisp/emacs-lisp/cl-loaddefs.el",
+        "lisp/emacs-lisp/subdirs.el",
+        "lisp/international/charprop.el",
+        "lisp/international/cp51932.el",
+        "lisp/international/eucjp-ms.el",
+        "lisp/international/charscript.el",
+        "lisp/international/emoji-zwj.el",
+        "admin/unidata/unidata.txt",
+        "admin/unidata/unidata-gen.elc",
+    ] {
+        assert!(
+            !fp.entries.contains_key(generated),
+            "real-tree bootstrap fingerprint must exclude generated file {generated}"
+        );
+    }
+    assert!(
+        !fp.entries.keys().any(|k| k.ends_with(".elc")),
+        "real-tree bootstrap fingerprint must never hash .elc files"
+    );
+
+    // Demand-loaded leaf Lisp files outside lisp/emacs-lisp/ must stay absent
+    // so ordinary Lisp edits stay Incremental.
+    for leaf in [
+        "lisp/progmodes/python.el",
+        "lisp/dired.el",
+        "lisp/org/org.el",
+        "lisp/eshell/eshell.el",
+        "lisp/vc/vc-git.el",
+    ] {
+        assert!(
+            !fp.entries.contains_key(leaf),
+            "ordinary leaf Lisp file {leaf} must stay incremental (not in bootstrap set)"
+        );
+    }
 }

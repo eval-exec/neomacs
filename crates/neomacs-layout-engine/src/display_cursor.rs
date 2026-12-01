@@ -732,28 +732,11 @@ impl CursorVisualColumnResolutionRequest {
             .fold(0_u16, |cols, glyph| {
                 cols.saturating_add(glyph.materialized_slot_span())
             });
-        // Depending on the output backend, GNU's structural line-number prefix
-        // can be materialized at the front of TEXT_AREA instead of in the
-        // separate LeftMargin area. These leading redisplay marks advance the
-        // matrix slot but not the live row-output cursor captured from buffer
-        // text.
-        let mut leading_mark_cols = 0_u16;
-        for glyph in &row.glyphs[GlyphArea::Text.index()] {
-            match glyph {
-                glyph if glyph.padding => continue,
-                glyph if matches!(glyph.provenance, GlyphProvenance::Mark) => {
-                    leading_mark_cols =
-                        leading_mark_cols.saturating_add(glyph.materialized_slot_span());
-                }
-                _ => break,
-            }
-        }
-        // A truncation marker replacing a buffer glyph keeps its column and
-        // advance: unlike structural Mark glyphs it is not an inserted prefix.
-        let output_col = display_slot
-            .col()
-            .saturating_sub(left_margin_cols)
-            .saturating_sub(leading_mark_cols);
+        // `output_col` is the column within `TEXT_AREA` (GNU `it.hpos`), so it
+        // excludes `LeftMargin` while keeping `TEXT_AREA` prefixes such as
+        // `display-line-numbers` (`maybe_produce_line_number`,
+        // `src/xdisp.c:25717-25730`) and `DisplayPointSnapshot::col` aligned.
+        let output_col = display_slot.col().saturating_sub(left_margin_cols);
         let row = u32::try_from(self.row).ok()?;
         Some(ResolvedCursorCoordinatePair {
             window_id: DisplayWindowId::new(self.window_id),
@@ -1440,7 +1423,8 @@ pub(crate) fn resolve_cursor_vertical_metrics(
 }
 
 /// GNU caps non-stretching box/hbar cursors at one column, without
-/// enlarging a narrower glyph; vertical bars keep their explicit ink width.
+/// enlarging a narrower glyph; a vertical bar keeps its explicit ink width
+/// up to its glyph's width.
 pub(crate) fn resolve_cursor_width(
     style: CursorStyle,
     slot_width: f32,
@@ -1449,7 +1433,9 @@ pub(crate) fn resolve_cursor_width(
     fallback_char_width: f32,
 ) -> f32 {
     let actual = match style {
-        CursorStyle::Bar(width) => width.max(1.0),
+        // GNU `x_draw_bar_cursor`: `width = min (cursor_glyph->pixel_width,
+        // width)` becomes `w->phys_cursor_width` (src/xterm.c, BAR branch).
+        CursorStyle::Bar(width) => CursorStyle::bar_paint_width(width, slot_width),
         CursorStyle::Hbar(_) | CursorStyle::FilledBox | CursorStyle::Hollow => slot_width.max(1.0),
     };
     if stretch_like && !x_stretch_cursor && !matches!(style, CursorStyle::Bar(_)) {
@@ -1636,9 +1622,10 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
         let grid_x_override = cursor
             .display_replacement_anchor_charpos
             .and_then(|anchor| {
-                let point = output_emitter
-                    .point_for_lisp_buffer_pos(layout_i64_char_pos_to_lisp_char_pos(anchor))?;
-                (point.row == cursor_display_row).then_some(point.x + point.width)
+                output_emitter.last_point_right_edge_for_lisp_buffer_pos_on_row(
+                    cursor_display_row,
+                    layout_i64_char_pos_to_lisp_char_pos(anchor),
+                )
             });
 
         let mut logical_cursor = cursor.logical_cursor_position(
@@ -1702,9 +1689,12 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
             Color::from_pixel(self.params.cursor_color),
             Color::from_pixel(self.params.cursor_foreground),
         );
-        if resolved_cursor.y < self.text_y
-            || resolved_cursor.y + resolved_cursor.height > self.text_y + self.text_height
-        {
+        if is_cursor_vertically_clipped(
+            row_metric.pixel_y(),
+            row_metric.height(),
+            self.text_y,
+            self.text_height,
+        ) {
             return CapturedTextWindowCursorPublishOutcome::Clipped;
         }
 
@@ -1746,6 +1736,22 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
 
         CapturedTextWindowCursorPublishOutcome::Published
     }
+}
+
+/// Whether a cursor row falls completely outside the visible text area
+/// `[text_y, text_y + text_height)`.
+///
+/// Mirrors GNU `set_cursor_from_row` (`src/xdisp.c:35208`,
+/// `MATRIX_ROW_BOTTOM_Y (row) > 0 && row->y < WINDOW_BOX_TEXT_HEIGHT (w)`):
+/// a cursor is published whenever its row vertically overlaps the text area
+/// (including mixed-height tall rows where the glyph under point is shorter
+/// than the row, and top-vscrolled rows where `row_y < text_y` while the row
+/// extends into the text area). Actual painting is clipped to `text_body` at
+/// the renderer (`x_clip_to_row`).
+#[inline]
+fn is_cursor_vertically_clipped(y: f32, height: f32, text_y: f32, text_height: f32) -> bool {
+    let text_bottom = text_y + text_height;
+    y + height <= text_y || y >= text_bottom
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1823,9 +1829,12 @@ impl<'a> VisualTextWindowCursorPublishContext<'a> {
                 Color::from_pixel(spec.color),
                 Color::from_pixel(self.params.cursor_foreground),
             );
-            if resolved_cursor.y < self.text_y
-                || resolved_cursor.y + resolved_cursor.height > self.text_y + self.text_height
-            {
+            if is_cursor_vertically_clipped(
+                resolved_cursor.y,
+                resolved_cursor.height,
+                self.text_y,
+                self.text_height,
+            ) {
                 summary.clipped += 1;
                 continue;
             }
@@ -1833,6 +1842,7 @@ impl<'a> VisualTextWindowCursorPublishContext<'a> {
                 output.reborrow(),
                 TextWindowDecorativeCursor {
                     window_id: resolved_cursor.window_id(),
+                    clip_window_id: Some(DisplayWindowId::new(self.params.window_id)),
                     slot_id: resolved_cursor.slot_id,
                     x: resolved_cursor.x,
                     y: resolved_cursor.y,

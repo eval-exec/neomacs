@@ -82,7 +82,7 @@ fn selected_mini_only_frontend_preparer_keeps_caller_buffer_at_lisp_resize() {
     let observed = paints.clone();
     let paint_buffer = Rc::new(Cell::new(None));
     let paint_observed = paint_buffer.clone();
-    eval.redisplay_fn = Some(Box::new(move |eval| {
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         paint_observed.set(eval.edit.buffers.current_buffer_id());
         observed.set(observed.get() + 1);
     }));

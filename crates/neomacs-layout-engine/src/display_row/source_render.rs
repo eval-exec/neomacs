@@ -853,6 +853,20 @@ impl<'a> TextRowOutputRenderState<'a> {
             .note_query_row_advance(height, line_spacing);
     }
 
+    pub(crate) fn move_text_output_to(
+        &mut self,
+        row_geometry: &DisplayRowGeometryState,
+        position: DisplayRowPosition,
+    ) {
+        self.output_emitter.move_text_output_to(
+            self.evaluator,
+            row_geometry.row(),
+            position.col(),
+            row_geometry.y(),
+            position.x_px(),
+        );
+    }
+
     pub(crate) fn transition_text_row_with_limit(
         self,
         transition: DisplayTextRowGeometryTransition,
@@ -1246,14 +1260,9 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         resolved: &ResolvedFace,
     ) -> Option<crate::font::metrics::FontMetrics> {
         if measurement_policy.uses_concrete_font_geometry() {
-            self.font_metrics.as_mut().map(|svc| {
-                svc.font_metrics(
-                    &resolved.font_family,
-                    resolved.font_weight,
-                    resolved.italic,
-                    resolved.font_size,
-                )
-            })
+            self.font_metrics
+                .as_mut()
+                .map(|svc| svc.font_metrics_for_selection(resolved.font_selection()))
         } else {
             None
         }
@@ -1778,6 +1787,15 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             .expect("hscroll marker installation requires a current text row");
     }
 
+    pub(crate) fn move_text_output_to(
+        &mut self,
+        row_geometry: &DisplayRowGeometryState,
+        position: DisplayRowPosition,
+    ) {
+        self.output_render
+            .move_text_output_to(row_geometry, position);
+    }
+
     pub(crate) fn append_hscroll_visible_remainder(
         &mut self,
         remainder: HorizontalScrollVisibleRemainder,
@@ -2023,6 +2041,12 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         self.output_render.output_emitter()
     }
 
+    pub(crate) fn register_display_string(&mut self, value: neovm_core::Value) -> Option<u32> {
+        self.output_render
+            .output_emitter
+            .register_display_string(self.output_render.evaluator, value)
+    }
+
     pub(crate) fn output_emitter_ref(&self) -> &WindowOutputEmitter {
         self.output_render.output_emitter_ref()
     }
@@ -2088,6 +2112,16 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
 
     pub(crate) fn output_rows(&self) -> &[DisplayRowSnapshot] {
         self.output_render.output_rows()
+    }
+
+    pub(crate) fn max_glyph_height_on_row_before_pos(
+        &self,
+        row: i64,
+        pos: neovm_core::buffer::LispCharPos1,
+    ) -> Option<i64> {
+        self.output_render
+            .output_emitter_ref()
+            .max_glyph_height_on_row_before_pos(row, pos)
     }
 
     pub(crate) fn output_rows_len(&self) -> usize {

@@ -179,6 +179,13 @@ impl PreparedViewports {
             snapshot.logical_cursor_dimensions = None;
             snapshot.phys_cursor = None;
             snapshot.chrome_strings = Default::default();
+            snapshot.display_strings = original.display_strings.filter_map_glyphs(|mut glyph| {
+                if glyph.row < first_row.row || glyph.row > last_row.row {
+                    return None;
+                }
+                glyph.row += dr;
+                Some(glyph)
+            });
             snapshot.regions_materialized = true;
             snapshot.layout_freshness = Some(current.clone());
             snapshot.window_end_record = None;

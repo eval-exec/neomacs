@@ -101,12 +101,11 @@ pub fn gnu_probe_command() -> neomacs_test_env::PinnedCommand {
 
 /// A canonically pinned GNU command for recording an expectation.
 ///
-/// Recording evaluates Lisp in GNU, so on Linux it must run in the campaign
-/// sandbox: the same wrappers as [`gnu_probe_command`], or the campaign's
-/// `tmp/v10x/sandbox-run.sh` found from the workspace root (the main
-/// checkout when the test runs in a worktree).  A host without that wrapper
-/// cannot refresh Linux GNU expectations, and saying so beats silently
-/// recording them unsandboxed.
+/// Recording evaluates Lisp in GNU, so on Linux it must run in a sandbox: an
+/// explicit override (`NEOVM_LISP_SANDBOX`, `NEOMACS_PROBE_SANDBOX`,
+/// `NEOVM_SANDBOX_RUN`), the tracked `crates/neovm-core/tests/soak/sandbox-run.sh`,
+/// or a scratch fallback. A host without a launcher cannot refresh Linux GNU
+/// expectations, and saying so beats silently recording them unsandboxed.
 pub fn gnu_refresh_command() -> neomacs_test_env::PinnedCommand {
     let emacs = gnu_oracle().executable_path();
     if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
@@ -114,9 +113,10 @@ pub fn gnu_refresh_command() -> neomacs_test_env::PinnedCommand {
     }
     let wrapper = probe_sandbox().unwrap_or_else(|| {
         panic!(
-            "refreshing GNU expectations requires the campaign sandbox: set \
-             NEOVM_LISP_SANDBOX (or NEOMACS_PROBE_SANDBOX), or keep \
-             tmp/v10x/sandbox-run.sh in the workspace or one of its ancestors"
+            "refreshing GNU expectations requires a sandbox launcher: \
+             expected tracked crates/neovm-core/tests/soak/sandbox-run.sh under {} \
+             (or set NEOVM_LISP_SANDBOX / NEOMACS_PROBE_SANDBOX / NEOVM_SANDBOX_RUN)",
+            workspace_root().display(),
         )
     });
     let mut command = canonical_oracle_command(wrapper);
@@ -124,25 +124,31 @@ pub fn gnu_refresh_command() -> neomacs_test_env::PinnedCommand {
     command
 }
 
-/// The campaign sandbox wrapper, when one is configured or installed.
+/// The process sandbox wrapper, when one is configured or installed.
 ///
-/// A worktree does not carry the ignored `tmp/` tree, so the script is
-/// searched for in the workspace root and each of its ancestors; that finds
-/// the main checkout's copy without hardcoding a host path.
+/// Explicit environment overrides win first; otherwise on Linux the tracked
+/// `crates/neovm-core/tests/soak/sandbox-run.sh` in the workspace is preferred
+/// ahead of any gitignored scratch fallback so clean checkouts and CI runners
+/// work out of the box.
 fn probe_sandbox() -> Option<std::ffi::OsString> {
     std::env::var_os("NEOVM_LISP_SANDBOX")
-        .or_else(|| std::env::var_os("NEOMACS_PROBE_SANDBOX"))
-        .or_else(|| std::env::var_os("NEOVM_SANDBOX_RUN"))
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("NEOMACS_PROBE_SANDBOX").filter(|v| !v.is_empty()))
+        .or_else(|| std::env::var_os("NEOVM_SANDBOX_RUN").filter(|v| !v.is_empty()))
         .or_else(|| {
-            // The campaign sandbox is a Linux process wrapper
-            // (`systemd-run` + PID namespaces); a Darwin host runs the local
-            // GNU reference directly and has no such script.
+            // The sandbox wrapper is a Linux process launcher (`systemd-run` /
+            // PID namespaces); a Darwin host runs the local GNU reference
+            // directly.
             if !cfg!(target_os = "linux") {
                 return None;
             }
-            workspace_root()
-                .ancestors()
-                .map(|root| root.join("tmp/v10x/sandbox-run.sh"))
+            let root = workspace_root();
+            let tracked = root.join("crates/neovm-core/tests/soak/sandbox-run.sh");
+            if tracked.is_file() {
+                return Some(tracked.into_os_string());
+            }
+            root.ancestors()
+                .map(|ancestor| ancestor.join("tmp/v10x/sandbox-run.sh"))
                 .find(|path| path.is_file())
                 .map(std::path::PathBuf::into_os_string)
         })
@@ -988,11 +994,17 @@ mod unit_runtime {
                     // global lock before the timeout block, and
                     // `post_acquire_global_lock` (:141-154) delivers a pending
                     // thread-signal when the select returns.
-                    ctx.sim_release_point(crate::emacs_core::threads::SimReleasePoint::Select)?;
+                    if !ctx.in_active_serial_turn() {
+                        ctx.sim_release_point(crate::emacs_core::threads::SimReleasePoint::Select)?;
+                    }
                     if !sleep_for.is_zero() {
                         std::thread::sleep(sleep_for);
                     }
-                    ctx.deliver_pending_sim_signal()?;
+                    if ctx.in_active_serial_turn() {
+                        ctx.deliver_current_turn_signal()?;
+                    } else {
+                        ctx.deliver_pending_sim_signal()?;
+                    }
                 }
                 Ok(())
             }
@@ -2135,11 +2147,11 @@ mod unit_runtime {
         assert!(char_table_default(&defaulted).is_nil());
         assert!(char_table_default(&nil_source).is_nil());
         assert_eq!(
-            defaulted.as_char_table_obj().unwrap().parent.get().bits(),
+            defaulted.as_char_table_obj().unwrap().parent().bits(),
             standard.bits()
         );
         assert_eq!(
-            nil_source.as_char_table_obj().unwrap().parent.get().bits(),
+            nil_source.as_char_table_obj().unwrap().parent().bits(),
             standard.bits()
         );
         assert_eq!(ct_ref(&defaulted, 'a' as i64).bits(), standard_a.bits());
@@ -2158,13 +2170,13 @@ mod unit_runtime {
         let copied = actual_fn(context, vec![source]).expect("explicit source");
         assert_ne!(copied.bits(), source.bits());
         assert_eq!(
-            copied.as_char_table_obj().unwrap().purpose.get().bits(),
+            copied.as_char_table_obj().unwrap().purpose().bits(),
             purpose.bits()
         );
         assert!(char_table_default(&copied).is_nil());
         assert_eq!(char_table_default(&source), Value::fixnum(31));
         assert_eq!(
-            copied.as_char_table_obj().unwrap().parent.get().bits(),
+            copied.as_char_table_obj().unwrap().parent().bits(),
             parent.bits()
         );
         assert_eq!(
@@ -2182,8 +2194,18 @@ mod unit_runtime {
             "ordinary leaf Values remain shared"
         );
         assert_ne!(
-            copied.as_char_table_obj().unwrap().contents[0].get().bits(),
-            source.as_char_table_obj().unwrap().contents[0].get().bits(),
+            copied
+                .as_char_table_obj()
+                .unwrap()
+                .content(0)
+                .unwrap()
+                .bits(),
+            source
+                .as_char_table_obj()
+                .unwrap()
+                .content(0)
+                .unwrap()
+                .bits(),
             "subtable storage must be fresh"
         );
         char_table_set_char_direct(copied, 0x1234, Value::fixnum(44), SymbolMode::Bare);
@@ -2229,8 +2251,7 @@ mod unit_runtime {
             positioned_copy
                 .as_char_table_obj()
                 .unwrap()
-                .purpose
-                .get()
+                .purpose()
                 .bits(),
             positioned_purpose.bits()
         );

@@ -22,6 +22,60 @@ impl RenderApp {
     /// is the Command key on macOS and the Super key elsewhere, which is
     /// exactly how this transport already overloads `meta` (`super`)
     /// today.
+    /// Dispatch pointer window events, including `PointerEntered` whose
+    /// authoritative surface-local coordinates initialize `mouse_pos` even
+    /// when a Wayland compositor delivers `wl_pointer.enter` without a
+    /// subsequent `wl_pointer.motion`.
+    pub(super) fn dispatch_pointer_window_event(
+        &mut self,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) -> Result<(), WindowEvent> {
+        match event {
+            WindowEvent::PointerButton {
+                state,
+                button,
+                position,
+                primary,
+                ..
+            } => {
+                if primary {
+                    self.handle_cursor_moved(window_id, position);
+                    if let Some(button) = button.mouse_button() {
+                        self.handle_mouse_input(window_id, state, button);
+                    }
+                }
+                Ok(())
+            }
+            WindowEvent::PointerEntered {
+                position, primary, ..
+            } => {
+                if primary {
+                    self.handle_cursor_moved(window_id, position);
+                }
+                Ok(())
+            }
+            WindowEvent::PointerMoved { position, .. } => {
+                self.handle_cursor_moved(window_id, position);
+                Ok(())
+            }
+            WindowEvent::PointerLeft { .. } => {
+                self.handle_cursor_left(window_id);
+                Ok(())
+            }
+            WindowEvent::MouseWheel {
+                device_id,
+                delta,
+                phase,
+                ..
+            } => {
+                self.handle_mouse_wheel(window_id, device_id, delta, phase);
+                Ok(())
+            }
+            other => Err(other),
+        }
+    }
+
     pub(super) fn track_modifier_key(&mut self, physical_key: PhysicalKey, pressed: bool) {
         use winit::keyboard::KeyCode;
         let (modifier, side) = match physical_key {
@@ -242,6 +296,13 @@ impl RenderApp {
                 );
 
                 self.apply_native_surface_resize(window_id, size);
+            }
+
+            WindowEvent::Moved(position) => {
+                let emacs_fid = self.emacs_frame_for_window_event(window_id);
+                if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
+                    ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
+                }
             }
 
             WindowEvent::Focused(focused) => {
@@ -502,36 +563,12 @@ impl RenderApp {
                 }
             }
 
-            WindowEvent::PointerButton {
-                state,
-                button,
-                position,
-                primary,
-                ..
-            } => {
-                if primary {
-                    self.handle_cursor_moved(window_id, position);
-                    if let Some(button) = button.mouse_button() {
-                        self.handle_mouse_input(window_id, state, button);
-                    }
-                }
-            }
-
-            WindowEvent::PointerMoved { position, .. } => {
-                self.handle_cursor_moved(window_id, position);
-            }
-
-            WindowEvent::PointerLeft { .. } => {
-                self.handle_cursor_left(window_id);
-            }
-
-            WindowEvent::MouseWheel {
-                device_id,
-                delta,
-                phase,
-                ..
-            } => {
-                self.handle_mouse_wheel(window_id, device_id, delta, phase);
+            event @ (WindowEvent::PointerButton { .. }
+            | WindowEvent::PointerEntered { .. }
+            | WindowEvent::PointerMoved { .. }
+            | WindowEvent::PointerLeft { .. }
+            | WindowEvent::MouseWheel { .. }) => {
+                let _ = self.dispatch_pointer_window_event(window_id, event);
             }
 
             WindowEvent::RedrawRequested => {
@@ -736,34 +773,65 @@ impl RenderApp {
                 }
             },
 
-            WindowEvent::DragEntered { id, .. } => {
+            WindowEvent::DragEntered { id, position } => {
+                use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
                 use winit::data_transfer::TypeHint;
                 use winit::event_loop::DndAction;
-                if event_loop
+
+                let has_uri_list = event_loop
                     .data_transfer(id)
-                    .is_ok_and(|data| data.has_type(&TypeHint::UriList))
-                {
+                    .is_ok_and(|data| data.has_type(&TypeHint::UriList));
+                let mut prefetch_serial = None;
+                if has_uri_list {
                     let _ = event_loop.set_valid_dnd_actions(id, &[DndAction::Copy]);
+                    // On Wayland, winit destroys `receive_drag` in
+                    // `drop_performed` before `WindowEvent::DragDropped` runs
+                    // (`winit-wayland/src/dnd.rs`), so pre-fetch `UriList`
+                    // while the offer is live (matching GNU
+                    // `lisp/pgtk-dnd.el:378-387`).
+                    let is_wayland = event_loop.display_handle().is_ok_and(|handle| {
+                        matches!(handle.as_raw(), RawDisplayHandle::Wayland(_))
+                    });
+                    if is_wayland {
+                        prefetch_serial =
+                            event_loop.fetch_data_transfer(id, &TypeHint::UriList).ok();
+                    }
                 }
+                self.file_drops
+                    .on_drag_entered(id, window_id, position, prefetch_serial);
+            }
+            WindowEvent::DragPosition { id, position, .. } => {
+                self.file_drops.on_drag_position(id, window_id, position);
+            }
+            WindowEvent::DragLeft { id } => {
+                self.file_drops.on_drag_left(id);
             }
             WindowEvent::DragDropped { id, .. } => {
-                if let Ok(serial) =
-                    event_loop.fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
-                {
-                    self.pending_file_drops.insert(serial);
+                let physical_pos = self.file_drops.drag_position(id, window_id);
+                let Some(drop_target) = self.resolve_file_drop_target(window_id, physical_pos)
+                else {
+                    self.file_drops.on_drag_left(id);
+                    return;
+                };
+                match self.file_drops.on_drag_dropped(id, drop_target) {
+                    super::file_drop::DropResolution::Ready(Some(event)) => {
+                        self.comms.send_input(event);
+                    }
+                    super::file_drop::DropResolution::Ready(None)
+                    | super::file_drop::DropResolution::WaitingOnPrefetch => {}
+                    super::file_drop::DropResolution::FetchNow => {
+                        if let Ok(serial) = event_loop
+                            .fetch_data_transfer(id, &winit::data_transfer::TypeHint::UriList)
+                        {
+                            self.file_drops.register_drop_fetch(serial, drop_target);
+                        }
+                    }
                 }
             }
             WindowEvent::DataTransferReceived { serial, value, .. } => {
-                if self.pending_file_drops.remove(&serial)
-                    && let Ok(paths) = value.try_as_file_paths()
-                {
-                    let paths = paths
-                        .into_iter()
-                        .filter_map(|path| path.to_str().map(str::to_owned))
-                        .collect::<Vec<_>>();
-                    if !paths.is_empty() {
-                        self.comms.send_input(InputEvent::FileDrop { paths });
-                    }
+                let paths = super::file_drop::extract_dropped_paths(value.as_ref());
+                if let Some(event) = self.file_drops.on_data_transfer_received(serial, paths) {
+                    self.comms.send_input(event);
                 }
             }
 
@@ -783,5 +851,42 @@ impl RenderApp {
 
             _ => {}
         }
+    }
+
+    fn resolve_file_drop_target(
+        &self,
+        window_id: WindowId,
+        physical_pos: Option<winit::dpi::PhysicalPosition<f64>>,
+    ) -> Option<super::file_drop::ResolvedDropTarget> {
+        let window_state = self.frame_windows.get_by_winit(window_id)?;
+        let scale = window_state.scale_factor();
+        let (lx, ly) = match physical_pos {
+            Some(pos) => ((pos.x / scale) as f32, (pos.y / scale) as f32),
+            None => window_state.render.mouse_pos,
+        };
+        let owner = Self::pointer_owner(window_state, lx, ly);
+        let (x, y, target_frame_id) =
+            owner
+                .target()
+                .unwrap_or((lx, ly, window_state.render.emacs_frame_id));
+        let position = crate::thread_comm::PointerPosition {
+            x,
+            y,
+            target_frame_id,
+        };
+        let target = match Self::positioned_pointer_target(&window_state.render, owner, position) {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::error!(
+                    ?error,
+                    target_frame_id,
+                    x,
+                    y,
+                    "rejecting incoherent presented file-drop hit"
+                );
+                crate::thread_comm::PointerTarget::Unpresented
+            }
+        };
+        Some(super::file_drop::ResolvedDropTarget { position, target })
     }
 }

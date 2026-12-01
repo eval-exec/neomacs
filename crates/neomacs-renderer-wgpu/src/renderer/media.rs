@@ -48,6 +48,8 @@ impl WgpuRenderer {
         if let Some(timing) = &timing {
             timing.resolve_frame_encoder(&mut encoder);
         }
+        self.queue_submits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let submission = self
             .caches
             .video
@@ -106,6 +108,7 @@ impl WgpuRenderer {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -120,6 +123,7 @@ impl WgpuRenderer {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,
@@ -153,6 +157,7 @@ impl WgpuRenderer {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -168,6 +173,7 @@ impl WgpuRenderer {
             rotation,
             realization,
             colors,
+            color_symbols,
             mask,
             animation,
             frame,

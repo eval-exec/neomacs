@@ -12,7 +12,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 #[test]
@@ -30,10 +30,7 @@ fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let nonce = neomacs_gui_tests::unique_nonce();
     let artifacts = root.join(format!(
         "tmp/neomacs-gui-tests/chrome-source-832-{}-{nonce}",
         std::process::id()
@@ -181,7 +178,9 @@ fn run_editor(
     let samples = receipt["samples"]
         .as_array()
         .expect("actual redisplay samples");
-    assert_eq!(samples.len(), 2, "{editor}: {receipt}");
+    // One sample at load time, straight after the fixture's `(redisplay t)`,
+    // then two from timers.
+    assert_eq!(samples.len(), 3, "{editor}: {receipt}");
     let fields = [
         "survived",
         "body_seen",
@@ -209,7 +208,11 @@ fn run_editor(
                 .as_str()
                 .is_some_and(|name| !name.is_empty() && name != "nil")
         );
-        normalized.push(fields.iter().map(|field| sample[*field].clone()).collect());
+        let mut compared: Vec<Value> = fields.iter().map(|field| sample[*field].clone()).collect();
+        // `window-line-height' for point's line, text lines 0 and 1 and the
+        // header line: GNU's values, not only their presence.
+        compared.push(sample["line_heights"].clone());
+        normalized.push(compared);
     }
     let png = image::open(&result.artifacts.png)
         .expect("actual GUI paint PNG")

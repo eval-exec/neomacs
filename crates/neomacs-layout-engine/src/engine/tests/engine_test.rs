@@ -1367,6 +1367,43 @@ fn line_number_render_state_renders_blank_gutter_on_continuation_rows() {
 }
 
 #[test]
+fn line_number_render_state_display_string_break_tracks_mid_row_buffer_newlines() {
+    let field = LineNumberFieldLayout::new(4, 8.0);
+    let mut state = LineNumberRenderState::new(true, 1, 1);
+
+    // Row 0 ("1 Aa"): numbered line 1, then breaks on embedded `?\n` inside `?Z`.
+    let row0 = state
+        .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+        .expect("row 0 prefix");
+    assert!(!row0.blank());
+    assert_eq!(row0.text(), "1");
+    state.mark_display_string_break();
+
+    // Row 1 ("  bB"): continuation blank gutter, then breaks on leading `?\n` of buffer `?\n`.
+    let row1 = state
+        .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+        .expect("row 1 prefix");
+    assert!(row1.blank());
+    state.mark_display_string_break();
+
+    // Row 2 ("  XC"): starts mid-vector on buffer `?\n` (still line 1 -> blank gutter),
+    // finishes buffer `?\n` mid-row (`current_line` -> 2), then breaks on next `?\n`.
+    let row2 = state
+        .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+        .expect("row 2 prefix");
+    assert!(row2.blank());
+    state.resume_after_replacement(1);
+    state.mark_display_string_break();
+
+    // Row 3 ("2 X"): `current_line` (2) advanced past `last_numbered_line` (1), so line 2 prints.
+    let row3 = state
+        .take_text_prefix(DisplayLineNumbersMode::Absolute, false, 0, 0, field)
+        .expect("row 3 prefix");
+    assert!(!row3.blank());
+    assert_eq!(row3.text(), "2");
+}
+
+#[test]
 fn captured_cursor_info_builds_from_active_face_state() {
     let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let resolver = crate::neovm_bridge::FaceResolver::new(
@@ -1924,6 +1961,7 @@ fn test_window_params() -> WindowParams {
         scroll_conservatively: 0,
         scroll_step: 0,
         scroll_minibuffer_conservatively: true,
+        make_cursor_line_fully_visible: true,
         scroll_margin: neovm_core::window::ScrollMargin::default(),
         tab_stop_list: vec![],
         default_fg: 0xFFFFFF,
@@ -7976,6 +8014,36 @@ fn layout_frame_rust_display_table_preserves_face_segments_across_wraps() {
 }
 
 #[test]
+fn layout_frame_rust_display_table_embedded_newline_cursor_matches_gnu_row_for_charpos_p() {
+    // GNU `row_for_charpos_p` (`src/xdisp.c:25000-25014`): a non-continued row
+    // ending mid-display-vector does NOT hold the cursor; the row completing
+    // the vector does (`[?\n ?X]` -> row 1 col 0; `[?a ?\n ?b]` -> row 1 col 0;
+    // trailing `[?a ?\n]` -> row 0 col 1).
+    let run_case = |text: &str, ch: char, vec_chars: &[char]| {
+        let glyphs_chars: Vec<char> = vec_chars.to_vec();
+        let trace = layout_trace_with_buffer_setup(text, 320, 180, move |buffer, _, _| {
+            let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+            let glyphs = Value::vector(
+                glyphs_chars
+                    .iter()
+                    .map(|&c| Value::fixnum(c as i64))
+                    .collect(),
+            );
+            neovm_core::emacs_core::chartable::ct_set_single(&table, ch as i64, glyphs);
+            buffer.set_buffer_local("buffer-display-table", table);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+        });
+        let cursor = trace.phys_cursor.as_ref().expect("phys cursor");
+        (cursor.col, cursor.row)
+    };
+
+    assert_eq!(run_case("A\nB\n", '\n', &['\n', 'X']), (0, 1));
+    assert_eq!(run_case("A\nB\n", '\n', &['\n', '\n', 'X']), (0, 2));
+    assert_eq!(run_case("AZB\n", 'Z', &['a', '\n', 'b']), (0, 1));
+    assert_eq!(run_case("AZB\n", 'Z', &['a', '\n']), (1, 0));
+}
+
+#[test]
 fn layout_frame_rust_display_table_preserves_face_segments_when_truncated() {
     let replacement = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let text = "a\u{a0}b tail\nc\n";
@@ -8452,6 +8520,45 @@ fn layout_frame_rust_empty_display_vector_cursor_uses_following_special_glyph() 
     );
 }
 
+#[test]
+fn layout_frame_rust_empty_display_vector_before_newline_keeps_cursor_on_its_row() {
+    // Issue #855: a CR hidden by an empty display-table entry, at the end of
+    // a "{\r\n" line.  GNU `set_cursor_from_row` looks for point's
+    // `glyph_after` only among the glyphs of the row that contains point
+    // (src/xdisp.c, Step 1), and that row ends with the newline's glyph, so
+    // the cursor stays on point's row at the newline (attested GNU 31.1:
+    // `window-cursor-info' x = one column, same y as `posn-at-point').  The
+    // first glyph of the next line must not take it.
+    for (text, newline_col) in [("{\r\nB\n", 1), ("ab\r\nB\n", 2)] {
+        let point_byte = text.find('\r').expect("CR in the case text");
+        let setup = move |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+            let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+            neovm_core::emacs_core::chartable::ct_set_single(
+                &table,
+                '\r' as i64,
+                Value::vector(vec![]),
+            );
+            buffer.set_buffer_local("buffer-display-table", table);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(point_byte));
+        };
+        let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
+        let cursor = trace
+            .phys_cursor
+            .as_ref()
+            .expect("an empty vector at point must retain a cursor");
+        let point_row = trace
+            .points
+            .iter()
+            .find(|point| point.buffer_pos == LispCharPos1::from_one_based_usize(1))
+            .expect("display point for the first character")
+            .row;
+        assert_eq!(
+            (cursor.row, cursor.col),
+            (point_row, newline_col),
+            "{text:?}: the cursor must stay on point's row at the newline"
+        );
+    }
+}
 #[test]
 fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
     // A glyph code can be a `(char . face-id)` cons (GNU `make-glyph-code` when
@@ -14931,6 +15038,11 @@ fn layout_frame_rust_emits_neomacs_visual_cursors_without_moving_phys_cursor() {
 
     let frame = eval.frame_manager().get(frame_id).expect("frame");
     let selected_window = frame.selected_window;
+    assert_eq!(
+        visual.clip_window_id,
+        Some(DisplayWindowId::new(selected_window.0 as i64)),
+        "decorative visual cursor must clip to its owning window's text_body"
+    );
     let snapshot = frame
         .redisplay_snapshot(selected_window)
         .expect("display snapshot");
@@ -31842,7 +31954,10 @@ fn build_tab_bar_display_roots_transient_string_across_gc() {
     .expect("eval tab-bar forms");
 
     let gc_roots = ScratchGcRootScope::new();
-    let tab_bar = build_tab_bar_display(&mut eval, frame_id.0, &gc_roots).expect("tab-bar display");
+    let Some(TabBarBuild::Items(tab_bar)) = build_tab_bar_display(&mut eval, frame_id.0, &gc_roots)
+    else {
+        panic!("tab-bar display with items");
+    };
     let before_gc = tab_bar
         .text
         .as_runtime_string_owned()
@@ -39472,6 +39587,7 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
 
         fn glyph_text_metrics(
             &mut self,
+            _eval: &mut neovm_core::emacs_core::Context,
             _font: Value,
             _ch: u32,
         ) -> Option<neovm_core::display_vocab::GlyphTextMetrics> {
@@ -40002,4 +40118,471 @@ fn truncated_line_overlay_past_the_window_edge_stays_out_of_the_consumed_span() 
         !body.contains("PAST-EDGE"),
         "a truncated line's off-screen overlay rendered; body={body:?}"
     );
+}
+
+/// Issue #856 (TUI): a reserved TTY tab-bar row with no items (`tab-bar-format`
+/// nil) must still publish a `FrameChromeKind::TabBar` band painted with the
+/// realized `tab-bar` face across the full frame width, matching GNU
+/// `display_tab_bar` (`src/xdisp.c:14671-14761`).
+#[test]
+fn tty_empty_tab_bar_publishes_tab_bar_faced_chrome_band() {
+    let (mut eval, frame_id, _buf_id, _window) = incr_editing_frame("hello\n", 80, 24);
+    eval.eval_str(
+        "(progn
+           (internal-make-lisp-face 'tab-bar)
+           (internal-set-lisp-face-attribute 'tab-bar :background \"#d9d9d9\" (selected-frame))
+           (internal-set-lisp-face-attribute 'tab-bar :foreground \"#000000\" (selected-frame)))",
+    )
+    .unwrap();
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(None);
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        frame
+            .parameters
+            .insert(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+        frame
+            .parameters
+            .insert(Value::symbol("tab-bar-lines"), Value::fixnum(1));
+        frame.sync_menu_bar_height_from_parameters();
+        frame.tab_bar_height = 1;
+        frame.sync_window_area_bounds();
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("TTY display state");
+    let tab_band = state
+        .frame_chrome
+        .band(FrameChromeKind::TabBar)
+        .expect("empty TTY tab-bar must still publish a TabBar chrome band");
+    assert_eq!(tab_band.bounds().height(), 1.0);
+    let FrameChromeContent::DisplayRow(tab_row) = tab_band.content() else {
+        panic!("tab-bar band must contain a DisplayRow");
+    };
+    let text_glyphs = &tab_row.row().glyphs[GlyphArea::Text.index()];
+    assert_eq!(
+        text_glyphs.len(),
+        1,
+        "empty TTY tab-bar row should contain one full-width fill stretch glyph"
+    );
+    let fill = &text_glyphs[0];
+    assert_eq!(
+        fill.glyph_type,
+        GlyphType::Stretch { width_cols: 80 },
+        "fill stretch must cover all 80 frame columns"
+    );
+    let fill_face = state
+        .faces
+        .get(&fill.face_id)
+        .expect("tab-bar fill face must be published in frame face table");
+    assert_ne!(
+        fill.face_id,
+        FaceId::new(0),
+        "empty TTY tab-bar must use the tab-bar face, not default face 0"
+    );
+    assert_eq!(
+        fill_face.background,
+        Color::from_pixel(0x00d9_d9d9),
+        "expected grey85 (#d9d9d9) tab-bar background, got {:?}",
+        fill_face.background
+    );
+}
+
+/// Issue #856 scope guard: the empty-TTY tab-bar fallback must NOT attach a
+/// synthetic `TabBar` chrome band on GUI frames (GUI empty tab-bar sizing is
+/// tracked separately via `redisplay_tab_bar`).
+#[test]
+fn gui_empty_tab_bar_does_not_publish_tty_fallback_chrome_band() {
+    let (mut eval, frame_id, _buf_id, _window) = incr_editing_frame("hello\n", 800, 600);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(Some(Value::symbol("neomacs")));
+        frame.displays_chrome = true;
+        frame.char_height = 18.0;
+        frame.tab_bar_height = 18;
+        frame.sync_window_area_bounds();
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("GUI display state");
+    assert!(
+        state.frame_chrome.band(FrameChromeKind::TabBar).is_none(),
+        "GUI frame with no tab-bar items must not receive the TTY empty-row fallback"
+    );
+}
+
+#[test]
+fn layout_frame_rust_control_char_points_count_the_line_number_gutter_once() {
+    // Issue #855 (D1/D2): a control character is appended through the
+    // special-character path.  With `display-line-numbers' it started from
+    // the row tail, which already holds the line-number glyphs, instead of
+    // the source walk's pen, which is already past the gutter, so its display
+    // point and every later point on the row were one gutter too far right
+    // while the glyphs and the cursor were not.  Those points answer
+    // `posn-at-point', `vertical-motion' and `posn-at-x-y'.  A TAB after the
+    // control character must also keep its stop.
+    let row_points = |text: &str, lnum: bool| {
+        let setup = move |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+            if lnum {
+                buffer.set_buffer_local("display-line-numbers", Value::T);
+            }
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(3));
+        };
+        let trace = layout_trace_with_buffer_setup(text, 360, 180, setup);
+        let (gutter, gutter_cols) = trace
+            .points
+            .iter()
+            .find(|point| point.row == 1)
+            .map(|point| (point.x, point.col))
+            .expect("first point of row 1");
+        let points: Vec<(i64, i64, i64)> = trace
+            .points
+            .iter()
+            .filter(|point| point.row == 1)
+            .map(|point| (point.x - gutter, point.col - gutter_cols, point.width))
+            .collect();
+        (gutter, gutter_cols, points)
+    };
+    for text in ["a\n{\rx\nB\n", "a\n{\u{1}\tx\nB\n"] {
+        let (plain_gutter, plain_cols, plain) = row_points(text, false);
+        let (gutter, gutter_cols, numbered) = row_points(text, true);
+        assert_eq!(plain_gutter, 0, "{text:?}: no gutter without line numbers");
+        assert_eq!(
+            plain_cols, 0,
+            "{text:?}: no gutter cols without line numbers"
+        );
+        assert!(gutter > 0, "{text:?}: line numbers reserve a gutter");
+        assert!(
+            gutter_cols > 0,
+            "{text:?}: line numbers advance col by gutter cols"
+        );
+        assert_eq!(
+            numbered, plain,
+            "{text:?}: with line numbers every point must move by the gutter once"
+        );
+    }
+}
+
+#[test]
+fn layout_frame_rust_display_string_points_count_the_line_number_gutter_once() {
+    // Issue #855: a `display' string replacing buffer text is appended
+    // through the replacement path.  With `display-line-numbers' its slot,
+    // and every later slot on the row, must move by the gutter once, as an
+    // ordinary text slot does (GNU 31.1: posn-at-point x 40 with a 32 px
+    // gutter for point on a display string after one character).
+    let row_points = |lnum: bool| {
+        let setup = move |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, text: &str| {
+            if lnum {
+                buffer.set_buffer_local("display-line-numbers", Value::T);
+            }
+            let start = text.find('Z').expect("Z in the case text");
+            assert!(buffer.put_text_property(
+                start,
+                start + 1,
+                Value::symbol("display"),
+                Value::string("CR"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(3));
+        };
+        let trace = layout_trace_with_buffer_setup("a\n{Zx\nB\n", 360, 180, setup);
+        let (gutter, gutter_cols) = trace
+            .points
+            .iter()
+            .find(|point| point.row == 1)
+            .map(|point| (point.x, point.col))
+            .expect("first point of row 1");
+        let points: Vec<(i64, i64, i64)> = trace
+            .points
+            .iter()
+            .filter(|point| point.row == 1)
+            .map(|point| (point.x - gutter, point.col - gutter_cols, point.width))
+            .collect();
+        (gutter, gutter_cols, points)
+    };
+    let (plain_gutter, plain_cols, plain) = row_points(false);
+    let (gutter, gutter_cols, numbered) = row_points(true);
+    assert_eq!(plain_gutter, 0);
+    assert_eq!(plain_cols, 0);
+    assert!(gutter > 0, "line numbers reserve a gutter");
+    assert!(gutter_cols > 0, "line numbers advance col by gutter cols");
+    assert_eq!(numbered, plain, "every point must move by the gutter once");
+}
+
+#[test]
+fn hscrolled_row_first_drawn_glyph_sits_whole_columns_after_the_gutter() {
+    // Issue #855: `posn-at-point' needs a row's gutter-less x, and derives
+    // the gutter from the row's first DRAWN glyph point.  That holds only
+    // if every cell before that glyph is a whole column: the
+    // left-truncation mark, and the visible part of a character straddling
+    // the hscroll edge.  Pin it on straddle, TAB, ^M and first-visible rows,
+    // with and without line numbers.
+    let row_points = |text: &'static str, hscroll: usize, lnum: bool| {
+        let trace = layout_trace_with_buffer_and_window_setup(
+            text,
+            640,
+            180,
+            move |buffer, _, _| {
+                buffer.set_buffer_local("truncate-lines", Value::T);
+                if lnum {
+                    buffer.set_buffer_local("display-line-numbers", Value::T);
+                }
+                buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+            },
+            move |window| {
+                if let neovm_core::window::Window::Leaf { hscroll: h, .. } = window {
+                    *h = hscroll;
+                }
+            },
+        );
+        trace
+            .points
+            .into_iter()
+            .filter(|point| point.row == 1)
+            .collect::<Vec<_>>()
+    };
+    let column = 8;
+    // The gutter on an unscrolled numbered row is its first glyph's (x, col).
+    let (gutter, gutter_cols) = row_points("a\nxyz\nB\n", 0, true)
+        .iter()
+        .filter(|point| point.role.is_position())
+        .min_by_key(|point| point.col)
+        .map(|point| (point.x, point.col))
+        .expect("first glyph of an unscrolled numbered row");
+    assert!(gutter > 0, "line numbers reserve a gutter");
+    assert_eq!(gutter_cols, gutter / column, "gutter col matches gutter px");
+    for (text, hscroll) in [
+        ("a\n{\rabcdef\nB\n", 1),
+        ("a\n{\rabcdef\nB\n", 2),
+        ("a\n\t\rabcdef\nB\n", 3),
+        ("a\n\r\rabcdef\nB\n", 1),
+        ("a\nabc{\rx\nB\n", 3),
+    ] {
+        for (lnum, expected, lnum_cols) in [(false, 0, 0), (true, gutter, gutter_cols)] {
+            let points = row_points(text, hscroll, lnum);
+            let first = points
+                .iter()
+                .filter(|point| point.role.is_position())
+                .min_by_key(|point| point.col)
+                .expect("a drawn glyph on the hscrolled row");
+            assert_eq!(
+                first.x - (first.col - lnum_cols) * column,
+                expected,
+                "{text:?} hscroll {hscroll} lnum {lnum}: cells before the first drawn \
+                 glyph must be whole columns after the gutter: {points:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hscrolled_line_number_overlaid_marker_names_first_visible_position() {
+    for (text, hscroll, expected_first_pos) in [
+        ("0123456789abcdefghij\n", 5usize, 6i64),
+        ("0123456789\rZ\n", 10, 11),
+        ("a\rZ\n", 1, 2),
+        ("01234\nnext\n", 5, 6),
+        ("\tZ\n", 3, 1),
+    ] {
+        let trace = layout_trace_with_buffer_and_window_setup(
+            text,
+            640,
+            180,
+            |buffer, _, _| {
+                buffer.set_buffer_local("truncate-lines", Value::T);
+                buffer.set_buffer_local("display-line-numbers", Value::T);
+                buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+            },
+            move |window| {
+                if let neovm_core::window::Window::Leaf { hscroll: h, .. } = window {
+                    *h = hscroll;
+                }
+            },
+        );
+        let row0: Vec<_> = trace.points.into_iter().filter(|p| p.row == 0).collect();
+        let marker = row0
+            .iter()
+            .find(|p| p.role == neovm_core::window::DisplayPointRole::OverlaidMarker)
+            .unwrap_or_else(|| {
+                panic!("{text:?} hscroll {hscroll}: missing overlaid marker: {row0:?}")
+            });
+        assert_eq!(
+            marker.buffer_pos.as_i64(),
+            expected_first_pos,
+            "{text:?} hscroll {hscroll}: overlaid marker should name first visible pos, got {row0:?}"
+        );
+        if text == "01234\nnext\n" {
+            let newline_slot = row0
+                .iter()
+                .find(|p| p.role.is_position() && p.buffer_pos.as_i64() == expected_first_pos)
+                .unwrap_or_else(|| {
+                    panic!("{text:?}: newline position slot should still publish: {row0:?}")
+                });
+            // The 2-line buffer allocates a 3-column line-number prefix
+            // (`" 1 "`, 24px).  Replacing glyph 0 with `$` must leave the
+            // terminator right at the gutter boundary, not shifted by the
+            // temporary synthetic marker or a double-counted prefix.
+            assert_eq!(
+                newline_slot.x, 24,
+                "newline slot should sit right after the 24px line-number gutter: {row0:?}"
+            );
+            assert_eq!(
+                newline_slot.col, 3,
+                "newline slot should include the 3-column line-number gutter (GNU it.hpos): {row0:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn control_char_and_display_table_vector_emit_per_glyph_display_points() {
+    let cr_trace = layout_trace_with_buffer_setup("a\rb\n", 360, 180, |buffer, _, _| {
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+    });
+    let cr_points: Vec<(i64, i64, i64, i64)> = cr_trace
+        .points
+        .iter()
+        .filter(|p| p.row == 0 && p.role.is_position())
+        .map(|p| (p.buffer_pos.as_i64(), p.x, p.col, p.width))
+        .collect();
+    // GNU `buffer_posn_from_coords` (`src/dispnew.c:6396-6414`) reports each
+    // glyph of `^M` individually: `^` at (8, col 1, w 8) and `M` at
+    // (16, col 2, w 8), both naming buffer pos 2.
+    assert_eq!(
+        cr_points,
+        vec![
+            (1, 0, 0, 8),
+            (2, 8, 1, 8),
+            (2, 16, 2, 8),
+            (3, 24, 3, 8),
+            (4, 32, 4, 8),
+        ]
+    );
+
+    let tab_trace = layout_trace_with_buffer_setup("a\tb\n", 360, 180, |buffer, _, _| {
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+    });
+    let tab_points: Vec<(i64, i64, i64, i64)> = tab_trace
+        .points
+        .iter()
+        .filter(|p| p.row == 0 && p.role.is_position())
+        .map(|p| (p.buffer_pos.as_i64(), p.x, p.col, p.width))
+        .collect();
+    // TAB is a single stretch glyph and keeps its full tab-stop width (7 * 8 = 56px).
+    assert_eq!(
+        tab_points,
+        vec![(1, 0, 0, 8), (2, 8, 1, 56), (3, 64, 8, 8), (4, 72, 9, 8)]
+    );
+}
+
+#[test]
+fn display_property_strings_emit_per_glyph_points_and_rooted_string_map() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("display-strings", 360, 180, buf);
+    let win = eval.frame_manager().get(frame).unwrap().selected_window;
+    let replacement = Value::string("AB\nCD");
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf).unwrap();
+        buffer.insert("abcd\n");
+        assert!(buffer.put_text_property(1, 3, Value::symbol("display"), replacement));
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+
+    let mut engine = LayoutEngine::new();
+    engine.layout_frame_rust(&mut eval, frame);
+    let snapshot = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("redisplay snapshot")
+        .clone();
+
+    // Row 0: 'a' (pos 1), 'A' (pos 2, charpos 0), 'B' (pos 2, charpos 1),
+    // embedded '\n' boundary (pos 2, charpos 2).
+    // Row 1: 'C' (pos 2, charpos 3), 'D' (pos 2, charpos 4), 'd' (pos 4), '\n' (pos 5).
+    let row0: Vec<(i64, i64, i64, Option<u32>)> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 0)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(
+                        eval.materialize(root).expect("materialize").value(),
+                        replacement
+                    );
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row0,
+        vec![
+            (1, 0, 0, None),
+            (2, 8, 1, Some(0)),
+            (2, 16, 2, Some(1)),
+            (2, 24, 3, Some(2)),
+        ]
+    );
+
+    let row1: Vec<(i64, i64, i64, Option<u32>)> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 1)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(
+                        eval.materialize(root).expect("materialize").value(),
+                        replacement
+                    );
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row1,
+        vec![
+            (2, 0, 0, Some(3)),
+            (2, 8, 1, Some(4)),
+            (4, 16, 2, None),
+            (5, 24, 3, None),
+        ]
+    );
+
+    // Cursor-only replay must retain display_strings verbatim.
+    eval.buffer_manager_mut()
+        .get_mut(buf)
+        .unwrap()
+        .goto_emacs_byte_pos(EmacsBytePos::new(3));
+    engine.layout_frame_rust(&mut eval, frame);
+    let replayed = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("replayed snapshot");
+    assert_eq!(replayed.display_strings, snapshot.display_strings);
 }
