@@ -311,6 +311,18 @@ pub enum FrameHostRequest {
     ConnectionAdmitted {
         display: Option<String>,
     },
+    /// `x-create-frame`: realize a new top-level frame's native window
+    /// (class 3b).
+    Realize(GuiFrameResize),
+    /// A frame's size hints after its font changed.
+    GeometryHints {
+        frame: u64,
+        hints: [u32; 6],
+    },
+    /// Whether the host's opening GUI frame is still to be adopted.
+    OpeningFramePending,
+    /// The host's primary window size, if it has one.
+    PrimaryWindowSize,
 }
 
 impl FrameHostRequest {
@@ -371,6 +383,10 @@ pub enum FrameHostReply {
     /// The answer to `ConnectionAdmitted`: the connection's backend name
     /// (`GraphicalBackend`'s label), or `None` when no connection is hosted.
     Admitted(Option<String>),
+    /// The answer to `OpeningFramePending`.
+    Pending(bool),
+    /// The answer to `PrimaryWindowSize`: (width, height).
+    Size(Option<(u32, u32)>),
     HostError(String),
 }
 

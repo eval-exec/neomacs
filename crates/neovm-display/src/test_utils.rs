@@ -67,6 +67,8 @@ pub mod window_cmds_host {
         pub resource_databases: Rc<RefCell<Vec<String>>>,
         /// Toolkit (instance, class) identities the host received.
         pub window_identities: Rc<RefCell<Vec<(String, String)>>>,
+        /// Frame font queries routed from a worker (S3b.1 class 3b).
+        pub frame_font_queries: Rc<RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>>,
         /// The graphical connection the host hosts (`None`: no connection).
         pub connection: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
     }
@@ -296,6 +298,14 @@ pub mod window_cmds_host {
             request: crate::emacs_core::display_host::FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             self.font_requests.borrow_mut().push((frame_id, request));
+            Ok(self.resolved_frame_font.clone())
+        }
+
+        fn resolve_frame_font_query(
+            &mut self,
+            query: neovm_eval::emacs_core::eval::FrameFontQuery,
+        ) -> Result<Option<ResolvedFrameFont>, String> {
+            self.frame_font_queries.borrow_mut().push(query);
             Ok(self.resolved_frame_font.clone())
         }
     }

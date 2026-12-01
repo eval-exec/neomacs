@@ -502,3 +502,184 @@ fn a_workers_delete_frame_keeps_a_child_frame_rooted_across_its_release_hops() {
     on_main(&mut ev, "(thread-join delete-worker)");
     assert_eq!(on_main(&mut ev, "seen-frames"), on_main_seen);
 }
+
+// S3b.1 class 3b: frame creation. GNU x-create-frame (xfns.c) builds and
+// realizes the frame on the calling thread. A worker builds the World frame
+// model as main does; its host queries run before the build and its native
+// calls (size hints, resizes, realization) go over the frame hop after it.
+
+/// A hosted World over HOST.
+fn hosted_on(host: RecordingDisplayHost) -> Context {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host));
+    ev
+}
+
+/// The realization a request asks for, without its frame id.
+fn realized_shape(request: &neovm_eval::emacs_core::eval::GuiFrameHostRequest) -> String {
+    format!(
+        "{}x{} {:?} {:?} {} {:?}",
+        request.width,
+        request.height,
+        request.title,
+        request.visibility,
+        request.decorated,
+        request.geometry_hints
+    )
+}
+
+const NEW_FRAME_SHAPE: &str = "(list (frame-parameter new-frame 'name) (frame-width new-frame) \
+                               (frame-height new-frame) (frame-live-p new-frame) \
+                               (frame-parameter new-frame 'menu-bar-lines))";
+
+#[test]
+fn a_workers_x_create_frame_matches_mains() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host.clone());
+    // Main adopts the opening frame first.
+    on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
+    let params = "'((name . \"two\") (width . 40) (height . 20))";
+    on_main(
+        &mut ev,
+        &format!("(setq new-frame (x-create-frame {params}))"),
+    );
+    let main_shape = on_main(&mut ev, NEW_FRAME_SHAPE);
+    let main_realized = realized_shape(host.realized.borrow().last().expect("main realized"));
+    let realized_before = host.realized.borrow().len();
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            &format!("(setq new-frame (x-create-frame {params}))")
+        ),
+        "ok"
+    );
+    assert_eq!(
+        host.realized.borrow().len(),
+        realized_before + 1,
+        "the worker realized"
+    );
+    assert_eq!(
+        realized_shape(host.realized.borrow().last().unwrap()),
+        main_realized
+    );
+    assert_eq!(on_main(&mut ev, NEW_FRAME_SHAPE), main_shape);
+}
+
+#[test]
+fn a_workers_x_create_frame_with_a_font_matches_mains() {
+    let host = RecordingDisplayHost::with_resolved_frame_font(
+        crate::test_utils::window_cmds_host::resolved_frame_font(
+            "Neo Mono",
+            "NeoMono",
+            130,
+            neovm_eval::emacs_core::eval::FontPxProbeResult {
+                pixel_size: 17,
+                height: 21,
+                ascent: 16,
+                descent: 5,
+                max_width: 10,
+                space_width: 9,
+                average_width: 9,
+            },
+        ),
+    );
+    let mut ev = hosted_on(host.clone());
+    on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
+    let params = "'((name . \"two\") (font . \"Neo Mono-13\"))";
+    let shape = "(list (frame-parameter new-frame 'font) (frame-char-height new-frame) \
+                       (frame-pixel-height new-frame))";
+    host.geometry_hints.borrow_mut().clear();
+    on_main(
+        &mut ev,
+        &format!("(setq new-frame (x-create-frame {params}))"),
+    );
+    let main_shape = on_main(&mut ev, shape);
+    let main_realized = realized_shape(host.realized.borrow().last().unwrap());
+    let main_hints = host.geometry_hints.take();
+    assert!(
+        !main_hints.is_empty(),
+        "main sent size hints for the new font"
+    );
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            &format!("(setq new-frame (x-create-frame {params}))")
+        ),
+        "ok"
+    );
+    assert!(
+        !host.frame_font_queries.borrow().is_empty(),
+        "the worker's font crossed the hop"
+    );
+    assert_eq!(on_main(&mut ev, shape), main_shape);
+    assert_eq!(
+        realized_shape(host.realized.borrow().last().unwrap()),
+        main_realized
+    );
+    let worker_hints = host.geometry_hints.take();
+    assert_eq!(
+        worker_hints
+            .iter()
+            .map(|(_, hints)| *hints)
+            .collect::<Vec<_>>(),
+        main_hints
+            .iter()
+            .map(|(_, hints)| *hints)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// The first graphical frame adopts the host's defaults, which carry the
+/// native connection's identity; it does not cross the hop, so a worker is
+/// refused and the World is unchanged.
+#[test]
+fn a_workers_first_graphical_frame_is_refused() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host.clone());
+    let frames = on_main(&mut ev, "(length (frame-list))");
+    assert_eq!(
+        on_worker(&mut ev, "(x-create-frame '((name . \"opening\")))"),
+        "(err \"A first graphical frame must be created by the main thread\")"
+    );
+    assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+    assert!(host.realized.borrow().is_empty());
+}
+
+/// x-create-frame conses default parameters onto its argument; the worker
+/// keeps that list across its host queries (S3b.1 hop-roots).
+#[test]
+fn a_workers_x_create_frame_keeps_its_parameters_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host.clone());
+    on_main(&mut ev, "(x-create-frame '((name . \"opening\")))");
+    let params = "(list (cons 'name (copy-sequence \"two\")) (cons 'width 40))";
+    on_main(
+        &mut ev,
+        &format!("(setq new-frame (x-create-frame {params}))"),
+    );
+    let main_shape = on_main(&mut ev, NEW_FRAME_SHAPE);
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "create-worker",
+        &format!("(setq new-frame (x-create-frame {params}))"),
+    );
+    ev.gc_collect_exact();
+    on_main(
+        &mut ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 999 999) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+    on_main(&mut ev, "(thread-join create-worker)");
+    assert_eq!(on_main(&mut ev, NEW_FRAME_SHAPE), main_shape);
+}

@@ -6657,6 +6657,16 @@ pub(crate) fn with_frame_resize_host<R>(
         };
         f(frames, &buffers, &mut host)?
     };
+    send_deferred_gui_resizes(eval, deferred)?;
+    Ok(value)
+}
+
+/// Send a worker's deferred resize requests over the frame hop, restoring a
+/// frame's previous pending resize if the host refuses its request.
+fn send_deferred_gui_resizes(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    deferred: Vec<DeferredGuiResize>,
+) -> Result<(), Flow> {
     for DeferredGuiResize {
         request,
         rollback_pending,
@@ -6674,7 +6684,7 @@ pub(crate) fn with_frame_resize_host<R>(
             return Err(flow);
         }
     }
-    Ok(value)
+    Ok(())
 }
 
 pub(crate) fn resize_live_gui_frame(
@@ -8308,14 +8318,18 @@ pub fn builtin_x_create_frame(
     // GNU gui_display_get_arg resolves frame alist, default-frame-alist,
     // then the display resource. Keep explicit nil distinct from absence.
     let explicit = parse_gui_frame_params(args.first());
-    let defaults = eval.eval_symbol_by_id(intern("default-frame-alist")).ok();
-    let defaults = parse_gui_frame_params(defaults.as_ref());
+    let defaults_value = eval.eval_symbol_by_id(intern("default-frame-alist")).ok();
+    let defaults = parse_gui_frame_params(defaults_value.as_ref());
     let display = explicit
         .all
         .get(&intern("display"))
         .or_else(|| defaults.all.get(&intern("display")))
         .copied();
-    super::display::ensure_daemon_graphical_connection(eval, display)?;
+    // The parsed parameters are read after this check, which hops on a
+    // worker (S3b.1 hop-roots): root their lists.
+    eval.with_host_hop_roots(&[args[0], defaults_value.unwrap_or(Value::NIL)], |eval| {
+        super::display::ensure_daemon_graphical_connection(eval, display)
+    })?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
     // at creation, never through redisplay. Preserve explicit nil/zero and
     // default-frame-alist overrides. Child/minibuffer-only frames have no bars.
@@ -8360,10 +8374,15 @@ pub fn builtin_x_create_frame(
         let font = if let Some(font) = default_font {
             Some(font)
         } else if super::display::x_window_system_active(eval) {
-            let resource = super::display::builtin_x_get_resource(
-                eval,
-                vec![Value::string("font"), Value::string("Font")],
-            )?;
+            // ARGS[0] holds freshly consed defaults across this resource
+            // query, which hops on a worker (S3b.1 hop-roots).
+            let parameters = args[0];
+            let resource = eval.with_host_hop_roots(&[parameters], |eval| {
+                super::display::builtin_x_get_resource(
+                    eval,
+                    vec![Value::string("font"), Value::string("Font")],
+                )
+            })?;
             (!resource.is_nil()).then_some(resource)
         } else {
             None
@@ -8379,10 +8398,12 @@ pub fn builtin_x_create_frame(
     // another frame. Apply them before inheriting geometry. The opening GUI
     // frame obtains its own font and dimensions from the host below.
     eval.sync_pending_resize_events();
-    let opening_gui_frame = eval
-        .display_host
-        .as_ref()
-        .is_some_and(|host| host.opening_gui_frame_pending());
+    // ARGS[0] now holds freshly consed defaults: root it across a worker's
+    // queries and font opening (S3b.1 hop-roots).
+    let parameters = args[0];
+    let opening_gui_frame = eval.with_host_hop_roots(&[parameters], |eval| {
+        eval.opening_gui_frame_pending_where_hosted()
+    })?;
     // Reopening a daemon GUI from its retained terminal uses native font
     // defaults even after the one-shot primary window was adopted. Its Lisp
     // default face needs the same font initialization as the opening frame.
@@ -8391,8 +8412,13 @@ pub fn builtin_x_create_frame(
             .frame_manager()
             .selected_frame()
             .is_some_and(|frame| frame.effective_window_system().is_none());
-    let (frames, mut buffers, display_host) = eval.frame_manager_buffer_view_and_display_host_mut();
-    let result = x_create_frame_impl(frames, &mut buffers, display_host, args);
+    let result = if eval.display_host.is_none() && eval.has_frame_host_route() {
+        x_create_frame_routed(eval, args, opening_gui_frame)
+    } else {
+        let (frames, mut buffers, display_host) =
+            eval.frame_manager_buffer_view_and_display_host_mut();
+        x_create_frame_impl(frames, &mut buffers, display_host, args)
+    };
     eval.sync_keyboard_terminal_owner();
     if let Ok(value) = &result
         && let Some(id) = value.as_frame_id()
@@ -8467,6 +8493,91 @@ pub fn builtin_x_create_frame(
     result
 }
 
+/// A hosted Green worker's `x-create-frame` (S3b.1 class 3b). The frame
+/// model is World state and built as main builds it; the host is asked
+/// before the build (opening state, primary window size, the explicit
+/// font) and its native calls are sent after it, over the frame hop:
+/// size hints, resizes, then the realization.
+fn x_create_frame_routed(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+    opening_pending: bool,
+) -> EvalResult {
+    use neovm_eval::emacs_core::eval::frame_host;
+    let parameters = args[0];
+    let answers = eval.with_host_hop_roots(&[parameters], |eval| {
+        let primary_size = eval.primary_window_size_where_hosted()?;
+        let parsed = parse_gui_frame_params(Some(&parameters));
+        let explicit_font = match parsed.all.get(&intern("font")).copied() {
+            Some(font_value) => {
+                let parent_id = parsed
+                    .parent_frame
+                    .filter(|parent_id| eval.frame_manager().get(*parent_id).is_some());
+                let retry_pixels =
+                    creation_metrics(&eval.frame_manager(), parent_id, None).font_pixel_size;
+                let query_frame = parent_id
+                    .or_else(|| eval.frame_manager().selected_frame().map(|frame| frame.id))
+                    .unwrap_or(FrameId(0));
+                Some(super::font::resolve_new_frame_font_where_hosted(
+                    eval,
+                    query_frame,
+                    &font_value,
+                    retry_pixels,
+                )?)
+            }
+            None => None,
+        };
+        Ok(RoutedCreationAnswers {
+            opening_pending,
+            primary_size,
+            explicit_font,
+        })
+    })?;
+    let mut deferred = DeferredCreation::default();
+    // The resolved font is installed by the build; root it until then.
+    let font_root = answers
+        .explicit_font
+        .as_ref()
+        .map(|resolution| resolution.font_value)
+        .unwrap_or(Value::NIL);
+    let frame = {
+        let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
+        neovm_eval::emacs_core::eval::push_scratch_gc_root(font_root);
+        let (frames, mut buffers, _) = eval.frame_manager_buffer_view_and_display_host_mut();
+        let frame = x_create_frame_impl_with(
+            frames,
+            &mut buffers,
+            CreationHost::Routed {
+                answers,
+                deferred: &mut deferred,
+            },
+            args,
+        );
+        neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
+        frame?
+    };
+    let DeferredCreation {
+        geometry_hints,
+        resizes,
+        realize,
+    } = deferred;
+    for (fid, hints) in geometry_hints {
+        if let Err(flow) = eval.frame_host(frame_host::geometry_hints_request(fid, hints)) {
+            // GNU ignores a failed hint update (x_wm_set_size_hint); so does
+            // main's direct path.
+            if super::font::flow_is_quit(&flow) {
+                return Err(flow);
+            }
+            tracing::warn!(?flow, "x-create-frame: failed to send size hints");
+        }
+    }
+    send_deferred_gui_resizes(eval, resizes)?;
+    if let Some(request) = realize {
+        eval.frame_host(frame_host::realize_request(request))?;
+    }
+    Ok(frame)
+}
+
 /// Create and realize a GUI frame using its parent or native host defaults.
 /// The evaluator wrapper subsequently initializes Lisp faces and publishes
 /// the opening frame after its creation-time parameters have been installed.
@@ -8476,81 +8587,140 @@ pub(crate) fn x_create_frame_impl(
     display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("x-create-frame", &args, 1)?;
+    x_create_frame_impl_with(frames, buffers, CreationHost::Direct(display_host), args)
+}
 
-    let parsed = parse_gui_frame_params(args.first());
-    for (key, value) in &parsed.all {
-        match FrameParamKey::from_symbol_id(*key) {
-            FrameParamKey::Known(FrameParam::Alpha) => {
-                crate::window::frame_alpha::pair(*value)?;
-            }
-            FrameParamKey::Known(FrameParam::AlphaBackground) => {
-                crate::window::frame_alpha::component(*value, 1.0)?;
-            }
-            _ => {}
+/// Where `x-create-frame`'s host calls go while the frame model is borrowed.
+/// A hosted Green worker (S3b.1 class 3b) cannot hop inside the borrow:
+/// its queries are answered before it, and its native calls are deferred
+/// and sent over the frame hop after it.
+pub(crate) enum CreationHost<'a> {
+    Direct(&'a mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>),
+    Routed {
+        answers: RoutedCreationAnswers,
+        deferred: &'a mut DeferredCreation,
+    },
+}
+
+/// A worker's host answers, asked before the borrow.
+pub(crate) struct RoutedCreationAnswers {
+    pub(crate) opening_pending: bool,
+    pub(crate) primary_size: Option<neovm_eval::emacs_core::eval::GuiFrameHostSize>,
+    /// The explicit `font` parameter, resolved over the font hop.
+    pub(crate) explicit_font: Option<super::font::LiveFrameFontResolution>,
+}
+
+/// A worker's native calls, sent in this order after the borrow.
+#[derive(Default)]
+pub(crate) struct DeferredCreation {
+    pub(crate) geometry_hints: Vec<(FrameId, crate::window::GuiFrameGeometryHints)>,
+    pub(crate) resizes: Vec<DeferredGuiResize>,
+    pub(crate) realize: Option<neovm_eval::emacs_core::eval::GuiFrameHostRequest>,
+}
+
+impl CreationHost<'_> {
+    fn is_present(&self) -> bool {
+        match self {
+            Self::Direct(host) => host.is_some(),
+            Self::Routed { .. } => true,
         }
     }
-    tracing::debug!(
-        "x_create_frame_impl: display_host_available={} params={:?}",
-        display_host.is_some(),
-        args.first()
-    );
-    let explicit_font_value = Value::symbol("font")
-        .as_bare_symbol_id()
-        .and_then(|font_key| parsed.all.get(&font_key).copied());
-    let explicit_font = explicit_font_value.is_some();
-    let parent_id = parsed
-        .parent_frame
-        .filter(|parent_id| frames.get(*parent_id).is_some());
-    let opening_frame_adoption = parent_id.is_none()
-        && display_host
-            .as_ref()
-            .is_some_and(|host| host.opening_gui_frame_pending());
-    // A daemon can return to its initial TTY frame after its last GUI frame
-    // closes. New top-level GUI frames still need native identity and font
-    // defaults, independently of the one-shot primary-window adoption.
-    let needs_graphical_defaults = parent_id.is_none()
-        && (opening_frame_adoption
-            || frames
-                .selected_frame()
-                .is_some_and(|frame| frame.effective_window_system().is_none()));
-    let initial_defaults = if needs_graphical_defaults {
-        display_host
-            .as_mut()
-            .map(|host| host.prepare_initial_gui_frame())
-            .transpose()
-            .map_err(|message| signal("error", vec![Value::string(message)]))?
-            .flatten()
-    } else {
-        None
-    };
-    let parent_frame_value = parent_id
-        .map(|parent_id| Value::make_frame(parent_id.0))
-        .unwrap_or(Value::NIL);
-    let inherited_font_state = if explicit_font {
-        None
-    } else {
-        parent_id
-            .and_then(|parent_id| frames.get(parent_id))
-            .and_then(|parent| {
-                let public_font = parent.known_parameter(FrameParam::Font)?;
-                let font_parameter =
-                    parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter)?;
-                Some((public_font, font_parameter))
-            })
-    };
-    let inherited_display_identity = initial_defaults
-        .as_ref()
-        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
-        .or_else(|| {
-            parent_id
-                .and_then(|parent_id| frames.get(parent_id))
-                .or_else(|| frames.selected_frame())
-                .map(|frame| frame.display_identity().clone())
-        })
-        .unwrap_or_default();
-    let metrics = initial_defaults
-        .as_ref()
+
+    fn opening_pending(&self) -> bool {
+        match self {
+            Self::Direct(host) => host
+                .as_ref()
+                .is_some_and(|host| host.opening_gui_frame_pending()),
+            Self::Routed { answers, .. } => answers.opening_pending,
+        }
+    }
+
+    /// The host's defaults for a frame with no graphical frame to inherit
+    /// from. They carry the native connection's identity, which does not
+    /// cross the hop: a worker cannot create such a frame.
+    fn prepare_initial(
+        &mut self,
+    ) -> Result<Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>, Flow> {
+        match self {
+            Self::Direct(host) => host
+                .as_mut()
+                .map(|host| host.prepare_initial_gui_frame())
+                .transpose()
+                .map_err(|message| signal("error", vec![Value::string(message)]))
+                .map(Option::flatten),
+            Self::Routed { .. } => Err(signal(
+                "error",
+                vec![Value::string(
+                    "A first graphical frame must be created by the main thread",
+                )],
+            )),
+        }
+    }
+
+    fn primary_size(&self) -> Option<neovm_eval::emacs_core::eval::GuiFrameHostSize> {
+        match self {
+            Self::Direct(host) => current_primary_window_size(host),
+            Self::Routed { answers, .. } => answers
+                .primary_size
+                .filter(|size| size.width > 0 && size.height > 0),
+        }
+    }
+
+    fn sync_explicit_font(&mut self, frames: &mut FrameManager, fid: FrameId, font_value: Value) {
+        match self {
+            Self::Direct(host) => {
+                super::font::sync_live_frame_font_parameter_in_state(frames, host, fid, font_value)
+            }
+            Self::Routed { answers, deferred } => {
+                if let Some(resolution) = answers.explicit_font.as_ref()
+                    && let Some(hints) = super::font::install_live_frame_font_in_state(
+                        frames,
+                        fid,
+                        resolution,
+                        super::frame::implied_resize::ResizePolicy::PreserveTextGrid,
+                    )
+                {
+                    deferred.geometry_hints.push((fid, hints));
+                }
+            }
+        }
+    }
+
+    fn resize_host(&mut self) -> FrameResizeHost<'_> {
+        match self {
+            Self::Direct(host) => FrameResizeHost::from_display_host(host),
+            Self::Routed { deferred, .. } => FrameResizeHost::Deferred(&mut deferred.resizes),
+        }
+    }
+
+    fn realize(
+        &mut self,
+        request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), Flow> {
+        match self {
+            Self::Direct(host) => match host.as_mut() {
+                Some(host) => host
+                    .realize_gui_frame(request)
+                    .map_err(|message| signal("error", vec![Value::string(message)])),
+                None => Ok(()),
+            },
+            Self::Routed { deferred, .. } => {
+                deferred.realize = Some(request);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A new frame's metrics: the host's defaults when it adopts them, else its
+/// parent's, else the current GUI frame's. Shared by the creation and by a
+/// worker's explicit-font resolution before it (S3b.1 class 3b).
+fn creation_metrics(
+    frames: &FrameManager,
+    parent_id: Option<FrameId>,
+    initial_defaults: Option<&crate::emacs_core::display_host::InitialGuiFrameDefaults>,
+) -> GuiFrameMetrics {
+    initial_defaults
         .map(|defaults| GuiFrameMetrics {
             width_px: defaults.size.width,
             height_px: defaults.size.height,
@@ -8579,11 +8749,85 @@ pub(crate) fn x_create_frame_impl(
                         .unwrap_or_else(|| parent.char_height.max(1.0)),
                 })
         })
-        .unwrap_or_else(|| current_gui_frame_metrics_in_state(frames));
+        .unwrap_or_else(|| current_gui_frame_metrics_in_state(frames))
+}
+
+pub(crate) fn x_create_frame_impl_with(
+    frames: &mut FrameManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    mut host: CreationHost<'_>,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("x-create-frame", &args, 1)?;
+
+    let parsed = parse_gui_frame_params(args.first());
+    for (key, value) in &parsed.all {
+        match FrameParamKey::from_symbol_id(*key) {
+            FrameParamKey::Known(FrameParam::Alpha) => {
+                crate::window::frame_alpha::pair(*value)?;
+            }
+            FrameParamKey::Known(FrameParam::AlphaBackground) => {
+                crate::window::frame_alpha::component(*value, 1.0)?;
+            }
+            _ => {}
+        }
+    }
+    tracing::debug!(
+        "x_create_frame_impl: display_host_available={} params={:?}",
+        host.is_present(),
+        args.first()
+    );
+    let explicit_font_value = Value::symbol("font")
+        .as_bare_symbol_id()
+        .and_then(|font_key| parsed.all.get(&font_key).copied());
+    let explicit_font = explicit_font_value.is_some();
+    let parent_id = parsed
+        .parent_frame
+        .filter(|parent_id| frames.get(*parent_id).is_some());
+    let opening_frame_adoption = parent_id.is_none() && host.opening_pending();
+    // A daemon can return to its initial TTY frame after its last GUI frame
+    // closes. New top-level GUI frames still need native identity and font
+    // defaults, independently of the one-shot primary-window adoption.
+    let needs_graphical_defaults = parent_id.is_none()
+        && (opening_frame_adoption
+            || frames
+                .selected_frame()
+                .is_some_and(|frame| frame.effective_window_system().is_none()));
+    let initial_defaults = if needs_graphical_defaults {
+        host.prepare_initial()?
+    } else {
+        None
+    };
+    let parent_frame_value = parent_id
+        .map(|parent_id| Value::make_frame(parent_id.0))
+        .unwrap_or(Value::NIL);
+    let inherited_font_state = if explicit_font {
+        None
+    } else {
+        parent_id
+            .and_then(|parent_id| frames.get(parent_id))
+            .and_then(|parent| {
+                let public_font = parent.known_parameter(FrameParam::Font)?;
+                let font_parameter =
+                    parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter)?;
+                Some((public_font, font_parameter))
+            })
+    };
+    let inherited_display_identity = initial_defaults
+        .as_ref()
+        .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
+        .or_else(|| {
+            parent_id
+                .and_then(|parent_id| frames.get(parent_id))
+                .or_else(|| frames.selected_frame())
+                .map(|frame| frame.display_identity().clone())
+        })
+        .unwrap_or_default();
+    let metrics = creation_metrics(frames, parent_id, initial_defaults.as_ref());
     let host_size = initial_defaults
         .as_ref()
         .map(|defaults| defaults.size)
-        .or_else(|| current_primary_window_size(&*display_host));
+        .or_else(|| host.primary_size());
     let is_child_frame = parent_id.is_some();
     let internal_border_width = parsed_effective_internal_border_width(&parsed, is_child_frame);
     let width_px = parsed
@@ -8791,7 +9035,7 @@ pub(crate) fn x_create_frame_impl(
         )
     });
     if let Some(font_value) = explicit_font_value {
-        super::font::sync_live_frame_font_parameter_in_state(frames, display_host, fid, font_value);
+        host.sync_explicit_font(frames, fid, font_value);
         if let Some(frame) = frames.get_mut(fid) {
             frame.sync_window_area_bounds();
         }
@@ -8859,7 +9103,7 @@ pub(crate) fn x_create_frame_impl(
         resize_live_gui_frame(
             frames,
             buffers,
-            &mut FrameResizeHost::from_display_host(display_host),
+            &mut host.resize_host(),
             fid,
             width,
             height,
@@ -8892,7 +9136,7 @@ pub(crate) fn x_create_frame_impl(
     // Identity, opened default font, chrome and owned mini geometry are final.
     adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
     super::frame::position::apply_frame_position(frames, fid, parsed.left, parsed.top);
-    if !is_child_frame && let Some(host) = display_host.as_mut() {
+    if !is_child_frame && host.is_present() {
         let (width, height, geometry_hints, visibility, decorated) = frames
             .get(fid)
             .map(|frame| {
@@ -8907,7 +9151,7 @@ pub(crate) fn x_create_frame_impl(
                 )
             })
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        host.realize_gui_frame(neovm_eval::emacs_core::eval::GuiFrameHostRequest {
+        host.realize(neovm_eval::emacs_core::eval::GuiFrameHostRequest {
             resize_request_id: None,
             frame_id: fid,
             width,
@@ -8917,8 +9161,7 @@ pub(crate) fn x_create_frame_impl(
             visibility,
             decorated,
             fullscreen: parsed.fullscreen,
-        })
-        .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        })?;
     }
     if is_child_frame {
         tracing::info!(

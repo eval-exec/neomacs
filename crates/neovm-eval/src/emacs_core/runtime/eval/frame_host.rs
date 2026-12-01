@@ -74,6 +74,19 @@ pub(crate) fn perform_frame_host(
             host.set_gui_window_identity(&name, &class);
             Ok(())
         }
+        FrameHostRequest::Realize(resize) => host.realize_gui_frame(gui_frame_request(resize)),
+        FrameHostRequest::GeometryHints { frame, hints } => {
+            host.set_gui_frame_geometry_hints(FrameId(frame), geometry_hints_from(hints))
+        }
+        FrameHostRequest::OpeningFramePending => {
+            return FrameHostReply::Pending(host.opening_gui_frame_pending());
+        }
+        FrameHostRequest::PrimaryWindowSize => {
+            return FrameHostReply::Size(
+                host.current_primary_window_size()
+                    .map(|size| (size.width, size.height)),
+            );
+        }
         FrameHostRequest::ConnectionAdmitted { display } => {
             return match host.graphical_connection_identity(display.as_deref()) {
                 Ok(identity) => FrameHostReply::Admitted(
@@ -136,8 +149,61 @@ fn visibility_from_mode(mode: FrameVisibilityMode) -> FrameVisibility {
 
 /// The plain image of REQUEST for the host-service boundary.
 pub fn resize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
+    FrameHostRequest::Resize(gui_frame_resize(request))
+}
+
+/// REQUEST as a new frame's realization (S3b.1 class 3b).
+pub fn realize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
+    FrameHostRequest::Realize(gui_frame_resize(request))
+}
+
+/// FRAME's size HINTS as a host request (S3b.1 class 3b).
+pub fn geometry_hints_request(
+    frame: FrameId,
+    hints: neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints,
+) -> FrameHostRequest {
+    FrameHostRequest::GeometryHints {
+        frame: frame.0,
+        hints: geometry_hints_repr(hints),
+    }
+}
+
+fn geometry_hints_repr(
+    hints: neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints,
+) -> [u32; 6] {
+    [
+        hints.base_width,
+        hints.base_height,
+        hints.min_width,
+        hints.min_height,
+        hints.width_inc,
+        hints.height_inc,
+    ]
+}
+
+fn geometry_hints_from(
+    [
+        base_width,
+        base_height,
+        min_width,
+        min_height,
+        width_inc,
+        height_inc,
+    ]: [u32; 6],
+) -> neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints {
+    neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints {
+        base_width,
+        base_height,
+        min_width,
+        min_height,
+        width_inc,
+        height_inc,
+    }
+}
+
+fn gui_frame_resize(request: super::GuiFrameHostRequest) -> GuiFrameResize {
     let hints = request.geometry_hints;
-    FrameHostRequest::Resize(GuiFrameResize {
+    GuiFrameResize {
         frame: request.frame_id.0,
         resize_request_id: request.resize_request_id.map(|id| id.get()),
         width: request.width,
@@ -155,7 +221,7 @@ pub fn resize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
         visibility: visibility_mode(request.visibility),
         decorated: request.decorated,
         fullscreen: request.fullscreen.map(fullscreen_mode),
-    })
+    }
 }
 
 fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
@@ -233,7 +299,55 @@ impl Context {
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
-            FrameHostReply::Admitted(_) => Err(signal(
+            FrameHostReply::Admitted(_) | FrameHostReply::Pending(_) | FrameHostReply::Size(_) => {
+                Err(signal(
+                    "error",
+                    vec![Value::string("unexpected frame host reply")],
+                ))
+            }
+        }
+    }
+
+    /// Whether the host's opening GUI frame is still to be adopted, wherever
+    /// the host is (S3b.1 class 3b); no host: false.
+    pub fn opening_gui_frame_pending_where_hosted(&mut self) -> Result<bool, Flow> {
+        if let Some(host) = self.display_host.as_deref() {
+            return Ok(host.opening_gui_frame_pending());
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(false);
+        }
+        match self.green_host_frame(FrameHostRequest::OpeningFramePending)? {
+            FrameHostReply::Pending(pending) => Ok(pending),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            _ => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
+    /// The host's primary window size, wherever the host is (S3b.1 class
+    /// 3b); no host: none.
+    pub fn primary_window_size_where_hosted(
+        &mut self,
+    ) -> Result<Option<super::GuiFrameHostSize>, Flow> {
+        if let Some(host) = self.display_host.as_deref() {
+            return Ok(host.current_primary_window_size());
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(None);
+        }
+        match self.green_host_frame(FrameHostRequest::PrimaryWindowSize)? {
+            FrameHostReply::Size(size) => {
+                Ok(size.map(|(width, height)| super::GuiFrameHostSize { width, height }))
+            }
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            _ => Err(signal(
                 "error",
                 vec![Value::string("unexpected frame host reply")],
             )),
@@ -310,7 +424,7 @@ impl Context {
                 }
                 FrameHostReply::Admitted(None) => ConnectionAdmission::NoConnection,
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
-                FrameHostReply::Done => {
+                FrameHostReply::Done | FrameHostReply::Pending(_) | FrameHostReply::Size(_) => {
                     ConnectionAdmission::Refused("unexpected frame host reply".to_owned())
                 }
             },

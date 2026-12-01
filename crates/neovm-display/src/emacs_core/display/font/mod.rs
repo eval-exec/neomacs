@@ -1019,13 +1019,35 @@ fn sync_live_frame_font_state_in_state(
     resolution: &LiveFrameFontResolution,
     geometry_policy: ResizePolicy,
 ) {
+    if let Some(geometry_hints) =
+        install_live_frame_font_in_state(frames, frame_id, resolution, geometry_policy)
+        && let Some(host) = display_host.as_mut()
+        && let Err(err) = host.set_gui_frame_geometry_hints(frame_id, geometry_hints)
+    {
+        tracing::warn!(
+            "failed to update live frame geometry hints after font change for frame 0x{:x}: {}",
+            frame_id.0,
+            err
+        );
+    }
+}
+
+/// Install RESOLUTION as FRAME_ID's font in the frame model and return the
+/// size hints the native window then needs, if any. A worker creating a
+/// frame (S3b.1 class 3b) sends them over the frame hop.
+pub(crate) fn install_live_frame_font_in_state(
+    frames: &mut FrameManager,
+    frame_id: FrameId,
+    resolution: &LiveFrameFontResolution,
+    geometry_policy: ResizePolicy,
+) -> Option<crate::window::GuiFrameGeometryHints> {
     // A selector is public face/frame state, but it is not an opened font.
     // If the host could not realize the request, retain the last coherent
     // internal object and its geometry.  This is the same transaction boundary
     // as GNU `gui_set_font`, which restores the old frame parameter before an
     // open attempt that may fail.
     if !is_font_object(&resolution.font_value) {
-        return;
+        return None;
     }
 
     let opened = OpenedFont::decode(&resolution.font_value)
@@ -1033,7 +1055,7 @@ fn sync_live_frame_font_state_in_state(
     let metrics = opened.data.metrics;
 
     let Some(frame) = frames.get_mut(frame_id) else {
-        return;
+        return None;
     };
 
     // GNU gui_set_font publishes FONT_NAME_INDEX after opening succeeds.
@@ -1106,17 +1128,39 @@ fn sync_live_frame_font_state_in_state(
             geometry_hints = Some(frame.gui_geometry_hints());
         }
     }
+    geometry_hints
+}
 
-    if let Some(geometry_hints) = geometry_hints
-        && let Some(host) = display_host.as_mut()
-        && let Err(err) = host.set_gui_frame_geometry_hints(frame_id, geometry_hints)
-    {
-        tracing::warn!(
-            "failed to update live frame geometry hints after font change for frame 0x{:x}: {}",
-            frame_id.0,
-            err
-        );
-    }
+/// The explicit font of a frame a hosted Green worker is creating, resolved
+/// before the frame exists (S3b.1 class 3b): the opening hops, and a hop
+/// cannot run inside creation's split borrow. The facts are those the live
+/// loop reads from such a frame: it has a window system and no opened font
+/// yet (a worker never adopts host defaults), and GNU's whole-name retry uses
+/// RETRY_PIXELS, the creation metrics' font size. QUERY_FRAME only labels the
+/// host query.
+pub(crate) fn resolve_new_frame_font_where_hosted(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    query_frame: FrameId,
+    requested: &Value,
+    retry_pixels: f32,
+) -> Result<LiveFrameFontResolution, Flow> {
+    let facts = LiveFrameFontFacts {
+        retained: is_font_object(requested),
+        current: None,
+        retry_size: FrameFontSize::pixels(retry_pixels.round() as i64),
+    };
+    Ok(
+        resolve_live_frame_font_with(facts, requested, |request, roots| {
+            eval.with_host_hop_roots(roots, |eval| {
+                Ok(frame_font_for_request(eval, query_frame, request)?
+                    .ok()
+                    .flatten())
+            })
+        })?
+        .unwrap_or(LiveFrameFontResolution {
+            font_value: *requested,
+        }),
+    )
 }
 
 pub(crate) fn sync_live_frame_font_parameter_in_state(
