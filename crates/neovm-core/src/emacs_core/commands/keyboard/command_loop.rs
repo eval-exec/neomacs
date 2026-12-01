@@ -124,7 +124,7 @@ impl CommandLoopHost for Context {
         // different: GNU still runs `top-level`/`normal-top-level` and lets
         // `read_char` terminate the loop via noninteractive EOF, even when
         // there is no input channel at all.
-        if self.input_rx().as_ref().is_none() && !self.command_loop_noninteractive() {
+        if !self.has_host_input() && !self.command_loop_noninteractive() {
             tracing::info!("recursive_edit_inner: no input receiver, returning immediately");
             return Ok(Value::NIL);
         }
@@ -1324,12 +1324,12 @@ impl CommandLoopHost for Context {
             .join(" ")
     }
 
-    #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.input_rx().as_ref().is_some()))]
+    #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.has_host_input()))]
     fn recursive_edit_inner(&mut self) -> EvalResult {
         self.run_exit_wrapped_command_loop(true)
     }
 
-    #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.input_rx().as_ref().is_some()))]
+    #[tracing::instrument(skip_all, fields(depth = self.command_loop().recursive_depth, has_input = self.has_host_input()))]
     fn minibuffer_command_loop_inner(&mut self) -> EvalResult {
         self.run_exit_wrapped_command_loop(false)
     }

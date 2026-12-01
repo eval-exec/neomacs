@@ -3473,7 +3473,6 @@ pub struct Context {
     /// Host-input receiving owner. Only HostInputPublisher can attach a queue
     /// paired with this Context's process wait backend.
     #[doc(hidden)]
-    pub(crate) input_rx: crate::emacs_core::eval::host_input::HostInputReceiver,
     /// Tasks queued from other threads (e.g. the diagnostics server) to run on
     /// the Lisp thread at a safe point. Drained in the `read_char` loop.
     eval_task_rx: Option<crossbeam_channel::Receiver<EvalThreadTask>>,
@@ -5306,7 +5305,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn has_input_receiver(&self) -> bool {
-        self.input_rx.as_ref().is_some()
+        self.has_host_input()
     }
 
     #[doc(hidden)]

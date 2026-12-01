@@ -21,7 +21,7 @@ impl crate::emacs_core::Context {
         // command loops keep their existing input-priority behavior.
         let pending = self.command_loop.keyboard.has_pending_low_level_input()
             || self.has_pending_command_input_for_query()
-            || self.input_rx.as_ref().is_some_and(|rx| !rx.is_empty());
+            || self.host_input_queued();
         if self.display_idle_maintenance_fn.is_none() || !pending {
             self.command_loop.gui_display_deadline = None;
             return Ok(());

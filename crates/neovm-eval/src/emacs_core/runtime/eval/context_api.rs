@@ -381,13 +381,6 @@ impl Context {
         &mut self.specpdl
     }
 
-    /// R-b (PC11-F f1): the published host input receiver.
-    #[doc(hidden)]
-    #[inline(always)]
-    pub fn input_rx(&self) -> &crate::emacs_core::eval::host_input::HostInputReceiver {
-        &self.input_rx
-    }
-
     /// R-b (PC11-F f1): owner-carried redisplay-hook ownership (read).
     #[doc(hidden)]
     #[inline(always)]

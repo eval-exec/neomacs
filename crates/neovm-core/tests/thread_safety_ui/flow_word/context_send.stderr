@@ -31,11 +31,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    |   pub struct UnsafeCell<T: ?Sized> {
    |   -------------------------------- doesn't satisfy 8 bounds
    |
-  ::: $RUST/core/src/ptr/non_null.rs
-   |
-   |   pub struct NonNull<T: PointeeSized> {
-   |   ----------------------------------- doesn't satisfy 45 bounds
-   |
   ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/font_shape.rs
    |
    |   pub trait FontDriver {
@@ -50,6 +45,11 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    |
    |   pub trait TtyFrameHostFactory {
    |   ----------------------------- doesn't satisfy `(dyn TtyFrameHostFactory + 'static): Send`
+   |
+  ::: $RUST/core/src/ptr/non_null.rs
+   |
+   |   pub struct NonNull<T: PointeeSized> {
+   |   ----------------------------------- doesn't satisfy 45 bounds
    |
   ::: $WORKSPACE/crates/neovm-value/src/cold_retained.rs
    |
@@ -233,8 +233,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
-           which is required by `neovm_core::Context: Send`
-           `RefCell<neovm_core::emacs_core::eval::host_input::HostInputReceiver>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `*mut u8: std::marker::Sync`
            which is required by `neovm_core::Context: Send`

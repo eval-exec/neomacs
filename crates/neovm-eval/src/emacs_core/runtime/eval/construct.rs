@@ -294,7 +294,7 @@ impl Context {
         *ev.threads = ThreadManager::new();
         *ev.kmacro = KmacroManager::new();
         *ev.command_loop = crate::emacs_core::eval::data::command_loop::CommandLoop::default();
-        ev.input_rx.clear();
+        ev.retract_host_input();
         ev.eval_task_rx = None;
         ev.redisplay_fn = None;
         ev.mode_line_display_flow = None;
@@ -2376,7 +2376,6 @@ impl Context {
             threads: world.global.threads,
             kmacro: world.global.kmacro,
             command_loop: world.global.command_loop,
-            input_rx: crate::emacs_core::eval::host_input::HostInputReceiver::default(),
             eval_task_rx: None,
             quit_requested: QuitRequest::new(),
             redisplay_fn: None,

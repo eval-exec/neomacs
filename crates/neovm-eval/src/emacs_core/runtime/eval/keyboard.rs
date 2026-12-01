@@ -2002,7 +2002,7 @@ fn apply_window_fullscreen_input_event_in_keyboard_runtime(
 fn sync_pending_resize_events_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
-    input_rx: &mut super::host_input::HostInputReceiver,
+    input_rx: Option<crossbeam_channel::Receiver<InputEvent>>,
     keyboard: &mut KeyboardRuntime,
     publications: &mut Vec<neovm_value::display_vocab::FrameId>,
 ) -> (bool, bool) {
@@ -2074,7 +2074,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         return (applied_resize, size_changed);
     }
 
-    let Some(rx) = input_rx.as_ref().cloned() else {
+    let Some(rx) = input_rx else {
         while let Some(event) = deferred.pop_back() {
             pending_input_events.push_front(event);
         }
@@ -3455,17 +3455,18 @@ impl crate::emacs_core::eval::Context {
 
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
-            && self.input_rx.as_ref().is_none()
+            && !self.has_host_input()
             && self.display_host.is_none()
         {
             return (false, false);
         }
         // Per-call Rust IDs only, owned through exclusive &mut Context.
         let mut publications = Vec::new();
+        let host_input = self.host_input_receiver();
         let (applied_resize, mut size_changed) = sync_pending_resize_events_in_keyboard_runtime(
             &mut self.frames,
             &self.edit.buffers,
-            &mut self.input_rx,
+            host_input,
             &mut self.command_loop.keyboard,
             &mut publications,
         );
@@ -3584,7 +3585,7 @@ impl crate::emacs_core::eval::Context {
     pub fn stage_next_host_input_event_if_available(
         &mut self,
     ) -> Result<bool, neovm_value::error::Flow> {
-        let Some(rx) = self.input_rx.as_ref() else {
+        let Some(rx) = self.host_input_receiver() else {
             return Ok(false);
         };
         match rx.try_recv() {
@@ -3615,7 +3616,7 @@ impl crate::emacs_core::eval::Context {
         timeout: Duration,
         waiting_for_user_input: bool,
     ) -> Result<bool, neovm_value::error::Flow> {
-        let Some(rx) = self.input_rx.as_ref().cloned() else {
+        let Some(rx) = self.host_input_receiver() else {
             if !timeout.is_zero() {
                 std::thread::sleep(timeout);
             }
@@ -4883,11 +4884,11 @@ impl crate::emacs_core::eval::Context {
     /// Mirrors GNU Emacs `read_char()` (keyboard.c:2489).
     /// This is THE blocking point in the command loop.
     /// Before blocking, triggers redisplay.
-    /// Move the motion events already waiting on `input_rx` (and their
+    /// Move the motion events already waiting on the host input (and their
     /// `PresentedRegion` observations) into the pending queue, stopping after
     /// the first other event, which is queued behind them.
     fn pull_ready_motion_into_pending_queue(&mut self) {
-        let Some(rx) = self.input_rx.as_ref().cloned() else {
+        let Some(rx) = self.host_input_receiver() else {
             return;
         };
         loop {
@@ -4952,7 +4953,7 @@ impl crate::emacs_core::eval::Context {
                 return Ok(Some(event));
             }
 
-            let Some(rx) = self.input_rx.as_ref() else {
+            let Some(rx) = self.host_input_receiver() else {
                 return Ok(None);
             };
             match rx.try_recv() {
@@ -6037,8 +6038,8 @@ impl crate::emacs_core::eval::Context {
             }
 
             tracing::debug!(
-                "read_char: blocking on input (input_rx={})...",
-                self.input_rx.as_ref().is_some()
+                "read_char: blocking on input (host input={})...",
+                self.has_host_input()
             );
 
             if self.sync_pending_resize_events() {
@@ -6069,7 +6070,7 @@ impl crate::emacs_core::eval::Context {
             }
 
             if deadline.is_none()
-                && self.input_rx.as_ref().is_none()
+                && !self.has_host_input()
                 && !crate::emacs_core::builtins::has_active_file_notify_watches()
                 && !crate::emacs_core::eval::lifecycle::dbusbind_has_active_watches()
                 && self.processes.live_process_ids().is_empty()
@@ -6220,7 +6221,7 @@ impl crate::emacs_core::eval::Context {
             || timed_read
             || self.command_loop.keyboard.has_pending_low_level_input()
             || self.has_pending_command_input_for_query()
-            || self.input_rx.as_ref().is_some_and(|rx| !rx.is_empty())
+            || self.host_input_queued()
         {
             return Ok(None);
         }

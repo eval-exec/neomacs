@@ -3730,7 +3730,7 @@ impl Context {
         // input path sets `quit-flag` when real keyboard input is available.
         // Neomacs has to poll the host channel for `throw-on-input`, but only
         // when such a channel exists or the command loop is interactive.
-        self.input_rx.as_ref().is_some() || !self.command_loop_noninteractive()
+        self.has_host_input() || !self.command_loop_noninteractive()
     }
 
     #[doc(hidden)]

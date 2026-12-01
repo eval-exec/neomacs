@@ -610,9 +610,6 @@ impl Context {
         // The World's frontend seams: this owner's redisplay and display
         // queries run here, on its own thread, under the Baton (R4).
         owner.adopt_frontend_seams_at_construction();
-        // The World's host input: a worker reads keys from the one World
-        // queue, as any GNU thread may (input routing, CUT4C §1.7).
-        owner.adopt_host_input_at_construction();
         owner
     }
 

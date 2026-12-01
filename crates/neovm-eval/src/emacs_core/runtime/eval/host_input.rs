@@ -1,7 +1,7 @@
 //! Evaluator-bound input reception (stage-6 S6-2 split).
 //!
-//! `HostInputReceiver` is a `Context` field, so the receiving half and the
-//! Context-owned test helper stay in eval.  The publisher service lives in
+//! `HostInputReceiver` is the World's one host input slot, so the receiving
+//! half and the Context accessors stay in eval.  The publisher service lives in
 //! `emacs_core::host_input` (system) and re-exports this type for the
 //! `crate::host_input` facade; the publisher reaches the receiver downward.
 
@@ -11,7 +11,7 @@ use super::keyboard::InputEvent;
 use crossbeam_channel::Receiver;
 
 /// The receiving half is constructed only with its notifying publisher.
-/// Context owns this optional host connection; absence still denotes batch input.
+/// The World owns this optional host connection; absence still denotes batch input.
 #[derive(Default, Debug)]
 #[repr(transparent)]
 #[doc(hidden)]
@@ -36,43 +36,46 @@ impl HostInputReceiver {
     pub fn clear(&mut self) {
         self.0 = None;
     }
-
-    /// A second receiving half of the same connection (crossbeam channels
-    /// are multi-consumer: each event goes to exactly one receiver). The
-    /// World keeps one so every Green owner reads the host's input, as any
-    /// GNU thread may (keyboard.c `read_char` has no thread test).
-    pub(crate) fn share(&self) -> Self {
-        Self(self.0.clone())
-    }
 }
 
 impl super::Context {
-    /// Make RECEIVER this Context's host input and the World's: owners
-    /// built later adopt it ([`Self::adopt_host_input_at_construction`]).
+    /// Make RECEIVER the World's host input.  Every owner reads this one
+    /// slot through [`Self::host_input_receiver`]; none caches its own copy,
+    /// so an owner that existed before the host attached (a daemon's startup
+    /// worker, then `emacsclient`) reads it too.  GNU has one kbd_buffer for
+    /// every thread and terminal, and `read_char`/`kbd_buffer_get_event` have
+    /// no thread test (keyboard.c).
     pub(super) fn publish_host_input(&mut self, receiver: HostInputReceiver) {
-        *self.world_lease().host_input().borrow_mut() = receiver.share();
-        self.input_rx = receiver;
+        *self.world_lease().host_input() = receiver;
     }
 
-    /// The host input connection is gone: neither this owner nor a later one
-    /// reads it. An owner that adopted it earlier sees the disconnect itself.
+    /// The host input connection is gone for every owner.
     pub(super) fn retract_host_input(&mut self) {
-        self.world_lease().host_input().borrow_mut().clear();
-        self.input_rx.clear();
+        self.world_lease().host_input().clear();
     }
 
-    /// A freshly built Green owner reads the World's host input, so a
-    /// worker's `read-event` waits for the next key as any GNU thread does
-    /// (keyboard.c `read_char`/`kbd_buffer_get_event` have no thread test).
-    /// Construction only, like the frontend seams: an owner built before
-    /// the host attached keeps none.
-    pub(crate) fn adopt_host_input_at_construction(&mut self) {
-        debug_assert!(
-            self.input_rx.as_ref().is_none(),
-            "a freshly built owner holds no host input"
-        );
-        let adopted = self.world_lease().host_input().borrow().share();
-        self.input_rx = adopted;
+    /// The World's host input receiver, or `None` without a host (batch).
+    /// A handle on the one channel (crossbeam receivers are multi-consumer:
+    /// each event goes to exactly one receive), so the caller holds no World
+    /// borrow while it waits or runs Lisp.
+    #[doc(hidden)]
+    pub fn host_input_receiver(&self) -> Option<Receiver<InputEvent>> {
+        self.world_lease().host_input().as_ref().cloned()
+    }
+
+    /// Whether a host input connection is attached to the World.
+    #[doc(hidden)]
+    pub fn has_host_input(&self) -> bool {
+        self.world_lease().host_input().as_ref().is_some()
+    }
+
+    /// Whether host input is queued and not yet received by any owner.
+    #[doc(hidden)]
+    pub fn host_input_queued(&self) -> bool {
+        self.world_lease()
+            .host_input()
+            .as_ref()
+            .is_some_and(|rx| !rx.is_empty())
     }
 }
 
@@ -87,8 +90,7 @@ impl Context {
         &self,
         timeout: std::time::Duration,
     ) -> Result<InputEvent, crossbeam_channel::RecvTimeoutError> {
-        self.input_rx
-            .as_ref()
+        self.host_input_receiver()
             .ok_or(crossbeam_channel::RecvTimeoutError::Disconnected)?
             .recv_timeout(timeout)
     }

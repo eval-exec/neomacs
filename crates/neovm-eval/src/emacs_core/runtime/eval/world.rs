@@ -175,12 +175,15 @@ struct World {
     /// `Context` field. A seam is lent out for the length of one call, so no
     /// borrow of this cell spans a frontend callback or a park.
     frontend_seams: RefCell<super::frontend_seams::FrontendSeams>,
-    /// The host input connection's World half (input routing, CUT4C §1.7):
-    /// main publishes it when the host attaches, and every Green owner built
-    /// afterwards adopts a receiver of its own. Events land in the World's
-    /// one keyboard queue (`command_loop` is a World slot), so whichever
-    /// owner reads first takes a key, as with GNU's single kbd_buffer.
-    host_input: RefCell<super::host_input::HostInputReceiver>,
+    /// The host input connection (input routing, CUT4C §1.7): the one
+    /// representation. Main publishes it when the host attaches and every
+    /// owner reads it through `Context::host_input_receiver`, so an owner
+    /// that existed before the attach (a daemon's startup worker) reads it
+    /// too. Events land in the World's one keyboard queue (`command_loop`
+    /// is a World slot), so whichever owner reads first takes a key, as with
+    /// GNU's single kbd_buffer. A `Mutex`, not a `RefCell`: a parallel
+    /// owner's wait reads it without the Baton.
+    host_input: std::sync::Mutex<super::host_input::HostInputReceiver>,
     /// `frame-alpha-lower-limit` as the display reads it (`f32::to_bits`).
     /// GNU reads `Vframe_alpha_lower_limit` inside `x_set_frame_alpha`
     /// (xterm.c:6954) on every alpha set and focus (un)highlight; here the
@@ -365,13 +368,15 @@ impl WorldLease {
         &self.0.frame_alpha_lower_limit
     }
 
-    /// The World's host input receiver (input routing). Borrowed only
-    /// inside the publish/adopt helpers in `host_input`, never across a call.
+    /// The World's host input receiver (input routing). Locked only inside
+    /// the accessors in `host_input`, never across a call.
     pub(in crate::emacs_core::eval) fn host_input(
         &self,
-    ) -> &RefCell<super::host_input::HostInputReceiver> {
-        debug_assert!(self.baton_held_here() != Some(false));
-        &self.0.host_input
+    ) -> std::sync::MutexGuard<'_, super::host_input::HostInputReceiver> {
+        self.0
+            .host_input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// `Some(true/false)` in a Green World (the Baton holder must be the
@@ -1610,7 +1615,7 @@ impl WorldStorageBuilder {
             ),
             display_authority: RefCell::new(None),
             frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
-            host_input: RefCell::new(super::host_input::HostInputReceiver::default()),
+            host_input: std::sync::Mutex::new(super::host_input::HostInputReceiver::default()),
             // GNU's default: 20 (frame.c:7424), i.e. 0.2.
             frame_alpha_lower_limit: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
                 0.2f32.to_bits(),

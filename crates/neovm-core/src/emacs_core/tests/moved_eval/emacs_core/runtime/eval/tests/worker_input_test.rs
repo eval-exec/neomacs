@@ -340,3 +340,59 @@ fn a_worker_read_event_services_system_fonts_through_main_while_main_joins_it() 
     assert_eq!(values, "(97 98)");
     assert_eq!(recorded.borrow().calls, [std::thread::current().id()]);
 }
+
+/// A key already queued on the host is pending for a worker: its
+/// `input-pending-p` is t and its `read-event` takes the key, so none is left
+/// for main.  GNU's kbd_buffer is process-wide and `get_input_pending` has
+/// no thread test (keyboard.c).  Attested GNU 31.1 (tty in a pty, the key
+/// typed while main sleeps, then a worker checks): `(t 120)` and main's
+/// `read-event` nil, 4 of 4 runs.
+#[test]
+fn a_workers_input_pending_p_sees_a_queued_key() {
+    let (mut main, publisher) = green_with_host_input();
+    publisher
+        .send(InputEvent::key_press(KeyEvent::char('x')))
+        .expect("publish the key");
+    let worker = eval_printed(
+        &mut main,
+        "(thread-join (make-thread (lambda () (list (input-pending-p) (read-event nil nil 1)))))",
+    );
+    assert_eq!(worker, "(t 120)");
+    assert_eq!(eval_printed(&mut main, "(read-event nil nil 0.3)"), "nil");
+}
+
+/// A daemon starts unhosted, so a worker made at startup exists before
+/// `emacsclient` attaches the host.  That worker still reads the host's
+/// input: GNU has one kbd_buffer for every terminal and thread.  Attested
+/// GNU 31.1: `--fg-daemon` makes a worker that sleeps 4 s, `emacsclient -t`
+/// attaches, main joins the worker from `server-after-make-frame-hook`, and
+/// a key typed at 2 s gives the worker `(t 120)`, 3 of 3 runs.
+#[test]
+fn a_worker_made_before_the_host_attaches_reads_the_hosts_input() {
+    crate::test_utils::init_test_tracing();
+    let mut main = crate::test_utils::runtime_startup_context();
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut main)
+        .expect("start the Green runtime");
+    // The worker runs, then parks in its sleep before the host exists.
+    assert_eq!(
+        eval_printed(
+            &mut main,
+            "(progn
+               (setq early-input-worker
+                     (make-thread (lambda ()
+                                    (sleep-for 1)
+                                    (list (input-pending-p) (read-event nil nil 2)))))
+               (sleep-for 0.2)
+               (thread-live-p early-input-worker))"
+        ),
+        "t"
+    );
+    let publisher = HostInputPublisher::install(&mut main);
+    publisher
+        .send(InputEvent::key_press(KeyEvent::char('x')))
+        .expect("publish the key");
+    assert_eq!(
+        eval_printed(&mut main, "(thread-join early-input-worker)"),
+        "(t 120)"
+    );
+}

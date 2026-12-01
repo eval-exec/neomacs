@@ -2004,7 +2004,7 @@ fn popup_menu_position_is_for_click(
 pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     validate_x_popup_dialog_args(&args)?;
 
-    if ctx.input_rx().as_ref().is_none() {
+    if !ctx.has_host_input() {
         tracing::info!("x-popup-dialog interactive: no input receiver");
         return Ok(Value::NIL);
     }
@@ -2108,7 +2108,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
         tracing::info!("x-popup-menu interactive: menu has no entries");
         return Ok(Value::NIL);
     }
-    if ctx.input_rx().as_ref().is_none() {
+    if !ctx.has_host_input() {
         tracing::info!("x-popup-menu interactive: no input receiver");
         return Ok(Value::NIL);
     }
@@ -2730,7 +2730,7 @@ pub fn builtin_x_popup_menu(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     let position = args[0];
     let menu = args[1];
 
-    if ctx.has_popup_host_route() && ctx.input_rx().as_ref().is_some() && !position.is_nil() {
+    if ctx.has_popup_host_route() && ctx.has_host_input() && !position.is_nil() {
         // Every MENU shape GNU accepts is decoded (and validated) by the
         // interactive path now; the batch entry below remains the
         // no-display/no-input validator, where GNU still builds the menu
