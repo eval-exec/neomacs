@@ -16,7 +16,9 @@
 
 use super::Context;
 use super::protocol::{DisplayHost, FontOpeningSize, PositiveFontScalar, SystemFontRole};
-pub use crate::host_effect::font_host::{FontHostReply, FontHostRequest, FontOpeningSizeRepr};
+pub use crate::host_effect::font_host::{
+    FontCoverageRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr, OtfSideRepr,
+};
 use neovm_value::display_vocab::FrameId;
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
@@ -72,6 +74,56 @@ pub(crate) fn perform_font_host(
                     }
                 }
                 Ok(None) => FontHostReply::SpecMatch(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::EntityMetrics(encoded) => {
+            let request = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => EntityMetricsRequestWire::into_request(wire),
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(request) = request else {
+                return FontHostReply::HostError("invalid font-info request".to_owned());
+            };
+            match host.probe_font_entity_metrics(request) {
+                Ok(Some(metrics)) => {
+                    match crate::host_effect::encoded::encode(&EntityMetricsWire::from_metrics(
+                        &metrics,
+                    )) {
+                        Ok(encoded) => FontHostReply::EntityMetrics(Some(encoded)),
+                        Err(message) => FontHostReply::HostError(message),
+                    }
+                }
+                Ok(None) => FontHostReply::EntityMetrics(None),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::OtfCapability { file, index } => {
+            match host.font_otf_capability(&file, index) {
+                Ok(capability) => FontHostReply::Otf(
+                    capability.map(|capability| (capability.gsub, capability.gpos)),
+                ),
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::Coverage(encoded) => {
+            let request = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire.into_request(),
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(request) = request else {
+                return FontHostReply::HostError("invalid coverage request".to_owned());
+            };
+            match host.font_character_coverage(request) {
+                Ok(super::protocol::FontCoverage::Present) => {
+                    FontHostReply::Coverage(FontCoverageRepr::Present)
+                }
+                Ok(super::protocol::FontCoverage::Absent) => {
+                    FontHostReply::Coverage(FontCoverageRepr::Absent)
+                }
+                Ok(super::protocol::FontCoverage::NeedsOpening) => {
+                    FontHostReply::Coverage(FontCoverageRepr::NeedsOpening)
+                }
                 Err(message) => FontHostReply::HostError(message),
             }
         }
@@ -321,6 +373,207 @@ impl FontSpecMatchWire {
             },
             spacing: self.spacing,
             postscript_name: self.postscript_name.map(WireText::into_lisp),
+        })
+    }
+}
+
+/// `FontOpeningSize` on the encoded wire (scalars as `f64::to_bits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum OpeningSizeWire {
+    SmallestUsable,
+    Pixels(u32),
+    NamedDefault { frame_fontsize_bits: Option<u64> },
+    Points { size_bits: u64, dpi: Option<u32> },
+}
+
+impl OpeningSizeWire {
+    fn from_size(size: FontOpeningSize) -> Self {
+        match opening_size_repr(size) {
+            FontOpeningSizeRepr::SmallestUsable => Self::SmallestUsable,
+            FontOpeningSizeRepr::Pixels(pixels) => Self::Pixels(pixels),
+            FontOpeningSizeRepr::NamedDefault {
+                frame_fontsize_bits,
+            } => Self::NamedDefault {
+                frame_fontsize_bits,
+            },
+            FontOpeningSizeRepr::Points { size_bits, dpi } => Self::Points { size_bits, dpi },
+        }
+    }
+
+    fn into_size(self) -> Option<FontOpeningSize> {
+        opening_size_from_repr(match self {
+            Self::SmallestUsable => FontOpeningSizeRepr::SmallestUsable,
+            Self::Pixels(pixels) => FontOpeningSizeRepr::Pixels(pixels),
+            Self::NamedDefault {
+                frame_fontsize_bits,
+            } => FontOpeningSizeRepr::NamedDefault {
+                frame_fontsize_bits,
+            },
+            Self::Points { size_bits, dpi } => FontOpeningSizeRepr::Points { size_bits, dpi },
+        })
+    }
+}
+
+fn weight_code(weight: Option<neovm_value::display_vocab::FontWeight>) -> Option<u16> {
+    weight.map(|weight| weight.dump_code())
+}
+
+fn weight_from(code: Option<u16>) -> Option<neovm_value::display_vocab::FontWeight> {
+    code.map(neovm_value::display_vocab::FontWeight::from_dump_code)
+}
+
+/// A present slant/width code that no longer names a value fails the decode.
+fn code_from<T>(code: Option<u16>, from: impl Fn(u16) -> Option<T>) -> Option<Option<T>> {
+    match code {
+        Some(code) => from(code).map(Some),
+        None => Some(None),
+    }
+}
+
+/// `FontEntityMetricsRequest` (`font-info`) on the encoded wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntityMetricsRequestWire {
+    frame: u64,
+    handle: Option<u32>,
+    family: Option<WireText>,
+    registry: Option<WireText>,
+    file: Option<WireText>,
+    postscript_name: Option<WireText>,
+    weight: Option<u16>,
+    slant: Option<u16>,
+    width: Option<u16>,
+    size: OpeningSizeWire,
+}
+
+impl EntityMetricsRequestWire {
+    pub fn from_request(request: &super::FontEntityMetricsRequest) -> Self {
+        Self {
+            frame: request.frame_id.0,
+            handle: request.handle.map(|handle| handle.get()),
+            family: wire_text(&request.family),
+            registry: wire_text(&request.registry),
+            file: wire_text(&request.file),
+            postscript_name: wire_text(&request.postscript_name),
+            weight: weight_code(request.weight),
+            slant: request.slant.map(|slant| slant.gnu_numeric()),
+            width: request.width.map(|width| width.gnu_numeric()),
+            size: OpeningSizeWire::from_size(request.size),
+        }
+    }
+
+    fn into_request(self) -> Option<super::FontEntityMetricsRequest> {
+        Some(super::FontEntityMetricsRequest {
+            frame_id: FrameId(self.frame),
+            handle: match self.handle {
+                Some(raw) => Some(neovm_value::display_vocab::FontEntityHandle::new(raw)?),
+                None => None,
+            },
+            family: self.family.map(WireText::into_lisp),
+            registry: self.registry.map(WireText::into_lisp),
+            file: self.file.map(WireText::into_lisp),
+            postscript_name: self.postscript_name.map(WireText::into_lisp),
+            weight: weight_from(self.weight),
+            slant: code_from(
+                self.slant,
+                neovm_value::display_vocab::FontSlant::from_gnu_numeric,
+            )?,
+            width: code_from(
+                self.width,
+                neovm_value::display_vocab::FontWidth::from_gnu_numeric,
+            )?,
+            size: self.size.into_size()?,
+        })
+    }
+}
+
+/// `ResolvedFontEntityMetrics` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EntityMetricsWire {
+    pixel_size: u32,
+    height: i32,
+    ascent: i32,
+    descent: i32,
+    max_width: i32,
+    space_width: i32,
+    average_width: i32,
+    file: Option<WireText>,
+    capability: Option<(OtfSideRepr, OtfSideRepr)>,
+}
+
+impl EntityMetricsWire {
+    fn from_metrics(metrics: &super::ResolvedFontEntityMetrics) -> Self {
+        let probe = &metrics.metrics;
+        Self {
+            pixel_size: probe.pixel_size,
+            height: probe.height,
+            ascent: probe.ascent,
+            descent: probe.descent,
+            max_width: probe.max_width,
+            space_width: probe.space_width,
+            average_width: probe.average_width,
+            file: wire_text(&metrics.file),
+            capability: metrics
+                .capability
+                .as_ref()
+                .map(|capability| (capability.gsub.clone(), capability.gpos.clone())),
+        }
+    }
+
+    /// The metrics on the requesting owner.
+    pub fn into_metrics(self) -> super::ResolvedFontEntityMetrics {
+        super::ResolvedFontEntityMetrics {
+            metrics: super::FontPxProbeResult {
+                pixel_size: self.pixel_size,
+                height: self.height,
+                ascent: self.ascent,
+                descent: self.descent,
+                max_width: self.max_width,
+                space_width: self.space_width,
+                average_width: self.average_width,
+            },
+            file: self.file.map(WireText::into_lisp),
+            capability: self
+                .capability
+                .map(|(gsub, gpos)| super::FontOtfCapability { gsub, gpos }),
+        }
+    }
+}
+
+/// `FontCoverageRequest` on the encoded wire.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CoverageRequestWire {
+    frame: u64,
+    entity: Option<u32>,
+    opened: Option<neomacs_display_protocol::font::ResolvedFontIdentity>,
+    character: u32,
+}
+
+impl CoverageRequestWire {
+    pub fn from_request(request: &super::protocol::FontCoverageRequest) -> Self {
+        let (entity, opened) = match &request.target {
+            super::protocol::FontCoverageTarget::Entity(handle) => (Some(handle.get()), None),
+            super::protocol::FontCoverageTarget::Opened(identity) => (None, Some(identity.clone())),
+        };
+        Self {
+            frame: request.frame_id.0,
+            entity,
+            opened,
+            character: request.character.code(),
+        }
+    }
+
+    fn into_request(self) -> Option<super::protocol::FontCoverageRequest> {
+        let target = match (self.entity, self.opened) {
+            (Some(raw), None) => super::protocol::FontCoverageTarget::Entity(
+                neovm_value::display_vocab::FontEntityHandle::new(raw)?,
+            ),
+            (None, Some(identity)) => super::protocol::FontCoverageTarget::Opened(identity),
+            _ => return None,
+        };
+        Some(super::protocol::FontCoverageRequest {
+            frame_id: FrameId(self.frame),
+            target,
+            character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
         })
     }
 }

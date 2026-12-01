@@ -399,6 +399,30 @@ pub enum FontSpecRequestPayload {}
 #[derive(Debug)]
 pub enum FontSpecMatchPayload {}
 
+/// Marker: an `Encoded` `font-info` entity metrics request.
+#[derive(Debug)]
+pub enum EntityMetricsRequestPayload {}
+
+/// Marker: `Encoded` `font-info` entity metrics.
+#[derive(Debug)]
+pub enum EntityMetricsPayload {}
+
+/// Marker: an `Encoded` character coverage request (one font).
+#[derive(Debug)]
+pub enum CoverageRequestPayload {}
+
+/// One GSUB/GPOS side of an OpenType capability: per script, langsyses
+/// (`None` = default) with their feature tags.
+pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
+
+/// A font's character coverage, as plain data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontCoverageRepr {
+    Present,
+    Absent,
+    NeedsOpening,
+}
+
 /// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
 /// data; the host answers from its font catalog and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,6 +437,12 @@ pub enum FontHostRequest {
     OpeningPixelSize(FontOpeningSizeRepr),
     /// `find-font`/`font-spec` matching (class 1b).
     ResolveForSpec(Encoded<FontSpecRequestPayload>),
+    /// `font-info` on an entity (class 1b-ii).
+    EntityMetrics(Encoded<EntityMetricsRequestPayload>),
+    /// The OpenType capability of font FILE, face INDEX.
+    OtfCapability { file: String, index: u32 },
+    /// Whether one font covers one character.
+    Coverage(Encoded<CoverageRequestPayload>),
 }
 
 /// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
@@ -434,6 +464,11 @@ pub enum FontHostReply {
     PixelSize(Option<u32>),
     /// The match for a `ResolveForSpec` request, if any.
     SpecMatch(Option<Encoded<FontSpecMatchPayload>>),
+    /// The metrics for an `EntityMetrics` request, if any.
+    EntityMetrics(Option<Encoded<EntityMetricsPayload>>),
+    /// GSUB and GPOS, if the file has an OpenType capability.
+    Otf(Option<(OtfSideRepr, OtfSideRepr)>),
+    Coverage(FontCoverageRepr),
     HostError(String),
 }
 

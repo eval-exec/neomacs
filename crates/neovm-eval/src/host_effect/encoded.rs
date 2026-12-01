@@ -8,7 +8,8 @@
 //! same `(error MESSAGE)` as a host refusal, never nil.
 
 use super::contracts::{
-    Encoded, FontSpecMatchPayload, FontSpecRequestPayload, ResolvedFontPayload,
+    CoverageRequestPayload, Encoded, EntityMetricsPayload, EntityMetricsRequestPayload,
+    FontSpecMatchPayload, FontSpecRequestPayload, ResolvedFontPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -27,6 +28,18 @@ impl EncodedPayload for FontSpecRequestPayload {
 
 impl EncodedPayload for FontSpecMatchPayload {
     type Value = crate::emacs_core::eval::font_host::FontSpecMatchWire;
+}
+
+impl EncodedPayload for EntityMetricsRequestPayload {
+    type Value = crate::emacs_core::eval::font_host::EntityMetricsRequestWire;
+}
+
+impl EncodedPayload for EntityMetricsPayload {
+    type Value = crate::emacs_core::eval::font_host::EntityMetricsWire;
+}
+
+impl EncodedPayload for CoverageRequestPayload {
+    type Value = crate::emacs_core::eval::font_host::CoverageRequestWire;
 }
 
 /// Encode VALUE on the host side. The encoding is checked by decoding it

@@ -16,6 +16,7 @@ use std::rc::Rc;
 struct Catalog {
     cleared: Cell<u32>,
     fail_families: Cell<bool>,
+    fail_coverage: Cell<bool>,
 }
 
 struct CatalogHost {
@@ -72,6 +73,57 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     }
     fn clear_font_cache(&mut self) {
         self.state.cleared.set(self.state.cleared.get() + 1);
+    }
+    fn probe_font_entity_metrics(
+        &mut self,
+        request: neovm_eval::emacs_core::eval::FontEntityMetricsRequest,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics>, String> {
+        if request.handle.map(|handle| handle.get()) != Some(3) {
+            return Ok(None);
+        }
+        Ok(Some(
+            neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics {
+                metrics: neovm_eval::emacs_core::eval::FontPxProbeResult {
+                    pixel_size: 13,
+                    height: 16,
+                    ascent: 12,
+                    descent: 4,
+                    max_width: 9,
+                    space_width: 7,
+                    average_width: 7,
+                },
+                file: Some(LispString::new("/fonts/neo-mono.ttf".to_owned(), false)),
+                capability: None,
+            },
+        ))
+    }
+    fn font_otf_capability(
+        &mut self,
+        file: &str,
+        _index: u32,
+    ) -> Result<Option<neovm_eval::emacs_core::eval::FontOtfCapability>, String> {
+        Ok((file == "/fonts/neo-mono.ttf").then(|| {
+            neovm_eval::emacs_core::eval::FontOtfCapability {
+                gsub: vec![("latn".to_owned(), vec![(None, vec!["liga".to_owned()])])],
+                gpos: vec![(
+                    "latn".to_owned(),
+                    vec![(Some("TRK ".to_owned()), vec!["kern".to_owned()])],
+                )],
+            }
+        }))
+    }
+    fn font_character_coverage(
+        &mut self,
+        request: crate::emacs_core::display_host::FontCoverageRequest,
+    ) -> Result<crate::emacs_core::display_host::FontCoverage, String> {
+        if self.state.fail_coverage.get() {
+            return Err("coverage table closed".to_owned());
+        }
+        Ok(if request.character.code() == u32::from('a') {
+            crate::emacs_core::display_host::FontCoverage::Present
+        } else {
+            crate::emacs_core::display_host::FontCoverage::Absent
+        })
     }
     fn resolve_font_for_spec(
         &mut self,
@@ -203,4 +255,37 @@ fn a_workers_find_font_matches_like_main() {
     let on_main = eval(&mut ev, form);
     assert_eq!(on_main, "(Neo\\ Mono neo bold iso10646-1 t)");
     assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+}
+
+/// S3b.1 class 1b-ii: `font-info` (metrics probe plus the OpenType
+/// capability from the font file) on a worker equals main's.
+#[test]
+fn a_workers_font_info_matches_main() {
+    let (mut ev, _state) = hosted();
+    let form = "(font-info (find-font (font-spec :family \"Neo Mono\")))";
+    let on_main = eval(&mut ev, form);
+    assert!(
+        on_main.contains("opentype") && on_main.contains("kern"),
+        "{on_main}"
+    );
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+}
+
+/// S3b.1 class 1b-ii: `font-has-char-p` asks the host for one font's
+/// coverage; a worker answers like main, and a refusal is main's error.
+#[test]
+fn a_workers_font_has_char_p_matches_main() {
+    let (mut ev, state) = hosted();
+    let form = "(let ((e (find-font (font-spec :family \"Neo Mono\")))) \
+                  (list (font-has-char-p e ?a) (font-has-char-p e ?z)))";
+    assert_eq!(eval(&mut ev, form), "(t nil)");
+    assert_eq!(eval(&mut ev, &on_worker(form)), "(t nil)");
+    state.fail_coverage.set(true);
+    let failing = "(font-has-char-p (find-font (font-spec :family \"Neo Mono\")) ?a)";
+    let main = eval(
+        &mut ev,
+        &format!("(condition-case e {failing} (error (car (cdr e))))"),
+    );
+    assert_eq!(main, "\"coverage table closed\"");
+    assert_eq!(eval(&mut ev, &on_worker(failing)), format!("(err {main})"));
 }

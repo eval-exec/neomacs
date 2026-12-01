@@ -4030,9 +4030,11 @@ fn font_info_vector_for_entity(
     frame_id: crate::window::FrameId,
     entity: &Value,
     requested_size: FontOpeningSize,
-) -> Option<Value> {
+) -> Result<Option<Value>, Flow> {
     let symbol_mode = eval.symbol_mode();
-    let elems = entity.as_vector_data()?.clone();
+    let Some(elems) = entity.as_vector_data().map(|elems| elems.clone()) else {
+        return Ok(None);
+    };
     let size = font_vector_get_flexible(&elems, "size")
         .and_then(|value| match value.kind() {
             ValueKind::Fixnum(n) => u32::try_from(n).ok().and_then(std::num::NonZeroU32::new),
@@ -4047,29 +4049,27 @@ fn font_info_vector_for_entity(
         .and_then(|value| value.as_int())
         .and_then(|value| u32::try_from(value).ok())
         .and_then(neovm_value::display_vocab::FontEntityHandle::new);
-    let opened = eval
-        .display_host
-        .as_mut()
-        .and_then(|host| {
-            host.probe_font_entity_metrics(neovm_eval::emacs_core::eval::FontEntityMetricsRequest {
-                frame_id,
-                handle,
-                family: text_field("family"),
-                registry: text_field("registry"),
-                file: text_field("file"),
-                postscript_name: text_field("postscript-name"),
-                weight: font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value),
-                slant: font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value),
-                width: font_vector_get_flexible(&elems, "width").and_then(|value| {
-                    value
-                        .as_symbol_name(symbol_mode)
-                        .and_then(FontWidth::from_symbol)
-                }),
-                size,
-            })
-            .ok()
-        })
-        .flatten()?;
+    let request = neovm_eval::emacs_core::eval::FontEntityMetricsRequest {
+        frame_id,
+        handle,
+        family: text_field("family"),
+        registry: text_field("registry"),
+        file: text_field("file"),
+        postscript_name: text_field("postscript-name"),
+        weight: font_vector_get_flexible(&elems, "weight").and_then(font_weight_from_value),
+        slant: font_vector_get_flexible(&elems, "slant").and_then(font_slant_from_value),
+        width: font_vector_get_flexible(&elems, "width").and_then(|value| {
+            value
+                .as_symbol_name(symbol_mode)
+                .and_then(FontWidth::from_symbol)
+        }),
+        size,
+    };
+    // Where the display host is (S3b.1 class 1b-ii). A host refusal is "no
+    // metrics" as before; a quit or other hop terminal propagates.
+    let Some(opened) = routed_entity_metrics(eval, request)? else {
+        return Ok(None);
+    };
     let probe = opened.metrics;
     let file_value = opened
         .file
@@ -4078,16 +4078,13 @@ fn font_info_vector_for_entity(
         .unwrap_or(Value::NIL);
     // Element 14: (opentype GSUB . GPOS) like GNU's
     // `Fcons (Qopentype, otf_capability (font))` (font.c Ffont_info).
-    let capability = opened
-        .capability
-        .as_ref()
-        .map(otf_capability_to_lisp)
-        .or_else(|| {
-            file_value
-                .as_utf8_str()
-                .map(|file| otf_capability_lisp(eval, file))
-        })
-        .unwrap_or(Value::NIL);
+    let capability = match opened.capability.as_ref() {
+        Some(capability) => otf_capability_to_lisp(capability),
+        None => match file_value.as_utf8_str().map(str::to_owned) {
+            Some(file) => otf_capability_lisp(eval, &file)?,
+            None => Value::NIL,
+        },
+    };
 
     let (
         foundry,
@@ -4117,14 +4114,39 @@ fn font_info_vector_for_entity(
         registry
     );
 
-    Some(OpenedFontMetrics::from_probe(probe).info_vector(
+    Ok(Some(OpenedFontMetrics::from_probe(probe).info_vector(
         OpenedFontNames {
             opened: Value::string(opened_name),
             full: Value::string(font_full_name(&elems, i64::from(probe.pixel_size))),
         },
         file_value,
         capability,
-    ))
+    )))
+}
+
+/// `font-info`'s metrics probe where the display host is (S3b.1 class
+/// 1b-ii): main directly, a hosted worker over the encoded font hop. A host
+/// refusal or no catalog is `None`, as the direct body's `.ok()` was; a
+/// damaged reply is `(error MESSAGE)`; a quit or other hop terminal
+/// propagates.
+fn routed_entity_metrics(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    request: neovm_eval::emacs_core::eval::FontEntityMetricsRequest,
+) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontEntityMetrics>, Flow> {
+    use neovm_eval::emacs_core::eval::font_host::{
+        EntityMetricsRequestWire, FontHostReply, FontHostRequest,
+    };
+    let encoded =
+        neovm_eval::host_effect::encoded::encode(&EntityMetricsRequestWire::from_request(&request))
+            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    match eval.font_host_reply(FontHostRequest::EntityMetrics(encoded))? {
+        Some(FontHostReply::EntityMetrics(Some(metrics))) => {
+            neovm_eval::host_effect::encoded::decode(&metrics)
+                .map(|wire| Some(wire.into_metrics()))
+                .map_err(|err| signal("error", vec![Value::string(err)]))
+        }
+        Some(_) | None => Ok(None),
+    }
 }
 
 /// GNU font_unparse_fcname, shared by stored objects and entity probes.
@@ -4174,14 +4196,28 @@ fn font_full_name(fields: &[Value], pixel_size: i64) -> String {
 }
 
 /// `(opentype GSUB . GPOS)` for a font file, or nil when unavailable.
-fn otf_capability_lisp(eval: &mut neovm_eval::emacs_core::eval::Context, file: &str) -> Value {
-    eval.display_host
-        .as_mut()
-        .and_then(|host| host.font_otf_capability(file, 0).ok())
-        .flatten()
-        .as_ref()
-        .map(otf_capability_to_lisp)
-        .unwrap_or(Value::NIL)
+/// FILE's OpenType capability where the display host is (S3b.1 class
+/// 1b-ii). A host refusal or no catalog is nil, as before; a quit or other
+/// hop terminal propagates.
+fn otf_capability_lisp(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    file: &str,
+) -> Result<Value, Flow> {
+    use neovm_eval::emacs_core::eval::font_host::{FontHostReply, FontHostRequest};
+    Ok(
+        match eval.font_host_reply(FontHostRequest::OtfCapability {
+            file: file.to_owned(),
+            index: 0,
+        })? {
+            Some(FontHostReply::Otf(Some((gsub, gpos)))) => {
+                otf_capability_to_lisp(&neovm_eval::emacs_core::eval::FontOtfCapability {
+                    gsub,
+                    gpos,
+                })
+            }
+            Some(_) | None => Value::NIL,
+        },
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -4886,7 +4922,7 @@ pub(crate) fn font_info(
             (entity, size)
         }
     };
-    Ok(font_info_vector_for_entity(eval, frame_id, &entity, size).unwrap_or(Value::NIL))
+    Ok(font_info_vector_for_entity(eval, frame_id, &entity, size)?.unwrap_or(Value::NIL))
 }
 
 pub(crate) fn query_font(
@@ -4945,9 +4981,7 @@ pub(crate) fn font_has_char_p(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    use super::display_host::{
-        FontCoverage, FontCoverageRequest, FontCoverageTarget, FontEntityHandle,
-    };
+    use super::display_host::{FontCoverageRequest, FontCoverageTarget, FontEntityHandle};
     use neovm_value::emacs_char::EmacsChar;
 
     expect_args_range("font-has-char-p", &args, 2, 3)?;
@@ -4991,19 +5025,23 @@ pub(crate) fn font_has_char_p(
         };
         FontCoverageTarget::Entity(handle)
     };
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(Value::NIL);
-    };
-    match host
-        .font_character_coverage(FontCoverageRequest {
+    // Where the display host is (S3b.1 class 1b-ii).
+    match routed_font_coverage(
+        eval,
+        FontCoverageRequest {
             frame_id,
             target,
             character,
-        })
-        .map_err(|error| signal("error", vec![Value::string(error)]))?
+        },
+    )?
+    .map_err(|error| signal("error", vec![Value::string(error)]))?
     {
-        FontCoverage::Present => Ok(Value::t()),
-        FontCoverage::Absent | FontCoverage::NeedsOpening => Ok(Value::NIL),
+        Some(neovm_eval::emacs_core::eval::font_host::FontCoverageRepr::Present) => Ok(Value::t()),
+        Some(
+            neovm_eval::emacs_core::eval::font_host::FontCoverageRepr::Absent
+            | neovm_eval::emacs_core::eval::font_host::FontCoverageRepr::NeedsOpening,
+        )
+        | None => Ok(Value::NIL),
     }
 }
 
@@ -5286,52 +5324,79 @@ fn font_lang_matches(spec_value: Value, font_value: Option<Value>) -> bool {
 /// GNU's `:script` arm in `font_spec_match`: every character of a list-valued
 /// `script-representative-chars` entry must be supported (a vector entry needs
 /// at least one), and only an opened font can be asked (`font_encode_char`).
+/// One font's coverage of a character where the display host is (S3b.1
+/// class 1b-ii): main directly, a hosted worker over the encoded font hop.
+/// `Ok(Err(message))` is a host refusal, which each caller maps as its
+/// direct body did; a quit or other hop terminal is the outer `Err`.
+fn routed_font_coverage(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    request: super::display_host::FontCoverageRequest,
+) -> Result<Result<Option<neovm_eval::emacs_core::eval::font_host::FontCoverageRepr>, String>, Flow>
+{
+    use neovm_eval::emacs_core::eval::font_host::{
+        CoverageRequestWire, FontHostReply, FontHostRequest,
+    };
+    let encoded =
+        neovm_eval::host_effect::encoded::encode(&CoverageRequestWire::from_request(&request))
+            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+    Ok(
+        match eval.font_host_reply(FontHostRequest::Coverage(encoded))? {
+            Some(FontHostReply::Coverage(coverage)) => Ok(Some(coverage)),
+            Some(FontHostReply::HostError(message)) => Err(message),
+            Some(_) | None => Ok(None),
+        },
+    )
+}
+
 fn font_script_matches(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     spec_value: Value,
     font: &Value,
-) -> bool {
+) -> Result<bool, Flow> {
     let table = eval.variable_value_or_nil(intern("script-representative-chars"));
     let Some(entry) = font_alist_assq(table, spec_value) else {
-        return true;
+        return Ok(true);
     };
     let chars = entry.cons_cdr();
     if !(chars.is_cons() || chars.is_vector()) {
-        return true;
+        return Ok(true);
     }
-    use super::display_host::{FontCoverage, FontCoverageRequest, FontCoverageTarget};
+    use super::display_host::{FontCoverageRequest, FontCoverageTarget};
     let Some(opened) = font.as_font_data() else {
-        return false;
+        return Ok(false);
     };
     let frame_id = super::window_cmds::ensure_selected_frame_id(eval);
+    let identity = opened.identity.clone();
     let supported = |eval: &mut neovm_eval::emacs_core::eval::Context, ch| {
-        let Some(host) = eval.display_host.as_mut() else {
-            return false;
-        };
-        matches!(
-            host.font_character_coverage(FontCoverageRequest {
+        // A host refusal is "not supported", as the direct body treated it;
+        // a quit or other hop terminal is the caller's condition.
+        Ok(routed_font_coverage(
+            eval,
+            FontCoverageRequest {
                 frame_id,
-                target: FontCoverageTarget::Opened(opened.identity.clone()),
+                target: FontCoverageTarget::Opened(identity.clone()),
                 character: ch,
-            }),
-            Ok(FontCoverage::Present)
-        )
+            },
+        )?
+        .is_ok_and(|coverage| {
+            coverage == Some(neovm_eval::emacs_core::eval::font_host::FontCoverageRepr::Present)
+        }))
     };
     if chars.is_vector() {
         let Some(values) = chars.as_vector_data() else {
-            return true;
+            return Ok(true);
         };
         for value in values.iter() {
             if let Some(ch) = value
                 .as_int()
                 .and_then(|code| u32::try_from(code).ok())
                 .and_then(neovm_value::emacs_char::EmacsChar::from_code)
-                && supported(eval, ch)
+                && supported(eval, ch)?
             {
-                return true;
+                return Ok(true);
             }
         }
-        return false;
+        return Ok(false);
     }
     let mut tail = chars;
     while tail.is_cons() {
@@ -5340,13 +5405,13 @@ fn font_script_matches(
             .as_int()
             .and_then(|code| u32::try_from(code).ok())
             .and_then(neovm_value::emacs_char::EmacsChar::from_code)
-            && !supported(eval, ch)
+            && !supported(eval, ch)?
         {
-            return false;
+            return Ok(false);
         }
         tail = tail.cons_cdr();
     }
-    true
+    Ok(true)
 }
 
 /// GNU `font_match_p` (`src/font.c:2433-2540`).
@@ -5391,7 +5456,7 @@ fn font_spec_matches_font(
     }
     if let Some(spec_value) = font_vector_get_flexible(spec_fields, "script")
         && !spec_value.is_nil()
-        && !font_script_matches(eval, spec_value, font)
+        && !font_script_matches(eval, spec_value, font)?
     {
         return Ok(false);
     }
