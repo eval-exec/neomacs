@@ -58,6 +58,10 @@ pub(in crate::emacs_core::eval::green) struct ServiceSession {
     /// live hop). Upper-crate rows reach it through test-support.
     #[cfg(any(test, feature = "test-support"))]
     next_interruption: Option<NativeOutcome>,
+    /// Test-only: host requests main has started to serve, for rows that
+    /// wait until a worker is parked at a served call's return.
+    #[cfg(any(test, feature = "test-support"))]
+    served_host_calls: u64,
 }
 
 impl std::fmt::Debug for ServiceRuntime {
@@ -162,6 +166,8 @@ impl ServiceRuntime {
                 completion: FixtureCompletion::Unavailable,
                 #[cfg(any(test, feature = "test-support"))]
                 next_interruption: None,
+                #[cfg(any(test, feature = "test-support"))]
+                served_host_calls: 0,
             }));
         }
         match self {
@@ -1117,6 +1123,16 @@ impl ServiceRuntime {
         self.session().next_interruption.take()
     }
 
+    /// Count one host request main starts to serve (test-only).
+    fn note_served_host_call(&mut self) {
+        self.session().served_host_calls += 1;
+    }
+
+    /// Host requests main has started to serve (test-only).
+    pub(crate) fn served_host_calls(&mut self) -> u64 {
+        self.session().served_host_calls
+    }
+
     /// Called only by the test primitive after a completed exact collection.
     pub(crate) fn finish_fixture_gc(&mut self) -> Result<(), HostRootError> {
         let slot = std::mem::replace(&mut self.session().completion, FixtureCompletion::Completed);
@@ -1240,11 +1256,9 @@ pub(in crate::emacs_core::eval::green) fn serve_main_wake(
             let Some(runtime) = runtime.as_ref() else {
                 unreachable_service()
             };
-            runtime
-                .parked
-                .borrow_mut()
-                .services
-                .take_next_interruption()
+            let mut parked = runtime.parked.borrow_mut();
+            parked.services.note_served_host_call();
+            parked.services.take_next_interruption()
         };
         if let Some(outcome) = interruption {
             let turn = MainServiceTurn::from_main_wake(key, baton, control, receiver);

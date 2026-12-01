@@ -1324,6 +1324,11 @@ struct ControlState {
     pending_services: VecDeque<HostRequestKey>,
     pending_acquires: VecDeque<NativeAcquire>,
     main_os_thread: Option<std::thread::ThreadId>,
+    /// Test-only (S3b.1 hop-roots): the next served requester is made
+    /// runnable instead of receiving the Baton directly, so a runnable main
+    /// runs first while the requester is parked at its call's return.
+    #[cfg(any(test, feature = "test-support"))]
+    hold_next_served_requester: bool,
 }
 
 impl ControlState {
@@ -1816,6 +1821,13 @@ impl Control {
     }
 
     #[doc(hidden)]
+    /// Make the next served requester runnable instead of handing it the
+    /// Baton (test-only, S3b.1 hop-roots).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn hold_next_served_requester_for_test(&self) {
+        self.state().hold_next_served_requester = true;
+    }
+
     pub fn state(&self) -> MutexGuard<'_, ControlState> {
         // Every update is a few map/queue operations that leave the state
         // consistent; a panic while holding the lock cannot tear it.
@@ -2636,6 +2648,17 @@ impl Control {
             .services
             .remove(&slice.key)
             .map(|metadata| metadata.phase);
+        // A held requester returns as after a native wait: queued, so the
+        // scheduler picks the next owner (test-only, see the field).
+        #[cfg(any(test, feature = "test-support"))]
+        let completion_phase = match completion_phase {
+            Some(ServicePhase::Serving)
+                if std::mem::take(&mut state.hold_next_served_requester) =>
+            {
+                Some(ServicePhase::ServingAfterWait)
+            }
+            phase => phase,
+        };
         Self::set_wait(&mut state, slice.requester, Wait::Runnable);
         // An acquire may have selected main's ordinary turn before noticing
         // the queued service. Preserve that eligibility, but the reserved

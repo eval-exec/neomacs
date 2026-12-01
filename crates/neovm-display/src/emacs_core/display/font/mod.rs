@@ -5589,6 +5589,19 @@ fn font_script_matches(
     if !(chars.is_cons() || chars.is_vector()) {
         return Ok(true);
     }
+    // ENTRY is read from `script-representative-chars` and walked across
+    // one coverage hop per character: root it (S3b.1 hop-roots).
+    eval.with_host_hop_roots(&[entry], |eval| {
+        font_script_chars_supported(eval, chars, font)
+    })
+}
+
+/// The `:script` test over CHARS (see [`font_script_matches`]).
+fn font_script_chars_supported(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    chars: Value,
+    font: &Value,
+) -> Result<bool, Flow> {
     use super::display_host::{FontCoverageRequest, FontCoverageTarget};
     let Some(opened) = font.as_font_data() else {
         return Ok(false);

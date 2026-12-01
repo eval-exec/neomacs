@@ -203,6 +203,39 @@ impl Context {
         }
     }
 
+    /// Run F, a body that makes host calls, with VALUES rooted while those
+    /// calls hop (S3b.1 hop-roots).
+    ///
+    /// A routed host call parks this owner and gives up the Baton: other
+    /// threads run, and a collection can run, before the owner reads what
+    /// it kept. The park keeps this owner's roots (its specpdl, scratch
+    /// roots and stack), but a `Value` held only in a Rust local is not one.
+    /// Root every Value F reads after a hop that no argument, Lisp stack slot
+    /// or root already holds. That covers a Value read from mutable shared
+    /// state (frame parameters, face tables, variable values, an object's
+    /// slots), since another thread may replace it, and a Value freshly
+    /// allocated before the hop.
+    ///
+    /// The roots are specpdl entries, removed when F returns, on success or
+    /// error. On main, where host calls do not hop, F runs unrooted as
+    /// before.
+    pub fn with_host_hop_roots<T>(
+        &mut self,
+        values: &[Value],
+        f: impl FnOnce(&mut Self) -> Result<T, Flow>,
+    ) -> Result<T, Flow> {
+        if self.display_host.is_some() || !self.has_frame_host_route() {
+            return f(self);
+        }
+        let scope = self.save_specpdl_roots();
+        for value in values {
+            self.push_specpdl_root(*value);
+        }
+        let result = f(self);
+        self.restore_specpdl_roots(scope);
+        result
+    }
+
     /// Whether a frame host call from this owner reaches a native window
     /// (directly or routed). Callers that build a request only to discard
     /// it can skip the work when this is false.

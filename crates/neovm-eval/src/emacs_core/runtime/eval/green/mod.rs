@@ -687,6 +687,17 @@ impl Context {
         })
     }
 
+    /// The next served requester is queued rather than resumed at once, so a
+    /// runnable main runs first (test-only, S3b.1 hop-roots).
+    pub(crate) fn hold_next_served_requester_for_test(&self) {
+        self.with_green_runtime(|runtime| runtime.control.hold_next_served_requester_for_test())
+    }
+
+    /// Host requests main has started to serve in this World (test-only).
+    pub(crate) fn served_host_calls_for_test(&self) -> u64 {
+        self.with_green_runtime(|runtime| runtime.parked.borrow_mut().services.served_host_calls())
+    }
+
     /// The next host request a worker routes to main settles with a quit
     /// (QUIT) or a closed host instead of running its host half.
     pub(crate) fn interrupt_next_host_call_for_test(&self, quit: bool) {

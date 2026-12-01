@@ -816,3 +816,33 @@ fn a_workers_font_change_requests_mains_implied_resize() {
     drop(ev);
     assert_eq!(*state.resizes.borrow(), main_resizes);
 }
+
+/// S3b.1 hop-roots: GNU's `:script` arm walks `script-representative-chars`
+/// one coverage query per character, a host hop each on a worker. While
+/// the worker is parked at the first query's return, main drops the only
+/// reference to the list it is walking (the variable), collects and reuses
+/// the cells. The walked entry is rooted across the hops, so the worker
+/// answers from the list it started with, as main does.
+#[test]
+fn a_workers_script_walk_keeps_its_list_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let setup = "(setq neo-font (open-font (find-font (font-spec :family \"Neo Mono\")) 13) \
+                       script-representative-chars (list (cons 'latin (list ?a ?a ?a))))";
+    let query = "(font-match-p (font-spec :script 'latin) neo-font)";
+    let (mut ev, _state) = hosted();
+    eval(&mut ev, setup);
+    assert_eq!(eval(&mut ev, query), "t", "main: ?a is covered");
+    park_worker_at_next_host_call_return_for_test(&mut ev, "script-worker", query);
+    eval(
+        &mut ev,
+        "(setq script-representative-chars (list (cons 'latin (list ?z))))",
+    );
+    ev.gc_collect_exact();
+    eval(
+        &mut ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 999 999) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+    assert_eq!(eval(&mut ev, "(thread-join script-worker)"), "t");
+}

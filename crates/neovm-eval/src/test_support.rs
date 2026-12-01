@@ -2529,6 +2529,37 @@ pub mod authority {
     /// FENCE: the next host request a Green worker routes to main settles
     /// with INTERRUPTION instead of running its host half (a quit or a
     /// closing session delivered during a live hop). Test-support only.
+    /// S3b.1 hop-roots: start FORM on a new Green worker bound to the Lisp
+    /// variable VAR, and return once main has SERVED that worker's next host
+    /// call while the worker is still parked at the call's return, before it
+    /// reads anything it kept across the hop. The caller then changes shared
+    /// state and collects (`gc_collect_exact`, a cons churn) on main, and
+    /// joins VAR. Main's own Context is parked while it serves, so this
+    /// window, not the serve itself, is where a row can run Lisp and GC.
+    /// Panics (fails the row) if the worker never hops or finishes first.
+    pub fn park_worker_at_next_host_call_return_for_test(ctx: &mut Context, var: &str, form: &str) {
+        let before = ctx.served_host_calls_for_test();
+        ctx.hold_next_served_requester_for_test();
+        ctx.eval_str(&format!("(setq {var} (make-thread (lambda () {form})))"))
+            .expect("spawn the worker");
+        for _ in 0..64 {
+            if ctx.served_host_calls_for_test() > before {
+                break;
+            }
+            ctx.eval_str("(thread-yield)").expect("yield to the worker");
+        }
+        assert!(
+            ctx.served_host_calls_for_test() > before,
+            "the worker made no host call"
+        );
+        assert_eq!(
+            ctx.eval_str(&format!("(thread-live-p {var})"))
+                .expect("thread-live-p"),
+            neovm_value::value::Value::T,
+            "the worker finished before main regained its turn: no parked window"
+        );
+    }
+
     pub fn interrupt_next_host_call_for_test(ctx: &Context, interruption: HostInterruptionForTest) {
         ctx.interrupt_next_host_call_for_test(matches!(
             interruption,
