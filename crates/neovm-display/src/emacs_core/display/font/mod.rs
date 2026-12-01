@@ -868,15 +868,16 @@ fn sync_live_frame_font_state_rooted(
             .max(min_inner_height),
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
-    let (frames, mut buffers, display_host) = eval.frame_manager_buffer_view_and_display_host_mut();
-    if let Err(err) = super::frame::request_live_gui_frame_resize_and_keep_pending(
-        frames,
-        &buffers,
-        display_host,
-        frame_id,
-        super::window_cmds::FrameResizeRequest::TextPixels { width, height },
-        true,
-    ) {
+    if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+        super::frame::request_live_gui_frame_resize_and_keep_pending(
+            frames,
+            buffers,
+            host,
+            frame_id,
+            super::window_cmds::FrameResizeRequest::TextPixels { width, height },
+            true,
+        )
+    }) {
         tracing::warn!(
             "failed to request implied font resize for frame 0x{:x}: {:?}",
             frame_id.0,
@@ -885,6 +886,7 @@ fn sync_live_frame_font_state_rooted(
         // The host rejected the resize, so no acknowledgement will arrive.
         // The frame keeps its pixel allocation, but the window tree still
         // has to adopt the new character metrics locally.
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
         if let Some(frame) = frames.get_mut(frame_id) {
             frame.refresh_geometry_for_changed_font(&buffers);
         }

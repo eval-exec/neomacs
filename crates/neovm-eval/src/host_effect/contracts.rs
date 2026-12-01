@@ -291,6 +291,26 @@ pub enum FrameHostRequest {
     AlphaLowerLimit {
         limit_bits: u32,
     },
+    /// A native resize (class 2b): the plain image of `GuiFrameHostRequest`.
+    Resize(GuiFrameResize),
+}
+
+/// The plain image of a native GUI frame resize request: the title as its
+/// Emacs bytes and multibyteness, the geometry hints as
+/// `[base_width, base_height, min_width, min_height, width_inc,
+/// height_inc]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuiFrameResize {
+    pub frame: u64,
+    pub resize_request_id: Option<u64>,
+    pub width: u32,
+    pub height: u32,
+    pub title: Vec<u8>,
+    pub title_multibyte: bool,
+    pub geometry_hints: [u32; 6],
+    pub visibility: FrameVisibilityMode,
+    pub decorated: bool,
+    pub fullscreen: Option<FrameFullscreenMode>,
 }
 
 /// GNU's fullscreen states, mirrored as plain data for the boundary.

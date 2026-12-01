@@ -877,18 +877,20 @@ pub fn note_linux_toolkit_tool_bar_allocation(
         // retries from `retry:` before presenting the frame.
         eval.set_frame_garbaged(fid);
         if grow {
-            let (frames, mut buffers, display_host) =
-                eval.frame_manager_buffer_view_and_display_host_mut();
-            if let Err(err) = resize_live_gui_frame(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                text_width,
-                text_height,
-                false,
-                true,
-            ) {
+            if let Err(err) =
+                super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                    resize_live_gui_frame(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        text_width,
+                        text_height,
+                        false,
+                        true,
+                    )
+                })
+            {
                 tracing::warn!("tool-bar allocation resize failed: {err:?}");
             }
             return;
@@ -964,7 +966,7 @@ pub fn builtin_set_frame_height(
     };
     let text_height_px = check_frame_pixels(&args[1], pixelwise, char_height)?;
     if uses_window_system_pixels {
-        if ctx.display_host.is_some() && !pretend {
+        if ctx.has_frame_host_route() && !pretend {
             let desired_cols = {
                 let frame = ctx
                     .frame_manager()
@@ -976,40 +978,40 @@ pub fn builtin_set_frame_height(
                 .floor()
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize_and_keep_pending(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                if pixelwise {
-                    FrameResizeRequest::TextPixels {
-                        width: current_text_width_px,
-                        height: text_height_px,
-                    }
-                } else {
-                    FrameResizeRequest::Cells {
-                        cols: desired_cols,
-                        total_lines: desired_total_lines,
-                    }
-                },
-                include_tool_bar,
-            )?;
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize_and_keep_pending(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    if pixelwise {
+                        FrameResizeRequest::TextPixels {
+                            width: current_text_width_px,
+                            height: text_height_px,
+                        }
+                    } else {
+                        FrameResizeRequest::Cells {
+                            cols: desired_cols,
+                            total_lines: desired_total_lines,
+                        }
+                    },
+                    include_tool_bar,
+                )
+            })?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                current_text_width_px,
-                text_height_px,
-                pretend,
-                include_tool_bar,
-            )?;
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    current_text_width_px,
+                    text_height_px,
+                    pretend,
+                    include_tool_bar,
+                )
+            })?;
         }
     } else if ctx
         .frame_manager()
@@ -1123,30 +1125,30 @@ pub fn builtin_set_frame_width(
     };
     let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
     if uses_window_system_pixels {
-        if ctx.display_host.is_some() && !pretend {
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize_and_keep_pending(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                FrameResizeRequest::TextWidth(text_width_px),
-                true,
-            )?;
+        if ctx.has_frame_host_route() && !pretend {
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize_and_keep_pending(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    FrameResizeRequest::TextWidth(text_width_px),
+                    true,
+                )
+            })?;
         } else {
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                text_width_px,
-                current_text_height_px,
-                pretend,
-                true,
-            )?;
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    text_width_px,
+                    current_text_height_px,
+                    pretend,
+                    true,
+                )
+            })?;
         }
     } else if ctx
         .frame_manager()
@@ -1328,42 +1330,42 @@ pub fn builtin_set_frame_size(
         let desired_total_lines = ((text_height_px as f32) / char_height.max(1.0))
             .floor()
             .max(1.0) as i64;
-        if ctx.display_host.is_some() {
+        if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize_and_keep_pending(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                if pixelwise {
-                    FrameResizeRequest::TextPixels {
-                        width: text_width_px,
-                        height: text_height_px,
-                    }
-                } else {
-                    FrameResizeRequest::Cells {
-                        cols: desired_cols,
-                        total_lines: desired_total_lines,
-                    }
-                },
-                include_tool_bar,
-            )?;
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize_and_keep_pending(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    if pixelwise {
+                        FrameResizeRequest::TextPixels {
+                            width: text_width_px,
+                            height: text_height_px,
+                        }
+                    } else {
+                        FrameResizeRequest::Cells {
+                            cols: desired_cols,
+                            total_lines: desired_total_lines,
+                        }
+                    },
+                    include_tool_bar,
+                )
+            })?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
-            let (frames, mut buffers, display_host) =
-                ctx.frame_manager_buffer_view_and_display_host_mut();
-            request_live_gui_frame_resize(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                text_width_px,
-                text_height_px,
-                false,
-                include_tool_bar,
-            )?;
+            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                request_live_gui_frame_resize(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    text_width_px,
+                    text_height_px,
+                    false,
+                    include_tool_bar,
+                )
+            })?;
         }
     } else if ctx
         .frame_manager()
@@ -2710,15 +2712,16 @@ pub fn builtin_modify_frame_parameters(
         } else {
             true
         };
-        let (frames, mut buffers, host) = eval.frame_manager_buffer_view_and_display_host_mut();
-        request_live_gui_frame_resize_and_keep_pending(
-            frames,
-            &buffers,
-            host,
-            fid,
-            request,
-            include_tool_bar,
-        )?;
+        super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+            request_live_gui_frame_resize_and_keep_pending(
+                frames,
+                buffers,
+                host,
+                fid,
+                request,
+                include_tool_bar,
+            )
+        })?;
         requested_width = None;
         requested_height = None;
     }
@@ -2771,18 +2774,18 @@ pub fn builtin_modify_frame_parameters(
             let (text_width_px, text_height_px) =
                 resize_request.text_pixels(&eval.frame_manager(), fid)?;
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
-            let (frames, mut buffers, display_host) =
-                eval.frame_manager_buffer_view_and_display_host_mut();
-            resize_live_gui_frame(
-                frames,
-                &buffers,
-                display_host,
-                fid,
-                text_width_px,
-                text_height_px,
-                false,
-                include_tool_bar,
-            )?;
+            super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                resize_live_gui_frame(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    text_width_px,
+                    text_height_px,
+                    false,
+                    include_tool_bar,
+                )
+            })?;
         } else if eval
             .frame_manager()
             .get(fid)
@@ -3130,7 +3133,7 @@ pub(crate) fn set_top_level_non_window_pixelwise_totals(
 pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     frames: &mut FrameManager,
     buffers: &BufferManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    host: &mut super::window_cmds::FrameResizeHost<'_>,
     fid: FrameId,
     request: FrameResizeRequest,
     include_tool_bar: bool,
@@ -3157,18 +3160,18 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     let is_child_frame = frames
         .get(fid)
         .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some());
-    let Some(host) = display_host.as_mut().filter(|_| !is_child_frame) else {
+    if is_child_frame || !host.is_present() {
         return request_live_gui_frame_resize(
             frames,
             buffers,
-            display_host,
+            host,
             fid,
             text_width_px,
             text_height_px,
             false,
             include_tool_bar,
         );
-    };
+    }
 
     let (desired_cols, desired_total_lines) = request.logical_size(frames, fid)?;
     let (request_id, previous_pending) = {
@@ -3184,17 +3187,20 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
         );
         (request_id, previous_pending)
     };
-    if let Err(message) = host.resize_gui_frame(neovm_eval::emacs_core::eval::GuiFrameHostRequest {
-        resize_request_id: Some(request_id),
-        frame_id: fid,
-        width: total_width_px,
-        height: total_height_px,
-        title,
-        geometry_hints,
-        visibility,
-        decorated,
-        fullscreen: None,
-    }) {
+    if let Err(message) = host.resize(
+        neovm_eval::emacs_core::eval::GuiFrameHostRequest {
+            resize_request_id: Some(request_id),
+            frame_id: fid,
+            width: total_width_px,
+            height: total_height_px,
+            title,
+            geometry_hints,
+            visibility,
+            decorated,
+            fullscreen: None,
+        },
+        Some(previous_pending),
+    ) {
         if let Some(frame) = frames.get_mut(fid) {
             frame.pending_gui_resize = previous_pending;
         }

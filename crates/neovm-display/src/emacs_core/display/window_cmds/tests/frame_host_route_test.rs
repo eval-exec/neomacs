@@ -135,3 +135,71 @@ fn main_and_a_worker_make_the_same_host_calls() {
     assert!(!on_main.0.is_empty() && !on_main.1.is_empty() && !on_main.2.is_empty());
     assert_eq!(on_worker_thread, on_main);
 }
+
+// S3b.1 class 2b: native resizes. The resize functions run under a split
+// borrow of the frame model, so a worker's request is deferred and sent over
+// the hop when the borrow ends (`with_frame_resize_host`).
+
+fn resized_sizes(host: &RecordingDisplayHost) -> Vec<(u64, u32, u32)> {
+    host.resized
+        .borrow()
+        .iter()
+        .map(|request| (request.frame_id.0, request.width, request.height))
+        .collect()
+}
+
+const RESIZE_FORMS: &str = "(progn (set-frame-size nil 60 20) \
+                                   (set-frame-width nil 70) \
+                                   (set-frame-height nil 25) \
+                                   (modify-frame-parameters nil '((width . 50) (height . 15))))";
+
+/// The native requests the same forms make from a fresh hosted World: main
+/// and a worker each run them on their own World (one Context per test
+/// thread), and both must produce exactly these.
+fn expected_resizes(root: neovm_value::display_vocab::FrameId) -> Vec<(u64, u32, u32)> {
+    vec![
+        (root.0, 512, 320),
+        (root.0, 592, 600),
+        (root.0, 832, 400),
+        (root.0, 432, 240),
+    ]
+}
+
+#[test]
+fn main_resizes_the_native_window() {
+    let (mut ev, host, root) = hosted();
+    ev.eval_str(RESIZE_FORMS).expect("main forms");
+    assert_eq!(resized_sizes(&host), expected_resizes(root));
+}
+
+#[test]
+fn a_worker_resizes_the_native_window_like_main() {
+    let (mut ev, host, root) = hosted();
+    assert_eq!(on_worker(&mut ev, RESIZE_FORMS), "ok");
+    assert_eq!(resized_sizes(&host), expected_resizes(root));
+}
+
+/// A refused native resize signals the host's error on the worker exactly
+/// as on main, and restores the frame's previous pending resize.
+#[test]
+fn a_refused_worker_resize_signals_and_restores_the_pending_resize() {
+    let (mut ev, host, root) = hosted();
+    host.fail_resize().set(true);
+    let pending_before = ev
+        .frame_manager()
+        .get(root)
+        .map(|frame| frame.pending_gui_resize);
+    let main =
+        match ev.eval_str("(condition-case e (set-frame-size nil 61 21) (error (car (cdr e))))") {
+            Ok(value) => print_value(&value),
+            Err(error) => format!("ERR {error:?}"),
+        };
+    let worker = on_worker(&mut ev, "(set-frame-size nil 62 22)");
+    assert_eq!(worker, format!("(err {main})"));
+    assert_eq!(
+        ev.frame_manager()
+            .get(root)
+            .map(|frame| frame.pending_gui_resize),
+        pending_before
+    );
+}

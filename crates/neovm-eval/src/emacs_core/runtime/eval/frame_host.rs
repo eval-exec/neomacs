@@ -19,7 +19,7 @@
 use super::Context;
 use super::protocol::DisplayHost;
 pub use crate::host_effect::frame_host::{
-    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode,
+    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode, GuiFrameResize,
 };
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
@@ -67,6 +67,7 @@ pub(crate) fn perform_frame_host(
             host.set_gui_frame_alpha_lower_limit(f32::from_bits(limit_bits));
             Ok(())
         }
+        FrameHostRequest::Resize(resize) => host.resize_gui_frame(gui_frame_request(resize)),
     };
     match result {
         Ok(()) => FrameHostReply::Done,
@@ -116,6 +117,65 @@ fn visibility_from_mode(mode: FrameVisibilityMode) -> FrameVisibility {
         FrameVisibilityMode::Visible => FrameVisibility::Visible,
         FrameVisibilityMode::Iconified => FrameVisibility::Iconified,
         FrameVisibilityMode::Invisible => FrameVisibility::Invisible,
+    }
+}
+
+/// The plain image of REQUEST for the host-service boundary.
+pub fn resize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
+    let hints = request.geometry_hints;
+    FrameHostRequest::Resize(GuiFrameResize {
+        frame: request.frame_id.0,
+        resize_request_id: request.resize_request_id.map(|id| id.get()),
+        width: request.width,
+        height: request.height,
+        title_multibyte: request.title.is_multibyte(),
+        title: request.title.as_bytes().to_vec(),
+        geometry_hints: [
+            hints.base_width,
+            hints.base_height,
+            hints.min_width,
+            hints.min_height,
+            hints.width_inc,
+            hints.height_inc,
+        ],
+        visibility: visibility_mode(request.visibility),
+        decorated: request.decorated,
+        fullscreen: request.fullscreen.map(fullscreen_mode),
+    })
+}
+
+fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
+    let [
+        base_width,
+        base_height,
+        min_width,
+        min_height,
+        width_inc,
+        height_inc,
+    ] = resize.geometry_hints;
+    super::GuiFrameHostRequest {
+        frame_id: FrameId(resize.frame),
+        resize_request_id: resize
+            .resize_request_id
+            .and_then(neovm_value::display_vocab::GuiResizeRequestId::new),
+        width: resize.width,
+        height: resize.height,
+        title: if resize.title_multibyte {
+            neovm_value::heap_types::LispString::from_emacs_bytes(resize.title)
+        } else {
+            neovm_value::heap_types::LispString::from_unibyte(resize.title)
+        },
+        geometry_hints: neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints {
+            base_width,
+            base_height,
+            min_width,
+            min_height,
+            width_inc,
+            height_inc,
+        },
+        visibility: visibility_from_mode(resize.visibility),
+        decorated: resize.decorated,
+        fullscreen: resize.fullscreen.map(fullscreen_from_mode),
     }
 }
 

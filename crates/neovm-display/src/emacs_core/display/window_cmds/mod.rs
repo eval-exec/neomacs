@@ -6578,10 +6578,106 @@ fn live_gui_resize_pixels_from_logical_size(
     Ok((text_width_px, text_height_px))
 }
 
+/// Where a native GUI frame resize goes (S3b.1 class 2b). Main (or any owner
+/// holding the display host) resizes directly. A Green worker in a hosted
+/// session defers the request: the resize functions run under a split borrow
+/// of the frame model, where the owner cannot park, so the request is sent
+/// over the host-service hop after the borrow ends
+/// ([`with_frame_resize_host`]). An unhosted owner has no native window.
+pub(crate) enum FrameResizeHost<'a> {
+    Direct(&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)),
+    Deferred(&'a mut Vec<DeferredGuiResize>),
+    Absent,
+}
+
+/// A worker's resize request held until the frame borrow ends, with the
+/// pending-resize entry to restore if the host refuses it.
+pub(crate) struct DeferredGuiResize {
+    request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    rollback_pending: Option<Option<crate::window::PendingGuiResize>>,
+}
+
+impl<'a> FrameResizeHost<'a> {
+    /// The display host as it is: direct or absent, never deferred (frame
+    /// creation keeps its own split borrow; worker creation is class 3).
+    pub(crate) fn from_display_host(
+        display_host: &'a mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    ) -> Self {
+        match display_host.as_deref_mut() {
+            Some(host) => Self::Direct(host),
+            None => Self::Absent,
+        }
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+
+    /// Resize directly, or defer the request. ROLLBACK_PENDING is the
+    /// frame's previous pending resize, restored if a deferred request is
+    /// refused (a direct caller restores it itself on `Err`).
+    pub(crate) fn resize(
+        &mut self,
+        request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        rollback_pending: Option<Option<crate::window::PendingGuiResize>>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Direct(host) => host.resize_gui_frame(request),
+            Self::Deferred(deferred) => {
+                deferred.push(DeferredGuiResize {
+                    request,
+                    rollback_pending,
+                });
+                Ok(())
+            }
+            Self::Absent => Ok(()),
+        }
+    }
+}
+
+/// Run F over the frame model with the resize host this owner has, then send
+/// any resize a routed worker deferred. A refused deferred resize restores
+/// the frame's previous pending resize and signals `(error MESSAGE)`, as the
+/// direct body does.
+pub(crate) fn with_frame_resize_host<R>(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    f: impl FnOnce(&mut FrameManager, &BufferManager, &mut FrameResizeHost<'_>) -> Result<R, Flow>,
+) -> Result<R, Flow> {
+    let routed = eval.display_host.is_none() && eval.has_frame_host_route();
+    let mut deferred = Vec::new();
+    let value = {
+        let (frames, buffers, display_host) = eval.frame_manager_buffer_view_and_display_host_mut();
+        let mut host = match display_host.as_deref_mut() {
+            Some(host) => FrameResizeHost::Direct(host),
+            None if routed => FrameResizeHost::Deferred(&mut deferred),
+            None => FrameResizeHost::Absent,
+        };
+        f(frames, &buffers, &mut host)?
+    };
+    for DeferredGuiResize {
+        request,
+        rollback_pending,
+    } in deferred
+    {
+        let fid = request.frame_id;
+        if let Err(flow) = eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::resize_request(request),
+        ) {
+            if let Some(previous) = rollback_pending
+                && let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+            {
+                frame.pending_gui_resize = previous;
+            }
+            return Err(flow);
+        }
+    }
+    Ok(value)
+}
+
 pub(crate) fn resize_live_gui_frame(
     frames: &mut FrameManager,
     buffers: &BufferManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    host: &mut FrameResizeHost<'_>,
     fid: FrameId,
     text_width_px: u32,
     text_height_px: u32,
@@ -6649,10 +6745,7 @@ pub(crate) fn resize_live_gui_frame(
     if !pretend || is_child_frame {
         adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
     }
-    if !pretend
-        && !is_child_frame
-        && let Some(host) = display_host.as_mut()
-    {
+    if !pretend && !is_child_frame && host.is_present() {
         let (geometry_hints, visibility, decorated) = frames
             .get(fid)
             .map(|frame| {
@@ -6672,17 +6765,20 @@ pub(crate) fn resize_live_gui_frame(
             total_height_px,
             title
         );
-        host.resize_gui_frame(neovm_eval::emacs_core::eval::GuiFrameHostRequest {
-            resize_request_id: None,
-            frame_id: fid,
-            width: total_width_px,
-            height: total_height_px,
-            title,
-            geometry_hints,
-            visibility,
-            decorated,
-            fullscreen: None,
-        })
+        host.resize(
+            neovm_eval::emacs_core::eval::GuiFrameHostRequest {
+                resize_request_id: None,
+                frame_id: fid,
+                width: total_width_px,
+                height: total_height_px,
+                title,
+                geometry_hints,
+                visibility,
+                decorated,
+                fullscreen: None,
+            },
+            None,
+        )
         .map_err(|message| signal("error", vec![Value::string(message)]))?;
     }
     if let Some(frame) = frames.get_mut(fid) {
@@ -6695,7 +6791,7 @@ pub(crate) fn resize_live_gui_frame(
 pub(crate) fn request_live_gui_frame_resize(
     frames: &mut FrameManager,
     buffers: &BufferManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    host: &mut FrameResizeHost<'_>,
     fid: FrameId,
     text_width_px: u32,
     text_height_px: u32,
@@ -6730,7 +6826,7 @@ pub(crate) fn request_live_gui_frame_resize(
         total_height_px,
         cols,
         text_lines,
-        display_host.is_some()
+        host.is_present()
     );
 
     if pretend {
@@ -6757,7 +6853,7 @@ pub(crate) fn request_live_gui_frame_resize(
     let is_child_frame = frames
         .get(fid)
         .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some());
-    if !is_child_frame && let Some(host) = display_host.as_mut() {
+    if !is_child_frame && host.is_present() {
         let (geometry_hints, visibility, decorated) = frames
             .get(fid)
             .map(|frame| {
@@ -6770,17 +6866,20 @@ pub(crate) fn request_live_gui_frame_resize(
                 )
             })
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        host.resize_gui_frame(neovm_eval::emacs_core::eval::GuiFrameHostRequest {
-            resize_request_id: None,
-            frame_id: fid,
-            width: total_width_px,
-            height: total_height_px,
-            title,
-            geometry_hints,
-            visibility,
-            decorated,
-            fullscreen: None,
-        })
+        host.resize(
+            neovm_eval::emacs_core::eval::GuiFrameHostRequest {
+                resize_request_id: None,
+                frame_id: fid,
+                width: total_width_px,
+                height: total_height_px,
+                title,
+                geometry_hints,
+                visibility,
+                decorated,
+                fullscreen: None,
+            },
+            None,
+        )
         .map_err(|message| signal("error", vec![Value::string(message)]))?;
         if let Some(frame) = frames.get_mut(fid) {
             frame.garbaged = true;
@@ -6832,19 +6931,19 @@ pub(crate) fn flush_pending_live_gui_resize(
     );
 
     if pending.is_queued() {
-        let (frames, mut buffers, display_host) =
-            eval.frame_manager_buffer_view_and_display_host_mut();
-        super::frame::request_live_gui_frame_resize_and_keep_pending(
-            frames,
-            &buffers,
-            display_host,
-            fid,
-            FrameResizeRequest::Cells {
-                cols: pending.width_cols,
-                total_lines: pending.total_lines,
-            },
-            true,
-        )?;
+        with_frame_resize_host(eval, |frames, buffers, host| {
+            super::frame::request_live_gui_frame_resize_and_keep_pending(
+                frames,
+                buffers,
+                host,
+                fid,
+                FrameResizeRequest::Cells {
+                    cols: pending.width_cols,
+                    total_lines: pending.total_lines,
+                },
+                true,
+            )
+        })?;
     }
     Ok(eval
         .frame_manager_mut()
@@ -8726,7 +8825,16 @@ pub(crate) fn x_create_frame_impl(
         );
         // No native allocation exists yet. Finish logical geometry against
         // the actual opened font, then publish it in the realization request.
-        resize_live_gui_frame(frames, buffers, &mut None, fid, width, height, false, true)?;
+        resize_live_gui_frame(
+            frames,
+            buffers,
+            &mut FrameResizeHost::Absent,
+            fid,
+            width,
+            height,
+            false,
+            true,
+        )?;
     }
     if is_child_frame {
         // Resolve text dimensions after installing effective chrome and the
@@ -8748,7 +8856,7 @@ pub(crate) fn x_create_frame_impl(
         resize_live_gui_frame(
             frames,
             buffers,
-            display_host,
+            &mut FrameResizeHost::from_display_host(display_host),
             fid,
             width,
             height,
