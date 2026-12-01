@@ -603,3 +603,48 @@ fn capture_refuses_to_begin_inside_a_host_service_turn() {
     assert!(capture.finish().is_some());
     assert!(no_active_observation());
 }
+
+/// C4b-redisplay R5 row 7: while main's OS thread holds the host-service
+/// marker (it drives a service turn and has handed the Baton out), a Green
+/// worker begins and finishes a cursor-source capture on ITS thread: I2 is a
+/// same-thread property (R4 per-thread marker). The marker is the test-support
+/// stimulus on main's thread; the real `MainNativePump::run` cannot run here
+/// with a layout-capable worker (it needs a hosted World, refused until cut-4c;
+/// the neovm-eval C4b pump fixture has no layout engine).
+fn r5_worker_capture(context: &mut Context) -> neovm_core::emacs_core::error::EvalResult {
+    assert!(
+        !context.in_host_service_turn(),
+        "the worker's thread drives no turn"
+    );
+    let capture = Capture::begin(context);
+    assert!(capture.finish().is_some(), "the worker's capture sealed");
+    assert!(
+        no_active_observation(),
+        "the worker's capture left nothing behind"
+    );
+    Ok(Value::T)
+}
+
+#[test]
+fn a_worker_capture_runs_while_main_drives_a_host_service_turn() {
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    context.register_subr(neovm_eval::emacs_core::subr::SubrSpec::fixed0(
+        "r5-worker-capture",
+        r5_worker_capture,
+    ));
+    context
+        .eval_str("(thread-join (make-thread (lambda () nil)))")
+        .expect("start the Green runtime");
+    let turn = context
+        .enter_host_service_turn_for_test()
+        .expect("a started Green runtime");
+    assert!(
+        context.in_host_service_turn(),
+        "main's thread is inside the turn"
+    );
+    let value = context
+        .eval_str("(thread-join (make-thread (lambda () (r5-worker-capture))))")
+        .expect("worker capture");
+    assert!(value.is_truthy(), "the worker's capture ran: {value:?}");
+    drop(turn);
+}

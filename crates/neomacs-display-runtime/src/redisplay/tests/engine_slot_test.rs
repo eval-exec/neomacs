@@ -103,28 +103,46 @@ fn a_deferred_query_seed_is_consumed_by_the_next_query() {
     drop(held);
 }
 
-/// R4 review N7: which refusals count as "display busy" for the calling
+/// R4 review N7: which refusals count as "display busy" for the watching
 /// thread: a borrow conflict counts; an InPass slot counts only when another
-/// OS thread owns the pass (the same thread's nested attempt is not busy);
-/// and the count is per thread (N1).
+/// OS thread owns the pass (the same thread's nested attempt is not busy).
+/// R5: refusals are recorded only inside a watch, and the entry goes when the
+/// watch ends, so the table holds nothing for threads not mid-call.
 #[test]
-fn take_engine_counts_only_foreign_holders_per_calling_thread() {
+fn take_engine_counts_only_foreign_holders_inside_a_watch() {
     let runtime = RedisplayRuntime::new_without_font_metrics();
-    // Borrow conflict: a query holds the RefMut.
+    // Outside any watch: a refusal leaves no entry behind.
     {
         let _held = runtime.engine.borrow_mut();
         assert!(runtime.take_engine().is_none());
     }
-    assert_eq!(runtime.busy_refusals(), 1, "a borrow conflict counts");
+    assert_eq!(runtime.busy_watch_entries(), 0, "no watch, no entry");
+
+    // Borrow conflict inside a watch: counts.
+    {
+        let watch = runtime.begin_busy_watch();
+        {
+            let _held = runtime.engine.borrow_mut();
+            assert!(runtime.take_engine().is_none());
+        }
+        assert!(watch.saw_refusal(), "a borrow conflict counts");
+    }
+    assert_eq!(
+        runtime.busy_watch_entries(),
+        0,
+        "the entry went with the watch"
+    );
 
     // InPass owned by this thread: a nested attempt, not busy.
-    let nested = runtime.with_engine(|_| runtime.take_engine().is_none());
-    assert_eq!(nested, Some(true));
-    assert_eq!(
-        runtime.busy_refusals(),
-        1,
-        "the same thread's nested attempt does not count"
-    );
+    {
+        let watch = runtime.begin_busy_watch();
+        let nested = runtime.with_engine(|_| runtime.take_engine().is_none());
+        assert_eq!(nested, Some(true));
+        assert!(
+            !watch.saw_refusal(),
+            "the same thread's nested attempt does not count"
+        );
+    }
 
     // InPass owned by another thread: busy for this one.
     *runtime.engine.borrow_mut() = EngineSlot::InPass {
@@ -132,9 +150,12 @@ fn take_engine_counts_only_foreign_holders_per_calling_thread() {
             .join()
             .unwrap(),
     };
-    assert!(runtime.take_engine().is_none());
-    assert_eq!(runtime.busy_refusals(), 2, "another thread's pass counts");
-    // Restore an idle engine for the runtime's drop.
+    {
+        let watch = runtime.begin_busy_watch();
+        assert!(runtime.take_engine().is_none());
+        assert!(watch.saw_refusal(), "another thread's pass counts");
+    }
+    assert_eq!(runtime.busy_watch_entries(), 0);
     *runtime.engine.borrow_mut() =
         EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
 }

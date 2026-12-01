@@ -288,13 +288,20 @@ pub(crate) fn frontend_redisplay_outcome(
     paint: impl FnOnce(&mut Context),
 ) -> neovm_core::emacs_core::eval::RedisplayOutcome {
     use neovm_core::emacs_core::eval::RedisplayOutcome;
-    let busy_before = with_display_runtime(evaluator, |runtime| runtime.busy_refusals());
+    let Some(runtime) = display_runtime(evaluator) else {
+        paint(evaluator);
+        return if evaluator.has_mode_line_display_flow() {
+            RedisplayOutcome::Aborted
+        } else {
+            RedisplayOutcome::Painted
+        };
+    };
+    let watch = runtime.begin_busy_watch();
     paint(evaluator);
     if evaluator.has_mode_line_display_flow() {
         return RedisplayOutcome::Aborted;
     }
-    let busy_after = with_display_runtime(evaluator, |runtime| runtime.busy_refusals());
-    if busy_after != busy_before {
+    if watch.saw_refusal() {
         RedisplayOutcome::Busy
     } else {
         RedisplayOutcome::Painted

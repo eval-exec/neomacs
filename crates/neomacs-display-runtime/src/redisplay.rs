@@ -168,11 +168,12 @@ pub struct RedisplayRuntime {
     /// seed on its next use instead of the commit borrowing it (R4).
     reentrant_query_seed_stale: Cell<bool>,
     /// Passes refused because another holder had the presentation engine,
-    /// counted per calling OS thread (C4b-redisplay R4). A redisplay seam
-    /// call compares its own thread's count before and after, so a refusal
-    /// another owner meets while this one is parked does not turn this
-    /// owner's paint into `RedisplayOutcome::Busy`.
-    busy_refusals: RefCell<Vec<(ThreadId, u64)>>,
+    /// recorded only for OS threads inside a [`BusyWatch`] (one frontend
+    /// redisplay call): `(thread, watch depth, refusals)`. An entry exists only
+    /// while its thread's call runs, so the table is bounded by the calls in
+    /// flight and a thread that exits leaves nothing behind (C4b-redisplay R4
+    /// review; pruned in R5).
+    busy_refusals: RefCell<Vec<(ThreadId, u32, u64)>>,
     /// Font metrics for the installed font-shaping driver (issue #447): the
     /// driver is invoked DURING the layout walk (auto-composition inside a
     /// redisplay), when the engine's own font metrics are mutably borrowed —
@@ -190,6 +191,42 @@ pub struct RedisplayRuntime {
     last_layout_stats: RefCell<Option<neomacs_layout_engine::incremental_layout::LayoutStats>>,
 }
 
+/// One frontend redisplay call's watch over busy refusals on its thread.
+#[must_use]
+pub struct BusyWatch<'a> {
+    runtime: &'a RedisplayRuntime,
+    thread: ThreadId,
+    start: u64,
+}
+
+impl BusyWatch<'_> {
+    /// Whether a pass since this watch began was refused because another
+    /// holder had the presentation engine.
+    pub fn saw_refusal(&self) -> bool {
+        self.runtime
+            .busy_refusals
+            .borrow()
+            .iter()
+            .find(|(thread, _, _)| *thread == self.thread)
+            .is_some_and(|(_, _, count)| *count != self.start)
+    }
+}
+
+impl Drop for BusyWatch<'_> {
+    fn drop(&mut self) {
+        let mut watches = self.runtime.busy_refusals.borrow_mut();
+        if let Some(index) = watches
+            .iter()
+            .position(|(thread, _, _)| *thread == self.thread)
+        {
+            watches[index].1 -= 1;
+            if watches[index].1 == 0 {
+                watches.swap_remove(index);
+            }
+        }
+    }
+}
+
 /// Transport outcome when delivering a native auxiliary scroll-coverage
 /// snapshot from the evaluator thread to the render thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,22 +239,44 @@ pub enum AuxiliaryCoverageDelivery {
 impl RedisplayRuntime {
     fn note_busy_refusal(&self) {
         let here = std::thread::current().id();
-        let mut counts = self.busy_refusals.borrow_mut();
-        match counts.iter_mut().find(|(thread, _)| *thread == here) {
-            Some((_, count)) => *count = count.wrapping_add(1),
-            None => counts.push((here, 1)),
+        if let Some((_, _, count)) = self
+            .busy_refusals
+            .borrow_mut()
+            .iter_mut()
+            .find(|(thread, _, _)| *thread == here)
+        {
+            *count = count.wrapping_add(1);
         }
     }
 
-    /// How many passes on THIS OS thread found the engine held by another
-    /// holder (see `busy_refusals`); monotonic, for before/after comparison.
-    pub fn busy_refusals(&self) -> u64 {
+    /// Watch this OS thread's busy refusals for one frontend redisplay call.
+    /// [`BusyWatch::saw_refusal`] tells whether a pass in the call found the
+    /// engine held by another holder; dropping the watch (also on unwind)
+    /// removes the thread's entry when its last watch ends.
+    pub fn begin_busy_watch(&self) -> BusyWatch<'_> {
         let here = std::thread::current().id();
-        self.busy_refusals
-            .borrow()
-            .iter()
-            .find(|(thread, _)| *thread == here)
-            .map_or(0, |(_, count)| *count)
+        let mut watches = self.busy_refusals.borrow_mut();
+        let start = match watches.iter_mut().find(|(thread, _, _)| *thread == here) {
+            Some((_, depth, count)) => {
+                *depth += 1;
+                *count
+            }
+            None => {
+                watches.push((here, 1, 0));
+                0
+            }
+        };
+        BusyWatch {
+            runtime: self,
+            thread: here,
+            start,
+        }
+    }
+
+    /// Threads currently watched (bounded by the frontend calls in flight).
+    #[doc(hidden)]
+    pub fn busy_watch_entries(&self) -> usize {
+        self.busy_refusals.borrow().len()
     }
 
     /// True while exactly one presentation attempt owns the engine. This is

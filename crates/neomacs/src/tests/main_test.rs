@@ -10539,3 +10539,301 @@ fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
     );
     assert_eq!(outcomes.borrow().len(), 2);
 }
+
+// ---------------------------------------------------------------------------
+// C4b-redisplay R5: twins of the GNU rows recorded on the attested oracle
+// (tmp/v10x/r5-gnu-oracle, *-warm forms, embedded verbatim below), run
+// in-process against the REAL frontend layout pass on a full-bootstrap GUI
+// frame with Green workers. Same forms, GNU recorded / Neomacs in-process:
+// this is not attested parity (hosted Green is cut-4c; CUT4C-PLAN §1 item 6
+// runs the same forms against the hosted editor).
+
+const R5_ROW1_CONTEXT_WARM: &str = r##"(progn
+  (redisplay t) (redisplay t)
+  (defvar r5-v 'main)
+  (defvar r5-seen nil)
+  (setq pre-redisplay-function
+        (lambda (_w)
+          (push (list 'pre r5-v (eq (current-thread) main-thread)) r5-seen)))
+  (setq-default mode-line-format
+                '((:eval (progn
+                           (push (list 'mode-line r5-v (eq (current-thread) main-thread))
+                                 r5-seen)
+                           "ML"))))
+  (setq r5-seen nil)
+  (let ((result (thread-join
+                 (make-thread (lambda ()
+                                (let ((r5-v 'worker))
+                                  (force-mode-line-update t)
+                                  (redisplay t)))))))
+    (setq pre-redisplay-function nil)
+    (setq-default mode-line-format nil)
+    (list result (reverse r5-seen))))"##;
+const R5_ROW2_SIGNAL_WARM: &str = r##"(progn
+  (redisplay t) (redisplay t)
+  (defvar r5-after nil)
+  (setq pre-redisplay-function (lambda (_w) (error "r5 boom")))
+  (setq-default mode-line-format
+                '((:eval (progn
+                           (setq r5-after (list 'ran (eq (current-thread) main-thread)))
+                           "ML"))))
+  (setq r5-after nil)
+  (let ((result (thread-join
+                 (make-thread (lambda ()
+                                (force-mode-line-update t)
+                                (redisplay t))))))
+    (setq pre-redisplay-function nil)
+    (setq-default mode-line-format nil)
+    (list result r5-after)))"##;
+const R5_ROW3_YIELD_WARM: &str = r##"(progn
+  (redisplay t) (redisplay t)
+  (defvar r5-log nil)
+  (defvar r5-in nil)
+  (defvar r5-go nil)
+  (setq r5-log nil r5-in nil r5-go nil)
+  (setq pre-redisplay-function
+        (lambda (_w)
+          (if (eq (current-thread) main-thread)
+              (push 'main-pre r5-log)
+            (push 'worker-pre r5-log)
+            (setq r5-in t)
+            (while (not r5-go) (thread-yield)))))
+  (let ((w (make-thread (lambda ()
+                          (force-mode-line-update t)
+                          (push (list 'worker-redisplay (redisplay t)) r5-log)))))
+    (let ((n 0))
+      (while (and (not r5-in) (< n 10000)) (thread-yield) (setq n (1+ n))))
+    (push (list 'worker-parked r5-in) r5-log)
+    (force-mode-line-update t)
+    (push (list 'main-redisplay (redisplay t)) r5-log)
+    (setq r5-go t)
+    (thread-join w)
+    (setq pre-redisplay-function nil)
+    (reverse r5-log)))"##;
+
+/// A full-bootstrap Context with a GUI frame, the real layout query and
+/// font driver, and a frontend redisplay that runs the real layout pass on
+/// the selected frame. No display host is attached, so `make-thread` starts
+/// real Green workers.
+fn r5_real_frontend_context() -> Context {
+    let mut eval = create_bootstrap_evaluator_with_features(BOOTSTRAP_CORE_FEATURES)
+        .expect("bootstrap evaluator");
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+    let frame_id = eval.frame_manager().selected_frame().expect("frame").id;
+    if eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .effective_window_system()
+        .is_none()
+    {
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .window_system = Some(Value::symbol("x"));
+    }
+    super::super::frame_layout::install_window_layout_query_fn(&mut eval);
+    super::super::frame_layout::install_font_driver(&mut eval);
+    eval.install_frontend_redisplay(|eval| {
+        super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+            let Some(frame_id) = eval.frame_manager().selected_frame().map(|frame| frame.id) else {
+                return;
+            };
+            if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                // Activate as the real frontend does: the sealed faces are
+                // what `font-at` reads.
+                let _ = display.activate(eval);
+            }
+        })
+    });
+    eval
+}
+
+fn r5_twin(form: &str) -> String {
+    let mut eval = r5_real_frontend_context();
+    let value = eval.eval_str(form).expect("twin form");
+    print_value_with_eval(&eval, &value)
+}
+
+/// Row 1 in R5 asserts what R5 qualifies: every `pre-redisplay-function`
+/// and mode-line `:eval` entry of the worker's redisplay is
+/// `(... worker nil)`. The exact GNU value
+/// `(t ((pre worker nil) (mode-line worker nil)))` is DEFERRED: Neomacs
+/// evaluates a mode-line `:eval` twice per redisplay even on main alone
+/// (tmp/v10x/LOCAL-ISSUES.md "One redisplay evaluates a mode-line `:eval`
+/// twice", assigned to dispgh); the exact-count twin lands with that fix.
+#[test]
+fn r5_twin_row1_callback_context_runs_in_the_worker_context() {
+    let mut eval = r5_real_frontend_context();
+    // The GNU form verbatim, wrapped by a check in Lisp: the worker's
+    // redisplay returned t, a hook entry and a mode-line entry exist, and
+    // every entry is (... worker nil).
+    let checked = format!(
+        "(let ((r {R5_ROW1_CONTEXT_WARM}))
+           (list (car r)
+                 (and (assq 'pre (nth 1 r)) t)
+                 (and (assq 'mode-line (nth 1 r)) t)
+                 (let ((ok t))
+                   (dolist (e (nth 1 r))
+                     (unless (and (eq (nth 1 e) 'worker) (null (nth 2 e))) (setq ok nil)))
+                   ok)))"
+    );
+    let value = eval.eval_str(&checked).expect("twin form");
+    assert_eq!(print_value_with_eval(&eval, &value), "(t t t t)");
+}
+
+#[test]
+fn r5_twin_row2_callback_signal_matches_the_gnu_recording() {
+    assert_eq!(r5_twin(R5_ROW2_SIGNAL_WARM), "(t (ran nil))");
+}
+
+#[test]
+fn r5_twin_row3_callback_yield_matches_the_gnu_recording() {
+    assert_eq!(
+        r5_twin(R5_ROW3_YIELD_WARM),
+        "(worker-pre (worker-parked t) (main-redisplay t) (worker-redisplay t))"
+    );
+}
+
+/// Every enabled text row's characters in every window matrix of STATE.
+fn r5_frame_text(state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState) -> String {
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+    let mut out = String::new();
+    for entry in &state.window_matrices {
+        for row in entry
+            .matrix
+            .rows
+            .iter()
+            .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+        {
+            for glyph in &row.glyphs[GlyphArea::Text.index()] {
+                match &glyph.glyph_type {
+                    GlyphType::Char { ch } => out.push(*ch),
+                    GlyphType::Composite { text } => out.push_str(text),
+                    _ => {}
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+type R5Passes = std::rc::Rc<std::cell::RefCell<Vec<(std::thread::ThreadId, String)>>>;
+
+/// [`r5_real_frontend_context`] whose frontend also records, per pass, the
+/// OS thread and the laid-out text.
+fn r5_recording_frontend_context() -> (Context, R5Passes) {
+    let mut eval = r5_real_frontend_context();
+    let passes: R5Passes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let recorded = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let recorded = recorded.clone();
+        super::super::frame_layout::frontend_redisplay_outcome(eval, move |eval| {
+            let Some(frame_id) = eval.frame_manager().selected_frame().map(|frame| frame.id) else {
+                return;
+            };
+            if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            ) {
+                recorded
+                    .borrow_mut()
+                    .push((std::thread::current().id(), r5_frame_text(&display)));
+                let _ = display.activate(eval);
+            }
+        })
+    });
+    (eval, passes)
+}
+
+/// R5 row 1: a worker inserts text and redisplays; the frame is laid out on
+/// the worker's OS thread and shows the worker's text.
+#[test]
+fn r5_a_worker_redisplay_lays_out_its_text_on_the_worker_thread() {
+    let (mut eval, passes) = r5_recording_frontend_context();
+    eval.eval_str("(progn (redisplay t) (redisplay t))")
+        .expect("warm");
+    passes.borrow_mut().clear();
+    let value = eval
+        .eval_str(
+            "(thread-join (make-thread (lambda ()
+               (with-current-buffer (window-buffer (selected-window))
+                 (goto-char (point-max))
+                 (insert \"R5WORKERTEXT\"))
+               (redisplay t))))",
+        )
+        .expect("worker redisplay");
+    assert_eq!(print_value_with_eval(&eval, &value), "t");
+    let passes = passes.borrow();
+    let main = std::thread::current().id();
+    assert!(
+        !passes.is_empty(),
+        "the worker's redisplay laid out the frame"
+    );
+    assert!(
+        passes.iter().all(|(thread, _)| *thread != main),
+        "every pass of the worker's redisplay ran on the worker's thread"
+    );
+    assert!(
+        passes.iter().any(|(_, text)| text.contains("R5WORKERTEXT")),
+        "the worker's pass shows the worker's text: {:?}",
+        passes.iter().map(|(_, t)| t).collect::<Vec<_>>()
+    );
+}
+
+/// R5 row 3: a worker's pass parks in `fontification-functions` while main
+/// asks for a redisplay. Main returns at once (another owner holds the World
+/// redisplay marker: GNU redisplaying_p), and the worker's pass then
+/// completes on the worker's thread.
+#[test]
+fn r5_main_redisplay_returns_while_a_worker_pass_is_parked_in_fontification() {
+    let (mut eval, passes) = r5_recording_frontend_context();
+    let value = eval
+        .eval_str(
+            "(progn
+               (redisplay t) (redisplay t)
+               (defvar r5-parked nil) (defvar r5-go nil) (defvar r5-main-pre 0)
+               (setq r5-parked nil r5-go nil)
+               (setq pre-redisplay-function
+                     (lambda (_w)
+                       (if (eq (current-thread) main-thread)
+                           (setq r5-main-pre (1+ r5-main-pre)))))
+               (put-text-property (point-min) (point-max) 'fontified nil)
+               (setq fontification-functions
+                     (list (lambda (_pos)
+                             (if (null (eq (current-thread) main-thread))
+                                 (progn (setq r5-parked t)
+                                        (while (null r5-go) (thread-yield)))))))
+               (setq r5-main-pre 0)
+               (let ((w (make-thread (lambda ()
+                                       (with-current-buffer (window-buffer (selected-window))
+                                         (goto-char (point-max))
+                                         (insert \"R5FONTIFY\"))
+                                       (redisplay t)))))
+                 (let ((n 0)) (while (and (null r5-parked) (< n 100000)) (thread-yield) (setq n (1+ n))))
+                 (let ((main (redisplay t)))
+                   (setq r5-go t)
+                   (thread-join w)
+                   (setq fontification-functions nil pre-redisplay-function nil)
+                   (list :parked r5-parked :main main :main-pre r5-main-pre))))",
+        )
+        .expect("scenario");
+    assert_eq!(
+        print_value_with_eval(&eval, &value),
+        "(:parked t :main t :main-pre 0)",
+        "main's redisplay returned before its hook while the worker's pass was parked"
+    );
+    let passes = passes.borrow();
+    let main = std::thread::current().id();
+    assert!(
+        passes.iter().any(|(thread, _)| *thread != main),
+        "the worker's parked pass completed on its own thread"
+    );
+}
