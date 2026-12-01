@@ -6,18 +6,30 @@
 //! completes the cycle takes the sum and publishes it once. The next cycle
 //! starts at zero.
 
+use std::ptr::NonNull;
+
+use super::super::header::FloatObj;
+use super::super::value::TaggedValue;
+
 /// Time banked for the collection that has not been published yet, plus the
-/// context-root seed scratch for `NEOVM_GC_TRACE`.
+/// context-root seed scratch for `NEOVM_GC_TRACE` and the pre-allocated
+/// `gc-elapsed` float slot reserved when a split (concurrent/incremental)
+/// cycle starts.
 ///
-/// The seed words ride this trailing bank so the facade struct stays at its
-/// line ceiling and no pinned `TaggedHeap` offset moves. `take` publishes
-/// only the elapsed duration. A later cycle's seed does not rewrite the
-/// microseconds already frozen for a deferred sweep line.
-#[derive(Clone, Copy, Default)]
+/// The seed words and reserved float ride this trailing bank so the facade
+/// struct stays at its line ceiling and no pinned `TaggedHeap` offset moves.
+/// `take` publishes only the elapsed duration. A later cycle's seed does not
+/// rewrite the microseconds already frozen for a deferred sweep line.
+#[derive(Default)]
 pub(crate) struct GcCycleTimeBank {
     elapsed: std::time::Duration,
     context_seed_us: u64,
     sweep_context_seed_us: u64,
+    /// Unexposed `FloatObj` reserved when a split GC cycle begins so its
+    /// `memory-use-counts` float charge happens at cycle start (matching GNU's
+    /// synchronous `garbage_collect` boundary) rather than at a timing-dependent
+    /// later safepoint when the cycle finishes.
+    pending_gc_elapsed_float: Option<NonNull<FloatObj>>,
 }
 
 impl GcCycleTimeBank {
@@ -34,6 +46,31 @@ impl GcCycleTimeBank {
     /// Time banked for the cycle in progress.
     pub(crate) fn peek(&self) -> std::time::Duration {
         self.elapsed
+    }
+
+    /// Store the unexposed `FloatObj` reserved at split-cycle start.
+    pub(crate) fn set_pending_gc_elapsed_float(&mut self, ptr: NonNull<FloatObj>) {
+        self.pending_gc_elapsed_float = Some(ptr);
+    }
+
+    /// Take the reserved `FloatObj` to fill and publish at cycle completion.
+    pub(crate) fn take_pending_gc_elapsed_float(&mut self) -> Option<NonNull<FloatObj>> {
+        self.pending_gc_elapsed_float.take()
+    }
+
+    /// Discard any reserved `FloatObj` (e.g. drained cycle replaced by explicit GC
+    /// or `gc-elapsed` rebound to a non-float).
+    pub(crate) fn discard_pending_gc_elapsed_float(&mut self) {
+        self.pending_gc_elapsed_float = None;
+    }
+
+    /// Root view of the reserved `FloatObj` for `seed_internal_runtime_roots`.
+    pub(crate) fn pending_gc_elapsed_float_value(&self) -> Option<TaggedValue> {
+        self.pending_gc_elapsed_float.map(|ptr| {
+            // SAFETY: `ptr` was allocated from this heap's non-moving `float_arena`
+            // via `take_float_slot()` and remains live while held here.
+            unsafe { TaggedValue::from_float_ptr(ptr.as_ptr()) }
+        })
     }
 
     /// Record one context-root seed (`seed_all_context_roots` total).

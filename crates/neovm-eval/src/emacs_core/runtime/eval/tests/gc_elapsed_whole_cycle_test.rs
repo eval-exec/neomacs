@@ -209,3 +209,215 @@ fn two_contexts_bank_one_cycle_and_publish_the_sum_once() {
     assert_eq!(gc_elapsed(&main), before + 7.0);
     assert_eq!(main.tagged_heap.cycle_elapsed(), Duration::ZERO);
 }
+
+#[test]
+fn completing_an_in_flight_sliced_cycle_does_not_allocate_a_stray_float() {
+    use neovm_value::tagged::gc::MemoryUseCountSlot;
+
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    start_sliced_cycle(&mut ev);
+    let elapsed_val_before = ev
+        .builtin_var_value_by_name("gc-elapsed")
+        .expect("gc-elapsed is bound");
+    let elapsed_before = elapsed_val_before
+        .as_float()
+        .expect("gc-elapsed starts as a float");
+    let floats_before =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let done_before = gcs_done(&ev);
+
+    while ev.tagged_heap.sweep_in_progress() {
+        ev.gc_collect_from_current_roots();
+    }
+
+    assert_eq!(gcs_done(&ev), done_before + 1);
+    let floats_after =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    assert_eq!(
+        floats_after - floats_before,
+        0,
+        "completing a cycle already in flight must not allocate a fresh gc-elapsed float in memory-use-counts"
+    );
+    let elapsed_val_after = ev
+        .builtin_var_value_by_name("gc-elapsed")
+        .expect("gc-elapsed remains bound");
+    let elapsed_after = elapsed_val_after
+        .as_float()
+        .expect("gc-elapsed remains a float");
+    assert!(
+        elapsed_after > elapsed_before,
+        "gc-elapsed must advance when the cycle completes ({elapsed_after} <= {elapsed_before})"
+    );
+    assert_eq!(
+        elapsed_val_before.as_float(),
+        Some(elapsed_before),
+        "previously captured gc-elapsed float must remain immutable"
+    );
+    assert_ne!(
+        elapsed_val_before, elapsed_val_after,
+        "published gc-elapsed must be a distinct float object from the prior value"
+    );
+}
+
+#[test]
+fn explicit_garbage_collect_matches_gnu_gc_elapsed_float_allocation_contract() {
+    use neovm_value::tagged::gc::MemoryUseCountSlot;
+
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    // Normal float `gc-elapsed`: explicit GC allocates 1 float (GNU src/alloc.c:5968-5974).
+    let floats_before =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+    let floats_after =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    assert_eq!(
+        floats_after - floats_before,
+        1,
+        "explicit garbage-collect with float gc-elapsed allocates 1 float as in GNU"
+    );
+
+    // Non-float `gc-elapsed`: GNU `if (FLOATP (Vgc_elapsed))` leaves it alone and allocates 0 floats.
+    ev.set_variable("gc-elapsed", neovm_value::value::Value::NIL);
+    let floats_before_nil =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+    let floats_after_nil =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    assert_eq!(
+        floats_after_nil - floats_before_nil,
+        0,
+        "explicit garbage-collect with nil gc-elapsed must not allocate a float"
+    );
+    assert!(
+        ev.builtin_var_value_by_name("gc-elapsed")
+            .is_some_and(|v| v.is_nil()),
+        "non-float gc-elapsed must remain untouched as in GNU"
+    );
+}
+
+/// Start a fresh sliced cycle from an already-bootstrapped Context without
+/// running a second explicit GC first, so callers can measure exact float and
+/// `gcs-done` deltas from before the split cycle starts.
+fn start_sliced_cycle_from_idle(ev: &mut Context) {
+    unrooted_garbage(ev);
+    let mut sweeping = false;
+    for _ in 0..20_000 {
+        if ev.tagged_heap.sweep_in_progress() {
+            sweeping = true;
+            break;
+        }
+        ev.gc_collect_from_current_roots();
+        if ev.tagged_heap.mark_in_progress() {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+    assert!(sweeping, "expected an in-flight sliced cycle");
+}
+
+#[test]
+fn draining_an_in_flight_sliced_cycle_via_explicit_gc_charges_one_float_per_gc() {
+    use neovm_value::tagged::gc::MemoryUseCountSlot;
+
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_gc_threshold(256 * 1024);
+    // Finish the stop-the-world bootstrap cycle so the next cycle is split.
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+
+    let floats_before =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let done_before = gcs_done(&ev);
+    let elapsed_before = ev
+        .builtin_var_value_by_name("gc-elapsed")
+        .expect("gc-elapsed is bound");
+
+    // Cross the threshold with bignums (0 user floats) to start a split cycle,
+    // then force an explicit `(garbage-collect)` before the split cycle finishes.
+    start_sliced_cycle_from_idle(&mut ev);
+    assert_eq!(
+        gcs_done(&ev),
+        done_before,
+        "split cycle must still be in flight before explicit garbage-collect"
+    );
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+
+    let floats_after =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let gcs_delta = (gcs_done(&ev) - done_before) as u64;
+    assert_eq!(
+        gcs_delta, 1,
+        "drained split cycle + explicit GC counts as 1 GC"
+    );
+    assert_eq!(
+        floats_after - floats_before,
+        gcs_delta,
+        "GC floats charged ({}) must equal gcs-done delta ({gcs_delta})",
+        floats_after - floats_before
+    );
+    let elapsed_after = ev
+        .builtin_var_value_by_name("gc-elapsed")
+        .expect("gc-elapsed remains bound");
+    assert_ne!(
+        elapsed_before, elapsed_after,
+        "published gc-elapsed must be a fresh float object"
+    );
+    assert!(
+        elapsed_after.as_float().expect("gc-elapsed is float")
+            >= elapsed_before
+                .as_float()
+                .expect("prior gc-elapsed is float"),
+        "gc-elapsed must be non-decreasing"
+    );
+}
+
+#[test]
+fn sliced_cycle_with_nil_gc_elapsed_charges_zero_floats_across_start_and_drain() {
+    use neovm_value::tagged::gc::MemoryUseCountSlot;
+
+    // Case 1: `gc-elapsed` is nil before the split cycle starts, then drained
+    // by explicit `(garbage-collect)` — zero GC floats charged in total.
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_gc_threshold(256 * 1024);
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+    ev.set_variable("gc-elapsed", neovm_value::value::Value::NIL);
+
+    let floats_before =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let done_before = gcs_done(&ev);
+    start_sliced_cycle_from_idle(&mut ev);
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+    let floats_after =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    assert_eq!(gcs_done(&ev), done_before + 1);
+    assert_eq!(
+        floats_after - floats_before,
+        0,
+        "split cycle + explicit GC with nil gc-elapsed must charge 0 floats in total"
+    );
+    assert!(
+        ev.builtin_var_value_by_name("gc-elapsed")
+            .is_some_and(|v| v.is_nil()),
+        "nil gc-elapsed must stay nil"
+    );
+
+    // Case 2: split cycle starts while `gc-elapsed` is a float, then
+    // `gc-elapsed` is rebound to nil before completion — completing/draining
+    // discards the reserved slot and allocates 0 additional floats while nil.
+    ev.set_variable("gc-elapsed", neovm_value::value::Value::make_float(0.0));
+    start_sliced_cycle_from_idle(&mut ev);
+    ev.set_variable("gc-elapsed", neovm_value::value::Value::NIL);
+    let floats_after_rebind =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    let _ = ev.gc_collect_from_current_roots_impl(true);
+    let floats_after_discard =
+        ev.tagged_heap.memory_use_counts_snapshot()[MemoryUseCountSlot::Floats.index()];
+    assert_eq!(
+        floats_after_discard - floats_after_rebind,
+        0,
+        "discarding a reserved slot after gc-elapsed is rebound to nil must charge 0 floats"
+    );
+    assert!(
+        ev.builtin_var_value_by_name("gc-elapsed")
+            .is_some_and(|v| v.is_nil()),
+        "nil gc-elapsed must stay nil after discard"
+    );
+}

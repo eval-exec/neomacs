@@ -269,6 +269,53 @@ impl TaggedHeap {
         self.cycle_time_bank.peek()
     }
 
+    /// Reserve an unexposed `FloatObj` for the `gc-elapsed` publication of a
+    /// split (concurrent or incremental-sweep) GC cycle that just started.
+    ///
+    /// Charging the float at cycle start matches GNU Emacs's synchronous
+    /// `garbage_collect` (`src/alloc.c:5968-5974`), so completing an in-flight
+    /// cycle at a later safepoint inside an unrelated Lisp loop does not
+    /// inject a timing-dependent `+1` into `(memory-use-counts)`.
+    #[doc(hidden)]
+    pub fn reserve_gc_elapsed_float(&mut self) {
+        let ptr = self.take_float_slot();
+        // SAFETY: `take_float_slot()` returns a reserved, header-initialized
+        // non-null slot from this heap's non-moving `float_arena`.
+        #[cfg(any(test, feature = "test-support"))]
+        unsafe {
+            alloc_probe::record(ptr as *const GcHeader, self.non_cons_object_addrs.len())
+        };
+        let ptr = std::ptr::NonNull::new(ptr).expect("float arena slot must be non-null");
+        self.cycle_time_bank.set_pending_gc_elapsed_float(ptr);
+    }
+
+    /// Populate and return the reserved `gc-elapsed` float for a completing
+    /// split cycle, or allocate a fresh float when completing a synchronous
+    /// cycle that did not reserve one in advance.
+    #[doc(hidden)]
+    pub fn finish_or_alloc_gc_elapsed_float(&mut self, value: f64) -> TaggedValue {
+        if let Some(ptr) = self.cycle_time_bank.take_pending_gc_elapsed_float() {
+            // SAFETY: `ptr` came from `self.take_float_slot()` on this heap's
+            // non-moving `float_arena`, was born marked at the active cycle's
+            // parity and rooted in `seed_internal_runtime_roots` until taken
+            // here, and has never been exposed to Lisp or any other thread.
+            // `FloatObj` holds no GC child pointers, so writing `.value` needs
+            // no write barrier.
+            unsafe {
+                std::ptr::addr_of_mut!((*ptr.as_ptr()).value).write(value);
+                TaggedValue::from_float_ptr(ptr.as_ptr())
+            }
+        } else {
+            self.alloc_float(value)
+        }
+    }
+
+    /// Drop any reserved `gc-elapsed` float without publishing it.
+    #[doc(hidden)]
+    pub fn discard_reserved_gc_elapsed_float(&mut self) {
+        self.cycle_time_bank.discard_pending_gc_elapsed_float();
+    }
+
     /// Wall microseconds of the context-root seed that just ran.
     ///
     /// One store per collection. The clock is the seed's existing total,

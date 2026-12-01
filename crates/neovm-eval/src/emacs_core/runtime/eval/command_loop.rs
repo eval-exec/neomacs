@@ -1881,6 +1881,13 @@ impl Context {
                 // explicit collection takes a fresh one.
                 // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
                 self.finish_automatic_retired_process_cycle(heap_ptr);
+                // Keep any drained split cycle's reserved `gc-elapsed` float in
+                // `GcCycleTimeBank` (rooted via `seed_internal_runtime_roots`
+                // across `begin_stw_collection` / `complete_collection`), just
+                // like its banked `cycle_elapsed`: draining an unfinished split
+                // cycle and running the explicit collection increments `gcs-done`
+                // once, so reusing the reserved slot preserves the GNU 1:1
+                // invariant (`GC floats charged == gcs-done delta`).
                 // Pin frame objects named by bare ids (queued input, the last
                 // event frame, mouse position) before this collection can
                 // reclaim a deleted frame. The pins are ordinary roots.
@@ -2128,6 +2135,7 @@ impl Context {
                             // branch returns without the completion block.
                             // SAFETY: `heap_ptr` is `self`'s live `TaggedHeap` held exclusively during this GC cycle.
                             self.finish_automatic_retired_process_cycle(heap_ptr);
+                            self.reserve_gc_elapsed_float_if_needed(heap_ptr);
                             return Ok(self.bank_gc_cycle_time(start));
                         } else {
                             let concurrent_kind = if (*heap_ptr).should_run_concurrent() {
@@ -2140,6 +2148,7 @@ impl Context {
                             if let Some(kind) = concurrent_kind {
                                 match self.start_concurrent_mark(heap_ptr, kind) {
                                     Ok(()) => {
+                                        self.reserve_gc_elapsed_float_if_needed(heap_ptr);
                                         return Ok(self.bank_gc_cycle_time(start));
                                     }
                                     Err(neovm_value::tagged::gc::ConcurrentMarkAdmissionError::Excluded(_)) => {
@@ -2426,6 +2435,27 @@ impl Context {
         // reclaimed nothing; clear all three explicit maps (this path arms
         // only retired processes).
         unsafe { (*heap).abandon_explicit_ephemerons() };
+    }
+
+    /// Reserve an unexposed `FloatObj` for `gc-elapsed` when a split cycle
+    /// begins while `gc-elapsed` is a float (matching GNU `src/alloc.c:5968`),
+    /// so its `memory-use-counts` float charge lands at cycle start rather than
+    /// at an asynchronous completion safepoint later.
+    ///
+    /// # Safety
+    /// `heap_ptr` must point to this `Context`'s live [`TaggedHeap`] while the
+    /// caller holds exclusive GC-driver access.
+    unsafe fn reserve_gc_elapsed_float_if_needed(
+        &self,
+        heap_ptr: *mut neovm_value::tagged::gc::TaggedHeap,
+    ) {
+        if self
+            .builtin_var_value(gc_elapsed_symbol())
+            .is_some_and(|value| value.is_float())
+        {
+            // SAFETY: caller holds exclusive GC-driver access to `heap_ptr`.
+            unsafe { (*heap_ptr).reserve_gc_elapsed_float() };
+        }
     }
 
     /// Publish the heap's bank plus this call, then leave the bank at zero.

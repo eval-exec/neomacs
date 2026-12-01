@@ -1959,6 +1959,11 @@ impl TaggedHeap {
                     .copied()
                     .map(|value| (value, "published-payload-root")),
             )
+            .chain(
+                self.cycle_time_bank
+                    .pending_gc_elapsed_float_value()
+                    .map(|value| (value, "pending-gc-elapsed-float")),
+            )
             .collect();
 
         // Handshake instrumentation: enumeration volume + wall cost, routed to

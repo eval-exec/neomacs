@@ -825,14 +825,20 @@ impl Context {
         GC_ELAPSED_PUBLISHES.with(|count| count.set(count.get() + 1));
         self.store_variable(gcs_done_symbol(), Value::fixnum(self.gc_count as i64));
 
-        let old_elapsed = self
+        // GNU `src/alloc.c:5968-5974`: only update `gc-elapsed` when it is
+        // currently a float. Reuse the slot pre-allocated at split-cycle start
+        // so asynchronous completion does not charge a stray float later.
+        if let Some(old_elapsed) = self
             .builtin_var_value(gc_elapsed_symbol())
-            .and_then(|value| value.as_number_f64())
-            .unwrap_or(0.0);
-        self.store_variable(
-            gc_elapsed_symbol(),
-            Value::make_float(old_elapsed + elapsed.as_secs_f64()),
-        );
+            .and_then(|value| value.as_float())
+        {
+            let float_val = self
+                .tagged_heap
+                .finish_or_alloc_gc_elapsed_float(old_elapsed + elapsed.as_secs_f64());
+            self.store_variable(gc_elapsed_symbol(), float_val);
+        } else {
+            self.tagged_heap.discard_reserved_gc_elapsed_float();
+        }
 
         // Publish a cross-thread snapshot for the diagnostics server. Sampled
         // here, once per GC cycle, so the diagnostics thread never touches the
