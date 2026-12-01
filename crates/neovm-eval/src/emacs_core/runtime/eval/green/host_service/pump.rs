@@ -192,6 +192,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 xwidget follow-up: only the webkit xwidget host call runs here.
+                    OwnedNativeData::XwidgetHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::XwidgetHostReply(
+                                crate::emacs_core::eval::xwidget_host::perform_xwidget_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }

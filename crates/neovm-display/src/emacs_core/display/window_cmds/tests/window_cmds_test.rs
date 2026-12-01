@@ -49,6 +49,9 @@ mod initial_gui_lifecycle_test;
 mod neo_host_class7_test;
 #[path = "platform_host_route_test.rs"]
 mod platform_host_route_test;
+#[cfg(feature = "xwidgets")]
+#[path = "xwidget_host_route_test.rs"]
+mod xwidget_host_route_test;
 
 #[test]
 fn gui_frame_position_requests_move_the_native_window() {

@@ -784,6 +784,54 @@ pub enum PopupHostReply {
     TooltipGeneration(Option<u64>),
     HostError(String),
 }
+
+/// A webkit xwidget lifecycle or interaction host call from a Green worker
+/// (S3b.1 xwidget routing): plain owned data; the host runs the single
+/// xwidget method and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XwidgetHostRequest {
+    CreateWebkit {
+        id: u32,
+        width: u32,
+        height: u32,
+    },
+    DestroyWebkit {
+        id: u32,
+    },
+    ResizeWebkit {
+        id: u32,
+        width: u32,
+        height: u32,
+    },
+    LoadWebkitUri {
+        id: u32,
+        uri: Vec<u8>,
+        uri_multibyte: bool,
+    },
+    ExecuteWebkitScript {
+        id: u32,
+        request: u64,
+        script: Vec<u8>,
+        script_multibyte: bool,
+    },
+}
+
+impl XwidgetHostRequest {
+    /// GNU `Fkill_xwidget` runs `block_input (); kill_xwidget (xw); unblock_input ();`
+    /// with no `QUIT` (`src/xwidget.c:3714-3731`). Deferring quit ensures the native
+    /// webview release runs once instead of leaking on a concurrent quit.
+    pub fn defers_quit(&self) -> bool {
+        matches!(self, Self::DestroyWebkit { .. })
+    }
+}
+
+/// The host's answer to an [`XwidgetHostRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum XwidgetHostReply {
+    Done,
+    HostError(String),
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -822,15 +870,21 @@ pub enum OwnedNativeData {
     PopupHostRequest(PopupHostRequest),
     /// Its reply.
     PopupHostReply(PopupHostReply),
+    /// A webkit xwidget lifecycle or interaction host call (S3b.1 xwidget follow-up).
+    XwidgetHostRequest(XwidgetHostRequest),
+    /// Its reply.
+    XwidgetHostReply(XwidgetHostReply),
 }
 
 impl OwnedNativeData {
     /// Whether this request runs with quit deferred: a quit that arrives
     /// before it is served does not suppress it, and the requester delivers
     /// the quit after the reply. GNU runs these native calls with no QUIT
-    /// (delete_frame's native release and focus-redirect sync, frame.c).
+    /// (delete_frame's native release and focus-redirect sync, frame.c;
+    /// kill-xwidget's native release, xwidget.c).
     pub fn defers_quit(&self) -> bool {
         matches!(self, Self::FrameHostRequest(request) if request.defers_quit())
+            || matches!(self, Self::XwidgetHostRequest(request) if request.defers_quit())
     }
 }
 

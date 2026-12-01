@@ -128,6 +128,11 @@ fn decode_typed_host_outcome(
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::PopupHostReply(reply))) => Ok(
             TypedHostTerminal::Reply(OwnedNativeData::PopupHostReply(reply.clone())),
         ),
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::XwidgetHostReply(reply))) => {
+            Ok(TypedHostTerminal::Reply(OwnedNativeData::XwidgetHostReply(
+                reply.clone(),
+            )))
+        }
         NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
         NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
@@ -1024,6 +1029,23 @@ impl Context {
             OwnedNativeData::PopupHostReply(reply) => Ok(reply),
             _ => Err(selection_internal_error(
                 "popup host reply does not match its request",
+            )),
+        }
+    }
+
+    /// Route a webkit xwidget host call (S3b.1 xwidget follow-up).
+    #[cold]
+    pub(crate) fn green_host_xwidget(
+        &mut self,
+        request: crate::host_effect::xwidget_host::XwidgetHostRequest,
+    ) -> Result<crate::host_effect::xwidget_host::XwidgetHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::XwidgetHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::XwidgetHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "xwidget host reply does not match its request",
             )),
         }
     }

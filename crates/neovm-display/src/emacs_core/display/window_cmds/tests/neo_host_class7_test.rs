@@ -4,17 +4,11 @@
 //! is shared World state rather than a per-Context copy.
 
 use crate::window::DisplayFrameManagerExt;
-#[cfg(feature = "xwidgets")]
-use neomacs_display_protocol::WebViewId;
 use neomacs_display_protocol::{ModifierPolicy, VisualConfig};
-#[cfg(feature = "xwidgets")]
-use neovm_eval::emacs_core::eval::XwidgetScriptRequestId;
 use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, GuiFrameHostRequest, ShaderSurfaceCreateRequest,
 };
 use neovm_eval::emacs_core::print::print_value;
-#[cfg(feature = "xwidgets")]
-use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,16 +21,6 @@ struct NeoHostState {
     extra_spacing: RefCell<Vec<(f32, f32)>>,
     modifier_policies: RefCell<Vec<ModifierPolicy>>,
     visual_configs: RefCell<Vec<VisualConfig>>,
-    #[cfg(feature = "xwidgets")]
-    xwidget_creates: RefCell<Vec<u32>>,
-    #[cfg(feature = "xwidgets")]
-    xwidget_resizes: RefCell<Vec<(u32, u32, u32)>>,
-    #[cfg(feature = "xwidgets")]
-    xwidget_uris: RefCell<Vec<(u32, String)>>,
-    #[cfg(feature = "xwidgets")]
-    xwidget_scripts: RefCell<Vec<(u32, u64, String)>>,
-    #[cfg(feature = "xwidgets")]
-    xwidget_destroys: RefCell<Vec<u32>>,
 }
 
 struct NeoRecordingHost {
@@ -83,51 +67,6 @@ impl DisplayHost for NeoRecordingHost {
     }
     fn set_visual_config(&mut self, config: VisualConfig) -> Result<(), String> {
         self.state.visual_configs.borrow_mut().push(config);
-        Ok(())
-    }
-    #[cfg(feature = "xwidgets")]
-    fn create_webkit_xwidget(
-        &self,
-        id: WebViewId,
-        _width: u32,
-        _height: u32,
-    ) -> Result<(), String> {
-        self.state.xwidget_creates.borrow_mut().push(id.get());
-        Ok(())
-    }
-    #[cfg(feature = "xwidgets")]
-    fn resize_webkit_xwidget(&self, id: WebViewId, width: u32, height: u32) -> Result<(), String> {
-        self.state
-            .xwidget_resizes
-            .borrow_mut()
-            .push((id.get(), width, height));
-        Ok(())
-    }
-    #[cfg(feature = "xwidgets")]
-    fn load_webkit_xwidget_uri(&self, id: WebViewId, uri: LispString) -> Result<(), String> {
-        self.state.xwidget_uris.borrow_mut().push((
-            id.get(),
-            String::from_utf8_lossy(uri.as_bytes()).into_owned(),
-        ));
-        Ok(())
-    }
-    #[cfg(feature = "xwidgets")]
-    fn execute_webkit_xwidget_script(
-        &self,
-        id: WebViewId,
-        request: XwidgetScriptRequestId,
-        script: LispString,
-    ) -> Result<(), String> {
-        self.state.xwidget_scripts.borrow_mut().push((
-            id.get(),
-            request.get(),
-            String::from_utf8_lossy(script.as_bytes()).into_owned(),
-        ));
-        Ok(())
-    }
-    #[cfg(feature = "xwidgets")]
-    fn destroy_webkit_xwidget(&self, id: WebViewId) -> Result<(), String> {
-        self.state.xwidget_destroys.borrow_mut().push(id.get());
         Ok(())
     }
 }
@@ -343,72 +282,4 @@ fn visual_config_is_world_state_and_hosted_worker_writes_signal() {
         ),
         "(t 36.0)"
     );
-}
-
-/// All five host-touching xwidget builtins signal explicitly on a hosted Green
-/// worker without mutating xwidget model state or leaking a webview.
-#[cfg(feature = "xwidgets")]
-#[test]
-fn a_workers_xwidget_host_calls_signal_without_mutating_model() {
-    let (mut ev, state) = hosted();
-    ev.provide_value(Value::symbol("xwidget"), None)
-        .expect("provide xwidget");
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            r#"(progn (setq neo-xw (make-xwidget 'webkit "Title" 320 200)) 'ok)"#
-        ),
-        "ok"
-    );
-    assert_eq!(state.xwidget_creates.borrow().len(), 1);
-
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            &on_worker_capture(r#"(make-xwidget 'webkit "Worker" 100 100)"#)
-        ),
-        r#"(err "make-xwidget: no GUI display host in this session")"#
-    );
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            &on_worker_capture("(xwidget-resize neo-xw 400 300)")
-        ),
-        r#"(err "xwidget-resize: no GUI display host in this session")"#
-    );
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            &on_worker_capture(r#"(xwidget-webkit-goto-uri neo-xw "https://example.com")"#)
-        ),
-        r#"(err "xwidget-webkit-goto-uri: no GUI display host in this session")"#
-    );
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            &on_worker_capture(r#"(xwidget-webkit-execute-script neo-xw "1+1" (lambda (_v) nil))"#)
-        ),
-        r#"(err "xwidget-webkit-execute-script: no GUI display host in this session")"#
-    );
-    assert_eq!(
-        eval_printed(&mut ev, &on_worker_capture("(kill-xwidget neo-xw)")),
-        r#"(err "kill-xwidget: no GUI display host in this session")"#
-    );
-
-    // None of the refused worker calls mutated the xwidget model or list.
-    assert_eq!(
-        eval_printed(
-            &mut ev,
-            "(list (length xwidget-list)
-                   (xwidget-live-p neo-xw)
-                   (xwidget-size-request neo-xw)
-                   (xwidget-webkit-uri neo-xw))"
-        ),
-        r#"(1 t (320 200) "")"#
-    );
-    assert_eq!(state.xwidget_creates.borrow().len(), 1);
-    assert!(state.xwidget_resizes.borrow().is_empty());
-    assert!(state.xwidget_uris.borrow().is_empty());
-    assert!(state.xwidget_scripts.borrow().is_empty());
-    assert!(state.xwidget_destroys.borrow().is_empty());
 }

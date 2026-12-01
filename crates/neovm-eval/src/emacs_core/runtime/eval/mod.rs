@@ -7664,6 +7664,8 @@ pub mod perf;
 pub mod platform_host;
 pub mod process_hooks;
 mod thread_local_roots;
+#[doc(hidden)]
+pub mod xwidget_host;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_local_roots::{collect_thread_local_gc_roots, for_each_thread_local_root_source};
 #[cfg(not(any(test, feature = "test-support")))]

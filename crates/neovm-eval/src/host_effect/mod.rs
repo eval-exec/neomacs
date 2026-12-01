@@ -28,6 +28,9 @@ pub mod image_host;
 pub mod popup_host;
 
 #[doc(hidden)]
+pub mod xwidget_host;
+
+#[doc(hidden)]
 pub mod encoded;
 
 #[doc(hidden)]
