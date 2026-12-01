@@ -77,7 +77,7 @@ impl FromIterator<ImageId> for RetainedImageSet {
 ///
 /// Equality and hashing are the bytes': two handles to the same contents are
 /// one source, which is what a request keyed by them means.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EncodedBytes(Arc<Vec<u8>>);
 
 impl EncodedBytes {
@@ -1121,10 +1121,12 @@ pub struct ImageRasterSpace;
 pub struct ImageReportedSpace;
 
 /// A two-dimensional image extent whose coordinate space is part of its type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct ImageExtent<Space> {
     width: u32,
     height: u32,
+    #[serde(skip)]
     space: PhantomData<fn() -> Space>,
 }
 
@@ -1224,7 +1226,7 @@ impl From<ImageNativeExtent> for ImageIntrinsicExtent {
 /// any representable image degenerates to [`Self::UNLIMITED`] instead of
 /// becoming an "infinite but not really" special case every caller must
 /// remember to handle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageSizeLimit {
     maximum: ImageNativeExtent,
 }
@@ -1435,7 +1437,7 @@ impl ResolvedImageGeometry {
 ///
 /// The three factors travel together so pending layout, decoded metadata, and
 /// GPU upload cannot consult different scale-factor snapshots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageRealization {
     layout_scale_bits: u32,
     device_scale_bits: u32,
@@ -1630,7 +1632,7 @@ impl ImageRealization {
 /// (`30 × 30`). Computed once when constructing an image resolve request and
 /// carried on `FailedImage` so `image-size`, `image_element_extent`, redisplay,
 /// and the hollow-box renderer all read one authoritative size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FailedImageExtent {
     width: i32,
     height: i32,
@@ -1794,7 +1796,9 @@ impl Default for ImageRealization {
 /// Making that a sum type retires the bug this replaces: the old code kept one
 /// `max_width` field that BOTH keys wrote into, so a target silently became a
 /// clamp and the aspect ratio was computed against the wrong number.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum AxisSize {
     /// Nothing requested: the native extent, scaled.
     #[default]
@@ -1847,7 +1851,9 @@ impl AxisSize {
 ///
 /// GNU accepts any number for `:rotation` but only multiplies of 90 actually
 /// turn the image; everything else is a no-op (src/image.c:2928-2958).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum ImageRotation {
     #[default]
     None,
@@ -1906,7 +1912,9 @@ impl ImageRotation {
 /// decode is still running (see `neomacs_renderer_wgpu::image_probe`). Both
 /// resolutions must produce the identical extent: they are the same
 /// [`ImageRealization::resolve_geometry`] call over the same native size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ImageSizeSpec {
     width: AxisSize,
     height: AxisSize,

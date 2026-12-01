@@ -172,6 +172,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 class 4: only the image host query/invalidation runs here.
+                    OwnedNativeData::ImageHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::ImageHostReply(
+                                crate::emacs_core::eval::image_host::perform_image_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }

@@ -11,7 +11,8 @@ use super::contracts::{
     CharFontMatchPayload, CharFontRequestPayload, CoverageRequestPayload, Encoded,
     EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
     FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
-    ListedFontsPayload, OpenedEntityPayload, ResolvedFontPayload,
+    ImageInvalidationRequestPayload, ImageLookupPayload, ImageResolveRequestPayload,
+    ImageSyncResolutionPayload, ListedFontsPayload, OpenedEntityPayload, ResolvedFontPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -70,6 +71,22 @@ impl EncodedPayload for FontListRequestPayload {
 
 impl EncodedPayload for ListedFontsPayload {
     type Value = crate::emacs_core::eval::font_host::ListedFontsWire;
+}
+
+impl EncodedPayload for ImageResolveRequestPayload {
+    type Value = crate::emacs_core::eval::image_host::ImageResolveRequestWire;
+}
+
+impl EncodedPayload for ImageSyncResolutionPayload {
+    type Value = crate::emacs_core::eval::image_host::ImageSyncResolutionWire;
+}
+
+impl EncodedPayload for ImageLookupPayload {
+    type Value = crate::emacs_core::eval::protocol::image_catalog::ImageLookup;
+}
+
+impl EncodedPayload for ImageInvalidationRequestPayload {
+    type Value = crate::emacs_core::eval::image_host::ImageInvalidationRequestWire;
 }
 
 /// Encode VALUE on the host side. The encoding is checked by decoding it

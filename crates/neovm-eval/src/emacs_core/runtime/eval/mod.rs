@@ -7643,7 +7643,10 @@ pub mod font_host;
 pub mod font_shape;
 #[doc(hidden)]
 pub mod frame_host;
+
 pub(crate) mod frontend_seams;
+#[doc(hidden)]
+pub mod image_host;
 pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
 #[cfg(any(test, feature = "test-support"))]
 pub use frontend_seams::{

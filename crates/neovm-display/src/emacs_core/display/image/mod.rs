@@ -1038,12 +1038,7 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(display_host) = eval.display_host.as_ref() else {
-        return Err(signal(
-            "error",
-            vec![Value::string("Window system frame should be used")],
-        ));
-    };
+    require_image_display_host(eval)?;
     let Some(request) = image_resolve_request_from_spec(
         &args[0],
         environment,
@@ -1055,8 +1050,15 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
         ));
     };
 
-    let resolved = display_host.resolve_image_sync(request, environment.size_limit());
-    eval.log_pending_image_diagnostics();
+    let Some((resolved, diagnostics)) =
+        eval.image_host_resolve_sync(request, environment.size_limit())?
+    else {
+        return Err(signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ));
+    };
+    log_image_diagnostics(eval, diagnostics);
 
     let pixels = args.get(1).copied().unwrap_or(Value::NIL);
     match resolved {
@@ -1218,12 +1220,7 @@ pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> 
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(display_host) = eval.display_host.as_ref() else {
-        return Err(signal(
-            "error",
-            vec![Value::string("Window system frame should be used")],
-        ));
-    };
+    require_image_display_host(eval)?;
     let Some(request) = image_resolve_request_from_spec(
         &args[0],
         environment,
@@ -1239,8 +1236,15 @@ pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> 
     // pending catalog probe. GNU inspects `img->mask` after `lookup_image`
     // (`src/image.c:1704-1708`), returning nil on failed loads without
     // signalling.
-    let resolved = display_host.resolve_image_sync(request, environment.size_limit());
-    eval.log_pending_image_diagnostics();
+    let Some((resolved, diagnostics)) =
+        eval.image_host_resolve_sync(request, environment.size_limit())?
+    else {
+        return Err(signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ));
+    };
+    log_image_diagnostics(eval, diagnostics);
     match resolved {
         ImageSyncResolution::Ready(image) => {
             Ok(Value::bool_val(image.metadata.mask.has_clipping_mask()))
@@ -1391,17 +1395,12 @@ pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> E
     let all_frames = args.get(1).is_some_and(|value| value.is_t());
     if !all_frames {
         require_image_window_system_frame(eval, "image-flush", args.get(1))?;
-    } else if eval.display_host.is_none() {
+    } else if !eval.has_image_host_access() {
         // Batch/no-host: accept FRAME=t without work (historic batch contract).
         return Ok(Value::NIL);
     }
 
-    if eval.display_host.is_none() {
-        return Err(signal(
-            "error",
-            vec![Value::string("Window system frame should be used")],
-        ));
-    }
+    require_image_display_host(eval)?;
 
     let frame_for_env = if all_frames { None } else { args.get(1) };
     let default_colors = eval.face_table().default_face_colors();
@@ -1416,14 +1415,8 @@ pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> E
         ));
     };
     let invalidated = eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.image_catalog())
-        .is_some_and(|catalog| {
-            catalog
-                .invalidate(ImageInvalidation::Spec { spec: request.spec })
-                .changed()
-        });
+        .image_host_invalidate(Some(ImageInvalidation::Spec { spec: request.spec }), None)?
+        .is_some_and(|outcome| outcome.changed);
     if invalidated {
         eval.invalidate_media();
     }
@@ -1491,13 +1484,11 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>
             let source = list_to_vec(animation_filter)
                 .as_deref()
                 .and_then(image_resolve_source_from_items);
-            if let Some(source) = source
-                && let Some(catalog) = eval
-                    .display_host
-                    .as_ref()
-                    .and_then(|host| host.image_catalog())
-            {
-                catalog.invalidate_animation(ImageAnimationInvalidation::Source(source));
+            if let Some(source) = source {
+                let _ = eval.image_host_invalidate(
+                    None,
+                    Some(ImageAnimationInvalidation::Source(source)),
+                )?;
             }
             return Ok(Value::NIL);
         }
@@ -1510,36 +1501,20 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>
         if let Some(path) = filter.as_utf8_str() {
             require_image_display_host(eval)?;
             let invalidated = eval
-                .display_host
-                .as_ref()
-                .and_then(|host| host.image_catalog())
-                .is_some_and(|catalog| {
-                    catalog
-                        .invalidate(ImageInvalidation::Dependency(ImageResolveSource::File(
-                            ImageFileName::from_utf8(path),
-                        )))
-                        .changed()
-                });
+                .image_host_invalidate(
+                    Some(ImageInvalidation::Dependency(ImageResolveSource::File(
+                        ImageFileName::from_utf8(path),
+                    ))),
+                    Some(ImageAnimationInvalidation::All),
+                )?
+                .is_some_and(|outcome| outcome.changed);
             if invalidated {
                 eval.invalidate_media();
-            }
-            if let Some(catalog) = eval
-                .display_host
-                .as_ref()
-                .and_then(|host| host.image_catalog())
-            {
-                catalog.invalidate_animation(ImageAnimationInvalidation::All);
             }
             return Ok(Value::NIL);
         }
         // Unknown filter object: accept without clearing (no dependency match).
-        if let Some(catalog) = eval
-            .display_host
-            .as_ref()
-            .and_then(|host| host.image_catalog())
-        {
-            catalog.invalidate_animation(ImageAnimationInvalidation::All);
-        }
+        let _ = eval.image_host_invalidate(None, Some(ImageAnimationInvalidation::All))?;
         return Ok(Value::NIL);
     }
 
@@ -1560,24 +1535,15 @@ pub fn builtin_clear_image_cache_in_context(eval: &mut Context, args: Vec<Value>
     // image cache may still have held toolbar textures.
     let cleared_after_presentation = eval.last_interaction_presentation();
     let cleared_catalog = eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.image_catalog())
-        .is_some_and(|catalog| {
-            let _ = catalog.invalidate(ImageInvalidation::All {
+        .image_host_invalidate(
+            Some(ImageInvalidation::All {
                 cleared_after_presentation,
-            });
-            true
-        });
+            }),
+            Some(ImageAnimationInvalidation::All),
+        )?
+        .is_some_and(|outcome| outcome.has_catalog);
     if cleared_catalog {
         eval.invalidate_media();
-    }
-    if let Some(catalog) = eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.image_catalog())
-    {
-        catalog.invalidate_animation(ImageAnimationInvalidation::All);
     }
 
     Ok(Value::NIL)
@@ -1589,9 +1555,10 @@ fn is_frame_designator_value(value: &Value) -> bool {
 }
 
 /// Neomacs shares one image catalog across GUI frames; presence of a display
-/// host is the practical gate for cache mutation (like a live window-system).
+/// host (directly on main, or over the hosted Green host-service hop) is the
+/// practical gate for cache mutation (like a live window-system).
 fn require_image_display_host(eval: &Context) -> Result<(), Flow> {
-    if eval.display_host.is_none() {
+    if !eval.has_image_host_access() {
         return Err(signal(
             "error",
             vec![Value::string("Window system frame should be used")],
@@ -1614,12 +1581,7 @@ pub(crate) fn builtin_image_cache_size(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_image_cache_size_in_context(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("image-cache-size", &args, 0)?;
-    let bytes = eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.image_catalog())
-        .map(|catalog| catalog.cached_size_bytes())
-        .unwrap_or(0);
+    let bytes = eval.image_host_cache_size_bytes()?.unwrap_or(0);
     Ok(Value::fixnum(bytes.max(0)))
 }
 
@@ -1730,14 +1692,15 @@ pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -
     ) else {
         return Ok(Value::NIL);
     };
-    let display_host = eval.display_host.as_ref().ok_or_else(|| {
-        signal(
+    let Some((resolved, diagnostics)) =
+        eval.image_host_resolve_sync(request, environment.size_limit())?
+    else {
+        return Err(signal(
             "error",
             vec![Value::string("Window system frame should be used")],
-        )
-    })?;
-    let resolved = display_host.resolve_image_sync(request, environment.size_limit());
-    eval.log_pending_image_diagnostics();
+        ));
+    };
+    log_image_diagnostics(eval, diagnostics);
     match resolved {
         ImageSyncResolution::Ready(image) => {
             Ok(image_embedded_metadata_to_lisp(&image.metadata.embedded))
@@ -1786,9 +1749,15 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Val
     ) else {
         return Ok(Value::NIL);
     };
-    let display_host = eval.display_host.as_ref().expect("checked host");
-    let resolved = display_host.resolve_image_sync(request, environment.size_limit());
-    eval.log_pending_image_diagnostics();
+    let Some((resolved, diagnostics)) =
+        eval.image_host_resolve_sync(request, environment.size_limit())?
+    else {
+        return Err(signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ));
+    };
+    log_image_diagnostics(eval, diagnostics);
     let image = match resolved {
         ImageSyncResolution::Ready(image) => image,
         ImageSyncResolution::LoadFailed(_) | ImageSyncResolution::Unsupported => {
@@ -1996,18 +1965,21 @@ impl ImageContextExt for Context {
             .and_then(|host| host.image_catalog())
             .map(|catalog| catalog.take_pending_diagnostics())
             .unwrap_or_default();
-        if diagnostics.is_empty() {
-            return;
-        }
-        let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
-            self.variables(),
-            self.symbol_mode(),
-        );
-        for diagnostic in diagnostics {
-            let message =
-                neovm_text::emacs_core::coding::requote_c_error_message(&diagnostic, quoting);
-            self.add_to_log(&message);
-        }
+        log_image_diagnostics(self, diagnostics);
+    }
+}
+
+fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>) {
+    if diagnostics.is_empty() {
+        return;
+    }
+    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
+        eval.variables(),
+        eval.symbol_mode(),
+    );
+    for diagnostic in diagnostics {
+        let message = neovm_text::emacs_core::coding::requote_c_error_message(&diagnostic, quoting);
+        eval.add_to_log(&message);
     }
 }
 

@@ -441,6 +441,22 @@ pub enum FontListRequestPayload {}
 #[derive(Debug)]
 pub enum ListedFontsPayload {}
 
+/// Marker: an `Encoded` image resolve/lookup request plus size limit (S3b.1 class 4).
+#[derive(Debug)]
+pub enum ImageResolveRequestPayload {}
+
+/// Marker: an `Encoded` synchronous image resolution plus drained diagnostics (S3b.1 class 4).
+#[derive(Debug)]
+pub enum ImageSyncResolutionPayload {}
+
+/// Marker: an `Encoded` nonblocking image catalog lookup result (S3b.1 class 4).
+#[derive(Debug)]
+pub enum ImageLookupPayload {}
+
+/// Marker: an `Encoded` image cache/animation invalidation request (S3b.1 class 4).
+#[derive(Debug)]
+pub enum ImageInvalidationRequestPayload {}
+
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -634,6 +650,41 @@ pub enum PlatformHostReply {
     HostError(String),
 }
 
+/// An image host query or cache invalidation from a Green worker (S3b.1 class 4):
+/// plain owned data; the host answers from its `DisplayHost` / `ImageCatalog`
+/// and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageHostRequest {
+    /// Synchronous image resolve (`image-size`, `image-mask-p`, `image-metadata`,
+    /// `neomacs-image-extent`) plus atomic drain of pending image diagnostics.
+    ResolveSync(Encoded<ImageResolveRequestPayload>),
+    /// Nonblocking image catalog lookup (`image_element_extent` in `xdisp`).
+    LookupCatalog(Encoded<ImageResolveRequestPayload>),
+    /// Atomic image cache and/or animation-cache invalidation (`image-flush`,
+    /// `clear-image-cache`).
+    InvalidateCache(Encoded<ImageInvalidationRequestPayload>),
+    /// Resident image cache bytes (`image-cache-size`).
+    CacheSizeBytes,
+}
+
+/// The host's answer to an [`ImageHostRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageHostReply {
+    /// Result of `ResolveSync`: the resolution plus any diagnostics drained from
+    /// the image catalog immediately after `resolve_image_sync`.
+    ResolvedSync(Encoded<ImageSyncResolutionPayload>),
+    /// Result of `LookupCatalog`: `None` when the display host has no image
+    /// catalog, or `Some(lookup)` when it answered.
+    CatalogLookup(Option<Encoded<ImageLookupPayload>>),
+    /// Result of `InvalidateCache`: whether the display host had an image
+    /// catalog and whether any cache entry changed.
+    Invalidated { has_catalog: bool, changed: bool },
+    /// Result of `CacheSizeBytes`.
+    CacheSizeBytes(i64),
+    /// Host-side refusal or wire-codec error; mapped on the requesting owner to
+    /// `(error MESSAGE)`.
+    HostError(String),
+}
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -664,6 +715,10 @@ pub enum OwnedNativeData {
     PlatformHostRequest(PlatformHostRequest),
     /// Its reply.
     PlatformHostReply(PlatformHostReply),
+    /// An image host query or cache invalidation (S3b.1 class 4).
+    ImageHostRequest(ImageHostRequest),
+    /// Its reply.
+    ImageHostReply(ImageHostReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

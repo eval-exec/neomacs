@@ -1958,7 +1958,7 @@ impl HashTableLiteralKey {
 /// or decoded instructions from aliasing an ordinary Lisp value with matching
 /// contents.  `HashKey::ByteCode` also makes this representation unavailable
 /// to keys produced by regular Lisp vectors.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ByteCodeKeyPart {
     ObservableSlotCount(usize),
     Value(HashKey),
@@ -1975,7 +1975,7 @@ pub enum ByteCodeKeyPart {
 }
 
 /// Key type that supports hashing for `eq`, `eql`, and `equal` tests.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum HashKey {
     Nil,
     True,

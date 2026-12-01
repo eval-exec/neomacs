@@ -22,6 +22,9 @@ pub mod font_host;
 pub mod platform_host;
 
 #[doc(hidden)]
+pub mod image_host;
+
+#[doc(hidden)]
 pub mod encoded;
 
 #[doc(hidden)]

@@ -150,7 +150,7 @@ const CLEAR_STRING_RETAIN_BYTES: usize = 4096;
 /// Keep this distinction typed at allocation boundaries: an empty unibyte
 /// string and an empty multibyte string are different Lisp objects even though
 /// both have zero bytes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[doc(hidden)]
 pub enum LispStringStorageKind {
     Unibyte,

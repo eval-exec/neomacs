@@ -105,6 +105,9 @@ fn decode_typed_host_settlement(
                 OwnedNativeData::PlatformHostReply(reply.clone()),
             ))
         }
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::ImageHostReply(reply))) => Ok(
+            TypedHostTerminal::Reply(OwnedNativeData::ImageHostReply(reply.clone())),
+        ),
         NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
         NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
@@ -967,6 +970,22 @@ impl Context {
         }
     }
 
+    /// Route an image host query or cache operation (S3b.1 class 4).
+    #[cold]
+    pub(crate) fn green_host_image(
+        &mut self,
+        request: crate::host_effect::image_host::ImageHostRequest,
+    ) -> Result<crate::host_effect::image_host::ImageHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::ImageHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::ImageHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "image host reply does not match its request",
+            )),
+        }
+    }
     pub(crate) fn green_park_impl<R>(
         &mut self,
         request: ParkRequest,

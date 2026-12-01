@@ -29,7 +29,9 @@ use std::fmt::{self, Display, Formatter};
 /// (`"Not a PNG file: `%s'"`, `"PNG error: %s"`), and the two do not always
 /// agree. The declared type is what matters, not the bytes — an image declared
 /// `png` whose bytes are a JPEG is a PNG the loader refused, and GNU says so.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, strum::EnumString)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, strum::EnumString, serde::Serialize, serde::Deserialize,
+)]
 #[strum(serialize_all = "kebab-case")]
 pub enum ImageFormatName {
     Png,
@@ -103,7 +105,7 @@ impl Display for ImageFormatName {
 /// no name to report. The two print differently and the difference is the
 /// user's only clue which image the message is about, so the choice is a
 /// value rather than a formatting decision at each call site.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageDiagnosticSubject {
     /// The image's `:file` value (`image_spec_value (spec, QCfile, NULL)`).
     File(String),
@@ -135,7 +137,7 @@ impl Display for ImageDiagnosticSubject {
 /// The subject differs the same way — a `:data` image has no file to name, so
 /// GNU prints the whole specification instead (`src/image.c:8323`). Both have
 /// to reach the loader that words the failure.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageLoadIdentity {
     format: ImageFormatName,
     subject: ImageDiagnosticSubject,
@@ -182,7 +184,7 @@ impl ImageLoadIdentity {
 }
 
 /// One GNU image-failure diagnostic.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageDiagnostic {
     /// GNU `image_not_found_error` (`src/image.c:8285`, `:1427`):
     /// ``Cannot find image file `PATH'``.

@@ -38,6 +38,8 @@ mod frame_host_route_test;
 mod frame_position_test;
 #[path = "frame_resize_test.rs"]
 mod frame_resize_test;
+#[path = "image_host_route_test.rs"]
+mod image_host_route_test;
 
 #[path = "initial_gui_lifecycle_test.rs"]
 mod initial_gui_lifecycle_test;

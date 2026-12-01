@@ -10,10 +10,10 @@ use std::sync::Arc;
 /// fall back to pointer identity, and long property lists must not hit the
 /// generic equal-key recursion limit. Flat tokens also make hashing, comparison
 /// and destruction independent of the Lisp nesting depth.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageSpecIdentity(Arc<[Token]>);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 enum Token {
     Cons,
     Vector(usize),

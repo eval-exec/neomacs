@@ -19,7 +19,7 @@ use neovm_value::heap_types::{LispString, LispStringStorageKind};
 use neovm_value::image_identity::ImageSpecIdentity;
 
 /// Property-free image source text, preserving the Lisp cache-key spelling.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ImageSourceSpelling {
     bytes: Vec<u8>,
     storage_kind: LispStringStorageKind,
@@ -53,7 +53,7 @@ impl std::hash::Hash for ImageSourceSpelling {
 ///
 /// Retain its original bytes and string mode for request identity. Decoders
 /// interpret those bytes as UTF-8 exactly as they did at the Lisp-string edge.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageBaseUri(ImageSourceSpelling);
 
 static_assertions::assert_impl_all!(ImageBaseUri: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
@@ -80,7 +80,7 @@ impl From<&LispString> for ImageBaseUri {
 ///
 /// It may contain non-UTF-8 Emacs bytes; filename classification retains its
 /// existing UTF-8 admission rule rather than normalizing the spelling here.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ImageFileName(ImageSourceSpelling);
 
 static_assertions::assert_impl_all!(ImageFileName: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
@@ -111,7 +111,7 @@ impl From<&LispString> for ImageFileName {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageDataSource {
     /// Encoded bytes with no authority to resolve external resources.
     Isolated(EncodedBytes),
@@ -136,7 +136,7 @@ impl ImageDataSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageResolveSource {
     File(ImageFileName),
     Data(ImageDataSource),
@@ -144,7 +144,7 @@ pub enum ImageResolveSource {
 
 static_assertions::assert_impl_all!(ImageResolveSource: Send, Sync, Clone, std::fmt::Debug, Eq, std::hash::Hash);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImageResolveRequest {
     /// Full Lisp-spec identity. Parsed fields below are the materialization
     /// recipe; they are intentionally not used as a substitute for the spec.
@@ -230,7 +230,7 @@ static_assertions::assert_impl_all!(ImageResolveRequest: Send, Sync, Clone, std:
 /// rules: the former removes every face realization of one exact spec, while
 /// the latter removes every image depending on a source. Encoding that choice
 /// in the type prevents another source-only approximation at call sites.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageInvalidation {
     Spec {
         spec: ImageSpecIdentity,
@@ -246,7 +246,7 @@ pub enum ImageInvalidation {
 
 /// Independent invalidation domain for decoder/compositor sequence state.
 /// GNU keeps this cache separate from per-frame image textures.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ImageAnimationInvalidation {
     Source(ImageResolveSource),
     All,
@@ -271,7 +271,7 @@ impl ImageInvalidationResult {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImageMetadata {
     /// Logical layout size (redisplay / `frame-char-width` space).
     pub layout: ImageLayoutExtent,
@@ -338,7 +338,7 @@ impl ResolvedImageMetadata {
 }
 
 /// Decoded image whose intrinsic metadata is available for layout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReadyImage {
     pub load: ImageLoadToken,
     pub metadata: ResolvedImageMetadata,
@@ -352,7 +352,7 @@ impl ReadyImage {
 }
 
 /// Stable renderer identity and layout slot for an image lookup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ImagePlacement {
     image_id: ImageId,
     layout: ImageLayoutExtent,
@@ -399,7 +399,7 @@ impl ImagePlacement {
 /// reports — a pending slot that moves when the pixels land is worse than a
 /// slot that stayed at the placeholder — so implementations resolve it through
 /// the same sizing inputs the decoder will use, and must not block to get it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PendingImage {
     load: ImageLoadToken,
     placement: ImagePlacement,
@@ -408,7 +408,7 @@ pub struct PendingImage {
 /// Failed image state carrying GNU's authoritative failed-load geometry
 /// (`src/image.c:3568-3583`), diagnostic, and any partial loader metadata
 /// (such as multi-page TIFF `(count N)`, `src/image.c:9570-9580`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FailedImage {
     load: ImageLoadToken,
     placement: ImagePlacement,
@@ -489,7 +489,7 @@ impl FailedImage {
 /// Pending images retain provisional placement geometry until decode finishes;
 /// failed images carry GNU's failed-load geometry (explicit fixnum
 /// `:width`/`:height` or 30×30).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImageLookup {
     Ready(ReadyImage),
     Pending(PendingImage),
@@ -503,7 +503,7 @@ pub enum ImageLookup {
 /// whose load or decode fails (`LoadFailed`) carries GNU's failed geometry,
 /// diagnostic, and any partial metadata; a synchronous wait deadline is its own
 /// typed `TimedOut` arm rather than an untyped error string.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImageSyncResolution {
     /// Decoded metadata is ready.
     Ready(ReadyImage),

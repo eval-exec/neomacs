@@ -2655,10 +2655,23 @@ fn resolve_display_element(
             display_spec_when_parts(spec)
                 .is_some_and(|(form, _)| !form.is_nil() && !eval.symbol_mode().unwrap(form).is_t())
         });
+    let may_hop_image = eval.has_image_host_access()
+        && specs.iter().any(|&spec| {
+            let inner = display_spec_when_parts(spec).map_or(spec, |(_, inner)| inner);
+            let target = display_margin_spec(inner).map_or(inner, |margin| margin.content());
+            matches!(
+                display_spec_kind(target, property.eval),
+                DisplaySpecKind::Image
+            )
+        });
 
-    let root_scope = if needs_when_eval {
+    // TODO(host-hop-roots): switch to Context::with_host_hop_roots once peer's shared helper lands.
+    let root_scope = if needs_when_eval || may_hop_image {
         let scope = eval.save_specpdl_roots();
-        for value in [display, object].into_iter().chain(specs.iter().copied()) {
+        for value in [display, object, prop_env.invis_spec]
+            .into_iter()
+            .chain(specs.iter().copied())
+        {
             if value.is_heap_object() {
                 eval.push_specpdl_root(value);
             }
@@ -2772,7 +2785,7 @@ fn resolve_display_element(
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
                                         if let Some(extent) =
-                                            image_element_extent(eval, frame, content)
+                                            image_element_extent(eval, frame, content)?
                                         {
                                             resolved = Some(DisplayElement::Pixels(extent));
                                         }
@@ -2799,7 +2812,7 @@ fn resolve_display_element(
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
                                         if let Some(extent) =
-                                            image_element_extent(eval, frame, content)
+                                            image_element_extent(eval, frame, content)?
                                         {
                                             resolved =
                                                 Some(DisplayElement::Pixels(ElementExtent {
@@ -2824,7 +2837,7 @@ fn resolve_display_element(
                 // one: GNU's `valid_image_p` is false without a window system,
                 // and the covered characters are then displayed normally.
                 DisplaySpecKind::Image if frame_window_p && resolved.is_none() => {
-                    if let Some(extent) = image_element_extent(eval, frame, spec) {
+                    if let Some(extent) = image_element_extent(eval, frame, spec)? {
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
                 }
@@ -2844,6 +2857,9 @@ fn resolve_display_element(
         }))
     })();
 
+    if may_hop_image && eval.display_host.is_none() {
+        prop_env.refresh(eval, buffer_id);
+    }
     if let Some(scope) = root_scope {
         eval.restore_specpdl_roots(scope);
     }
@@ -3124,77 +3140,96 @@ fn string_invisible_measure_run(
 /// catalog -- the same lookup redisplay uses -- so a measurement and a
 /// redisplay of the same buffer cannot disagree about how big the image is.
 fn image_element_extent(
-    eval: &neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
     spec: Value,
-) -> Option<ElementExtent> {
-    let live_frame = eval.frame_manager().get(frame)?;
-    let cell = TextCellPixels::new(
-        live_frame.char_width,
-        live_frame.char_height,
-        live_frame.font_cell_ascent(),
-    );
-    let environment = super::image_catalog::image_scale_environment(live_frame, eval.variables());
-    let request = super::image::image_resolve_request_from_spec(
-        &spec,
-        environment,
-        eval.face_table().default_face_colors(),
-    )?;
-    let lookup = eval
-        .display_host
-        .as_ref()?
-        .image_catalog()?
-        .lookup(request, environment.size_limit());
-
-    if let super::image_catalog::ImageLookup::Failed(failed) = lookup {
-        // GNU `lookup_image` (`src/image.c:3573-3614`) sets width/height to the
-        // failed placeholder (fixnum :width/:height or 30x30) and skips :margin,
-        // :relief, and :ascent (keeping DEFAULT_IMAGE_ASCENT = 50).
-        // `produce_image_glyph` (`src/xdisp.c:32444`) guards `== 0` and clamps
-        // negative widths to -1 (`src/xdisp.c:32529`); Neomacs's unsigned
-        // `ImageLayoutExtent` intentionally returns zero extent for `<= 0`
-        // (explicit divergence for negative `:width`/`:height`).
-        let Some(extent) = failed.failed_extent().drawable_extent() else {
-            return Some(ElementExtent {
-                advance: 0.0,
-                ascent: 0.0,
-                descent: 0.0,
-            });
+) -> Result<Option<ElementExtent>, Flow> {
+    // Unconditionally root `spec` across the host catalog lookup and the
+    // subsequent `image_spec_margins`/`image_spec_ascent` reads: on a hosted
+    // Green worker `image_host_lookup_catalog` yields the Baton, so another
+    // thread may remove the buffer/overlay `display` property and trigger GC
+    // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
+    // TODO(host-hop-roots): switch to Context::with_host_hop_roots once peer's shared helper lands.
+    let root_scope = eval.save_specpdl_roots();
+    if spec.is_heap_object() {
+        eval.push_specpdl_root(spec);
+    }
+    let result = (|| -> Result<Option<ElementExtent>, Flow> {
+        let Some(live_frame) = eval.frame_manager().get(frame) else {
+            return Ok(None);
         };
-        let width = extent.width() as f32;
-        let height = extent.height() as f32;
-        // GNU `image_ascent` (`src/image.c:1921`) truncates `height * (50 / 100.0)`
-        // to `int` (e.g. 31 -> ascent 15, descent 16).
-        let ascent = (extent.height() / 2) as f32;
-        return Some(ElementExtent {
+        let cell = TextCellPixels::new(
+            live_frame.char_width,
+            live_frame.char_height,
+            live_frame.font_cell_ascent(),
+        );
+        let environment =
+            super::image_catalog::image_scale_environment(live_frame, eval.variables());
+        let Some(request) = super::image::image_resolve_request_from_spec(
+            &spec,
+            environment,
+            eval.face_table().default_face_colors(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(Some(lookup)) =
+            eval.image_host_lookup_catalog(request, environment.size_limit())?
+        else {
+            return Ok(None);
+        };
+
+        if let super::image_catalog::ImageLookup::Failed(failed) = lookup {
+            // GNU `lookup_image` (`src/image.c:3573-3614`) sets width/height to the
+            // failed placeholder (fixnum :width/:height or 30x30) and skips :margin,
+            // :relief, and :ascent (keeping DEFAULT_IMAGE_ASCENT = 50).
+            // `produce_image_glyph` (`src/xdisp.c:32444`) guards `== 0` and clamps
+            // negative widths to -1 (`src/xdisp.c:32529`); Neomacs's unsigned
+            // `ImageLayoutExtent` intentionally returns zero extent for `<= 0`
+            // (explicit divergence for negative `:width`/`:height`).
+            let Some(extent) = failed.failed_extent().drawable_extent() else {
+                return Ok(Some(ElementExtent {
+                    advance: 0.0,
+                    ascent: 0.0,
+                    descent: 0.0,
+                }));
+            };
+            let width = extent.width() as f32;
+            let height = extent.height() as f32;
+            // GNU `image_ascent` (`src/image.c:1921`) truncates `height * (50 / 100.0)`
+            // to `int` (e.g. 31 -> ascent 15, descent 16).
+            let ascent = (extent.height() / 2) as f32;
+            return Ok(Some(ElementExtent {
+                advance: width,
+                ascent,
+                descent: (height - ascent).max(0.0),
+            }));
+        }
+
+        let placement = lookup.placement();
+
+        // GNU's glyph arithmetic, for a whole (unsliced) image:
+        //   it->pixel_width = img->width + 2 * img->hmargin
+        //   it->ascent      = image_ascent (img->height + img->vmargin)
+        //   it->descent     = img->height - ascent + 2 * img->vmargin
+        // (`produce_image_glyph`, src/xdisp.c:32447-32463; `image_ascent`,
+        // src/image.c:1887-1924.)
+        let (hmargin, vmargin) = super::image::image_spec_margins(&spec);
+        let (hmargin, vmargin) = (hmargin.max(0.0), vmargin.max(0.0));
+        let image_width = placement.width().max(1) as f32;
+        let image_height = placement.height().max(1) as f32;
+        let width = image_width + 2.0 * hmargin;
+        let height = image_height + 2.0 * vmargin;
+        let ascent = super::image::image_spec_ascent(&spec)
+            .resolve(image_height + vmargin, cell.ascent, cell.descent())
+            .clamp(0.0, height);
+        Ok(Some(ElementExtent {
             advance: width,
             ascent,
             descent: (height - ascent).max(0.0),
-        });
-    }
-
-    let placement = lookup.placement();
-
-    // GNU's glyph arithmetic, for a whole (unsliced) image:
-    //   it->pixel_width = img->width + 2 * img->hmargin
-    //   it->ascent      = image_ascent (img->height + img->vmargin)
-    //   it->descent     = img->height - ascent + 2 * img->vmargin
-    // (`produce_image_glyph`, src/xdisp.c:32447-32463; `image_ascent`,
-    // src/image.c:1887-1924.)
-    let (hmargin, vmargin) = super::image::image_spec_margins(&spec);
-    let (hmargin, vmargin) = (hmargin.max(0.0), vmargin.max(0.0));
-    let image_width = placement.width().max(1) as f32;
-    let image_height = placement.height().max(1) as f32;
-    let width = image_width + 2.0 * hmargin;
-    let height = image_height + 2.0 * vmargin;
-    let ascent = super::image::image_spec_ascent(&spec)
-        .resolve(image_height + vmargin, cell.ascent, cell.descent())
-        .clamp(0.0, height);
-    Some(ElementExtent {
-        advance: width,
-        ascent,
-        descent: (height - ascent).max(0.0),
-    })
+        }))
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    result
 }
 
 /// One overlay string anchored at the scan position, with the metadata GNU's
