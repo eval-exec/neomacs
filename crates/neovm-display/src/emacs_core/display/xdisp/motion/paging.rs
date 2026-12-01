@@ -18,6 +18,16 @@ pub(crate) struct ScrollPlan {
     adjust_glyph_matrices: bool,
 }
 
+impl ScrollPlan {
+    pub(crate) fn with_goal(viewport: WindowScrollUpdate, goal: Option<ScrollGoal>) -> Self {
+        Self {
+            viewport,
+            goal,
+            adjust_glyph_matrices: false,
+        }
+    }
+}
+
 impl From<WindowScrollUpdate> for ScrollPlan {
     fn from(viewport: WindowScrollUpdate) -> Self {
         Self {
@@ -641,10 +651,15 @@ fn plan_scroll(
                 window: window_id,
                 buffer: buffer_id,
                 y: point_geometry.map_or(0, |(_, top, _)| top),
-                x: snapshot
-                    .iter_points()
-                    .find(|stop| stop.buffer_pos == point && stop.role.is_position())
-                    .map_or(0, |stop| stop.x),
+                x: scroll_preserve_goal_x(
+                    eval,
+                    frame_id,
+                    buffer_id,
+                    &snapshot,
+                    viewport_start,
+                    point,
+                    accessible.start_lisp(),
+                ),
             })
     });
     let next_point = match resolve_candidate_point_from_spliced_snapshots(
@@ -1063,6 +1078,69 @@ fn resolve_candidate_point_from_spliced_snapshots(
         preserve,
         goal,
     ))
+}
+
+fn scroll_preserve_goal_x(
+    eval: &Context,
+    frame_id: FrameId,
+    buffer_id: BufferId,
+    snapshot: &WindowDisplaySnapshot,
+    viewport_start: LispCharPos1,
+    point: LispCharPos1,
+    accessible_start: LispCharPos1,
+) -> i64 {
+    let Some(stop) = snapshot
+        .point_for_buffer_pos(point)
+        .filter(|stop| stop.role.is_position())
+    else {
+        return 0;
+    };
+    let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
+        return stop.x;
+    };
+    let point_byte = buffer.lisp_pos_to_emacs_byte_pos(point);
+    let at_physical_line_start =
+        point <= accessible_start || buffer.char_before_emacs_byte_pos(point_byte) == Some('\n');
+    // GNU `window_scroll_pixel_based` (`src/window.c:6448-6452`) captures
+    // `preserve_x` via `start_display(&it, w, start); move_it_to(&it, PT, -1,
+    // -1, -1, MOVE_TO_POS)`. When `PT > start` and `PT` starts a physical line,
+    // `move_it_to` (`src/xdisp.c:11092-11103`) exits before entering
+    // `move_it_in_display_line_to`, so `current_x == 0` regardless of any
+    // `before-string`, `line-prefix`, `display-line-numbers`, or `display`
+    // property at `PT`.
+    if point > viewport_start && at_physical_line_start {
+        return 0;
+    }
+    let has_replacing_display = super::super::text_measurement::position_has_replacing_display(
+        eval,
+        frame_id,
+        buffer_id,
+        point,
+        point_byte.get(),
+    );
+    // When `PT == start`, `start_display` -> `init_iterator` enters overlay
+    // `before-string`s and replacing `display` properties at `PT`, but does not
+    // run `handle_line_prefix` or `maybe_produce_line_number`.
+    if point == viewport_start && !has_replacing_display {
+        let has_overlay_string_at_point = snapshot.iter_row_points(stop.row).any(|p| {
+            p.buffer_pos == point && p.role == crate::window::DisplayPointRole::OverlayString
+        });
+        if !has_overlay_string_at_point {
+            return 0;
+        }
+    }
+    // Inside `move_it_in_display_line_to` (`src/xdisp.c:10163-10226`),
+    // `BUFFER_POS_REACHED_P` stays false while walking a replacing `display`
+    // string/image/stretch, so `move_it_to` exits at its right edge.
+    if has_replacing_display {
+        return snapshot
+            .iter_row_points(stop.row)
+            .filter(|p| p.buffer_pos == point && p.role.is_position())
+            .map(|p| p.x.saturating_add(p.width.max(0)))
+            .max()
+            .unwrap_or(stop.x);
+    }
+    stop.x
 }
 
 fn pick_stop_for_goal_x(

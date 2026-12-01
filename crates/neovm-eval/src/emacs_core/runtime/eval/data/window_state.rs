@@ -1563,6 +1563,7 @@ pub(crate) enum PointCellRole {
     OverlaidMarker,
     InsertionBoundary,
     SyntheticBoundary,
+    OverlayString,
 }
 
 /// The usual glyph/insertion slot: exactly sixteen bytes, with checked bounds.

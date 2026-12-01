@@ -7,17 +7,17 @@ use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::ScrollGoal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PreservePoint {
+pub(crate) enum PreservePoint {
     KeepVisible,
     WhenOutside,
     Always,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ScrollPolicy {
+pub(crate) struct ScrollPolicy {
     pub(crate) context_lines: i64,
     pub(crate) auto_vscroll: bool,
-    pub preserve: PreservePoint,
+    pub(crate) preserve: PreservePoint,
     pub(crate) continues_scroll: bool,
     scroll_margin: ScrollMargin,
 }
@@ -71,5 +71,9 @@ impl ScrollPolicy {
 
     pub(crate) fn margin_pixels(self, height: i64, line_height: i64) -> i64 {
         self.scroll_margin.pixels(height, line_height)
+    }
+
+    pub(crate) fn margin_lines(self, window_lines: i64) -> i64 {
+        self.scroll_margin.lines(window_lines)
     }
 }

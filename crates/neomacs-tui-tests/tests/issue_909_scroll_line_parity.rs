@@ -112,3 +112,168 @@ fn one_line_scroll_preserve_screen_position_and_wrapped_lines_match_gnu() {
     read_both(&mut gnu, &mut neo, Duration::from_millis(1200));
     assert_pair_exact_display("issue-909-scroll-policies-36x80", &gnu, &neo);
 }
+
+#[test]
+fn scroll_preserve_always_before_string_and_vertical_motion_match_gnu() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 30, 80);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "*preserve-x-tui*"))
+             (erase-buffer)
+             (dotimes (i 60)
+               (let ((s (point)))
+                 (insert (format "L%03d alpha beta gamma delta\n" (1+ i)))
+                 (cond
+                  ((= i 25)
+                   (let ((ov (make-overlay s s)))
+                     (overlay-put ov 'before-string "/*hint*/ ")))
+                  ((= i 26)
+                   (let ((ov (make-overlay (+ s 6) (+ s 6))))
+                     (overlay-put ov 'before-string "/*mid*/ ")))
+                  ((= i 27)
+                   (let ((ov (make-overlay (+ s 6) (+ s 6))))
+                     (overlay-put ov 'after-string "/*aft*/ ")))
+                  ((= i 28)
+                   (put-text-property s (+ s 28) 'line-prefix ">> ")))))
+             (setq-local truncate-lines nil)
+             (let (res)
+               (let ((scroll-preserve-screen-position 'always) (scroll-margin 0))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 5) (redisplay t)
+                 (scroll-down 1) (redisplay t)
+                 (push (list 'down-bol-bs (window-start) (point) (current-column)) res))
+               (let ((scroll-preserve-screen-position 'always) (scroll-margin 0))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 5) (redisplay t)
+                 (scroll-up 1) (redisplay t)
+                 (push (list 'up-bol-bs (window-start) (point) (current-column)) res))
+               (let ((scroll-preserve-screen-position 'always) (scroll-margin 0))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 6) (forward-char 6) (redisplay t)
+                 (scroll-down 1) (redisplay t)
+                 (push (list 'down-mid-bs (window-start) (point) (current-column)) res))
+               (let ((scroll-preserve-screen-position t) (scroll-margin 0))
+                 (goto-char (point-min)) (forward-line 25) (set-window-start nil (point))
+                 (redisplay t)
+                 (scroll-up 1) (redisplay t)
+                 (push (list 'up-t-offtop (window-start) (point) (current-column)) res))
+               (let ((scroll-preserve-screen-position 'always) (scroll-margin 0))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 8) (redisplay t)
+                 (scroll-down 1) (redisplay t)
+                 (push (list 'down-line-prefix (window-start) (point) (current-column)) res))
+               (let ((scroll-preserve-screen-position 'always) (scroll-margin 3))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 5) (redisplay t)
+                 (scroll-down 1) (redisplay t)
+                 (push (list 'down-always-m3 (window-start) (point) (current-column)) res))
+               (let (vm-bs vm-as)
+                 (dolist (col '(5 6 9 13 14 15))
+                   (goto-char (point-min)) (forward-line 25)
+                   (vertical-motion (cons col 1))
+                   (push (cons col (point)) vm-bs)
+                   (goto-char (point-min)) (forward-line 26)
+                   (vertical-motion (cons col 1))
+                   (push (cons col (point)) vm-as))
+                 (push (cons 'vm-mid-bs (nreverse vm-bs)) res)
+                 (push (cons 'vm-mid-as (nreverse vm-as)) res))
+               (let ((line-move-visual t) (track-eol nil))
+                 (goto-char (point-min)) (forward-line 20) (set-window-start nil (point))
+                 (forward-line 5) (redisplay t)
+                 (setq this-command 'next-line last-command nil temporary-goal-column 0)
+                 (line-move-visual 1 t)
+                 (push (list 'lmv-down (point) (current-column)) res))
+               (switch-to-buffer (get-buffer-create "*preserve-x-summary*"))
+               (erase-buffer)
+               (dolist (row (nreverse res))
+                 (insert (format "%S\n" row)))
+               (goto-char (point-min))
+               (redisplay t)
+               (message "DONE")))"#,
+    );
+    read_both(&mut gnu, &mut neo, Duration::from_millis(1200));
+    assert_pair_exact_display("preserve-x-before-string-class-30x80", &gnu, &neo);
+}
+
+/// GitHub #911: with `display-line-numbers` active and inline `before-string`
+/// (inlay hint), `after-string`, or `line-prefix` overlays, `(posn-at-point P)`
+/// x/col and `(posn-point (posn-at-x-y X Y))` (including blank space past EOL)
+/// must match GNU 31.1 without adding a second line-number gutter width.
+#[test]
+fn display_line_numbers_inline_before_string_posn_and_eol_hit_match_gnu() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 30, 120);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "*issue-911-lnum*"))
+             (erase-buffer)
+             (dotimes (i 20)
+               (insert (format "    // comment line %d\n" (1+ i))))
+             ;; Line 21: plain
+             (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+             ;; Line 22: 3 inline before-string overlays
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (dolist (spec `((,(+ l 24) "K: ") (,(+ l 29) "V: ") (,(+ l 33) "T: ")))
+                 (let ((ov (make-overlay (car spec) (car spec))))
+                   (overlay-put ov 'before-string (cadr spec)))))
+             ;; Line 23: inline after-string overlay
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (let ((ov (make-overlay (+ l 24) (+ l 24))))
+                 (overlay-put ov 'after-string "A: ")))
+             ;; Line 24: line-prefix string
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (put-text-property l (point) 'line-prefix "LP: "))
+             (setq-local display-line-numbers t)
+             (setq-local truncate-lines nil)
+             (goto-char (point-min))
+             (set-window-start nil (point-min))
+             (redisplay t)
+             (let (rows)
+               (dolist (ln '(21 22 23 24))
+                 (goto-char (point-min))
+                 (forward-line (1- ln))
+                 (let* ((bol (line-beginning-position))
+                        (eol (line-end-position))
+                        (semi (1- eol))
+                        (p-after1 (posn-at-point (+ bol 24)))
+                        (p-after2 (posn-at-point (+ bol 29)))
+                        (p-after3 (posn-at-point (+ bol 33)))
+                        (p-semi (posn-at-point semi))
+                        (p-eol (posn-at-point eol))
+                        (x-semi (car (posn-x-y p-semi)))
+                        (y (cdr (posn-x-y p-semi)))
+                        (x-eol (car (posn-x-y p-eol))))
+                   (push (list ln
+                               :a1 (car (posn-actual-col-row p-after1))
+                               :a2 (car (posn-actual-col-row p-after2))
+                               :a3 (car (posn-actual-col-row p-after3))
+                               :sx x-semi :sc (car (posn-actual-col-row p-semi))
+                               :ex x-eol :ec (car (posn-actual-col-row p-eol))
+                               :hs (posn-point (posn-at-x-y x-semi y))
+                               :he (posn-point (posn-at-x-y x-eol y))
+                               :hb (posn-point (posn-at-x-y (+ x-eol 4) y))
+                               :h88 (and (= ln 22) (posn-point (posn-at-x-y 88 y)))
+                               :h89 (and (= ln 22) (posn-point (posn-at-x-y 89 y))))
+                         rows)))
+               (switch-to-buffer (get-buffer-create "*issue-911-summary*"))
+               (erase-buffer)
+               (dolist (r (nreverse rows))
+                 (insert (format "%S\n" r)))
+               (goto-char (point-min))
+               (redisplay t)
+               (message "DONE")))"#,
+    );
+    read_both(&mut gnu, &mut neo, Duration::from_millis(1200));
+    assert_pair_exact_display("issue-911-lnum-inline-overlays-30x120", &gnu, &neo);
+}

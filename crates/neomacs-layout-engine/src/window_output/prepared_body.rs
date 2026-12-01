@@ -66,13 +66,35 @@ pub(crate) fn position_buffer_rows(
         let relative_y = (y - window_top).round() as i64;
         geometry.begin_current_row_progress(Some(index), row_index, 0, relative_y, 0);
         geometry.note_row_walk_start(LispCharPos1::from_one_based_usize(start.get() + 1));
-        if computed.slots.len() != computed.slot_heights.len() {
+        if computed.slots.len() != computed.slot_heights.len()
+            || computed.slots.len() != computed.slot_overlay_anchors.len()
+        {
             return Err(RowProgramError::Unsupported);
         }
-        for (slot, slot_height) in computed.slots.into_iter().zip(computed.slot_heights) {
-            // Overlay insertions carry glyph provenance, but do not consume
-            // buffer positions or add ordinary buffer point cells.
+        for ((slot, slot_height), overlay_anchor) in computed
+            .slots
+            .into_iter()
+            .zip(computed.slot_heights)
+            .zip(computed.slot_overlay_anchors)
+        {
+            // Overlay insertions carry glyph provenance, do not consume buffer
+            // positions or add ordinary buffer point cells, and publish
+            // `OverlayString` goal stops at their buffer anchor (matching
+            // `display_row/overlay_string.rs`).
             if matches!(slot.source(), DisplaySourcePosition::LispString { .. }) {
+                if let Some(anchor) = overlay_anchor
+                    && slot.width_px() > 0.0
+                {
+                    geometry.push_text_overlay_string_point(
+                        LispCharPos1::from_one_based_usize(anchor.get() + 1),
+                        text_x + slot.x_px(),
+                        y,
+                        slot.width_px(),
+                        slot_height,
+                        index,
+                        slot.col(),
+                    );
+                }
                 continue;
             }
             if matches!(slot.source(), DisplaySourcePosition::Synthetic { source_id, .. }

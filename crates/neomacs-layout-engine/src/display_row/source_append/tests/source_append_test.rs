@@ -10500,10 +10500,11 @@ fn lisp_string_source_append_context_preserves_source_after_row_break() {
         )
         .expect("second lisp source append");
 
-    // One column wider than before the GNU newline-space append: the
-    // harness renders both string segments into a single row, so the
-    // EOL space occupies a cell between them.
-    assert_eq!(second.end_position(), DisplayRowPosition::new(24.0, 3));
+    // The second append starts at the walk position passed in `(0.0, 0)`
+    // (`DisplayRowAppendStartPolicy::SourcePosition`, so structural TEXT_AREA
+    // prefixes like line numbers are not double-counted) and advances by `'b'`
+    // alone, even though this harness kept writing into the same `GlyphRow`.
+    assert_eq!(second.end_position(), DisplayRowPosition::new(8.0, 1));
     assert_eq!(
         second.stop(),
         crate::display_row::DisplayRowRenderStop::SourceExhausted

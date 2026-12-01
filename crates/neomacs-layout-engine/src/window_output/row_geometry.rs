@@ -767,6 +767,54 @@ impl WindowRowGeometry {
         );
     }
 
+    /// Publish the screen span occupied by an overlay `before-string` or
+    /// `after-string` attached at `buffer_pos` on a BODY row.
+    ///
+    /// Published with [`DisplayPointRole::OverlayString`] so `point_for_buffer_pos`
+    /// keeps preferring the drawn buffer glyph after a `before-string`, while
+    /// `MOVE_TO_X` goal-column walks (`vertical-motion`, `line-move-visual`,
+    /// `scroll-up`/`scroll-down`) stop on `buffer_pos` across the overlay span
+    /// (GNU `move_it_in_display_line_to`, `src/xdisp.c:10385-10406`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn push_text_overlay_string_point(
+        &mut self,
+        buffer_pos: LispCharPos1,
+        glyph_x: f32,
+        glyph_y: f32,
+        width: f32,
+        height: f32,
+        row: usize,
+        col: usize,
+    ) {
+        self.note_query_y(glyph_y);
+        self.note_query_metrics(height, 0.0);
+        let row_i64 = self.text_row_base + row as i64;
+        let x = (glyph_x - self.text_x).round() as i64;
+        let end_x = (glyph_x + width.max(0.0) - self.text_x).round() as i64;
+        let y = (glyph_y - self.window_top).round() as i64;
+        let height_i64 = height.max(1.0).round() as i64;
+        let col_i64 = col.saturating_add(self.current_row_line_number_cols) as i64;
+        if let Some(last) = self.points.last_mut()
+            && last.role == neovm_core::window::DisplayPointRole::OverlayString
+            && last.row == row_i64
+            && last.buffer_pos == buffer_pos
+        {
+            last.width = end_x.saturating_sub(last.x).max(last.width);
+            last.height = last.height.max(height_i64);
+            return;
+        }
+        self.points.push(DisplayPointSnapshot {
+            role: neovm_core::window::DisplayPointRole::OverlayString,
+            buffer_pos,
+            x,
+            y,
+            width: end_x.saturating_sub(x).max(0),
+            height: height_i64,
+            row: row_i64,
+            col: col_i64,
+        });
+    }
+
     /// Publish a visible insertion boundary that has row geometry but no
     /// source glyph of its own, such as end-of-buffer.
     #[allow(clippy::too_many_arguments)]

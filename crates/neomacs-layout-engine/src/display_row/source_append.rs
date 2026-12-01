@@ -501,6 +501,7 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
 }
 
 impl<'face> SingleDisplayItemAppendContext<'face> {
+    #[cfg(test)]
     pub(crate) fn new(
         base_face: &'face ResolvedFace,
         face_id: FaceId,
@@ -787,7 +788,9 @@ fn append_synthetic_text_to_display_row<FS: crate::neovm_bridge::FaceServices>(
     let mut render_policy = NaturalDisplayRowAppendRenderPolicy;
     let start = position;
     face_ids.reserve_after(face_id);
-    let context = SingleDisplayItemAppendContext::new(base_face, face_id, frame);
+    // Synthetic row markers (invisible ellipsis, truncation/continuation) append
+    // at the source walk's pen, already past structural prefixes such as line numbers.
+    let context = SingleDisplayItemAppendContext::for_source_walk(base_face, face_id, frame);
     let mut source_state = DisplayRowSourceState::frame_local();
     let outcome = context.render_source_with_policy(
         state,

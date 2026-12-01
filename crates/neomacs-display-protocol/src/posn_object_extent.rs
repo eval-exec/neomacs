@@ -18,11 +18,29 @@ pub enum PosnPointRole {
     OverlaidMarker,
     InsertionBoundary,
     SyntheticBoundary,
+    /// Span of an overlay `before-string` or `after-string` attached at
+    /// `buffer_pos`. Not a buffer-character cursor stop (`is_position() == false`),
+    /// so `point_for_buffer_pos` / `posn-at-point` keep landing on the drawn
+    /// buffer glyph after a `before-string`, while `MOVE_TO_X` goal-column
+    /// walks (`vertical-motion`, `line-move-visual`, `scroll-up`/`scroll-down`)
+    /// stop on `buffer_pos` across the overlay string's visual columns, matching
+    /// GNU `move_it_in_display_line_to` (`src/xdisp.c:10385-10406`).
+    OverlayString,
 }
 
 impl PosnPointRole {
     pub const fn is_position(self) -> bool {
-        !matches!(self, Self::OverlaidMarker)
+        !matches!(self, Self::OverlaidMarker | Self::OverlayString)
+    }
+
+    pub const fn is_goal_stop(self, admit_edge: bool) -> bool {
+        match self {
+            Self::Glyph
+            | Self::InsertionBoundary
+            | Self::SyntheticBoundary
+            | Self::OverlayString => true,
+            Self::OverlaidMarker => admit_edge,
+        }
     }
 
     pub const fn is_default(&self) -> bool {

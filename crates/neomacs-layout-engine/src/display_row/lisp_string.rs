@@ -207,7 +207,11 @@ fn render_lisp_string_source_append_to_text_row_and_emit<FS: crate::neovm_bridge
     frame: DisplayRowAppendFrame,
     position: DisplayRowPosition,
 ) -> Option<CurrentTextRowRenderOutcome> {
-    let append_context = SingleDisplayItemAppendContext::new(base_face, base_face_id, frame);
+    // Overlay strings and line/wrap prefixes append at the source walk's pen,
+    // which is already past structural TEXT_AREA prefixes such as line numbers;
+    // reconciling with the row tail would count that gutter twice (GitHub #911).
+    let append_context =
+        SingleDisplayItemAppendContext::for_source_walk(base_face, base_face_id, frame);
     let mut render_policy = NaturalDisplayRowAppendRenderPolicy;
     append_context.render_source_with_policy(
         state,
@@ -234,7 +238,8 @@ fn render_single_display_item_source_append_to_text_row_and_emit<
 ) -> Option<CurrentTextRowRenderOutcome> {
     let mut source = DisplayItemSegmentSource::new(item);
     let mut source_state = DisplayRowSourceState::frame_local();
-    let append_context = SingleDisplayItemAppendContext::new(base_face, base_face_id, frame);
+    let append_context =
+        SingleDisplayItemAppendContext::for_source_walk(base_face, base_face_id, frame);
     let mut render_policy = NaturalDisplayRowAppendRenderPolicy;
     append_context.render_source_with_policy(
         state,

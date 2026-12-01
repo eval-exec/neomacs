@@ -81,6 +81,7 @@ impl PointCell {
                 DisplayPointRole::OverlaidMarker => PointCellRole::OverlaidMarker,
                 DisplayPointRole::InsertionBoundary => PointCellRole::InsertionBoundary,
                 DisplayPointRole::SyntheticBoundary => PointCellRole::SyntheticBoundary,
+                DisplayPointRole::OverlayString => PointCellRole::OverlayString,
             },
         })
     }
@@ -394,6 +395,7 @@ impl DisplayPointRow {
                         PointCellRole::OverlaidMarker => DisplayPointRole::OverlaidMarker,
                         PointCellRole::InsertionBoundary => DisplayPointRole::InsertionBoundary,
                         PointCellRole::SyntheticBoundary => DisplayPointRole::SyntheticBoundary,
+                        PointCellRole::OverlayString => DisplayPointRole::OverlayString,
                     },
                     x: i64::from(cell.x),
                     y: self.y + i64::from(cell.y_offset),

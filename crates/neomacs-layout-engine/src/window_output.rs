@@ -2185,6 +2185,21 @@ impl WindowOutputEmitter {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_text_overlay_string_point(
+        &mut self,
+        buffer_pos: LispCharPos1,
+        glyph_x: f32,
+        glyph_y: f32,
+        width: f32,
+        height: f32,
+        row: usize,
+        col: usize,
+    ) {
+        self.geometry
+            .push_text_overlay_string_point(buffer_pos, glyph_x, glyph_y, width, height, row, col)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_text_insertion_boundary(
         &mut self,
         buffer_pos: LispCharPos1,

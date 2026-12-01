@@ -416,6 +416,7 @@ pub(crate) struct ComputedRow {
     pub row: GlyphRow,
     pub slots: Vec<DisplayRowGlyphSlot>,
     pub slot_heights: Vec<f32>,
+    pub slot_overlay_anchors: Vec<Option<neovm_core::buffer::CharPos0>>,
     pub source: SourceSpan,
     pub end: DisplayRowPosition,
     pub end_kind: ComputedRowEnd,
@@ -790,6 +791,7 @@ impl RowProgram {
         let mut position = DisplayRowPosition::new(self.geometry.text_origin.frame_x(), 0);
         let mut slots = Vec::new();
         let mut slot_heights = Vec::new();
+        let mut slot_overlay_anchors = Vec::new();
         let mut source_start = self.buffer_source_start;
         let mut source_end = None;
         let mut terminator_width = self.geometry.metrics.char_width();
@@ -1012,8 +1014,9 @@ impl RowProgram {
                 &item_layout, &mut row, plan, &mut self.measurements, position, self.geometry.right_edge(),
                 self.geometry.text_origin, GlyphArea::Text,
                 match render_item.source_item().span.start {
-                    DisplaySourcePosition::Buffer { .. } => DisplayRowAppendStartPolicy::SourcePosition,
-                    DisplaySourcePosition::LispString { .. } | DisplaySourcePosition::Synthetic { .. } => DisplayRowAppendStartPolicy::ReconcileWithRowTail,
+                    DisplaySourcePosition::Buffer { .. }
+                    | DisplaySourcePosition::LispString { .. }
+                    | DisplaySourcePosition::Synthetic { .. } => DisplayRowAppendStartPolicy::SourcePosition,
                 },
             ).with_buffer_tab_admission().push_item(render_item.row_item_for_write());
             if self.measurements.missing {
@@ -1099,6 +1102,17 @@ impl RowProgram {
             }
             let position_before_item = position;
             position = progress.end();
+            let overlay_anchor = if matches!(
+                render_item.source_item().span.start,
+                DisplaySourcePosition::LispString { .. }
+            ) {
+                match buffer_anchors[operation_index] {
+                    DisplaySourcePosition::Buffer { char_pos, .. } => Some(char_pos),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             if let DisplayItemKind::SourceMappedText(mapped) = &render_item.source_item().kind
                 && let Some(measurement_face) = mapped.measurement_face
             {
@@ -1113,6 +1127,12 @@ impl RowProgram {
                     .metrics
                     .line_height_px();
                 slot_heights.extend(std::iter::repeat_n(height, progress.slots().len()));
+                slot_overlay_anchors.extend(std::iter::repeat_n(None, progress.slots().len()));
+                slots.extend(progress.slots().iter().cloned());
+            } else if overlay_anchor.is_some() {
+                slot_heights.extend(std::iter::repeat_n(row.height_px, progress.slots().len()));
+                slot_overlay_anchors
+                    .extend(std::iter::repeat_n(overlay_anchor, progress.slots().len()));
                 slots.extend(progress.slots().iter().cloned());
             } else {
                 slot_heights.extend(
@@ -1120,6 +1140,7 @@ impl RowProgram {
                         slot.cell_height(face_height, self.geometry.metrics.row_height())
                     }),
                 );
+                slot_overlay_anchors.extend(std::iter::repeat_n(None, progress.slots().len()));
                 slots.extend(progress.slots().iter().cloned());
             }
             let row_glyphs = row.glyphs.iter().map(Vec::len).sum::<usize>();
@@ -1166,6 +1187,7 @@ impl RowProgram {
                             .map(|slot| slot.into_window_local(self.geometry.text_origin))
                             .collect(),
                         slot_heights,
+                        slot_overlay_anchors,
                         source: SourceSpan::new(start, physical_end),
                         end: self.geometry.local_position(position),
                         end_kind: ComputedRowEnd::Truncated { visible_end },
@@ -1223,6 +1245,7 @@ impl RowProgram {
                     row.line_spacing_px = row_spacing_before_item;
                     slots.truncate(previous_slots);
                     slot_heights.truncate(previous_slots);
+                    slot_overlay_anchors.truncate(previous_slots);
                     position = position_before_item;
                     (operation_index, 0)
                 } else if !insertion && word_wrap.has_candidate() {
@@ -1267,6 +1290,7 @@ impl RowProgram {
                     candidate.glyph_checkpoint().restore(&mut row);
                     slots.truncate(candidate.display_point_count());
                     slot_heights.truncate(candidate.display_point_count());
+                    slot_overlay_anchors.truncate(candidate.display_point_count());
                     position = candidate.row_position();
                     (index, offset)
                 } else {
@@ -1314,6 +1338,7 @@ impl RowProgram {
                         .map(|slot| slot.into_window_local(self.geometry.text_origin))
                         .collect(),
                     slot_heights: std::mem::take(&mut slot_heights),
+                    slot_overlay_anchors: std::mem::take(&mut slot_overlay_anchors),
                     source: SourceSpan::new(
                         source_start.take().ok_or(RowProgramError::Incomplete)?,
                         next_source.clone(),
@@ -1415,6 +1440,7 @@ impl RowProgram {
                 .map(|slot| slot.into_window_local(self.geometry.text_origin))
                 .collect(),
             slot_heights,
+            slot_overlay_anchors,
             source: SourceSpan::new(
                 source_start.ok_or(RowProgramError::Incomplete)?,
                 source_end.ok_or(RowProgramError::Incomplete)?,

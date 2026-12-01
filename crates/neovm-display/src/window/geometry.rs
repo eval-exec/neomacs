@@ -655,7 +655,8 @@ impl SnapshotPointGeometry {
             crate::window::DisplayPointRole::Glyph => glyph_x.saturating_add(glyph_width.max(0)),
             crate::window::DisplayPointRole::InsertionBoundary
             | crate::window::DisplayPointRole::SyntheticBoundary
-            | crate::window::DisplayPointRole::OverlaidMarker => glyph_x,
+            | crate::window::DisplayPointRole::OverlaidMarker
+            | crate::window::DisplayPointRole::OverlayString => glyph_x,
         };
         if click_x < end_x {
             return self.column;

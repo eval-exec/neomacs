@@ -4398,3 +4398,409 @@ fn one_line_scroll_matches_canonical_full_query_across_policies() {
         }
     }
 }
+
+#[test]
+fn scroll_preserve_goal_x_and_overlay_stops_match_gnu_move_to_pos() {
+    use neovm_core::window::WindowLayoutQueryOutcome;
+
+    let setup = || {
+        let (mut eval, frame, _buf, window) = incr_editing_frame("", 640, 480);
+        eval.eval_str(
+            r#"(progn
+                 (erase-buffer)
+                 (let ((i 0))
+                   (while (< i 60)
+                     (let ((s (point)))
+                       (insert (format "L%03d alpha beta gamma delta\n" (1+ i)))
+                       (cond
+                        ((= i 25)
+                         (let ((ov (make-overlay s s)))
+                           (overlay-put ov 'before-string "/*hint*/ ")))
+                        ((= i 26)
+                         (let ((ov (make-overlay (+ s 6) (+ s 6))))
+                           (overlay-put ov 'before-string "/*mid*/ ")))
+                        ((= i 27)
+                         (let ((ov (make-overlay (+ s 6) (+ s 6))))
+                           (overlay-put ov 'after-string "/*aft*/ ")))
+                        ((= i 28)
+                         (put-text-property (+ s 5) (+ s 10) 'display "REPLACED_STR"))
+                        ((= i 29)
+                         (put-text-property s (+ s 28) 'line-prefix ">> "))))
+                     (setq i (1+ i))))
+                 (setq truncate-lines nil))"#,
+        )
+        .unwrap();
+        realize_test_gui_frame(&mut eval, frame);
+        let display = crate::font::metrics::test_catalog::layout_engine();
+        let mut query = crate::font::metrics::test_catalog::query_engine();
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            match query.query_window_layout(eval, frame, window, scope) {
+                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .expect("install the layout-query handler");
+        (eval, frame, window, display)
+    };
+
+    let state_tuple = |eval: &mut neovm_core::emacs_core::Context| -> (i64, i64, i64) {
+        let ws = eval
+            .eval_str("(window-start)")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let pt = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        let col = eval
+            .eval_str("(current-column)")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        (ws, pt, col)
+    };
+
+    let redisplay = |eval: &mut neovm_core::emacs_core::Context,
+                     frame: neovm_core::window::FrameId,
+                     display: &mut crate::engine::LayoutEngine| {
+        display.layout_frame_rust(eval, frame);
+        activate_last_engine_presentation(eval, display, frame);
+    };
+
+    // 1. GNU MOVE_TO_POS (src/window.c:6449, src/xdisp.c:11092-11103):
+    //    BOL before-string with ws < pt captures preserve_x = 0 (not 72 after "/*hint*/ ").
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (setq scroll-preserve-screen-position 'always scroll-margin 0)
+                 (goto-char (point-min)) (forward-line 20)
+                 (set-window-start nil (point) t)
+                 (forward-line 5)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down 1))")
+            .unwrap();
+        assert_eq!(
+            state_tuple(&mut eval),
+            (533, 673, 0),
+            "BOL before-string with ws < pt must capture preserve_x = 0 like GNU MOVE_TO_POS"
+        );
+    }
+
+    // 2. BOL before-string with ws < pt, scroll-up 1 onto mid-line before-string -> col 0.
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (setq scroll-preserve-screen-position 'always scroll-margin 0)
+                 (goto-char (point-min)) (forward-line 20)
+                 (set-window-start nil (point) t)
+                 (forward-line 5)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up 1))")
+            .unwrap();
+        assert_eq!(
+            state_tuple(&mut eval),
+            (589, 729, 0),
+            "BOL before-string scroll-up 1 must preserve col 0"
+        );
+    }
+
+    // 3. ws == pt at BOL before-string -> init_iterator enters before-string (preserve_x = 72 = col 9),
+    //    so scroll-down 1 lands at col 9, and scroll-up 1 with preserve=t lands at mid-line overlay anchor 735 (col 6).
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (setq scroll-preserve-screen-position 'always scroll-margin 0)
+                 (goto-char (point-min)) (forward-line 25)
+                 (set-window-start nil (point) t)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down 1))")
+            .unwrap();
+        assert_eq!(
+            state_tuple(&mut eval),
+            (673, 682, 9),
+            "ws == pt at BOL before-string must capture x after before-string (col 9)"
+        );
+
+        eval.eval_str(
+            r#"(progn
+                 (setq scroll-preserve-screen-position t scroll-margin 0)
+                 (goto-char (point-min)) (forward-line 25)
+                 (set-window-start nil (point) t)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up 1))")
+            .unwrap();
+        assert_eq!(
+            state_tuple(&mut eval),
+            (729, 735, 6),
+            "scroll-up 1 with preserve=t into mid-line before-string must land on overlay anchor 735 (col 6)"
+        );
+    }
+
+    // 4. BOL line-prefix (both ws < pt and ws == pt) captures preserve_x = 0.
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        for ws_line in [20, 29] {
+            eval.eval_str(&format!(
+                r#"(progn
+                     (setq scroll-preserve-screen-position 'always scroll-margin 0)
+                     (goto-char (point-min)) (forward-line {ws_line})
+                     (set-window-start nil (point) t)
+                     (goto-char (point-min)) (forward-line 29)
+                     (set-window-point nil (point)))"#
+            ))
+            .unwrap();
+            redisplay(&mut eval, frame, &mut display);
+            eval.eval_str("(let ((noninteractive nil)) (scroll-down 1))")
+                .unwrap();
+            assert_eq!(
+                eval.eval_str("(current-column)").unwrap().as_fixnum(),
+                Some(0),
+                "BOL line-prefix (ws_line={ws_line}) must capture preserve_x = 0"
+            );
+        }
+    }
+
+    // 5. Mid-line display string start captures preserve_x at right edge of replacement (col 17 -> 766 col 9 on line 28).
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (setq scroll-preserve-screen-position 'always scroll-margin 0)
+                 (goto-char (point-min)) (forward-line 20)
+                 (set-window-start nil (point) t)
+                 (forward-line 8) (forward-char 5)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down 1))")
+            .unwrap();
+        assert_eq!(
+            state_tuple(&mut eval),
+            (533, 766, 9),
+            "mid-line display property must capture preserve_x after the display replacement string"
+        );
+    }
+
+    // 6. vertical-motion (col . 1) onto mid-line before-string and mid-line after-string
+    //    must land on the overlay anchor across every visual column inside the overlay string.
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (goto-char (point-min)) (forward-line 20)
+                 (set-window-start nil (point) t)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        for (start_line, expected_anchor) in [(25, 735_i64), (26, 763_i64)] {
+            for col in [6, 7, 9, 13, 14] {
+                eval.eval_str(&format!(
+                    "(progn (goto-char (point-min)) (forward-line {start_line}) (let ((noninteractive nil)) (vertical-motion (cons {col} 1))))"
+                ))
+                .unwrap();
+                assert_eq!(
+                    eval.eval_str("(point)").unwrap().as_fixnum(),
+                    Some(expected_anchor),
+                    "vertical-motion ({col} . 1) from line {start_line} must land on overlay anchor {expected_anchor}"
+                );
+            }
+        }
+    }
+
+    // 7. pos-visible-in-window-p at BOL before-string still reports post-before-string x,
+    //    while window-text-pixel-size from BOL includes the before-string width.
+    {
+        let (mut eval, frame, _window, mut display) = setup();
+        eval.eval_str(
+            r#"(progn
+                 (goto-char (point-min)) (forward-line 20)
+                 (set-window-start nil (point) t)
+                 (forward-line 5)
+                 (set-window-point nil (point)))"#,
+        )
+        .unwrap();
+        redisplay(&mut eval, frame, &mut display);
+        let vis_x = eval
+            .eval_str("(let ((noninteractive nil)) (car (pos-visible-in-window-p 701 nil t)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert!(
+            vis_x > 0,
+            "pos-visible-in-window-p at BOL before-string must stay past before-string, got {vis_x}"
+        );
+        let wtps_plain = eval
+            .eval_str("(let ((noninteractive nil)) (car (window-text-pixel-size nil 673 678)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let wtps_with_bs = eval
+            .eval_str("(let ((noninteractive nil)) (car (window-text-pixel-size nil 701 706)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert!(
+            wtps_with_bs > wtps_plain,
+            "window-text-pixel-size from BOL with before-string ({wtps_with_bs}) must exceed plain line ({wtps_plain})"
+        );
+    }
+}
+
+#[test]
+fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().expect("buffer").id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("issue-911-lnum-overlay", 1200, 600, buffer);
+    let window = eval
+        .frame_manager()
+        .get(frame)
+        .expect("frame")
+        .selected_window;
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .expect("frame")
+        .window_system = Some(Value::symbol("neomacs"));
+    let mut display = LayoutEngine::new_without_font_metrics();
+    let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install the layout-query handler");
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (let ((i 1))
+               (while (<= i 20)
+                 (insert (format "    // comment line %d\n" i))
+                 (setq i (1+ i))))
+             ;; Line 21: plain
+             (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+             ;; Line 22: 3 inline before-string overlays (inlay hints)
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (let ((specs (list (cons (+ l 24) "K: ")
+                                  (cons (+ l 29) "V: ")
+                                  (cons (+ l 33) "T: "))))
+                 (while specs
+                   (let* ((spec (car specs))
+                          (ov (make-overlay (car spec) (car spec))))
+                     (overlay-put ov 'before-string (cdr spec)))
+                   (setq specs (cdr specs)))))
+             ;; Line 23: inline after-string overlay
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (let ((ov (make-overlay (+ l 24) (+ l 24))))
+                 (overlay-put ov 'after-string "A: ")))
+             ;; Line 24: line-prefix string
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (put-text-property l (point) 'line-prefix "LP: "))
+             ;; Line 25: line-prefix stretch space
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (put-text-property l (point) 'line-prefix '(space :width 3)))
+             ;; Line 26: invisible span with ellipsis
+             (let ((l (point)))
+               (insert "    let mut f: BTreeMap<i32, Vec<u64>> = std::collections::BTreeMap::new();\n")
+               (setq buffer-invisibility-spec '((inv911 . t)))
+               (let ((ov (make-overlay (+ l 10) (+ l 20))))
+                 (overlay-put ov 'invisible 'inv911)))
+             (setq display-line-numbers t)
+             (setq truncate-lines nil)
+             (goto-char (point-min))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup #911 buffer");
+
+    // Check both routed (point on line 1) and unrouted (point on target line) renders.
+    for point_on_target in [false, true] {
+        for ln in 21..=26 {
+            eval.eval_str(&format!(
+                "(progn (goto-char (point-min)) (forward-line {}) (set-window-point nil (point)))",
+                if point_on_target { ln - 1 } else { 0 }
+            ))
+            .unwrap();
+            display.layout_frame_rust(&mut eval, frame);
+            activate_last_engine_presentation(&mut eval, &display, frame);
+
+            let owner = neomacs_display_protocol::types::DisplayWindowId::new(window.0 as i64);
+            let row = &display.retained_window_matrices[&owner].matrix.rows[ln - 1];
+            let mut painted_semi_x = None;
+            let mut acc_x = 0.0_f32;
+            for glyph in &row.glyphs[1] {
+                if matches!(
+                    glyph.glyph_type,
+                    neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: ';' }
+                ) {
+                    painted_semi_x = Some(acc_x.round() as i64);
+                    break;
+                }
+                acc_x += glyph.pixel_width;
+            }
+            let painted_semi_x = painted_semi_x.unwrap_or_else(|| {
+                panic!("line {ln} (point_on_target={point_on_target}) must paint ';'")
+            });
+            let painted_eol_x = painted_semi_x + 8;
+
+            let check = eval
+                .eval_str(&format!(
+                    r#"(let ((noninteractive nil))
+                         (save-excursion
+                           (goto-char (point-min))
+                           (forward-line {})
+                           (let* ((eol (line-end-position))
+                                  (semi (1- eol))
+                                  (p-semi (posn-at-point semi))
+                                  (p-eol (posn-at-point eol))
+                                  (x-semi (car (nth 2 p-semi)))
+                                  (y-semi (cdr (nth 2 p-semi)))
+                                  (col-semi (car (nth 6 p-semi)))
+                                  (x-eol (car (nth 2 p-eol)))
+                                  (hit-semi (nth 1 (posn-at-x-y {} y-semi)))
+                                  (hit-after-semi (nth 1 (posn-at-x-y {} y-semi)))
+                                  (hit-blank (nth 1 (posn-at-x-y {} y-semi))))
+                             (list (= x-semi {})
+                                   (= x-eol {})
+                                   (= col-semi (/ {} 8))
+                                   (= hit-semi semi)
+                                   (= hit-after-semi eol)
+                                   (= hit-blank eol)
+                                   (list x-semi x-eol col-semi hit-semi hit-after-semi hit-blank semi eol)))))"#,
+                    ln - 1,
+                    painted_semi_x + 1,
+                    painted_eol_x + 1,
+                    painted_eol_x + 24,
+                    painted_semi_x,
+                    painted_eol_x,
+                    painted_semi_x,
+                ))
+                .expect("posn check");
+            let printed = neovm_core::emacs_core::print::print_value(&check);
+            assert!(
+                printed.starts_with("(t t t t t t "),
+                "line {ln} (point_on_target={point_on_target}) mismatch vs painted semi_x={painted_semi_x}: {printed}"
+            );
+        }
+    }
+}

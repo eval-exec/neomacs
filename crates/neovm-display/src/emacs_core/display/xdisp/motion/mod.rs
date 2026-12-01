@@ -7,7 +7,7 @@
 mod measurement;
 pub(crate) mod paging;
 pub(crate) mod pixels;
-mod policy;
+pub(crate) mod policy;
 pub(crate) mod recenter;
 pub(crate) use policy::ScrollGoal;
 
@@ -254,13 +254,10 @@ fn row_goal_stops(
     let admit_edge = wrap.goal_stops_at_row_edge();
     let glyphs = snapshot
         .iter_row_points(row.row)
-        // A marker column IS a goal stop, except under WORD_WRAP.  See
-        // [`LineWrap::goal_stops_at_row_edge`] for GNU's mechanism and the
-        // measurement; ledger 212 section 5 declined this without the gate and
-        // recorded the 45 probes it cost, and ledger 212 residual 1 named the
-        // reading it could not make come out -- it was reading
-        // `move_it_in_display_line_to`, and the deciding code is its CALLER.
-        .filter(move |point| admit_edge || point.role.is_position())
+        // A marker column IS a goal stop, except under WORD_WRAP. Overlay
+        // `before-string`/`after-string` spans are always goal stops at their
+        // anchor position (GNU `move_it_in_display_line_to`, src/xdisp.c:10385).
+        .filter(move |point| point.role.is_goal_stop(admit_edge))
         .map(|point| RowGoalStop {
             col: point.col,
             x: point.x,

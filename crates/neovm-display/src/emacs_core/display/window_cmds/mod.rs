@@ -7202,6 +7202,9 @@ pub fn builtin_scroll_up(
         eval.invalidate_redisplay();
         return Ok(Value::NIL);
     }
+    let whole = arg
+        .as_ref()
+        .is_none_or(|v| v.is_nil() || *v == Value::symbol("-"));
     let (obarray, owner, frames, mut buffers) = eval.variable_view_and_frames_buffer_view_mut();
     let lines = scroll_lines_in_state(
         VariableView::new(obarray, owner),
@@ -7210,7 +7213,7 @@ pub fn builtin_scroll_up(
         arg.as_ref(),
         1,
     );
-    let result = scroll_by_screen_lines(eval, lines);
+    let result = scroll_by_screen_lines(eval, lines, whole);
     eval.invalidate_redisplay();
     result
 }
@@ -7240,10 +7243,13 @@ pub fn builtin_scroll_down(
         eval.invalidate_redisplay();
         return Ok(Value::NIL);
     }
-    if crate::emacs_core::xdisp::motion::paging::try_scroll(eval, arg, -1)? {
+    if crate::emacs_core::xdisp::motion::paging::try_scroll(eval, arg.clone(), -1)? {
         eval.invalidate_redisplay();
         return Ok(Value::NIL);
     }
+    let whole = arg
+        .as_ref()
+        .is_none_or(|v| v.is_nil() || *v == Value::symbol("-"));
     let (obarray, owner, frames, mut buffers) = eval.variable_view_and_frames_buffer_view_mut();
     let lines = scroll_lines_in_state(
         VariableView::new(obarray, owner),
@@ -7252,7 +7258,7 @@ pub fn builtin_scroll_down(
         arg.as_ref(),
         -1,
     );
-    let result = scroll_by_screen_lines(eval, lines);
+    let result = scroll_by_screen_lines(eval, lines, whole);
     eval.invalidate_redisplay();
     result
 }
@@ -7386,19 +7392,139 @@ fn scroll_origin(
 fn scroll_by_screen_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     lines: i64,
+    whole: bool,
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
     crate::emacs_core::xdisp::motion::paging::commit_scroll_plan(eval, |eval| {
-        plan_scroll_by_screen_lines(eval, lines)
+        plan_scroll_by_screen_lines(eval, lines, whole)
     })?;
     Ok(Value::NIL)
+}
+
+fn screen_line_motion_with_goal_column(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    buffer_id: BufferId,
+    wid: WindowId,
+    origin: EmacsBytePos,
+    hpos: i64,
+    vpos: i64,
+) -> Result<EmacsBytePos, neovm_value::error::Flow> {
+    let origin_lisp = match eval.edit.buffers.get(buffer_id) {
+        Some(buf) => {
+            let clamped = buf.accessible_emacs_byte_region().clamp(origin);
+            buf.emacs_byte_pos_to_lisp_char_pos(clamped)
+        }
+        None => return Ok(origin),
+    };
+    if let Some(motion) = crate::emacs_core::xdisp::motion::resolve(
+        eval,
+        neovm_edit::emacs_core::display_metrics::MotionRequest {
+            buffer: buffer_id,
+            window: Some(wid),
+            origin: origin_lisp,
+            rows: vpos,
+            goal_column: Some(hpos),
+        },
+    )? {
+        let target = eval
+            .edit
+            .buffers
+            .get(buffer_id)
+            .map(|buf| buf.lisp_pos_to_emacs_byte_pos(motion.target))
+            .unwrap_or(origin);
+        return Ok(target);
+    }
+    Ok(neovm_edit::emacs_core::indent::screen_line_motion_target(
+        eval,
+        buffer_id,
+        origin,
+        Some(Value::make_window(wid.0)),
+        vpos,
+    )?
+    .0)
+}
+
+fn capture_line_based_scroll_goal(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    wid: WindowId,
+    buffer_id: BufferId,
+    window_start: EmacsBytePos,
+    pt: EmacsBytePos,
+    body_height: i64,
+    hscroll: i64,
+) -> Result<(i64, i64), neovm_value::error::Flow> {
+    let (start_lisp, pt_lisp, at_physical_line_start) = match eval.edit.buffers.get(buffer_id) {
+        Some(buf) => {
+            let accessible = buf.accessible_emacs_byte_region();
+            let start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(window_start);
+            let pt_lisp = buf.emacs_byte_pos_to_lisp_char_pos(pt);
+            let bolp = pt <= accessible.start() || buf.char_before_emacs_byte_pos(pt) == Some('\n');
+            (start_lisp, pt_lisp, bolp)
+        }
+        None => return Ok((0, 0)),
+    };
+    if let Some(snapshot) = eval.fresh_viewport_display_snapshot(fid, wid, buffer_id)
+        && let Some(first_row) = snapshot.rows.first()
+        && let Some(stop) = snapshot
+            .point_for_buffer_pos(pt_lisp)
+            .filter(|p| p.role.is_position())
+    {
+        let vpos = (stop.row - first_row.row).max(0);
+        // GNU `window_scroll_line_based` (`src/window.c:6823-6828`) uses
+        // `compute_motion`, which advances `hpos` past `before-string` overlays
+        // (even at BOL) but does NOT include `line-prefix`.
+        let has_overlay_string_at_pt = snapshot.iter_row_points(stop.row).any(|p| {
+            p.buffer_pos == pt_lisp && p.role == crate::window::DisplayPointRole::OverlayString
+        });
+        let hpos = if at_physical_line_start && !has_overlay_string_at_pt {
+            0
+        } else {
+            stop.col
+                .saturating_sub(snapshot.line_number_cols)
+                .max(0)
+                .saturating_add(hscroll)
+        };
+        return Ok((hpos, vpos));
+    }
+    let result = neovm_edit::emacs_core::indent::compute_motion(
+        eval,
+        vec![
+            Value::fixnum(start_lisp.as_i64()),
+            Value::cons(Value::fixnum(0), Value::fixnum(0)),
+            Value::fixnum(pt_lisp.as_i64()),
+            Value::cons(Value::fixnum(0), Value::fixnum(body_height)),
+            Value::NIL,
+            Value::cons(Value::fixnum(hscroll), Value::fixnum(0)),
+            Value::make_window(wid.0),
+        ],
+    )?;
+    let items = neovm_value::value::list_to_vec(&result).unwrap_or_default();
+    let hpos = items
+        .get(1)
+        .copied()
+        .and_then(Value::as_fixnum)
+        .unwrap_or(0)
+        .saturating_add(hscroll);
+    let vpos = items
+        .get(2)
+        .copied()
+        .and_then(Value::as_fixnum)
+        .unwrap_or(0)
+        .max(0);
+    Ok((hpos, vpos))
 }
 
 fn plan_scroll_by_screen_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     lines: i64,
-) -> Result<Option<crate::window::WindowScrollUpdate>, neovm_value::error::Flow> {
+    whole: bool,
+) -> Result<Option<crate::emacs_core::xdisp::motion::paging::ScrollPlan>, neovm_value::error::Flow>
+{
+    use crate::emacs_core::xdisp::motion::paging::ScrollPlan;
+    use crate::emacs_core::xdisp::motion::policy::{PreservePoint, ScrollGoal, ScrollPolicy};
+
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let (fid, wid) = resolve_window_id_in_state(frames, &mut buffers, None)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -7407,15 +7533,17 @@ fn plan_scroll_by_screen_lines(
         .and_then(|v| v.as_fixnum())
         .unwrap_or(24)
         .max(1);
-    let (buffer_id, window_point, window_start) = match get_leaf(&eval.frame_manager(), fid, wid)? {
-        Window::Leaf {
-            buffer_id,
-            point,
-            window_start,
-            ..
-        } => (*buffer_id, *point, *window_start),
-        _ => return Ok(None),
-    };
+    let (buffer_id, window_point, window_start, hscroll) =
+        match get_leaf(&eval.frame_manager(), fid, wid)? {
+            Window::Leaf {
+                buffer_id,
+                point,
+                window_start,
+                hscroll,
+                ..
+            } => (*buffer_id, *point, *window_start, *hscroll as i64),
+            _ => return Ok(None),
+        };
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
         return Ok(None);
     };
@@ -7435,6 +7563,39 @@ fn plan_scroll_by_screen_lines(
     let begv = accessible.start().get();
     let zv = accessible.end().get();
     let window_start = accessible.clamp(buf.lisp_pos_to_emacs_byte_pos(window_start));
+    let policy = ScrollPolicy::capture(eval);
+    let preserved_goal = if policy.preserve != PreservePoint::KeepVisible {
+        let existing = eval.scroll_goal.filter(|goal| {
+            policy.continues_scroll
+                && goal.frame == fid
+                && goal.window == wid
+                && goal.buffer == buffer_id
+                && goal.y > 0
+        });
+        let (hpos, vpos) = match existing {
+            Some(goal) => (goal.x, goal.y),
+            None => capture_line_based_scroll_goal(
+                eval,
+                fid,
+                wid,
+                buffer_id,
+                window_start,
+                EmacsBytePos::new(pt),
+                body_height,
+                hscroll,
+            )?,
+        };
+        Some(ScrollGoal {
+            frame: fid,
+            window: wid,
+            buffer: buffer_id,
+            x: hpos,
+            y: vpos,
+        })
+    } else {
+        None
+    };
+
     let start = scroll_origin(
         eval,
         buffer_id,
@@ -7461,9 +7622,6 @@ fn plan_scroll_by_screen_lines(
         if pos >= zv {
             return Err(scroll_up_batch_error());
         }
-        if pos > pt {
-            next_point = pos;
-        }
     } else if lines < 0 {
         if start <= begv {
             return Err(scroll_down_batch_error());
@@ -7477,35 +7635,102 @@ fn plan_scroll_by_screen_lines(
         )?
         .0
         .get();
+    } else {
+        pos = start;
+    }
+
+    // GNU `window_scroll_line_based` (`src/window.c:6864-6949`):
+    let this_scroll_margin = policy.margin_lines(body_height);
+    if let Some(goal) = preserved_goal
+        && this_scroll_margin == 0
+        && (whole || policy.preserve == PreservePoint::Always)
+    {
+        next_point = screen_line_motion_with_goal_column(
+            eval,
+            buffer_id,
+            wid,
+            EmacsBytePos::new(pos),
+            goal.x,
+            goal.y,
+        )?
+        .get();
+    } else if lines > 0 {
+        let top_margin = if this_scroll_margin > 0 {
+            neovm_edit::emacs_core::indent::screen_line_motion_target(
+                eval,
+                buffer_id,
+                EmacsBytePos::new(pos),
+                Some(Value::make_window(wid.0)),
+                this_scroll_margin,
+            )?
+            .0
+            .get()
+        } else {
+            pos
+        };
+        if top_margin > pt {
+            if let Some(goal) = preserved_goal {
+                let nlines = goal.y.clamp(
+                    this_scroll_margin,
+                    (body_height - this_scroll_margin - 1).max(this_scroll_margin),
+                );
+                next_point = screen_line_motion_with_goal_column(
+                    eval,
+                    buffer_id,
+                    wid,
+                    EmacsBytePos::new(pos),
+                    goal.x,
+                    nlines,
+                )?
+                .get();
+            } else {
+                next_point = top_margin;
+            }
+        }
+    } else if lines < 0 {
         // GNU window_scroll_line_based: after scrolling backward, a point that
-        // fell BELOW the new window is pulled up to the start of the last
-        // fully-visible line; a point still visible stays put. When the window
-        // now reaches end-of-buffer, `bottom` clamps to ZV and everything up to
-        // ZV (including point-max) is visible, so point must NOT be pulled.
+        // fell BELOW the new window (or into the bottom scroll-margin) is pulled
+        // up; a point still visible stays put. When the window reaches ZV,
+        // `bottom` clamps to ZV so point-max stays visible.
+        let visible_height = (body_height - this_scroll_margin).max(1);
         let viewport = screen_line_viewport(
             eval,
             buffer_id,
             wid,
             EmacsBytePos::new(pos),
-            body_height,
+            visible_height,
             EmacsBytePos::new(zv),
         )?;
         match viewport.locate(EmacsBytePos::new(pt)) {
             PointViewportLocation::After => {
-                next_point = neovm_edit::emacs_core::indent::screen_line_motion_target(
-                    eval,
-                    buffer_id,
-                    viewport.exclusive_end,
-                    Some(Value::make_window(wid.0)),
-                    -1,
-                )?
-                .0
-                .get();
+                if let Some(goal) = preserved_goal {
+                    let nlines = goal.y.clamp(
+                        this_scroll_margin,
+                        (body_height - this_scroll_margin - 1).max(this_scroll_margin),
+                    );
+                    next_point = screen_line_motion_with_goal_column(
+                        eval,
+                        buffer_id,
+                        wid,
+                        EmacsBytePos::new(pos),
+                        goal.x,
+                        nlines,
+                    )?
+                    .get();
+                } else {
+                    next_point = neovm_edit::emacs_core::indent::screen_line_motion_target(
+                        eval,
+                        buffer_id,
+                        viewport.exclusive_end,
+                        Some(Value::make_window(wid.0)),
+                        -1,
+                    )?
+                    .0
+                    .get();
+                }
             }
             PointViewportLocation::Before | PointViewportLocation::Visible => {}
         }
-    } else {
-        pos = start;
     }
 
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
@@ -7513,14 +7738,17 @@ fn plan_scroll_by_screen_lines(
     };
     let start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos));
     let point_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(next_point));
-    Ok(Some(crate::window::WindowScrollUpdate {
-        frame: fid,
-        window: wid,
-        buffer: buffer_id,
-        start: start_lisp,
-        point: point_lisp,
-        hidden_top_pixels: 0,
-    }))
+    Ok(Some(ScrollPlan::with_goal(
+        crate::window::WindowScrollUpdate {
+            frame: fid,
+            window: wid,
+            buffer: buffer_id,
+            start: start_lisp,
+            point: point_lisp,
+            hidden_top_pixels: 0,
+        },
+        preserved_goal,
+    )))
 }
 
 /// `(recenter &optional ARG REDISPLAY)` — center point in window.

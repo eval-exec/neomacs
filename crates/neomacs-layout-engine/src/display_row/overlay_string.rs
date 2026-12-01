@@ -883,11 +883,12 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         // Even at the right edge the pushed source must advance. Its next
         // element may be a newline; clipped text uses the bounded discard
         // path below, which can also prove that the stream is exhausted.
+        let start_pos = state.progress.row_position();
         let Some(outcome) = source_context.render_to_text_row_and_emit(
             &mut state.source_render,
             state.face_ids,
             state.geometry,
-            state.progress.row_position(),
+            start_pos,
         ) else {
             state.source_completion = OverlaySourceCompletion::Complete;
             break;
@@ -907,6 +908,21 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
             );
         }
         let end = outcome.end_position();
+        let span_width = end.x_px() - start_pos.x_px();
+        if span_width > 0.0 {
+            state
+                .source_render
+                .output_emitter()
+                .push_text_overlay_string_point(
+                    neovm_core::buffer::LispCharPos1::new(anchor_charpos + 1),
+                    start_pos.x_px(),
+                    state.geometry.y(),
+                    span_width,
+                    state.geometry.height(),
+                    state.geometry.row(),
+                    start_pos.col(),
+                );
+        }
         state.progress.apply_position(end);
 
         if matches!(stop, DisplayRowRenderStop::RowBreak(_)) {

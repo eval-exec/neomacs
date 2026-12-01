@@ -433,7 +433,15 @@ impl TextMeasurement {
         };
         let origin = snapshot.point_for_buffer_pos(from);
         let origin_row = origin.as_ref().map_or(0, |point| point.row);
-        let origin_x = origin.as_ref().map_or(0, |point| point.x);
+        // When `FROM` is at the walk start (BOL), GNU's `window_text_pixel_size`
+        // starts at `x = 0` BEFORE any `before-string` overlay or `line-prefix`
+        // at `FROM`, so those leading glyphs are included in the measured width
+        // (while `point_for_buffer_pos(from).x` sits after them).
+        let origin_x = if from == start && end > from {
+            0
+        } else {
+            origin.as_ref().map_or(0, |point| point.x)
+        };
         let source = eval.edit.buffers.get(buffer).ok_or_else(|| {
             signal(
                 "error",
@@ -488,6 +496,16 @@ impl TextMeasurement {
 /// measures `string-pixel-width` while the mode line is being laid out),
 /// serve the measurement from the same display-aware scan used when no
 /// frontend exists instead of failing redisplay (issue #715).
+pub(super) fn position_has_replacing_display(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame: FrameId,
+    buffer: BufferId,
+    from: neovm_edit::buffer::LispCharPos1,
+    from_byte: usize,
+) -> bool {
+    origin_has_replacing_display(eval, frame, buffer, from, from_byte)
+}
+
 fn origin_has_replacing_display(
     eval: &neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
