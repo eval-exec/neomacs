@@ -7647,6 +7647,8 @@ pub mod frame_host;
 pub(crate) mod frontend_seams;
 #[doc(hidden)]
 pub mod image_host;
+#[doc(hidden)]
+pub mod popup_host;
 pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
 #[cfg(any(test, feature = "test-support"))]
 pub use frontend_seams::{

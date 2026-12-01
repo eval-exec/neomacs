@@ -182,6 +182,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 class 5: only the non-blocking popup/tooltip host call runs here.
+                    OwnedNativeData::PopupHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::PopupHostReply(
+                                crate::emacs_core::eval::popup_host::perform_popup_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }

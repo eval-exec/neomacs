@@ -12,7 +12,8 @@ use super::contracts::{
     EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
     FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
     ImageInvalidationRequestPayload, ImageLookupPayload, ImageResolveRequestPayload,
-    ImageSyncResolutionPayload, ListedFontsPayload, OpenedEntityPayload, ResolvedFontPayload,
+    ImageSyncResolutionPayload, ListedFontsPayload, OpenedEntityPayload, PopupMenuRequestPayload,
+    ResolvedFontPayload, ShowTooltipRequestPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -89,6 +90,13 @@ impl EncodedPayload for ImageInvalidationRequestPayload {
     type Value = crate::emacs_core::eval::image_host::ImageInvalidationRequestWire;
 }
 
+impl EncodedPayload for PopupMenuRequestPayload {
+    type Value = crate::emacs_core::eval::popup_host::PopupMenuRequestWire;
+}
+
+impl EncodedPayload for ShowTooltipRequestPayload {
+    type Value = crate::emacs_core::eval::popup_host::ShowTooltipRequestWire;
+}
 /// Encode VALUE on the host side. The encoding is checked by decoding it
 /// back: a value JSON cannot carry exactly (a NaN or infinite float, which
 /// serde_json writes as `null`) is refused with an error, never rounded or

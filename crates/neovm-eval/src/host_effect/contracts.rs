@@ -457,6 +457,13 @@ pub enum ImageLookupPayload {}
 #[derive(Debug)]
 pub enum ImageInvalidationRequestPayload {}
 
+/// Marker: an `Encoded` popup menu presentation request (S3b.1 class 5).
+#[derive(Debug)]
+pub enum PopupMenuRequestPayload {}
+
+/// Marker: an `Encoded` tooltip presentation request (S3b.1 class 5).
+#[derive(Debug)]
+pub enum ShowTooltipRequestPayload {}
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;
@@ -685,6 +692,45 @@ pub enum ImageHostReply {
     /// `(error MESSAGE)`.
     HostError(String),
 }
+
+/// A popup, dialog, or tooltip host call from a Green worker (S3b.1 class 5):
+/// plain owned data; the host runs its non-blocking popup/tooltip method and
+/// nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopupHostRequest {
+    /// `popup_menu_visible_rows`: viewport row cap for popup at `(x, y)`.
+    PopupMenuVisibleRows {
+        x_bits: u32,
+        y_bits: u32,
+        entry_count: usize,
+    },
+    /// `owns_native_menu_tooltips`: whether the host renders native menu tooltips.
+    OwnsNativeMenuTooltips,
+    /// `show_popup_menu`: present or update a native popup menu / dialog.
+    ShowPopupMenu(Encoded<PopupMenuRequestPayload>),
+    /// `hide_popup_menu`: dismiss a native popup menu / dialog revision.
+    HidePopupMenu { session: u64, revision: u64 },
+    /// `show_tooltip`: present a tooltip on frame `frame`.
+    ShowTooltip {
+        frame: u64,
+        request: Encoded<ShowTooltipRequestPayload>,
+    },
+    /// `hide_tooltip`: dismiss any active tooltip.
+    HideTooltip,
+    /// `tooltip_generation`: current native tooltip invalidation generation.
+    TooltipGeneration,
+}
+
+/// The host's answer to a [`PopupHostRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PopupHostReply {
+    VisibleRows(Option<usize>),
+    OwnsNativeMenuTooltips(bool),
+    Done,
+    Hidden(bool),
+    TooltipGeneration(Option<u64>),
+    HostError(String),
+}
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -719,6 +765,10 @@ pub enum OwnedNativeData {
     ImageHostRequest(ImageHostRequest),
     /// Its reply.
     ImageHostReply(ImageHostReply),
+    /// A popup, dialog, or tooltip host call (S3b.1 class 5).
+    PopupHostRequest(PopupHostRequest),
+    /// Its reply.
+    PopupHostReply(PopupHostReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

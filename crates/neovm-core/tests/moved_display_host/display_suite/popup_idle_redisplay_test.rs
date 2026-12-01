@@ -159,15 +159,21 @@ fn assert_tty_popup_teardown_repaints(exit: PopupExit) {
             super::super::builtin_x_popup_dialog(&mut eval, vec![Value::T, contents, Value::NIL])
         }
         _ => super::super::builtin_x_popup_menu(&mut eval, vec![Value::T, menu]),
-    }
-    .expect("popup exits without a quit signal");
+    };
     if matches!(exit, PopupExit::Select) {
+        let result = result.expect("selection succeeds without a quit signal");
         assert_eq!(
             neovm_value::value::list_to_vec(&result).unwrap(),
             vec![Value::symbol("a")]
         );
     } else {
-        assert!(result.is_nil());
+        // GNU `tty_menu_show` (`src/term.c:4193-4194`, `!(menuflags & MENU_FOR_CLICK)`)
+        // and `xw_popup_dialog` (`src/xmenu.c:2426-2429`) signal `quit` on cancel
+        // for POSITION `t` / dialog boxes, while teardown still repaints the screen.
+        match result.kinded() {
+            Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "quit"),
+            other => panic!("expected quit signal on non-click cancel, got {other:?}"),
+        }
     }
     assert_eq!(*hidden.lock().unwrap(), 1);
     let shown = shown.lock().unwrap();

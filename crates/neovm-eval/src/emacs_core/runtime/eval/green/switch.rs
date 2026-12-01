@@ -108,6 +108,9 @@ fn decode_typed_host_settlement(
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::ImageHostReply(reply))) => Ok(
             TypedHostTerminal::Reply(OwnedNativeData::ImageHostReply(reply.clone())),
         ),
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::PopupHostReply(reply))) => Ok(
+            TypedHostTerminal::Reply(OwnedNativeData::PopupHostReply(reply.clone())),
+        ),
         NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
         NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
@@ -983,6 +986,23 @@ impl Context {
             OwnedNativeData::ImageHostReply(reply) => Ok(reply),
             _ => Err(selection_internal_error(
                 "image host reply does not match its request",
+            )),
+        }
+    }
+
+    /// Route a popup, dialog, or tooltip host call (S3b.1 class 5).
+    #[cold]
+    pub(crate) fn green_host_popup(
+        &mut self,
+        request: crate::host_effect::popup_host::PopupHostRequest,
+    ) -> Result<crate::host_effect::popup_host::PopupHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::PopupHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::PopupHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "popup host reply does not match its request",
             )),
         }
     }

@@ -6712,10 +6712,12 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<(), neovm_value::error::Flow> {
         // User help callbacks may run while the GUI invalidates this intent.
         // Preserve the starting context, not the callback-completion context.
-        let tooltip_generation = self
-            .display_host
-            .as_ref()
-            .and_then(|host| host.tooltip_generation());
+        // Root the incoming Values across the hop: callers such as
+        // `TtyMenuHelpUpdate::publish` pass freshly allocated strings and
+        // mouse help-echo passes values from mutable buffer/overlay properties.
+        let tooltip_generation = self.with_host_hop_roots(&[help, window, object, pos], |ctx| {
+            ctx.tooltip_generation_host()
+        })?;
         if !help.is_nil() && !help.is_string() {
             help = if self.function_value_is_callable(&help) {
                 self.funcall_general(help, vec![window, object, pos])?

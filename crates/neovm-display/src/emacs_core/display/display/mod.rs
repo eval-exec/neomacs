@@ -1805,10 +1805,7 @@ impl TtyMenuHelpTracker {
 
 impl TtyMenuHelpUpdate {
     fn publish(self, ctx: &mut Context, selected: usize) -> Result<(), Flow> {
-        if ctx
-            .display_host
-            .as_ref()
-            .is_some_and(|host| host.owns_native_menu_tooltips())
+        if ctx.owns_native_menu_tooltips_host()?
             && ctx
                 .visible_variable_value_or_nil("tooltip-mode")
                 .is_truthy()
@@ -1909,11 +1906,13 @@ struct NativePopupSession<'menu> {
     frame_id: FrameId,
     title: Option<String>,
     selected: usize,
+    quit_on_cancel: bool,
 }
 
 impl NativePopupSession<'_> {
     fn run(mut self, ctx: &mut Context) -> EvalResult {
         let specpdl_count = ctx.specpdl().len();
+        ctx.push_specpdl_root(self.position);
         for event in self.events {
             ctx.push_specpdl_root(*event);
         }
@@ -1944,14 +1943,12 @@ impl NativePopupSession<'_> {
             self.title.as_deref(),
             &mut self.selected,
             &mut token,
+            self.quit_on_cancel,
         );
 
         let result_root_scope = ctx.save_vm_roots();
         ctx.push_eval_result_roots(&result);
-        let _ = ctx
-            .display_host
-            .as_mut()
-            .map(|host| host.hide_popup_menu(token));
+        let _ = ctx.hide_popup_menu_host(token);
         let result = ctx.unbind_to_with_result(specpdl_count, result);
         // TTY popups paint outside the redisplay screen model. GNU's
         // tty_menu_activate restores screen_behind on exit; invalidate here
@@ -1964,6 +1961,31 @@ impl NativePopupSession<'_> {
     }
 }
 
+/// GNU `MENU_FOR_CLICK` (`src/menu.c:1132-1153`): true when POSITION is a mouse
+/// button or touch-screen event rather than `t`, `((X Y) WINDOW)`, or a
+/// menu-bar / tab-bar / tool-bar position. Cancelling a non-click popup signals
+/// `quit` (`src/xmenu.c:2154-2159`, `2866-2870`, `src/term.c:4193-4194`).
+fn popup_menu_position_is_for_click(
+    position: Value,
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> bool {
+    if !position.is_cons() {
+        return false;
+    }
+    let car = position.cons_car();
+    let cdr = position.cons_cdr();
+    if matches!(
+        car.as_symbol_name(symbol_mode),
+        Some("menu-bar" | "tab-bar" | "tool-bar")
+    ) {
+        return false;
+    }
+    if cdr.is_cons() && cdr.cons_car().as_symbol_name(symbol_mode) == Some("tab-bar") {
+        return false;
+    }
+    !car.is_cons()
+}
+
 #[doc(hidden)]
 pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     validate_x_popup_dialog_args(&args)?;
@@ -1972,7 +1994,7 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
         tracing::info!("x-popup-dialog interactive: no input receiver");
         return Ok(Value::NIL);
     }
-    if ctx.display_host.is_none() {
+    if !ctx.has_popup_host_route() {
         tracing::info!("x-popup-dialog interactive: no display host");
         return Ok(Value::NIL);
     }
@@ -1989,10 +2011,16 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
     let (frame_id, x, y) = popup_dialog_position(ctx, args[0]);
     let placement =
         neomacs_display_protocol::PopupPlacement::at(neomacs_display_protocol::Point::new(x, y));
+    // Root extracted dialog result values (and position) across the hop before
+    // `NativePopupSession::run` installs them on `specpdl`: another thread may
+    // mutate `contents` and trigger GC while the worker is parked.
+    let mut hop_roots = Vec::with_capacity(values.len() + 1);
+    hop_roots.push(args[0]);
+    hop_roots.extend_from_slice(&values);
     let visible_rows = ctx
-        .display_host
-        .as_ref()
-        .and_then(|host| host.popup_menu_visible_rows(x, y, entries.len()))
+        .with_host_hop_roots(&hop_roots, |ctx| {
+            ctx.popup_menu_visible_rows_host(x, y, entries.len())
+        })?
         .unwrap_or(entries.len())
         .min(entries.len());
     if visible_rows == 0 {
@@ -2028,6 +2056,9 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
         frame_id,
         title: Some(title),
         selected,
+        // GNU `xw_popup_dialog` (`src/xmenu.c:2426-2429`) always signals quit
+        // when the dialog is dismissed without a button choice.
+        quit_on_cancel: true,
     }
     .run(ctx)
 }
@@ -2040,16 +2071,23 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
     // inlined; on a window-system frame the toolkit owns nested panes.
     let is_tty = selected_frame_window_system_symbol(ctx).is_none();
     let popup_position = popup_menu_position(ctx, position);
+    let quit_on_cancel = !popup_menu_position_is_for_click(position, ctx.symbol_mode());
     // GNU gives a keymap pane a name from `Fkeymap_prompt` (src/menu.c:
     // 1301-1320).  A true GUI popup renders it as a title row; a TTY menu
     // and a menu-bar dropdown do not (GNU's TTY Help menu starts with its
     // first item and marks the active heading in the menu-bar row; the
     // toolkit menu-bar dropdown has no in-menu title).
     let keymap_pane_title = !is_tty && !popup_position.menu_bar_anchor;
+    // Root POSITION across `resolve_popup`, which evaluates Lisp `:visible`,
+    // `:enable`, and `:button` callbacks that may trigger GC.
+    let position_root_scope = ctx.save_vm_roots();
+    ctx.push_vm_frame_root(position);
     // GNU `x_popup_menu_1` decodes all three MENU shapes -- a keymap, a
     // list of keymaps, or an old-fashioned `(TITLE PANE...)` list -- for
     // both window-system and TTY frames (src/menu.c:1294-1364).
-    let resolved = super::menu::resolve_popup(ctx, menu, is_tty, keymap_pane_title)?;
+    let resolved = super::menu::resolve_popup(ctx, menu, is_tty, keymap_pane_title);
+    ctx.restore_vm_roots(position_root_scope);
+    let resolved = resolved?;
     let entries = resolved.entries();
     let events = resolved.events();
     if entries.is_empty() {
@@ -2060,7 +2098,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
         tracing::info!("x-popup-menu interactive: no input receiver");
         return Ok(Value::NIL);
     }
-    if ctx.display_host.is_none() {
+    if !ctx.has_popup_host_route() {
         tracing::info!("x-popup-menu interactive: no display host");
         return Ok(Value::NIL);
     }
@@ -2068,10 +2106,13 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
     let placement = popup_position.placement;
     let estimated_origin = popup_position.estimated_origin();
     let (x, y) = (estimated_origin.x, estimated_origin.y);
+    // `resolved` already keeps `events` rooted via its `MenuRoots` scratch guard;
+    // root `position` across the hop before `NativePopupSession::run` pushes it
+    // onto `specpdl`.
     let visible_rows = ctx
-        .display_host
-        .as_ref()
-        .and_then(|host| host.popup_menu_visible_rows(x, y, entries.len()))
+        .with_host_hop_roots(&[position], |ctx| {
+            ctx.popup_menu_visible_rows_host(x, y, entries.len())
+        })?
         .unwrap_or(entries.len())
         .min(entries.len());
     if visible_rows == 0 {
@@ -2116,6 +2157,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
         frame_id,
         title: tty_title,
         selected,
+        quit_on_cancel,
     }
     .run(ctx)
 }
@@ -2194,6 +2236,7 @@ fn x_popup_menu_interactive_loop(
     title: Option<&str>,
     selected: &mut usize,
     token: &mut neomacs_display_protocol::menu::MenuToken,
+    quit_on_cancel: bool,
 ) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
     let mut help = TtyMenuHelpTracker::default();
@@ -2227,7 +2270,13 @@ fn x_popup_menu_interactive_loop(
         if let Some(selection) = popup_menu_selection(&keys, *token) {
             match selection {
                 NativePopupSelection::Stale => continue,
-                NativePopupSelection::Cancelled => return Ok(Value::NIL),
+                NativePopupSelection::Cancelled => {
+                    return if quit_on_cancel {
+                        Err(signal(LispCondition::Quit, vec![]))
+                    } else {
+                        Ok(Value::NIL)
+                    };
+                }
                 NativePopupSelection::Entry(index) => {
                     if !entries.get(index).is_some_and(|entry| {
                         if submenus_are_selections {
@@ -2302,12 +2351,17 @@ fn x_popup_menu_interactive_loop(
                 | TtyMenuNavigationCommand::KeyboardEscapeQuit,
             ) => {
                 // GNU `read_menu_input` maps all three to MI_QUIT_MENU, and
-                // `tty_menu_activate` then removes the last help-echo "so
-                // that it doesn't re-appear after Quit" before returning
-                // TTYM_NO_SELECT (src/term.c:3639-3643). The menu exits
-                // without a quit signal reaching the command loop.
+                // `tty_menu_activate` removes the last help-echo before
+                // returning TTYM_NO_SELECT (`src/term.c:3639-3643`). Then
+                // `tty_menu_show` (`src/term.c:4193-4194`) and `x_menu_show`
+                // (`src/xmenu.c:2154-2159`, `2866-2870`) signal `quit` unless
+                // `MENU_FOR_CLICK` is set.
                 help.select(None).publish(ctx, *selected)?;
-                return Ok(Value::NIL);
+                return if quit_on_cancel {
+                    Err(signal(LispCondition::Quit, vec![]))
+                } else {
+                    Ok(Value::NIL)
+                };
             }
             _ => {}
         }
@@ -2327,23 +2381,21 @@ fn show_popup_menu_selection(
     token: &mut neomacs_display_protocol::menu::MenuToken,
 ) -> Result<(), Flow> {
     token.next_revision();
-    let tooltips = tooltip::menu_tooltips(ctx, frame_id);
-    {
-        let Some(host) = ctx.display_host.as_mut() else {
-            return Ok(());
-        };
-        host.show_popup_menu(PopupMenuRequest {
-            tooltips,
-            request_id,
-            token: *token,
-            frame_id,
-            placement,
-            title: title.map(str::to_owned),
-            entries: entries.to_vec(),
-            selected,
-        })
-        .map_err(|err| signal("error", vec![Value::string(err)]))?;
-    }
+    let tooltips = tooltip::menu_tooltips(ctx, frame_id)?;
+    let Some(result) = ctx.show_popup_menu_host(PopupMenuRequest {
+        tooltips,
+        request_id,
+        token: *token,
+        frame_id,
+        placement,
+        title: title.map(str::to_owned),
+        entries: entries.to_vec(),
+        selected,
+    })?
+    else {
+        return Ok(());
+    };
+    result.map_err(|err| signal("error", vec![Value::string(err)]))?;
 
     help.select(
         entries
@@ -2664,7 +2716,7 @@ pub fn builtin_x_popup_menu(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     let position = args[0];
     let menu = args[1];
 
-    if ctx.display_host.is_some() && ctx.input_rx().as_ref().is_some() && !position.is_nil() {
+    if ctx.has_popup_host_route() && ctx.input_rx().as_ref().is_some() && !position.is_nil() {
         // Every MENU shape GNU accepts is decoded (and validated) by the
         // interactive path now; the batch entry below remains the
         // no-display/no-input validator, where GNU still builds the menu

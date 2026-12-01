@@ -74,14 +74,11 @@ impl TooltipParameter {
 pub(super) fn menu_tooltips(
     ctx: &mut Context,
     frame: FrameId,
-) -> Option<neomacs_display_protocol::tooltip::MenuTooltips> {
-    if !ctx
-        .display_host
-        .as_ref()
-        .is_some_and(|h| h.owns_native_menu_tooltips())
+) -> Result<Option<neomacs_display_protocol::tooltip::MenuTooltips>, Flow> {
+    if !ctx.owns_native_menu_tooltips_host()?
         || ctx.visible_variable_value_or_nil("tooltip-mode").is_nil()
     {
-        return None;
+        return Ok(None);
     }
     ctx.sync_runtime_faces_for_frame(frame);
     let face = ctx.face_table().resolve("tooltip");
@@ -95,7 +92,7 @@ pub(super) fn menu_tooltips(
         std::time::Duration::try_from_secs_f64(seconds)
             .unwrap_or(std::time::Duration::from_secs_f64(fallback))
     };
-    Some(neomacs_display_protocol::tooltip::MenuTooltips {
+    Ok(Some(neomacs_display_protocol::tooltip::MenuTooltips {
         appearance: TooltipRequest {
             offset: (5, 20),
             timeout: duration("tooltip-hide-delay", 10.0),
@@ -106,7 +103,7 @@ pub(super) fn menu_tooltips(
         delay: duration("tooltip-delay", 0.7),
         short_delay: duration("tooltip-short-delay", 0.1),
         recent: duration("tooltip-recent-seconds", 1.0),
-    })
+    }))
 }
 
 #[doc(hidden)]
@@ -209,11 +206,8 @@ pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResul
         );
     }
     request.runs = text_runs(ctx, frame, args[0], &request)?;
-    let host = ctx
-        .display_host
-        .as_mut()
-        .ok_or_else(x_window_system_frame_error)?;
-    host.show_tooltip(frame, request)
+    ctx.show_tooltip_host(frame, request)?
+        .ok_or_else(x_window_system_frame_error)?
         .map_err(|e| signal("error", vec![Value::string(e)]))?;
     Ok(Value::NIL)
 }
@@ -241,6 +235,11 @@ fn text_runs(
     let color = |c: u32| crate::face::Color::rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     base.foreground = request.foreground.map(color);
     base.background = request.background.map(color);
+    // `base` holds `Option<Value>` face attributes read from mutable
+    // `face_table` and re-merged across loop iterations; root both `text` and
+    // `base`'s Values across each `frame_font_for_request` hop.
+    let mut hop_roots = vec![text];
+    neovm_value::gc_trace::GcTrace::trace_roots(&base, &mut hop_roots);
     let mut runs = Vec::new();
     for (index, span) in endpoints.windows(2).enumerate() {
         let reference = neovm_edit::emacs_core::textprop::builtin_get_text_property_3(
@@ -290,16 +289,16 @@ fn text_runs(
             FaceAttributes::STRIKE_THROUGH,
             face.strike_through == Some(true),
         );
-        let font = if let Some(host) = ctx.display_host.as_mut() {
-            host.resolve_frame_font(
-                frame,
-                crate::emacs_core::display_host::FrameFontRequest::from_face(face),
-            )
+        let font = ctx
+            .with_host_hop_roots(&hop_roots, |ctx| {
+                crate::emacs_core::font::frame_font_for_request(
+                    ctx,
+                    frame,
+                    crate::emacs_core::display_host::FrameFontRequest::from_face(face),
+                )
+            })?
             .map_err(|e| signal("error", vec![Value::string(e)]))?
-            .map(|resolved| resolved.font.resolved)
-        } else {
-            None
-        };
+            .map(|resolved| resolved.font.resolved);
         if let Some(font) = &font {
             paint.default_resolved_font_id = Some(font.id);
             paint.font_family = std::sync::Arc::from(font.family.as_str());
@@ -319,11 +318,9 @@ fn text_runs(
 #[doc(hidden)]
 pub fn builtin_x_hide_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("x-hide-tip", &args, 0)?;
-    let Some(host) = ctx.display_host.as_mut() else {
+    let Some(result) = ctx.hide_tooltip_host()? else {
         return Ok(Value::NIL);
     };
-    let hidden = host
-        .hide_tooltip()
-        .map_err(|e| signal("error", vec![Value::string(e)]))?;
+    let hidden = result.map_err(|e| signal("error", vec![Value::string(e)]))?;
     Ok(if hidden { Value::T } else { Value::NIL })
 }

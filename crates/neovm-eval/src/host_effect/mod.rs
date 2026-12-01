@@ -25,6 +25,9 @@ pub mod platform_host;
 pub mod image_host;
 
 #[doc(hidden)]
+pub mod popup_host;
+
+#[doc(hidden)]
 pub mod encoded;
 
 #[doc(hidden)]
