@@ -13,6 +13,9 @@ pub mod selection;
 pub mod display_event;
 
 #[doc(hidden)]
+pub mod frame_host;
+
+#[doc(hidden)]
 pub mod wake;
 
 pub(crate) mod native_outcome;

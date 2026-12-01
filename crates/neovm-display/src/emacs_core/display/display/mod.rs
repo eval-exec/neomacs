@@ -2716,10 +2716,14 @@ pub fn builtin_x_focus_frame(eval: &mut Context, args: Vec<Value>) -> EvalResult
         // activates the frame window (`src/w32term.c:7386`). Selection alone
         // leaves the OS focus where it was, which is what broke `other-frame`.
         let no_activate = args.get(1).is_some_and(|value| value.is_truthy());
-        if let Some(host) = eval.display_host.as_mut() {
-            host.focus_gui_frame(fid, no_activate)
-                .map_err(|message| signal("error", vec![Value::string(message)]))?;
-        }
+        // Where the display host is: main directly, a hosted worker over
+        // the host-service hop (S3b.1 class 2).
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Focus {
+                frame: fid.0,
+                no_activate,
+            },
+        )?;
         Ok(Value::NIL)
     } else {
         Err(x_window_system_frame_error())

@@ -248,6 +248,78 @@ pub enum DisplayEventReply {
     Done,
 }
 
+/// A GUI frame's native-window property change from a Green worker (S3b.1
+/// class 2). The worker updates the Lisp frame model as main does; only
+/// this plain owned request crosses to the owner holding the display host,
+/// which runs the one host method. Frame ids are raw `FrameId` numbers; the
+/// alpha values travel as `f32::to_bits` so the vocabulary stays `Eq`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameHostRequest {
+    Position {
+        frame: u64,
+        x: i32,
+        y: i32,
+    },
+    Undecorated {
+        frame: u64,
+        undecorated: bool,
+    },
+    Fullscreen {
+        frame: u64,
+        fullscreen: FrameFullscreenMode,
+    },
+    Visibility {
+        frame: u64,
+        visibility: FrameVisibilityMode,
+    },
+    ShowChild {
+        frame: u64,
+    },
+    RemoveChild {
+        frame: u64,
+    },
+    Focus {
+        frame: u64,
+        no_activate: bool,
+    },
+    FocusRedirects(Vec<(u64, Option<u64>)>),
+    Alpha {
+        frame: u64,
+        alpha_bits: [u32; 2],
+        limit_bits: u32,
+    },
+    AlphaLowerLimit {
+        limit_bits: u32,
+    },
+}
+
+/// GNU's fullscreen states, mirrored as plain data for the boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameFullscreenMode {
+    Windowed,
+    Fullboth,
+    Fullscreen,
+    Fullwidth,
+    Fullheight,
+    Maximized,
+}
+
+/// GNU's frame visibility states, mirrored as plain data for the boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameVisibilityMode {
+    Visible,
+    Iconified,
+    Invisible,
+}
+
+/// The host's answer: done, or the host's error message, which the caller
+/// signals as `(error MESSAGE)` exactly as the direct body does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameHostReply {
+    Done,
+    HostError(String),
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -266,6 +338,10 @@ pub enum OwnedNativeData {
     DisplayEventRequest(DisplayEventRequest),
     /// Its reply.
     DisplayEventReply(DisplayEventReply),
+    /// A frame native-window change (S3b.1 class 2).
+    FrameHostRequest(FrameHostRequest),
+    /// Its reply.
+    FrameHostReply(FrameHostReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

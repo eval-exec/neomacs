@@ -142,6 +142,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 class 2: only the host method runs here.
+                    OwnedNativeData::FrameHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::FrameHostReply(
+                                crate::emacs_core::eval::frame_host::perform_frame_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }

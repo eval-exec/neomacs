@@ -145,10 +145,17 @@ pub fn sync_gui_frame_focus_redirects(
                 .then_some((id, frame.focus_frame.as_frame_id().map(FrameId)))
         })
         .collect();
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_gui_frame_focus_redirects(redirects)
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
-    }
+    // Where the display host is: main directly, a hosted worker over the
+    // host-service hop (S3b.1 class 2).
+    let redirects: Vec<(FrameId, Option<FrameId>)> = redirects;
+    eval.frame_host(
+        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::FocusRedirects(
+            redirects
+                .into_iter()
+                .map(|(frame, target)| (frame.0, target.map(|target| target.0)))
+                .collect(),
+        ),
+    )?;
     Ok(Value::NIL)
 }
 
@@ -165,10 +172,13 @@ pub(crate) fn sync_gui_frame_alpha(
         eval.builtin_var_value(intern("frame-alpha-lower-limit"))
             .unwrap_or(Value::fixnum(20)),
     );
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_gui_frame_alpha(frame, alpha, limit)
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
-    }
+    eval.frame_host(
+        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Alpha {
+            frame: frame.0,
+            alpha_bits: alpha.map(f32::to_bits),
+            limit_bits: limit.to_bits(),
+        },
+    )?;
     Ok(Value::NIL)
 }
 
@@ -1512,10 +1522,9 @@ fn move_gui_frame_window(
     let Some((x, y)) = absolute_window_position(left, top) else {
         return Ok(());
     };
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_gui_frame_position(fid, x, y)
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
-    }
+    eval.frame_host(
+        neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Position { frame: fid.0, x, y },
+    )?;
     Ok(())
 }
 
@@ -2597,10 +2606,11 @@ pub fn builtin_modify_frame_parameters(
                                     frame.effective_window_system().is_some()
                                         && frame.parent_frame.as_frame_id().is_none()
                                 });
-                            if is_top_level_gui && let Some(host) = eval.display_host.as_mut() {
-                                host.set_gui_frame_undecorated(fid, undecorated).map_err(
-                                    |message| signal("error", vec![Value::string(message)]),
-                                )?;
+                            if is_top_level_gui {
+                                eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Undecorated {
+                                    frame: fid.0,
+                                    undecorated,
+                                })?;
                             }
                         }
                         FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
@@ -2633,10 +2643,11 @@ pub fn builtin_modify_frame_parameters(
                                         frame.effective_window_system().is_some()
                                             && frame.parent_frame.as_frame_id().is_none()
                                     });
-                                if is_top_level_gui && let Some(host) = eval.display_host.as_mut() {
-                                    host.set_gui_frame_fullscreen(fid, fullscreen).map_err(
-                                        |message| signal("error", vec![Value::string(message)]),
-                                    )?;
+                                if is_top_level_gui {
+                                    eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
+                                        frame: fid.0,
+                                        fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
+                                    })?;
                                 }
                             }
                         }
@@ -3241,17 +3252,18 @@ pub(crate) fn set_frame_visibility(
     }
 
     if is_gui_child_frame {
-        if let Some(host) = eval.display_host.as_mut() {
-            if visibility.is_visible() {
-                host.show_gui_child_frame(fid)
-            } else {
-                host.remove_gui_child_frame(fid)
-            }
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
-        }
-    } else if is_gui_frame && let Some(host) = eval.display_host.as_mut() {
-        host.set_gui_frame_visibility(fid, visibility)
-            .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        eval.frame_host(if visibility.is_visible() {
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::ShowChild { frame: fid.0 }
+        } else {
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::RemoveChild { frame: fid.0 }
+        })?;
+    } else if is_gui_frame {
+        eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Visibility {
+                frame: fid.0,
+                visibility: neovm_eval::emacs_core::eval::frame_host::visibility_mode(visibility),
+            },
+        )?;
     }
 
     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {

@@ -30,6 +30,8 @@ mod core_hook_defaults;
 
 #[path = "body_geometry_test.rs"]
 mod body_geometry_test;
+#[path = "frame_host_route_test.rs"]
+mod frame_host_route_test;
 #[path = "frame_position_test.rs"]
 mod frame_position_test;
 #[path = "frame_resize_test.rs"]

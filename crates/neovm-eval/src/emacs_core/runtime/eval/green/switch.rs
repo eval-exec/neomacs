@@ -71,35 +71,41 @@ fn decode_selection_settlement(
     }
 }
 
-/// A display-event request's terminal (S3b.1 class 8), decoded on the
-/// requesting owner.
-enum DisplayEventTerminal {
-    Reply(crate::host_effect::display_event::DisplayEventReply),
+/// A typed host request's terminal (S3b.1 classes 8 and 2), decoded on the
+/// requesting owner. `Reply` carries the family's reply payload; the family
+/// entry checks its variant.
+enum TypedHostTerminal {
+    Reply(OwnedNativeData),
     Interrupted(CancelReason),
     HostClosed,
 }
 
-fn decode_display_event_settlement(
+fn decode_typed_host_settlement(
     _owner: &RestoredHostOwner<'_>,
     settlement: &NativeSettlement,
-) -> Result<DisplayEventTerminal, Flow> {
+) -> Result<TypedHostTerminal, Flow> {
     let outcome = match settlement {
         NativeSettlement::Completed(outcome) => outcome,
         NativeSettlement::CompletedAfterCancellation { outcome, .. } => outcome,
     };
     match outcome {
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::DisplayEventReply(reply))) => {
-            Ok(DisplayEventTerminal::Reply(*reply))
+            Ok(TypedHostTerminal::Reply(
+                OwnedNativeData::DisplayEventReply(*reply),
+            ))
         }
-        NativeOutcome::Interrupted(reason) => Ok(DisplayEventTerminal::Interrupted(*reason)),
-        NativeOutcome::HostClosed => Ok(DisplayEventTerminal::HostClosed),
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::FrameHostReply(reply))) => Ok(
+            TypedHostTerminal::Reply(OwnedNativeData::FrameHostReply(reply.clone())),
+        ),
+        NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
+        NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
             tracing::error!(
                 ?other,
-                "display-event settlement carried a foreign native payload"
+                "typed host settlement carried a foreign native payload"
             );
             Err(selection_internal_error(
-                "display-event settlement payload does not match the request",
+                "typed host settlement payload does not match the request",
             ))
         }
     }
@@ -830,42 +836,37 @@ impl Context {
         }
     }
 
-    /// Route the host half of a host-affine frontend event from a non-main
-    /// owner to the main owner (S3b.1 class 8). Plain data crosses; no Lisp
-    /// value, root or Context. Any terminal other than a reply is a Flow
-    /// (the caller puts the event back at the head of the queue).
+    /// Route one typed host request (S3b.1 classes 8 and 2) from a non-main
+    /// owner to the main owner and return the family's reply payload. Plain
+    /// data crosses; no Lisp value, root or Context. Any terminal other than
+    /// a reply is a Flow; HOST_CLOSED is the family's message for that one.
     #[cold]
-    pub(crate) fn green_host_display_event(
+    pub(crate) fn green_host_typed(
         &mut self,
-        request: crate::host_effect::display_event::DisplayEventRequest,
-    ) -> Result<crate::host_effect::display_event::DisplayEventReply, Flow> {
+        request: OwnedNativeData,
+        host_closed: &'static str,
+    ) -> Result<OwnedNativeData, Flow> {
         // SAFETY: as `green_host_selection`: no Lisp value crosses, this
         // owner holds the Baton and the sole mutator, and the extent
         // publishes no roots.
         let call = match unsafe { self.green_prepare_host_call(&[]) } {
             Ok(call) => call,
             Err(error) => {
-                tracing::error!(?error, "display-event host request was not prepared");
+                tracing::error!(?error, "typed host request was not prepared");
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(error.to_string())],
                 ));
             }
         };
-        let turn = self.green_host_call_turn(
-            call,
-            OwnedNativeData::DisplayEventRequest(request),
-            decode_display_event_settlement,
-        )?;
+        let turn = self.green_host_call_turn(call, request, decode_typed_host_settlement)?;
         match turn {
-            HostOwnerTurn::Final(DisplayEventTerminal::Reply(reply)) => Ok(reply),
-            HostOwnerTurn::Final(DisplayEventTerminal::HostClosed) => Err(signal(
+            HostOwnerTurn::Final(TypedHostTerminal::Reply(reply)) => Ok(reply),
+            HostOwnerTurn::Final(TypedHostTerminal::HostClosed) => Err(signal(
                 LispCondition::Error,
-                vec![Value::string(
-                    "Display host is closed; the display event was kept for the next reader",
-                )],
+                vec![Value::string(host_closed)],
             )),
-            HostOwnerTurn::Final(DisplayEventTerminal::Interrupted(reason)) => match reason {
+            HostOwnerTurn::Final(TypedHostTerminal::Interrupted(reason)) => match reason {
                 CancelReason::TargetSignal => {
                     let key = self.green_key().expect("a routed owner is seated");
                     self.green_raise_pending_signal(key)?;
@@ -884,9 +885,43 @@ impl Context {
                 )),
             },
             HostOwnerTurn::NeedOwner(_) => {
-                tracing::error!("a display-event host request produced an owner step");
+                tracing::error!("a typed host request produced an owner step");
                 std::process::abort()
             }
+        }
+    }
+
+    /// Route the host half of a host-affine frontend event (S3b.1 class 8).
+    #[cold]
+    pub(crate) fn green_host_display_event(
+        &mut self,
+        request: crate::host_effect::display_event::DisplayEventRequest,
+    ) -> Result<crate::host_effect::display_event::DisplayEventReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::DisplayEventRequest(request),
+            "Display host is closed; the display event was kept for the next reader",
+        )? {
+            OwnedNativeData::DisplayEventReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "display-event reply does not match its request",
+            )),
+        }
+    }
+
+    /// Route a GUI frame native-window change (S3b.1 class 2).
+    #[cold]
+    pub(crate) fn green_host_frame(
+        &mut self,
+        request: crate::host_effect::frame_host::FrameHostRequest,
+    ) -> Result<crate::host_effect::frame_host::FrameHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::FrameHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::FrameHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "frame host reply does not match its request",
+            )),
         }
     }
 

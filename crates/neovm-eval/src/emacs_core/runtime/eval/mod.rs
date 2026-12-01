@@ -7623,6 +7623,8 @@ pub mod case_tables;
 pub(crate) mod display_event_host;
 pub mod display_query_hooks;
 pub mod font_shape;
+#[doc(hidden)]
+pub mod frame_host;
 pub(crate) mod frontend_seams;
 pub use frontend_seams::{RedisplayOutcome, redisplay_painting};
 #[cfg(any(test, feature = "test-support"))]
