@@ -81,40 +81,56 @@ pub(crate) struct DisplayRowFace {
 pub(crate) struct DisplayRowFaceMetrics {
     char_width_px: f32,
     ascent_px: f32,
-    descent_px: i32,
+    /// Exact non-negative descent in logical pixels. Keeping `descent_px` in
+    /// `f32` alongside `ascent_px` prevents fractional ascents (such as
+    /// `font_size * 0.8` or fractional font metrics) from double-counting
+    /// `frac(ascent_px)` when `ceil(row_height - ascent_px)` is added back to
+    /// `ascent_px` (`ascent + ceil(H - ascent) = H + frac(ascent) -> ceil = H + 1`),
+    /// which otherwise inflated chrome rows by +1px per distinct face and forced
+    /// a second `mode-line-format` / `header-line-format` / `tab-line-format`
+    /// evaluation per redisplay.
+    descent_px: f32,
 }
 
 impl DisplayRowFaceMetrics {
-    pub(crate) fn new(char_width_px: f32, ascent_px: f32, descent_px: i32) -> Self {
+    pub(crate) fn new(char_width_px: f32, ascent_px: f32, descent_px: f32) -> Self {
         Self {
             char_width_px,
             ascent_px,
-            descent_px,
+            descent_px: descent_px.max(0.0),
         }
     }
 
     pub(crate) fn from_resolved(face: &ResolvedFace) -> Self {
         let descent_px = if face.font_line_height > 0.0 && face.font_ascent > 0.0 {
-            (face.font_line_height - face.font_ascent).max(0.0).ceil() as i32
+            (face.font_line_height - face.font_ascent).max(0.0)
         } else {
-            0
+            0.0
         };
         Self::new(face.measured_char_width_px(), face.font_ascent, descent_px)
     }
 
     pub(crate) fn from_font_metrics(metrics: FontMetrics) -> Self {
-        Self::new(
-            metrics.char_width,
-            metrics.ascent,
-            metrics.descent.max(0.0).ceil() as i32,
-        )
+        Self::new(metrics.char_width, metrics.ascent, metrics.descent.max(0.0))
     }
 
     pub(crate) fn ascent_px(self) -> f32 {
         self.ascent_px
     }
 
+    /// Integer descent for protocol `Face::font_descent`, paired with
+    /// `font_ascent = ascent_px.max(0.0).floor() as i32` so
+    /// `font_ascent + font_descent == (ascent_px + descent_px).ceil()`.
     pub(crate) fn descent_px(self) -> i32 {
+        if self.descent_px <= 0.0 {
+            return 0;
+        }
+        let ascent = self.ascent_px.max(0.0);
+        let total = (ascent + self.descent_px).ceil();
+        (total - ascent.floor()).max(0.0) as i32
+    }
+
+    pub(crate) fn descent_px_f32(self) -> f32 {
         self.descent_px
     }
 
@@ -126,12 +142,12 @@ impl DisplayRowFaceMetrics {
         self.ascent_px = ascent_px;
     }
 
-    pub(crate) fn set_descent_px(&mut self, descent_px: i32) {
-        self.descent_px = descent_px;
+    pub(crate) fn set_descent_px(&mut self, descent_px: f32) {
+        self.descent_px = descent_px.max(0.0);
     }
 
     pub(crate) fn line_height_px(self) -> f32 {
-        (self.ascent_px + self.descent_px as f32).max(1.0)
+        (self.ascent_px + self.descent_px).max(1.0)
     }
 
     pub(crate) fn has_char_width(self, fallback_char_width: f32) -> bool {
@@ -536,7 +552,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
     ) {
         let needs_metrics = !face.has_char_width(fallback_char_width)
             || face.metrics.ascent_px() <= 0.0
-            || face.metrics.descent_px() <= 0;
+            || face.metrics.descent_px_f32() <= 0.0;
 
         if needs_metrics && let Some(metrics) = self.measured_font_metrics_for_face(face) {
             if !face.has_char_width(fallback_char_width) {
@@ -545,9 +561,8 @@ impl<'a> DisplayRowFaceRealizer<'a> {
             if face.metrics.ascent_px() <= 0.0 && metrics.ascent > 0.0 {
                 face.metrics.set_ascent_px(metrics.ascent);
             }
-            if face.metrics.descent_px() <= 0 && metrics.descent > 0.0 {
-                face.metrics
-                    .set_descent_px(metrics.descent.max(0.0).ceil() as i32);
+            if face.metrics.descent_px_f32() <= 0.0 && metrics.descent > 0.0 {
+                face.metrics.set_descent_px(metrics.descent.max(0.0));
             }
         }
 
@@ -555,9 +570,9 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         if face.metrics.ascent_px() <= 0.0 {
             face.metrics.set_ascent_px(fallback_ascent.max(1.0));
         }
-        if face.metrics.descent_px() <= 0 && row_height > face.metrics.ascent_px() {
+        if face.metrics.descent_px_f32() <= 0.0 && row_height > face.metrics.ascent_px() {
             face.metrics
-                .set_descent_px((row_height - face.metrics.ascent_px()).max(0.0).ceil() as i32);
+                .set_descent_px((row_height - face.metrics.ascent_px()).max(0.0));
         }
     }
 }

@@ -4827,3 +4827,55 @@ fn buffer_align_to_center_measures_from_the_text_area_not_the_window_edge() {
         );
     }
 }
+
+#[test]
+fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
+    let mut no_metrics = None;
+    let mut realizer = DisplayRowFaceRealizer::new(&mut no_metrics);
+    let mut base_face = crate::neovm_bridge::ResolvedFace::default();
+    base_face.font_size = 14.0;
+    let mut bold_face = base_face.clone();
+    bold_face.font_weight = 700;
+
+    // Fractional fallback ascent (14.0 * 0.8 = 11.2) on an integer 17px row:
+    // base face and nested bold face must both keep 17.0px rather than
+    // double-counting the fractional ascent into 18px -> 19px.
+    let frame_fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 17.0, 11.2);
+    let row_metrics = realizer.row_metrics_for_face(&base_face, frame_fallback);
+    assert_eq!(
+        row_metrics.row_height(),
+        17.0,
+        "base face must not inflate 17.0px row height with fractional fallback ascent"
+    );
+    let nested_bold = realizer.realize_face(
+        FaceId::new(22),
+        &bold_face,
+        row_metrics.char_width(),
+        row_metrics.ascent(),
+        row_metrics.row_height(),
+    );
+    assert_eq!(
+        nested_bold.metrics.line_height_px().ceil(),
+        17.0,
+        "nested bold face must not inflate row height on a second pass"
+    );
+    let rendered = nested_bold.render_face();
+    assert_eq!(
+        rendered.font_ascent + rendered.font_descent,
+        17,
+        "protocol integer font_ascent + font_descent must match line_height_px().ceil()"
+    );
+
+    // Real FontMetrics with fractional ascent/descent summing to 16.5px (ceil 17px)
+    // must likewise stay 17px rather than inflating to 18px.
+    let fractional = crate::font::metrics::FontMetrics {
+        ascent: 13.3,
+        descent: 3.2,
+        line_height: 16.5,
+        char_width: 8.0,
+        space_width: 8.0,
+    };
+    let fm = crate::display_row::face_state::DisplayRowFaceMetrics::from_font_metrics(fractional);
+    assert_eq!(fm.line_height_px().ceil(), 17.0);
+    assert_eq!(fm.ascent_px() as i32 + fm.descent_px(), 17);
+}

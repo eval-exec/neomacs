@@ -2637,7 +2637,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         font_ascent: if is_window_system {
             default_font_ascent
                 .filter(|ascent| *ascent > 0.0)
-                .unwrap_or(frame.font_pixel_size * 0.8)
+                .unwrap_or_else(|| (frame.font_pixel_size * 0.8).round())
         } else {
             // GNU terminal redisplay has no font object here.  Stretch
             // glyphs and ordinary rows use one terminal cell, not the

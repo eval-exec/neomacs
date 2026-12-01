@@ -444,14 +444,10 @@ fn position_prefixes_reposition_complete_rows_with_variable_heights_and_overlays
                 "pixels={pixels}, {decoration}"
             );
         }
-        if decoration.contains("line-height") {
-            assert_eq!(reused, 0, "fractional noncontiguous rows were translated");
-        } else {
-            assert!(
-                reused > 0,
-                "complete target prefix was walked again: {decoration}"
-            );
-        }
+        assert!(
+            reused > 0,
+            "complete target prefix was walked again: {decoration}"
+        );
         // Crossing the first-row edge requires a fresh canonical observation.
         eval.eval_str("(set-window-vscroll nil 80 t t)").unwrap();
         probe::reset();
@@ -3709,16 +3705,10 @@ fn pixel_only_queries_reuse_rows_when_point_is_outside_the_viewport() {
                 "{decoration} pixels={pixels}"
             );
         }
-        if decoration.contains("line-height") {
-            // Fractional line heights round adjacent rows differently; the
-            // unchanged-row placement guard intentionally stays conservative.
-            assert_eq!(reused, 0, "noncontiguous rows reused: {decoration}");
-        } else {
-            assert!(
-                reused > 0,
-                "unchanged cursorless rows walked again: {decoration}"
-            );
-        }
+        assert!(
+            reused > 0,
+            "unchanged cursorless rows walked again: {decoration}"
+        );
         for change in [
             "(goto-char 1001)",
             "(put-text-property 1 8 'face '(:height 175))",

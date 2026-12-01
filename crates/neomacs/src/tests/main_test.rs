@@ -10837,3 +10837,118 @@ fn r5_main_redisplay_returns_while_a_worker_pass_is_parked_in_fontification() {
         "the worker's parked pass completed on its own thread"
     );
 }
+
+#[test]
+fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout() {
+    for (cosmic, use_gnu) in [(false, false), (false, true), (true, false), (true, true)] {
+        let _policy = if use_gnu {
+            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
+        } else {
+            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+            .expect("cached bootstrap evaluator");
+        eval.set_variable("noninteractive", Value::NIL);
+        let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+        let frame_id = eval
+            .frame_manager()
+            .selected_frame()
+            .expect("selected frame")
+            .id;
+        eval.frame_manager_mut().get_mut(frame_id).unwrap().initial = false;
+        if cosmic {
+            super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
+        }
+        eval.install_frontend_redisplay(move |eval| {
+            super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+                if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                    eval,
+                    frame_id,
+                    super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+                ) {
+                    let _ = display.activate(eval);
+                }
+            })
+        });
+        let res = eval
+            .eval_str(
+                r#"(progn
+                     (redisplay t) (redisplay t)
+                     (defvar c-ml 0)
+                     (defvar c-hl 0)
+                     (defvar c-tl 0)
+                     (let ((out nil))
+                       ;; 1. Default *scratch* mode-line (contains bold mode-line-buffer-id)
+                       ;;    replaced by plain :eval mode-line: must evaluate once.
+                       (setq c-ml 0)
+                       (setq-default mode-line-format '((:eval (progn (setq c-ml (1+ c-ml)) "ML"))))
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (push (list 'default-to-ml c-ml (length (window-list nil 'never))) out)
+
+                       ;; 2. nil -> :eval for mode-line, header-line, tab-line: each once.
+                       (setq-default mode-line-format nil header-line-format nil tab-line-format nil)
+                       (redisplay t)
+                       (setq c-ml 0 c-hl 0 c-tl 0)
+                       (setq-default mode-line-format '((:eval (progn (setq c-ml (1+ c-ml)) "ML")))
+                                     header-line-format '((:eval (progn (setq c-hl (1+ c-hl)) "HL")))
+                                     tab-line-format '((:eval (progn (setq c-tl (1+ c-tl)) "TL"))))
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (push (list 'nil-to-all c-ml c-hl c-tl) out)
+
+                       ;; 3. Bold header/tab-line -> plain :eval: each once.
+                       (setq-default header-line-format (propertize "BOLD" 'face 'bold)
+                                     tab-line-format (propertize "BOLD" 'face 'bold))
+                       (redisplay t)
+                       (setq c-hl 0 c-tl 0)
+                       (setq-default header-line-format '((:eval (progn (setq c-hl (1+ c-hl)) "HL")))
+                                     tab-line-format '((:eval (progn (setq c-tl (1+ c-tl)) "TL"))))
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (push (list 'bold-to-plain c-hl c-tl) out)
+
+                       ;; 4. Idle redisplay: zero evaluations.
+                       (setq c-ml 0 c-hl 0 c-tl 0)
+                       (redisplay t)
+                       (push (list 'idle c-ml c-hl c-tl) out)
+
+                       ;; 5. Buffer edit: one evaluation each.
+                       (setq c-ml 0 c-hl 0 c-tl 0)
+                       (insert "x")
+                       (redisplay t)
+                       (push (list 'edit c-ml c-hl c-tl) out)
+
+                       ;; 6. Split window (2 windows): two evaluations each.
+                       (split-window)
+                       (redisplay t)
+                       (setq c-ml 0 c-hl 0 c-tl 0)
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (push (list 'split c-ml c-hl c-tl (length (window-list nil 'never))) out)
+
+                       (nreverse out)))"#,
+            )
+            .expect("eval");
+        assert_eq!(
+            print_value_with_eval(&eval, &res),
+            "((default-to-ml 1 1) (nil-to-all 1 1 1) (bold-to-plain 1 1) (idle 0 0 0) (edit 1 1 1) (split 2 2 2 2))",
+            "cosmic={cosmic} use_gnu={use_gnu}"
+        );
+
+        // Class audit: `frame-title-format` evaluates once per `sync_live_gui_frame_titles`.
+        eval.eval_str(
+            r#"(progn
+                 (defvar c-ft 0)
+                 (setq c-ft 0
+                       frame-title-format '((:eval (progn (setq c-ft (1+ c-ft)) "FT")))))"#,
+        )
+        .expect("install frame-title-format");
+        sync_live_gui_frame_titles(&mut eval);
+        assert_eq!(
+            eval.eval_str("c-ft").expect("c-ft").as_fixnum(),
+            Some(1),
+            "cosmic={cosmic} use_gnu={use_gnu}: frame-title-format must evaluate once per title sync"
+        );
+    }
+}

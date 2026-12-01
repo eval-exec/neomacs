@@ -296,6 +296,67 @@ const CASES: &[RetryOracleCase] = &[
           :f1-live (and (frame-live-p f1) t)
           :f2-live (and (frame-live-p f2) t))))"#,
     },
+    RetryOracleCase {
+        name: "warm-chrome-eval-once-per-redisplay",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (redisplay t)
+  (redisplay t)
+  (defvar c-ml 0)
+  (defvar c-hl 0)
+  (defvar c-tl 0)
+  (let ((out nil))
+    ;; 1. Default *scratch* mode-line -> plain :eval mode-line (once).
+    (setq c-ml 0)
+    (setq-default mode-line-format '((:eval (progn (setq c-ml (1+ c-ml)) "ML"))))
+    (force-mode-line-update t)
+    (redisplay t)
+    (push (list 'default-to-ml c-ml (length (window-list nil 'never))) out)
+
+    ;; 2. nil -> :eval for mode-line, header-line, tab-line (once each).
+    (setq-default mode-line-format nil header-line-format nil tab-line-format nil)
+    (redisplay t)
+    (setq c-ml 0 c-hl 0 c-tl 0)
+    (setq-default mode-line-format '((:eval (progn (setq c-ml (1+ c-ml)) "ML")))
+                  header-line-format '((:eval (progn (setq c-hl (1+ c-hl)) "HL")))
+                  tab-line-format '((:eval (progn (setq c-tl (1+ c-tl)) "TL"))))
+    (force-mode-line-update t)
+    (redisplay t)
+    (push (list 'nil-to-all c-ml c-hl c-tl) out)
+
+    ;; 3. Bold header/tab-line -> plain :eval (once each).
+    (setq-default header-line-format (propertize "BOLD" 'face 'bold)
+                  tab-line-format (propertize "BOLD" 'face 'bold))
+    (redisplay t)
+    (setq c-hl 0 c-tl 0)
+    (setq-default header-line-format '((:eval (progn (setq c-hl (1+ c-hl)) "HL")))
+                  tab-line-format '((:eval (progn (setq c-tl (1+ c-tl)) "TL"))))
+    (force-mode-line-update t)
+    (redisplay t)
+    (push (list 'bold-to-plain c-hl c-tl) out)
+
+    ;; 4. Idle redisplay (zero each).
+    (setq c-ml 0 c-hl 0 c-tl 0)
+    (redisplay t)
+    (push (list 'idle c-ml c-hl c-tl) out)
+
+    ;; 5. Buffer edit (once each).
+    (setq c-ml 0 c-hl 0 c-tl 0)
+    (insert "x")
+    (redisplay t)
+    (push (list 'edit c-ml c-hl c-tl) out)
+
+    ;; 6. Split window (twice each).
+    (split-window)
+    (redisplay t)
+    (setq c-ml 0 c-hl 0 c-tl 0)
+    (force-mode-line-update t)
+    (redisplay t)
+    (push (list 'split c-ml c-hl c-tl (length (window-list nil 'never))) out)
+
+    (nreverse out)))"#,
+    },
 ];
 
 fn run_case(
