@@ -33,11 +33,10 @@ fn publish_visual_config(
     if let Some(host) = eval.display_host.as_mut() {
         host.set_visual_config(updated.clone())
             .map_err(|error| effect_error(function, error))?;
-    } else if eval.is_hosted_green_worker() {
-        return Err(effect_error(
-            function,
-            "no GUI display host in this session",
-        ));
+    } else if eval.has_frame_host_route() {
+        let request = neovm_eval::emacs_core::eval::frame_host::set_visual_config_request(&updated)
+            .map_err(|error| effect_error(function, error))?;
+        eval.frame_host_for_function(function, request)?;
     }
     eval.set_visual_config(updated);
     Ok(Value::NIL)

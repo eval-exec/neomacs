@@ -16,13 +16,6 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{EvalResult, Flow, expect_args, signal};
 use neovm_value::value::Value;
 
-fn chrome_error(function: &str, message: impl std::fmt::Display) -> Flow {
-    signal(
-        "error",
-        vec![Value::string(format!("{function}: {message}"))],
-    )
-}
-
 fn number_argument(value: Value) -> Result<f32, Flow> {
     value
         .as_number_f64()
@@ -36,15 +29,10 @@ fn number_argument(value: Value) -> Result<f32, Flow> {
 fn set_scroll_indicators(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("neomacs-set-scroll-indicators", &args, 1)?;
     let enabled = !args[0].is_nil();
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_scroll_indicators(enabled)
-            .map_err(|message| chrome_error("neomacs-set-scroll-indicators", message))?;
-    } else if eval.is_hosted_green_worker() {
-        return Err(chrome_error(
-            "neomacs-set-scroll-indicators",
-            "no GUI display host in this session",
-        ));
-    }
+    eval.frame_host_for_function(
+        "neomacs-set-scroll-indicators",
+        neovm_eval::emacs_core::eval::frame_host::set_scroll_indicators_request(enabled),
+    )?;
     Ok(Value::NIL)
 }
 
@@ -54,14 +42,12 @@ fn set_extra_spacing(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("neomacs-set-extra-spacing", &args, 2)?;
     let line_spacing = number_argument(args[0])?;
     let letter_spacing = number_argument(args[1])?;
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_extra_spacing(line_spacing, letter_spacing)
-            .map_err(|message| chrome_error("neomacs-set-extra-spacing", message))?;
-    } else if eval.is_hosted_green_worker() {
-        return Err(chrome_error(
-            "neomacs-set-extra-spacing",
-            "no GUI display host in this session",
-        ));
-    }
+    eval.frame_host_for_function(
+        "neomacs-set-extra-spacing",
+        neovm_eval::emacs_core::eval::frame_host::set_extra_spacing_request(
+            line_spacing,
+            letter_spacing,
+        ),
+    )?;
     Ok(Value::NIL)
 }

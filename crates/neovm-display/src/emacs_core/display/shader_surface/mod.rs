@@ -154,17 +154,13 @@ fn resolve_channel_value(
             .ok_or_else(|| {
                 surface_error("neomacs-surface-create: invalid image spec in :channel0")
             })?;
-            let catalog = eval
-                .display_host
-                .as_ref()
-                .and_then(|host| host.image_catalog())
+            let lookup = eval
+                .image_host_lookup_catalog(request, environment.size_limit())?
+                .flatten()
                 .ok_or_else(|| {
                     surface_error("neomacs-surface-create: no image catalog for :channel0")
                 })?;
-            let image_id = catalog
-                .lookup(request, environment.size_limit())
-                .placement()
-                .image_id();
+            let image_id = lookup.placement().image_id();
             Ok((SurfaceChannelKind::Image, image_id.get()))
         }
         Some("video") => {
@@ -304,10 +300,11 @@ fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         animate,
         fps,
     };
-    let host = eval.display_host.as_ref().ok_or_else(|| {
-        surface_error("neomacs-surface-create: no GUI display host in this session")
-    })?;
-    let id = host.create_shader_surface(request).map_err(surface_error)?;
+    let Some(id) = eval.create_shader_surface_where_hosted(request)? else {
+        return Err(surface_error(
+            "neomacs-surface-create: no GUI display host in this session",
+        ));
+    };
     Ok(Value::make_surface_handle(id))
 }
 
@@ -322,11 +319,21 @@ fn set_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         surface_error("neomacs-surface-set-uniform: ID must be a surface handle or id")
     })?;
     let entry = parse_uniform_entry(Value::cons(args[1], args[2]))?;
-    let host = eval.display_host.as_ref().ok_or_else(|| {
-        surface_error("neomacs-surface-set-uniform: no GUI display host in this session")
-    })?;
-    host.set_shader_surface_uniform(id, &entry.name, entry.value)
-        .map_err(surface_error)?;
+    let outcome = eval.frame_host(
+        neovm_eval::emacs_core::eval::frame_host::set_shader_surface_uniform_request(
+            id,
+            entry.name,
+            entry.value,
+        ),
+    )?;
+    if matches!(
+        outcome,
+        neovm_eval::emacs_core::eval::frame_host::FrameHostOutcome::NoHost
+    ) {
+        return Err(surface_error(
+            "neomacs-surface-set-uniform: no GUI display host in this session",
+        ));
+    }
     Ok(Value::NIL)
 }
 
@@ -340,17 +347,24 @@ fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let id = surface_id_from_value(args[0]).ok_or_else(|| {
         surface_error("neomacs-surface-destroy: ID must be a surface handle or id")
     })?;
-    let host = eval.display_host.as_ref().ok_or_else(|| {
-        surface_error("neomacs-surface-destroy: no GUI display host in this session")
-    })?;
-    host.destroy_shader_surface(id).map_err(surface_error)?;
+    let outcome = eval
+        .frame_host(neovm_eval::emacs_core::eval::frame_host::destroy_shader_surface_request(id))?;
+    if matches!(
+        outcome,
+        neovm_eval::emacs_core::eval::frame_host::FrameHostOutcome::NoHost
+    ) {
+        return Err(surface_error(
+            "neomacs-surface-destroy: no GUI display host in this session",
+        ));
+    }
     Ok(Value::NIL)
 }
 
 /// (neomacs-surface-available-p) — non-nil when a GUI display host that can
-/// render shader surfaces is attached.
+/// render shader surfaces is attached (directly or over the hosted Green
+/// service route).
 fn available(eval: &mut Context, _args: Vec<Value>) -> EvalResult {
-    Ok(Value::bool_val(eval.display_host.is_some()))
+    Ok(Value::bool_val(eval.has_frame_host_route()))
 }
 
 /// (neomacs-frame-shader SOURCE &optional LANGUAGE UNIFORMS)

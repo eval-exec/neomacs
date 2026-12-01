@@ -107,6 +107,34 @@ pub(crate) fn perform_frame_host(
                 Err(message) => FrameHostReply::HostError(message),
             };
         }
+        FrameHostRequest::SetVisualConfig(encoded) => crate::host_effect::encoded::decode(&encoded)
+            .and_then(|config| host.set_visual_config(config)),
+        FrameHostRequest::SetScrollIndicators(enabled) => host.set_scroll_indicators(enabled),
+        FrameHostRequest::SetExtraSpacing {
+            line_spacing_bits,
+            letter_spacing_bits,
+        } => host.set_extra_spacing(
+            f32::from_bits(line_spacing_bits),
+            f32::from_bits(letter_spacing_bits),
+        ),
+        FrameHostRequest::SetModifierPolicy(encoded) => {
+            crate::host_effect::encoded::decode(&encoded)
+                .and_then(|policy| host.set_modifier_policy(policy))
+        }
+        FrameHostRequest::CreateShaderSurface(encoded) => {
+            return match crate::host_effect::encoded::decode(&encoded)
+                .and_then(|request| host.create_shader_surface(request))
+            {
+                Ok(id) => FrameHostReply::SurfaceId(id),
+                Err(message) => FrameHostReply::HostError(message),
+            };
+        }
+        FrameHostRequest::SetShaderSurfaceUniform {
+            id,
+            name,
+            value_bits,
+        } => host.set_shader_surface_uniform(id, &name, value_bits.map(f32::from_bits)),
+        FrameHostRequest::DestroyShaderSurface(id) => host.destroy_shader_surface(id),
     };
     match result {
         Ok(()) => FrameHostReply::Done,
@@ -179,6 +207,51 @@ pub fn set_title_request(
         title_multibyte: title.is_multibyte(),
         title: title.as_bytes().to_vec(),
     }
+}
+
+/// A `VisualConfig` snapshot as a host request (S3b.1 class 7b).
+pub fn set_visual_config_request(
+    config: &neomacs_display_protocol::VisualConfig,
+) -> Result<FrameHostRequest, String> {
+    crate::host_effect::encoded::encode(config).map(FrameHostRequest::SetVisualConfig)
+}
+
+/// Scroll-indicator toggle as a host request (S3b.1 class 7b).
+pub fn set_scroll_indicators_request(enabled: bool) -> FrameHostRequest {
+    FrameHostRequest::SetScrollIndicators(enabled)
+}
+
+/// Extra line/letter spacing as a host request (S3b.1 class 7b).
+pub fn set_extra_spacing_request(line_spacing: f32, letter_spacing: f32) -> FrameHostRequest {
+    FrameHostRequest::SetExtraSpacing {
+        line_spacing_bits: line_spacing.to_bits(),
+        letter_spacing_bits: letter_spacing.to_bits(),
+    }
+}
+
+/// A compiled `ModifierPolicy` as a host request (S3b.1 class 7b).
+pub fn set_modifier_policy_request(
+    policy: &neomacs_display_protocol::ModifierPolicy,
+) -> Result<FrameHostRequest, String> {
+    crate::host_effect::encoded::encode(policy).map(FrameHostRequest::SetModifierPolicy)
+}
+
+/// A shader-surface uniform update as a host request (S3b.1 class 7b).
+pub fn set_shader_surface_uniform_request(
+    id: u32,
+    name: String,
+    value: [f32; 4],
+) -> FrameHostRequest {
+    FrameHostRequest::SetShaderSurfaceUniform {
+        id,
+        name,
+        value_bits: value.map(f32::to_bits),
+    }
+}
+
+/// A shader-surface destruction as a host request (S3b.1 class 7b).
+pub fn destroy_shader_surface_request(id: u32) -> FrameHostRequest {
+    FrameHostRequest::DestroyShaderSurface(id)
 }
 
 /// FRAME's size HINTS as a host request (S3b.1 class 3b).
@@ -323,12 +396,78 @@ impl Context {
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
-            FrameHostReply::Admitted(_) | FrameHostReply::Pending(_) | FrameHostReply::Size(_) => {
-                Err(signal(
-                    "error",
-                    vec![Value::string("unexpected frame host reply")],
-                ))
+            FrameHostReply::Admitted(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_)
+            | FrameHostReply::SurfaceId(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
+    /// Like [`Self::frame_host`], prefixing any host refusal with
+    /// `"FUNCTION: "` to match Neomacs setter error formatting (S3b.1 class 7b).
+    pub fn frame_host_for_function(
+        &mut self,
+        function: &str,
+        request: FrameHostRequest,
+    ) -> Result<FrameHostOutcome, Flow> {
+        let reply = if let Some(host) = self.display_host.as_deref_mut() {
+            perform_frame_host(host, request)
+        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
+            self.green_host_frame(request)?
+        } else {
+            return Ok(FrameHostOutcome::NoHost);
+        };
+        match reply {
+            FrameHostReply::Done => Ok(FrameHostOutcome::Ran),
+            FrameHostReply::HostError(message) => Err(signal(
+                "error",
+                vec![Value::string(format!("{function}: {message}"))],
+            )),
+            FrameHostReply::Admitted(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_)
+            | FrameHostReply::SurfaceId(_) => Err(signal(
+                "error",
+                vec![Value::string(format!(
+                    "{function}: unexpected frame host reply"
+                ))],
+            )),
+        }
+    }
+
+    /// Create a shader surface wherever the display host lives (S3b.1 class
+    /// 7b). Returns `Ok(None)` when unhosted; a host refusal propagates as
+    /// `(error MESSAGE)` verbatim (preserving naga diagnostics).
+    pub fn create_shader_surface_where_hosted(
+        &mut self,
+        request: super::ShaderSurfaceCreateRequest,
+    ) -> Result<Option<u32>, Flow> {
+        if let Some(host) = self.display_host.as_deref() {
+            return host
+                .create_shader_surface(request)
+                .map(Some)
+                .map_err(|message| signal("error", vec![Value::string(message)]));
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(None);
+        }
+        let encoded = crate::host_effect::encoded::encode(&request)
+            .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        match self.green_host_frame(FrameHostRequest::CreateShaderSurface(encoded))? {
+            FrameHostReply::SurfaceId(id) => Ok(Some(id)),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
             }
+            FrameHostReply::Done
+            | FrameHostReply::Admitted(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
         }
     }
 
@@ -448,7 +587,10 @@ impl Context {
                 }
                 FrameHostReply::Admitted(None) => ConnectionAdmission::NoConnection,
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
-                FrameHostReply::Done | FrameHostReply::Pending(_) | FrameHostReply::Size(_) => {
+                FrameHostReply::Done
+                | FrameHostReply::Pending(_)
+                | FrameHostReply::Size(_)
+                | FrameHostReply::SurfaceId(_) => {
                     ConnectionAdmission::Refused("unexpected frame host reply".to_owned())
                 }
             },

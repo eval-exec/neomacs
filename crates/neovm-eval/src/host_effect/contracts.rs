@@ -330,6 +330,35 @@ pub enum FrameHostRequest {
     OpeningFramePending,
     /// The host's primary window size, if it has one.
     PrimaryWindowSize,
+    /// `neomacs--effect-set` / `neomacs--effects-apply`: publish the updated
+    /// renderer `VisualConfig` snapshot to the display host (S3b.1 class 7b).
+    SetVisualConfig(Encoded<VisualConfigPayload>),
+    /// `neomacs-set-scroll-indicators`: toggle renderer scroll indicators
+    /// (S3b.1 class 7b).
+    SetScrollIndicators(bool),
+    /// `neomacs-set-extra-spacing`: set renderer extra line/letter spacing
+    /// (`f32::to_bits`, S3b.1 class 7b).
+    SetExtraSpacing {
+        line_spacing_bits: u32,
+        letter_spacing_bits: u32,
+    },
+    /// `neomacs-set-modifier-policy`: publish compiled NS modifier policy
+    /// (S3b.1 class 7b).
+    SetModifierPolicy(Encoded<ModifierPolicyPayload>),
+    /// `neomacs-surface-create`: allocate a GPU shader/pixel surface on the
+    /// display host (S3b.1 class 7b).
+    CreateShaderSurface(Encoded<ShaderSurfaceCreatePayload>),
+    /// `neomacs-surface-set-uniform`: update one uniform slot on a surface
+    /// (`f32::to_bits`, S3b.1 class 7b).
+    SetShaderSurfaceUniform {
+        id: u32,
+        name: String,
+        value_bits: [u32; 4],
+    },
+    /// `neomacs-surface-destroy`: free a surface's GPU objects on the display
+    /// host (e.g. from `neomacs-surface-attach`'s `kill-buffer-hook`, S3b.1
+    /// class 7b).
+    DestroyShaderSurface(u32),
 }
 
 impl FrameHostRequest {
@@ -341,6 +370,7 @@ impl FrameHostRequest {
                 | Self::Destroy { .. }
                 | Self::RemoveChild { .. }
                 | Self::FocusRedirects(_)
+                | Self::DestroyShaderSurface(_)
         )
     }
 }
@@ -394,6 +424,8 @@ pub enum FrameHostReply {
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).
     Size(Option<(u32, u32)>),
+    /// The answer to `CreateShaderSurface`: allocated surface id.
+    SurfaceId(u32),
     HostError(String),
 }
 
@@ -524,6 +556,18 @@ pub enum PopupMenuRequestPayload {}
 /// Marker: an `Encoded` tooltip presentation request (S3b.1 class 5).
 #[derive(Debug)]
 pub enum ShowTooltipRequestPayload {}
+
+/// Marker: an `Encoded` `VisualConfig` snapshot (S3b.1 class 7b).
+#[derive(Debug)]
+pub enum VisualConfigPayload {}
+
+/// Marker: an `Encoded` `ModifierPolicy` snapshot (S3b.1 class 7b).
+#[derive(Debug)]
+pub enum ModifierPolicyPayload {}
+
+/// Marker: an `Encoded` `ShaderSurfaceCreateRequest` (S3b.1 class 7b).
+#[derive(Debug)]
+pub enum ShaderSurfaceCreatePayload {}
 /// One GSUB/GPOS side of an OpenType capability: per script, langsyses
 /// (`None` = default) with their feature tags.
 pub type OtfSideRepr = Vec<(String, Vec<(Option<String>, Vec<String>)>)>;

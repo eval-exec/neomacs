@@ -12,8 +12,9 @@ use super::contracts::{
     EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
     FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
     ImageInvalidationRequestPayload, ImageLookupPayload, ImageResolveRequestPayload,
-    ImageSyncResolutionPayload, ListedFontsPayload, OpenedEntityPayload, PopupMenuRequestPayload,
-    ResolvedFontPayload, ShowTooltipRequestPayload,
+    ImageSyncResolutionPayload, ListedFontsPayload, ModifierPolicyPayload, OpenedEntityPayload,
+    PopupMenuRequestPayload, ResolvedFontPayload, ShaderSurfaceCreatePayload,
+    ShowTooltipRequestPayload, VisualConfigPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -96,6 +97,18 @@ impl EncodedPayload for PopupMenuRequestPayload {
 
 impl EncodedPayload for ShowTooltipRequestPayload {
     type Value = crate::emacs_core::eval::popup_host::ShowTooltipRequestWire;
+}
+
+impl EncodedPayload for VisualConfigPayload {
+    type Value = neomacs_display_protocol::VisualConfig;
+}
+
+impl EncodedPayload for ModifierPolicyPayload {
+    type Value = neomacs_display_protocol::ModifierPolicy;
+}
+
+impl EncodedPayload for ShaderSurfaceCreatePayload {
+    type Value = crate::emacs_core::eval::ShaderSurfaceCreateRequest;
 }
 /// Encode VALUE on the host side. The encoding is checked by decoding it
 /// back: a value JSON cannot carry exactly (a NaN or infinite float, which

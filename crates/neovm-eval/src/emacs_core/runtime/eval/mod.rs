@@ -3025,7 +3025,7 @@ pub struct ResolvedWebKit {
 /// One named user uniform for a shader surface, in slot order
 /// (`docs/display-engine/SHADER_SURFACES.md`). `components` (1..=4) selects
 /// the WGSL accessor type (f32/vec2/vec3/vec4).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShaderSurfaceUniformInit {
     pub name: String,
     pub value: [f32; 4],
@@ -3034,7 +3034,7 @@ pub struct ShaderSurfaceUniformInit {
 
 /// Shader source dialect: native WGSL, or Shadertoy-dialect GLSL
 /// (`void mainImage(out vec4 fragColor, in vec2 fragCoord)`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ShaderSurfaceLanguage {
     Wgsl,
     Glsl,
@@ -3043,7 +3043,7 @@ pub enum ShaderSurfaceLanguage {
 /// Which media cache an `iChannel0` binding samples from
 /// (`docs/display-engine/SHADER_SURFACES.md`): another shader surface, a
 /// decoded image, or a (playing) video's current frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SurfaceChannelKind {
     Surface,
     Image,
@@ -3052,7 +3052,7 @@ pub enum SurfaceChannelKind {
 
 /// Content of a shader surface: user shader source rendered by the
 /// compositor, or raw RGBA8 pixels uploaded once.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ShaderSurfaceContent {
     Shader {
         language: ShaderSurfaceLanguage,
@@ -3066,7 +3066,7 @@ pub enum ShaderSurfaceContent {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShaderSurfaceCreateRequest {
     pub content: ShaderSurfaceContent,
     pub width: u32,
