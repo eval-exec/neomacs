@@ -18,7 +18,8 @@
 #![cfg(target_os = "linux")]
 
 use neomacs_gui_tests::{
-    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, HangCap,
+    ProcessGuiCommandRunner,
 };
 use serde_json::Value;
 use std::{
@@ -26,11 +27,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-fn wait_for(path: &Path, deadline: Instant) -> bool {
-    while Instant::now() < deadline {
+fn wait_for(path: &Path, cap: &HangCap) -> bool {
+    while !cap.is_expired() {
         if path.exists() {
             return true;
         }
@@ -51,21 +52,21 @@ fn xdotool(env: &[(String, String)], args: &[&str]) -> String {
 /// Drive the drag once the fixture is ready: focus the editor's window, press
 /// at (120,40), move in 300 steps to (620,540), release.
 fn drive_drag(env: Vec<(String, String)>, ready: PathBuf, pressed: PathBuf) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    assert!(wait_for(&ready, deadline), "the fixture never became ready");
+    let cap = HangCap::from_secs(30);
+    assert!(wait_for(&ready, &cap), "the fixture never became ready");
     let window = loop {
         let found = xdotool(&env, &["search", "--onlyvisible", "--name", "."]);
         if let Some(id) = found.lines().last() {
             break id.to_owned();
         }
-        assert!(Instant::now() < deadline, "no viewable window");
+        cap.assert_not_expired("no viewable window");
         thread::sleep(Duration::from_millis(50));
     };
     xdotool(&env, &["windowfocus", "--sync", &window]);
     xdotool(&env, &["mousemove", "--window", &window, "110", "40"]);
     xdotool(&env, &["mousemove", "--window", &window, "120", "40"]);
     xdotool(&env, &["mousedown", "1"]);
-    assert!(wait_for(&pressed, deadline), "the drag never started");
+    assert!(wait_for(&pressed, &cap), "the drag never started");
     for i in 1..=300u32 {
         let x = (120 + 500 * i / 300).to_string();
         let y = (40 + 500 * i / 300).to_string();

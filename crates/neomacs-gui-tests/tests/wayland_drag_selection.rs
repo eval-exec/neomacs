@@ -9,6 +9,7 @@
 //!   2. The final selected region preserves both the drag start and the exact
 //!      final pointer endpoint before button release.
 
+use neomacs_gui_tests::{HangCap, unique_nonce};
 use serde_json::Value;
 use std::{
     fs,
@@ -16,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
@@ -94,18 +95,14 @@ impl VirtualPointer {
 }
 
 fn wait_for_json(path: &Path, timeout: Duration) -> Value {
-    let deadline = Instant::now() + timeout;
+    let cap = HangCap::new(timeout);
     loop {
         if let Ok(bytes) = fs::read(path)
             && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
         {
             return value;
         }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {}",
-            path.display()
-        );
+        cap.assert_not_expired(format!("waiting for {}", path.display()));
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -114,12 +111,8 @@ fn wait_for_json(path: &Path, timeout: Duration) -> Value {
 fn wayland_drag_selection_coalesces_motion_burst_and_preserves_final_endpoint() {
     let root = neomacs_infra::workspace_root();
     let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/issue852-wayland-drag-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "tmp/neomacs-gui-tests/issue852-wayland-drag-{}",
+        unique_nonce()
     ));
     fs::create_dir_all(&artifacts).unwrap();
 

@@ -119,13 +119,16 @@ struct CellAssertionPin {
 /// After adding `redisplay_retry_tty_oracle::tty_redisplay_retry_matches_gnu`
 /// (`LispOracleOrProperty` hook-count / retry oracle):
 /// `min_total = 1167, min_text_and_cells = 1004, text_and_face = 2, text_only = 161, blocked_chrome_divergence = 0`.
+/// After classifying the 3 `wrapped_line_recenter_oracle.rs` Lisp window-start
+/// / recenter count oracles (`LispOracleOrProperty`):
+/// `min_total = 1170, min_text_and_cells = 1004, text_and_face = 2, text_only = 164, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1167,
+        min_total: 1170,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 161,
+        text_only: 164,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1116,6 +1119,24 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "busy_lisp_quits_from_raw_cg",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "auxiliary TTY input relay, C-g quit, and post-resize width",
+    },
+    NonCellAllowance {
+        file: "tests/wrapped_line_recenter_oracle.rs",
+        test: "forward_line_through_two_row_wrapped_lines_changes_window_start_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp wrapped-line recenter window-start change-count oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/wrapped_line_recenter_oracle.rs",
+        test: "forward_line_through_wrapped_lines_changes_window_start_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp wrapped-line recenter window-start change-count oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/wrapped_line_recenter_oracle.rs",
+        test: "recenter_with_its_target_row_inside_a_before_string_keeps_gnus_start",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp before-string recenter window-start oracle against GNU",
     },
 ];
 
