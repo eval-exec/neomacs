@@ -873,7 +873,7 @@ fn sync_live_frame_font_state_rooted(
     };
     if old_metrics == (frame.char_width, frame.char_height, frame.font_pixel_size)
         || frame.effective_window_system().is_none()
-        || eval.display_host.is_none()
+        || !eval.has_frame_host_route()
     {
         return Ok(());
     }

@@ -20,6 +20,7 @@ struct Catalog {
     policy: RefCell<Option<neovm_eval::emacs_core::eval::SymbolFontPolicyInputs>>,
     frame_queries: RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>,
     fail_listing: Cell<bool>,
+    resizes: RefCell<Vec<(u32, u32)>>,
 }
 
 struct CatalogHost {
@@ -36,8 +37,12 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     }
     fn resize_gui_frame(
         &mut self,
-        _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
     ) -> Result<(), String> {
+        self.state
+            .resizes
+            .borrow_mut()
+            .push((request.width, request.height));
         Ok(())
     }
     fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
@@ -791,4 +796,23 @@ fn a_quit_during_a_workers_list_fonts_hop_is_delivered() {
     interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
     assert_eq!(eval(&mut ev, form), "quit-delivered");
     assert_eq!(eval(&mut ev, form), "(answered 4)");
+}
+
+/// GNU `gui_set_font` ends in `adjust_frame_size (..., Qfont)` (frame.c),
+/// which asks the window system to keep the text grid at the new font's
+/// size. A worker's font change requests the same native resize as main's
+/// (deferred until its frame borrow ends, as class 2b resizes are).
+#[test]
+fn a_workers_font_change_requests_mains_implied_resize() {
+    let form = "(progn (modify-frame-parameters nil '((font . \"Neo Mono-24\"))) \
+                  (frame-char-height))";
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval(&mut main_ev, form);
+    drop(main_ev);
+    let main_resizes = main_state.resizes.borrow().clone();
+    assert_eq!(main_resizes.len(), 1, "main requested one implied resize");
+    let (mut ev, state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker(form)), on_main);
+    drop(ev);
+    assert_eq!(*state.resizes.borrow(), main_resizes);
 }
