@@ -10659,13 +10659,9 @@ fn r5_twin(form: &str) -> String {
     print_value_with_eval(&eval, &value)
 }
 
-/// Row 1 in R5 asserts what R5 qualifies: every `pre-redisplay-function`
-/// and mode-line `:eval` entry of the worker's redisplay is
-/// `(... worker nil)`. The exact GNU value
-/// `(t ((pre worker nil) (mode-line worker nil)))` is DEFERRED: Neomacs
-/// evaluates a mode-line `:eval` twice per redisplay even on main alone
-/// (tmp/v10x/LOCAL-ISSUES.md "One redisplay evaluates a mode-line `:eval`
-/// twice", assigned to dispgh); the exact-count twin lands with that fix.
+/// Row 1's thread context: every `pre-redisplay-function` and mode-line
+/// `:eval` entry of the worker's redisplay is `(... worker nil)`. The exact
+/// GNU value is the next row.
 #[test]
 fn r5_twin_row1_callback_context_runs_in_the_worker_context() {
     let mut eval = r5_real_frontend_context();
@@ -10684,6 +10680,17 @@ fn r5_twin_row1_callback_context_runs_in_the_worker_context() {
     );
     let value = eval.eval_str(&checked).expect("twin form");
     assert_eq!(print_value_with_eval(&eval, &value), "(t t t t)");
+}
+
+/// Row 1 exactly as GNU 31.1 recorded it: one hook entry and ONE mode-line
+/// `:eval` for the worker's one redisplay. Before the fractional-ascent
+/// chrome fix a relayout evaluated the mode line twice.
+#[test]
+fn r5_twin_row1_callback_context_matches_the_gnu_recording() {
+    assert_eq!(
+        r5_twin(R5_ROW1_CONTEXT_WARM),
+        "(t ((pre worker nil) (mode-line worker nil)))"
+    );
 }
 
 #[test]
