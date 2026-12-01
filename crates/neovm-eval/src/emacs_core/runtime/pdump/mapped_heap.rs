@@ -171,6 +171,10 @@ impl MappedHeapView {
         Self { ptr, len, writable }
     }
 
+    pub(crate) fn backing_range(self) -> (*const u8, usize) {
+        (self.ptr.cast_const(), self.len)
+    }
+
     #[doc(hidden)]
     pub fn bytes(self, data: &DumpByteData) -> Result<MappedBytes, DumpError> {
         match data {

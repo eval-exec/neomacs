@@ -117,6 +117,7 @@ fn claim_job(heap: &TestHeap, major: bool) -> ConcurrentClaimJob {
         },
         dump_lo: heap.dump_addr_lo,
         dump_hi: heap.dump_addr_hi,
+        dump_spans: heap.mapped_spans.concurrent_snapshot(),
         drop_dump_children: false,
         str_claimed: Arc::new(AtomicUsize::new(0)),
         float_claimed: Arc::new(AtomicUsize::new(0)),
@@ -626,11 +627,12 @@ fn generational_worker_outer_stop_preserves_unprocessed_gray_and_owned_logs() {
 #[test]
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
 fn concurrent_worker_legacy_payload_sizes_match_base() {
-    // The job drops one Arc; worker-local result logs gain one Vec.
+    // The job carries an optional exact mapped-span snapshot (+8B thin Arc);
+    // worker-local result logs gain one Vec.
     assert_eq!(size_of::<PageSnapshot>(), 160);
-    assert_eq!(size_of::<ConcurrentClaimJob>(), 224);
-    assert_eq!(size_of::<ConcurrentMarkJob>(), 416);
-    assert_eq!(size_of::<GcRequest>(), 416);
+    assert_eq!(size_of::<ConcurrentClaimJob>(), 232);
+    assert_eq!(size_of::<ConcurrentMarkJob>(), 424);
+    assert_eq!(size_of::<GcRequest>(), 424);
     assert_eq!(size_of::<WorkerMarkLogs>(), 104);
 }
 

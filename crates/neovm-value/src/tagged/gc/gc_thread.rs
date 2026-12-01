@@ -134,6 +134,10 @@ pub(super) struct ConcurrentClaimJob {
     /// tables).
     pub(super) dump_lo: usize,
     pub(super) dump_hi: usize,
+    /// Exact disjoint mapped intervals when mapped registrations are
+    /// non-contiguous (`None` when `[dump_lo, dump_hi)` is a single contiguous
+    /// backing span, avoiding allocation on the production pdump path).
+    pub(super) dump_spans: Option<std::sync::Arc<Vec<(usize, usize)>>>,
     /// FIRST PARTITION CYCLE (concurrent bootstrap): span-inside children are
     /// DROPPED at the dispatcher instead of deferred. Sound because the flat
     /// mapped scans (veclike+string children at the start handshake, the
@@ -177,6 +181,22 @@ impl ConcurrentClaimJob {
             CollectionScope::Full
         } else {
             CollectionScope::Young
+        }
+    }
+
+    /// True iff `addr` belongs to a registered mapped (pdump) region.
+    /// Fast-rejects outside `[dump_lo, dump_hi)`, then checks the exact
+    /// disjoint spans when registrations are non-contiguous.
+    #[inline(always)]
+    pub(super) fn is_mapped_addr(&self, addr: usize) -> bool {
+        if addr < self.dump_lo || addr >= self.dump_hi {
+            return false;
+        }
+        match self.dump_spans.as_deref() {
+            None => true,
+            Some(spans) => {
+                super::mapped_spans::MappedAddressRanges::contains_in_slice(spans.as_slice(), addr)
+            }
         }
     }
 }
@@ -369,9 +389,9 @@ pub(super) enum GcRequest {
 #[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
 const _: () = {
     assert!(size_of::<PageSnapshot>() == 160);
-    assert!(size_of::<ConcurrentClaimJob>() == 224);
-    assert!(size_of::<ConcurrentMarkJob>() == 416);
-    assert!(size_of::<GcRequest>() == 416);
+    assert!(size_of::<ConcurrentClaimJob>() == 232);
+    assert!(size_of::<ConcurrentMarkJob>() == 424);
+    assert!(size_of::<GcRequest>() == 424);
     assert!(size_of::<WorkerMarkLogs>() == 104);
 };
 
@@ -872,8 +892,7 @@ fn concurrent_try_mark_owned_with_symbols<
     // (see `ConcurrentClaimJob::drop_dump_children`) — nothing owed.
     if job.drop_dump_children
         && let Some(addr) = TaggedHeap::value_heap_addr(val)
-        && addr >= job.dump_lo
-        && addr < job.dump_hi
+        && job.is_mapped_addr(addr)
     {
         return true;
     }
@@ -1142,7 +1161,7 @@ fn concurrent_try_mark_owned_with_symbols<
         // (or claiming its header) would leave its side-table mark unset
         // and panic the tricolor/partition verifiers — the mis-claim UAF
         // shape.
-        if addr >= job.dump_lo && addr < job.dump_hi {
+        if job.is_mapped_addr(addr) {
             return false;
         }
         // SUBR RECOGNIZE-AND-DROP (task 01 — NOT a claim). SubrObjs are
@@ -1292,7 +1311,7 @@ fn concurrent_trace_mapped_veclike<const MAJOR: bool, const SYMBOLS: bool, E: Cl
                  logs: &mut WorkerMarkLogs<E::Symbols>| {
         if child.is_cons() {
             let addr = child.gc_cons_ptr() as usize;
-            if addr < job.claims.dump_lo || addr >= job.claims.dump_hi {
+            if !job.claims.is_mapped_addr(addr) {
                 // SAFETY: `child` was scanned from this active cycle's live snapshot.
                 unsafe { job.gray.push(child) };
             }
@@ -1532,7 +1551,7 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
                         // dropping them here (the drain arm would skip them
                         // anyway) keeps ~2x the image size out of the queue.
                         let addr = child.gc_cons_ptr() as usize;
-                        if addr < job.claims.dump_lo || addr >= job.claims.dump_hi {
+                        if !job.claims.is_mapped_addr(addr) {
                             // SAFETY: `child` was scanned from this cycle's live dump conses.
                             unsafe { job.gray.push(child) };
                         }
@@ -1600,7 +1619,7 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
             if val.is_cons() {
                 let ptr = val.gc_cons_ptr();
                 let addr = ptr as usize;
-                if addr >= job.claims.dump_lo && addr < job.claims.dump_hi {
+                if job.claims.is_mapped_addr(addr) {
                     continue; // dump cons: permanent black, children via remembered set
                 }
                 if !job.claims.pages.contains(ChunkClass::Cons, addr) {
@@ -1633,7 +1652,7 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
                         }
                         let cptr = cdr.gc_cons_ptr();
                         let caddr = cptr as usize;
-                        if caddr >= job.claims.dump_lo && caddr < job.claims.dump_hi {
+                        if job.claims.is_mapped_addr(caddr) {
                             break; // dump cons: permanent black
                         }
                         if !job.claims.pages.contains(ChunkClass::Cons, caddr) {

@@ -237,7 +237,14 @@ fn reset_generational_remembered_clears_boxed_owner_inside_non_contiguous_mapped
         heap.register_mapped_veclike_object(lo_ptr, std::mem::size_of::<HashTableObj>());
         heap.register_mapped_veclike_object(hi_ptr, std::mem::size_of::<HashTableObj>());
     }
-    assert!(heap.mapped_image_owns_for_test(table));
+    assert!(
+        heap.in_dump_span_for_test(table),
+        "table address must sit inside [dump_addr_lo, dump_addr_hi)"
+    );
+    assert!(
+        !heap.mapped_image_owns_for_test(table),
+        "bracketed heap-boxed table must not be classified as mapped"
+    );
 
     // Simulate the writer claim (`TableMut::edit`) setting `Logged` and pushing to `remset`.
     assert!(header(table).claim_remembered());

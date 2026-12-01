@@ -898,10 +898,25 @@ impl<'a> LoadDecoder<'a> {
         // table is far cheaper than growing a 12K-entry FxHashMap by
         // rehashing during registration.
         let (veclikes, strings) = self.state.spans.count_vectorlikes_and_strings();
-        // SAFETY: pdump loader pre-reserves mapped-registry capacity only;
-        // never collects, re-enters `with_tagged_heap`, mints capability
-        // tokens, or mutates Lisp payloads.
-        unsafe { with_tagged_heap(|heap| heap.reserve_mapped_object_capacity(veclikes, strings)) };
+        let has_mapped_objects =
+            veclikes > 0
+                || strings > 0
+                || self.state.spans.iter().any(|(_, r)| {
+                    matches!(r, LoadedObjectSpan::Cons(_) | LoadedObjectSpan::Float(_))
+                });
+        // SAFETY: pdump loader pre-reserves mapped-registry capacity and
+        // registers the single contiguous image backing (when mapped objects
+        // exist) during serial pdump load; never collects, re-enters
+        // `with_tagged_heap`, mints capability tokens, or mutates Lisp payloads.
+        unsafe {
+            with_tagged_heap(|heap| {
+                heap.reserve_mapped_object_capacity(veclikes, strings);
+                if has_mapped_objects && let Some(mapped_heap) = mapped_heap {
+                    let (ptr, len) = mapped_heap.backing_range();
+                    heap.register_mapped_image_backing(ptr, len);
+                }
+            })
+        };
 
         for (_index, record) in self.state.spans.iter() {
             match record {

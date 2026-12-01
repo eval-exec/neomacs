@@ -454,6 +454,24 @@ impl TaggedHeap {
         }
     }
 
+    /// Register a contiguous, image-owned mapped heap backing `[start, start + len_bytes)`.
+    ///
+    /// Calling this for a single contiguous pdump `MappedHeapView` collapses all
+    /// mapped objects inside that backing into one exact span with zero gaps, so
+    /// `owner_is_mapped` stays O(1) without hash lookups or binary searches.
+    ///
+    /// # Safety
+    /// `[start, start + len_bytes)` must be exclusively owned by the loaded
+    /// pdump image for the entire lifetime of this heap; no heap-owned object
+    /// (`Box`, arena page, or cons block) may ever reside in this range.
+    #[doc(hidden)]
+    pub unsafe fn register_mapped_image_backing(&mut self, start: *const u8, len_bytes: usize) {
+        if len_bytes == 0 {
+            return;
+        }
+        self.extend_dump_span(start as usize, len_bytes);
+    }
+
     /// Stamp VALUE, a heap object the pdump loader reconstructed from a
     /// dump-image row, as an image resident.
     ///

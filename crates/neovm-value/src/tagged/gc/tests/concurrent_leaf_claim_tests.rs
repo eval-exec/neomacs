@@ -253,6 +253,7 @@ fn job(heap: &mut TestHeap, major: bool) -> LeafClaimFixture {
             pages,
             dump_lo: heap.dump_addr_lo,
             dump_hi: heap.dump_addr_hi,
+            dump_spans: heap.mapped_spans.concurrent_snapshot(),
             drop_dump_children: false,
             str_claimed: Arc::new(AtomicUsize::new(0)),
             float_claimed: Arc::new(AtomicUsize::new(0)),

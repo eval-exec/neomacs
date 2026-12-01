@@ -995,12 +995,10 @@ impl TaggedHeap {
     /// image is pre-marked.
     fn drop_image_values_from_gray_queue(&mut self, from: usize) {
         debug_assert!(self.image_premarked);
-        let (lo, hi) = (self.dump_addr_lo, self.dump_addr_hi);
         let mut kept = from;
         for read in from..self.gray_queue.len() {
             let value = self.gray_queue[read];
-            let in_image = Self::value_heap_addr(value).is_some_and(|addr| addr >= lo && addr < hi);
-            if !in_image {
+            if !self.owner_is_mapped(value) {
                 self.gray_queue[kept] = value;
                 kept += 1;
             }
@@ -2675,7 +2673,6 @@ impl TaggedHeap {
         let slots = std::mem::take(&mut self.marker_chain_head_slots);
         let parity = self.mark_parity;
         let scope = self.collection_scope();
-        let (dump_lo, dump_hi) = (self.dump_addr_lo, self.dump_addr_hi);
         for slot in slots {
             unsafe {
                 let mut prev: *mut MarkerObj = std::ptr::null_mut();
@@ -2699,7 +2696,7 @@ impl TaggedHeap {
                     // unreachable image marker chained costs one node and
                     // cannot dangle.
                     let addr = curr as usize;
-                    if (addr >= dump_lo && addr < dump_hi)
+                    if self.is_mapped_addr(addr)
                         || (*curr).header.gc.black_by_generation(scope)
                         || (*curr).header.gc.is_marked_at(parity)
                     {

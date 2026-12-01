@@ -342,27 +342,18 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
         );
     }
     assert!(
-        context.tagged_heap().mapped_image_owns_for_test(table),
+        context.tagged_heap().in_dump_span_for_test(table),
         "table address must sit inside [dump_addr_lo, dump_addr_hi)"
     );
-
-    // Helper: allocate a fresh young vector outside `[dump_addr_lo, dump_addr_hi)`.
-    // `mark_value` (`incremental.rs:825`) classifies addresses inside the dump
-    // span as mapped before checking arena ownership, so the young child itself
-    // must lie in normal young arena memory outside the synthetic bracket.
-    let alloc_young_outside_bracket = |ctx: &mut Context, tag: i64| -> TaggedValue {
-        for _ in 0..64 {
-            let v = unsafe { ctx.tagged_heap_mut() }.alloc_vector(vec![TaggedValue::fixnum(tag)]);
-            if !ctx.tagged_heap().mapped_image_owns_for_test(v) {
-                return v;
-            }
-        }
-        panic!("could not allocate young vector outside synthetic mapped bracket");
-    };
+    assert!(
+        !context.tagged_heap().mapped_image_owns_for_test(table),
+        "bracketed heap-boxed table must not be classified as mapped"
+    );
 
     // Era 1: write a young vector via parallel `TableMut::edit` (sets `Logged`),
     // then run a stopped minor collection.
-    let young_first = alloc_young_outside_bracket(&mut context, 111);
+    let young_first =
+        unsafe { context.tagged_heap_mut() }.alloc_vector(vec![TaggedValue::fixnum(111)]);
     let table_bits = table.bits();
     let mut logged_before_minor_1 = false;
     admit_owned_proof_parallel_for_test(&mut context, |projection| {
@@ -404,7 +395,8 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
 
     // Era 2: allocate a brand-new YOUNG vector reachable ONLY through `table`,
     // insert it via parallel `TableMut::edit`, and run stopped minor 2.
-    let young_second = alloc_young_outside_bracket(&mut context, 222);
+    let young_second =
+        unsafe { context.tagged_heap_mut() }.alloc_vector(vec![TaggedValue::fixnum(222)]);
     assert!(
         context.tagged_heap().owns_heap_value_for_test(young_second),
         "young_second must be owned before minor 2"

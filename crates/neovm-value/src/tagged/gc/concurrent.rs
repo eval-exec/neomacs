@@ -588,6 +588,7 @@ impl TaggedHeap {
                 pages,
                 dump_lo: self.dump_addr_lo,
                 dump_hi: self.dump_addr_hi,
+                dump_spans: self.mapped_spans.concurrent_snapshot(),
                 drop_dump_children: self.first_cycle_concurrent,
                 str_claimed: self.concurrent_str_claimed.clone(),
                 float_claimed: self.concurrent_float_claimed.clone(),

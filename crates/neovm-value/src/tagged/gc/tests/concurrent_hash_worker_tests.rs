@@ -292,6 +292,7 @@ fn paused_worker_with_policy(
             pages,
             dump_lo: heap.dump_addr_lo,
             dump_hi: heap.dump_addr_hi,
+            dump_spans: heap.mapped_spans.concurrent_snapshot(),
             drop_dump_children: false,
             str_claimed: heap.concurrent_str_claimed.clone(),
             float_claimed: heap.concurrent_float_claimed.clone(),

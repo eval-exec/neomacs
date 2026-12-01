@@ -5,6 +5,18 @@
 
 use super::*;
 
+/// Outcome of probing a mapped-object side table during marking.
+///
+/// `NotMapped` lets callers fall through to owned-heap marking when an owned
+/// heap object sits inside a gap of a non-contiguous `[dump_addr_lo, dump_addr_hi)`
+/// bounding box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MappedMark {
+    NotMapped,
+    AlreadyMarked,
+    NewlyMarked,
+}
+
 /// Incremental `NEOVM_GC` line. Existing fields stay in place; `seed_us` is appended.
 pub(super) fn format_incremental_gc_trace_line(
     collections: usize,
@@ -755,22 +767,28 @@ impl TaggedHeap {
             }
         } else if val.is_string() {
             let ptr = val.gc_string_ptr().unwrap() as *mut StringObj;
-            // Dump-span test first: a mapped string used to walk the string
-            // arena and miss the residual addr-set before classification.
+            // Dump-span fast-reject first, then exact mapped-table probe with
+            // fall-through to owned-heap marking if `ptr` sits inside a gap of
+            // a non-contiguous `[dump_addr_lo, dump_addr_hi)` span.
             let addr = ptr as usize;
-            if (addr >= self.dump_addr_lo && addr < self.dump_addr_hi)
-                || !self.owns_string_object(ptr as *const u8)
-            {
-                if self.mark_mapped_string(ptr) {
-                    unsafe {
-                        let intervals = (*ptr).data.intervals();
-                        if !intervals.is_empty() {
-                            intervals.for_each_root(|root| {
-                                self.mark_or_push_child(root, "mapped-string-interval");
-                            });
+            if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
+                match self.mark_mapped_string(ptr) {
+                    MappedMark::NewlyMarked => {
+                        unsafe {
+                            let intervals = (*ptr).data.intervals();
+                            if !intervals.is_empty() {
+                                intervals.for_each_root(|root| {
+                                    self.mark_or_push_child(root, "mapped-string-interval");
+                                });
+                            }
                         }
+                        return;
                     }
+                    MappedMark::AlreadyMarked => return,
+                    MappedMark::NotMapped => {}
                 }
+            }
+            if !self.owns_string_object(ptr as *const u8) {
                 return;
             }
             unsafe {
@@ -800,10 +818,13 @@ impl TaggedHeap {
         } else if val.is_float() {
             let ptr = val.as_float_ptr().unwrap() as *mut FloatObj;
             let addr = ptr as usize;
-            if (addr >= self.dump_addr_lo && addr < self.dump_addr_hi)
-                || !self.owns_float_object(ptr as *const u8)
-            {
-                let _ = self.mark_mapped_float(ptr);
+            if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
+                match self.mark_mapped_float(ptr) {
+                    MappedMark::NewlyMarked | MappedMark::AlreadyMarked => return,
+                    MappedMark::NotMapped => {}
+                }
+            }
+            if !self.owns_float_object(ptr as *const u8) {
                 return;
             }
             unsafe {
@@ -818,23 +839,28 @@ impl TaggedHeap {
             };
         } else if val.is_veclike() {
             let ptr = val.gc_veclike_ptr().unwrap() as *mut VecLikeHeader;
-            // Dump-span test first: mapped veclikes paid all six arena range
-            // checks plus an FxHashSet miss per mark (~10.7M Ir in the
-            // first-cycle window of the type sim) before being classified.
+            // Dump-span fast-reject first, then exact mapped-table probe with
+            // fall-through to owned-heap marking if `ptr` sits inside a gap of
+            // a non-contiguous `[dump_addr_lo, dump_addr_hi)` span.
             let addr = ptr as usize;
-            if (addr >= self.dump_addr_lo && addr < self.dump_addr_hi)
-                // SAFETY: `ptr` was decoded from a `VecLike` `TaggedValue` during incremental marking.
-                || !unsafe { self.owns_live_veclike_object(ptr as *const u8) }
-            {
-                if self.mark_mapped_veclike(ptr) {
-                    #[cfg(any(test, feature = "test-support"))]
-                    {
-                        self.mapped_veclike_traces += 1;
+            if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
+                match self.mark_mapped_veclike(ptr) {
+                    MappedMark::NewlyMarked => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        {
+                            self.mapped_veclike_traces += 1;
+                        }
+                        unsafe {
+                            self.trace_veclike(ptr);
+                        }
+                        return;
                     }
-                    unsafe {
-                        self.trace_veclike(ptr);
-                    }
+                    MappedMark::AlreadyMarked => return,
+                    MappedMark::NotMapped => {}
                 }
+            }
+            // SAFETY: `ptr` was decoded from a `VecLike` `TaggedValue` during incremental marking.
+            if !unsafe { self.owns_live_veclike_object(ptr as *const u8) } {
                 return;
             }
             unsafe {
@@ -889,7 +915,11 @@ impl TaggedHeap {
         // classified. Two compares against the dump span settle it first.
         let addr = ptr as usize;
         if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
-            return self.mark_mapped_cons(ptr);
+            match self.mark_mapped_cons(ptr) {
+                MappedMark::NewlyMarked => return true,
+                MappedMark::AlreadyMarked => return false,
+                MappedMark::NotMapped => {}
+            }
         }
         // One address decomposition for the whole operation: the block base
         // and the in-block offset are what the alignment test, the block
@@ -899,7 +929,7 @@ impl TaggedHeap {
         let offset = addr - block_base;
         if addr == 0 || offset >= CONS_CELLS_BYTES || !offset.is_multiple_of(size_of::<ConsCell>())
         {
-            return self.mark_mapped_cons(ptr);
+            return matches!(self.mark_mapped_cons(ptr), MappedMark::NewlyMarked);
         }
         let block_index = match self.mark_cons_block_cache {
             Some(cache) if cache.block_base == block_base => cache.block_index,
@@ -912,7 +942,7 @@ impl TaggedHeap {
                     None => self.cons_block_index_by_base.get(&block_base).copied(),
                 };
                 let Some(block_index) = found else {
-                    return self.mark_mapped_cons(ptr);
+                    return matches!(self.mark_mapped_cons(ptr), MappedMark::NewlyMarked);
                 };
                 self.mark_cons_block_cache =
                     Some(ConsBlockCacheEntry::new(block_base, block_index));
@@ -926,58 +956,58 @@ impl TaggedHeap {
         block.mark_cell_offset(offset)
     }
 
-    pub(super) fn mark_mapped_cons(&mut self, ptr: *const ConsCell) -> bool {
+    pub(super) fn mark_mapped_cons(&mut self, ptr: *const ConsCell) -> MappedMark {
         for range in &mut self.mapped_cons_ranges {
             if !range.contains_ptr(ptr) {
                 continue;
             }
             if range.is_marked_ptr(ptr) {
-                return false;
+                return MappedMark::AlreadyMarked;
             }
             range.mark_ptr(ptr);
-            return true;
+            return MappedMark::NewlyMarked;
         }
-        false
+        MappedMark::NotMapped
     }
 
-    pub(super) fn mark_mapped_float(&mut self, ptr: *const FloatObj) -> bool {
+    pub(super) fn mark_mapped_float(&mut self, ptr: *const FloatObj) -> MappedMark {
         for range in &mut self.mapped_float_ranges {
             if !range.contains_ptr(ptr) {
                 continue;
             }
             if range.is_marked_ptr(ptr) {
-                return false;
+                return MappedMark::AlreadyMarked;
             }
             range.mark_ptr(ptr);
-            return true;
+            return MappedMark::NewlyMarked;
         }
-        false
+        MappedMark::NotMapped
     }
 
-    pub(super) fn mark_mapped_veclike(&mut self, ptr: *const VecLikeHeader) -> bool {
+    pub(super) fn mark_mapped_veclike(&mut self, ptr: *const VecLikeHeader) -> MappedMark {
         let Some(&index) = self.mapped_veclike_index_by_addr.get(&(ptr as usize)) else {
-            return false;
+            return MappedMark::NotMapped;
         };
         let object = &mut self.mapped_veclike_objects[index];
         debug_assert!(std::ptr::eq(object.header() as *const VecLikeHeader, ptr));
         if object.is_marked() {
-            return false;
+            return MappedMark::AlreadyMarked;
         }
         object.set_marked(true);
-        true
+        MappedMark::NewlyMarked
     }
 
-    pub(super) fn mark_mapped_string(&mut self, ptr: *const StringObj) -> bool {
+    pub(super) fn mark_mapped_string(&mut self, ptr: *const StringObj) -> MappedMark {
         let Some(&index) = self.mapped_string_index_by_addr.get(&(ptr as usize)) else {
-            return false;
+            return MappedMark::NotMapped;
         };
         let object = &mut self.mapped_string_objects[index];
         debug_assert!(std::ptr::eq(object.ptr() as *const StringObj, ptr));
         if object.is_marked() {
-            return false;
+            return MappedMark::AlreadyMarked;
         }
         object.set_marked(true);
-        true
+        MappedMark::NewlyMarked
     }
 
     /// Trace children of a vectorlike object, pushing them onto the gray queue.
@@ -2663,6 +2693,15 @@ impl TaggedHeap {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn mapped_image_owns_for_test(&self, value: TaggedValue) -> bool {
         self.owner_is_mapped(value)
+    }
+
+    /// True when `value`'s heap address sits inside the `[dump_addr_lo, dump_addr_hi)`
+    /// bounding box (regardless of whether it is actually a registered mapped object).
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn in_dump_span_for_test(&self, value: TaggedValue) -> bool {
+        Self::value_heap_addr(value)
+            .is_some_and(|addr| addr >= self.dump_addr_lo && addr < self.dump_addr_hi)
     }
 
     #[cfg(any(test, feature = "test-support"))]

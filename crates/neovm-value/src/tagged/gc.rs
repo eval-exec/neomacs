@@ -56,6 +56,7 @@ pub mod symbol_table;
 
 mod cache_root_scan;
 pub mod condition_snapshots;
+mod mapped_spans;
 mod publication;
 #[cfg(test)]
 mod publication_owner_seam;
@@ -1110,6 +1111,11 @@ pub struct TaggedHeap {
     /// evaluator's completed-cycle block is the serial backstop (E3.2).
     /// Trailing, so no pinned offset moves.
     pending_native_destroys: Option<native_deferred::PendingNativeDestroys>,
+    /// Exact sorted, disjoint `[lo, hi)` intervals for registered mapped
+    /// objects/backings. `dump_addr_lo..dump_addr_hi` is only the bounding-box
+    /// fast reject; this table answers exact membership when registrations are
+    /// non-contiguous. Trailing, so no pinned offset in `store_layout.rs` moves.
+    mapped_spans: mapped_spans::MappedAddressRanges,
 }
 
 impl Default for TaggedHeap {
@@ -1245,6 +1251,7 @@ impl TaggedHeap {
             cycle_time_bank: cycle_time_bank::GcCycleTimeBank::default(),
             published_payload_roots: publication_roots::PublishedPayloadRoots::default(),
             pending_native_destroys: None,
+            mapped_spans: mapped_spans::MappedAddressRanges::new(),
             dirty_owner_bits: FxHashSet::default(),
             dirty_writes: Vec::new(),
             gc_collections: 0,
@@ -1787,11 +1794,26 @@ impl TaggedHeap {
         value.gc_heap_ptr().map(|ptr| ptr as usize)
     }
 
-    /// True if `value` is a mapped (pdump) object, via the address span that
-    /// `register_mapped_*` keeps over every mapped object.
+    /// True if `addr` lies inside an exact registered mapped (pdump) interval.
+    ///
+    /// `[dump_addr_lo, dump_addr_hi)` is only the convex-hull bounding box for
+    /// 2-compare fast rejection; when non-contiguous mapped objects are
+    /// registered, `mapped_spans` distinguishes real mapped addresses from
+    /// ordinary heap objects allocated in the gap between them.
+    #[inline(always)]
+    pub(super) fn is_mapped_addr(&self, addr: usize) -> bool {
+        addr >= self.dump_addr_lo
+            && addr < self.dump_addr_hi
+            && self.mapped_spans.contains_in_bounds(addr)
+    }
+
+    /// True if `value` is a mapped (pdump) object, checked exactly against
+    /// registered mapped spans (`[dump_addr_lo, dump_addr_hi)` fast-reject +
+    /// `mapped_spans` exact membership).
+    #[inline(always)]
     fn owner_is_mapped(&self, value: TaggedValue) -> bool {
         match Self::value_heap_addr(value) {
-            Some(addr) => addr >= self.dump_addr_lo && addr < self.dump_addr_hi,
+            Some(addr) => self.is_mapped_addr(addr),
             None => false,
         }
     }
@@ -1843,6 +1865,7 @@ impl TaggedHeap {
         if len_bytes == 0 {
             return;
         }
+        self.mapped_spans.insert(start, len_bytes);
         self.dump_addr_lo = self.dump_addr_lo.min(start);
         self.dump_addr_hi = self.dump_addr_hi.max(start.saturating_add(len_bytes));
         TAGGED_HEAP_DUMP_SPAN.with(|s| s.set((self.dump_addr_lo, self.dump_addr_hi)));
@@ -2895,3 +2918,8 @@ mod cons_young_shared_tests;
 #[cfg(test)]
 #[path = "gc/tests/cons_sweep_accounting_test.rs"]
 mod cons_sweep_accounting_tests;
+
+/// Exact mapped-span ownership/marking when owned heap objects sit inside `[dump_addr_lo, dump_addr_hi)`.
+#[cfg(test)]
+#[path = "gc/tests/mapped_span_exactness_test.rs"]
+mod mapped_span_exactness_tests;

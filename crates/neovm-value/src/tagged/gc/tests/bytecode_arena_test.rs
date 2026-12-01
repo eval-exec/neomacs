@@ -458,6 +458,7 @@ fn concurrent_claim_arm_defers_mid_cycle_bytecode_pages() {
         },
         dump_lo: usize::MAX,
         dump_hi: 0,
+        dump_spans: None,
         drop_dump_children: false,
         str_claimed: std::sync::Arc::new(AtomicUsize::new(0)),
         float_claimed: std::sync::Arc::new(AtomicUsize::new(0)),
