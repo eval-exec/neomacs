@@ -1730,6 +1730,7 @@ impl BufferSourceOutputSetup {
                                 None,
                                 buf_access,
                             )
+                            .with_wrap_mode(params.wrap_mode)
                             .with_tall_point_row_context(TallPointRowScrollContext {
                                 default_line_height: geometry.char_height.round().max(1.0) as i64,
                                 scroll_step: params.scroll_step,

@@ -274,6 +274,7 @@ impl<'a> BufferSourceTailRequestContext<'a> {
             self.forward_viewport_measurement.as_ref(),
             buf_access,
         )
+        .with_wrap_mode(self.params.wrap_mode)
         .with_tall_point_row_context(TallPointRowScrollContext {
             default_line_height: self.char_height.round().max(1.0) as i64,
             scroll_step: self.params.scroll_step,

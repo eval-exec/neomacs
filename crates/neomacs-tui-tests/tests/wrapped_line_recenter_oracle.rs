@@ -10,14 +10,13 @@
 //! The oracle counts `window-start` changes over 200 `forward-line` motions,
 //! each followed by `redisplay`.
 
-use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use neomacs_tui_tests::TuiSession;
 use neomacs_tui_tests::pair::{boot_pair, eval_expression_one};
 
-fn window_start_changes() -> (String, String) {
+fn window_start_changes(line_chars: usize) -> (String, String) {
     let (mut gnu, mut neo) = boot_pair("");
     let dir = tempfile::tempdir().expect("temporary directory");
     let gnu_out = dir.path().join("wrapped-recenter-gnu.out");
@@ -32,7 +31,7 @@ fn window_start_changes() -> (String, String) {
       (progn
         (switch-to-buffer buffer)
         (erase-buffer)
-        (dotimes (_ 400) (insert (make-string 520 ?x) "\n"))
+        (dotimes (_ 400) (insert (make-string {line_chars} ?x) "\n"))
         (goto-char (point-min))
         (setq-local scroll-conservatively 0)
         (setq-local scroll-step 0)
@@ -52,6 +51,7 @@ fn window_start_changes() -> (String, String) {
             (prin1 (list height changes) (current-buffer)))
           (rename-file {staging:?} {path:?} t)))
     (kill-buffer buffer)))"##,
+            line_chars = line_chars,
             staging = staging,
             path = path
         )
@@ -71,21 +71,16 @@ fn window_start_changes() -> (String, String) {
 /// completion signal.
 fn published_result(session: &mut TuiSession, path: &Path, editor: &str) -> String {
     const DEADLINE: Duration = Duration::from_secs(120);
-    const POLL: Duration = Duration::from_millis(100);
-    let deadline = Instant::now() + DEADLINE;
-    loop {
-        match std::fs::read_to_string(path) {
-            Ok(text) => return text,
-            Err(error) if error.kind() == ErrorKind::NotFound && Instant::now() < deadline => {
-                session.read_until(POLL, |_| false);
-            }
-            Err(error) => panic!(
-                "{editor} wrapped-line recenter result at {}: {error}\n{}",
-                path.display(),
-                session.text_grid().join("\n")
-            ),
-        }
+    if !path.exists() {
+        session.read_until(DEADLINE, |_| path.exists());
     }
+    std::fs::read_to_string(path).unwrap_or_else(|error| {
+        panic!(
+            "{editor} wrapped-line recenter result at {}: {error}\n{}",
+            path.display(),
+            session.text_grid().join("\n")
+        )
+    })
 }
 
 /// `(HEIGHT CHANGES)` as printed by the form.
@@ -105,7 +100,7 @@ fn parse(text: &str) -> (i64, i64) {
 
 #[test]
 fn forward_line_through_wrapped_lines_changes_window_start_like_gnu() {
-    let (gnu, neo) = window_start_changes();
+    let (gnu, neo) = window_start_changes(520);
     let (gnu_height, gnu_changes) = parse(&gnu);
     let (neo_height, neo_changes) = parse(&neo);
     assert_eq!(
@@ -115,6 +110,26 @@ fn forward_line_through_wrapped_lines_changes_window_start_like_gnu() {
     assert_eq!(
         neo_changes, gnu_changes,
         "200 forward-line motions through 520-character lines in a \
+         {gnu_height}-row window: window-start changes, Neomacs vs GNU"
+    );
+}
+
+#[test]
+fn forward_line_through_two_row_wrapped_lines_changes_window_start_like_gnu() {
+    // Two-row wrapped lines in an odd-height PTY (120 cols -> 180-char lines
+    // wrap across 2 rows; 47 text rows is odd): a speculative buffer-line
+    // recenter would advance past window-start and still land point on the
+    // bottom row, rescrolling on every keystroke.
+    let (gnu, neo) = window_start_changes(180);
+    let (gnu_height, gnu_changes) = parse(&gnu);
+    let (neo_height, neo_changes) = parse(&neo);
+    assert_eq!(
+        neo_height, gnu_height,
+        "both editors run in the same PTY, so their text heights must agree"
+    );
+    assert_eq!(
+        neo_changes, gnu_changes,
+        "200 forward-line motions through 180-character (2-row wrapped) lines in a \
          {gnu_height}-row window: window-start changes, Neomacs vs GNU"
     );
 }

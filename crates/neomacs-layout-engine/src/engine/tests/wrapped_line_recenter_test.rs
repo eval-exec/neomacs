@@ -168,6 +168,71 @@ fn forward_line_through_wrapped_lines_recenters_by_display_rows() {
 }
 
 #[test]
+fn forward_line_through_two_row_wrapped_lines_recenters_by_display_rows() {
+    // Two-row wrapped lines in an odd-height window (such as 57 rows in a
+    // 200x60 terminal) are the critical regression case for a speculative
+    // buffer-line recenter: `line_start_above(point, H/2)` advances past the
+    // old window start (e.g., line 30 - 28 = line 2 > line 1), so accepting
+    // any advancing buffer-line start places point on the bottom row and
+    // rescrolls on every subsequent `forward-line`.
+    const STEPS: usize = 200;
+    // 944px frame height -> 57 text rows (odd, matching a 200x60 terminal).
+    let (mut eval, frame, buffer, window) = incr_editing_frame("x\n", 800, 944);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str(&format!(
+        "(progn (erase-buffer) (insert (make-string {} ?x) \"\\n\") (goto-char (point-min)))",
+        8 * 1024
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let columns = row_columns(&text_rows(&eval, frame, window));
+    let line_chars = columns + columns / 2;
+    eval.eval_str(&format!(
+        "(let ((lines {}))
+           (erase-buffer)
+           (while (> lines 0)
+             (insert (make-string {line_chars} ?x) \"\\n\")
+             (setq lines (1- lines)))
+           (goto-char (point-min)))",
+        STEPS * 2
+    ))
+    .unwrap();
+    scroll_window_to(&mut eval, frame, window, buffer, 1, 0);
+    engine.layout_frame_rust(&mut eval, frame);
+    let window_rows = text_rows(&eval, frame, window).len() as i64;
+    assert!(
+        window_rows >= 41 && window_rows % 2 == 1,
+        "fixture needs a tall odd-row window: {window_rows} rows"
+    );
+
+    let mut start = window_start(&eval, frame, window);
+    let mut changes = 0usize;
+    for step in 0..STEPS {
+        eval.eval_str("(forward-line 1)").unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let point = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert!(
+            row_starting_at(&text_rows(&eval, frame, window), point).is_some(),
+            "step {step}: point {point} must be visible"
+        );
+        let now = window_start(&eval, frame, window);
+        if now != start {
+            changes += 1;
+            start = now;
+        }
+    }
+    let steps_per_recenter = ((window_rows - 1 - window_rows / 2) / 2 + 1) as usize;
+    let model_changes = STEPS.div_ceil(steps_per_recenter);
+    assert!(
+        changes <= model_changes + 2,
+        "{STEPS} forward-line steps through 2-row wrapped lines changed \
+         window-start {changes} times; GNU display-row recentering does it \
+         about {model_changes} times ({window_rows} rows, 2 rows per line)"
+    );
+}
+
+#[test]
 fn recentering_below_unwrapped_lines_takes_one_walk_and_centres_point() {
     // Short lines: counting buffer lines is exact, so the retry needs no
     // display motion and the window is still laid out once more at most.

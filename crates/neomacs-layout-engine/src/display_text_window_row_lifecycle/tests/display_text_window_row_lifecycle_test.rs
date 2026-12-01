@@ -666,3 +666,240 @@ fn tall_point_row_recenter_uses_nlines_jump_and_forward_overshoot_loop() {
         "nlines jump + forward overshoot loop must land on row 2 (charpos 20)"
     );
 }
+
+#[test]
+fn measured_recenter_uses_pixel_half_height_on_variable_height_rows() {
+    use neovm_core::window::ScrollMargin;
+
+    // 15 rows total in a 400px window: rows 0..10 are 20px each (200px),
+    // rows 10..15 are 40px each (200px). With scroll-margin 2, point on
+    // row 14 (y=360) triggers recenter with centering_position = 400/2 = 200px.
+    // Walking back 200px from y=360 reaches y=160 (row 8, after 4x40px + 2x20px),
+    // rather than row 14 - 15/2 = row 7 (which a raw row count would pick).
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buf_len = {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.insert(&"abcdefghij".repeat(20));
+        buf.point_max_char_pos().get() as i64
+    };
+    let buf = eval.buffer_manager().get(buf_id).unwrap();
+    let access = RustBufferAccess::new(buf);
+    let heights = [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 40, 40, 40, 40, 40];
+    let rows = tall_row_snapshots_with_heights(&heights);
+    let outcome = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        140,
+        150,
+        false,
+        0,
+        400,
+        ScrollPolicy::Recenter,
+        ScrollMargin::from_lisp_values(2, None),
+        None,
+        &access,
+    )
+    .decide();
+    // Row 8 starts at charpos 80 (row 7 ends at 1-based 79 -> next start 79,
+    // matching tall_row_snapshots_with_heights's end_buffer_pos).
+    let expected_row8_start =
+        crate::display_row::walk_state::row_next_window_start_charpos(&rows[7]).unwrap();
+    assert_eq!(
+        outcome.viewport_decision(),
+        ViewportDecision::Commit {
+            window_start:
+                crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
+                    expected_row8_start
+                ),
+        }
+    );
+}
+
+#[test]
+fn measured_recenter_applies_gnu_two_thirds_row_height_threshold() {
+    use neovm_core::window::ScrollMargin;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buf_len = {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.insert(&"abcdefghij".repeat(30));
+        buf.point_max_char_pos().get() as i64
+    };
+    let buf = eval.buffer_manager().get(buf_id).unwrap();
+    let access = RustBufferAccess::new(buf);
+    let rows = tall_row_snapshots_with_heights(&[17; 24]);
+
+    // box_height = 400 -> dy = 200. 11 rows = 187px, shortfall 13 > 17*2/3 (11),
+    // so GNU steps back 12 rows (from row 22 -> row 10).
+    let outcome_400 = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        220,
+        240,
+        false,
+        0,
+        400,
+        ScrollPolicy::Recenter,
+        ScrollMargin::from_lisp_values(3, None),
+        None,
+        &access,
+    )
+    .decide();
+    assert_eq!(
+        outcome_400.scroll_down_window_start(),
+        crate::display_row::walk_state::row_next_window_start_charpos(&rows[9])
+    );
+
+    // box_height = 390 -> dy = 195. 11 rows = 187px, shortfall 8 <= 17*2/3 (11),
+    // so GNU stops at 11 rows (from row 22 -> row 11).
+    let outcome_390 = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        220,
+        240,
+        false,
+        0,
+        390,
+        ScrollPolicy::Recenter,
+        ScrollMargin::from_lisp_values(3, None),
+        None,
+        &access,
+    )
+    .decide();
+    assert_eq!(
+        outcome_390.scroll_down_window_start(),
+        crate::display_row::walk_state::row_next_window_start_charpos(&rows[10])
+    );
+}
+
+#[test]
+fn wrap_mode_decides_between_display_motion_and_truncated_line_start_above() {
+    use neovm_core::window::ScrollMargin;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buf_len = {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        // 40 logical lines of 10 chars each.
+        for _ in 0..40 {
+            buf.insert("xxxxxxxxx\n");
+        }
+        buf.point_max_char_pos().get() as i64
+    };
+    let buf = eval.buffer_manager().get(buf_id).unwrap();
+    let access = RustBufferAccess::new(buf);
+    // 11 rows covering charpos 0..110; point is far below at charpos 300.
+    let rows = tall_row_snapshots_with_heights(&[16; 11]);
+
+    // Wrap mode must delegate to PlaceRelativeToPoint even though buffer-line
+    // `line_start_above(300, 5)` (250) is > window_start (0).
+    let wrap_outcome = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        300,
+        110,
+        false,
+        0,
+        176,
+        ScrollPolicy::Recenter,
+        ScrollMargin::default(),
+        None,
+        &access,
+    )
+    .with_wrap_mode(LineWrapMode::Wrap)
+    .decide();
+    assert!(
+        matches!(
+            wrap_outcome.viewport_decision(),
+            ViewportDecision::PlaceRelativeToPoint {
+                lines_above_point: 5,
+                ..
+            }
+        ),
+        "Wrap mode must use PlaceRelativeToPoint, got {:?}",
+        wrap_outcome.viewport_decision()
+    );
+
+    // Truncate mode can commit `line_start_above` directly (matching GNU's
+    // truncated fast path at src/xdisp.c:21210-21221).
+    let trunc_outcome = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        300,
+        110,
+        false,
+        0,
+        176,
+        ScrollPolicy::Recenter,
+        ScrollMargin::default(),
+        None,
+        &access,
+    )
+    .with_wrap_mode(LineWrapMode::Truncate)
+    .decide();
+    assert_eq!(
+        trunc_outcome.viewport_decision(),
+        ViewportDecision::Commit {
+            window_start:
+                crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(250),
+        }
+    );
+}
+
+#[test]
+fn partially_visible_wrapped_point_row_recenters_via_measured_rows() {
+    use neovm_core::window::ScrollMargin;
+
+    // A single logical line wrapped over 10 display rows (16px each = 160px)
+    // inside a 152px text area: row 9 (y=144..160) is partially clipped by 8px.
+    // Buffer-line `line_start_above` would land at 0 (no advance) and fall back
+    // to fitting just row 9 (scrolling by 1 row). Measured-row recentering walks
+    // back `152 / 2 = 76px` (4 rows = 64px, shortfall 12 > 16*2/3 = 10 -> 5 rows)
+    // to row 4 (next_window_start after row 3).
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let buf_len = {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buf.insert(&"x".repeat(120));
+        buf.point_max_char_pos().get() as i64
+    };
+    let buf = eval.buffer_manager().get(buf_id).unwrap();
+    let access = RustBufferAccess::new(buf);
+    let rows = tall_row_snapshots_with_heights(&[16; 10]);
+
+    let outcome = TextWindowVisibilityRetryRequest::new(
+        &rows,
+        0,
+        0,
+        buf_len,
+        90,
+        100,
+        false,
+        0,
+        152,
+        ScrollPolicy::Recenter,
+        ScrollMargin::default(),
+        None,
+        &access,
+    )
+    .with_wrap_mode(LineWrapMode::Wrap)
+    .decide();
+
+    assert_eq!(
+        outcome.point_row_window_start(),
+        crate::display_row::walk_state::row_next_window_start_charpos(&rows[3]),
+        "partially visible wrapped point row should recenter to row 4, not fit row 9"
+    );
+}
