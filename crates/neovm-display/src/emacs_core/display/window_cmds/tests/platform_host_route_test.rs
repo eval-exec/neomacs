@@ -1,0 +1,349 @@
+//! S3b.1 class 6: a Green worker's platform resource and macOS AppKit queries
+//! and commands reach the display host. GNU runs `x-get-resource` (`frame.c`)
+//! and the `ns-*` resource/hide/panel primitives (`nsfns.m`) on whichever
+//! thread calls them (no thread check in either file); in Neomacs only main
+//! holds the display host, so a worker's host call crosses to main as a typed
+//! `PlatformHostRequest` over the C4b host-service hop.
+
+use crate::emacs_core::display_host::GuiResourceQuery;
+use crate::window::DisplayFrameManagerExt;
+use neovm_eval::emacs_core::eval::{Context, DisplayHost, GuiFrameHostRequest};
+use neovm_eval::emacs_core::print::print_value;
+use neovm_value::value::Value;
+use std::cell::RefCell;
+#[cfg(target_os = "macos")]
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+struct PlatformState {
+    gui_queries: RefCell<Vec<GuiResourceQuery>>,
+    #[cfg(target_os = "macos")]
+    ns_resources: RefCell<BTreeMap<String, String>>,
+    #[cfg(target_os = "macos")]
+    ns_set_log: RefCell<Vec<(String, Option<String>)>>,
+    #[cfg(target_os = "macos")]
+    ns_hide_actions: RefCell<Vec<neomacs_display_protocol::NsApplicationHideAction>>,
+    #[cfg(target_os = "macos")]
+    ns_file_requests: RefCell<Vec<neomacs_display_protocol::NsFilePanelRequest>>,
+    #[cfg(target_os = "macos")]
+    ns_file_reply: RefCell<Result<Option<String>, String>>,
+    #[cfg(target_os = "macos")]
+    ns_panels: RefCell<Vec<neomacs_display_protocol::NsPanelKind>>,
+}
+
+impl PlatformState {
+    fn new() -> Self {
+        Self {
+            gui_queries: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_resources: RefCell::new(BTreeMap::new()),
+            #[cfg(target_os = "macos")]
+            ns_set_log: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_hide_actions: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_file_requests: RefCell::new(Vec::new()),
+            #[cfg(target_os = "macos")]
+            ns_file_reply: RefCell::new(Ok(Some("/tmp/picked.txt".to_owned()))),
+            #[cfg(target_os = "macos")]
+            ns_panels: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+struct PlatformRecordingHost {
+    state: Rc<PlatformState>,
+}
+
+impl DisplayHost for PlatformRecordingHost {
+    fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn gui_resource(&self, query: &GuiResourceQuery) -> Option<String> {
+        self.state.gui_queries.borrow_mut().push(query.clone());
+        match (query.name.as_str(), query.class.as_str()) {
+            ("emacs.geometry", "Emacs.Geometry") => Some("80x24".to_owned()),
+            ("my_app.default.font", "Custom.Face.Font") if query.inhibit_native => {
+                Some("Mono-13".to_owned())
+            }
+            ("emacs.empty", "Emacs.Empty") => Some(String::new()),
+            _ => None,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_resource(&self, name: &str) -> Option<String> {
+        self.state.ns_resources.borrow().get(name).cloned()
+    }
+    #[cfg(target_os = "macos")]
+    fn set_ns_resource(&mut self, name: &str, value: Option<&str>) {
+        self.state
+            .ns_set_log
+            .borrow_mut()
+            .push((name.to_owned(), value.map(str::to_owned)));
+        let mut map = self.state.ns_resources.borrow_mut();
+        match value {
+            Some(v) => {
+                map.insert(name.to_owned(), v.to_owned());
+            }
+            None => {
+                map.remove(name);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_hide_application(&mut self, action: neomacs_display_protocol::NsApplicationHideAction) {
+        self.state.ns_hide_actions.borrow_mut().push(action);
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_read_file_name(
+        &mut self,
+        request: &neomacs_display_protocol::NsFilePanelRequest,
+    ) -> Result<Option<String>, String> {
+        self.state
+            .ns_file_requests
+            .borrow_mut()
+            .push(request.clone());
+        self.state.ns_file_reply.borrow().clone()
+    }
+    #[cfg(target_os = "macos")]
+    fn ns_show_panel(&mut self, panel: neomacs_display_protocol::NsPanelKind) {
+        self.state.ns_panels.borrow_mut().push(panel);
+    }
+}
+
+fn hosted() -> (Context, Rc<PlatformState>) {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    let state = Rc::new(PlatformState::new());
+    ev.set_display_host(Box::new(PlatformRecordingHost {
+        state: state.clone(),
+    }));
+    (ev, state)
+}
+
+fn eval_printed(ev: &mut Context, form: &str) -> String {
+    match ev.eval_str(form) {
+        Ok(value) => print_value(&value),
+        Err(error) => format!("ERR {error:?}"),
+    }
+}
+
+fn on_worker(form: &str) -> String {
+    format!(
+        "(thread-join (make-thread (lambda () \
+           (condition-case e {form} (error (list 'err (car (cdr e))))))))"
+    )
+}
+
+const X_GET_RESOURCE_FORM: &str = r#"(list
+  (x-get-resource "geometry" "Geometry")
+  (let ((x-resource-name "my.app")
+        (x-resource-class "Custom")
+        (inhibit-x-resources t))
+    (x-get-resource "font" "Face" "default" "Font"))
+  (x-get-resource "empty" "Empty")
+  (x-get-resource "missing" "Missing"))"#;
+
+/// Gate row: a worker's `(x-get-resource "geometry" "Geometry")` (and dynamic
+/// component/subclass/inhibit/empty/missing queries) equals main's on a fresh
+/// hosted World, and main's host observes the exact same queries.
+#[test]
+fn a_workers_x_get_resource_matches_main() {
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, X_GET_RESOURCE_FORM);
+    let main_queries = main_state.gui_queries.borrow().clone();
+    drop(main_ev);
+    assert_eq!(on_main, r#"("80x24" "Mono-13" nil nil)"#);
+    assert_eq!(main_queries.len(), 4);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(X_GET_RESOURCE_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.gui_queries.borrow(), main_queries);
+}
+
+/// Unhosted owner keeps today's behaviour: `x-get-resource` returns nil when
+/// no display host is attached and the session is not hosted.
+#[test]
+fn unhosted_x_get_resource_returns_nil_unchanged() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    assert_eq!(
+        eval_printed(&mut ev, r#"(x-get-resource "geometry" "Geometry")"#),
+        "nil"
+    );
+}
+
+/// A quit while a worker's `x-get-resource` waits on main propagates as a
+/// quit Flow instead of returning nil or answering.
+#[test]
+fn a_quit_during_a_workers_x_get_resource_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let form = r#"(thread-join (make-thread (lambda ()
+                    (condition-case nil
+                        (list 'answered (x-get-resource "geometry" "Geometry"))
+                      (quit 'quit-delivered)))))"#;
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval_printed(&mut ev, form), "quit-delivered");
+    assert_eq!(eval_printed(&mut ev, form), r#"(answered "80x24")"#);
+}
+
+#[cfg(target_os = "macos")]
+const NS_RESOURCES_FORM: &str = r#"(progn
+  (ns-set-resource nil "Font" "Menlo-12")
+  (ns-set-resource nil "Empty" "")
+  (let ((before (list (ns-get-resource nil "Font")
+                      (ns-get-resource nil "Empty")
+                      (ns-get-resource nil "Absent"))))
+    (ns-set-resource nil "Font" nil)
+    (list before (ns-get-resource nil "Font"))))"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_ns_resources_match_main() {
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, NS_RESOURCES_FORM);
+    let main_log = main_state.ns_set_log.borrow().clone();
+    drop(main_ev);
+    assert_eq!(on_main, r#"(("Menlo-12" "" nil) nil)"#);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_RESOURCES_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.ns_set_log.borrow(), main_log);
+}
+
+#[cfg(target_os = "macos")]
+const NS_HIDE_AND_PANELS_FORM: &str = r#"(list
+  (ns-hide-others)
+  (ns-hide-emacs t)
+  (ns-hide-emacs nil)
+  (ns-hide-emacs 'activate)
+  (ns-hide-emacs 'activate-front)
+  (ns-popup-color-panel)
+  (ns-show-character-palette))"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_ns_hide_and_panel_commands_reach_the_host_like_main() {
+    use neomacs_display_protocol::{NsApplicationHideAction, NsPanelKind};
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, NS_HIDE_AND_PANELS_FORM);
+    let main_hides = main_state.ns_hide_actions.borrow().clone();
+    let main_panels = main_state.ns_panels.borrow().clone();
+    drop(main_ev);
+    assert_eq!(on_main, "(nil nil nil nil nil nil nil)");
+    assert_eq!(
+        main_hides,
+        vec![
+            NsApplicationHideAction::HideOthers,
+            NsApplicationHideAction::Hide,
+            NsApplicationHideAction::Unhide,
+            NsApplicationHideAction::Activate,
+            NsApplicationHideAction::ActivateFront,
+        ]
+    );
+    assert_eq!(
+        main_panels,
+        vec![NsPanelKind::ColorPanel, NsPanelKind::CharacterPalette]
+    );
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_HIDE_AND_PANELS_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.ns_hide_actions.borrow(), main_hides);
+    assert_eq!(*worker_state.ns_panels.borrow(), main_panels);
+}
+
+#[cfg(target_os = "macos")]
+const NS_READ_FILE_FORM: &str = r#"(list
+  (ns-read-file-name "Open: " "/tmp" t "demo.el" nil)
+  (ns-read-file-name "Save: " "/tmp" nil "out.el" nil)
+  (ns-read-file-name "Dir: " "/tmp" nil nil t))"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_workers_ns_read_file_name_matches_main_and_propagates_host_error() {
+    let (mut main_ev, main_state) = hosted();
+    let on_main = eval_printed(&mut main_ev, NS_READ_FILE_FORM);
+    let main_requests = main_state.ns_file_requests.borrow().clone();
+    *main_state.ns_file_reply.borrow_mut() = Ok(None);
+    let main_cancel = eval_printed(&mut main_ev, r#"(ns-read-file-name "Cancel: ")"#);
+    *main_state.ns_file_reply.borrow_mut() = Err("file panel unavailable".to_owned());
+    let main_err = eval_printed(
+        &mut main_ev,
+        r#"(condition-case e (ns-read-file-name "Fail: ") (error (car (cdr e))))"#,
+    );
+    drop(main_ev);
+    assert_eq!(
+        on_main,
+        r#"("/tmp/picked.txt" "/tmp/picked.txt" "/tmp/picked.txt")"#
+    );
+    assert_eq!(main_requests.len(), 3);
+    assert_eq!(main_cancel, "nil");
+    assert_eq!(main_err, r#""file panel unavailable""#);
+
+    let (mut worker_ev, worker_state) = hosted();
+    let on_worker_result = eval_printed(&mut worker_ev, &on_worker(NS_READ_FILE_FORM));
+    assert_eq!(on_worker_result, on_main);
+    assert_eq!(*worker_state.ns_file_requests.borrow(), main_requests);
+
+    // Cancel (Ok(None)) returns nil on both.
+    *worker_state.ns_file_reply.borrow_mut() = Ok(None);
+    assert_eq!(
+        eval_printed(
+            &mut worker_ev,
+            &on_worker(r#"(ns-read-file-name "Cancel: ")"#)
+        ),
+        main_cancel
+    );
+
+    // Host refusal crosses back as main's exact `(error MESSAGE)`.
+    *worker_state.ns_file_reply.borrow_mut() = Err("file panel unavailable".to_owned());
+    assert_eq!(
+        eval_printed(
+            &mut worker_ev,
+            &on_worker(r#"(ns-read-file-name "Fail: ")"#)
+        ),
+        format!("(err {main_err})")
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_quit_during_a_workers_ns_read_file_name_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, _state) = hosted();
+    let form = r#"(thread-join (make-thread (lambda ()
+                    (condition-case nil
+                        (list 'answered (ns-read-file-name "Open: " "/tmp" t))
+                      (quit 'quit-delivered)))))"#;
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval_printed(&mut ev, form), "quit-delivered");
+    assert_eq!(
+        eval_printed(&mut ev, form),
+        r#"(answered "/tmp/picked.txt")"#
+    );
+}

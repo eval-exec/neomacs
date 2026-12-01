@@ -1,0 +1,312 @@
+//! Platform resource and macOS AppKit host calls from any owner (S3b.1 class 6).
+//!
+//! GNU runs `x-get-resource` (`src/frame.c:6248, 6321`) and the macOS `ns-*`
+//! resource, hide, file-panel and modeless-panel primitives (`src/nsfns.m`)
+//! on whichever thread calls them (neither file has a thread test). Only main
+//! holds the display host:
+//!
+//! - an owner holding the display host (main) calls it directly;
+//! - a Green worker in a hosted session sends a typed [`PlatformHostRequest`]
+//!   over the C4b host-service hop, which main serves even while parked;
+//! - an owner with no host and no hosted session keeps today's behaviour.
+//!
+//! The host half is a plain function of `&mut dyn DisplayHost` and the
+//! request (a signature guard below keeps a `Context`, Lisp and `Value`
+//! out of it). A host refusal maps to the direct body's `(error MESSAGE)`.
+
+use super::Context;
+use super::protocol::{DisplayHost, GuiResourceQuery};
+#[cfg(target_os = "macos")]
+pub use crate::host_effect::platform_host::{
+    NsFilePanelKindRepr, NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
+};
+pub use crate::host_effect::platform_host::{PlatformHostReply, PlatformHostRequest};
+use neovm_value::error::Flow;
+#[cfg(target_os = "macos")]
+use neovm_value::error::signal;
+#[cfg(target_os = "macos")]
+use neovm_value::value::Value;
+
+/// The host half: exactly the host call the direct body makes.
+pub(crate) fn perform_platform_host(
+    host: &mut dyn DisplayHost,
+    request: PlatformHostRequest,
+) -> PlatformHostReply {
+    match request {
+        PlatformHostRequest::GuiResource {
+            name,
+            class,
+            inhibit_native,
+        } => {
+            let query = GuiResourceQuery {
+                name,
+                class,
+                inhibit_native,
+            };
+            PlatformHostReply::Resource(host.gui_resource(&query))
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsGetResource { name } => {
+            PlatformHostReply::Resource(host.ns_resource(&name))
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsSetResource { name, value } => {
+            host.set_ns_resource(&name, value.as_deref());
+            PlatformHostReply::Done
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsHideApplication(action) => {
+            host.ns_hide_application(ns_hide_action_from_repr(action));
+            PlatformHostReply::Done
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsReadFileName(request) => {
+            let native = ns_file_panel_request_from_repr(request);
+            match host.ns_read_file_name(&native) {
+                Ok(path) => PlatformHostReply::FileName(path),
+                Err(message) => PlatformHostReply::HostError(message),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        PlatformHostRequest::NsShowPanel(panel) => {
+            host.ns_show_panel(ns_panel_kind_from_repr(panel));
+            PlatformHostReply::Done
+        }
+    }
+}
+
+/// Signature guard (S3b.1 note b): the host half names only the host and the
+/// plain request; a `Context`, Lisp callback or `Value` fails to compile.
+const _: fn(&mut dyn DisplayHost, PlatformHostRequest) -> PlatformHostReply = perform_platform_host;
+
+static_assertions::assert_impl_all!(PlatformHostRequest: Send, Clone);
+static_assertions::assert_impl_all!(PlatformHostReply: Send, Clone);
+
+#[cfg(target_os = "macos")]
+fn ns_hide_action_repr(
+    action: neomacs_display_protocol::NsApplicationHideAction,
+) -> NsHideActionRepr {
+    use neomacs_display_protocol::NsApplicationHideAction;
+    match action {
+        NsApplicationHideAction::Hide => NsHideActionRepr::Hide,
+        NsApplicationHideAction::Unhide => NsHideActionRepr::Unhide,
+        NsApplicationHideAction::Activate => NsHideActionRepr::Activate,
+        NsApplicationHideAction::ActivateFront => NsHideActionRepr::ActivateFront,
+        NsApplicationHideAction::HideOthers => NsHideActionRepr::HideOthers,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_hide_action_from_repr(
+    action: NsHideActionRepr,
+) -> neomacs_display_protocol::NsApplicationHideAction {
+    use neomacs_display_protocol::NsApplicationHideAction;
+    match action {
+        NsHideActionRepr::Hide => NsApplicationHideAction::Hide,
+        NsHideActionRepr::Unhide => NsApplicationHideAction::Unhide,
+        NsHideActionRepr::Activate => NsApplicationHideAction::Activate,
+        NsHideActionRepr::ActivateFront => NsApplicationHideAction::ActivateFront,
+        NsHideActionRepr::HideOthers => NsApplicationHideAction::HideOthers,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_file_panel_request_repr(
+    request: neomacs_display_protocol::NsFilePanelRequest,
+) -> NsFilePanelRequestRepr {
+    use neomacs_display_protocol::NsFilePanelKind;
+    let kind = match request.kind {
+        NsFilePanelKind::Save => NsFilePanelKindRepr::Save,
+        NsFilePanelKind::OpenFile => NsFilePanelKindRepr::OpenFile,
+        NsFilePanelKind::OpenDirectory => NsFilePanelKindRepr::OpenDirectory,
+    };
+    NsFilePanelRequestRepr {
+        kind,
+        prompt: request.prompt,
+        directory: request.directory,
+        initial_name: request.initial_name,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_file_panel_request_from_repr(
+    request: NsFilePanelRequestRepr,
+) -> neomacs_display_protocol::NsFilePanelRequest {
+    use neomacs_display_protocol::{NsFilePanelKind, NsFilePanelRequest};
+    let kind = match request.kind {
+        NsFilePanelKindRepr::Save => NsFilePanelKind::Save,
+        NsFilePanelKindRepr::OpenFile => NsFilePanelKind::OpenFile,
+        NsFilePanelKindRepr::OpenDirectory => NsFilePanelKind::OpenDirectory,
+    };
+    NsFilePanelRequest {
+        kind,
+        prompt: request.prompt,
+        directory: request.directory,
+        initial_name: request.initial_name,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_panel_kind_repr(panel: neomacs_display_protocol::NsPanelKind) -> NsPanelKindRepr {
+    use neomacs_display_protocol::NsPanelKind;
+    match panel {
+        NsPanelKind::ColorPanel => NsPanelKindRepr::ColorPanel,
+        NsPanelKind::CharacterPalette => NsPanelKindRepr::CharacterPalette,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ns_panel_kind_from_repr(panel: NsPanelKindRepr) -> neomacs_display_protocol::NsPanelKind {
+    use neomacs_display_protocol::NsPanelKind;
+    match panel {
+        NsPanelKindRepr::ColorPanel => NsPanelKind::ColorPanel,
+        NsPanelKindRepr::CharacterPalette => NsPanelKind::CharacterPalette,
+    }
+}
+
+/// Where a platform host call ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlatformHostOutcome {
+    /// The host method ran (directly or over the hop).
+    Ran(PlatformHostReply),
+    /// No display host and no hosted session.
+    NoHost,
+}
+
+impl Context {
+    /// Run one platform host call where the display host is. A host refusal is
+    /// `(error MESSAGE)`, as the direct body signals it.
+    pub fn platform_host(
+        &mut self,
+        request: PlatformHostRequest,
+    ) -> Result<PlatformHostOutcome, Flow> {
+        let reply = if let Some(host) = self.display_host.as_deref_mut() {
+            perform_platform_host(host, request)
+        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
+            self.green_host_platform(request)?
+        } else {
+            return Ok(PlatformHostOutcome::NoHost);
+        };
+        match reply {
+            #[cfg(target_os = "macos")]
+            PlatformHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            reply => Ok(PlatformHostOutcome::Ran(reply)),
+        }
+    }
+
+    /// Query a GUI resource (`x-get-resource`) directly on main or over the hop
+    /// from a hosted worker.
+    pub fn platform_gui_resource(
+        &mut self,
+        query: GuiResourceQuery,
+    ) -> Result<Option<String>, Flow> {
+        let request = PlatformHostRequest::GuiResource {
+            name: query.name,
+            class: query.class,
+            inhibit_native: query.inhibit_native,
+        };
+        match self.platform_host(request)? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Resource(value)) => Ok(value),
+            PlatformHostOutcome::NoHost => Ok(None),
+            #[cfg(target_os = "macos")]
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match gui_resource request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_resource(&mut self, name: String) -> Result<Option<String>, Flow> {
+        match self.platform_host(PlatformHostRequest::NsGetResource { name })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Resource(value)) => Ok(value),
+            PlatformHostOutcome::NoHost => Ok(None),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_resource request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_set_ns_resource(
+        &mut self,
+        name: String,
+        value: Option<String>,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::NsSetResource { name, value })? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match set_ns_resource request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_hide_application(
+        &mut self,
+        action: neomacs_display_protocol::NsApplicationHideAction,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::NsHideApplication(ns_hide_action_repr(
+            action,
+        )))? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_hide_application request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_read_file_name(
+        &mut self,
+        request: neomacs_display_protocol::NsFilePanelRequest,
+    ) -> Result<Option<String>, Flow> {
+        match self.platform_host(PlatformHostRequest::NsReadFileName(
+            ns_file_panel_request_repr(request),
+        ))? {
+            PlatformHostOutcome::Ran(PlatformHostReply::FileName(path)) => Ok(path),
+            PlatformHostOutcome::NoHost => Ok(None),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_read_file_name request",
+                )],
+            )),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn platform_ns_show_panel(
+        &mut self,
+        panel: neomacs_display_protocol::NsPanelKind,
+    ) -> Result<(), Flow> {
+        match self.platform_host(PlatformHostRequest::NsShowPanel(ns_panel_kind_repr(panel)))? {
+            PlatformHostOutcome::Ran(PlatformHostReply::Done) | PlatformHostOutcome::NoHost => {
+                Ok(())
+            }
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_show_panel request",
+                )],
+            )),
+        }
+    }
+}

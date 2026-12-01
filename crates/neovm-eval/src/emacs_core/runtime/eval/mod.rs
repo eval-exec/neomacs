@@ -7659,6 +7659,8 @@ pub mod keymap_lookup;
 pub mod kmacro_hooks;
 pub mod lifecycle;
 pub mod perf;
+#[doc(hidden)]
+pub mod platform_host;
 pub mod process_hooks;
 mod thread_local_roots;
 #[cfg(any(test, feature = "test-support"))]

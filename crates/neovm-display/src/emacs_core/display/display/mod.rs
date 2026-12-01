@@ -2904,9 +2904,7 @@ pub fn builtin_x_get_resource(
             .is_some_and(|value| value.is_truthy()),
     };
     Ok(eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.gui_resource(&query))
+        .platform_gui_resource(query)?
         .filter(|value| !value.is_empty())
         .map_or(Value::NIL, Value::string))
 }
@@ -2925,9 +2923,7 @@ pub(crate) fn builtin_ns_get_resource(eval: &mut Context, args: Vec<Value>) -> E
     })?;
     // GNU ignores OWNER and preserves empty strings in this direct getter.
     Ok(eval
-        .display_host
-        .as_ref()
-        .and_then(|host| host.ns_resource(&name))
+        .platform_ns_resource(name)?
         .map_or(Value::NIL, Value::string))
 }
 
@@ -2953,9 +2949,7 @@ pub(crate) fn builtin_ns_set_resource(eval: &mut Context, args: Vec<Value>) -> E
             )
         })?)
     };
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_ns_resource(&name, value.as_deref());
-    }
+    eval.platform_set_ns_resource(name, value)?;
     Ok(Value::NIL)
 }
 
@@ -2983,9 +2977,9 @@ pub(crate) fn builtin_ns_hide_others(eval: &mut Context, args: Vec<Value>) -> Ev
     if !x_window_system_active(eval) {
         return Err(window_system_not_initialized_error());
     }
-    if let Some(host) = eval.display_host.as_mut() {
-        host.ns_hide_application(neomacs_display_protocol::NsApplicationHideAction::HideOthers);
-    }
+    eval.platform_ns_hide_application(
+        neomacs_display_protocol::NsApplicationHideAction::HideOthers,
+    )?;
     Ok(Value::NIL)
 }
 
@@ -2996,9 +2990,7 @@ pub(crate) fn builtin_ns_hide_emacs(eval: &mut Context, args: Vec<Value>) -> Eva
         return Err(window_system_not_initialized_error());
     }
     let action = classify_ns_hide_emacs_arg(args[0]);
-    if let Some(host) = eval.display_host.as_mut() {
-        host.ns_hide_application(action);
-    }
+    eval.platform_ns_hide_application(action)?;
     Ok(Value::NIL)
 }
 
@@ -3102,12 +3094,7 @@ pub(crate) fn builtin_ns_read_file_name(eval: &mut Context, args: Vec<Value>) ->
         args.get(4).copied(),
         default_dir.as_deref(),
     );
-    let result = match eval.display_host.as_mut() {
-        Some(host) => host
-            .ns_read_file_name(&request)
-            .map_err(|msg| signal("error", vec![Value::string(msg)]))?,
-        None => None,
-    };
+    let result = eval.platform_ns_read_file_name(request)?;
     Ok(result.map_or(Value::NIL, Value::string))
 }
 
@@ -3117,9 +3104,7 @@ pub(crate) fn builtin_ns_popup_color_panel(eval: &mut Context, args: Vec<Value>)
     if !x_window_system_active(eval) {
         return Err(window_system_not_initialized_error());
     }
-    if let Some(host) = eval.display_host.as_mut() {
-        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel);
-    }
+    eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::ColorPanel)?;
     Ok(Value::NIL)
 }
 
@@ -3132,9 +3117,7 @@ pub(crate) fn builtin_ns_show_character_palette(
     if !x_window_system_active(eval) {
         return Err(window_system_not_initialized_error());
     }
-    if let Some(host) = eval.display_host.as_mut() {
-        host.ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette);
-    }
+    eval.platform_ns_show_panel(neomacs_display_protocol::NsPanelKind::CharacterPalette)?;
     Ok(Value::NIL)
 }
 #[doc(hidden)]

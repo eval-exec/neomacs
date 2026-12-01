@@ -549,6 +549,91 @@ pub enum FontHostReply {
     HostError(String),
 }
 
+/// Application-level hide/unhide/activate action (`ns-hide-emacs` /
+/// `ns-hide-others`), mirrored as plain data for the host-service boundary.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NsHideActionRepr {
+    Hide,
+    Unhide,
+    Activate,
+    ActivateFront,
+    HideOthers,
+}
+
+/// Kind of macOS native file panel (`ns-read-file-name`), mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NsFilePanelKindRepr {
+    Save,
+    OpenFile,
+    OpenDirectory,
+}
+
+/// Plain-data request payload for `ns-read-file-name`.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NsFilePanelRequestRepr {
+    pub kind: NsFilePanelKindRepr,
+    pub prompt: Option<String>,
+    pub directory: Option<String>,
+    pub initial_name: Option<String>,
+}
+
+/// Kind of modeless macOS panel (`ns-popup-color-panel`, `ns-show-character-palette`),
+/// mirrored as plain data.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NsPanelKindRepr {
+    ColorPanel,
+    CharacterPalette,
+}
+
+/// A platform resource or macOS AppKit query/action from a Green worker
+/// (S3b.1 class 6): plain owned data; the host runs the single platform method
+/// and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformHostRequest {
+    /// `x-get-resource` (`GuiResourceQuery`).
+    GuiResource {
+        name: String,
+        class: String,
+        inhibit_native: bool,
+    },
+    /// `ns-get-resource` (macOS defaults database read).
+    #[cfg(target_os = "macos")]
+    NsGetResource { name: String },
+    /// `ns-set-resource` (macOS defaults database write/remove).
+    #[cfg(target_os = "macos")]
+    NsSetResource { name: String, value: Option<String> },
+    /// `ns-hide-others` / `ns-hide-emacs`.
+    #[cfg(target_os = "macos")]
+    NsHideApplication(NsHideActionRepr),
+    /// `ns-read-file-name`.
+    #[cfg(target_os = "macos")]
+    NsReadFileName(NsFilePanelRequestRepr),
+    /// `ns-popup-color-panel` / `ns-show-character-palette`.
+    #[cfg(target_os = "macos")]
+    NsShowPanel(NsPanelKindRepr),
+}
+
+/// The host's answer to a [`PlatformHostRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlatformHostReply {
+    /// Resource value for `x-get-resource` or `ns-get-resource`.
+    Resource(Option<String>),
+    /// Selected path (or `None` on cancel) for `ns-read-file-name`.
+    #[cfg(target_os = "macos")]
+    FileName(Option<String>),
+    /// The host command completed.
+    #[cfg(target_os = "macos")]
+    Done,
+    /// The host refused; the caller signals `(error MESSAGE)` exactly as the
+    /// direct body does.
+    #[cfg(target_os = "macos")]
+    HostError(String),
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -575,6 +660,10 @@ pub enum OwnedNativeData {
     FontHostRequest(FontHostRequest),
     /// Its reply.
     FontHostReply(FontHostReply),
+    /// A platform resource or macOS AppKit query/action (S3b.1 class 6).
+    PlatformHostRequest(PlatformHostRequest),
+    /// Its reply.
+    PlatformHostReply(PlatformHostReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

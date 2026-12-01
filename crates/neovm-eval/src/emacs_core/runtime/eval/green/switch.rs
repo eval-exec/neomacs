@@ -100,6 +100,11 @@ fn decode_typed_host_settlement(
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::FontHostReply(reply))) => Ok(
             TypedHostTerminal::Reply(OwnedNativeData::FontHostReply(reply.clone())),
         ),
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::PlatformHostReply(reply))) => {
+            Ok(TypedHostTerminal::Reply(
+                OwnedNativeData::PlatformHostReply(reply.clone()),
+            ))
+        }
         NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
         NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
@@ -941,6 +946,23 @@ impl Context {
             OwnedNativeData::FrameHostReply(reply) => Ok(reply),
             _ => Err(selection_internal_error(
                 "frame host reply does not match its request",
+            )),
+        }
+    }
+
+    /// Route a platform resource or macOS AppKit call (S3b.1 class 6).
+    #[cold]
+    pub(crate) fn green_host_platform(
+        &mut self,
+        request: crate::host_effect::platform_host::PlatformHostRequest,
+    ) -> Result<crate::host_effect::platform_host::PlatformHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::PlatformHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::PlatformHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "platform host reply does not match its request",
             )),
         }
     }

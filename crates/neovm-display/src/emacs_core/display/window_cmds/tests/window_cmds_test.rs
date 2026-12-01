@@ -41,6 +41,8 @@ mod frame_resize_test;
 
 #[path = "initial_gui_lifecycle_test.rs"]
 mod initial_gui_lifecycle_test;
+#[path = "platform_host_route_test.rs"]
+mod platform_host_route_test;
 
 #[test]
 fn gui_frame_position_requests_move_the_native_window() {

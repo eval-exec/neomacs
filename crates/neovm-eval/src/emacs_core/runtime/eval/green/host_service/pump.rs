@@ -162,6 +162,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 class 6: only the platform host call runs here.
+                    OwnedNativeData::PlatformHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::PlatformHostReply(
+                                crate::emacs_core::eval::platform_host::perform_platform_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }
