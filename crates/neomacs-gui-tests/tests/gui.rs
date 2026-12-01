@@ -408,3 +408,7 @@ mod cg_single_representation_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "s3b_lift_gate_gui.rs"]
 mod s3b_lift_gate_gui;
+
+#[cfg(target_os = "linux")]
+#[path = "s3b_lift_gate_7b_cg_busy_worker.rs"]
+mod s3b_lift_gate_7b_cg_busy_worker;
