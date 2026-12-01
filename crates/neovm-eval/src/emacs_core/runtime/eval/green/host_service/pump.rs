@@ -152,6 +152,16 @@ impl NativeBackend {
                             ),
                         )))
                     }
+                    // S3b.1 class 1: only the font catalog query runs here.
+                    OwnedNativeData::FontHostRequest(request) => {
+                        NativeAdapterStep::Complete(NativeOutcome::Reply(NativeReply::Returned(
+                            OwnedNativeData::FontHostReply(
+                                crate::emacs_core::eval::font_host::perform_font_host(
+                                    host, request,
+                                ),
+                            ),
+                        )))
+                    }
                     _ => fatal_pump(),
                 }
             }

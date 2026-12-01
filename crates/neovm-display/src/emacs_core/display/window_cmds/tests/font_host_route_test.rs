@@ -1,0 +1,143 @@
+//! S3b.1 class 1a: a Green worker's font catalog queries reach the display
+//! host's catalog. GNU answers `font-family-list`, `font-get-system-font`
+//! and `clear-font-cache` on any thread (font.c, xsettings.c: no thread
+//! test); before class 1a a worker had no catalog and answered nil.
+
+use crate::emacs_core::display_host::{AvailableFontFamilyName, SystemFontName, SystemFontRole};
+use crate::window::DisplayFrameManagerExt;
+use neovm_eval::emacs_core::eval::Context;
+use neovm_eval::emacs_core::print::print_value;
+use neovm_value::heap_types::LispString;
+use neovm_value::value::Value;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+#[derive(Default)]
+struct Catalog {
+    cleared: Cell<u32>,
+    fail_families: Cell<bool>,
+}
+
+struct CatalogHost {
+    state: Rc<Catalog>,
+    mono: SystemFontName,
+}
+
+impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn primary_selection_owner(
+        &mut self,
+    ) -> Result<neomacs_display_protocol::SelectionOwner, String> {
+        Ok(neomacs_display_protocol::SelectionOwner::None)
+    }
+    fn system_font(&self, role: SystemFontRole) -> Option<&SystemFontName> {
+        matches!(role, SystemFontRole::Monospace).then_some(&self.mono)
+    }
+    fn list_font_families(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Result<Vec<AvailableFontFamilyName>, String> {
+        if self.state.fail_families.get() {
+            return Err("font catalog closed".to_owned());
+        }
+        Ok(["Neo Mono", "Neo Sans"]
+            .into_iter()
+            .filter_map(|name| {
+                AvailableFontFamilyName::new(LispString::new(name.to_owned(), false))
+            })
+            .collect())
+    }
+    fn clear_font_cache(&mut self) {
+        self.state.cleared.set(self.state.cleared.get() + 1);
+    }
+}
+
+/// A hosted Green World with the catalog host (cut-4b activation).
+fn hosted() -> (Context, Rc<Catalog>) {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    let state = Rc::new(Catalog::default());
+    ev.set_display_host(Box::new(CatalogHost {
+        state: Rc::clone(&state),
+        mono: SystemFontName::new("Neo Mono 11".to_owned()).unwrap(),
+    }));
+    (ev, state)
+}
+
+fn eval(ev: &mut Context, form: &str) -> String {
+    match ev.eval_str(form) {
+        Ok(value) => print_value(&value),
+        Err(error) => format!("ERR {error:?}"),
+    }
+}
+
+fn on_worker(form: &str) -> String {
+    format!(
+        "(thread-join (make-thread (lambda () \
+           (condition-case e {form} (error (list 'err (car (cdr e))))))))"
+    )
+}
+
+const QUERIES: &str = "(list (font-family-list) (font-get-system-font) \
+                             (font-get-system-normal-font))";
+
+#[test]
+fn a_worker_reads_the_font_catalog_like_main() {
+    let (mut ev, _state) = hosted();
+    let on_main = eval(&mut ev, QUERIES);
+    assert_eq!(on_main, "((\"Neo Mono\" \"Neo Sans\") \"Neo Mono 11\" nil)");
+    assert_eq!(eval(&mut ev, &on_worker(QUERIES)), on_main);
+}
+
+#[test]
+fn a_workers_clear_font_cache_reaches_the_host() {
+    let (mut ev, state) = hosted();
+    assert_eq!(eval(&mut ev, &on_worker("(clear-font-cache)")), "nil");
+    assert_eq!(state.cleared.get(), 1);
+}
+
+#[test]
+fn a_worker_sees_the_catalogs_error_like_main() {
+    let (mut ev, state) = hosted();
+    state.fail_families.set(true);
+    let main = eval(
+        &mut ev,
+        "(condition-case e (font-family-list) (error (car (cdr e))))",
+    );
+    assert_eq!(main, "\"font catalog closed\"");
+    assert_eq!(
+        eval(&mut ev, &on_worker("(font-family-list)")),
+        format!("(err {main})")
+    );
+}

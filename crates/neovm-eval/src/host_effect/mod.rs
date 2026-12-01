@@ -16,6 +16,9 @@ pub mod display_event;
 pub mod frame_host;
 
 #[doc(hidden)]
+pub mod font_host;
+
+#[doc(hidden)]
 pub mod wake;
 
 pub(crate) mod native_outcome;

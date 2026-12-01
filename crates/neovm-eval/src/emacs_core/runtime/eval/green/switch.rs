@@ -97,6 +97,9 @@ fn decode_typed_host_settlement(
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::FrameHostReply(reply))) => Ok(
             TypedHostTerminal::Reply(OwnedNativeData::FrameHostReply(reply.clone())),
         ),
+        NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::FontHostReply(reply))) => Ok(
+            TypedHostTerminal::Reply(OwnedNativeData::FontHostReply(reply.clone())),
+        ),
         NativeOutcome::Interrupted(reason) => Ok(TypedHostTerminal::Interrupted(*reason)),
         NativeOutcome::HostClosed => Ok(TypedHostTerminal::HostClosed),
         other => {
@@ -904,6 +907,23 @@ impl Context {
             OwnedNativeData::DisplayEventReply(reply) => Ok(reply),
             _ => Err(selection_internal_error(
                 "display-event reply does not match its request",
+            )),
+        }
+    }
+
+    /// Route a font catalog query (S3b.1 class 1).
+    #[cold]
+    pub(crate) fn green_host_font(
+        &mut self,
+        request: crate::host_effect::font_host::FontHostRequest,
+    ) -> Result<crate::host_effect::font_host::FontHostReply, Flow> {
+        match self.green_host_typed(
+            OwnedNativeData::FontHostRequest(request),
+            "Display host is closed",
+        )? {
+            OwnedNativeData::FontHostReply(reply) => Ok(reply),
+            _ => Err(selection_internal_error(
+                "font host reply does not match its request",
             )),
         }
     }

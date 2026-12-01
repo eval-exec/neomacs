@@ -337,6 +337,40 @@ pub enum FrameHostReply {
     HostError(String),
 }
 
+/// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
+/// data; the host answers from its font catalog and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontHostRequest {
+    /// `font-get-system-font` (monospace) / `font-get-system-normal-font`.
+    SystemFont { monospace: bool },
+    /// `font-family-list` for frame FRAME.
+    ListFontFamilies { frame: u64 },
+    /// `clear-font-cache`'s host half.
+    ClearFontCache,
+    /// The pixel size the host opens SIZE at (`font-match-p` float sizes).
+    OpeningPixelSize(FontOpeningSizeRepr),
+}
+
+/// `FontOpeningSize` as plain data; scalars as `f64::to_bits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontOpeningSizeRepr {
+    SmallestUsable,
+    Pixels(u32),
+    NamedDefault { frame_fontsize_bits: Option<u64> },
+    Points { size_bits: u64, dpi: Option<u32> },
+}
+
+/// The host's answer to a [`FontHostRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontHostReply {
+    SystemFont(Option<String>),
+    /// Family names as Emacs bytes plus multibyteness.
+    Families(Vec<(Vec<u8>, bool)>),
+    Done,
+    PixelSize(Option<u32>),
+    HostError(String),
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -359,6 +393,10 @@ pub enum OwnedNativeData {
     FrameHostRequest(FrameHostRequest),
     /// Its reply.
     FrameHostReply(FrameHostReply),
+    /// A font catalog query (S3b.1 class 1).
+    FontHostRequest(FontHostRequest),
+    /// Its reply.
+    FontHostReply(FontHostReply),
 }
 
 /// A native truth result has explicit meaning at the owned boundary.

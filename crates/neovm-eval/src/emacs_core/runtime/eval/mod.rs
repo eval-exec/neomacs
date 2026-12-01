@@ -7625,6 +7625,8 @@ pub mod case_table_adapter;
 pub mod case_tables;
 pub(crate) mod display_event_host;
 pub mod display_query_hooks;
+#[doc(hidden)]
+pub mod font_host;
 pub mod font_shape;
 #[doc(hidden)]
 pub mod frame_host;

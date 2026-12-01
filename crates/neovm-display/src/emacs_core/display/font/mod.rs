@@ -3187,9 +3187,7 @@ pub(crate) fn clear_font_cache(
 ) -> EvalResult {
     expect_max_args("clear-font-cache", &args, 0)?;
     clear_font_cache_state();
-    if let Some(host) = eval.display_host.as_mut() {
-        host.clear_font_cache();
-    }
+    eval.font_host(neovm_eval::emacs_core::eval::font_host::FontHostRequest::ClearFontCache)?;
     Ok(Value::NIL)
 }
 
@@ -3202,16 +3200,31 @@ pub(crate) fn font_family_list(
 ) -> EvalResult {
     expect_max_args("font-family-list", &args, 1)?;
     let frame_id = find_font_frame_id(eval, args.first())?;
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(Value::NIL);
+    // Where the display host is: main directly, a hosted worker over the
+    // host-service hop (S3b.1 class 1a).
+    let families = match eval.font_host(
+        neovm_eval::emacs_core::eval::font_host::FontHostRequest::ListFontFamilies {
+            frame: frame_id.0,
+        },
+    )? {
+        neovm_eval::emacs_core::eval::font_host::FontHostOutcome::Ran(
+            neovm_eval::emacs_core::eval::font_host::FontHostReply::Families(families),
+        ) => families,
+        neovm_eval::emacs_core::eval::font_host::FontHostOutcome::Ran(_)
+        | neovm_eval::emacs_core::eval::font_host::FontHostOutcome::NoHost => {
+            return Ok(Value::NIL);
+        }
     };
-    let families = host
-        .list_font_families(frame_id)
-        .map_err(|err| signal("error", vec![Value::string(err)]))?;
     Ok(Value::list(
         families
             .into_iter()
-            .map(|family| Value::heap_string(family.into_lisp_string()))
+            .map(|(bytes, multibyte)| {
+                Value::heap_string(if multibyte {
+                    neovm_value::heap_types::LispString::from_emacs_bytes(bytes)
+                } else {
+                    neovm_value::heap_types::LispString::from_unibyte(bytes)
+                })
+            })
             .collect(),
     ))
 }
@@ -5134,15 +5147,22 @@ fn font_spec_pixel_size(
         .and_then(|value| value.as_fixnum())
         .and_then(|dpi| u32::try_from(dpi).ok())
         .and_then(std::num::NonZeroU32::new);
-    Some(match eval.display_host.as_mut() {
-        Some(host) => host
-            .font_opening_pixel_size(FontOpeningSize::Points { size, dpi })
-            .ok()
-            .flatten()
-            .map(i64::from)
-            .unwrap_or(1),
-        None => 1,
-    })
+    // Where the display host is (S3b.1 class 1a); a host error or no host
+    // is pixel size 1, as before.
+    Some(
+        match eval.font_host(
+            neovm_eval::emacs_core::eval::font_host::FontHostRequest::OpeningPixelSize(
+                neovm_eval::emacs_core::eval::font_host::opening_size_repr(
+                    FontOpeningSize::Points { size, dpi },
+                ),
+            ),
+        ) {
+            Ok(neovm_eval::emacs_core::eval::font_host::FontHostOutcome::Ran(
+                neovm_eval::emacs_core::eval::font_host::FontHostReply::PixelSize(Some(pixels)),
+            )) => i64::from(pixels),
+            _ => 1,
+        },
+    )
 }
 
 /// GNU `font_score (font, spec_props) > 0` (`src/font.c:2128-2165`).
