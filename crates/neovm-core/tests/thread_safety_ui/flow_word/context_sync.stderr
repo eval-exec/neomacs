@@ -261,6 +261,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `RefCell<neovm_core::emacs_core::eval::host_input::HostInputReceiver>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `*mut u8: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `UnsafeCell<neovm_core::buffer::buffer::BufferStorage>: std::marker::Sync`
