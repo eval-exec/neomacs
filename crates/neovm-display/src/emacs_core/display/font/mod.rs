@@ -529,10 +529,12 @@ pub(crate) fn try_resolve_live_frame_font_request(
         ));
     }
     let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
-    resolve_live_frame_font_with(facts, requested, |request| {
-        Ok(frame_font_for_request(eval, frame_id, request)?
-            .ok()
-            .flatten())
+    resolve_live_frame_font_with(facts, requested, |request, roots| {
+        eval.with_host_hop_roots(roots, |eval| {
+            Ok(frame_font_for_request(eval, frame_id, request)?
+                .ok()
+                .flatten())
+        })
     })
 }
 
@@ -563,7 +565,7 @@ fn try_resolve_live_frame_font_request_in_state(
             }),
         };
     };
-    match resolve_live_frame_font_with(facts, requested, |request| {
+    match resolve_live_frame_font_with(facts, requested, |request, _| {
         Ok(host.resolve_frame_font(frame_id, request).ok().flatten())
     }) {
         Ok(result) => result,
@@ -618,6 +620,7 @@ fn resolve_live_frame_font_with(
     requested: &Value,
     mut resolve: impl FnMut(
         FrameFontRequest,
+        &[Value],
     )
         -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, Flow>,
 ) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
@@ -649,7 +652,9 @@ fn resolve_live_frame_font_with(
                 FrameFontRequest::with_size(request.face().clone(), size).for_font_specification();
         }
         let requested_face = request.face().clone();
-        if let Some(resolved) = resolve(request)? {
+        // REQUESTED and SPEC (possibly freshly parsed) are read after the
+        // resolution, which hops on a worker (S3b.1 hop-roots).
+        if let Some(resolved) = resolve(request, &[*requested, spec])? {
             return Ok(Ok(LiveFrameFontResolution {
                 font_value: build_frame_font_object_from_resolution(&requested_face, &resolved),
             }));
@@ -3163,53 +3168,57 @@ pub(crate) fn x_list_fonts(
     }) {
         return Ok(Value::NIL);
     }
-    if !terminal_target && args.get(1).is_some_and(|face| !face.is_nil()) {
-        let face_arg = args[1];
-        let face_view = FrameFaceView::new(eval, frame_id, false);
-        let face = if font_value_text_lisp_string(&face_arg).is_some() {
-            // lookup_named_face reads the current buffer's remapping even
-            // when x-list-fonts names another live frame.
-            let remapping = face_remapping_for_current_buffer(eval);
-            face_view.resolve_named_with_remapping(face_arg, &remapping)
-        } else {
-            // An invalid non-name FACE falls back to the unremapped frame.
-            face_view.resolve_default(&FaceRemapping::new())
-        };
-        let opened = frame_font_for_request(eval, frame_id, FrameFontRequest::from_face(face))?
-            .map_err(|error| signal("error", vec![Value::string(error)]))?;
-        let (size, average_width) = if let Some(opened) = opened {
-            (
-                i64::from(opened.font.metrics.pixel_size),
-                i64::from(opened.font.metrics.average_width),
-            )
-        } else {
-            let frame = eval
-                .frame_manager()
-                .get(frame_id)
-                .ok_or_else(|| signal("error", vec![Value::string("No selected frame")]))?;
-            (frame.font_pixel_size as i64, frame.char_width as i64)
-        };
-        let width = args
-            .get(4)
-            .filter(|value| !value.is_nil())
-            .and_then(|value| value.as_fixnum())
-            .unwrap_or(1);
-        font_put(vec![spec, Value::keyword("size"), Value::fixnum(size)])?;
-        font_put(vec![
-            spec,
-            Value::keyword("avgwidth"),
-            Value::fixnum(average_width.saturating_mul(width)),
-        ])?;
-    }
-    let entities = list_fonts_for_pattern(
-        eval,
-        vec![
-            spec,
-            Value::make_frame(frame_id.0),
-            args.get(3).copied().unwrap_or(Value::NIL),
-            spec,
-        ],
-    )?;
+    // SPEC is freshly parsed and read after the FACE's font opening and
+    // the listing, which hop on a worker (S3b.1 hop-roots).
+    let entities = eval.with_host_hop_roots(&[spec], |eval| {
+        if !terminal_target && args.get(1).is_some_and(|face| !face.is_nil()) {
+            let face_arg = args[1];
+            let face_view = FrameFaceView::new(eval, frame_id, false);
+            let face = if font_value_text_lisp_string(&face_arg).is_some() {
+                // lookup_named_face reads the current buffer's remapping even
+                // when x-list-fonts names another live frame.
+                let remapping = face_remapping_for_current_buffer(eval);
+                face_view.resolve_named_with_remapping(face_arg, &remapping)
+            } else {
+                // An invalid non-name FACE falls back to the unremapped frame.
+                face_view.resolve_default(&FaceRemapping::new())
+            };
+            let opened = frame_font_for_request(eval, frame_id, FrameFontRequest::from_face(face))?
+                .map_err(|error| signal("error", vec![Value::string(error)]))?;
+            let (size, average_width) = if let Some(opened) = opened {
+                (
+                    i64::from(opened.font.metrics.pixel_size),
+                    i64::from(opened.font.metrics.average_width),
+                )
+            } else {
+                let frame = eval
+                    .frame_manager()
+                    .get(frame_id)
+                    .ok_or_else(|| signal("error", vec![Value::string("No selected frame")]))?;
+                (frame.font_pixel_size as i64, frame.char_width as i64)
+            };
+            let width = args
+                .get(4)
+                .filter(|value| !value.is_nil())
+                .and_then(|value| value.as_fixnum())
+                .unwrap_or(1);
+            font_put(vec![spec, Value::keyword("size"), Value::fixnum(size)])?;
+            font_put(vec![
+                spec,
+                Value::keyword("avgwidth"),
+                Value::fixnum(average_width.saturating_mul(width)),
+            ])?;
+        }
+        list_fonts_for_pattern(
+            eval,
+            vec![
+                spec,
+                Value::make_frame(frame_id.0),
+                args.get(3).copied().unwrap_or(Value::NIL),
+                spec,
+            ],
+        )
+    })?;
     let size = font_get(vec![spec, Value::keyword("size")])?;
     let mut names = Vec::new();
     for entity in list_iter(entities) {
@@ -4236,7 +4245,14 @@ fn font_info_vector_for_entity(
     };
     // Where the display host is (S3b.1 class 1b-ii). A host refusal is "no
     // metrics" as before; a quit or other hop terminal propagates.
-    let Some(opened) = routed_entity_metrics(eval, request)? else {
+    // ENTITY may be freshly built (a font name) and ELEMS is its field
+    // copy: both are read after the hops below (S3b.1 hop-roots).
+    let mut roots: Vec<Value> = std::iter::once(*entity)
+        .chain(elems.iter().copied())
+        .collect();
+    let Some(opened) =
+        eval.with_host_hop_roots(&roots, |eval| routed_entity_metrics(eval, request))?
+    else {
         return Ok(None);
     };
     let probe = opened.metrics;
@@ -4250,7 +4266,10 @@ fn font_info_vector_for_entity(
     let capability = match opened.capability.as_ref() {
         Some(capability) => otf_capability_to_lisp(capability),
         None => match file_value.as_utf8_str().map(str::to_owned) {
-            Some(file) => otf_capability_lisp(eval, &file)?,
+            Some(file) => {
+                roots.push(file_value);
+                eval.with_host_hop_roots(&roots, |eval| otf_capability_lisp(eval, &file))?
+            }
             None => Value::NIL,
         },
     };

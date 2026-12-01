@@ -846,3 +846,135 @@ fn a_workers_script_walk_keeps_its_list_rooted_across_a_hop_gc() {
     ev.gc_collect_exact();
     assert_eq!(eval(&mut ev, "(thread-join script-worker)"), "t");
 }
+
+/// Collect exactly, reuse the freed cells, and collect again, while a
+/// worker is parked at a served host call (S3b.1 hop-roots rows).
+fn collect_and_churn(ev: &mut Context) {
+    ev.gc_collect_exact();
+    eval(
+        ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 999 999) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+}
+
+/// `font-info` on a font name builds a fresh entity (find-font), then reads
+/// its fields after the metrics and capability hops.
+#[test]
+fn a_workers_font_info_keeps_its_fresh_entity_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::{
+        advance_parked_worker_to_next_host_call_return_for_test,
+        park_worker_at_next_host_call_return_for_test,
+    };
+    let form = "(font-info \"Neo Mono-13\")";
+    let on_main = on_fresh_main(form).0;
+    let (mut ev, _state) = hosted();
+    // The find-font hop, the metrics hop, then the capability hop, with the
+    // fresh entity and the fresh file name held.
+    park_worker_at_next_host_call_return_for_test(&mut ev, "info-worker", form);
+    advance_parked_worker_to_next_host_call_return_for_test(&mut ev, "info-worker");
+    advance_parked_worker_to_next_host_call_return_for_test(&mut ev, "info-worker");
+    collect_and_churn(&mut ev);
+    assert_eq!(eval(&mut ev, "(thread-join info-worker)"), on_main);
+}
+
+/// The live frame-font loop parses the font name into a fresh spec and reads
+/// it after the first opening fails, for GNU's whole-name retry.
+#[test]
+fn a_workers_frame_font_retry_keeps_its_fresh_spec_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let form = "(condition-case e (modify-frame-parameters nil '((font . \"Absent-12\"))) \
+                  (error (car (cdr e))))";
+    let on_main = on_fresh_main(form).0;
+    assert_eq!(on_main, "\"Font `Absent-12' is not defined\"");
+    let (mut ev, state) = hosted();
+    park_worker_at_next_host_call_return_for_test(&mut ev, "retry-worker", form);
+    assert_eq!(
+        state.frame_queries.borrow().len(),
+        1,
+        "parked at the first opening"
+    );
+    collect_and_churn(&mut ev);
+    assert_eq!(eval(&mut ev, "(thread-join retry-worker)"), on_main);
+    assert_eq!(state.frame_queries.borrow().len(), 2, "the retry ran");
+}
+
+/// `x-list-fonts` with FACE parses the pattern into a fresh spec, opens the
+/// face's font, then sizes and lists the spec.
+#[test]
+fn a_workers_x_list_fonts_keeps_its_fresh_spec_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let form = "(x-list-fonts \"-*-Neo Mono-*\" 'default)";
+    let on_main = on_fresh_main(form).0;
+    let (mut ev, state) = hosted();
+    park_worker_at_next_host_call_return_for_test(&mut ev, "xlf-worker", form);
+    assert_eq!(
+        state.frame_queries.borrow().len(),
+        1,
+        "parked at the FACE opening"
+    );
+    collect_and_churn(&mut ev);
+    assert_eq!(eval(&mut ev, "(thread-join xlf-worker)"), on_main);
+}
+
+/// `open-font` re-reads the entity after its hop: a font another owner
+/// opened and cached meanwhile is the one returned (GNU keeps one opened
+/// object per entity and size), and nothing stale is written back.
+#[test]
+fn a_workers_open_font_sees_the_entity_as_it_is_after_the_hop() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (mut ev, _state) = hosted();
+    eval(
+        &mut ev,
+        "(setq neo-entity (find-font (font-spec :family \"Neo Mono\")))",
+    );
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "open-worker",
+        "(open-font neo-entity 20)",
+    );
+    eval(&mut ev, "(setq main-opened (open-font neo-entity 20))");
+    collect_and_churn(&mut ev);
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(list (eq (thread-join open-worker) main-opened) (eq (open-font neo-entity 20) main-opened))"
+        ),
+        "(t t)"
+    );
+}
+
+/// `display-supports-face-attributes-p` reads the default and requested
+/// faces' Values across its font openings; main replacing the default
+/// face's family meanwhile does not free what the worker reads.
+#[test]
+fn a_workers_face_support_keeps_its_faces_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let form = "(display-supports-face-attributes-p '(:height 200))";
+    let (mut ev, state) = hosted();
+    let frame = ev.frame_manager().selected_frame().expect("a frame").id;
+    eval(
+        &mut ev,
+        "(internal-set-lisp-face-attribute 'default :family (copy-sequence \"Neo Mono\") (selected-frame))",
+    );
+    crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut ev, frame);
+    assert_eq!(eval(&mut ev, form), "t", "main");
+    let before = state.frame_queries.borrow().len();
+    park_worker_at_next_host_call_return_for_test(&mut ev, "support-worker", form);
+    assert_eq!(
+        state.frame_queries.borrow().len(),
+        before + 1,
+        "parked at the first opening"
+    );
+    // Replace the default family in the Lisp face and in the runtime face
+    // table the worker resolved its faces from: the old family is now held
+    // only by the worker.
+    eval(
+        &mut ev,
+        "(internal-set-lisp-face-attribute 'default :family (copy-sequence \"Neo Serif\") (selected-frame))",
+    );
+    crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut ev, frame);
+    collect_and_churn(&mut ev);
+    assert_eq!(eval(&mut ev, "(thread-join support-worker)"), "t");
+}

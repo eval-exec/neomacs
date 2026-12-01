@@ -2956,7 +2956,7 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     };
 
     let entity = args[0];
-    let mut entity_fields: Vec<Value> = entity
+    let entity_fields: Vec<Value> = entity
         .as_vector_data()
         .map(|fields| fields.to_vec())
         .unwrap_or_default();
@@ -3086,6 +3086,19 @@ pub fn builtin_open_font(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     let Some(opened) = opened else {
         return Ok(Value::NIL);
     };
+    // On a worker the open hopped (S3b.1 hop-roots): another owner may have
+    // changed ENTITY meanwhile, so read its fields and cache again rather
+    // than writing back the copy taken before the hop. An entry another
+    // owner cached for this size wins, keeping GNU's `eq` per entity.
+    let mut entity_fields: Vec<Value> = entity
+        .as_vector_data()
+        .map(|fields| fields.to_vec())
+        .unwrap_or_default();
+    let cache = font_entity_field(&entity_fields, "neomacs-opened-fonts", symbol_mode)
+        .unwrap_or(Value::NIL);
+    if let Some(cached) = opened_font_cache_lookup(cache, size_key) {
+        return Ok(cached);
+    }
     let opened = crate::emacs_core::eval::display_query_hooks::font_object_from_opened(&opened);
 
     let cache_entry = Value::cons(size_key, opened);

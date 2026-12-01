@@ -2560,6 +2560,32 @@ pub mod authority {
         );
     }
 
+    /// Let the worker VAR parked by
+    /// [`park_worker_at_next_host_call_return_for_test`] run on to its next
+    /// host call, and return once main has served that one, the worker
+    /// parked again at its return (for a Value that only exists after an
+    /// earlier hop). Panics as the parking helper does.
+    pub fn advance_parked_worker_to_next_host_call_return_for_test(ctx: &mut Context, var: &str) {
+        let before = ctx.served_host_calls_for_test();
+        ctx.hold_next_served_requester_for_test();
+        for _ in 0..64 {
+            if ctx.served_host_calls_for_test() > before {
+                break;
+            }
+            ctx.eval_str("(thread-yield)").expect("yield to the worker");
+        }
+        assert!(
+            ctx.served_host_calls_for_test() > before,
+            "the worker made no further host call"
+        );
+        assert_eq!(
+            ctx.eval_str(&format!("(thread-live-p {var})"))
+                .expect("thread-live-p"),
+            neovm_value::value::Value::T,
+            "the worker finished before main regained its turn: no parked window"
+        );
+    }
+
     pub fn interrupt_next_host_call_for_test(ctx: &Context, interruption: HostInterruptionForTest) {
         ctx.interrupt_next_host_call_for_test(matches!(
             interruption,

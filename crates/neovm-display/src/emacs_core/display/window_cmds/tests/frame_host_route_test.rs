@@ -452,3 +452,53 @@ fn a_daemon_workers_connection_waits_for_mains_first_open() {
     );
     assert_eq!(on_main(&mut ev, &on_worker_thread), "nil");
 }
+
+/// S3b.1 hop-roots: `delete-frame` deletes a frame's child frames first and
+/// hands each deleted frame to `after-delete-frame-functions` after its
+/// native release hops. A child reached that way is held by no argument,
+/// and once deleted the weak frame-handle registry no longer keeps it, so
+/// the worker roots it across the hops; a collection while the worker is
+/// parked at the child's release does not free the frame the hook sees.
+#[test]
+fn a_workers_delete_frame_keeps_a_child_frame_rooted_across_its_release_hops() {
+    use neovm_eval::test_support::authority::{
+        advance_parked_worker_to_next_host_call_return_for_test,
+        park_worker_at_next_host_call_return_for_test,
+    };
+    let (mut ev, host) = hosted_with_connection();
+    let setup = "(setq after-delete-frame-functions \
+                       (list (lambda (frame) \
+                               (setq seen-frames \
+                                     (cons (list (framep frame) (frame-live-p frame)) seen-frames)))) \
+                       seen-frames nil \
+                       parent (x-create-frame '((name . \"parent\"))))
+                 (x-create-frame (list (cons 'parent-frame parent) '(name . \"child\")))";
+    // What the hooks see when main deletes such a pair.
+    on_main(&mut ev, setup);
+    on_main(&mut ev, "(delete-frame parent)");
+    let on_main_seen = on_main(&mut ev, "seen-frames");
+    assert_eq!(
+        on_main_seen, "((neo nil) (neo nil))",
+        "both deleted frames reached the hook"
+    );
+    // The worker deletes a fresh pair; only the parent is an argument.
+    on_main(&mut ev, setup);
+    host.removed_child_frames.borrow_mut().clear();
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "delete-worker",
+        "(delete-frame parent)",
+    );
+    while host.removed_child_frames.borrow().is_empty() {
+        advance_parked_worker_to_next_host_call_return_for_test(&mut ev, "delete-worker");
+    }
+    ev.gc_collect_exact();
+    on_main(
+        &mut ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 999 999) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+    on_main(&mut ev, "(thread-join delete-worker)");
+    assert_eq!(on_main(&mut ev, "seen-frames"), on_main_seen);
+}

@@ -9148,41 +9148,47 @@ pub(crate) fn delete_frame_owned(
             sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
         }
     }
-    // A focus-redirect sync defers quit as the releases below do.
-    super::frame::sync_gui_frame_focus_redirects(eval)?;
-    match eval.frame_manager_mut().delete_frame(fid) {
-        FrameDeletion::NotFound => {
-            return Err(signal("error", vec![Value::string("Cannot delete frame")]));
+    // FRAME_VALUE is used by the hooks after these hops, and once the
+    // frame is deleted nothing else may hold it: the frame-handle registry
+    // is weak (S3b.1 hop-roots).
+    eval.with_host_hop_roots(&[frame_value], |eval| {
+        // A focus-redirect sync defers quit as the releases below do.
+        super::frame::sync_gui_frame_focus_redirects(eval)?;
+        match eval.frame_manager_mut().delete_frame(fid) {
+            FrameDeletion::NotFound => {
+                return Err(signal("error", vec![Value::string("Cannot delete frame")]));
+            }
+            FrameDeletion::Deleted {
+                selected: SelectedFrameAfterDeletion::Unchanged,
+            } => {}
+            FrameDeletion::Deleted {
+                selected: SelectedFrameAfterDeletion::Replaced(replacement),
+            } => {
+                let (frames, mut buffers) = eval.frame_manager_read_and_buffer_view_mut();
+                sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
+            }
+            FrameDeletion::Deleted {
+                selected: SelectedFrameAfterDeletion::Cleared,
+            } => {}
         }
-        FrameDeletion::Deleted {
-            selected: SelectedFrameAfterDeletion::Unchanged,
-        } => {}
-        FrameDeletion::Deleted {
-            selected: SelectedFrameAfterDeletion::Replaced(replacement),
-        } => {
-            let (frames, mut buffers) = eval.frame_manager_read_and_buffer_view_mut();
-            sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
+        // The native window goes where the display host is: main directly, a
+        // hosted Green worker over the frame hop (S3b.1 class 3a); without a
+        // host there is no native window to release.
+        {
+            use neovm_eval::emacs_core::eval::frame_host::FrameHostRequest;
+            release_native_frame(eval, FrameHostRequest::RetireAlpha { frame: fid.0 })?;
+            if was_gui_child_frame {
+                tracing::info!(
+                    frame_id = fid.0,
+                    "child_frame_lifecycle: core_delete_notify_remove"
+                );
+                release_native_frame(eval, FrameHostRequest::RemoveChild { frame: fid.0 })?;
+            } else if was_top_level_gui_frame {
+                release_native_frame(eval, FrameHostRequest::Destroy { frame: fid.0 })?;
+            }
         }
-        FrameDeletion::Deleted {
-            selected: SelectedFrameAfterDeletion::Cleared,
-        } => {}
-    }
-    // The native window goes where the display host is: main directly, a
-    // hosted Green worker over the frame hop (S3b.1 class 3a); without a
-    // host there is no native window to release.
-    {
-        use neovm_eval::emacs_core::eval::frame_host::FrameHostRequest;
-        release_native_frame(eval, FrameHostRequest::RetireAlpha { frame: fid.0 })?;
-        if was_gui_child_frame {
-            tracing::info!(
-                frame_id = fid.0,
-                "child_frame_lifecycle: core_delete_notify_remove"
-            );
-            release_native_frame(eval, FrameHostRequest::RemoveChild { frame: fid.0 })?;
-        } else if was_top_level_gui_frame {
-            release_native_frame(eval, FrameHostRequest::Destroy { frame: fid.0 })?;
-        }
-    }
+        Ok(())
+    })?;
     let terminal_is_empty = eval
         .frame_manager()
         .frame_list()

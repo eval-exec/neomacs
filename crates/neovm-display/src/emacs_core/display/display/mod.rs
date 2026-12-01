@@ -1303,35 +1303,49 @@ pub fn builtin_display_supports_face_attributes_p(
         }
     }
 
-    if !graphical_request.supported_where_hosted(eval)? {
-        return Ok(Value::NIL);
-    }
+    // The faces' Values (from the face table and FACE's plist) are read
+    // after the capability query and the first font opening, which hop on
+    // a worker (S3b.1 hop-roots).
+    let mut face_roots = Vec::new();
+    neovm_value::gc_trace::GcTrace::trace_roots(&default_face, &mut face_roots);
+    neovm_value::gc_trace::GcTrace::trace_roots(&requested_face, &mut face_roots);
+    let opened = eval.with_host_hop_roots(&face_roots, |eval| {
+        if !graphical_request.supported_where_hosted(eval)? {
+            return Ok(None);
+        }
 
-    let font_attribute = requested_attributes.family.is_some()
-        || requested_attributes.foundry.is_some()
-        || requested_attributes.height.is_some()
-        || requested_attributes.weight.is_some()
-        || requested_attributes.slant.is_some()
-        || requested_attributes.width.is_some();
-    if !font_attribute {
-        return Ok(Value::bool_val(graphical_request.was_requested()));
-    }
+        let font_attribute = requested_attributes.family.is_some()
+            || requested_attributes.foundry.is_some()
+            || requested_attributes.height.is_some()
+            || requested_attributes.weight.is_some()
+            || requested_attributes.slant.is_some()
+            || requested_attributes.width.is_some();
+        if !font_attribute {
+            return Ok(Some(None));
+        }
 
-    // A host refusal is "no font", as the direct calls' `.ok()` were.
-    let default_font = super::font::frame_font_for_request(
-        eval,
-        frame_id,
-        super::display_host::FrameFontRequest::from_face(default_face),
-    )?
-    .ok()
-    .flatten();
-    let requested_font = super::font::frame_font_for_request(
-        eval,
-        frame_id,
-        super::display_host::FrameFontRequest::from_face(requested_face),
-    )?
-    .ok()
-    .flatten();
+        // A host refusal is "no font", as the direct calls' `.ok()` were.
+        let default_font = super::font::frame_font_for_request(
+            eval,
+            frame_id,
+            super::display_host::FrameFontRequest::from_face(default_face),
+        )?
+        .ok()
+        .flatten();
+        let requested_font = super::font::frame_font_for_request(
+            eval,
+            frame_id,
+            super::display_host::FrameFontRequest::from_face(requested_face),
+        )?
+        .ok()
+        .flatten();
+        Ok(Some(Some((default_font, requested_font))))
+    })?;
+    let (default_font, requested_font) = match opened {
+        None => return Ok(Value::NIL),
+        Some(None) => return Ok(Value::bool_val(graphical_request.was_requested())),
+        Some(Some(fonts)) => fonts,
+    };
     let supported = match (default_font, requested_font) {
         // Native materialization may allocate a fresh `ResolvedFontId` for each
         // request even when both requests opened the same exact font. GNU
