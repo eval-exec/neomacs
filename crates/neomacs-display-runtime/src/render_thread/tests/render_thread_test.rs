@@ -593,23 +593,50 @@ fn presentation_state(frame_id: u64, parent_id: u64, presentation: u64) -> Seale
     seal_state(FrameDisplayState::from_frame_glyph_buffer(&frame))
 }
 
+const TEST_DEVICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub(super) fn make_bounded_test_device(label: &'static str) -> Option<wgpu::Device> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let device = (|| {
+            let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+            instance_descriptor.backends = wgpu::Backends::all();
+            let instance = wgpu::Instance::new(instance_descriptor);
+            let adapter =
+                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                    apply_limit_buckets: false,
+                }))
+                .ok()?;
+            let (device, _queue) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    label: Some(label),
+                    ..Default::default()
+                }))
+                .ok()?;
+            Some(device)
+        })();
+        let _ = tx.send(device);
+    });
+    match rx.recv_timeout(TEST_DEVICE_REQUEST_TIMEOUT) {
+        Ok(device) => device,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!(
+                "GPU busy/unavailable: {label} wgpu adapter/device request timed out after \
+                 {TEST_DEVICE_REQUEST_TIMEOUT:?} (on Linux with Mesa, ensure NODEVICE_SELECT=1 \
+                 or a responsive DISPLAY/WAYLAND_DISPLAY)"
+            );
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("GPU busy/unavailable: {label} device request worker panicked before replying");
+        }
+    }
+}
+
 fn make_test_device() -> Option<wgpu::Device> {
-    let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    instance_descriptor.backends = wgpu::Backends::all();
-    let instance = wgpu::Instance::new(instance_descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .ok()?;
-    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("render-thread test device"),
-        ..Default::default()
-    }))
-    .ok()?;
-    Some(device)
+    make_bounded_test_device("render-thread test device")
 }
 
 #[test]

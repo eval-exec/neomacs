@@ -438,23 +438,73 @@ fn glyph_font_identity_discriminates_resolved_font_id() {
     assert_ne!(glyph_font_identity(Some(&a)), glyph_font_identity(Some(&b)));
 }
 
+const TEST_DEVICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn run_device_request_with_timeout<T: Send + 'static>(
+    timeout: std::time::Duration,
+    context: &str,
+    request: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Result<Option<T>, std::time::Duration> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = tx.send(request());
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(value) => Ok(value),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(timeout),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("GPU busy/unavailable: {context} worker thread panicked before replying");
+        }
+    }
+}
+
 pub(super) fn try_test_device_and_atlas() -> Option<(wgpu::Device, wgpu::Queue, WgpuGlyphAtlas)> {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    let (device, queue) = run_device_request_with_timeout(
+        TEST_DEVICE_REQUEST_TIMEOUT,
+        "glyph_atlas test device request",
+        || {
+            let instance = wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
+            );
+            let adapter = pollster::block_on(
+                instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
+            )
             .ok()?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("glyph-atlas-font-boundary-test"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
-        memory_hints: Default::default(),
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
-        trace: wgpu::Trace::Off,
-    }))
-    .ok()?;
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("glyph-atlas-font-boundary-test"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: Default::default(),
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+                trace: wgpu::Trace::Off,
+            }))
+            .ok()
+        },
+    )
+    .unwrap_or_else(|timeout| {
+        panic!(
+            "GPU busy/unavailable: glyph_atlas wgpu adapter/device request timed out after \
+             {timeout:?} (on Linux with Mesa, ensure NODEVICE_SELECT=1 or a responsive \
+             DISPLAY/WAYLAND_DISPLAY)"
+        )
+    })?;
     let atlas = WgpuGlyphAtlas::new(&device);
     Some((device, queue, atlas))
+}
+
+#[test]
+fn test_device_request_timeout_fails_fast_instead_of_hanging() {
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    let result = run_device_request_with_timeout(
+        std::time::Duration::from_millis(50),
+        "simulated hung GPU probe",
+        move || {
+            let _ = release_rx.recv();
+            Some(())
+        },
+    );
+    assert_eq!(result, Err(std::time::Duration::from_millis(50)));
+    let _ = release_tx.send(());
 }
 
 fn try_test_atlas() -> Option<WgpuGlyphAtlas> {

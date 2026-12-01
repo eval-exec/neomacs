@@ -4,8 +4,12 @@ experimental = ["wrapper-scripts", "setup-scripts"]
 # Memory-limited wrapper: each test process gets an 8GB virtual address space limit.
 # Uses prlimit (RLIMIT_AS) so allocation failures produce a Rust abort with
 # backtrace instead of a silent SIGKILL from cgroup OOM killer.
+# Also disable Mesa's implicit VK_LAYER_MESA_device_select layer (NODEVICE_SELECT=1):
+# during vkEnumeratePhysicalDevices it calls xcb_connect(DISPLAY) or
+# wl_display_connect(WAYLAND_DISPLAY) with no timeout even for headless/surfaceless
+# wgpu tests, hanging them at 0% CPU whenever the ambient desktop server stalls.
 [scripts.wrapper.memory-limit]
-command = 'prlimit --as=8589934592 --'
+command = 'env NODEVICE_SELECT=1 prlimit --as=8589934592 --'
 
 # Compile-contract drivers spawn compiler workers, not Lisp/VM test threads.
 # Keep the same address-space bound without reserving 128MiB for each worker.

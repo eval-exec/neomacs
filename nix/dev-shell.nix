@@ -177,6 +177,9 @@ pkgs.mkShell {
       echo "Display: DISPLAY=$DISPLAY  XAUTHORITY=''${XAUTHORITY:-(unset)}"
       if ! timeout 2s ${pkgs.xdpyinfo}/bin/xdpyinfo >/dev/null 2>&1; then
         export NEOMACS_X11_UNUSABLE=1
+        # Keep Mesa's implicit VK_LAYER_MESA_device_select layer from blocking
+        # indefinitely in xcb_connect(DISPLAY) during headless Vulkan probes.
+        export NODEVICE_SELECT="''${NODEVICE_SELECT:-1}"
         echo "Warning: X11 display handshake failed for DISPLAY=$DISPLAY."
         echo "         GUI clients like winit/Neomacs may hang before the first window appears."
         echo "         Run from a working desktop terminal, set a valid DISPLAY/XAUTHORITY,"

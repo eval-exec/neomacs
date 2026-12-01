@@ -159,22 +159,7 @@ fn stale_root_presentation_does_not_own_newly_exposed_surface_area() {
 }
 
 fn make_test_device() -> Option<wgpu::Device> {
-    let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    instance_descriptor.backends = wgpu::Backends::all();
-    let instance = wgpu::Instance::new(instance_descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::LowPower,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .ok()?;
-    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        label: Some("input test device"),
-        ..Default::default()
-    }))
-    .ok()?;
-    Some(device)
+    crate::render_thread::tests::make_bounded_test_device("input test device")
 }
 
 fn test_present_mapping(

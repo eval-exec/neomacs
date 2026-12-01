@@ -223,11 +223,16 @@ fn gpu_read_pixels(
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    let _ = renderer.device().poll(wgpu::PollType::Wait {
-        submission_index: None,
-        timeout: None,
-    });
-    rx.recv().unwrap().unwrap();
+    renderer
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .expect("GPU busy/unavailable: retained_static readback poll timed out");
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("GPU busy/unavailable: retained_static readback map_async timed out")
+        .unwrap();
     let data = slice.get_mapped_range().unwrap();
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     for row in 0..h as usize {

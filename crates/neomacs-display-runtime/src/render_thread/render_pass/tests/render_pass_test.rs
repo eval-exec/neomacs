@@ -66,6 +66,73 @@ fn drawable_surface_without_editor_content_is_still_awaiting_content() {
     );
 }
 
+const GPU_BUDGET_CHILD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+enum ChildWaitOutcome {
+    Exited {
+        status: std::process::ExitStatus,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
+    TimedOut {
+        elapsed: std::time::Duration,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    },
+}
+
+fn run_command_with_timeout(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<ChildWaitOutcome> {
+    use std::io::Read;
+
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe.take() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe.take() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let stdout = stdout_reader.join().unwrap_or_default();
+            let stderr = stderr_reader.join().unwrap_or_default();
+            return Ok(ChildWaitOutcome::Exited {
+                status,
+                stdout,
+                stderr,
+            });
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            let stdout = stdout_reader.join().unwrap_or_default();
+            let stderr = stderr_reader.join().unwrap_or_default();
+            return Ok(ChildWaitOutcome::TimedOut {
+                elapsed: started.elapsed(),
+                stdout,
+                stderr,
+            });
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Run the test named `exact` in a child test process under a 1 MiB GPU
 /// budget, so the budget never leaks into concurrently running tests.
 /// Returns true inside that child, where the caller runs its body. In the
@@ -75,17 +142,41 @@ pub(super) fn in_gpu_budget_child(exact: &str) -> bool {
     if std::env::var("NEOMACS_GPU_BUDGET_MB").as_deref() == Ok("1") {
         return true;
     }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", exact, "--nocapture"])
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", exact, "--nocapture"])
         .env("NEOMACS_GPU_BUDGET_MB", "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && ran_one_passing_test(&stdout),
-        "budget child for {exact} did not run exactly one passing test\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        // Headless budget children never open a window; keep Mesa's implicit
+        // VK_LAYER_MESA_device_select from blocking in xcb_connect /
+        // wl_display_connect on an unresponsive ambient display server.
+        .env("NODEVICE_SELECT", "1")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY");
+    match run_command_with_timeout(&mut cmd, GPU_BUDGET_CHILD_TIMEOUT).unwrap() {
+        ChildWaitOutcome::Exited {
+            status,
+            stdout,
+            stderr,
+        } => {
+            let stdout = String::from_utf8_lossy(&stdout);
+            assert!(
+                status.success() && ran_one_passing_test(&stdout),
+                "budget child for {exact} did not run exactly one passing test\n{stdout}\n{}",
+                String::from_utf8_lossy(&stderr)
+            );
+        }
+        ChildWaitOutcome::TimedOut {
+            elapsed,
+            stdout,
+            stderr,
+        } => {
+            panic!(
+                "GPU busy/unavailable: budget child for {exact} timed out after {elapsed:?} \
+                 (limit {GPU_BUDGET_CHILD_TIMEOUT:?})\n{}\n{}",
+                String::from_utf8_lossy(&stdout),
+                String::from_utf8_lossy(&stderr),
+            );
+        }
+    }
     false
 }
 
@@ -117,4 +208,24 @@ fn budget_child_guard_rejects_runs_that_match_no_test() {
     assert!(!ran_one_passing_test(&summary(0, 42)));
     assert!(!ran_one_passing_test(&summary(2, 40)));
     assert!(!ran_one_passing_test(""));
+}
+
+#[cfg(unix)]
+#[test]
+fn budget_child_wait_times_out_and_kills_stuck_child() {
+    let mut cmd = std::process::Command::new("sleep");
+    cmd.arg("30");
+    let outcome = run_command_with_timeout(&mut cmd, std::time::Duration::from_millis(100))
+        .expect("spawn sleep");
+    match outcome {
+        ChildWaitOutcome::TimedOut { elapsed, .. } => {
+            assert!(
+                elapsed < std::time::Duration::from_secs(5),
+                "timeout should abort promptly, took {elapsed:?}"
+            );
+        }
+        ChildWaitOutcome::Exited { status, .. } => {
+            panic!("expected timeout for stuck child, got exit status {status}");
+        }
+    }
 }
