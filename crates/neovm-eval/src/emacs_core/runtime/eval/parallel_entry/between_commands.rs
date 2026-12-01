@@ -77,6 +77,8 @@ const _: () = {
 /// retry at the next quiescent `BetweenCommands` boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActivationRefusal {
+    /// The session is hosted (GUI or TUI): parallel owners have no host route.
+    HostedSession,
     GenerationalDisabled,
     NotGreenWorld,
     HeapUnsupported,
@@ -96,6 +98,9 @@ pub(crate) enum EraOpenErrorClass {
 pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErrorClass {
     match err {
         // Structural session invariants that cannot heal within a session:
+        LiveEraOpenError::HostedSession => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession)
+        }
         LiveEraOpenError::GenerationalRequired => {
             EraOpenErrorClass::Permanent(ActivationRefusal::GenerationalDisabled)
         }
@@ -619,6 +624,17 @@ impl Context {
     #[doc(hidden)]
     pub fn legacy_jit_withdrawn_for_test(&self) -> bool {
         self.legacy_jit_withdrawn()
+    }
+
+    /// Whether parallel activation is permanently refused because the
+    /// session is hosted (C4c scope line).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn parallel_activation_refused_for_hosted_session_for_test(&self) -> bool {
+        matches!(
+            &*self.world_lease().lock_parallel_activation(),
+            ParallelActivationState::Refused(ActivationRefusal::HostedSession)
+        )
     }
 
     #[cfg(test)]

@@ -613,6 +613,8 @@ mod emacs_core_runtime_jit_tests_tail_calls_test_rs;
 // F5 host input. HostInputPublisher is system's public install/send path.
 // The green park, fixture completion, and main-native wait log stay behind
 // authority copies. Assertions are unchanged.
+#[path = "emacs_core/runtime/eval/green/host_service/tests/hosted_lift_test.rs"]
+mod emacs_core_runtime_eval_green_host_service_tests_hosted_lift_test_rs;
 #[cfg(test)]
 #[path = "emacs_core/runtime/eval/green/host_service/tests/late_host_input_test.rs"]
 mod emacs_core_runtime_eval_green_host_service_tests_late_host_input_test_rs;

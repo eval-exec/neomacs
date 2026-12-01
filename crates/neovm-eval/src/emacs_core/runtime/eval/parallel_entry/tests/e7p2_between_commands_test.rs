@@ -1736,6 +1736,10 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
 
     let cases: &[(LiveEraOpenError, EraOpenErrorClass)] = &[
         (
+            LiveEraOpenError::HostedSession,
+            EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession),
+        ),
+        (
             LiveEraOpenError::GenerationalRequired,
             EraOpenErrorClass::Permanent(ActivationRefusal::GenerationalDisabled),
         ),
@@ -1802,6 +1806,7 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
             LiveEraOpenError::GenerationalRequired
             | LiveEraOpenError::HeapUnsupported
             | LiveEraOpenError::LegacyJitWithdrawalFailed
+            | LiveEraOpenError::HostedSession
             | LiveEraOpenError::NotSeatedMain
             | LiveEraOpenError::NotSolo
             | LiveEraOpenError::GcBusy
@@ -2086,5 +2091,72 @@ fn nmut_two_admitted_owners_with_gc_complete_without_stall() {
             "all spawned owners must be admitted parallel, record both ids, and run forced GCs"
         );
         ctx.green_teardown();
+    });
+}
+
+/// C4c scope line: in a hosted session (here an input host attached) the
+/// first quiescent boundary refuses the parallel era permanently
+/// (`Refused(HostedSession)`), the era never opens, legacy JIT is not
+/// withdrawn, and later boundaries never re-enter `ensure_live_parallel_era`.
+#[test]
+fn e7p2_hosted_session_refuses_permanently_without_reprobe() {
+    use super::super::live_admission::era_open_attempts_for_test;
+
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let (_publisher, receiver) = crossbeam_channel::unbounded();
+        ctx.attach_input_receiver(
+            crate::emacs_core::eval::host_input::HostInputReceiver::from_receiver(receiver),
+        );
+        let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);
+        let attempts_before = era_open_attempts_for_test();
+
+        // A mid-command opt-in falls back to Baton and arms PendingUpgrade.
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () (+ 40 2)) \"hosted-1\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(42 nil)"
+        );
+        assert_eq!(
+            ctx.parallel_activation_tag_for_test(),
+            ParallelActivationTag::PendingUpgrade
+        );
+
+        ctx.parallel_between_commands_boundary()
+            .expect("a hosted session records a permanent refusal");
+        assert_eq!(era_open_attempts_for_test(), attempts_before + 1);
+        assert_eq!(
+            ctx.parallel_activation_tag_for_test(),
+            ParallelActivationTag::Refused
+        );
+        assert_eq!(
+            ctx.parallel_activation_refusal_for_test(),
+            Some(ActivationRefusal::HostedSession)
+        );
+        assert!(!ctx.parallel_activation_fast_for_test());
+        assert!(!ctx.legacy_jit_withdrawn_for_test());
+        assert!(!ctx.green_control().era_is_open());
+
+        // Later boundaries do not retry.
+        ctx.parallel_between_commands_boundary()
+            .expect("second boundary is a no-op");
+        ctx.parallel_between_commands_boundary()
+            .expect("third boundary is a no-op");
+        assert_eq!(
+            era_open_attempts_for_test(),
+            attempts_before + 1,
+            "a hosted session never reaches ensure_live_parallel_era again"
+        );
+        assert!(!ctx.green_control().era_is_open());
+
+        drop(guard);
+        ctx.unbind_to(outer);
+        ctx.command_loop_mut().recursive_depth = 0;
+        ctx.command_loop_mut().running = false;
+        ctx.green_teardown();
+        assert!(!ctx.legacy_jit_withdrawn_for_test());
     });
 }

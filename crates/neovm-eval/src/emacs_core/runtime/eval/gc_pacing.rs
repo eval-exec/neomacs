@@ -1108,18 +1108,15 @@ impl Context {
         crate::emacs_core::eval::process_hooks::wait_notifier(self)
     }
 
-    /// Whether a display or input host is attached to this Context (S3a).
-    ///
-    /// Both predicates in `green::api` read this one field pair rather than
-    /// remembering their own checks: `green_dispatch_refusal` (what
-    /// `green_world`, the `make-thread` dispatch decision, consults) refuses a
-    /// hosted world while the runtime has not started, and
-    /// `green_start_refusal` (the start path only) adds the transient
-    /// `GcInhibited` refusal. A hosted world cannot start the runtime until
-    /// S2 cut 4c lifts the ThreadAffineHost refusal.
+    /// Whether this Context hosts a native session: a display or input host
+    /// is attached, or the World is a hosted session. A hosted world runs
+    /// Green threads (C4c) but no parallel era: parallel owners have no
+    /// host route.
     #[inline]
-    pub(crate) fn has_attached_host(&self) -> bool {
-        self.display_host.is_some() || self.input_rx.as_ref().is_some()
+    pub(crate) fn hosts_native_session(&self) -> bool {
+        self.display_host.is_some()
+            || self.input_rx.as_ref().is_some()
+            || self.in_hosted_green_session()
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {

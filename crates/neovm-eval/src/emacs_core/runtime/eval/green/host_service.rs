@@ -2,9 +2,11 @@
 //!
 //! Host endpoints carry metadata only. Every live root publication remains in
 //! the World's existing root owner, including when no Lisp owner is parked.
-//! The only installed adapter is the selection family (C4b): main borrows its
-//! display host and executes a typed request. The other families and hosted
-//! admission remain later cuts (C4c).
+//! Main borrows its display host and executes each typed request a worker
+//! routes here: the selection family (C4b) and the S3b.1 families (display
+//! events, frames, fonts, images, popups, platform resources). Hosted worlds
+//! start Green threads (C4c), so a worker in a GUI or TUI session reaches the
+//! host only through this service.
 
 use super::super::world::{TurnRight, WorldLease};
 use super::scheduler::ThreadKey;

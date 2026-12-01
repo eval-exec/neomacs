@@ -2586,6 +2586,12 @@ pub mod authority {
         );
     }
 
+    /// Host requests main has started to serve in CTX's World (test-only):
+    /// a row's proof that a worker's host call crossed the hop.
+    pub fn served_host_calls_for_test(ctx: &Context) -> u64 {
+        ctx.served_host_calls_for_test()
+    }
+
     pub fn interrupt_next_host_call_for_test(ctx: &Context, interruption: HostInterruptionForTest) {
         ctx.interrupt_next_host_call_for_test(matches!(
             interruption,

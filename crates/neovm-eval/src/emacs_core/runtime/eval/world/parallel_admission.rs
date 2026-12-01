@@ -277,9 +277,7 @@ fn map_start(error: GreenStartError) -> OwnedParallelError {
     match error {
         GreenStartError::Collector(_) | GreenStartError::Admission(_) => OwnedParallelError::Start,
         GreenStartError::MarkExclusion(_) => OwnedParallelError::Busy,
-        GreenStartError::NotGreen
-        | GreenStartError::ThreadAffineHost
-        | GreenStartError::GcInhibited => OwnedParallelError::Start,
+        GreenStartError::NotGreen | GreenStartError::GcInhibited => OwnedParallelError::Start,
     }
 }
 

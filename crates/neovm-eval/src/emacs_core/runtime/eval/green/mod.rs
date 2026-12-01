@@ -223,8 +223,6 @@ pub(crate) enum GreenThreadStartError {
 pub(crate) enum GreenStartError {
     #[error("the World does not run green Lisp threads")]
     NotGreen,
-    #[error("green Lisp threads are unavailable while a display or input host is attached")]
-    ThreadAffineHost,
     #[error("green Lisp threads cannot start while garbage collection is inhibited")]
     GcInhibited,
     #[error(transparent)]

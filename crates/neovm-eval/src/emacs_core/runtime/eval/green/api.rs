@@ -357,11 +357,10 @@ pub fn green_make_thread(ctx: &mut Context, args: &[Value]) -> EvalResult {
     ctx.green_spawn(args)
 }
 
-/// DISPATCH eligibility for `make-thread` in this Context: Green mode, and —
-/// for a runtime that has not started yet — no display/input host (a hosted
-/// world cannot start Green until S2 cut 4c; S3's default flip must not turn a
-/// hosted `make-thread` into a ThreadAffineHost error). `None` means the Green
-/// path may be taken.
+/// DISPATCH eligibility for `make-thread` in this Context: Green mode. A
+/// hosted world (a display or input host attached) is eligible too since S2
+/// cut 4c: its workers reach the host over the C4b host-service hop.
+/// `None` means the Green path may be taken.
 ///
 /// This is a property of the WORLD, not of the current moment: it must stay
 /// true for the whole life of a Green world, or `make-thread` silently falls
@@ -376,13 +375,8 @@ pub(crate) fn green_dispatch_refusal(ctx: &Context) -> Option<super::GreenStartE
     if ctx.threading_mode() != super::super::ThreadingMode::Green {
         return Some(super::GreenStartError::NotGreen);
     }
-    // The host refusal is about STARTING the runtime: a hosted world cannot
-    // start Green threads until S2 cut 4c. A runtime that is already seated
-    // keeps dispatching Green regardless (cut-4b's hosted harness starts it
-    // first, then attaches the host).
-    if !ctx.green_runtime_started() && ctx.has_attached_host() {
-        return Some(super::GreenStartError::ThreadAffineHost);
-    }
+    // A hosted world (a display or input host attached) runs Green threads
+    // (S2 cut 4c): its workers reach the host over the C4b host-service hop.
     None
 }
 

@@ -72,6 +72,10 @@ const TEARDOWN_OWNER_EXIT_BOUND: Duration = Duration::from_secs(5);
 /// Why live-Green era-open refused before admitting an opt-in owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveEraOpenError {
+    /// A display or input host is attached (a GUI or TUI session). Parallel
+    /// owners have no host route, so a hosted session keeps ordinary Green
+    /// threads; see [`Context::hosts_native_session`].
+    HostedSession,
     NotSeatedMain,
     NotSolo,
     GcBusy,
@@ -1435,6 +1439,9 @@ impl Context {
             .is_some_and(|rt| rt.live_era.borrow().is_some())
         {
             return Ok(());
+        }
+        if self.hosts_native_session() {
+            return Err(LiveEraOpenError::HostedSession);
         }
         if self.gc_driver_active || self.gc_inhibit_depth > 0 {
             return Err(LiveEraOpenError::GcBusy);

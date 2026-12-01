@@ -283,11 +283,22 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
         "(nil nil)",
         "HIGH #3: execute-kbd-macro re-entry into command_loop_1 must defer PendingUpgrade"
     );
+    // C4c scope line: this session has an input host, so the top-level
+    // BetweenCommands boundary refuses the parallel era permanently
+    // (HostedSession) instead of opening it. Before the lift this row opened
+    // the era only because the harness started Green before attaching the
+    // host, an order production never reached. Activation opening the era
+    // stays covered by the unhosted e7p2 rows in the eval crate.
     assert_eq!(
         crate::emacs_core::print::print_value(&ev.eval_symbol("e7p2-top-probe").unwrap()),
-        "(t t)",
-        "D1/D2/D4: returning to top-level command_loop_1 BetweenCommands must open era and withdraw legacy JIT"
+        "(nil nil)",
+        "C4c: a hosted session's top-level boundary must not open the era or withdraw legacy JIT"
     );
+    assert!(
+        ev.parallel_activation_refused_for_hosted_session_for_test(),
+        "C4c: the refusal is the permanent HostedSession one"
+    );
+    assert!(!ev.legacy_jit_withdrawn_for_test());
     neovm_eval::test_support::authority::green_teardown_for_test(&mut ev);
 
     // Also verify nested `recursive-edit` deferral end-to-end in a fresh Context.
@@ -347,11 +358,14 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
         "(nil nil)",
         "D1: nested recursive-edit must defer PendingUpgrade without opening era"
     );
+    // C4c scope line, as above: this session is input-hosted too, so the
+    // top-level boundary refuses the era permanently after the deferral.
     assert_eq!(
         crate::emacs_core::print::print_value(&ev2.eval_symbol("e7p2-top-probe").unwrap()),
-        "(t t)",
-        "D1/D2/D4: returning to top-level command_loop_1 BetweenCommands must open era and withdraw legacy JIT"
+        "(nil nil)",
+        "C4c: a hosted session's top-level boundary must not open the era or withdraw legacy JIT"
     );
+    assert!(ev2.parallel_activation_refused_for_hosted_session_for_test());
     neovm_eval::test_support::authority::green_teardown_for_test(&mut ev2);
 }
 
