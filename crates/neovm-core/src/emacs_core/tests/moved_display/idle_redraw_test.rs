@@ -117,3 +117,209 @@ fn force_window_update_invalidates_idle_redisplay() {
         "an invalid designator must not repaint"
     );
 }
+
+#[test]
+fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
+    use crate::emacs_core::eval::RedisplayHookPolicyGuard;
+    use crate::window::DisplayFrameExt;
+    use neovm_value::value::Value;
+
+    let _idle_skip = IdleSkipOverride::enable();
+    for gnu in [false, true] {
+        let _policy = if gnu {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        for from_worker in [false, true] {
+            crate::test_utils::init_test_tracing();
+            let mut eval = crate::test_utils::new_green_context();
+            let buffer = eval
+                .buffer_manager()
+                .current_buffer_id()
+                .expect("current buffer");
+            let fid = eval
+                .frame_manager_mut()
+                .create_frame("idle-frame-params", 640, 384, buffer);
+            eval.frame_manager_mut()
+                .get_mut(fid)
+                .expect("frame")
+                .set_window_system(Some(Value::symbol("x")));
+            neovm_eval::test_support::authority::start_green_threads_for_test(&mut eval)
+                .expect("start Green runtime");
+            eval.eval_str("(setq frame-inhibit-implied-resize t)")
+                .expect("inhibit implied resize");
+
+            let layouts = Rc::new(Cell::new(0usize));
+            let observed = Rc::clone(&layouts);
+            eval.install_frontend_redisplay(move |eval| {
+                observed.set(observed.get() + 1);
+                eval.buffer_manager()
+                    .current_buffer()
+                    .unwrap()
+                    .reset_unchanged_region();
+                crate::test_utils::mock_redisplay::accept_all_frames(eval);
+                neovm_eval::emacs_core::eval::RedisplayOutcome::Painted
+            });
+
+            eval.eval_str("(redisplay t)").expect("warmup 1");
+            eval.eval_str("(redisplay t)").expect("warmup 2");
+            assert_eq!(
+                layouts.get(),
+                1,
+                "gnu={gnu} worker={from_worker}: unchanged (redisplay t) must idle-skip"
+            );
+
+            let run_modify = |eval: &mut Context, alist: &str| {
+                let form = if from_worker {
+                    format!(
+                        "(thread-join (make-thread (lambda () (modify-frame-parameters (selected-frame) '{alist}))))"
+                    )
+                } else {
+                    format!("(modify-frame-parameters (selected-frame) '{alist})")
+                };
+                eval.eval_str(&form).unwrap_or_else(|err| {
+                    panic!("gnu={gnu} worker={from_worker} {alist}: {err:?}")
+                });
+            };
+
+            // Both generic-fallthrough paint parameters and matrix-geometry
+            // parameters (even with root bounds unchanged) must defeat idle-skip,
+            // matching GNU `x_frame_parm_handlers` / `gui_set_*`.
+            let paint_cases: &[(&str, &str)] = &[
+                ("cursor-color", "((cursor-color . \"#ff0000\"))"),
+                ("border-color", "((border-color . \"#00ff00\"))"),
+                ("mouse-color", "((mouse-color . \"#0000ff\"))"),
+                (
+                    "child-frame-border-width",
+                    "((child-frame-border-width . 3))",
+                ),
+                ("line-spacing", "((line-spacing . 4))"),
+                ("alpha-background", "((alpha-background . 80))"),
+                ("screen-gamma", "((screen-gamma . 1.5))"),
+                (
+                    "scroll-bar-foreground",
+                    "((scroll-bar-foreground . \"#112233\"))",
+                ),
+                (
+                    "scroll-bar-background",
+                    "((scroll-bar-background . \"#445566\"))",
+                ),
+                ("internal-border-width", "((internal-border-width . 6))"),
+                ("right-divider-width", "((right-divider-width . 4))"),
+                ("bottom-divider-width", "((bottom-divider-width . 4))"),
+                ("left-fringe", "((left-fringe . 12))"),
+                ("right-fringe", "((right-fringe . 12))"),
+                ("vertical-scroll-bars", "((vertical-scroll-bars . nil))"),
+                ("horizontal-scroll-bars", "((horizontal-scroll-bars . t))"),
+                ("scroll-bar-width", "((scroll-bar-width . 16))"),
+                ("scroll-bar-height", "((scroll-bar-height . 14))"),
+                ("menu-bar-lines", "((menu-bar-lines . 0))"),
+                ("tab-bar-lines", "((tab-bar-lines . 1))"),
+                ("tool-bar-lines", "((tool-bar-lines . 1))"),
+                ("tool-bar-position", "((tool-bar-position . bottom))"),
+                (
+                    "inhibit-double-buffering",
+                    "((inhibit-double-buffering . t))",
+                ),
+                ("foreground-color", "((foreground-color . \"#eeeeee\"))"),
+                ("background-color", "((background-color . \"#111111\"))"),
+                ("cursor-type", "((cursor-type . bar))"),
+            ];
+
+            for (label, alist) in paint_cases {
+                let before = layouts.get();
+                run_modify(&mut eval, alist);
+                eval.eval_str("(redisplay t)")
+                    .expect("redisplay after param");
+                assert_eq!(
+                    layouts.get(),
+                    before + 1,
+                    "gnu={gnu} worker={from_worker}: {label} must defeat idle-skip on (redisplay t)"
+                );
+                eval.eval_str("(redisplay t)")
+                    .expect("second idle redisplay");
+                assert_eq!(
+                    layouts.get(),
+                    before + 1,
+                    "gnu={gnu} worker={from_worker}: {label} must return to idle after painting"
+                );
+            }
+
+            // Control: parameters whose GNU handlers do not mark redisplay/garbaged
+            // must keep idle-skip intact.
+            let non_paint_cases: &[(&str, &str)] = &[
+                ("auto-raise", "((auto-raise . t))"),
+                ("auto-lower", "((auto-lower . t))"),
+                ("unsplittable", "((unsplittable . t))"),
+                ("wait-for-wm", "((wait-for-wm . nil))"),
+                ("sticky", "((sticky . t))"),
+                ("skip-taskbar", "((skip-taskbar . t))"),
+                ("no-accept-focus", "((no-accept-focus . t))"),
+            ];
+            for (label, alist) in non_paint_cases {
+                let before = layouts.get();
+                run_modify(&mut eval, alist);
+                eval.eval_str("(redisplay t)").expect("idle redisplay");
+                assert_eq!(
+                    layouts.get(),
+                    before,
+                    "gnu={gnu} worker={from_worker}: non-paint {label} must not spuriously repaint"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cursor_border_mouse_color_parameters_update_faces_and_face_change_count() {
+    use crate::window::DisplayFrameExt;
+    use neovm_value::value::Value;
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager()
+        .current_buffer_id()
+        .expect("current buffer");
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("face-color-sync", 640, 384, buffer);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("x")));
+
+    eval.eval_str(
+        "(progn
+           (internal-make-lisp-face 'cursor (selected-frame))
+           (internal-make-lisp-face 'border (selected-frame))
+           (internal-make-lisp-face 'mouse (selected-frame)))",
+    )
+    .expect("seed cursor/border/mouse faces");
+
+    for (param, face, color) in [
+        ("cursor-color", "cursor", "#ff0000"),
+        ("border-color", "border", "#00ff00"),
+        ("mouse-color", "mouse", "#0000ff"),
+    ] {
+        let before = eval.face_change_count();
+        eval.eval_str(&format!(
+            "(modify-frame-parameters (selected-frame) '(({param} . \"{color}\")))"
+        ))
+        .expect("modify color param");
+        assert!(
+            eval.face_change_count() > before,
+            "{param} must bump face_change_count (GNU update_face_from_frame_parameter)"
+        );
+        let bg = eval
+            .eval_str(&format!(
+                "(internal-get-lisp-face-attribute '{face} :background (selected-frame))"
+            ))
+            .expect("internal-get-lisp-face-attribute");
+        assert_eq!(
+            bg.as_utf8_str(),
+            Some(color),
+            "{param} must sync {face} face :background"
+        );
+    }
+}

@@ -1245,24 +1245,47 @@ pub(crate) fn update_face_from_frame_parameter(
     param: FrameParam,
     new_value: Value,
 ) -> Result<(), neovm_value::error::Flow> {
-    let attr = match param {
-        FrameParam::ForegroundColor => LFaceAttr::Foreground,
+    let (face_name, attr, realize_basics) = match param {
+        FrameParam::ForegroundColor => ("default", LFaceAttr::Foreground, true),
         FrameParam::BackgroundColor => {
             if let Some(function) = eval.obarray().symbol_function("frame-set-background-mode") {
                 let _ = eval.apply(function, vec![Value::make_frame(frame_id.0)])?;
             }
-            LFaceAttr::Background
+            ("default", LFaceAttr::Background, true)
         }
+        // GNU `update_face_from_frame_parameter` (`src/xfaces.c:3912-3934`):
+        // under `#ifdef HAVE_WINDOW_SYSTEM`, `border-color`, `cursor-color`,
+        // and `mouse-color` update their corresponding face's `:background`
+        // slot and mark `f->face_change = true; fset_redisplay (f)`.
+        FrameParam::BorderColor => ("border", LFaceAttr::Background, false),
+        FrameParam::CursorColor => ("cursor", LFaceAttr::Background, false),
+        FrameParam::MouseColor => ("mouse", LFaceAttr::Background, false),
         _ => return Ok(()),
     };
 
+    if !realize_basics {
+        // GNU `src/xfaces.c:3885-3886`: skip if the frame has no faces yet
+        // (e.g. bare unit frames before `face-set-after-frame-defaults`), and
+        // only apply window-system color faces on graphical frames.
+        let has_gui_faces = eval.frame_manager().get(frame_id).is_some_and(|frame| {
+            frame.effective_window_system().is_some()
+                && frame
+                    .face_hash_table()
+                    .as_hash_table()
+                    .is_some_and(|table| !table.data.is_empty())
+        });
+        if !has_gui_faces {
+            return Ok(());
+        }
+    }
+
     // GNU `update_face_from_frame_parameter' writes the frame-local Lisp face
-    // slot directly and then calls `realize_basic_faces'.  Do not route this
-    // derived frame-parameter update back through the public face setter: that
-    // gives the frame parameter a second, competing source of authority and
-    // skips TTY default-face realization.
+    // slot directly and then calls `realize_basic_faces' (for `default').  Do
+    // not route this derived frame-parameter update back through the public
+    // face setter: that gives the frame parameter a second, competing source
+    // of authority and skips TTY default-face realization.
     if let Some(vector) =
-        ensure_frame_lisp_face_vector(eval, frame_id, "default", FrameFaceInitial::SelectedBase)
+        ensure_frame_lisp_face_vector(eval, frame_id, face_name, FrameFaceInitial::SelectedBase)
     {
         let value = if new_value.is_string() {
             new_value
@@ -1272,13 +1295,18 @@ pub(crate) fn update_face_from_frame_parameter(
             super::xfaces::unspecified_face_symbol()
         };
         set_lisp_face_vector_attr(vector, attr, value);
-        realize_default_lisp_face_for_frame(eval, frame_id);
+        if realize_basics {
+            realize_default_lisp_face_for_frame(eval, frame_id);
+        }
         super::xfaces::realization::record_face_change_for(
             eval,
             super::xfaces::realization::FaceChangeScope::Frames(&[frame_id]),
-            Some("default"),
+            Some(face_name),
         );
-        if crate::face::realization::enabled() && eval.frame_is_tty_face_target(frame_id) {
+        if realize_basics
+            && crate::face::realization::enabled()
+            && eval.frame_is_tty_face_target(frame_id)
+        {
             // GNU update_face_from_frame_parameter realizes basics immediately,
             // then sets f->face_change: xfaces.c:3894,3910,3936-3945. The next
             // display iterator therefore rebuilds them once more.

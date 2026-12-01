@@ -2294,6 +2294,153 @@ fn mark_frame_cursor_type_changed(eval: &mut neovm_eval::emacs_core::eval::Conte
     eval.invalidate_redisplay();
 }
 
+/// Redisplay invalidation required by GNU's frame-parameter handlers
+/// (`src/xfns.c:x_frame_parm_handlers`, `src/frame.c:gui_set_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameParamRedisplayEffect {
+    /// GNU's handler does not mark frame redisplay or garbaged (or already
+    /// dispatches its own direct host/mode-line side effect).
+    None,
+    /// GNU's handler marks `fset_redisplay (f)` (or equivalent face/cursor
+    /// invalidation without garbaging the frame).
+    Redisplay,
+    /// GNU's handler calls `SET_FRAME_GARBAGED (f)` or `redraw_frame (f)`
+    /// (directly or via `adjust_frame_size`).
+    Garbaged,
+}
+
+impl FrameParamRedisplayEffect {
+    const fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Garbaged, _) | (_, Self::Garbaged) => Self::Garbaged,
+            (Self::Redisplay, _) | (_, Self::Redisplay) => Self::Redisplay,
+            (Self::None, Self::None) => Self::None,
+        }
+    }
+}
+
+/// Exhaustive mapping from each known frame parameter to the redisplay
+/// invalidation GNU Emacs 31.1's `x_frame_parm_handlers` / `gui_set_*`
+/// handlers perform (`src/xfns.c`, `src/frame.c`, `src/xterm.c`, `src/nsterm.m`).
+fn frame_param_redisplay_effect(
+    param: FrameParam,
+    changed: bool,
+    new_value: Value,
+) -> FrameParamRedisplayEffect {
+    match param {
+        // Unconditional `redraw_frame (f)` / `SET_FRAME_GARBAGED (f)` in GNU:
+        // xfns.c:1216,1250,1580,1602,1960,2053,2126; frame.c:5576,6122.
+        FrameParam::BackgroundColor
+        | FrameParam::ForegroundColor
+        | FrameParam::BorderColor
+        | FrameParam::ToolBarLines
+        | FrameParam::ScrollBarForeground
+        | FrameParam::ScrollBarBackground
+        | FrameParam::LineSpacing
+        | FrameParam::AlphaBackground => FrameParamRedisplayEffect::Garbaged,
+
+        // Change-gated `SET_FRAME_GARBAGED (f)` (directly or via
+        // `adjust_frame_size`, frame.c:1117):
+        // xfns.c:838,874,1793,1857,1990,2013;
+        // frame.c:5722,5817,5841,5870,5884,5948,5968.
+        FrameParam::Font
+        | FrameParam::ChildFrameBorderWidth
+        | FrameParam::InternalBorderWidth
+        | FrameParam::RightDividerWidth
+        | FrameParam::BottomDividerWidth
+        | FrameParam::VerticalScrollBars
+        | FrameParam::HorizontalScrollBars
+        | FrameParam::TabBarLines
+        | FrameParam::LeftFringe
+        | FrameParam::RightFringe
+        | FrameParam::ToolBarPosition
+        | FrameParam::InhibitDoubleBuffering => {
+            if changed {
+                FrameParamRedisplayEffect::Garbaged
+            } else {
+                FrameParamRedisplayEffect::None
+            }
+        }
+
+        // GNU `gui_set_scroll_bar_width` / `gui_set_scroll_bar_height`
+        // (frame.c:5974-6041): early-return only on matching fixnum; a nil
+        // reset to toolkit default always sets `SET_FRAME_GARBAGED (f)`.
+        FrameParam::ScrollBarWidth | FrameParam::ScrollBarHeight => {
+            if changed || new_value.is_nil() {
+                FrameParamRedisplayEffect::Garbaged
+            } else {
+                FrameParamRedisplayEffect::None
+            }
+        }
+
+        // Unconditional `fset_redisplay (f)` / cursor-type invalidation in GNU:
+        // xfns.c:1478,1545,1610,1704; xfaces.c:3945; frame.c:5602.
+        FrameParam::CursorColor
+        | FrameParam::CursorType
+        | FrameParam::MenuBarLines
+        | FrameParam::MouseColor
+        | FrameParam::ScreenGamma => FrameParamRedisplayEffect::Redisplay,
+
+        // Change-gated `face_change = true; windows_or_buffers_changed = 18`
+        // (frame.c:5769-5795).
+        FrameParam::FontBackend => {
+            if changed {
+                FrameParamRedisplayEffect::Redisplay
+            } else {
+                FrameParamRedisplayEffect::None
+            }
+        }
+
+        // Non-paint / WM-hint / separately dispatched parameters in GNU:
+        // frame.c:5494,5847,5889,5903,5909,5915,6126,6140;
+        // xfns.c:727,895,954,1019,1051,1084,1614,1646,2309,2374,2437,2494;
+        // xterm.c:27859,27871,27893,27928; nsterm.m:2131,2149.
+        FrameParam::AutoRaise
+        | FrameParam::AutoLower
+        | FrameParam::BorderWidth
+        | FrameParam::IconName
+        | FrameParam::IconType
+        | FrameParam::Name
+        | FrameParam::Title
+        | FrameParam::Unsplittable
+        | FrameParam::Visibility
+        | FrameParam::WaitForWm
+        | FrameParam::Fullscreen
+        | FrameParam::Alpha
+        | FrameParam::Sticky
+        | FrameParam::Undecorated
+        | FrameParam::ParentFrame
+        | FrameParam::SkipTaskbar
+        | FrameParam::NoFocusOnMap
+        | FrameParam::NoAcceptFocus
+        | FrameParam::ZGroup
+        | FrameParam::OverrideRedirect
+        | FrameParam::NoSpecialGlyphs
+        | FrameParam::BordersRespectAlphaBackground
+        | FrameParam::UseFrameSynchronization
+        | FrameParam::Shaded
+        | FrameParam::NsAppearance
+        | FrameParam::NsTransparentTitlebar => FrameParamRedisplayEffect::None,
+    }
+}
+
+fn apply_frame_param_redisplay_effect(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    effect: FrameParamRedisplayEffect,
+) {
+    match effect {
+        FrameParamRedisplayEffect::None => {}
+        FrameParamRedisplayEffect::Redisplay => {
+            eval.gnu_mark_frame_redisplay(fid);
+            eval.invalidate_redisplay();
+        }
+        FrameParamRedisplayEffect::Garbaged => {
+            eval.set_frame_garbaged(fid);
+        }
+    }
+}
+
 pub fn builtin_modify_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
@@ -2324,6 +2471,7 @@ pub fn builtin_modify_frame_parameters(
     let mut requested_top = None;
     let mut matrix_geometry_changed = false;
     let mut chrome_resize = None;
+    let mut pending_redisplay_effect = FrameParamRedisplayEffect::None;
 
     for item in items.into_iter().rev() {
         if item.is_cons() {
@@ -2420,135 +2568,191 @@ pub fn builtin_modify_frame_parameters(
                             frame.remove_parameter(Value::symbol("buried-buffer-list"));
                         }
                     }
-                    _ => match FrameParamKey::from_symbol_id(key) {
-                        FrameParamKey::Known(
-                            param @ (FrameParam::Alpha | FrameParam::AlphaBackground),
-                        ) => {
-                            let gui = eval
-                                .frame_manager()
+                    _ => {
+                        let param_key = FrameParamKey::from_symbol_id(key);
+                        let old_value = if let FrameParamKey::Known(param) = param_key {
+                            eval.frame_manager()
                                 .get(fid)
-                                .is_some_and(|frame| frame.effective_window_system().is_some());
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_known_parameter(param, pair_cdr);
-                            }
-                            if gui {
-                                if param == FrameParam::Alpha {
-                                    crate::window::frame_alpha::pair(pair_cdr)?;
-                                    sync_gui_frame_alpha(eval, fid)?;
-                                } else {
-                                    crate::window::frame_alpha::component(pair_cdr, 1.0)?;
-                                    // Background opacity is carried by layout, not
-                                    // the native whole-frame alpha command. Paint
-                                    // setters must defeat an otherwise idle skip,
-                                    // including changes to unselected children.
-                                    eval.invalidate_redisplay();
-                                }
-                            }
-                        }
-                        FrameParamKey::Known(param @ FrameParam::Font) => {
-                            let gui = eval
-                                .frame_manager()
-                                .get(fid)
-                                .is_some_and(|frame| frame.effective_window_system().is_some());
-                            if !gui {
-                                // A non-graphical frame has no font to open.
-                                // GNU's tty handler only stores the value.
+                                .and_then(|frame| frame.known_parameter(param))
+                        } else {
+                            None
+                        };
+                        match param_key {
+                            FrameParamKey::Known(
+                                param @ (FrameParam::Alpha | FrameParam::AlphaBackground),
+                            ) => {
+                                let gui = eval
+                                    .frame_manager()
+                                    .get(fid)
+                                    .is_some_and(|frame| frame.effective_window_system().is_some());
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_known_parameter(param, pair_cdr);
                                 }
-                            } else {
-                                // GNU `gui_set_font' puts the old value back
-                                // before opening, so a failed open leaves the
-                                // previous font in place.
-                                // `frame-notice-user-settings' uses this path
-                                // to apply a `font' installed in
-                                // `default-frame-alist' after the initial
-                                // frame already exists (#639).
-                                let old_value = eval
+                                if gui {
+                                    if param == FrameParam::Alpha {
+                                        crate::window::frame_alpha::pair(pair_cdr)?;
+                                        sync_gui_frame_alpha(eval, fid)?;
+                                    } else {
+                                        crate::window::frame_alpha::component(pair_cdr, 1.0)?;
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(param @ FrameParam::Font) => {
+                                let gui = eval
                                     .frame_manager()
                                     .get(fid)
-                                    .and_then(|frame| frame.known_parameter(param))
-                                    .unwrap_or(Value::NIL);
-                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                    frame.set_known_parameter(param, old_value);
-                                }
-                                // gui_set_font opens only a string, a font
-                                // object, or a (fontset-name . font-object)
-                                // cons. A symbol or a font spec must signal
-                                // before the host is asked, or a resolving
-                                // host would change the frame font.
-                                if !pair_cdr.is_string() && !super::font::is_font_object(&pair_cdr)
-                                {
-                                    if let Some(name) = fontset_font_object_cons_name(&pair_cdr) {
-                                        return Err(signal(
-                                            "error",
-                                            vec![Value::string(format!("Unknown fontset: {name}"))],
+                                    .is_some_and(|frame| frame.effective_window_system().is_some());
+                                if !gui {
+                                    // A non-graphical frame has no font to open.
+                                    // GNU's tty handler only stores the value.
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        frame.set_known_parameter(param, pair_cdr);
+                                    }
+                                } else {
+                                    // GNU `gui_set_font' puts the old value back
+                                    // before opening, so a failed open leaves the
+                                    // previous font in place.
+                                    // `frame-notice-user-settings' uses this path
+                                    // to apply a `font' installed in
+                                    // `default-frame-alist' after the initial
+                                    // frame already exists (#639).
+                                    let old_value = eval
+                                        .frame_manager()
+                                        .get(fid)
+                                        .and_then(|frame| frame.known_parameter(param))
+                                        .unwrap_or(Value::NIL);
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        frame.set_known_parameter(param, old_value);
+                                    }
+                                    // gui_set_font opens only a string, a font
+                                    // object, or a (fontset-name . font-object)
+                                    // cons. A symbol or a font spec must signal
+                                    // before the host is asked, or a resolving
+                                    // host would change the frame font.
+                                    if !pair_cdr.is_string()
+                                        && !super::font::is_font_object(&pair_cdr)
+                                    {
+                                        if let Some(name) = fontset_font_object_cons_name(&pair_cdr)
+                                        {
+                                            return Err(signal(
+                                                "error",
+                                                vec![Value::string(format!(
+                                                    "Unknown fontset: {name}"
+                                                ))],
+                                            ));
+                                        }
+                                        return Err(signal_error_with_arg(
+                                            "Invalid font",
+                                            pair_cdr,
                                         ));
                                     }
-                                    return Err(signal_error_with_arg("Invalid font", pair_cdr));
+                                    let resolution = super::font::resolve_live_frame_font_request(
+                                        eval, fid, &pair_cdr,
+                                    )?;
+                                    if pair_cdr.is_string()
+                                        && resolution.font_value == pair_cdr
+                                        && !super::font::is_font_object(&resolution.font_value)
+                                    {
+                                        let name = super::font::font_value_text(&pair_cdr)
+                                            .unwrap_or_default();
+                                        return Err(signal(
+                                            "error",
+                                            vec![Value::string(format!(
+                                                "Font `{name}' is not defined"
+                                            ))],
+                                        ));
+                                    }
+                                    super::font::sync_live_frame_font_state(
+                                        eval,
+                                        fid,
+                                        &resolution,
+                                    )?;
+                                    // GNU `gui_set_font' ends in
+                                    // `recompute_basic_faces'. Without this the
+                                    // frame-local default face keeps the previous
+                                    // font.
+                                    super::font::seed_live_frame_default_face_from_font_parameter(
+                                        eval, fid,
+                                    );
+                                    adjust_frame_glyph_matrices(eval, fid);
                                 }
-                                let resolution = super::font::resolve_live_frame_font_request(
-                                    eval, fid, &pair_cdr,
-                                )?;
-                                if pair_cdr.is_string()
-                                    && resolution.font_value == pair_cdr
-                                    && !super::font::is_font_object(&resolution.font_value)
-                                {
-                                    let name =
-                                        super::font::font_value_text(&pair_cdr).unwrap_or_default();
-                                    return Err(signal(
-                                        "error",
-                                        vec![Value::string(format!(
-                                            "Font `{name}' is not defined"
-                                        ))],
-                                    ));
-                                }
-                                super::font::sync_live_frame_font_state(eval, fid, &resolution)?;
-                                // GNU `gui_set_font' ends in
-                                // `recompute_basic_faces'. Without this the
-                                // frame-local default face keeps the previous
-                                // font.
-                                super::font::seed_live_frame_default_face_from_font_parameter(
-                                    eval, fid,
-                                );
-                                adjust_frame_glyph_matrices(eval, fid);
                             }
-                        }
-                        FrameParamKey::Known(FrameParam::Name) => {
-                            if let Some(name) = frame_name_parameter_value(&pair_cdr) {
-                                let is_tty = eval
-                                    .frame_manager()
-                                    .get(fid)
-                                    .is_some_and(|frame| frame.effective_window_system().is_none());
-                                if is_tty {
-                                    let _ = eval
-                                        .frame_manager_mut()
-                                        .set_tty_frame_name_parameter(fid, name);
-                                } else {
-                                    // GNU `x_set_name` (src/xfns.c:2309-2350):
-                                    // - switching from explicit to implicit (`name = nil`)
-                                    //   marks `update_mode_lines` so `frame-title-format`
-                                    //   re-evaluates on redisplay;
-                                    // - setting an explicit name updates the native title
-                                    //   immediately (with `title` still taking precedence).
+                            FrameParamKey::Known(FrameParam::Name) => {
+                                if let Some(name) = frame_name_parameter_value(&pair_cdr) {
+                                    let is_tty =
+                                        eval.frame_manager().get(fid).is_some_and(|frame| {
+                                            frame.effective_window_system().is_none()
+                                        });
+                                    if is_tty {
+                                        let _ = eval
+                                            .frame_manager_mut()
+                                            .set_tty_frame_name_parameter(fid, name);
+                                    } else {
+                                        // GNU `x_set_name` (src/xfns.c:2309-2350):
+                                        // - switching from explicit to implicit (`name = nil`)
+                                        //   marks `update_mode_lines` so `frame-title-format`
+                                        //   re-evaluates on redisplay;
+                                        // - setting an explicit name updates the native title
+                                        //   immediately (with `title` still taking precedence).
+                                        let mut mark_mode_lines = false;
+                                        let mut host_title = None;
+                                        if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                            let is_top_level_gui =
+                                                frame.effective_window_system().is_some()
+                                                    && frame.parent_frame.as_frame_id().is_none();
+                                            let was_explicit = frame.explicit_name;
+                                            if name.is_nil() {
+                                                let current = frame.name_value();
+                                                frame.set_generated_name_value(current);
+                                                if was_explicit && is_top_level_gui {
+                                                    mark_mode_lines = true;
+                                                }
+                                            } else {
+                                                frame.set_name_value(name);
+                                                if is_top_level_gui {
+                                                    host_title =
+                                                        Some(frame.host_title_lisp_string());
+                                                }
+                                            }
+                                        }
+                                        if mark_mode_lines {
+                                            eval.request_mode_line_update(
+                                                neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+                                            );
+                                        }
+                                        if let Some(title) = host_title {
+                                            eval.with_host_hop_roots(&[args[1]], |eval| {
+                                                eval.frame_host(
+                                                    neovm_eval::emacs_core::eval::frame_host::set_title_request(
+                                                        fid, title,
+                                                    ),
+                                                )
+                                            })?;
+                                        }
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::Title) => {
+                                if let Some(title) = frame_title_parameter_value(&pair_cdr) {
+                                    // GNU `x_set_title` (src/xfns.c:2374-2390):
+                                    // push the new title (or fallback name when nil) to the
+                                    // native window immediately; when clearing `title` to
+                                    // nil with `!explicit_name`, also mark `update_mode_lines`
+                                    // so `frame-title-format` re-evaluates on redisplay.
                                     let mut mark_mode_lines = false;
                                     let mut host_title = None;
-                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+                                        && frame.title != title
+                                    {
                                         let is_top_level_gui =
                                             frame.effective_window_system().is_some()
                                                 && frame.parent_frame.as_frame_id().is_none();
-                                        let was_explicit = frame.explicit_name;
-                                        if name.is_nil() {
-                                            let current = frame.name_value();
-                                            frame.set_generated_name_value(current);
-                                            if was_explicit && is_top_level_gui {
+                                        frame.title = title;
+                                        if is_top_level_gui {
+                                            if title.is_nil() && !frame.explicit_name {
                                                 mark_mode_lines = true;
                                             }
-                                        } else {
-                                            frame.set_name_value(name);
-                                            if is_top_level_gui {
-                                                host_title = Some(frame.host_title_lisp_string());
-                                            }
+                                            host_title = Some(frame.host_title_lisp_string());
                                         }
                                     }
                                     if mark_mode_lines {
@@ -2567,187 +2771,168 @@ pub fn builtin_modify_frame_parameters(
                                     }
                                 }
                             }
-                        }
-                        FrameParamKey::Known(FrameParam::Title) => {
-                            if let Some(title) = frame_title_parameter_value(&pair_cdr) {
-                                // GNU `x_set_title` (src/xfns.c:2374-2390):
-                                // push the new title (or fallback name when nil) to the
-                                // native window immediately; when clearing `title` to
-                                // nil with `!explicit_name`, also mark `update_mode_lines`
-                                // so `frame-title-format` re-evaluates on redisplay.
-                                let mut mark_mode_lines = false;
-                                let mut host_title = None;
-                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
-                                    && frame.title != title
+                            FrameParamKey::Known(FrameParam::IconName) => {
+                                if let Some(icon_name) = frame_icon_name_parameter_value(&pair_cdr)
+                                    && let Some(frame) = eval.frame_manager_mut().get_mut(fid)
                                 {
-                                    let is_top_level_gui =
-                                        frame.effective_window_system().is_some()
-                                            && frame.parent_frame.as_frame_id().is_none();
-                                    frame.title = title;
-                                    if is_top_level_gui {
-                                        if title.is_nil() && !frame.explicit_name {
-                                            mark_mode_lines = true;
-                                        }
-                                        host_title = Some(frame.host_title_lisp_string());
-                                    }
-                                }
-                                if mark_mode_lines {
-                                    eval.request_mode_line_update(
-                                        neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
-                                    );
-                                }
-                                if let Some(title) = host_title {
-                                    eval.with_host_hop_roots(&[args[1]], |eval| {
-                                        eval.frame_host(
-                                            neovm_eval::emacs_core::eval::frame_host::set_title_request(
-                                                fid, title,
-                                            ),
-                                        )
-                                    })?;
+                                    frame.icon_name = icon_name;
                                 }
                             }
-                        }
-                        FrameParamKey::Known(FrameParam::IconName) => {
-                            if let Some(icon_name) = frame_icon_name_parameter_value(&pair_cdr)
-                                && let Some(frame) = eval.frame_manager_mut().get_mut(fid)
-                            {
-                                frame.icon_name = icon_name;
-                            }
-                        }
-                        FrameParamKey::Known(FrameParam::ParentFrame) => {
-                            let parent = if pair_cdr
-                                .as_frame_id()
-                                .map(|id| eval.frame_manager().get(FrameId(id)).is_some())
-                                .unwrap_or(false)
-                            {
-                                pair_cdr
-                            } else {
-                                Value::NIL
-                            };
-                            let parent_id = parent.as_frame_id().map(FrameId);
-                            let z_order =
-                                parent_id.map(|id| 1 + eval.frame_manager().max_child_z_order(id));
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.parent_frame = parent;
-                                if let Some(z_order) = z_order {
-                                    frame.z_order = z_order;
+                            FrameParamKey::Known(FrameParam::ParentFrame) => {
+                                let parent = if pair_cdr
+                                    .as_frame_id()
+                                    .map(|id| eval.frame_manager().get(FrameId(id)).is_some())
+                                    .unwrap_or(false)
+                                {
+                                    pair_cdr
+                                } else {
+                                    Value::NIL
+                                };
+                                let parent_id = parent.as_frame_id().map(FrameId);
+                                let z_order = parent_id
+                                    .map(|id| 1 + eval.frame_manager().max_child_z_order(id));
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.parent_frame = parent;
+                                    if let Some(z_order) = z_order {
+                                        frame.z_order = z_order;
+                                    }
+                                    frame.set_known_parameter(FrameParam::ParentFrame, parent);
                                 }
-                                frame.set_known_parameter(FrameParam::ParentFrame, parent);
                             }
-                        }
-                        FrameParamKey::Known(FrameParam::Visibility) => {
-                            if eval.frame_manager().get(fid).is_some_and(|frame| {
-                                frame.effective_window_system().is_some()
-                                    || frame.parent_frame.as_frame_id().is_some()
-                            }) {
-                                // Route through set_frame_visibility so the
-                                // display runtime is notified — mirrors
-                                // GNU's gui_set_visibility → Fmake_frame_invisible.
-                                match FrameVisibility::from_lisp_value(pair_cdr) {
-                                    FrameVisibility::Visible => {
-                                        set_frame_visibility(eval, fid, FrameVisibility::Visible)?
-                                    }
-                                    FrameVisibility::Iconified => {
-                                        iconify_frame_in_state(eval, fid)?
-                                    }
-                                    FrameVisibility::Invisible => {
-                                        set_frame_visibility(
+                            FrameParamKey::Known(FrameParam::Visibility) => {
+                                if eval.frame_manager().get(fid).is_some_and(|frame| {
+                                    frame.effective_window_system().is_some()
+                                        || frame.parent_frame.as_frame_id().is_some()
+                                }) {
+                                    // Route through set_frame_visibility so the
+                                    // display runtime is notified — mirrors
+                                    // GNU's gui_set_visibility → Fmake_frame_invisible.
+                                    match FrameVisibility::from_lisp_value(pair_cdr) {
+                                        FrameVisibility::Visible => set_frame_visibility(
                                             eval,
                                             fid,
-                                            FrameVisibility::Invisible,
-                                        )?;
-                                        eval.gnu_mark_windows_all();
+                                            FrameVisibility::Visible,
+                                        )?,
+                                        FrameVisibility::Iconified => {
+                                            iconify_frame_in_state(eval, fid)?
+                                        }
+                                        FrameVisibility::Invisible => {
+                                            set_frame_visibility(
+                                                eval,
+                                                fid,
+                                                FrameVisibility::Invisible,
+                                            )?;
+                                            eval.gnu_mark_windows_all();
+                                        }
                                     }
-                                }
-                            } else if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_known_parameter(FrameParam::Visibility, pair_cdr);
-                            }
-                        }
-                        FrameParamKey::Known(FrameParam::Undecorated) => {
-                            // Store first, apply second: GNU records a frame
-                            // parameter whether or not the backend honours it
-                            // (`frame_parms[]`, src/frame.c), so `frame-parameter'
-                            // reads back what Lisp set even where nothing can act
-                            // on it. Storing WITHOUT applying was the whole bug --
-                            // `undecorated' round-tripped through Lisp while the
-                            // window manager never heard about it (neomacs#197).
-                            let undecorated = pair_cdr.is_truthy();
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.undecorated = undecorated;
-                                frame.set_known_parameter(FrameParam::Undecorated, pair_cdr);
-                            }
-                            let is_top_level_gui =
-                                eval.frame_manager().get(fid).is_some_and(|frame| {
-                                    frame.effective_window_system().is_some()
-                                        && frame.parent_frame.as_frame_id().is_none()
-                                });
-                            if is_top_level_gui {
-                                eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Undecorated {
-                                    frame: fid.0,
-                                    undecorated,
-                                })?;
-                            }
-                        }
-                        FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.no_accept_focus = pair_cdr.is_truthy();
-                                frame.set_known_parameter(FrameParam::NoAcceptFocus, pair_cdr);
-                            }
-                        }
-                        FrameParamKey::Known(FrameParam::Unsplittable) => {
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                if frame.effective_window_system().is_none()
-                                    && frame.parent_frame.is_nil()
-                                {
-                                    frame.no_split = false;
-                                    frame.set_known_parameter(FrameParam::Unsplittable, Value::NIL);
-                                } else {
-                                    frame.no_split = pair_cdr.is_truthy();
-                                    frame.set_known_parameter(FrameParam::Unsplittable, pair_cdr);
+                                } else if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::Visibility, pair_cdr);
                                 }
                             }
-                        }
-                        FrameParamKey::Known(FrameParam::Fullscreen) => {
-                            let fullscreen = FrameFullscreen::from_symbol_value(&pair_cdr);
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_known_parameter(FrameParam::Fullscreen, pair_cdr);
-                            }
-                            if let Some(fullscreen) = fullscreen {
+                            FrameParamKey::Known(FrameParam::Undecorated) => {
+                                // Store first, apply second: GNU records a frame
+                                // parameter whether or not the backend honours it
+                                // (`frame_parms[]`, src/frame.c), so `frame-parameter'
+                                // reads back what Lisp set even where nothing can act
+                                // on it. Storing WITHOUT applying was the whole bug --
+                                // `undecorated' round-tripped through Lisp while the
+                                // window manager never heard about it (neomacs#197).
+                                let undecorated = pair_cdr.is_truthy();
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.undecorated = undecorated;
+                                    frame.set_known_parameter(FrameParam::Undecorated, pair_cdr);
+                                }
                                 let is_top_level_gui =
                                     eval.frame_manager().get(fid).is_some_and(|frame| {
                                         frame.effective_window_system().is_some()
                                             && frame.parent_frame.as_frame_id().is_none()
                                     });
                                 if is_top_level_gui {
-                                    eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
+                                    eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Undecorated {
+                                    frame: fid.0,
+                                    undecorated,
+                                })?;
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::NoAcceptFocus) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.no_accept_focus = pair_cdr.is_truthy();
+                                    frame.set_known_parameter(FrameParam::NoAcceptFocus, pair_cdr);
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::Unsplittable) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    if frame.effective_window_system().is_none()
+                                        && frame.parent_frame.is_nil()
+                                    {
+                                        frame.no_split = false;
+                                        frame.set_known_parameter(
+                                            FrameParam::Unsplittable,
+                                            Value::NIL,
+                                        );
+                                    } else {
+                                        frame.no_split = pair_cdr.is_truthy();
+                                        frame.set_known_parameter(
+                                            FrameParam::Unsplittable,
+                                            pair_cdr,
+                                        );
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::Fullscreen) => {
+                                let fullscreen = FrameFullscreen::from_symbol_value(&pair_cdr);
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::Fullscreen, pair_cdr);
+                                }
+                                if let Some(fullscreen) = fullscreen {
+                                    let is_top_level_gui =
+                                        eval.frame_manager().get(fid).is_some_and(|frame| {
+                                            frame.effective_window_system().is_some()
+                                                && frame.parent_frame.as_frame_id().is_none()
+                                        });
+                                    if is_top_level_gui {
+                                        eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
                                         frame: fid.0,
                                         fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
                                     })?;
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(
+                                param @ (FrameParam::ForegroundColor
+                                | FrameParam::BackgroundColor
+                                | FrameParam::BorderColor
+                                | FrameParam::CursorColor
+                                | FrameParam::MouseColor),
+                            ) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(param, pair_cdr);
+                                }
+                                super::font::update_face_from_frame_parameter(
+                                    eval, fid, param, pair_cdr,
+                                )?;
+                            }
+                            FrameParamKey::Known(FrameParam::CursorType) => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_known_parameter(FrameParam::CursorType, pair_cdr);
+                                }
+                                mark_frame_cursor_type_changed(eval, fid);
+                            }
+                            key => {
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    frame.set_parameter_key(key, pair_cdr);
                                 }
                             }
                         }
-                        FrameParamKey::Known(
-                            param @ (FrameParam::ForegroundColor | FrameParam::BackgroundColor),
-                        ) => {
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_known_parameter(param, pair_cdr);
-                            }
-                            super::font::update_face_from_frame_parameter(
-                                eval, fid, param, pair_cdr,
-                            )?;
+                        if let FrameParamKey::Known(param) = param_key {
+                            pending_redisplay_effect =
+                                pending_redisplay_effect.merge(frame_param_redisplay_effect(
+                                    param,
+                                    old_value != Some(pair_cdr),
+                                    pair_cdr,
+                                ));
                         }
-                        FrameParamKey::Known(FrameParam::CursorType) => {
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_known_parameter(FrameParam::CursorType, pair_cdr);
-                            }
-                            mark_frame_cursor_type_changed(eval, fid);
-                        }
-                        key => {
-                            if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                frame.set_parameter_key(key, pair_cdr);
-                            }
-                        }
-                    },
+                    }
                 }
                 if let Some(change) = chrome_change {
                     chrome_resize = change.apply(eval, fid, chrome_resize)?;
@@ -2914,6 +3099,7 @@ pub fn builtin_modify_frame_parameters(
     if apply_frame_position(eval.frame_manager_mut(), fid, requested_left, requested_top) {
         mark_frame_geometry_changed(eval, fid);
     }
+    apply_frame_param_redisplay_effect(eval, fid, pending_redisplay_effect);
     move_gui_frame_window(eval, fid, requested_left, requested_top)?;
 
     Ok(Value::NIL)
