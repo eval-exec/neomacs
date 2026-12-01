@@ -187,3 +187,57 @@ fn c_g_while_a_worker_waits_quits_main_and_the_worker_sees_7_or_nil() {
         let _ = eval_printed(&mut main, "(read-event nil nil 0.1)");
     }
 }
+
+/// GNU (CUT4C §1.7 row c, attested gtk3 oracle, 14 runs): a worker's
+/// `while-no-input` returns t or `done`, and the key it may notice is never
+/// consumed: main reads it every run. Here the worker holds a host receiver
+/// (77bx), so its throw-on-input poll may take the key off the channel; the
+/// key must still reach the World queue for main.
+#[test]
+fn a_workers_while_no_input_never_consumes_the_key() {
+    let (mut main, publisher) = green_with_host_input();
+    for run in 0..4 {
+        let sender = publish_after(&publisher, Duration::from_millis(300), KeyEvent::char('x'));
+        let worker = eval_printed(
+            &mut main,
+            "(thread-join (make-thread (lambda () (while-no-input (sleep-for 2) 'done))))",
+        );
+        sender.join().unwrap();
+        let main_reads = eval_printed(&mut main, "(read-event nil nil 0.5)");
+        eprintln!("run {run}: worker {worker} main {main_reads}");
+        assert!(
+            worker == "t" || worker == "done",
+            "run {run}: while-no-input is t or done, got {worker}"
+        );
+        assert_eq!(main_reads, "120", "run {run}: main reads the key");
+    }
+}
+
+/// The BUSY path of row c: the worker computes inside `while-no-input`
+/// (no wait), so the Baton keeps main out and the worker's own
+/// throw-on-input poll (`poll_pending_input_for_throw_on_input`, reached
+/// from `maybe_quit`) is the only reader of the key. It stages the key into
+/// the World queue and only sets `quit-flag`; GNU never loses the key, and
+/// main reads it.
+#[test]
+fn a_busy_workers_while_no_input_never_consumes_the_key() {
+    let (mut main, publisher) = green_with_host_input();
+    for run in 0..8 {
+        let sender = publish_after(&publisher, Duration::from_millis(300), KeyEvent::char('x'));
+        let start = Instant::now();
+        let worker = eval_printed(
+            &mut main,
+            "(thread-join (make-thread (lambda () \
+               (while-no-input (let ((i 0)) (while (< i 30000000) (setq i (1+ i)))) 'done))))",
+        );
+        let took = start.elapsed();
+        sender.join().unwrap();
+        let main_reads = eval_printed(&mut main, "(read-event nil nil 0.5)");
+        eprintln!("run {run}: worker {worker} main {main_reads} took {took:?}");
+        assert!(
+            worker == "t" || worker == "done",
+            "run {run}: while-no-input is t or done, got {worker}"
+        );
+        assert_eq!(main_reads, "120", "run {run}: main reads the key");
+    }
+}
