@@ -60,8 +60,8 @@ fn compute_motion_copies_no_buffer_text_for_a_short_span() {
     );
     let copied = crate::buffer::buffer_text::text_bytes_copied() - copied;
     assert_eq!(scan, at(from.get() + 10, 10, 0, 9, false));
-    assert!(
-        copied < 4096,
+    assert_eq!(
+        copied, 0,
         "a 10-character span copied {copied} bytes out of a 1 MB buffer"
     );
 }

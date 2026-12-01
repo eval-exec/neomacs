@@ -3928,6 +3928,14 @@ impl MotionScan {
 /// at a time.  An eight-bit raw byte is a [`MotionChar::RawByte`] and a
 /// byte >= 0x80 of a unibyte buffer a [`MotionChar::UnibyteByte`]; every
 /// character advances by its own byte length.
+///
+/// # Contract
+///
+/// `BUF`'s text backend must never split a multibyte character across two
+/// chunks yielded by `try_for_each_emacs_byte_range_chunk` (chunk boundaries
+/// must fall on character boundaries, as gap, rope leaf, and piece edges do).
+/// The multibyte loop verifies this with a `debug_assert!` before decoding
+/// each character with `string_char`.
 fn scan_compute_motion(
     buf: &Buffer,
     span: EmacsByteRange,
