@@ -1655,8 +1655,13 @@ pub fn builtin_make_terminal_frame(
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
+        let routed = eval.display_host.is_none() && eval.has_frame_host_route();
         let opened = match eval.tty_frame_host_factory.as_mut() {
             Some(factory) => factory.open_tty(request.clone()),
+            // A hosted Green worker (S3b.1 class 3c): the opened terminal host
+            // is native, thread-bound state that main must install with its
+            // own Context, which no host hop provides. Refuse explicitly.
+            None if routed => Err("A new terminal must be opened by the main thread".to_string()),
             None => Err("TTY frame host unavailable".to_string()),
         };
         let opened = match opened {
@@ -1699,7 +1704,9 @@ pub fn builtin_make_terminal_frame(
     }
     // GNU `Fmake_terminal_frame` -> `init_tty` signals "Unknown terminal type"
     // when the terminal has no type (--batch). Mirror that.
-    if eval.display_host.is_none() && !super::terminal::pure::selected_terminal_is_usable_tty(eval)
+    // A hosted Green worker reaches main's display host over the hop (S3b.1
+    // class 3c), so it has a terminal as main does.
+    if !eval.has_frame_host_route() && !super::terminal::pure::selected_terminal_is_usable_tty(eval)
     {
         return Err(signal(
             "error",

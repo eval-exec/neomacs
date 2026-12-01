@@ -683,3 +683,39 @@ fn a_workers_x_create_frame_keeps_its_parameters_rooted_across_a_hop_gc() {
     on_main(&mut ev, "(thread-join create-worker)");
     assert_eq!(on_main(&mut ev, NEW_FRAME_SHAPE), main_shape);
 }
+
+// S3b.1 class 3c: make-terminal-frame. GNU Fmake_terminal_frame (frame.c)
+// runs on the calling thread. Without a tty device it makes a frame on the
+// selected terminal: a hosted worker has that terminal as main does.
+
+#[test]
+fn a_workers_make_terminal_frame_on_the_selected_terminal_matches_mains() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    let shape = "(list (framep new-frame) (frame-live-p new-frame) \
+                       (eq (frame-terminal new-frame) (frame-terminal (selected-frame))))";
+    on_main(&mut ev, "(setq new-frame (make-terminal-frame nil))");
+    let main_shape = on_main(&mut ev, shape);
+    assert_eq!(
+        on_worker(&mut ev, "(setq new-frame (make-terminal-frame nil))"),
+        "ok"
+    );
+    assert_eq!(on_main(&mut ev, shape), main_shape);
+}
+
+/// Opening a new tty installs a native terminal host that main must own;
+/// a worker is refused explicitly and its draft frame is removed.
+#[test]
+fn a_workers_new_tty_open_is_refused_and_rolled_back() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    let frames = on_main(&mut ev, "(length (frame-list))");
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(make-terminal-frame '((tty . \"/dev/pts/neo-test\") (tty-type . \"xterm\")))"
+        ),
+        "(err \"A new terminal must be opened by the main thread\")"
+    );
+    assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+}
