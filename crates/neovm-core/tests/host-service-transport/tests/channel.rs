@@ -2,13 +2,13 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(dead_code)]
 
-#[path = "../../../src/host_effect/contracts.rs"]
+#[path = "../../../../neovm-eval/src/host_effect/contracts.rs"]
 pub(crate) mod contracts;
-#[path = "../../../src/host_effect/native_outcome.rs"]
+#[path = "../../../../neovm-eval/src/host_effect/native_outcome.rs"]
 pub(crate) mod native_outcome;
-#[path = "../../../src/host_effect/native_pending.rs"]
+#[path = "../../../../neovm-eval/src/host_effect/native_pending.rs"]
 pub(crate) mod native_pending;
-#[path = "../../../src/host_effect/wake.rs"]
+#[path = "../../../../neovm-eval/src/host_effect/wake.rs"]
 pub(crate) mod wake;
 
 mod host_effect {
