@@ -677,6 +677,25 @@ pub(crate) fn builtin_read_from_minibuffer_in_runtime(
 // 6. read-string
 // ---------------------------------------------------------------------------
 
+/// Mirror GNU Emacs `Fread_string` (`src/minibuf.c:1446-1447`):
+///   if (STRINGP (val) && SCHARS (val) == 0 && !NILP (default_value))
+///     val = CONSP (default_value) ? XCAR (default_value) : default_value;
+pub(super) fn apply_empty_string_default(val: Value, default: Value) -> Value {
+    if !default.is_nil()
+        && val
+            .as_lisp_string()
+            .is_some_and(|s| s.as_bytes().is_empty())
+    {
+        if default.is_cons() {
+            default.cons_car()
+        } else {
+            default
+        }
+    } else {
+        val
+    }
+}
+
 /// `(read-string PROMPT &optional INITIAL HISTORY DEFAULT INHERIT-INPUT-METHOD)`
 ///
 /// Read a string from the minibuffer.  Delegates to `read-from-minibuffer`.
@@ -688,9 +707,19 @@ pub(crate) fn builtin_read_string(eval: &mut Context, args: Vec<Value>) -> EvalR
 }
 
 pub(crate) fn finish_read_string_in_eval(eval: &mut Context, args: &[Value]) -> EvalResult {
-    finish_read_string_with_minibuffer(args, |minibuffer_args| {
+    // Mirror GNU `Fread_string` (`src/minibuf.c:1441`): clear any ambient
+    // `minibuffer-completion-table` for the duration of the read so a
+    // recursive `read-string` never inherits the outer completion table.
+    let specpdl_count = eval.specpdl().len();
+    eval.try_specbind_or_unwind_to(
+        specpdl_count,
+        intern("minibuffer-completion-table"),
+        Value::NIL,
+    )?;
+    let result = finish_read_string_with_minibuffer(args, |minibuffer_args| {
         finish_read_from_minibuffer_in_eval(eval, minibuffer_args)
-    })
+    });
+    eval.unbind_to_with_result(specpdl_count, result)
 }
 
 pub(crate) fn builtin_read_string_in_runtime(
@@ -709,10 +738,11 @@ pub(crate) fn builtin_read_string_in_runtime(
         MinibufferInputSource::StandardInput => {
             barf_if_interaction_inhibited(runtime)?;
             let prompt_str = expect_lisp_string(&prompt)?;
-            read_from_stdin_noninteractive(&crate::emacs_core::emacs_char::to_utf8_lossy(
-                prompt_str.as_bytes(),
-            ))
-            .map(Some)
+            let default = args.get(3).copied().unwrap_or(Value::NIL);
+            let val = read_from_stdin_noninteractive(
+                &crate::emacs_core::emacs_char::to_utf8_lossy(prompt_str.as_bytes()),
+            )?;
+            Ok(Some(apply_empty_string_default(val, default)))
         }
     }
 }
@@ -738,7 +768,8 @@ pub(crate) fn finish_read_string_with_minibuffer(
         default,
         inherit,
     ];
-    read_from_minibuffer(&minibuffer_args)
+    let val = read_from_minibuffer(&minibuffer_args)?;
+    Ok(apply_empty_string_default(val, default))
 }
 
 // ---------------------------------------------------------------------------
@@ -793,17 +824,20 @@ pub(crate) fn finish_completing_read_in_eval(eval: &mut Context, args: &[Value])
         .eval_symbol("completion-ignore-case")
         .unwrap_or(Value::NIL);
 
-    finish_read_from_minibuffer_in_eval_with_setup(eval, &minibuffer_args, move |eval| {
-        install_completing_read_minibuffer_locals(
-            eval,
-            collection,
-            predicate,
-            require_match,
-            original_buffer,
-            completion_ignore_case,
-        );
-        Ok(Value::NIL)
-    })
+    let default = args.get(6).copied().unwrap_or(Value::NIL);
+    let val =
+        finish_read_from_minibuffer_in_eval_with_setup(eval, &minibuffer_args, move |eval| {
+            install_completing_read_minibuffer_locals(
+                eval,
+                collection,
+                predicate,
+                require_match,
+                original_buffer,
+                completion_ignore_case,
+            );
+            Ok(Value::NIL)
+        })?;
+    Ok(apply_empty_string_default(val, default))
 }
 
 pub(crate) fn builtin_completing_read_in_runtime(
@@ -825,10 +859,11 @@ pub(crate) fn builtin_completing_read_in_runtime(
             // writes the prompt to stdout and reads the answer from stdin, exactly
             // like `read-from-minibuffer`.  Mirror that so the prompt is emitted
             // before the (likely) end-of-file signal on empty stdin.
-            read_from_stdin_noninteractive(&crate::emacs_core::emacs_char::to_utf8_lossy(
-                prompt.as_bytes(),
-            ))
-            .map(Some)
+            let default = args.get(6).copied().unwrap_or(Value::NIL);
+            let val = read_from_stdin_noninteractive(
+                &crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes()),
+            )?;
+            Ok(Some(apply_empty_string_default(val, default)))
         }
     }
 }

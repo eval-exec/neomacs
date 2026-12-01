@@ -2522,6 +2522,88 @@ fn finish_read_string_with_minibuffer_builds_expected_args() {
 }
 
 #[test]
+fn finish_read_string_with_minibuffer_substitutes_default_on_empty_input() {
+    crate::test_utils::init_test_tracing();
+    // GNU `Fread_string` (`src/minibuf.c:1446-1447`):
+    //   if (STRINGP (val) && SCHARS (val) == 0 && !NILP (default_value))
+    //     val = CONSP (default_value) ? XCAR (default_value) : default_value;
+    let list_default = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Stash message: "),
+            Value::NIL,
+            Value::NIL,
+            Value::list(vec![
+                Value::string("On master: abc initial"),
+                Value::string("On master: "),
+            ]),
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(list_default, Value::string("On master: abc initial"));
+
+    let string_default = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Prompt: "),
+            Value::NIL,
+            Value::NIL,
+            Value::string("fallback"),
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(string_default, Value::string("fallback"));
+
+    let non_string_default = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Prompt: "),
+            Value::NIL,
+            Value::NIL,
+            Value::fixnum(42),
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(non_string_default, Value::fixnum(42));
+
+    let cons_nil_default = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Prompt: "),
+            Value::NIL,
+            Value::NIL,
+            Value::list(vec![Value::NIL, Value::string("second")]),
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(cons_nil_default, Value::NIL);
+
+    let nil_default = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Prompt: "),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(nil_default, Value::string(""));
+
+    let typed = finish_read_string_with_minibuffer(
+        &[
+            Value::string("Prompt: "),
+            Value::NIL,
+            Value::NIL,
+            Value::list(vec![Value::string("first"), Value::string("second")]),
+        ],
+        |_| Ok(Value::string("typed")),
+    )
+    .unwrap();
+    assert_eq!(typed, Value::string("typed"));
+}
+
+#[test]
 fn completing_read_minibuffer_args_choose_completion_keymap_by_require_match() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();

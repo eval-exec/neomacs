@@ -383,6 +383,44 @@ fn finish_read_variable_with_minibuffer_normalizes_default_and_interns_result() 
 }
 
 #[test]
+fn finish_read_command_and_variable_substitute_default_on_empty_input() {
+    crate::test_utils::init_test_tracing();
+    let cmd_from_sym = finish_read_command_with_minibuffer(
+        &[Value::string("Command: "), Value::symbol("forward-char")],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(cmd_from_sym, Value::symbol("forward-char"));
+
+    let cmd_from_list = finish_read_command_with_minibuffer(
+        &[
+            Value::string("Command: "),
+            Value::list(vec![
+                Value::string("forward-char"),
+                Value::string("backward-char"),
+            ]),
+        ],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(cmd_from_list, Value::symbol("forward-char"));
+
+    let cmd_nil_default =
+        finish_read_command_with_minibuffer(&[Value::string("Command: "), Value::NIL], |_| {
+            Ok(Value::string(""))
+        })
+        .unwrap();
+    assert_eq!(cmd_nil_default, Value::symbol(""));
+
+    let var_from_sym = finish_read_variable_with_minibuffer(
+        &[Value::string("Variable: "), Value::symbol("fill-column")],
+        |_| Ok(Value::string("")),
+    )
+    .unwrap();
+    assert_eq!(var_from_sym, Value::symbol("fill-column"));
+}
+
+#[test]
 fn prefix_match_basic() {
     crate::test_utils::init_test_tracing();
     let candidates = vec![ls("apple"), ls("application"), ls("banana"), ls("apply")];

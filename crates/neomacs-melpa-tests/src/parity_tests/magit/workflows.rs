@@ -70,6 +70,58 @@ fn magit_stage_unstage_and_extend_preserve_partial_worktree_changes() -> ParityB
     )
 }
 
+fn magit_stash_both_uses_default_message_and_roundtrips_pop() -> ParityBatchCase {
+    ParityBatchCase::value(
+        "magit_stash_both_uses_default_message_and_roundtrips_pop",
+        r##"(let* ((root (make-temp-file "magit-stash-workflow-" t))
+                    (old-map (current-local-map))
+                    (map (make-sparse-keymap))
+                    (stash-err nil))
+               (unwind-protect
+                   (let ((default-directory (file-name-as-directory root)))
+                     (magit-git "init" ".")
+                     (with-temp-file "tracked.txt"
+                       (insert "base\n"))
+                     (magit-git "add" "--" "tracked.txt")
+                     (magit-git "commit" "-m" "initial")
+                     (with-temp-file "tracked.txt"
+                       (insert "base\nmodified\n"))
+                     (define-key map (kbd "C-c z")
+                       (lambda ()
+                         (interactive)
+                         (let ((default-directory (file-name-as-directory root)))
+                           (condition-case err
+                               (call-interactively #'magit-stash-both)
+                             (error (setq stash-err err))))))
+                     (use-local-map map)
+                     (execute-kbd-macro (vconcat (kbd "C-c z") [?\r]))
+                     (let* ((short-head (magit-rev-parse "--short" "HEAD"))
+                            (stashes (magit-git-lines "stash" "list"))
+                            (after-stash-content
+                             (with-temp-buffer
+                               (insert-file-contents "tracked.txt")
+                               (buffer-string)))
+                            (default-msg-ok
+                             (equal stashes
+                                    (list (format "stash@{0}: On master: %s initial"
+                                                  short-head)))))
+                       (magit-stash-pop "stash@{0}")
+                       (list stash-err
+                             default-msg-ok
+                             after-stash-content
+                             (magit-git-lines "stash" "list")
+                             (with-temp-buffer
+                               (insert-file-contents "tracked.txt")
+                               (buffer-string)))))
+                 (use-local-map old-map)
+                 (delete-directory root t)))"##,
+        expect![[r#"OK (nil t "base\n" nil "base\nmodified\n")"#]],
+    )
+}
+
 pub(super) fn workflows_public_surface_batch_cases() -> Vec<ParityBatchCase> {
-    vec![magit_stage_unstage_and_extend_preserve_partial_worktree_changes()]
+    vec![
+        magit_stage_unstage_and_extend_preserve_partial_worktree_changes(),
+        magit_stash_both_uses_default_message_and_roundtrips_pop(),
+    ]
 }

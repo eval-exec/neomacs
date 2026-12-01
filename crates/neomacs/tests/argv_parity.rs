@@ -66,6 +66,36 @@ fn batch_read_from_minibuffer_honors_read_and_default_with_stdin() {
 }
 
 #[test]
+fn batch_read_string_command_variable_honor_default_with_stdin() {
+    let argv = [
+        "--quick",
+        "--batch",
+        "--eval",
+        "(prin1 (list (read-string \"\" nil nil '(\"On master: abc\" \"On master: \")) \
+                      (read-string \"\" nil nil \"only\") \
+                      (read-string \"\" nil nil '(\"first\" \"second\")) \
+                      (read-string \"\" nil nil nil) \
+                      (read-command \"\" 'forward-char) \
+                      (read-variable \"\" 'fill-column)))",
+    ];
+    let stdin = "\n\ntyped\n\n\n\n";
+    let n = run_neomacs_with_stdin(&argv, stdin);
+    assert_eq!(
+        n.status, 0,
+        "batch read-string/command/variable failed: {n:?}"
+    );
+    assert_eq!(
+        n.stdout.trim(),
+        "(\"On master: abc\" \"only\" \"typed\" \"\" forward-char fill-column)",
+        "{n:?}"
+    );
+
+    let e = run_oracle_emacs_with_stdin(&argv, stdin);
+    assert_status_eq(&n, &e, "batch read-string/command/variable exit");
+    assert_stdout_parity(&n, &e, "batch read-string/command/variable result");
+}
+
+#[test]
 fn version_flag_exits_zero_and_prints_something() {
     // GNU emacs.c:1508 / 2222 — `--version` prints version info and
     // exits 0. We also handle this via `classify_early_cli_action`

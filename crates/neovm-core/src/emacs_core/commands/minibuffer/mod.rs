@@ -521,6 +521,7 @@ fn finish_symbol_reader_with_minibuffer(
 ) -> EvalResult {
     let minibuffer_args = symbol_reader_minibuffer_args(args);
     let result = read_from_minibuffer(&minibuffer_args)?;
+    let result = read_entries::apply_empty_string_default(result, minibuffer_args[5]);
     Ok(intern_symbol_reader_result(result))
 }
 

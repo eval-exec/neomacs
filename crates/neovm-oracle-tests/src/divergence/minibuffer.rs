@@ -244,3 +244,46 @@ fn div_mb_read_command_variable_filename_eof() {
 "##,
     );
 }
+
+#[test]
+fn div_mb_read_string_command_variable_default_on_empty_input() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = expect_test::expect![[
+        r#""OK (nil ((rs-list . \"On master: abc\") (rs-table-after \"x\" \"y\") (rs-str . \"only\") (rs-typed . \"typed\") (rs-nil . \"\") (rs-non-str . 42) (rs-cons-nil) (rfm-nil . \"\") (rcmd-sym . forward-char) (rcmd-list . forward-char) (rvar-sym . fill-column)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r##"
+(let ((old-map (current-local-map))
+      (map (make-sparse-keymap))
+      (out nil)
+      (rs-table :unset))
+  (unwind-protect
+      (progn
+        (define-key map (kbd "C-c r")
+          (lambda ()
+            (interactive)
+            (let ((minibuffer-completion-table '("x" "y")))
+              (let ((minibuffer-setup-hook
+                     (cons (lambda ()
+                             (when (eq rs-table :unset)
+                               (setq rs-table minibuffer-completion-table)))
+                           minibuffer-setup-hook)))
+                (push (cons 'rs-list (read-string "P: " nil nil '("On master: abc" "On master: "))) out))
+              (push (cons 'rs-table-after minibuffer-completion-table) out)
+              (push (cons 'rs-str (read-string "P: " nil nil "only")) out)
+              (push (cons 'rs-typed (read-string "P: " nil nil '("first" "second"))) out)
+              (push (cons 'rs-nil (read-string "P: " nil nil nil)) out)
+              (push (cons 'rs-non-str (read-string "P: " nil nil 42)) out)
+              (push (cons 'rs-cons-nil (read-string "P: " nil nil '(nil "second"))) out)
+              (push (cons 'rfm-nil (read-from-minibuffer "P: " nil nil nil nil "nope")) out)
+              (push (cons 'rcmd-sym (read-command "C: " 'forward-char)) out)
+              (push (cons 'rcmd-list (read-command "C: " '("forward-char" "backward-char"))) out)
+              (push (cons 'rvar-sym (read-variable "V: " 'fill-column)) out))))
+        (use-local-map map)
+        (execute-kbd-macro (vconcat (kbd "C-c r") [?\r ?\r] "typed" [?\r ?\r ?\r ?\r ?\r ?\r ?\r ?\r]))
+        (list rs-table (nreverse out)))
+    (use-local-map old-map)))
+"##,
+        expect,
+    );
+}
