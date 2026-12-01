@@ -8172,7 +8172,7 @@ impl Context {
         &mut self,
         receiver: crate::emacs_core::eval::host_input::HostInputReceiver,
     ) {
-        self.input_rx = receiver;
+        self.publish_host_input(receiver);
     }
 }
 

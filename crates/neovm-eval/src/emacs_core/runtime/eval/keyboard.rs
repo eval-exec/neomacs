@@ -5002,7 +5002,7 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn handle_display_terminal_disconnect(&mut self) {
-        self.input_rx.clear();
+        self.retract_host_input();
         let _ = self.delete_input_terminal_noelisp(
             crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID,
         );

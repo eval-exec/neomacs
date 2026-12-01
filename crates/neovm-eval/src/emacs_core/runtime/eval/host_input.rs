@@ -36,6 +36,44 @@ impl HostInputReceiver {
     pub fn clear(&mut self) {
         self.0 = None;
     }
+
+    /// A second receiving half of the same connection (crossbeam channels
+    /// are multi-consumer: each event goes to exactly one receiver). The
+    /// World keeps one so every Green owner reads the host's input, as any
+    /// GNU thread may (keyboard.c `read_char` has no thread test).
+    pub(crate) fn share(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl super::Context {
+    /// Make RECEIVER this Context's host input and the World's: owners
+    /// built later adopt it ([`Self::adopt_host_input_at_construction`]).
+    pub(super) fn publish_host_input(&mut self, receiver: HostInputReceiver) {
+        *self.world_lease().host_input().borrow_mut() = receiver.share();
+        self.input_rx = receiver;
+    }
+
+    /// The host input connection is gone: neither this owner nor a later one
+    /// reads it. An owner that adopted it earlier sees the disconnect itself.
+    pub(super) fn retract_host_input(&mut self) {
+        self.world_lease().host_input().borrow_mut().clear();
+        self.input_rx.clear();
+    }
+
+    /// A freshly built Green owner reads the World's host input, so a
+    /// worker's `read-event` waits for the next key as any GNU thread does
+    /// (keyboard.c `read_char`/`kbd_buffer_get_event` have no thread test).
+    /// Construction only, like the frontend seams: an owner built before
+    /// the host attached keeps none.
+    pub(crate) fn adopt_host_input_at_construction(&mut self) {
+        debug_assert!(
+            self.input_rx.as_ref().is_none(),
+            "a freshly built owner holds no host input"
+        );
+        let adopted = self.world_lease().host_input().borrow().share();
+        self.input_rx = adopted;
+    }
 }
 
 static_assertions::assert_eq_size!(HostInputReceiver, Option<Receiver<InputEvent>>);

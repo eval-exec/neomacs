@@ -175,6 +175,12 @@ struct World {
     /// `Context` field. A seam is lent out for the length of one call, so no
     /// borrow of this cell spans a frontend callback or a park.
     frontend_seams: RefCell<super::frontend_seams::FrontendSeams>,
+    /// The host input connection's World half (input routing, CUT4C §1.7):
+    /// main publishes it when the host attaches, and every Green owner built
+    /// afterwards adopts a receiver of its own. Events land in the World's
+    /// one keyboard queue (`command_loop` is a World slot), so whichever
+    /// owner reads first takes a key, as with GNU's single kbd_buffer.
+    host_input: RefCell<super::host_input::HostInputReceiver>,
 }
 
 impl Drop for World {
@@ -343,6 +349,15 @@ impl WorldLease {
         // reaches the seams only while it holds the Baton.
         debug_assert!(self.baton_held_here() != Some(false));
         &self.0.frontend_seams
+    }
+
+    /// The World's host input receiver (input routing). Borrowed only
+    /// inside the publish/adopt helpers in `host_input`, never across a call.
+    pub(in crate::emacs_core::eval) fn host_input(
+        &self,
+    ) -> &RefCell<super::host_input::HostInputReceiver> {
+        debug_assert!(self.baton_held_here() != Some(false));
+        &self.0.host_input
     }
 
     /// `Some(true/false)` in a Green World (the Baton holder must be the
@@ -1581,6 +1596,7 @@ impl WorldStorageBuilder {
             ),
             display_authority: RefCell::new(None),
             frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
+            host_input: RefCell::new(super::host_input::HostInputReceiver::default()),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not
