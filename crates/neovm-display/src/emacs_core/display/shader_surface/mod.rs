@@ -322,10 +322,11 @@ fn set_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         surface_error("neomacs-surface-set-uniform: ID must be a surface handle or id")
     })?;
     let entry = parse_uniform_entry(Value::cons(args[1], args[2]))?;
-    if let Some(host) = eval.display_host.as_ref() {
-        host.set_shader_surface_uniform(id, &entry.name, entry.value)
-            .map_err(surface_error)?;
-    }
+    let host = eval.display_host.as_ref().ok_or_else(|| {
+        surface_error("neomacs-surface-set-uniform: no GUI display host in this session")
+    })?;
+    host.set_shader_surface_uniform(id, &entry.name, entry.value)
+        .map_err(surface_error)?;
     Ok(Value::NIL)
 }
 
@@ -339,9 +340,10 @@ fn destroy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let id = surface_id_from_value(args[0]).ok_or_else(|| {
         surface_error("neomacs-surface-destroy: ID must be a surface handle or id")
     })?;
-    if let Some(host) = eval.display_host.as_ref() {
-        host.destroy_shader_surface(id).map_err(surface_error)?;
-    }
+    let host = eval.display_host.as_ref().ok_or_else(|| {
+        surface_error("neomacs-surface-destroy: no GUI display host in this session")
+    })?;
+    host.destroy_shader_surface(id).map_err(surface_error)?;
     Ok(Value::NIL)
 }
 

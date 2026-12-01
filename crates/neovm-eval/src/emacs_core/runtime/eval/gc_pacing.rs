@@ -1123,7 +1123,7 @@ impl Context {
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
-        let _ = host.set_visual_config(self.visual_config.clone());
+        let _ = host.set_visual_config(self.visual_config().clone());
         // A dump or an earlier init form can set the variable before the
         // native host exists. Reattachment must inherit its current value.
         host.set_ns_confirm_quit(

@@ -179,6 +179,11 @@ fn set_modifier_policy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     if let Some(host) = eval.display_host.as_mut() {
         host.set_modifier_policy(policy)
             .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;
+    } else if eval.is_hosted_green_worker() {
+        return Err(policy_error(
+            "neomacs-set-modifier-policy",
+            "no GUI display host in this session",
+        ));
     }
     Ok(Value::NIL)
 }

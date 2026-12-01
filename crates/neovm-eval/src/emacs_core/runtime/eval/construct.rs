@@ -306,6 +306,7 @@ impl Context {
         ev.window_layout_query_adapter = WindowLayoutQueryAdapter::Unavailable;
         ev.scroll_goal = None;
         ev.display_host = None;
+        ev.set_visual_config(neomacs_display_protocol::VisualConfig::default());
         *ev.coding_systems = CodingSystemManager::new();
         *ev.face_table = FaceTable::new();
         ev.face_change_count = 0;
@@ -2391,7 +2392,6 @@ impl Context {
             scroll_goal: None,
             display_host: None,
             tty_frame_host_factory: None,
-            visual_config: neomacs_display_protocol::VisualConfig::default(),
             pending_menu_bar_popup_anchor: None,
             coding_systems: world.coding_systems,
             code_conversion_workspace:

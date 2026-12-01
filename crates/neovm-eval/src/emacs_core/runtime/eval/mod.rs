@@ -3515,10 +3515,6 @@ pub struct Context {
     /// The oracle uses the pre-existing public `Context::kmacro_mut()` path;
     /// the field itself stays pub(crate) (rubric 7 re-point, LEAD 14:0xZ).
     pub(crate) kmacro: WorldSlot<KmacroManager>,
-    /// Desired visual configuration.  Lisp updates this snapshot atomically;
-    /// attaching or rebuilding a display replays it as authoritative state.
-    #[doc(hidden)]
-    pub visual_config: neomacs_display_protocol::VisualConfig,
     /// Active VM-local root frames. Mirrors GNU's model more closely than a
     /// single save/truncate side vector by keeping VM dynamic roots in explicit
     /// nested frames.

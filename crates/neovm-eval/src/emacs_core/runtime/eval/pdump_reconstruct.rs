@@ -282,7 +282,6 @@ impl Context {
             scroll_goal: None,
             display_host: None,
             tty_frame_host_factory: None,
-            visual_config: neomacs_display_protocol::VisualConfig::default(),
             pending_menu_bar_popup_anchor: None,
             coding_systems: world.coding_systems,
             code_conversion_workspace:

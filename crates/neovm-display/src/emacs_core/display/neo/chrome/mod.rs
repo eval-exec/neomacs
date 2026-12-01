@@ -39,6 +39,11 @@ fn set_scroll_indicators(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     if let Some(host) = eval.display_host.as_mut() {
         host.set_scroll_indicators(enabled)
             .map_err(|message| chrome_error("neomacs-set-scroll-indicators", message))?;
+    } else if eval.is_hosted_green_worker() {
+        return Err(chrome_error(
+            "neomacs-set-scroll-indicators",
+            "no GUI display host in this session",
+        ));
     }
     Ok(Value::NIL)
 }
@@ -52,6 +57,11 @@ fn set_extra_spacing(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     if let Some(host) = eval.display_host.as_mut() {
         host.set_extra_spacing(line_spacing, letter_spacing)
             .map_err(|message| chrome_error("neomacs-set-extra-spacing", message))?;
+    } else if eval.is_hosted_green_worker() {
+        return Err(chrome_error(
+            "neomacs-set-extra-spacing",
+            "no GUI display host in this session",
+        ));
     }
     Ok(Value::NIL)
 }

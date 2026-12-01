@@ -33,8 +33,13 @@ fn publish_visual_config(
     if let Some(host) = eval.display_host.as_mut() {
         host.set_visual_config(updated.clone())
             .map_err(|error| effect_error(function, error))?;
+    } else if eval.is_hosted_green_worker() {
+        return Err(effect_error(
+            function,
+            "no GUI display host in this session",
+        ));
     }
-    eval.visual_config = updated;
+    eval.set_visual_config(updated);
     Ok(Value::NIL)
 }
 
@@ -54,7 +59,7 @@ fn set(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_min_args("neomacs--effect-set", &args, 1)?;
     let operation = effect_set_operation_from_lisp(args[0], &args[1..], EffectScope::All)
         .map_err(|error| effect_error("neomacs--effect-set", error))?;
-    let base = eval.visual_config.clone();
+    let base = eval.visual_config().clone();
     apply_operations(eval, "neomacs--effect-set", &base, &[operation])
 }
 
@@ -63,7 +68,7 @@ fn get(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let effect = effect_name_from_lisp(args[0], EffectScope::All)
         .map_err(|error| effect_error("neomacs-effect-get", error))?;
     let properties = eval
-        .visual_config
+        .visual_config()
         .effect_values(&effect)
         .map_err(|error| effect_error("neomacs-effect-get", error))?;
     let mut result = Vec::with_capacity(properties.len() * 2);
@@ -101,7 +106,7 @@ fn schema(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     // Ask the registry first, so an effect that exists but publishes no schema
     // is a loud error rather than an empty list a caller would read as "no
     // properties".
-    eval.visual_config
+    eval.visual_config()
         .effect_values(&effect)
         .map_err(|error| effect_error("neomacs-effect-schema", error))?;
     let Some(schema) = neomacs_display_protocol::effect_config::schema_for(&effect) else {
@@ -159,20 +164,20 @@ fn names(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args_range("neomacs-effect-names", &args, 0, 1)?;
     let names = match args.first() {
-        None => eval.visual_config.effect_names(),
-        Some(value) if value.is_nil() => eval.visual_config.effect_names(),
+        None => eval.visual_config().effect_names(),
+        Some(value) if value.is_nil() => eval.visual_config().effect_names(),
         Some(value) => match value.as_symbol_name(symbol_mode) {
-            Some("shader") => eval.visual_config.effects.effect_names(),
+            Some("shader") => eval.visual_config().effects.effect_names(),
             Some("cursor") => eval
-                .visual_config
+                .visual_config()
                 .effects
                 .effect_names()
                 .into_iter()
                 .filter(|name| name.starts_with("cursor-"))
                 .collect(),
             Some("behavior") => {
-                let shader_names = eval.visual_config.effects.effect_names();
-                eval.visual_config
+                let shader_names = eval.visual_config().effects.effect_names();
+                eval.visual_config()
                     .effect_names()
                     .into_iter()
                     .filter(|name| !shader_names.contains(name))

@@ -2118,4 +2118,26 @@ impl Context {
                 ]));
         }
     }
+
+    /// World-shared visual configuration snapshot.
+    #[doc(hidden)]
+    #[inline]
+    pub fn visual_config(&self) -> &neomacs_display_protocol::VisualConfig {
+        &self.global_state().visual_config
+    }
+
+    /// Replace the World-shared visual configuration snapshot.
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_visual_config(&mut self, config: neomacs_display_protocol::VisualConfig) {
+        self.global_state_mut().visual_config = config;
+    }
+
+    /// Whether this owner is a Green worker running inside a hosted session
+    /// where main holds the display host.
+    #[doc(hidden)]
+    #[inline]
+    pub fn is_hosted_green_worker(&self) -> bool {
+        self.is_green_worker_owner() && self.in_hosted_green_session()
+    }
 }

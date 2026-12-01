@@ -405,6 +405,19 @@ fn xwidget_live_p_value(value: Value) -> bool {
         .is_some_and(|xwidget| !xwidget.buffer.is_nil())
 }
 
+#[cfg_attr(not(feature = "xwidgets"), allow(dead_code))]
+fn reject_hosted_worker_xwidget_host_call(eval: &Context, function: &str) -> Result<(), Flow> {
+    if eval.display_host.is_none() && eval.is_hosted_green_worker() {
+        return Err(signal(
+            "error",
+            vec![Value::string(format!(
+                "{function}: no GUI display host in this session"
+            ))],
+        ));
+    }
+    Ok(())
+}
+
 fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("make-xwidget", &args, 4, 7)?;
     let type_ = expect_symbol(args[0])?;
@@ -421,6 +434,7 @@ fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     } else {
         builtin_get_buffer_create(eval, vec![buffer_arg, Value::NIL])?
     };
+    reject_hosted_worker_xwidget_host_call(eval, "make-xwidget")?;
     let (xwidget_id, webview_id) = eval.xwidgets_mut().next_ids();
     let xwidget = Value::make_xwidget(
         type_,
@@ -621,6 +635,7 @@ fn buffer_xwidgets(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 fn kill(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("kill-xwidget", &args, 1, 1)?;
     let value = expect_live_xwidget(args[0])?;
+    reject_hosted_worker_xwidget_host_call(eval, "kill-xwidget")?;
     let id = value.as_xwidget().unwrap().webview_id;
     eval.xwidgets_mut().internal_xwidget_list =
         delq_from_list(eval.xwidgets_mut().internal_xwidget_list, value);
@@ -649,6 +664,7 @@ fn resize(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let value = expect_live_xwidget(args[0])?;
     let width = expect_i32_wholenump(args[1])?;
     let height = expect_i32_wholenump(args[2])?;
+    reject_hosted_worker_xwidget_host_call(eval, "xwidget-resize")?;
     let id = value.as_xwidget().unwrap().webview_id;
     value.with_xwidget_mut(|xwidget| {
         xwidget.width = width;
@@ -679,6 +695,7 @@ fn navigate_webkit(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("xwidget-webkit-goto-uri", &args, 2, 2)?;
     let value = expect_live_webkit_xwidget(args[0])?;
     let uri = expect_string(args[1])?;
+    reject_hosted_worker_xwidget_host_call(eval, "xwidget-webkit-goto-uri")?;
     let id = value.as_xwidget().unwrap().webview_id;
     if let Some(host) = eval.display_host.as_ref() {
         host.load_webkit_xwidget_uri(id, uri.clone())
@@ -706,6 +723,7 @@ fn execute_script(eval: &mut Context, args: Vec<Value>) -> EvalResult {
             vec![callback.expect("the callback was checked")],
         ));
     }
+    reject_hosted_worker_xwidget_host_call(eval, "xwidget-webkit-execute-script")?;
     let request = eval.xwidgets_mut().next_script_request();
     if let Some(function) = callback {
         eval.xwidgets_mut()

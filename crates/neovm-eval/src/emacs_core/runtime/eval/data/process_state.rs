@@ -1258,6 +1258,9 @@ const _: () = {
 const _: () = {
     assert!(core::mem::size_of::<ProcessManager>() == 264);
 };
+// Release-profile pin matching `context_layout_test::every_context_offset_is_mains`
+// (the source of truth for `Context` layout pins, including the -4144 shift from
+// moving `visual_config` into World `GlobalState` in S3b.1 class 7).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1265,8 +1268,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 9136);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 10848);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4992);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6704);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.

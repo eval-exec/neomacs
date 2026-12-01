@@ -45,6 +45,8 @@ mod popup_host_route_test;
 
 #[path = "initial_gui_lifecycle_test.rs"]
 mod initial_gui_lifecycle_test;
+#[path = "neo_host_class7_test.rs"]
+mod neo_host_class7_test;
 #[path = "platform_host_route_test.rs"]
 mod platform_host_route_test;
 

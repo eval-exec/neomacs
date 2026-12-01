@@ -31,6 +31,9 @@ macro_rules! global_state {
             /// alloc.c's fixed-symbol and last-sweep runtime-symbol census.
             /// Accessor-owned: this boxed state adds no inline Context slot.
             pub(crate) gc_symbol_census: super::gc_pacing::symbol_census::SymbolGcCensus,
+            /// Neomacs renderer visual configuration snapshot (shared across all
+            /// owners of a World; accessor-owned so Context adds no new non-Send slot).
+            pub(crate) visual_config: neomacs_display_protocol::VisualConfig,
             /// print.c print state, one per World: the `print_buffer`
             /// accumulator every buffer/marker print shares, plus the
             /// `print_number_index` counter (design rev 2 A2/A3). PRIVATE to
@@ -198,6 +201,7 @@ impl GlobalState {
             pending_safe_funcalls: Vec::new(),
             fringe_bitmaps: super::super::builtins::fringe_bitmap::FringeBitmapRegistry::new(),
             gstring_shape_cache: HashMap::new(),
+            visual_config: neomacs_display_protocol::VisualConfig::default(),
             print_state: super::print_buffer::WorldPrintState::new(),
             message_log_need_newline: false,
             message_buf_print: false,
