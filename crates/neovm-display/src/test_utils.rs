@@ -30,7 +30,8 @@ pub mod window_cmds_host {
         pub alpha_operations: Rc<RefCell<Vec<(crate::window::FrameId, [f32; 2], f32)>>>,
         pub fail_alpha_sync: bool,
         pub fail_focus_sync: Rc<Cell<bool>>,
-        pub alpha_limits: Rc<RefCell<Vec<f32>>>,
+        /// The World's `frame-alpha-lower-limit` cell, once attached.
+        pub alpha_limit_cell: Rc<RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU32>>>>,
         pub realized: Rc<RefCell<Vec<GuiFrameHostRequest>>>,
         pub resized: Rc<RefCell<Vec<GuiFrameHostRequest>>>,
         /// Resize-rejection cell. `pub(crate)` in this test-support module;
@@ -63,6 +64,14 @@ pub mod window_cmds_host {
     }
 
     impl RecordingDisplayHost {
+        /// The current value of the attached limit cell.
+        pub fn alpha_limit(&self) -> Option<f32> {
+            self.alpha_limit_cell
+                .borrow()
+                .as_ref()
+                .map(|cell| f32::from_bits(cell.load(std::sync::atomic::Ordering::Acquire)))
+        }
+
         pub fn new() -> Self {
             Self::default()
         }
@@ -119,8 +128,11 @@ pub mod window_cmds_host {
             self.finished.borrow_mut().push(request);
             Ok(())
         }
-        fn set_gui_frame_alpha_lower_limit(&mut self, limit: f32) {
-            self.alpha_limits.borrow_mut().push(limit);
+        fn attach_frame_alpha_lower_limit(
+            &mut self,
+            cell: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        ) {
+            *self.alpha_limit_cell.borrow_mut() = Some(cell);
         }
         fn set_gui_frame_alpha(
             &mut self,

@@ -79,28 +79,30 @@ fn gui_frame_position_requests_move_the_native_window() {
 fn alpha_lower_limit_variable_projects_without_replaying_alpha_policy() {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let host = RecordingDisplayHost::new();
-    let limits = host.alpha_limits.clone();
     let operations = host.alpha_operations.clone();
+    let observer = host.clone();
     ev.set_display_host(Box::new(host));
-    // Each binding change publishes once: the default-binding storage writer
-    // publishes the unwind restoration, so unbinding must not publish it again.
-    // Aliasing an already-bound base does not store or republish its value.
-    let cases: [(&str, &[f32]); 4] = [
-        ("(setq frame-alpha-lower-limit 20)", &[0.2]),
+    // The display reads the World cell when it applies alpha (GNU reads the
+    // variable inside x_set_frame_alpha). Every binding change, unwind
+    // restoration and aliased store leaves the cell at the variable's value;
+    // none of them replays an alpha policy.
+    assert_eq!(observer.alpha_limit(), Some(0.2), "published at attach");
+    let cases: [(&str, f32); 4] = [
+        ("(setq frame-alpha-lower-limit 30)", 0.3),
         (
             "(let ((frame-alpha-lower-limit 60)) (setq frame-alpha-lower-limit 70))",
-            &[0.2, 0.6, 0.7, 0.2],
+            0.3,
         ),
         (
             "(defvaralias 'alpha-limit-alias 'frame-alpha-lower-limit)",
-            &[0.2, 0.6, 0.7, 0.2],
+            0.3,
         ),
-        ("(set 'alpha-limit-alias 40)", &[0.2, 0.6, 0.7, 0.2, 0.4]),
+        ("(set 'alpha-limit-alias 40)", 0.4),
     ];
     for (form, expected) in cases {
         let result = ev.eval_str(form);
         assert!(result.is_ok(), "{form}: {result:?}");
-        assert_eq!(limits.borrow().as_slice(), expected, "{form}");
+        assert_eq!(observer.alpha_limit(), Some(expected), "{form}");
     }
     assert!(operations.borrow().is_empty());
 }

@@ -1288,9 +1288,17 @@ fn binding_publication_uses_existing_context_projection() {
         .expect("binding publication owner");
     let mut publication = Publication::default();
     publication.visit_block(&method.block);
+    // S3b.1: `frame-alpha-lower-limit` is published to the World cell the
+    // display reads when it applies alpha (GNU reads the variable inside
+    // x_set_frame_alpha), so any owner's store publishes it and the binding
+    // hook makes no host call at all.
     assert!(
-        publication.projected_calls > 0 && publication.unprojected_calls == 0,
-        "binding publication must invoke the setter on the alias bound from self.display_host; a void setter may use FIFO one-way publication, result/error operations remain synchronous"
+        publication.projected_calls == 0 && publication.unprojected_calls == 0,
+        "binding publication must not call the host's lower-limit setter; it stores the World cell"
+    );
+    assert!(
+        source.contains(".frame_alpha_lower_limit()"),
+        "binding publication stores frame-alpha-lower-limit into the World cell"
     );
     assert!(
         scan("neovm-core/src/emacs_core/runtime/eval/mod.rs", &source).is_empty(),

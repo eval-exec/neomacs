@@ -5127,10 +5127,13 @@ impl Context {
         } else if sym_id == self.print_symbols_bare_symbol {
             self.print_symbols_bare = value.is_truthy();
         } else if sym_id == frame_alpha_lower_limit_symbol() {
+            // Any owner's store (setq, let and its unwind) publishes the
+            // limit to the World cell the display reads when it applies
+            // alpha; GNU reads the variable at that point (xterm.c:6954).
             let limit = self::data::frame_alpha::lower_limit(value);
-            if let Some(host) = self.display_host.as_mut() {
-                host.set_gui_frame_alpha_lower_limit(limit);
-            }
+            self.world_lease()
+                .frame_alpha_lower_limit()
+                .store(limit.to_bits(), std::sync::atomic::Ordering::Release);
         } else if sym_id == ns_confirm_quit_symbol() {
             // AppKit cannot read evaluator-owned Lisp. Publish only the
             // completed store's scalar truth value, including let/unlet;

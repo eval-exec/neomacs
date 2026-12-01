@@ -478,7 +478,14 @@ pub trait DisplayHost {
     fn retire_gui_frame_alpha(&mut self, _frame: FrameId) -> Result<(), String> {
         Ok(())
     }
-    fn set_gui_frame_alpha_lower_limit(&mut self, _limit: f32) {}
+    /// The World's `frame-alpha-lower-limit` cell (`f32::to_bits`), handed
+    /// to the host when it attaches; the host reads it whenever it applies
+    /// frame alpha, as GNU reads the variable in `x_set_frame_alpha`.
+    fn attach_frame_alpha_lower_limit(
+        &mut self,
+        _cell: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) {
+    }
 
     /// Resolve graphical defaults only when Lisp requests its opening frame.
     fn prepare_initial_gui_frame(&mut self) -> Result<Option<InitialGuiFrameDefaults>, String> {

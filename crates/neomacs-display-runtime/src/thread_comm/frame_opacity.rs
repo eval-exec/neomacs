@@ -4,6 +4,8 @@
 //! nil replaces the policy but retains the scalar already applied by the prior
 //! setter, even when no scene carrying that setter was ever rendered.
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Debug)]
 struct FrameOpacity {
@@ -17,6 +19,11 @@ pub struct FrameOpacityState {
     frames: HashMap<u64, FrameOpacity>,
     redirects: HashMap<u64, Option<u64>>,
     native_focus: Option<u64>,
+    /// The evaluator World's `frame-alpha-lower-limit` (`f32::to_bits`):
+    /// when attached it is read at every apply, as GNU reads the variable
+    /// inside `x_set_frame_alpha` (xterm.c:6954), so a store from any Lisp
+    /// thread is seen by the next setter or focus change.
+    lower_limit: Option<Arc<AtomicU32>>,
 }
 
 impl FrameOpacityState {
@@ -39,6 +46,11 @@ impl FrameOpacityState {
         for state in self.frames.values_mut() {
             state.limit = limit;
         }
+    }
+
+    /// Read the lower limit from the World cell at every apply from now on.
+    pub fn attach_lower_limit(&mut self, cell: Arc<AtomicU32>) {
+        self.lower_limit = Some(cell);
     }
 
     pub fn focus(&mut self, frame: u64, focused: bool) {
@@ -99,11 +111,16 @@ impl FrameOpacityState {
 
     fn apply(&mut self, frame: u64) {
         let highlight = self.highlight();
+        let attached = self
+            .lower_limit
+            .as_ref()
+            .map(|cell| f32::from_bits(cell.load(Ordering::Acquire)));
         if let Some(state) = self.frames.get_mut(&frame) {
             let alpha = state.pair[usize::from(highlight != Some(frame))];
+            let limit = attached.unwrap_or(state.limit);
             if alpha >= 0.0 {
-                state.applied = if (0.0..=1.0).contains(&state.limit) {
-                    alpha.max(state.limit)
+                state.applied = if (0.0..=1.0).contains(&limit) {
+                    alpha.max(limit)
                 } else {
                     alpha
                 };

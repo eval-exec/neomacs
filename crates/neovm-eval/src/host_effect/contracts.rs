@@ -288,9 +288,6 @@ pub enum FrameHostRequest {
         alpha_bits: [u32; 2],
         limit_bits: u32,
     },
-    AlphaLowerLimit {
-        limit_bits: u32,
-    },
     /// A native resize (class 2b): the plain image of `GuiFrameHostRequest`.
     Resize(GuiFrameResize),
 }

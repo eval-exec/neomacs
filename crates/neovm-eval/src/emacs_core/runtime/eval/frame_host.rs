@@ -63,10 +63,6 @@ pub(crate) fn perform_frame_host(
             alpha_bits.map(f32::from_bits),
             f32::from_bits(limit_bits),
         ),
-        FrameHostRequest::AlphaLowerLimit { limit_bits } => {
-            host.set_gui_frame_alpha_lower_limit(f32::from_bits(limit_bits));
-            Ok(())
-        }
         FrameHostRequest::Resize(resize) => host.resize_gui_frame(gui_frame_request(resize)),
     };
     match result {

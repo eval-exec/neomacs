@@ -1125,6 +1125,15 @@ impl Context {
                 .unwrap_or(Value::NIL)
                 .is_truthy(),
         );
+        // The display reads `frame-alpha-lower-limit` from the World cell;
+        // publish the current value before handing the cell over.
+        let limit = super::data::frame_alpha::lower_limit(
+            self.builtin_var_value_by_name("frame-alpha-lower-limit")
+                .unwrap_or(Value::fixnum(20)),
+        );
+        let cell = std::sync::Arc::clone(self.world_lease().frame_alpha_lower_limit());
+        cell.store(limit.to_bits(), std::sync::atomic::Ordering::Release);
+        host.attach_frame_alpha_lower_limit(cell);
         self.display_host = Some(host);
         // Cut-4 flip. Only a Green World activates. S3 made Green the default
         // dispatch, so the GUI/TTY path now takes the owned local arm:

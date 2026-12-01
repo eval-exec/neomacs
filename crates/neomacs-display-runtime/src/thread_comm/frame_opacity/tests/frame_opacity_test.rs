@@ -199,3 +199,26 @@ fn redirect_clear_dead_target_and_late_leave_use_effective_highlight() {
     state.focus(1, false);
     assert_eq!(state.applied(3), Some(0.8));
 }
+
+/// GNU reads `frame-alpha-lower-limit` inside x_set_frame_alpha on every
+/// focus (un)highlight (xterm.c:6954, 11942/11974). With the World cell
+/// attached, a store from any Lisp thread is seen by the next focus change
+/// without a setter call (S3b.1).
+#[test]
+fn an_attached_limit_cell_is_read_at_the_next_focus_change() {
+    let cell = Arc::new(AtomicU32::new(0.2f32.to_bits()));
+    let mut state = FrameOpacityState::default();
+    state.attach_lower_limit(Arc::clone(&cell));
+    state.accept(1, [0.3, 0.1], 0.2);
+    state.accept(2, [1.0, 1.0], 0.2);
+    state.focus(1, true);
+    assert_eq!(state.applied(1), Some(0.3));
+    // A worker's `(setq frame-alpha-lower-limit 50)`: only the cell changes.
+    cell.store(0.5f32.to_bits(), Ordering::Release);
+    state.focus(2, true);
+    assert_eq!(
+        state.applied(1),
+        Some(0.5),
+        "unhighlight clamps with the new limit"
+    );
+}

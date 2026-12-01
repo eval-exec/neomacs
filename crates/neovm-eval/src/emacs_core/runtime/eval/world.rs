@@ -181,6 +181,13 @@ struct World {
     /// one keyboard queue (`command_loop` is a World slot), so whichever
     /// owner reads first takes a key, as with GNU's single kbd_buffer.
     host_input: RefCell<super::host_input::HostInputReceiver>,
+    /// `frame-alpha-lower-limit` as the display reads it (`f32::to_bits`).
+    /// GNU reads `Vframe_alpha_lower_limit` inside `x_set_frame_alpha`
+    /// (xterm.c:6954) on every alpha set and focus (un)highlight; here the
+    /// highlight runs on the render thread, which cannot read Lisp, so every
+    /// owner's store of the variable writes this cell and the renderer
+    /// reads it when it applies alpha. No host call, no parking.
+    frame_alpha_lower_limit: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Drop for World {
@@ -349,6 +356,13 @@ impl WorldLease {
         // reaches the seams only while it holds the Baton.
         debug_assert!(self.baton_held_here() != Some(false));
         &self.0.frontend_seams
+    }
+
+    /// The `frame-alpha-lower-limit` cell the display reads (S3b.1).
+    pub(in crate::emacs_core::eval) fn frame_alpha_lower_limit(
+        &self,
+    ) -> &std::sync::Arc<std::sync::atomic::AtomicU32> {
+        &self.0.frame_alpha_lower_limit
     }
 
     /// The World's host input receiver (input routing). Borrowed only
@@ -1597,6 +1611,10 @@ impl WorldStorageBuilder {
             display_authority: RefCell::new(None),
             frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
             host_input: RefCell::new(super::host_input::HostInputReceiver::default()),
+            // GNU's default: 20 (frame.c:7424), i.e. 0.2.
+            frame_alpha_lower_limit: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
+                0.2f32.to_bits(),
+            )),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not

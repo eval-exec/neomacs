@@ -203,3 +203,88 @@ fn a_refused_worker_resize_signals_and_restores_the_pending_resize() {
         pending_before
     );
 }
+
+// `frame-alpha-lower-limit`: GNU reads the variable inside
+// x_set_frame_alpha (xterm.c:6954) on every alpha set and focus
+// (un)highlight. Recorded on the attested GNU 31.1 oracle
+// (tmp/v10x/r5-gnu-oracle/forms/alpha-*.el, a real focus change between two
+// frames, `_NET_WM_WINDOW_OPACITY` read back): a worker's `setq` of the
+// variable to 50 clamps the next unhighlight to 0.5 in 6/6 runs; a worker
+// that let-binds it to 50 and parks in `read-event` gives 0.2 (5/6) or 0.5
+// (1/6), by which thread services the X event. Neomacs applies alpha on the
+// render thread from the World cell every owner's store writes.
+
+/// The limit cell as the display sees it, read by `r9-limit-now` on the
+/// calling Lisp thread while that thread runs (main is parked in
+/// `thread-join`, so no main-side resync can have published it). Each row
+/// is its own nextest process, so the static is per row.
+static OBSERVED_CELL: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicU32>> =
+    std::sync::OnceLock::new();
+
+fn r9_limit_now(_ctx: &mut Context) -> neovm_value::error::EvalResult {
+    let limit = OBSERVED_CELL
+        .get()
+        .map(|cell| f32::from_bits(cell.load(std::sync::atomic::Ordering::Acquire)))
+        .unwrap_or(-1.0);
+    Ok(Value::fixnum((limit * 100.0).round() as i64))
+}
+
+/// `hosted()` with `r9-limit-now` registered before the Green start.
+fn hosted_with_limit_probe() -> (Context, RecordingDisplayHost) {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.register_subr(neovm_eval::emacs_core::subr::SubrSpec::fixed0(
+        "r9-limit-now",
+        r9_limit_now,
+    ));
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let root = ev.frame_manager_mut().create_frame("Root", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(root)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    let host = RecordingDisplayHost::new();
+    ev.set_display_host(Box::new(host.clone()));
+    let cell = host
+        .alpha_limit_cell
+        .borrow()
+        .clone()
+        .expect("the limit cell is attached with the host");
+    OBSERVED_CELL.set(cell).expect("one row per process");
+    (ev, host)
+}
+
+#[test]
+fn a_worker_setq_of_the_alpha_lower_limit_reaches_the_display() {
+    let (mut ev, host) = hosted_with_limit_probe();
+    assert_eq!(host.alpha_limit(), Some(0.2));
+    let value = ev
+        .eval_str(
+            "(thread-join (make-thread (lambda () \
+               (setq frame-alpha-lower-limit 50) (r9-limit-now))))",
+        )
+        .map(|value| print_value(&value))
+        .unwrap_or_else(|error| format!("ERR {error:?}"));
+    // Seen by the display while the worker still runs, and afterwards.
+    assert_eq!(value, "50");
+    assert_eq!(host.alpha_limit(), Some(0.5));
+}
+
+/// A worker's let-binding is in effect for the display while the worker is
+/// inside it (one of GNU's outcomes for a focus change serviced then), and
+/// the global value is back after the unwind.
+#[test]
+fn a_workers_let_bound_alpha_lower_limit_is_restored_on_unwind() {
+    let (mut ev, host) = hosted_with_limit_probe();
+    let value = ev
+        .eval_str(
+            "(thread-join (make-thread (lambda () \
+               (let ((frame-alpha-lower-limit 50)) (r9-limit-now)))))",
+        )
+        .map(|value| print_value(&value))
+        .unwrap_or_else(|error| format!("ERR {error:?}"));
+    assert_eq!(value, "50");
+    assert_eq!(host.alpha_limit(), Some(0.2));
+}

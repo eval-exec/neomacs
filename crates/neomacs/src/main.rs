@@ -2533,11 +2533,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
-    fn set_gui_frame_alpha_lower_limit(&mut self, limit: f32) {
+    fn attach_frame_alpha_lower_limit(
+        &mut self,
+        cell: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ) {
         self.frame_opacity
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .set_lower_limit(limit);
+            .attach_lower_limit(cell);
     }
 
     fn set_gui_frame_alpha(
