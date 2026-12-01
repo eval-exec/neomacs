@@ -283,6 +283,11 @@ pub struct RetainedWindowKey {
     pub overlay_digest: u64,
     /// Numeric coverage only; no Lisp objects survive a layout/GC boundary.
     pub(crate) face_overlay_coverage: FaceOverlayCoverage,
+    /// Per-buffer snapshot of active overlay arrows targeting `buffer_id`
+    /// (GNU `overlay_arrows_changed_p`, `src/xdisp.c:17098-17135`). Invalidates
+    /// windows whose own arrows appear, move, change string/bitmap, or clear
+    /// without waking unrelated windows via `display_var_change_count`.
+    pub(crate) overlay_arrows: Vec<crate::display_overlay_arrow::OverlayArrowKeyEntry>,
     /// Global face-subsystem change counter (spec §4.2 (C)). Catches
     /// `set-face-attribute` / theme load / face-remap that mutate pixels with
     /// no buffer tick.
@@ -416,6 +421,12 @@ impl RetainedWindowKey {
                 .get(neovm_core::buffer::BufferId(p.buffer_id))
                 .map(FaceOverlayCoverage::capture)
                 .unwrap_or_default(),
+            overlay_arrows: crate::display_overlay_arrow::capture_overlay_arrow_key(
+                evaluator,
+                neovm_core::buffer::BufferId(p.buffer_id),
+                p.window_system,
+                p.left_fringe_width,
+            ),
             face_change_count: evaluator.face_change_count(),
             display_var_change_count: evaluator.display_var_change_count(),
         }
@@ -561,6 +572,7 @@ impl RetainedWindowKey {
             overlay_modified_tick,
             overlay_digest,
             face_overlay_coverage,
+            overlay_arrows,
             face_change_count,
             display_var_change_count,
         )

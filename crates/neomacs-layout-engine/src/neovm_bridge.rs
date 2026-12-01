@@ -1315,6 +1315,28 @@ pub(crate) fn resolve_fringe_indicator_bitmap_index<B: LayoutBufferView>(
     right_p: bool,
     partial_p: bool,
 ) -> Option<u16> {
+    let local = buffer.layout_buffer_local_value(LayoutVar::FringeIndicatorAlist);
+    resolve_fringe_indicator_bitmap_index_with_local(local, ctx, logical_sym, right_p, partial_p)
+}
+
+pub(crate) fn resolve_fringe_indicator_bitmap_index_for_buffer(
+    buffer_id: neovm_core::buffer::BufferId,
+    ctx: &Context,
+    logical_sym: Value,
+    right_p: bool,
+    partial_p: bool,
+) -> Option<u16> {
+    let local = visible_display_value(ctx, buffer_id, FRINGE_INDICATOR_ALIST.id());
+    resolve_fringe_indicator_bitmap_index_with_local(local, ctx, logical_sym, right_p, partial_p)
+}
+
+fn resolve_fringe_indicator_bitmap_index_with_local(
+    local: Option<Value>,
+    ctx: &Context,
+    logical_sym: Value,
+    right_p: bool,
+    partial_p: bool,
+) -> Option<u16> {
     let ix1 = usize::from(right_p);
     let ix2 = ix1 + if partial_p { 2 } else { 0 };
 
@@ -1364,8 +1386,7 @@ pub(crate) fn resolve_fringe_indicator_bitmap_index<B: LayoutBufferView>(
         u16::try_from(index).ok()
     };
 
-    // 1. Buffer-local `fringe-indicator-alist`.
-    let local = buffer.layout_buffer_local_value(LayoutVar::FringeIndicatorAlist);
+    // 1. Buffer-local `fringe-indicator-alist` (passed in `local`).
     // 2. Global/default value (GNU `BVAR(&buffer_defaults, fringe_indicator_alist)`).
     // `fringe-indicator-alist` is a forwarded per-buffer slot, so its default
     // lives in `buffer_defaults` — the obarray value cell is always nil.

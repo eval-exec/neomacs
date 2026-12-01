@@ -32,6 +32,71 @@ use neovm_core::emacs_core::{Context, Value};
 
 use crate::frame_face_arena::FrameFaceAttempt;
 
+/// Rendered representation of one overlay arrow for `RetainedWindowKey`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayArrowKeyIndicator {
+    TextString(String),
+    FringeBitmap(Option<u16>),
+}
+
+/// Snapshot of one active overlay arrow targeting a window's buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OverlayArrowKeyEntry {
+    pub(crate) charpos: usize,
+    pub(crate) indicator: OverlayArrowKeyIndicator,
+}
+
+/// Capture every overlay arrow currently targeting `buffer_id` for
+/// `RetainedWindowKey` invalidation (GNU `overlay_arrows_changed_p`,
+/// `src/xdisp.c:17098-17135`).
+///
+/// Keeping this per-buffer in `RetainedWindowKey` (instead of bumping the
+/// global `display_var_change_count`) invalidates only windows whose own
+/// buffer's arrows changed — including non-selected windows such as `*Occur*`,
+/// `*grep*`, or `*compilation*` after `next-error` / `previous-error`.
+/// Returns an empty `Vec` with zero allocation when no arrow targets
+/// `buffer_id`.
+pub(crate) fn capture_overlay_arrow_key(
+    evaluator: &Context,
+    buffer_id: BufferId,
+    window_system: bool,
+    left_fringe_width: f32,
+) -> Vec<OverlayArrowKeyEntry> {
+    let Some(list) = crate::neovm_bridge::visible_display_value(
+        evaluator,
+        buffer_id,
+        crate::fixed_symbols::OVERLAY_ARROW_VARIABLE_LIST.id(),
+    ) else {
+        return Vec::new();
+    };
+    let use_fringe = window_system && left_fringe_width > 0.0;
+    let mut entries = Vec::new();
+    let mut tail = list;
+    let mut steps = 0usize;
+    while tail.is_cons() && steps < 64 {
+        steps += 1;
+        let var = tail.cons_car();
+        tail = tail.cons_cdr();
+        let Some(charpos) = arrow_marker_charpos(evaluator, var, buffer_id) else {
+            continue;
+        };
+        let indicator = if use_fringe {
+            let bitmap = resolve_fringe_bitmap_index_for_buffer(evaluator, buffer_id, var);
+            OverlayArrowKeyIndicator::FringeBitmap(bitmap)
+        } else {
+            let Some(text) = arrow_string(evaluator, var, buffer_id) else {
+                continue;
+            };
+            if text.is_empty() {
+                continue;
+            }
+            OverlayArrowKeyIndicator::TextString(text)
+        };
+        entries.push(OverlayArrowKeyEntry { charpos, indicator });
+    }
+    entries
+}
+
 /// How GNU renders an overlay arrow on this frame: the fringe-bitmap branch on
 /// a window-system frame with a left fringe, else the text-area string branch.
 #[derive(Clone, Copy)]
@@ -201,29 +266,53 @@ fn arrow_string(evaluator: &Context, var: Value, buffer_id: BufferId) -> Option<
 /// `overlay-arrow` logical indicator through `fringe-indicator-alist`
 /// (`overlay-arrow` → `right-triangle`), the same resolver the empty-line
 /// filler uses so a buffer-local rebinding is honored.
+fn resolve_fringe_bitmap_property(evaluator: &Context, var: Value) -> Option<u16> {
+    let sym = var.as_bare_symbol_id()?;
+    let bitmap_key = crate::fixed_symbols::OVERLAY_ARROW_BITMAP.id();
+    neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(sym);
+    let mut plist = evaluator.obarray().symbol_plist_id(sym);
+    while plist.is_cons() {
+        let key = plist.cons_car();
+        let rest = plist.cons_cdr();
+        if !rest.is_cons() {
+            break;
+        }
+        if key.as_bare_symbol_id() == Some(bitmap_key)
+            && let Some(name) = rest.cons_car().as_bare_symbol_name()
+            && let Some(index) = evaluator.fringe_bitmap_index_for_name(name)
+        {
+            return u16::try_from(index).ok();
+        }
+        plist = rest.cons_cdr();
+    }
+    None
+}
+
+fn resolve_fringe_bitmap_index_for_buffer(
+    evaluator: &Context,
+    buffer_id: BufferId,
+    var: Value,
+) -> Option<u16> {
+    if let Some(index) = resolve_fringe_bitmap_property(evaluator, var) {
+        return Some(index);
+    }
+    let overlay_arrow_sym = Value::from_sym_id(crate::fixed_symbols::OVERLAY_ARROW.id());
+    crate::neovm_bridge::resolve_fringe_indicator_bitmap_index_for_buffer(
+        buffer_id,
+        evaluator,
+        overlay_arrow_sym,
+        /* right_p */ false,
+        /* partial_p */ false,
+    )
+}
+
 fn resolve_fringe_bitmap_index<B: LayoutBufferView>(
     evaluator: &Context,
     buffer: &B,
     var: Value,
 ) -> Option<u16> {
-    if let Some(sym) = var.as_bare_symbol_id() {
-        let bitmap_key = crate::fixed_symbols::OVERLAY_ARROW_BITMAP.id();
-        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(sym);
-        let mut plist = evaluator.obarray().symbol_plist_id(sym);
-        while plist.is_cons() {
-            let key = plist.cons_car();
-            let rest = plist.cons_cdr();
-            if !rest.is_cons() {
-                break;
-            }
-            if key.as_bare_symbol_id() == Some(bitmap_key)
-                && let Some(name) = rest.cons_car().as_bare_symbol_name()
-                && let Some(index) = evaluator.fringe_bitmap_index_for_name(name)
-            {
-                return u16::try_from(index).ok();
-            }
-            plist = rest.cons_cdr();
-        }
+    if let Some(index) = resolve_fringe_bitmap_property(evaluator, var) {
+        return Some(index);
     }
 
     let overlay_arrow_sym = Value::from_sym_id(crate::fixed_symbols::OVERLAY_ARROW.id());

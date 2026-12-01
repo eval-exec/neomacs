@@ -35527,6 +35527,152 @@ fn tty_overlay_arrow_honours_a_dynamic_let_on_the_string() {
     );
 }
 
+#[test]
+fn tty_and_gui_overlay_arrow_updates_non_selected_retained_window() {
+    for window_system in [false, true] {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let src_buf = eval.buffer_manager().current_buffer().expect("buf").id();
+        eval.buffer_manager_mut()
+            .get_mut(src_buf)
+            .expect("buf")
+            .insert("alpha needle one\nbeta plain\ngamma needle two\n");
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("occur-arrow-retained", 640, 240, src_buf);
+        if window_system {
+            eval.frame_manager_mut()
+                .get_mut(frame_id)
+                .expect("frame")
+                .window_system = Some(Value::symbol("neomacs"));
+        }
+        let selected_window = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+        let occur_buf = eval.buffer_manager_mut().create_buffer("*Occur*");
+        eval.buffer_manager_mut()
+            .get_mut(occur_buf)
+            .expect("*Occur*")
+            .insert(
+                "2 matches for \"needle\":\n      1:alpha needle one\n      3:gamma needle two\n",
+            );
+        let occur_win = eval
+            .frame_manager_mut()
+            .split_window(
+                frame_id,
+                selected_window,
+                neovm_core::window::SplitDirection::Horizontal,
+                occur_buf,
+                None,
+                neovm_core::window::SplitPlacement::AfterTarget,
+            )
+            .expect("split *Occur* window");
+        eval.eval_str("(setq overlay-arrow-position nil)")
+            .expect("clear overlay-arrow-position");
+        let occur_win_raw = occur_win.0 as i64;
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+        // First layout: *Occur* retained with no overlay arrow.
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        let inspect_occur = |engine: &LayoutEngine| -> (String, String, bool, bool) {
+            let state = engine
+                .last_frame_display_state
+                .as_ref()
+                .expect("display state");
+            let entry = state
+                .window_matrices
+                .iter()
+                .find(|entry| entry.window_id.get() == occur_win_raw)
+                .expect("*Occur* window matrix");
+            let row1 = entry
+                .matrix
+                .rows
+                .iter()
+                .find(|row| {
+                    row.enabled && row.role == GlyphRowRole::Text && row.start_charpos == 24
+                })
+                .expect("match 1 row");
+            let row2 = entry
+                .matrix
+                .rows
+                .iter()
+                .find(|row| {
+                    row.enabled && row.role == GlyphRowRole::Text && row.start_charpos == 49
+                })
+                .expect("match 2 row");
+            (
+                row_text(&row1.glyphs[GlyphArea::Text.index()]),
+                row_text(&row2.glyphs[GlyphArea::Text.index()]),
+                row1.overlay_arrow_bitmap.is_some(),
+                row2.overlay_arrow_bitmap.is_some(),
+            )
+        };
+
+        let (r1, r2, b1, b2) = inspect_occur(&engine);
+        assert!(r1.starts_with("      1:"), "initial row 1: {r1:?}");
+        assert!(r2.starts_with("      3:"), "initial row 2: {r2:?}");
+        assert!(!b1 && !b2, "initial fringe bitmaps must be absent");
+
+        // Simulate M-g n (first match): move non-selected *Occur* point and set overlay-arrow-position.
+        eval.eval_str(
+            r#"(let ((occ (get-buffer "*Occur*")))
+                 (set-window-point (get-buffer-window occ t) 25)
+                 (setq overlay-arrow-position (set-marker (make-marker) 25 occ)))"#,
+        )
+        .expect("set arrow to match 1");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let (r1, r2, b1, b2) = inspect_occur(&engine);
+        if window_system {
+            assert!(
+                b1 && !b2,
+                "GUI match 1 arrow must stamp row 1 bitmap (b1={b1}, b2={b2})"
+            );
+        } else {
+            assert!(
+                r1.starts_with("=>    1:") && r2.starts_with("      3:"),
+                "TTY match 1 arrow must draw '=>' on row 1; got r1={r1:?}, r2={r2:?}"
+            );
+        }
+
+        // Simulate M-g n (second match): move marker to match 2.
+        eval.eval_str(
+            r#"(let ((occ (get-buffer "*Occur*")))
+                 (set-window-point (get-buffer-window occ t) 50)
+                 (set-marker overlay-arrow-position 50 occ))"#,
+        )
+        .expect("move arrow to match 2");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let (r1, r2, b1, b2) = inspect_occur(&engine);
+        if window_system {
+            assert!(
+                !b1 && b2,
+                "GUI match 2 arrow must move bitmap to row 2 (b1={b1}, b2={b2})"
+            );
+        } else {
+            assert!(
+                r1.starts_with("      1:") && r2.starts_with("=>    3:"),
+                "TTY match 2 arrow must move '=>' to row 2; got r1={r1:?}, r2={r2:?}"
+            );
+        }
+
+        // Simulate clearing the arrow to nil.
+        eval.eval_str("(setq overlay-arrow-position nil)")
+            .expect("clear arrow");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let (r1, r2, b1, b2) = inspect_occur(&engine);
+        if window_system {
+            assert!(!b1 && !b2, "clearing arrow must remove GUI fringe bitmap");
+        } else {
+            assert!(
+                r1.starts_with("      1:") && r2.starts_with("      3:"),
+                "clearing arrow must restore TTY text; got r1={r1:?}, r2={r2:?}"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // P4.3g: glyph-level shadows for TRUNCATED rows.
 //
