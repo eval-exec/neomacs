@@ -1471,6 +1471,7 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
             ready_path.exists().then_some(())
         });
         let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
+        thread::sleep(Duration::from_millis(80));
         // Omit `--window` so xdotool uses XTest instead of synthetic XSendEvent
         // (GTK3 in the GNU oracle ignores synthetic XSendEvent keystrokes).
         assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
@@ -1496,5 +1497,245 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
     assert!(
         matches!(neo["worker"].as_str(), Some("t" | "done")),
         "Neo worker must return t or done, never consuming the key: {neo}"
+    );
+}
+
+/// CUT4C-PLAN §1 item 7(c) deterministic variant 1: while main is parked in
+/// `(thread-join w)` so its command loop cannot consume input, a real X11 key
+/// `'x'` arrives and the worker (without yielding/sleeping after the key) calls
+/// `(input-pending-p)`. Both the attested GNU 31.1 oracle and hosted Green
+/// Neomacs must return `t` on the worker (catching any worker blind to host
+/// input) and still self-insert `"x"` on main once `thread-join` returns.
+#[test]
+fn s3b_lift_gate_7c_worker_input_pending_p_sees_host_key_without_consuming() {
+    let root = neomacs_infra::workspace_root();
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+
+    let form = r#";; -*- lexical-binding: t; -*-
+(progn
+  (setq inhibit-startup-screen t)
+  (switch-to-buffer "*scratch*")
+  (defvar r7c-pending 'unset)
+  (defvar r7c-pmax nil)
+  (run-with-idle-timer
+   0.2 nil
+   (lambda ()
+     (switch-to-buffer "*scratch*")
+     (goto-char (point-max))
+     (setq r7c-pmax (point-max))
+     (let ((w (make-thread
+               (lambda ()
+                 (with-temp-file (getenv "R6_READY") (insert "ready"))
+                 ;; Busy-wait for the sentinel file so this worker does not
+                 ;; yield or sleep after the X11 key is sent.
+                 (let ((deadline (+ (float-time) 5.0)))
+                   (while (and (not (file-exists-p (getenv "R6_SENT")))
+                               (< (float-time) deadline))
+                     nil))
+                 (setq r7c-pending (input-pending-p)))
+               "pend-w")))
+       (thread-join w))
+     (run-at-time
+      0.3 nil
+      (lambda ()
+        (with-temp-file (getenv "R5_RESULT")
+          (insert
+           (json-serialize
+            `((pending . ,(if r7c-pending t :false))
+              (main_inserted . ,(with-current-buffer "*scratch*"
+                                  (buffer-substring-no-properties r7c-pmax (point-max))))))))
+        (kill-emacs 0))))))
+"#;
+
+    fn run_case(
+        root: &Path,
+        label: &str,
+        binary: &Path,
+        extra_env: &[(&str, &str)],
+        form: &str,
+    ) -> JsonValue {
+        let artifacts = scenario_dir(root, label);
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&artifacts.join("session"))
+            .expect("start Xvfb");
+        let ready_path = artifacts.join("ready");
+        let sent_path = artifacts.join("sent");
+        let result_path = artifacts.join("result.json");
+        let script_path = artifacts.join("pending.el");
+        fs::write(&script_path, form).unwrap();
+
+        let mut env: Vec<(&str, &str)> = extra_env.to_vec();
+        env.push(("R6_READY", ready_path.to_str().unwrap()));
+        env.push(("R6_SENT", sent_path.to_str().unwrap()));
+        env.push(("R5_RESULT", result_path.to_str().unwrap()));
+
+        let cap = HangCap::from_secs(45);
+        let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
+        let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+        wait_until(&cap, "7(c)-pending ready", &artifacts, || {
+            ready_path.exists().then_some(())
+        });
+        let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
+        thread::sleep(Duration::from_millis(80));
+        assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
+        thread::sleep(Duration::from_millis(100));
+        fs::write(&sent_path, "sent").unwrap();
+        wait_for_exit(&cap, label, &artifacts, &mut editor);
+        read_json_file(&result_path)
+    }
+
+    let gnu = run_case(
+        &root,
+        "7c-pending-gnu",
+        &oracle.executable_path(),
+        &[],
+        form,
+    );
+    assert_eq!(gnu["pending"], JsonValue::Bool(true), "GNU: {gnu}");
+    assert_eq!(gnu["main_inserted"], JsonValue::from("x"), "GNU: {gnu}");
+
+    let neo = run_case(
+        &root,
+        "7c-pending-neo",
+        &neomacs_binary(&root),
+        &[("NEOVM_THREADS", "green")],
+        form,
+    );
+    assert_eq!(
+        neo["pending"],
+        JsonValue::Bool(true),
+        "Neo worker must see host input via (input-pending-p): {neo}"
+    );
+    assert_eq!(
+        neo["main_inserted"],
+        JsonValue::from("x"),
+        "Neo main must still self-insert the key after worker (input-pending-p): {neo}"
+    );
+}
+
+/// CUT4C-PLAN §1 item 7(c) deterministic variant 2: while main is parked in
+/// `(thread-join w)` so its command loop cannot race on the key, a real X11
+/// key `'x'` arrives during the worker's `(while-no-input (sleep-for 2) 'done)`.
+/// Both the attested GNU 31.1 oracle and hosted Green Neomacs must abort
+/// `while-no-input` promptly with `t` (never `done`) and still self-insert
+/// `"x"` on main once `thread-join` returns.
+#[test]
+fn s3b_lift_gate_7c_worker_while_no_input_wakes_on_host_key_without_consuming() {
+    let root = neomacs_infra::workspace_root();
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+
+    let form = r#";; -*- lexical-binding: t; -*-
+(progn
+  (setq inhibit-startup-screen t)
+  (switch-to-buffer "*scratch*")
+  (defvar r7c-wni 'unset)
+  (defvar r7c-ms -1)
+  (defvar r7c-pmax nil)
+  (run-with-idle-timer
+   0.2 nil
+   (lambda ()
+     (switch-to-buffer "*scratch*")
+     (goto-char (point-max))
+     (setq r7c-pmax (point-max))
+     (let* ((t0 (float-time))
+            (w (make-thread
+                (lambda ()
+                  (setq r7c-wni
+                        (while-no-input
+                          (with-temp-file (getenv "R6_READY") (insert "ready"))
+                          (sleep-for 2)
+                          'done)))
+                "wni-det-w")))
+       (thread-join w)
+       (setq r7c-ms (round (* 1000.0 (- (float-time) t0)))))
+     (run-at-time
+      0.3 nil
+      (lambda ()
+        (with-temp-file (getenv "R5_RESULT")
+          (insert
+           (json-serialize
+            `((worker . ,(format "%S" r7c-wni))
+              (elapsed_ms . ,r7c-ms)
+              (main_inserted . ,(with-current-buffer "*scratch*"
+                                  (buffer-substring-no-properties r7c-pmax (point-max))))))))
+        (kill-emacs 0))))))
+"#;
+
+    fn run_case(
+        root: &Path,
+        label: &str,
+        binary: &Path,
+        extra_env: &[(&str, &str)],
+        form: &str,
+    ) -> JsonValue {
+        let artifacts = scenario_dir(root, label);
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&artifacts.join("session"))
+            .expect("start Xvfb");
+        let ready_path = artifacts.join("ready");
+        let result_path = artifacts.join("result.json");
+        let script_path = artifacts.join("wni-det.el");
+        fs::write(&script_path, form).unwrap();
+
+        let mut env: Vec<(&str, &str)> = extra_env.to_vec();
+        env.push(("R6_READY", ready_path.to_str().unwrap()));
+        env.push(("R5_RESULT", result_path.to_str().unwrap()));
+
+        let cap = HangCap::from_secs(45);
+        let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
+        let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+        wait_until(&cap, "7(c)-wni-det ready", &artifacts, || {
+            ready_path.exists().then_some(())
+        });
+        let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
+        // Give the worker time to enter `(sleep-for 2)` before sending 'x'.
+        thread::sleep(Duration::from_millis(120));
+        assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
+        wait_for_exit(&cap, label, &artifacts, &mut editor);
+        read_json_file(&result_path)
+    }
+
+    let gnu = run_case(
+        &root,
+        "7c-wni-det-gnu",
+        &oracle.executable_path(),
+        &[],
+        form,
+    );
+    assert_eq!(gnu["worker"], JsonValue::from("t"), "GNU: {gnu}");
+    assert!(
+        gnu["elapsed_ms"].as_i64().unwrap() < 1500,
+        "GNU while-no-input must wake promptly on key: {gnu}"
+    );
+    assert_eq!(gnu["main_inserted"], JsonValue::from("x"), "GNU: {gnu}");
+
+    let neo = run_case(
+        &root,
+        "7c-wni-det-neo",
+        &neomacs_binary(&root),
+        &[("NEOVM_THREADS", "green")],
+        form,
+    );
+    assert_eq!(
+        neo["worker"],
+        JsonValue::from("t"),
+        "Neo worker while-no-input must return t when key arrives during wait: {neo}"
+    );
+    assert!(
+        neo["elapsed_ms"].as_i64().unwrap() < 1500,
+        "Neo while-no-input must wake promptly on key: {neo}"
+    );
+    assert_eq!(
+        neo["main_inserted"],
+        JsonValue::from("x"),
+        "Neo main must still self-insert the key after worker while-no-input: {neo}"
     );
 }
