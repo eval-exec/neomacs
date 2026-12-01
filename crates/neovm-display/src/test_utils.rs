@@ -54,6 +54,7 @@ pub mod window_cmds_host {
         pub visibility_changes:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::FrameVisibility)>>>,
         pub focus_requests: Rc<RefCell<Vec<(crate::window::FrameId, bool)>>>,
+        pub title_changes: Rc<RefCell<Vec<(crate::window::FrameId, String)>>>,
         pub geometry_hints:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::GuiFrameGeometryHints)>>>,
         pub primary_size: Option<GuiFrameHostSize>,
@@ -143,6 +144,16 @@ pub mod window_cmds_host {
             cell: std::sync::Arc<std::sync::atomic::AtomicU32>,
         ) {
             *self.alpha_limit_cell.borrow_mut() = Some(cell);
+        }
+        fn set_gui_frame_title(
+            &mut self,
+            frame: crate::window::FrameId,
+            title: neovm_value::heap_types::LispString,
+        ) -> Result<(), String> {
+            self.title_changes
+                .borrow_mut()
+                .push((frame, title.as_utf8_str().unwrap_or_default().to_owned()));
+            Ok(())
         }
         fn set_gui_frame_alpha(
             &mut self,

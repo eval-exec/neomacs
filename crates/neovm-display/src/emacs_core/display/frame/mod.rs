@@ -2524,21 +2524,87 @@ pub fn builtin_modify_frame_parameters(
                                     let _ = eval
                                         .frame_manager_mut()
                                         .set_tty_frame_name_parameter(fid, name);
-                                } else if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-                                    if name.is_nil() {
-                                        let current = frame.name_value();
-                                        frame.set_generated_name_value(current);
-                                    } else {
-                                        frame.set_name_value(name);
+                                } else {
+                                    // GNU `x_set_name` (src/xfns.c:2309-2350):
+                                    // - switching from explicit to implicit (`name = nil`)
+                                    //   marks `update_mode_lines` so `frame-title-format`
+                                    //   re-evaluates on redisplay;
+                                    // - setting an explicit name updates the native title
+                                    //   immediately (with `title` still taking precedence).
+                                    let mut mark_mode_lines = false;
+                                    let mut host_title = None;
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        let is_top_level_gui =
+                                            frame.effective_window_system().is_some()
+                                                && frame.parent_frame.as_frame_id().is_none();
+                                        let was_explicit = frame.explicit_name;
+                                        if name.is_nil() {
+                                            let current = frame.name_value();
+                                            frame.set_generated_name_value(current);
+                                            if was_explicit && is_top_level_gui {
+                                                mark_mode_lines = true;
+                                            }
+                                        } else {
+                                            frame.set_name_value(name);
+                                            if is_top_level_gui {
+                                                host_title = Some(frame.host_title_lisp_string());
+                                            }
+                                        }
+                                    }
+                                    if mark_mode_lines {
+                                        eval.request_mode_line_update(
+                                            neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+                                        );
+                                    }
+                                    if let Some(title) = host_title {
+                                        eval.with_host_hop_roots(&[args[1]], |eval| {
+                                            eval.frame_host(
+                                                neovm_eval::emacs_core::eval::frame_host::set_title_request(
+                                                    fid, title,
+                                                ),
+                                            )
+                                        })?;
                                     }
                                 }
                             }
                         }
                         FrameParamKey::Known(FrameParam::Title) => {
-                            if let Some(title) = frame_title_parameter_value(&pair_cdr)
-                                && let Some(frame) = eval.frame_manager_mut().get_mut(fid)
-                            {
-                                frame.title = title;
+                            if let Some(title) = frame_title_parameter_value(&pair_cdr) {
+                                // GNU `x_set_title` (src/xfns.c:2374-2390):
+                                // push the new title (or fallback name when nil) to the
+                                // native window immediately; when clearing `title` to
+                                // nil with `!explicit_name`, also mark `update_mode_lines`
+                                // so `frame-title-format` re-evaluates on redisplay.
+                                let mut mark_mode_lines = false;
+                                let mut host_title = None;
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid)
+                                    && frame.title != title
+                                {
+                                    let is_top_level_gui =
+                                        frame.effective_window_system().is_some()
+                                            && frame.parent_frame.as_frame_id().is_none();
+                                    frame.title = title;
+                                    if is_top_level_gui {
+                                        if title.is_nil() && !frame.explicit_name {
+                                            mark_mode_lines = true;
+                                        }
+                                        host_title = Some(frame.host_title_lisp_string());
+                                    }
+                                }
+                                if mark_mode_lines {
+                                    eval.request_mode_line_update(
+                                        neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+                                    );
+                                }
+                                if let Some(title) = host_title {
+                                    eval.with_host_hop_roots(&[args[1]], |eval| {
+                                        eval.frame_host(
+                                            neovm_eval::emacs_core::eval::frame_host::set_title_request(
+                                                fid, title,
+                                            ),
+                                        )
+                                    })?;
+                                }
                             }
                         }
                         FrameParamKey::Known(FrameParam::IconName) => {

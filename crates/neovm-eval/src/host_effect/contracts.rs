@@ -306,6 +306,13 @@ pub enum FrameHostRequest {
         name: String,
         class: String,
     },
+    /// `modify-frame-parameters` `title` / `name`: set a top-level GUI frame's
+    /// native window title (GNU `src/xfns.c:2309-2390` `x_set_name` / `x_set_title`).
+    SetTitle {
+        frame: u64,
+        title_multibyte: bool,
+        title: Vec<u8>,
+    },
     /// Whether the host has the graphical connection DISPLAY names (`None`:
     /// its default); a refusal of the name is the host error.
     ConnectionAdmitted {

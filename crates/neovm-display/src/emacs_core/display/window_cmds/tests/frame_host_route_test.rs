@@ -6,7 +6,7 @@
 //! the Lisp frame model and the host call was skipped.
 
 use super::RecordingDisplayHost;
-use crate::window::{DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
+use crate::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::print_value;
 use neovm_value::value::Value;
@@ -718,4 +718,157 @@ fn a_workers_new_tty_open_is_refused_and_rolled_back() {
         "(err \"A new terminal must be opened by the main thread\")"
     );
     assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+}
+
+/// GNU `src/xfns.c:2309-2390` (`x_set_name` / `x_set_title`):
+/// - setting an explicit `title` or `name` reaches `DisplayHost::set_gui_frame_title`
+///   from `modify-frame-parameters` itself (on both main and a Green worker);
+/// - clearing `title` or `name` to `nil` with `!explicit-name` marks
+///   `update_mode_lines` so `frame-title-format` re-evaluates on the next redisplay.
+#[test]
+fn main_and_worker_modify_frame_title_and_name_reach_display_host() {
+    let run_seq = |worker: bool| {
+        let (mut ev, host, root) = hosted();
+        // Ensure root starts with implicit name (matching x-create-frame without name)
+        // and clean chrome so we observe the exact false -> true transition.
+        ev.frame_manager_mut().get_mut(root).unwrap().explicit_name = false;
+        let sel_win = ev.frame_manager().get(root).unwrap().selected_window;
+        ev.note_chrome_generated(sel_win);
+        let eval_step = |ev: &mut Context, form: &str| {
+            if worker {
+                assert_eq!(on_worker(ev, form), "ok", "{form}");
+            } else {
+                on_main(ev, form);
+            }
+        };
+
+        assert!(
+            !ev.prepare_menu_bars_wants_frame_title(root),
+            "worker={worker}: fresh frame starts with no pending title recomputation"
+        );
+
+        // 1. Set title -> host immediately receives "my-title"; does not mark
+        //    update_mode_lines.
+        eval_step(
+            &mut ev,
+            "(modify-frame-parameters nil '((title . \"my-title\")))",
+        );
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "my-title".to_string())],
+            "worker={worker}: setting title must call set_gui_frame_title"
+        );
+        assert!(
+            !ev.prepare_menu_bars_wants_frame_title(root),
+            "worker={worker}: setting explicit title does not need frame-title-format recomputation"
+        );
+
+        // 2. Clear title to nil while !explicit-name -> restores fallback name
+        //    and marks update_mode_lines so frame-title-format re-evaluates.
+        eval_step(&mut ev, "(modify-frame-parameters nil '((title . nil)))");
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "Root".to_string())],
+            "worker={worker}: clearing title must push fallback name"
+        );
+        assert!(
+            ev.prepare_menu_bars_wants_frame_title(root),
+            "worker={worker}: clearing title with !explicit-name must mark update_mode_lines"
+        );
+
+        // 3. Set explicit name -> host immediately receives "my-name".
+        eval_step(
+            &mut ev,
+            "(modify-frame-parameters nil '((name . \"my-name\")))",
+        );
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "my-name".to_string())],
+            "worker={worker}: setting explicit name must call set_gui_frame_title"
+        );
+
+        // 4. Set title over explicit name -> title overrides name.
+        eval_step(&mut ev, "(modify-frame-parameters nil '((title . \"t2\")))");
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "t2".to_string())],
+            "worker={worker}: title must override explicit name"
+        );
+
+        // 5. Clear title while explicit-name is t -> restores explicit "my-name".
+        eval_step(&mut ev, "(modify-frame-parameters nil '((title . nil)))");
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "my-name".to_string())],
+            "worker={worker}: clearing title with explicit-name must restore explicit name"
+        );
+    };
+
+    run_seq(false);
+    run_seq(true);
+
+    // 6. Fresh World: switching explicit name -> implicit (`name . nil`) marks
+    //    update_mode_lines on both main and a worker (GNU xfns.c:2317-2318).
+    for worker in [false, true] {
+        let (mut ev, host, root) = hosted();
+        ev.frame_manager_mut().get_mut(root).unwrap().explicit_name = false;
+        let sel_win = ev.frame_manager().get(root).unwrap().selected_window;
+        ev.note_chrome_generated(sel_win);
+        let eval_step = |ev: &mut Context, form: &str| {
+            if worker {
+                assert_eq!(on_worker(ev, form), "ok", "{form}");
+            } else {
+                on_main(ev, form);
+            }
+        };
+        eval_step(
+            &mut ev,
+            "(modify-frame-parameters nil '((name . \"explicit-n\")))",
+        );
+        assert_eq!(
+            host.title_changes.take(),
+            vec![(root, "explicit-n".to_string())]
+        );
+        assert!(!ev.prepare_menu_bars_wants_frame_title(root));
+        eval_step(&mut ev, "(modify-frame-parameters nil '((name . nil)))");
+        assert!(
+            ev.prepare_menu_bars_wants_frame_title(root),
+            "worker={worker}: clearing explicit name to nil must mark update_mode_lines"
+        );
+    }
+}
+
+/// `modify-frame-parameters` with a freshly consed alist containing both
+/// `name` and `title` keeps the alist rooted across the `SetTitle` hop GC.
+#[test]
+fn a_workers_modify_frame_title_keeps_alist_rooted_across_a_hop_gc() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (mut ev, host, root) = hosted();
+    let form = "(modify-frame-parameters nil \
+                  (list (cons 'title (copy-sequence \"gc-title\")) \
+                        (cons 'name (copy-sequence \"gc-name\"))))";
+    park_worker_at_next_host_call_return_for_test(&mut ev, "title-gc-worker", form);
+    ev.gc_collect_exact();
+    on_main(
+        &mut ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 999 999) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+    on_main(&mut ev, "(thread-join title-gc-worker)");
+    assert_eq!(
+        on_main(&mut ev, "(frame-parameter nil 'name)"),
+        "\"gc-name\""
+    );
+    assert_eq!(
+        on_main(&mut ev, "(frame-parameter nil 'title)"),
+        "\"gc-title\""
+    );
+    assert!(
+        host.title_changes
+            .borrow()
+            .contains(&(root, "gc-title".to_string())),
+        "expected gc-title host call, got {:?}",
+        host.title_changes.borrow()
+    );
 }

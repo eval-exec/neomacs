@@ -74,6 +74,18 @@ pub(crate) fn perform_frame_host(
             host.set_gui_window_identity(&name, &class);
             Ok(())
         }
+        FrameHostRequest::SetTitle {
+            frame,
+            title_multibyte,
+            title,
+        } => {
+            let title = if title_multibyte {
+                neovm_value::heap_types::LispString::from_emacs_bytes(title)
+            } else {
+                neovm_value::heap_types::LispString::from_unibyte(title)
+            };
+            host.set_gui_frame_title(FrameId(frame), title)
+        }
         FrameHostRequest::Realize(resize) => host.realize_gui_frame(gui_frame_request(resize)),
         FrameHostRequest::GeometryHints { frame, hints } => {
             host.set_gui_frame_geometry_hints(FrameId(frame), geometry_hints_from(hints))
@@ -155,6 +167,18 @@ pub fn resize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
 /// REQUEST as a new frame's realization (S3b.1 class 3b).
 pub fn realize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
     FrameHostRequest::Realize(gui_frame_resize(request))
+}
+
+/// FRAME's native window TITLE as a host request (GNU `x_set_name` / `x_set_title`).
+pub fn set_title_request(
+    frame: FrameId,
+    title: neovm_value::heap_types::LispString,
+) -> FrameHostRequest {
+    FrameHostRequest::SetTitle {
+        frame: frame.0,
+        title_multibyte: title.is_multibyte(),
+        title: title.as_bytes().to_vec(),
+    }
 }
 
 /// FRAME's size HINTS as a host request (S3b.1 class 3b).
