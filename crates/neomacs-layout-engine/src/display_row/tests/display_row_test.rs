@@ -383,6 +383,52 @@ fn realize_face_realizes_inline_stipple_spec() {
     assert!(resolver.realize_face(&plain).stipple.is_none());
 }
 
+#[test]
+fn realize_face_realizes_stipple_spec_with_trailing_elements_like_gnu() {
+    // GNU `bitmap-spec-p` and `load_pixmap` read only the first three elements
+    // (src/xfaces.c:812-896), so a spec with elements after DATA, or an improper
+    // tail, is valid and renders its pattern.  One whose DATA is too short for
+    // WIDTH x HEIGHT is not a bitmap spec and renders nothing.
+    let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let table = FaceTable::new();
+    let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
+    let realize = |spec: Value| {
+        let mut face = neovm_core::face::Face::new("stip");
+        face.stipple = Some(spec);
+        resolver.realize_face(&face).stipple
+    };
+
+    let with_tail = realize(Value::list(vec![
+        Value::fixnum(8),
+        Value::fixnum(2),
+        Value::string("AB"),
+        Value::symbol("extra"),
+    ]))
+    .expect("a spec with a trailing element realizes to a pattern");
+    assert_eq!((with_tail.width, with_tail.height), (8, 2));
+    assert_eq!(with_tail.bits, b"AB".to_vec());
+
+    let dotted = realize(Value::cons(
+        Value::fixnum(8),
+        Value::cons(
+            Value::fixnum(2),
+            Value::cons(Value::string("AB"), Value::fixnum(7)),
+        ),
+    ))
+    .expect("an improper tail after DATA is ignored");
+    assert_eq!(dotted.bits, b"AB".to_vec());
+
+    let short = realize(Value::list(vec![
+        Value::fixnum(8),
+        Value::fixnum(4),
+        Value::string("AB"),
+    ]));
+    assert!(
+        short.is_none(),
+        "DATA too short for HEIGHT rows is not a bitmap spec"
+    );
+}
+
 fn text_row_source_measure_state<'a>(
     builder: &'a mut crate::output::builder::DisplayOutputBuilder,
     evaluator: &'a mut Context,

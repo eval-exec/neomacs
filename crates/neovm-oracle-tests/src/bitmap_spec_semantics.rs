@@ -69,3 +69,30 @@ fn oracle_prop_set_face_attribute_rejects_invalid_stipple() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_inline_face_plist_ignores_invalid_stipple() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // `merge_face_ref`, QCstipple arm: an inline plist keeps a `:stipple` that
+    // is nil or `bitmap-spec-p` (elements after DATA included) and ignores any
+    // other value without signalling.  `face-attributes-as-vector` runs
+    // `merge_face_ref` on the plist; slot 11 is `:stipple`, slot 5 `:weight`.
+    let form = r#"(let ((slot (lambda (plist) (aref (face-attributes-as-vector plist) 11))))
+      (list (funcall slot '(:stipple qux))
+            (funcall slot '(:stipple 5))
+            (funcall slot '(:stipple "gray3"))
+            (funcall slot '(:stipple (8 2 "ab")))
+            (funcall slot '(:stipple (8 2 "ab" extra)))
+            (funcall slot '(:stipple (8 2 "ab" . 7)))
+            (funcall slot '(:stipple (8 4 "ab")))
+            (funcall slot '(:stipple (8 2 "a")))
+            (funcall slot '(:stipple nil))
+            (funcall slot '(:weight bold))
+            (let ((v (face-attributes-as-vector '(:stipple (8 2 "a") :weight bold))))
+              (list (aref v 11) (aref v 5)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (unspecified unspecified \"gray3\" (8 2 \"ab\") (8 2 \"ab\" extra) (8 2 \"ab\" . 7) unspecified unspecified nil unspecified (unspecified bold))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

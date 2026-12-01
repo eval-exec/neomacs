@@ -177,7 +177,15 @@ pub fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
         match attr {
             LFaceAttr::Foreground | LFaceAttr::Background | LFaceAttr::DistantForeground
                 if value.is_nil() => {}
-            LFaceAttr::Stipple | LFaceAttr::Font | LFaceAttr::Inherit | LFaceAttr::Fontset => {}
+            // GNU `merge_face_ref`, QCstipple arm (src/xfaces.c:2934-2941):
+            // nil or a `bitmap-spec-p` value is stored, anything else is
+            // ignored (the attribute stays `unspecified`).
+            LFaceAttr::Stipple => {
+                if value.is_nil() || neovm_eval::emacs_core::builtins::bitmap_spec_p(value) {
+                    attrs[slot] = value;
+                }
+            }
+            LFaceAttr::Font | LFaceAttr::Inherit | LFaceAttr::Fontset => {}
             LFaceAttr::Box if value.is_t() => attrs[slot] = Value::fixnum(1),
             _ => attrs[slot] = value,
         }

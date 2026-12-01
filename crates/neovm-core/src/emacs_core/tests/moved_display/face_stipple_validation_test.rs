@@ -59,3 +59,28 @@ fn set_face_attribute_rejects_invalid_stipple_like_gnu() {
         )
     );
 }
+
+/// An inline face plist (`merge_face_ref`, QCstipple arm) stores a `:stipple`
+/// that is nil or `bitmap-spec-p`, trailing elements included, and ignores any
+/// other value: no signal, the attribute stays `unspecified`, and the other
+/// attributes of the plist still apply.  Slot 11 is `:stipple`, slot 5 `:weight`.
+#[test]
+fn inline_face_plist_ignores_invalid_stipple_like_gnu() {
+    let form = r#"(let ((slot (lambda (plist) (aref (face-attributes-as-vector plist) 11))))
+      (list (funcall slot '(:stipple qux))
+            (funcall slot '(:stipple 5))
+            (funcall slot '(:stipple "gray3"))
+            (funcall slot '(:stipple (8 2 "ab")))
+            (funcall slot '(:stipple (8 2 "ab" extra)))
+            (funcall slot '(:stipple (8 2 "ab" . 7)))
+            (funcall slot '(:stipple (8 4 "ab")))
+            (funcall slot '(:stipple (8 2 "a")))
+            (funcall slot '(:stipple nil))
+            (funcall slot '(:weight bold))
+            (let ((v (face-attributes-as-vector '(:stipple (8 2 "a") :weight bold))))
+              (list (aref v 11) (aref v 5)))))"#;
+    assert_eq!(
+        crate::test_utils::runtime_startup_eval_one(form),
+        r#"OK (unspecified unspecified "gray3" (8 2 "ab") (8 2 "ab" extra) (8 2 "ab" . 7) unspecified unspecified nil unspecified (unspecified bold))"#
+    );
+}
