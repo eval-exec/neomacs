@@ -5392,3 +5392,42 @@ fn multi_frame_face_view_uses_each_frames_own_default_and_warm_cache() {
         "f1 Demand lookup must not leak f2-only from eval.face_table()"
     );
 }
+
+/// Lead note on class 1a: a quit (or any other hop terminal that is not a
+/// catalog reply) during a worker's routed font-size request is the
+/// caller's condition, as GNU delivers it; only a genuine host refusal (or
+/// no host) keeps the direct body's pixel-size-1 fallback.
+#[test]
+fn font_size_query_propagates_quit_and_keeps_the_host_refusal_fallback() {
+    use neovm_eval::emacs_core::eval::font_host::FontHostReply;
+    let quit = super::opening_pixels_or_host_fallback(Err(neovm_value::error::signal(
+        neovm_value::error::LispCondition::Quit,
+        vec![],
+    )));
+    match quit {
+        Err(flow) => assert!(
+            format!("{flow:?}").contains("quit"),
+            "the quit itself propagates: {flow:?}"
+        ),
+        Ok(pixels) => panic!("a quit became pixel size {pixels}"),
+    }
+    assert_eq!(
+        super::opening_pixels_or_host_fallback(Ok(Some(FontHostReply::HostError(
+            "no catalog".into()
+        ))))
+        .ok(),
+        Some(1)
+    );
+    assert_eq!(
+        super::opening_pixels_or_host_fallback(Ok(None)).ok(),
+        Some(1)
+    );
+    assert_eq!(
+        super::opening_pixels_or_host_fallback(Ok(Some(FontHostReply::PixelSize(None)))).ok(),
+        Some(1)
+    );
+    assert_eq!(
+        super::opening_pixels_or_host_fallback(Ok(Some(FontHostReply::PixelSize(Some(13))))).ok(),
+        Some(13)
+    );
+}

@@ -5134,35 +5134,50 @@ fn font_style_gnu_code(value: Value, table: &[(i64, &[&str])]) -> Option<i64> {
 fn font_spec_pixel_size(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     spec_fields: FontValueFields<'_>,
-) -> Option<i64> {
-    let size = font_vector_get_flexible(spec_fields, "size").filter(|value| !value.is_nil())?;
+) -> Result<Option<i64>, Flow> {
+    let Some(size) = font_vector_get_flexible(spec_fields, "size").filter(|value| !value.is_nil())
+    else {
+        return Ok(None);
+    };
     if let Some(pixels) = size.as_fixnum() {
-        return Some(pixels);
+        return Ok(Some(pixels));
     }
     if !size.is_float() {
-        return None;
+        return Ok(None);
     }
-    let size = PositiveFontScalar::new(size.xfloat())?;
+    let Some(size) = PositiveFontScalar::new(size.xfloat()) else {
+        return Ok(None);
+    };
     let dpi = font_vector_get_flexible(spec_fields, "dpi")
         .and_then(|value| value.as_fixnum())
         .and_then(|dpi| u32::try_from(dpi).ok())
         .and_then(std::num::NonZeroU32::new);
-    // Where the display host is (S3b.1 class 1a); a host error or no host
-    // is pixel size 1, as before.
-    Some(
-        match eval.font_host(
-            neovm_eval::emacs_core::eval::font_host::FontHostRequest::OpeningPixelSize(
-                neovm_eval::emacs_core::eval::font_host::opening_size_repr(
-                    FontOpeningSize::Points { size, dpi },
-                ),
-            ),
-        ) {
-            Ok(neovm_eval::emacs_core::eval::font_host::FontHostOutcome::Ran(
-                neovm_eval::emacs_core::eval::font_host::FontHostReply::PixelSize(Some(pixels)),
-            )) => i64::from(pixels),
-            _ => 1,
-        },
-    )
+    // Where the display host is (S3b.1 class 1a). A host error or no host
+    // is pixel size 1, as main's direct body always answered; anything else
+    // the hop delivers (a quit, a thread signal, a closing session) is the
+    // caller's condition, as GNU delivers it (lead note on 1a).
+    opening_pixels_or_host_fallback(eval.font_host_reply(
+        neovm_eval::emacs_core::eval::font_host::FontHostRequest::OpeningPixelSize(
+            neovm_eval::emacs_core::eval::font_host::opening_size_repr(FontOpeningSize::Points {
+                size,
+                dpi,
+            }),
+        ),
+    ))
+    .map(Some)
+}
+
+/// `font_spec_pixel_size`'s answer from the routed or direct catalog query:
+/// the opened pixel size; 1 for a host refusal, an empty answer or no host
+/// (the direct body's long-standing fallback); any Flow propagates.
+fn opening_pixels_or_host_fallback(
+    reply: Result<Option<neovm_eval::emacs_core::eval::font_host::FontHostReply>, Flow>,
+) -> Result<i64, Flow> {
+    use neovm_eval::emacs_core::eval::font_host::FontHostReply;
+    Ok(match reply? {
+        Some(FontHostReply::PixelSize(Some(pixels))) => i64::from(pixels),
+        Some(_) | None => 1,
+    })
 }
 
 /// GNU `font_score (font, spec_props) > 0` (`src/font.c:2128-2165`).
@@ -5175,7 +5190,7 @@ fn font_score_is_zero(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     spec_fields: FontValueFields<'_>,
     font_fields: FontValueFields<'_>,
-) -> bool {
+) -> Result<bool, Flow> {
     for (key, table) in [
         ("weight", FONT_WEIGHT_STYLE_TABLE),
         ("slant", FONT_SLANT_STYLE_TABLE),
@@ -5201,22 +5216,22 @@ fn font_score_is_zero(
             continue;
         };
         if font_code != spec_code {
-            return false;
+            return Ok(false);
         }
     }
-    let Some(pixel_size) = font_spec_pixel_size(eval, spec_fields) else {
-        return true;
+    let Some(pixel_size) = font_spec_pixel_size(eval, spec_fields)? else {
+        return Ok(true);
     };
     let Some(entity_size) = font_vector_get_flexible(font_fields, "size")
         .and_then(|value| value.as_fixnum())
         .filter(|size| *size > 0)
     else {
         // GNU only scores a positive numeric entity size.
-        return true;
+        return Ok(true);
     };
     if pixel_size * 2 < entity_size || entity_size * 2 < pixel_size {
         // More than a factor of two off: GNU rejects the font outright.
-        return false;
+        return Ok(false);
     }
     let mut diff = (pixel_size - entity_size).abs() << 1;
     if let Some(spec_dpi) =
@@ -5231,7 +5246,7 @@ fn font_score_is_zero(
     {
         diff |= 1;
     }
-    diff == 0
+    Ok(diff == 0)
 }
 
 /// GNU's `:lang` arm in `font_spec_match`: the font's `:lang` extra must
@@ -5336,12 +5351,12 @@ fn font_spec_matches_font(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     spec: &Value,
     font: &Value,
-) -> bool {
+) -> Result<bool, Flow> {
     let Some(spec_fields) = font_value_fields(spec) else {
-        return false;
+        return Ok(false);
     };
     let Some(font_fields) = font_value_fields(font) else {
-        return false;
+        return Ok(false);
     };
     for key in ["foundry", "family", "adstyle", "registry"] {
         let Some(spec_value) = font_vector_get_flexible(spec_fields, key) else {
@@ -5354,32 +5369,32 @@ fn font_spec_matches_font(
             continue;
         };
         if !font_value.is_nil() && spec_value != font_value {
-            return false;
+            return Ok(false);
         }
     }
-    if !font_score_is_zero(eval, spec_fields, font_fields) {
-        return false;
+    if !font_score_is_zero(eval, spec_fields, font_fields)? {
+        return Ok(false);
     }
     if let Some(spec_value) = font_vector_get_flexible(spec_fields, "lang")
         && !spec_value.is_nil()
         && !font_lang_matches(spec_value, font_vector_get_flexible(font_fields, "lang"))
     {
-        return false;
+        return Ok(false);
     }
     if let Some(spec_value) = font_vector_get_flexible(spec_fields, "script")
         && !spec_value.is_nil()
         && !font_script_matches(eval, spec_value, font)
     {
-        return false;
+        return Ok(false);
     }
     let otf = font_vector_get_flexible(spec_fields, "otf").filter(|value| !value.is_nil());
     let Some(otf) = otf else {
-        return true;
+        return Ok(true);
     };
     let Some(data) = font.as_font_data() else {
-        return false;
+        return Ok(false);
     };
-    font_check_otf_lisp(otf, data.capability)
+    Ok(font_check_otf_lisp(otf, data.capability))
 }
 
 pub(crate) fn font_match_p(
@@ -5399,7 +5414,7 @@ pub(crate) fn font_match_p(
             vec![Value::symbol("font"), args[1]],
         ));
     }
-    Ok(if font_spec_matches_font(eval, &args[0], &args[1]) {
+    Ok(if font_spec_matches_font(eval, &args[0], &args[1])? {
         Value::T
     } else {
         Value::NIL

@@ -117,14 +117,27 @@ pub enum FontHostOutcome {
 }
 
 impl Context {
+    /// The catalog's raw reply, a host refusal included (`None`: no host and
+    /// no hosted session). Only a hop terminal that is not a reply (quit,
+    /// thread signal, closing session) is a Flow. For callers whose direct
+    /// body maps a host refusal to a fallback value rather than an error.
+    pub fn font_host_reply(
+        &mut self,
+        request: FontHostRequest,
+    ) -> Result<Option<FontHostReply>, Flow> {
+        if let Some(host) = self.display_host.as_deref_mut() {
+            return Ok(Some(perform_font_host(host, request)));
+        }
+        if self.is_green_worker_owner() && self.in_hosted_green_session() {
+            return self.green_host_font(request).map(Some);
+        }
+        Ok(None)
+    }
+
     /// Run one font catalog query where the display host is. A host
     /// refusal is `(error MESSAGE)`, as the direct bodies signal it.
     pub fn font_host(&mut self, request: FontHostRequest) -> Result<FontHostOutcome, Flow> {
-        let reply = if let Some(host) = self.display_host.as_deref_mut() {
-            perform_font_host(host, request)
-        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            self.green_host_font(request)?
-        } else {
+        let Some(reply) = self.font_host_reply(request)? else {
             return Ok(FontHostOutcome::NoHost);
         };
         match reply {
