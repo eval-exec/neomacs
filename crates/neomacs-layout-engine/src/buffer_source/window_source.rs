@@ -237,6 +237,7 @@ pub(crate) struct BufferWindowSourceRequest {
     kind: WindowKind,
     scroll_policy: ScrollPolicy,
     scroll_margin: ScrollMargin,
+    wrap_mode: crate::types::LineWrapMode,
 }
 
 /// A viewport start after GNU's scrolling/recentering policy has selected it.
@@ -295,6 +296,7 @@ impl BufferWindowSourceRequest {
             ScrollPolicy::from_window_params(params),
             params.scroll_margin,
         );
+        request.wrap_mode = params.wrap_mode;
         if params.source_extent == crate::types::WindowSourceExtent::AccessibleEnd {
             request.read_budget = BufferWindowReadBudget::AccessibleEnd;
         }
@@ -343,6 +345,7 @@ impl BufferWindowSourceRequest {
             kind,
             scroll_policy,
             scroll_margin,
+            wrap_mode: crate::types::LineWrapMode::Truncate,
         }
     }
 
@@ -761,19 +764,31 @@ impl BufferWindowSourceRequest {
             return None;
         }
 
-        Some(
-            match self
-                .scroll_policy
-                .forward_scroll(dy, bounded, self.max_rows, self.scroll_margin)
-            {
-                ForwardScroll::Advance { lines } => {
-                    line_start_below(window_start, lines, self.accessible_end, text)
+        match self
+            .scroll_policy
+            .forward_scroll(dy, bounded, self.max_rows, self.scroll_margin)
+        {
+            ForwardScroll::Advance { lines } => Some(line_start_below(
+                window_start,
+                lines,
+                self.accessible_end,
+                text,
+            )),
+            ForwardScroll::Recenter { lines_above_point } => match self.wrap_mode {
+                // Truncated lines cannot wrap, so buffer-line arithmetic matches
+                // GNU's truncated fast path (src/xdisp.c:21210-21221).
+                crate::types::LineWrapMode::Truncate => {
+                    Some(self.line_start_above_point(lines_above_point, text))
                 }
-                ForwardScroll::Recenter { lines_above_point } => {
-                    self.line_start_above_point(lines_above_point, text)
-                }
+                // Wrapped lines (especially 2-row wrapped lines in odd-height
+                // windows) can advance past `window_start` under buffer-line
+                // arithmetic while landing point on the very last row, hiding
+                // it from the visibility retry so every subsequent keystroke
+                // rescrolls. Leave wrapped recenters to the measured retry /
+                // `PlaceRelativeToPoint` display-motion seam.
+                crate::types::LineWrapMode::Wrap => None,
             },
-        )
+        }
     }
 
     fn line_start_above_point(self, lines_above: i64, text: &(impl LineText + ?Sized)) -> i64 {

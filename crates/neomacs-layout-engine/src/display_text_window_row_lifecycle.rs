@@ -21,7 +21,7 @@ use crate::display_row::walk_state::{
     next_window_start_for_partially_visible_point_row,
     next_window_start_for_point_line_continuation,
     next_window_start_for_tall_partially_visible_point_row, next_window_start_from_visible_rows,
-    scrollable_row_count,
+    row_next_window_start_charpos, scrollable_row_count,
 };
 use crate::display_status_line::ChromeRowRenderServices;
 use crate::neovm_bridge::{ForwardScrollMeasurement, LayoutBufferView, RustBufferAccess};
@@ -29,7 +29,7 @@ use crate::scroll_policy::{
     ForwardScroll, LineText, PartiallyVisiblePointRow, ScrollPolicy, count_lines_bounded,
     last_usable_row, line_start_above, line_start_below,
 };
-use crate::types::WindowParams;
+use crate::types::{LineWrapMode, WindowParams};
 use crate::viewport_resolution::{
     ForwardViewportMeasurement, ViewportAttemptStart, ViewportDecision,
 };
@@ -392,6 +392,7 @@ pub(crate) struct TextWindowVisibilityRetryRequest<'a, 'buf, B: LayoutBufferView
     text_area_bottom: i64,
     scroll_policy: ScrollPolicy,
     scroll_margin: ScrollMargin,
+    wrap_mode: LineWrapMode,
     tall_point_row_context: Option<TallPointRowScrollContext>,
     forward_viewport_measurement: Option<&'a ForwardViewportMeasurement>,
     buf_access: &'a RustBufferAccess<'buf, B>,
@@ -955,6 +956,7 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             text_area_bottom,
             scroll_policy,
             scroll_margin,
+            wrap_mode: LineWrapMode::Wrap,
             tall_point_row_context: None,
             forward_viewport_measurement,
             buf_access,
@@ -969,6 +971,12 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         admission: OrdinaryEobRowAdmission,
     ) -> Self {
         self.ordinary_eob_row_admission = admission;
+        self
+    }
+
+    #[inline]
+    pub(crate) fn with_wrap_mode(mut self, wrap_mode: LineWrapMode) -> Self {
+        self.wrap_mode = wrap_mode;
         self
     }
 
@@ -1059,14 +1067,28 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
                     // A recenter that would not move the start forward cannot
                     // bring the bottom row into view; keep the fitting start.
                     PartiallyVisiblePointRow::Recenter { lines_above_point } => {
-                        Some(line_start_above(
-                            self.point_charpos,
-                            lines_above_point,
-                            self.accessible_start,
-                            self.buf_access,
-                        ))
-                        .filter(|start| *start > self.window_start)
-                        .unwrap_or(fitted)
+                        let point_row_in_rows = self.rows.iter().position(|row| {
+                            row.start_buffer_pos.zip(row.end_buffer_pos).is_some_and(
+                                |(start, end)| start <= point_lisp && point_lisp <= end,
+                            )
+                        });
+                        point_row_in_rows
+                            .and_then(|row| self.measured_recenter_top_row(row, lines_above_point))
+                            .and_then(|top_row| {
+                                row_next_window_start_charpos(&self.rows[top_row - 1])
+                            })
+                            .or_else(|| {
+                                (self.wrap_mode == LineWrapMode::Truncate).then(|| {
+                                    line_start_above(
+                                        self.point_charpos,
+                                        lines_above_point,
+                                        self.accessible_start,
+                                        self.buf_access,
+                                    )
+                                })
+                            })
+                            .filter(|start| *start > self.window_start)
+                            .unwrap_or(fitted)
                     }
                 }
             })
@@ -1199,14 +1221,6 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             point_beyond_visible_span,
             self.buf_access,
         )
-        .map_or(ViewportDecision::Keep, |window_start| {
-            ViewportDecision::Commit {
-                window_start:
-                    crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
-                        window_start,
-                    ),
-            }
-        })
     }
 
     /// Rows the text area holds, for the scroll-margin and recenter
@@ -1245,13 +1259,58 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         laid_out_rows.saturating_add(usize::try_from(blank_height / blank_row_height).unwrap_or(0))
     }
 
+    /// Index of the new top row within `self.rows` for a recenter from
+    /// `point_row`, matching GNU `recenter:` (`centering_position =
+    /// window_box_height(w) / 2`, `src/xdisp.c:21208`) and
+    /// `move_it_vertically_backward` (`src/xdisp.c:11386-11433`) when row
+    /// heights are known.
+    ///
+    /// Returns `None` when the target top row is row 0 (no forward advance
+    /// from the current window start).
+    fn measured_recenter_top_row(&self, point_row: usize, lines_above_point: i64) -> Option<usize> {
+        if matches!(self.scroll_policy, ScrollPolicy::Unlimited) {
+            let top_row = point_row as i64 - lines_above_point;
+            return (top_row > 0).then_some(top_row as usize);
+        }
+        let box_height = self.text_area_bottom.saturating_sub(self.text_area_top);
+        if box_height <= 0 || self.rows[point_row].height <= 0 {
+            let top_row = point_row as i64 - lines_above_point;
+            return (top_row > 0).then_some(top_row as usize);
+        }
+        let dy = box_height / 2;
+        let start_y = self.rows[point_row].y;
+        let mut idx = point_row;
+        while idx > 0 {
+            let moved = start_y.saturating_sub(self.rows[idx].y);
+            let rem = dy - moved;
+            if rem <= 0 {
+                break;
+            }
+            let prev = idx - 1;
+            let prev_h = self.rows[prev].height.max(1);
+            let next_moved = start_y.saturating_sub(self.rows[prev].y);
+            if next_moved <= dy {
+                idx = prev;
+            } else {
+                // GNU `move_it_vertically_backward` (src/xdisp.c:11391-11392):
+                // step back one more row when the remaining shortfall exceeds
+                // min(window_box_height(w), line_height * 2 / 3).
+                if rem > box_height.min(prev_h.saturating_mul(2) / 3) {
+                    idx = prev;
+                }
+                break;
+            }
+        }
+        (idx > 0).then_some(idx)
+    }
+
     fn scroll_down_from_available_rows(
         &self,
         point_lisp: LispCharPos1,
         visible_end_lisp: Option<LispCharPos1>,
         point_beyond_visible_span: bool,
         text: &(impl LineText + ?Sized),
-    ) -> Option<i64> {
+    ) -> ViewportDecision {
         // GNU measures display height, including rows entirely produced by a
         // string. Buffer anchors say where a later walk can resume; they do
         // not say how many display rows are visible. Keep those two measures
@@ -1280,11 +1339,11 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
                 );
                 (laid_out_rows + extra_lines, bounded)
             }
-            None => return None,
+            None => return ViewportDecision::Keep,
         };
         let dy = point_row - bottom_row;
         if dy <= 0 {
-            return None;
+            return ViewportDecision::Keep;
         }
 
         let advance = |lines: i64| {
@@ -1301,24 +1360,70 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             ))
         };
 
+        let commit = |window_start: i64| ViewportDecision::Commit {
+            window_start:
+                crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
+                    window_start,
+                ),
+        };
         match self
             .scroll_policy
             .forward_scroll(dy, bounded, window_rows, self.scroll_margin)
         {
-            ForwardScroll::Advance { lines } => advance(lines),
-            // `line_start_above` counts BUFFER lines, so on a single logical
-            // line wrapped over many rows it walks back to the line start —
-            // behind the current window. Recentering that way would leave point
-            // off screen forever (the retry only accepts a start that advances),
-            // so fall back to the measured display-row scroll.
-            ForwardScroll::Recenter { lines_above_point } => Some(line_start_above(
-                self.point_charpos,
-                lines_above_point,
-                self.accessible_start,
-                text,
-            ))
-            .filter(|start| *start > self.window_start)
-            .or_else(|| advance(dy)),
+            ForwardScroll::Advance { lines } => {
+                advance(lines).map_or(ViewportDecision::Keep, commit)
+            }
+            // GNU `recenter:` moves back from point by DISPLAY rows
+            // (`move_it_vertically_backward`, src/xdisp.c:21128-21223).
+            ForwardScroll::Recenter { lines_above_point } => {
+                // A start that does not recenter still has to make progress,
+                // as the measured display-row scroll does.
+                let progress = advance(dy);
+                let place_relative_to_point = ViewportDecision::PlaceRelativeToPoint {
+                    lines_above_point,
+                    fallback_window_start:
+                        crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
+                            progress.unwrap_or(self.window_start),
+                        ),
+                };
+                if let Some(row) = point_row_in_rows {
+                    // Point's row was measured, so walk back across `self.rows`
+                    // by display height (`window_box_height / 2` with GNU's
+                    // 2/3-row-height threshold, src/xdisp.c:21208, 11386-11433).
+                    // String-only rows occupy vertical space like any other row.
+                    let Some(top_row) = self.measured_recenter_top_row(row, lines_above_point)
+                    else {
+                        return progress.map_or(ViewportDecision::Keep, commit);
+                    };
+                    // The walk resumes where the row above the new top row
+                    // ends. A row that does not pass the start, such as a
+                    // before-string row at the start, cannot be committed.
+                    return row_next_window_start_charpos(&self.rows[top_row - 1])
+                        .filter(|&start| start > self.window_start)
+                        .map_or(place_relative_to_point, commit);
+                }
+                // Point is below the measured rows.
+                match self.wrap_mode {
+                    // Truncated lines never wrap (and `forward_measurement`
+                    // already ruled out intervening display/invisible folds),
+                    // matching GNU's truncated fast path (src/xdisp.c:21210-21221).
+                    LineWrapMode::Truncate => Some(line_start_above(
+                        self.point_charpos,
+                        lines_above_point,
+                        self.accessible_start,
+                        text,
+                    ))
+                    .filter(|&start| start > self.window_start)
+                    .map_or(place_relative_to_point, commit),
+                    // Wrapped lines (including 2-row wrapped lines in odd-height
+                    // windows, mixed prose, and long jumps) can advance past
+                    // `window_start` under buffer-line arithmetic while still
+                    // landing point at the bottom or off-screen. Always move
+                    // backward by display rows as GNU `move_it_vertically_backward`
+                    // does (src/xdisp.c:21223).
+                    LineWrapMode::Wrap => place_relative_to_point,
+                }
+            }
         }
     }
 }
@@ -1372,9 +1477,13 @@ impl TextWindowVisibilityRetryOutcome {
     pub(crate) fn scroll_down_window_start(&self) -> Option<i64> {
         match self.scroll_down {
             ViewportDecision::Commit { window_start } => Some(window_start.get()),
-            ViewportDecision::Keep
-            | ViewportDecision::NeedMoreMeasurement(_)
-            | ViewportDecision::PlaceRelativeToPoint { .. } => None,
+            // A forced start never resolves the placement; its fallback still
+            // says point is below the window, so point moves into it.
+            ViewportDecision::PlaceRelativeToPoint {
+                fallback_window_start,
+                ..
+            } => Some(fallback_window_start.get()),
+            ViewportDecision::Keep | ViewportDecision::NeedMoreMeasurement(_) => None,
         }
     }
 
