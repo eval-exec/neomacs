@@ -741,3 +741,83 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         );
     }
 }
+
+#[test]
+fn set_frame_garbaged_redirties_chrome_and_prepare_menu_bars_gates_frame_title() {
+    for use_gnu in [false, true] {
+        let _policy = if use_gnu {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = retry_fixture();
+        let frame_id = eval
+            .frame_manager()
+            .selected_frame()
+            .expect("selected frame")
+            .id;
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .window_system = Some(Value::symbol("neomacs"));
+        let window_id = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+
+        // Warmed clean state: neither prepare_menu_bars nor selected_window_wants_mode_line_update fires.
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+            accept_selected_frame(eval);
+            if let Some(frame) = eval.frame_manager().selected_frame() {
+                for wid in frame.window_list() {
+                    eval.note_chrome_generated(wid);
+                }
+            }
+        }));
+        eval.eval_str("(redisplay t)").expect("warmup");
+        assert!(
+            !eval.prepare_menu_bars_wants_frame_title(frame_id),
+            "use_gnu={use_gnu}: clean GUI frame must not trigger Call site 1"
+        );
+        assert!(
+            !eval.selected_window_wants_mode_line_update(frame_id),
+            "use_gnu={use_gnu}: clean GUI frame must not pre-trigger Call site 2"
+        );
+
+        // `set_frame_garbaged` must re-dirty the garbaged frame's windows for chrome
+        // (mirroring GNU `clear_current_matrices + fset_redisplay`, xdisp.c:13700-13710)
+        // and enable both Call site 1 and Call site 2.
+        eval.set_frame_garbaged(frame_id);
+        assert!(
+            eval.chrome_dirty().is_dirty(window_id),
+            "use_gnu={use_gnu}: set_frame_garbaged must mark frame windows chrome-dirty"
+        );
+        assert!(
+            eval.prepare_menu_bars_wants_frame_title(frame_id),
+            "use_gnu={use_gnu}: garbaged GUI frame must trigger Call site 1"
+        );
+        assert!(
+            eval.selected_window_wants_mode_line_update(frame_id),
+            "use_gnu={use_gnu}: garbaged GUI frame must trigger Call site 2"
+        );
+
+        // Re-clean, then verify `(force-mode-line-update t)` enables both sites.
+        eval.eval_str("(redisplay t)").expect("re-clean");
+        assert!(!eval.prepare_menu_bars_wants_frame_title(frame_id));
+        eval.eval_str("(force-mode-line-update t)")
+            .expect("force-mode-line-update t");
+        assert!(eval.prepare_menu_bars_wants_frame_title(frame_id));
+        assert!(eval.selected_window_wants_mode_line_update(frame_id));
+
+        // TTY frames (`window_system == None`) never trigger GUI frame-title sync.
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .window_system = None;
+        assert!(
+            !eval.prepare_menu_bars_wants_frame_title(frame_id),
+            "use_gnu={use_gnu}: TTY frame must not trigger GUI Call site 1"
+        );
+    }
+}

@@ -5496,10 +5496,20 @@ fn allocated_tool_bar_redisplay_evaluates_item_filter_once() {
     eval.mark_chrome_dirty_window(window);
     publish_gui_frame(&mut eval, &comms.frame_tx, None);
     let _ = comms.frame_rx.try_recv();
+    assert_eq!(
+        count(&eval),
+        Value::fixnum(2),
+        "an unallocated dirty redisplay evaluates the tool-bar :filter once in layout and reuses the cached items for allocation"
+    );
     assert!(
-        count(&eval).as_int().unwrap() > 2,
-        "the unallocated redisplay still collects before layout, got {}",
-        count(&eval).as_int().unwrap()
+        matches!(
+            eval.frame_manager()
+                .get(frame_id)
+                .expect("frame")
+                .toolkit_tool_bar,
+            neovm_core::window::ToolkitToolBar::Allocated
+        ),
+        "the unallocated redisplay must transition the toolkit tool bar to Allocated"
     );
 }
 
@@ -10956,6 +10966,150 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             eval.eval_str("c-ft").expect("c-ft").as_fixnum(),
             Some(1),
             "cosmic={cosmic} use_gnu={use_gnu}: frame-title-format must evaluate once per title sync"
+        );
+    }
+}
+
+#[test]
+fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
+    for use_gnu in [false, true] {
+        let _policy = if use_gnu {
+            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
+        } else {
+            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
+        };
+        let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+            .expect("cached bootstrap evaluator");
+        eval.set_variable("noninteractive", Value::NIL);
+        let _bootstrap = bootstrap_buffers(&mut eval, 800, 600, gui_display());
+        let frame_id = eval
+            .frame_manager()
+            .selected_frame()
+            .expect("selected frame")
+            .id;
+        eval.frame_manager_mut().get_mut(frame_id).unwrap().initial = false;
+        super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
+        let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
+        let frame_tx = comms.frame_tx.clone();
+        eval.install_frontend_redisplay(move |ev| {
+            super::super::frame_layout::frontend_redisplay_outcome(ev, |ev| {
+                publish_gui_frame(ev, &frame_tx, None);
+            })
+        });
+
+        // F2 + F1: un-warmed GUI frame with default tool-bar and scroll-bar ON.
+        // GNU runs `prepare_menu_bars` -> `gui_consider_frame_title` (ft), then
+        // `redisplay_window` -> `display_mode_lines` (ml) -> `update_frame_tool_bar`
+        // (marks frame garbaged) -> `gui_consider_frame_title` (ft), then retries.
+        let unwarmed = eval
+            .eval_str(
+                r#"(progn
+                     (defvar f12-ev nil)
+                     (setq f12-ev nil
+                           mode-line-format '((:eval (progn (push 'ml f12-ev) "ML")))
+                           frame-title-format '((:eval (progn (push 'ft f12-ev) "FT"))))
+                     (let ((orig pre-redisplay-function))
+                       (setq pre-redisplay-function
+                             (lambda (w)
+                               (push (list 'pre (if (consp w) 'list w)) f12-ev)
+                               (when (functionp orig) (funcall orig w))))
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (setq pre-redisplay-function orig))
+                     (nreverse f12-ev))"#,
+            )
+            .expect("unwarmed eval");
+        let expected_unwarmed = if cfg!(target_os = "linux") {
+            "((pre t) ft ml ft (pre t) ft ml ft)"
+        } else {
+            "((pre t) ft ml ft)"
+        };
+        assert_eq!(
+            print_value_with_eval(&eval, &unwarmed),
+            expected_unwarmed,
+            "use_gnu={use_gnu}: un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
+        );
+
+        // F1: warmed GUI frame with bars off — verify Call site 1 (prepare_menu_bars)
+        // and Call site 2 (redisplay_window for selected window when update_mode_line).
+        let warmed = eval
+            .eval_str(
+                r#"(progn
+                     (modify-frame-parameters nil '((tool-bar-lines . 0)
+                                                    (menu-bar-lines . 0)
+                                                    (vertical-scroll-bars . nil)))
+                     (setq-default mode-line-format '((:eval (progn (push 'ml f12-ev) "ML"))))
+                     (setq mode-line-format (default-value 'mode-line-format))
+                     (redisplay t)
+                     (redisplay t)
+                     (let ((out nil))
+                       ;; 1. Idle: zero ft, zero ml.
+                       (setq f12-ev nil)
+                       (redisplay t)
+                       (push (list 'idle (nreverse f12-ev)) out)
+
+                       ;; 2. Point move within the same row (no line/col numbers): zero ft, zero ml.
+                       (goto-char (point-min))
+                       (insert "hello world\nline two\nline three\n")
+                       (goto-char 5)
+                       (set-buffer-modified-p nil)
+                       (redisplay t)
+                       (setq f12-ev nil)
+                       (backward-char 1)
+                       (redisplay t)
+                       (push (list 'point-move (nreverse f12-ev)) out)
+
+                       ;; 3. First edit on unmodified single-window buffer:
+                       ;;    Call site 1 skipped; layout updates mode-line (ml), then Call site 2 (ft).
+                       (setq f12-ev nil)
+                       (insert "a")
+                       (redisplay t)
+                       (push (list 'edit (nreverse f12-ev)) out)
+
+                       ;; 4. (force-mode-line-update nil): Call site 1 (ft), ml, Call site 2 (ft).
+                       (setq f12-ev nil)
+                       (force-mode-line-update nil)
+                       (redisplay t)
+                       (push (list 'force-nil (nreverse f12-ev)) out)
+
+                       ;; 5. (force-mode-line-update t): Call site 1 (ft), ml, Call site 2 (ft).
+                       (setq f12-ev nil)
+                       (force-mode-line-update t)
+                       (redisplay t)
+                       (push (list 'force-t (nreverse f12-ev)) out)
+
+                       ;; 6. Split 2 windows + (force-mode-line-update t):
+                       ;;    Call site 1 once (ft), two mode-lines, Call site 2 once (ft).
+                       (split-window-right)
+                       (let ((w2 (next-window)))
+                         (set-window-buffer w2 (get-buffer-create "*f12-b2*"))
+                         (redisplay t)
+                         (setq f12-ev nil)
+                         (force-mode-line-update t)
+                         (redisplay t)
+                         (push (list 'split-force-t
+                                     (let ((n 0)) (dolist (x f12-ev) (when (eq x 'ft) (setq n (1+ n)))) n)
+                                     (let ((n 0)) (dolist (x f12-ev) (when (eq x 'ml) (setq n (1+ n)))) n))
+                               out)
+
+                         ;; 7. Edit only the non-selected window's buffer:
+                         ;;    zero ft, non-selected window updates ml.
+                         (with-current-buffer "*f12-b2*"
+                           (set-buffer-modified-p nil))
+                         (redisplay t)
+                         (setq f12-ev nil)
+                         (with-current-buffer "*f12-b2*"
+                           (insert "b"))
+                         (redisplay t)
+                         (push (list 'edit-other-buf (nreverse f12-ev)) out))
+
+                       (nreverse out)))"#,
+            )
+            .expect("warmed eval");
+        assert_eq!(
+            print_value_with_eval(&eval, &warmed),
+            "((idle nil) (point-move nil) (edit (ml ft)) (force-nil (ft ml ft)) (force-t (ft ml ft)) (split-force-t 2 2) (edit-other-buf (ml)))",
+            "use_gnu={use_gnu}: warmed GUI frame title call sites must match GNU"
         );
     }
 }

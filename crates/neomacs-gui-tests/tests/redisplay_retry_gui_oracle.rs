@@ -357,6 +357,112 @@ const CASES: &[RetryOracleCase] = &[
 
     (nreverse out)))"#,
     },
+    RetryOracleCase {
+        name: "unwarmed-toolbar-mode-line-and-title-order",
+        form: r#"(progn
+  (defvar f2-ev nil)
+  (setq f2-ev nil
+        mode-line-format '((:eval (progn (push 'ml f2-ev) "ML")))
+        frame-title-format '((:eval (progn (push 'ft f2-ev) "FT"))))
+  (let ((orig pre-redisplay-function))
+    (setq pre-redisplay-function
+          (lambda (w)
+            (push (list 'pre (if (consp w) 'list w)) f2-ev)
+            (when (functionp orig) (funcall orig w))))
+    (force-mode-line-update t)
+    (redisplay t)
+    (setq pre-redisplay-function orig))
+  (list :wins (length (window-list nil 'never))
+        :ev (nreverse f2-ev)))"#,
+    },
+    RetryOracleCase {
+        name: "warm-frame-title-call-sites-and-order",
+        form: r#"(progn
+  (tool-bar-mode -1)
+  (scroll-bar-mode -1)
+  (menu-bar-mode -1)
+  (defvar f1-ev nil)
+  (setq-default mode-line-format '((:eval (progn (push 'ml f1-ev) "ML"))))
+  (setq mode-line-format (default-value 'mode-line-format)
+        frame-title-format '((:eval (progn (push 'ft f1-ev) "FT"))))
+  (goto-char (point-min))
+  (insert "hello world\nline two\nline three\n")
+  (goto-char 5)
+  (set-buffer-modified-p nil)
+  (redisplay t)
+  (redisplay t)
+  (let ((out nil)
+        (count-sym (lambda (sym lst)
+                     (let ((n 0))
+                       (dolist (x lst)
+                         (when (eq x sym) (setq n (1+ n))))
+                       n))))
+    ;; 1. Idle: zero ft, zero ml.
+    (setq f1-ev nil)
+    (redisplay t)
+    (push (list 'idle (nreverse f1-ev)) out)
+
+    ;; 2. Point move within the same row: zero ft, zero ml.
+    (setq f1-ev nil)
+    (backward-char 1)
+    (redisplay t)
+    (push (list 'point-move (nreverse f1-ev)) out)
+
+    ;; 3. First edit on unmodified 1-window buffer: ml then ft (Call site 2 only).
+    (setq f1-ev nil)
+    (insert "a")
+    (redisplay t)
+    (push (list 'edit (nreverse f1-ev)) out)
+
+    ;; 4. (force-mode-line-update nil): ft, ml, ft.
+    (setq f1-ev nil)
+    (force-mode-line-update nil)
+    (redisplay t)
+    (push (list 'force-nil (nreverse f1-ev)) out)
+
+    ;; 5. (force-mode-line-update t): ft, ml, ft.
+    (setq f1-ev nil)
+    (force-mode-line-update t)
+    (redisplay t)
+    (push (list 'force-t (nreverse f1-ev)) out)
+
+    ;; 6. Split 2 windows with distinct buffers:
+    ;;    force-t gives ft=2, ml=2; editing only the non-selected buffer gives ft=0, ml=1.
+    (split-window-right)
+    (let ((w2 (next-window)))
+      (set-window-buffer w2 (get-buffer-create "*f1-b2*"))
+      (with-current-buffer "*f1-b2*" (set-buffer-modified-p nil))
+      (redisplay t)
+      (setq f1-ev nil)
+      (force-mode-line-update t)
+      (redisplay t)
+      (push (list 'split-force-t
+                  (funcall count-sym 'ft f1-ev)
+                  (funcall count-sym 'ml f1-ev))
+            out)
+      (setq f1-ev nil)
+      (with-current-buffer "*f1-b2*" (insert "b"))
+      (redisplay t)
+      (push (list 'edit-other-buf (nreverse f1-ev)) out))
+
+    ;; 7. Two visible GUI frames + (force-mode-line-update t): ft=4 (2 per frame).
+    (delete-other-windows)
+    (let ((f2 (make-frame '((tool-bar-lines . 0)
+                            (menu-bar-lines . 0)
+                            (vertical-scroll-bars . nil)))))
+      (redisplay t)
+      (redisplay t)
+      (setq f1-ev nil)
+      (force-mode-line-update t)
+      (redisplay t)
+      (push (list 'two-frames-force-t
+                  (funcall count-sym 'ft f1-ev)
+                  (funcall count-sym 'ml f1-ev))
+            out)
+      (delete-frame f2 t))
+
+    (nreverse out)))"#,
+    },
 ];
 
 fn run_case(

@@ -47,6 +47,11 @@ impl PassRecords {
             .collect()
     }
 
+    /// Whether `window_id` generated chrome during the last layout pass.
+    pub(crate) fn generated_chrome_for(&self, window_id: i64) -> bool {
+        self.chrome_generation.contains_key(&window_id)
+    }
+
     /// Record the fingerprint `window_id`'s `kind` row was rendered from, or
     /// that it had none (`None`: the row cannot be memoized).
     pub(crate) fn record_fingerprint(

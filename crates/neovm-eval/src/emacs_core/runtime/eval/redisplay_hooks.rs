@@ -1037,11 +1037,80 @@ impl Context {
     /// `redisplay_internal` retries from `retry:` before presenting the frame
     /// (`src/xdisp.c:17971-17973`).
     pub fn set_frame_garbaged(&mut self, frame: FrameId) {
+        let mut window_ids = Vec::new();
         if let Some(state) = self.frames.get_mut(frame) {
             state.garbaged = true;
+            window_ids = state.window_list();
+        }
+        // GNU `clear_garbaged_frames` (`src/xdisp.c:13700-13710`) clears the
+        // frame's current matrices and calls `fset_redisplay (f)`, so every
+        // window on the garbaged frame must re-generate its chrome on the next
+        // pass even if an earlier pass in this redisplay already ran layout.
+        for window_id in window_ids {
+            self.chrome_dirty.mark_window(window_id);
         }
         self.gnu_mark_frame_redisplay(frame);
         self.invalidate_redisplay();
+    }
+
+    /// GNU `prepare_menu_bars` (`src/xdisp.c:14265-14294`): whether the first
+    /// `gui_consider_frame_title` call site should evaluate `frame-title-format`
+    /// for `frame_id` before window layout.
+    pub fn prepare_menu_bars_wants_frame_title(&self, frame_id: FrameId) -> bool {
+        let Some(frame) = self.frames.get(frame_id) else {
+            return false;
+        };
+        if frame.effective_window_system().is_none() || frame.parent_frame.as_frame_id().is_some() {
+            return false;
+        }
+        let selected_window = frame.selected_window;
+        if gnu_redisplay_hooks_enabled() {
+            let state = &self.gnu_redisplay_hooks;
+            let all_windows =
+                state.windows != PendingScope::None || state.mode_lines != PendingScope::None;
+            if !all_windows {
+                return false;
+            }
+            let some_windows =
+                state.windows != PendingScope::All && state.mode_lines != PendingScope::All;
+            if !some_windows {
+                return true;
+            }
+            if state.redisplay_frames.contains(&frame_id)
+                || state.redisplay_windows.contains(&selected_window)
+                || state.mode_line_windows.contains(&selected_window)
+            {
+                return true;
+            }
+            let selected_buf_dirty = frame
+                .find_window(selected_window)
+                .and_then(Window::buffer_id)
+                .and_then(|buffer| self.edit.buffers.shared_text_root_id(buffer))
+                .is_some_and(|root| state.redisplay_text.contains(&root));
+            return selected_buf_dirty;
+        }
+        frame.redisplay_requested || self.chrome_dirty.is_dirty(selected_window)
+    }
+
+    /// GNU `redisplay_window` (`src/xdisp.c:20479-20495`): whether `frame_id`'s
+    /// selected window already requires `update_mode_line` before window layout
+    /// (for the second `gui_consider_frame_title` call site at `xdisp.c:21496,
+    /// 21550`, which also fires when `mode-line-format` is nil).
+    pub fn selected_window_wants_mode_line_update(&self, frame_id: FrameId) -> bool {
+        let Some(frame) = self.frames.get(frame_id) else {
+            return false;
+        };
+        let selected_window = frame.selected_window;
+        if self.chrome_dirty.is_dirty(selected_window) {
+            return true;
+        }
+        if gnu_redisplay_hooks_enabled() {
+            let state = &self.gnu_redisplay_hooks;
+            return state.windows == PendingScope::All
+                || state.mode_lines == PendingScope::All
+                || state.mode_line_windows.contains(&selected_window);
+        }
+        false
     }
 
     /// Clear `f->garbaged` for a single frame (GNU `src/xdisp.c:18003` after

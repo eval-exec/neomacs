@@ -81,9 +81,14 @@ impl PreparedPresentationTicket {
 pub struct PreparedFrameDisplay {
     ticket: PreparedPresentationTicket,
     state: SealedFramePresentation,
+    selected_window_chrome_generated: bool,
 }
 
 impl PreparedFrameDisplay {
+    pub fn selected_window_chrome_generated(&self) -> bool {
+        self.selected_window_chrome_generated
+    }
+
     pub fn into_submission(self) -> (PreparedPresentationTicket, SealedFramePresentation) {
         (self.ticket, self.state)
     }
@@ -710,9 +715,18 @@ impl RedisplayRuntime {
         // The whole attempt owns the engine by value; the authority publishes
         // only the completed seed/statistics. A second attempt while InPass
         // returns None (GNU's redisplaying_p no-op).
-        let attempt = self.with_engine(|engine| match purpose {
-            FrameLayoutPurpose::Redisplay => engine.redisplay_frame_attempt(evaluator, frame_id),
-            FrameLayoutPurpose::Snapshot => engine.snapshot_frame_attempt(evaluator, frame_id),
+        let (attempt, selected_window_chrome_generated) = self.with_engine(|engine| {
+            let attempt = match purpose {
+                FrameLayoutPurpose::Redisplay => {
+                    engine.redisplay_frame_attempt(evaluator, frame_id)
+                }
+                FrameLayoutPurpose::Snapshot => engine.snapshot_frame_attempt(evaluator, frame_id),
+            };
+            let selected_chrome = evaluator
+                .frame_manager()
+                .get(frame_id)
+                .is_some_and(|frame| engine.last_pass_generated_chrome_for(frame.selected_window));
+            (attempt, selected_chrome)
         })?;
 
         match attempt {
@@ -722,6 +736,7 @@ impl RedisplayRuntime {
                     presentation: PresentationId::new(state.presentation_id.get()),
                 },
                 state,
+                selected_window_chrome_generated,
             }),
             FrameLayoutAttempt::Aborted => None,
         }

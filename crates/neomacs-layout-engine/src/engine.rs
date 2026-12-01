@@ -2215,6 +2215,12 @@ impl LayoutEngine {
         }
     }
 
+    /// Whether `window` generated chrome (mode-line / header-line / tab-line)
+    /// during the most recent frame layout pass.
+    pub fn last_pass_generated_chrome_for(&self, window: neovm_core::window::WindowId) -> bool {
+        self.pass_records.generated_chrome_for(window.0 as i64)
+    }
+
     /// Run one renderer-facing redisplay attempt.
     pub fn redisplay_frame_attempt(
         &mut self,

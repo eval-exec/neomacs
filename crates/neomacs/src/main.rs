@@ -3968,21 +3968,44 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
     })
 }
 
+fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
+    let is_gui_frame = eval.frame_manager().get(frame_id).is_some_and(|frame| {
+        frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_none()
+    });
+    if !is_gui_frame {
+        return;
+    }
+    let title = frame_host_title(eval, frame_id);
+    if eval.has_mode_line_display_flow() {
+        return;
+    }
+    if let Some(host) = eval.display_host.as_mut() {
+        let _ = host.set_gui_frame_title(frame_id, title);
+    }
+}
+
+#[cfg(test)]
 fn sync_live_gui_frame_titles(eval: &mut Context) {
     let frame_ids = eval.frame_manager().frame_list();
     for frame_id in frame_ids {
-        let is_gui_frame = eval.frame_manager().get(frame_id).is_some_and(|frame| {
-            frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_none()
-        });
-        if !is_gui_frame {
-            continue;
-        }
-        let title = frame_host_title(eval, frame_id);
+        sync_gui_frame_title(eval, frame_id);
         if eval.has_mode_line_display_flow() {
             return;
         }
-        if let Some(host) = eval.display_host.as_mut() {
-            let _ = host.set_gui_frame_title(frame_id, title);
+    }
+}
+
+/// GNU `prepare_menu_bars` (`src/xdisp.c:14265-14294`): evaluate
+/// `frame-title-format` for eligible GUI frames before window layout.
+fn sync_prepare_menu_bars_gui_frame_titles(eval: &mut Context) {
+    let frame_ids = eval.frame_manager().frame_list();
+    for frame_id in frame_ids {
+        if !eval.prepare_menu_bars_wants_frame_title(frame_id) {
+            continue;
+        }
+        sync_gui_frame_title(eval, frame_id);
+        if eval.has_mode_line_display_flow() {
+            return;
         }
     }
 }
@@ -7528,8 +7551,10 @@ fn publish_gui_frame(
     evaluator.setup_thread_locals();
     sync_selected_gui_chrome_state(evaluator);
     if !throw_on_input_active(evaluator) {
-        // Title formatting may evaluate Lisp mode-line forms too.
-        sync_live_gui_frame_titles(evaluator);
+        // Call site 1 (GNU `prepare_menu_bars`, `src/xdisp.c:14265-14294`):
+        // update frame titles before window layout when `windows_or_buffers_changed`
+        // or `update_mode_lines` applies to the frame.
+        sync_prepare_menu_bars_gui_frame_titles(evaluator);
     }
     if evaluator.has_mode_line_display_flow() {
         return;
@@ -7545,32 +7570,49 @@ fn publish_gui_frame(
         .into_iter()
         .flat_map(|tree| tree.frames_bottom_to_top)
     {
-        note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
-        note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
-        // GNU xdisp.c:17971-17973: when toolkit toolbar/scrollbar realization
-        // garbages a frame during an active redisplay pass, abort before
-        // laying out and presenting ONLY while garbaged retry budget remains.
-        // Once the cap is reached, present every remaining frame and clear its
-        // garbaged flag (GNU xdisp.c:18003).
-        if evaluator.is_redisplay_pass_active()
-            && evaluator.garbaged_retry_budget_remaining() > 0
-            && evaluator.frame_garbaged(node.frame_id)
-        {
-            break;
-        }
+        let selected_mode_line_dirty_before =
+            evaluator.selected_window_wants_mode_line_update(node.frame_id);
+        // GNU `redisplay_window` runs `display_mode_lines` (`xdisp.c:21446`)
+        // before `update_frame_tool_bar` (`xdisp.c:21535`), scroll bars, and
+        // `gui_consider_frame_title` (`xdisp.c:21550`), and only checks
+        // `FRAME_GARBAGED_P` afterwards (`xdisp.c:17971`).
         let prepared = frame_layout::layout_frame_display_state(
             evaluator,
             node.frame_id,
             frame_layout::FrameLayoutPurpose::Redisplay,
         );
         if evaluator.has_mode_line_display_flow() {
+            if let Some(prepared) = prepared {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            }
             break;
         }
-        // GNU xdisp.c:17971-17973: a Lisp hook inside layout (e.g.
-        // `window-scroll-functions` calling `set-frame-size`) can also garbage
-        // the frame mid-pass. Abort before presenting while retry budget
-        // remains; once at the cap, present every remaining frame and clear
-        // `garbaged` (GNU xdisp.c:18003).
+        note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
+        note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
+        // Call site 2 (GNU `redisplay_window`, `src/xdisp.c:21496, 21550`):
+        // when the frame's selected window updated its mode line, consider the
+        // frame title after `display_mode_lines` and `update_frame_tool_bar`
+        // and before any `FRAME_GARBAGED_P` retry abort.
+        let update_mode_line = selected_mode_line_dirty_before
+            || prepared
+                .as_ref()
+                .is_some_and(|display| display.selected_window_chrome_generated());
+        if update_mode_line && !throw_on_input_active(evaluator) {
+            sync_gui_frame_title(evaluator, node.frame_id);
+        }
+        if evaluator.has_mode_line_display_flow() {
+            if let Some(prepared) = prepared {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            }
+            break;
+        }
+        // GNU xdisp.c:17971-17973: when toolkit toolbar/scrollbar realization
+        // or a Lisp hook inside layout garbages the frame mid-pass, discard the
+        // prepared frame and abort before presenting ONLY while garbaged retry
+        // budget remains. Once at the cap, present every remaining frame and
+        // clear `garbaged` (GNU xdisp.c:18003).
         if evaluator.is_redisplay_pass_active()
             && evaluator.garbaged_retry_budget_remaining() > 0
             && evaluator.frame_garbaged(node.frame_id)
