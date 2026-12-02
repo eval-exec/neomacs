@@ -36,19 +36,22 @@
     (setq-local cursor-type nil)
     (setq-local truncate-lines t)
     ;; Four failed-image rows with distinct foreground (hollow box outline)
-    ;; and background (interior fill) colors, each followed by a single marker char.
+    ;; and background (interior fill) colors, each followed by a space and a
+    ;; marker char so fonts whose marker glyph has a negative left bearing
+    ;; (or subpixel AA bleed into x = box_width - 1) cannot overwrite 1 px of
+    ;; the hollow box's right border.
     (insert (propertize "A" 'display missing-img
                         'face '(:foreground "#ff0000" :background "#00ff00"))
-            "X\n"
+            " X\n"
             (propertize "B" 'display margined-img
                         'face '(:foreground "#0000ff" :background "#ffff00"))
-            "Y\n"
+            " Y\n"
             (propertize "C" 'display sized-img
                         'face '(:foreground "#ff00ff" :background "#00ffff"))
-            "Z\n"
+            " Z\n"
             (propertize "D" 'display oob-img
                         'face '(:foreground "#ff8000" :background "#0080ff"))
-            "W\n")
+            " W\n")
     (goto-char (point-max))
     ;; Query image-size synchronously first so the failed decode settles on both editors.
     (let ((sz-missing (image-size missing-img t))
@@ -61,17 +64,17 @@
        (lambda ()
          (redisplay t)
          (let* ((wtps-missing (window-text-pixel-size nil 1 2))
-                (wtps-margined (window-text-pixel-size nil 4 5))
-                (wtps-sized (window-text-pixel-size nil 7 8))
-                (wtps-oob (window-text-pixel-size nil 10 11))
+                (wtps-margined (window-text-pixel-size nil 5 6))
+                (wtps-sized (window-text-pixel-size nil 9 10))
+                (wtps-oob (window-text-pixel-size nil 13 14))
                 (p1 (posn-x-y (posn-at-point 1)))
                 (p2 (posn-x-y (posn-at-point 2)))
-                (p4 (posn-x-y (posn-at-point 4)))
                 (p5 (posn-x-y (posn-at-point 5)))
-                (p7 (posn-x-y (posn-at-point 7)))
-                (p8 (posn-x-y (posn-at-point 8)))
+                (p6 (posn-x-y (posn-at-point 6)))
+                (p9 (posn-x-y (posn-at-point 9)))
                 (p10 (posn-x-y (posn-at-point 10)))
-                (p11 (posn-x-y (posn-at-point 11))))
+                (p13 (posn-x-y (posn-at-point 13)))
+                (p14 (posn-x-y (posn-at-point 14))))
            (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
              (insert
               (json-encode
@@ -88,9 +91,9 @@
                 (cons "wtps-sized" (list (car wtps-sized) (cdr wtps-sized)))
                 (cons "wtps-oob" (list (car wtps-oob) (cdr wtps-oob)))
                 (cons "adv-missing" (- (car p2) (car p1)))
-                (cons "adv-margined" (- (car p5) (car p4)))
-                (cons "adv-sized" (- (car p8) (car p7)))
-                (cons "adv-oob" (- (car p11) (car p10)))))))
+                (cons "adv-margined" (- (car p6) (car p5)))
+                (cons "adv-sized" (- (car p10) (car p9)))
+                (cons "adv-oob" (- (car p14) (car p13)))))))
            (when (getenv "NEOMACS_GNU_EXPORT_PNG")
              (let ((coding-system-for-write 'no-conversion))
                (with-temp-file (getenv "NEOMACS_GNU_EXPORT_PNG")
