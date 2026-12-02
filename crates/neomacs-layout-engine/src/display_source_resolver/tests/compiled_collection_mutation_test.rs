@@ -11,21 +11,12 @@ use neovm_core::emacs_core::jit::compile::{NativeRun, lower_leaf};
 #[test]
 fn gen0_compiled_face_plist_mutation_rebuilds_cached_realization() {
     // Nextest runs this regression in its own process. Test the default
-    // journal policy at GEN0, including when the outer suite selects GEN1.
+    // journal policy.
     let previous_journal = std::env::var_os("NEOVM_JIT_GEN0_COLLECTION_JOURNAL");
-    let previous_generational = std::env::var_os("NEOVM_GC_GENERATIONAL");
     unsafe {
         std::env::remove_var("NEOVM_JIT_GEN0_COLLECTION_JOURNAL");
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "0");
     }
     let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
-    unsafe {
-        if let Some(previous) = previous_generational {
-            std::env::set_var("NEOVM_GC_GENERATIONAL", previous);
-        } else {
-            std::env::remove_var("NEOVM_GC_GENERATIONAL");
-        }
-    }
     let value = Value::list(vec![Value::symbol(":height"), Value::fixnum(120)]);
     let roots = save_scratch_gc_roots();
     push_scratch_gc_root(value);

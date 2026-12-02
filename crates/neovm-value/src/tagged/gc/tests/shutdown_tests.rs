@@ -322,7 +322,6 @@ fn failed_generational_marker_retains_promotion_storage() {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     heap.generational.major_in_progress = true;
     let float = heap.alloc_float(12.5);
     let tx = stalled_mark(&mut heap);
@@ -454,9 +453,6 @@ fn young_loan_retention_heap(generation: YoungLoanRetentionGeneration) -> Tagged
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe {
-        heap.set_generational_enabled(matches!(generation, YoungLoanRetentionGeneration::Gen1))
-    };
     heap
 }
 
@@ -493,10 +489,7 @@ fn allocate_young_retention_graph(heap: &mut TaggedHeap, finalizers: &AtomicUsiz
 
 #[test]
 fn shutdown_rejects_current_and_registered_young_loans_before_teardown() {
-    for generation in [
-        YoungLoanRetentionGeneration::Gen0,
-        YoungLoanRetentionGeneration::Gen1,
-    ] {
+    for generation in [YoungLoanRetentionGeneration::Gen1] {
         for owner in [
             YoungLoanRetentionOwner::Current,
             YoungLoanRetentionOwner::Registered,
@@ -532,10 +525,7 @@ fn shutdown_rejects_current_and_registered_young_loans_before_teardown() {
 
 #[test]
 fn idle_drop_retains_backing_for_current_and_registered_young_loans_without_waiting() {
-    for generation in [
-        YoungLoanRetentionGeneration::Gen0,
-        YoungLoanRetentionGeneration::Gen1,
-    ] {
+    for generation in [YoungLoanRetentionGeneration::Gen1] {
         for owner in [
             YoungLoanRetentionOwner::Current,
             YoungLoanRetentionOwner::Registered,
@@ -566,10 +556,7 @@ fn idle_drop_retains_backing_for_current_and_registered_young_loans_without_wait
 
 #[test]
 fn young_loan_shutdown_preflight_precedes_disconnected_marker_finish() {
-    for generation in [
-        YoungLoanRetentionGeneration::Gen0,
-        YoungLoanRetentionGeneration::Gen1,
-    ] {
+    for generation in [YoungLoanRetentionGeneration::Gen1] {
         for owner in [
             YoungLoanRetentionOwner::Current,
             YoungLoanRetentionOwner::Registered,
@@ -600,10 +587,7 @@ fn young_loan_shutdown_preflight_precedes_disconnected_marker_finish() {
 
 #[test]
 fn shutdown_after_returned_young_loan_reclaims_normally() {
-    for generation in [
-        YoungLoanRetentionGeneration::Gen0,
-        YoungLoanRetentionGeneration::Gen1,
-    ] {
+    for generation in [YoungLoanRetentionGeneration::Gen1] {
         for owner in [
             YoungLoanRetentionOwner::Current,
             YoungLoanRetentionOwner::Registered,

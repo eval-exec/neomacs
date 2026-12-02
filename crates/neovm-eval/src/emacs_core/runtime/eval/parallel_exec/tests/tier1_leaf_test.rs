@@ -36,31 +36,6 @@ use neovm_value::value::{LambdaParams, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-struct Gen1ModePin {
-    previous: Option<std::ffi::OsString>,
-}
-
-impl Gen1ModePin {
-    fn new() -> Self {
-        let previous = std::env::var_os("NEOVM_GC_GENERATIONAL");
-        // SAFETY: `cargo nextest` executes one test per process; restored on drop.
-        unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "1") };
-        Self { previous }
-    }
-}
-
-impl Drop for Gen1ModePin {
-    fn drop(&mut self) {
-        // SAFETY: see `new`.
-        unsafe {
-            match self.previous.take() {
-                Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-                None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-            }
-        }
-    }
-}
-
 struct NoEscape;
 impl VmEscape for NoEscape {
     fn escape(
@@ -306,7 +281,6 @@ fn check_tier1_call<'era, 'owner>(
 #[test]
 fn e7p1_vm_exec_tier1_leaf_matches_serial_vm_and_falls_back_cleanly() {
     let _harness = crate::test_utils::unit_harness();
-    let _gen1 = Gen1ModePin::new();
 
     let mut serial_ctx = Context::new(crate::test_utils::unit_runtime());
     let immediate_samples = [
@@ -437,7 +411,7 @@ fn e7p1_vm_exec_tier1_leaf_matches_serial_vm_and_falls_back_cleanly() {
         |mut proof, _| {
             let frozen = take_legacy_roots_for_test(&mut proof).unwrap();
             let (collector, keeper) = proof.finish().unwrap();
-            let admitted = Gen1Admission::check(collector).unwrap();
+            let admitted = Gen1Admission::check(collector);
             let registry = NmjitCodeRegistry::new(&admitted);
 
             let mut compiled_leaves: HashMap<usize, (NmjitLeafId, ScalarProgram)> = HashMap::new();

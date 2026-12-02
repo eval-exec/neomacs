@@ -81,9 +81,6 @@ fn rebind<K: crate::tagged::gc::mutator_registration::EraKeeper>(
     stopped.check_world_roots(era.heap_identity()).unwrap();
     let mut slot = era.core.collector.try_borrow_mut().unwrap();
     let heap = slot.as_mut().unwrap().registration_heap_mut();
-    if !heap.tagged_heap_generational_enabled() {
-        return YoungCredit::Unchanged;
-    }
     // Verify the real captured inventory and promotion, not only report flags.
     heap.generational.verify = true;
     let mut from = legacy.state.try_lock().unwrap();
@@ -140,9 +137,6 @@ pub(super) fn exercise<K, W>(
         let report = era.collect_stopped_minor(&mut stopped, world_roots);
         match &report {
             Ok(_) => {}
-            Err(MinorCollectionError::GenerationalDisabled) => {
-                stopped.trace(|_, _| Ok(())).unwrap();
-            }
             Err(MinorCollectionError::Collection(error)) => {
                 panic!("minor adapter unexpected refusal: {error:?}")
             }
@@ -215,13 +209,6 @@ pub(super) fn exercise<K, W>(
                     report.epoch, report.cycle, report.frozen_owners, after.1
                 );
                 receipts.push(report);
-            }
-            Err(MinorCollectionError::GenerationalDisabled) => {
-                assert_eq!(
-                    after, before,
-                    "GEN0 refusal changes no cycle or known graph age"
-                );
-                eprintln!("P3SYM_C6_MINOR_ADAPTER_REFUSAL GenerationalDisabled");
             }
             Err(MinorCollectionError::Collection(error)) => {
                 panic!("unexpected minor result after cleanup: {error:?}")

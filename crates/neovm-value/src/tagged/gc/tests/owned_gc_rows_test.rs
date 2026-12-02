@@ -108,12 +108,11 @@ fn assert_runtime_rows(rows: GcObjectCounts) {
 
 #[test]
 fn owned_gc_rows_exclude_mapped_and_loader_image_residents() {
-    for generational in [false, true] {
+    for generational in [true] {
         for deferred in [false, true] {
             let mut mapped = MappedFixture::new();
             let mut raw = TaggedHeap::new();
             // SAFETY: construction precedes publication or another heap view.
-            unsafe { raw.set_generational_enabled(generational) };
             let mut heap = TestHeap::from_heap(raw);
             let mapped_values = mapped.register(&mut heap);
             let image_string = heap.alloc_string(LispString::from_utf8(&"i".repeat(777)));

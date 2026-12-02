@@ -299,12 +299,9 @@ pub(super) fn a6_ht_b7_make_copy_collect_resume_and_reclaim<H: HostParts>(host: 
                                 // obligation for this cycle, then drains it.
                                 // Its empty payload no longer keeps the graph.
                                 // SAFETY: `slots[1]` is that captured shell word.
-                                assert_eq!(
-                                    heap.owns_heap_value_for_test(unsafe {
-                                        TaggedValue::from_bits(snap.slots[1])
-                                    }),
-                                    heap.tagged_heap_generational_enabled()
-                                );
+                                assert!(heap.owns_heap_value_for_test(unsafe {
+                                    TaggedValue::from_bits(snap.slots[1])
+                                }));
                             }
                         });
                     },

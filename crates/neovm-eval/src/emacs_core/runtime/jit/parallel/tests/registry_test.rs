@@ -32,35 +32,9 @@ fn retry_busy_registry(
     op()
 }
 
-struct Gen1ModePin {
-    previous: Option<std::ffi::OsString>,
-}
-
-impl Gen1ModePin {
-    fn new() -> Self {
-        let previous = std::env::var_os("NEOVM_GC_GENERATIONAL");
-        // SAFETY: `cargo nextest` executes one test per process; restored on drop.
-        unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "1") };
-        Self { previous }
-    }
-}
-
-impl Drop for Gen1ModePin {
-    fn drop(&mut self) {
-        // SAFETY: see `new`.
-        unsafe {
-            match self.previous.take() {
-                Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-                None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-            }
-        }
-    }
-}
-
 #[test]
 fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_reclaim() {
     let _harness = crate::test_utils::unit_harness();
-    let _gen1 = Gen1ModePin::new();
     let outcome = Context::try_with_test_symbol_backing_init_era(
         PlainSymbolBacking::Unprojected,
         |obarray, id| {
@@ -69,16 +43,7 @@ fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_re
         |mut proof, id| {
             let frozen = take_legacy_roots_for_test(&mut proof).expect("rooted setup evidence");
             let (collector, keeper) = proof.finish().expect("setup return");
-            let admitted = match Gen1Admission::check(collector) {
-                Ok(admitted) => admitted,
-                Err(failure) => {
-                    let (reason, collector) = failure.into_parts();
-                    drop(collector);
-                    drop(frozen);
-                    drop(keeper);
-                    panic!("GEN1 required: {reason:?}");
-                }
-            };
+            let admitted = Gen1Admission::check(collector);
 
             let registry = Arc::new(NmjitCodeRegistry::new(&admitted));
             let c1 = registry.compile_scalar(
@@ -398,14 +363,13 @@ fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_re
 #[test]
 fn e7p1_nmjit_registry_refuses_wrong_heap_busy_and_retains_on_poison() {
     let _harness = crate::test_utils::unit_harness();
-    let _gen1 = Gen1ModePin::new();
     Context::try_with_test_symbol_backing_init_era(
         PlainSymbolBacking::Unprojected,
         |_, _| {},
         |mut proof_a, _| {
             let frozen_a = take_legacy_roots_for_test(&mut proof_a).unwrap();
             let (collector_a, keeper_a) = proof_a.finish().unwrap();
-            let admitted_a = Gen1Admission::check(collector_a).unwrap();
+            let admitted_a = Gen1Admission::check(collector_a);
             let registry_a = NmjitCodeRegistry::new(&admitted_a);
             let compiled_a = if cfg!(feature = "jit") {
                 let id1 = registry_a
@@ -427,7 +391,7 @@ fn e7p1_nmjit_registry_refuses_wrong_heap_busy_and_retains_on_poison() {
                 |mut proof_b, _| {
                     let frozen_b = take_legacy_roots_for_test(&mut proof_b).unwrap();
                     let (collector_b, keeper_b) = proof_b.finish().unwrap();
-                    let admitted_b = Gen1Admission::check(collector_b).unwrap();
+                    let admitted_b = Gen1Admission::check(collector_b);
                     assert!(matches!(
                         registry_a.compile_scalar(&admitted_b, ScalarProgram::Argument),
                         Err(NmjitRegistryError::WrongHeap)

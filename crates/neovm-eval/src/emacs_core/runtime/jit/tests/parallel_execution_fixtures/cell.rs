@@ -15,39 +15,11 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::world::{ParallelHeapEraWorldExt, WorldEra};
 use neovm_value::intern::intern;
 use neovm_value::tagged::gc::{
-    Gen1Admission, Gen1AdmissionError, OwnerRootSlot, ParallelExecutionAdmission,
-    PlainSymbolBacking, RegistrationError, RunAccess, SymbolHandle,
+    Gen1Admission, OwnerRootSlot, ParallelExecutionAdmission, PlainSymbolBacking,
+    RegistrationError, RunAccess, SymbolHandle,
 };
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::test_support::authority::{nil_root_for_test, take_legacy_roots_for_test};
-
-/// Pin the GEN1 heap mode for the fixture's minimal World and restore the
-/// ambient setting on drop.
-struct Gen1ModePin {
-    previous: Option<std::ffi::OsString>,
-}
-
-impl Gen1ModePin {
-    fn new() -> Self {
-        let previous = std::env::var_os("NEOVM_GC_GENERATIONAL");
-        // SAFETY: the lib-test target executes one test per process, and the
-        // ambient value is restored before the test returns.
-        unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "1") };
-        Self { previous }
-    }
-}
-
-impl Drop for Gen1ModePin {
-    fn drop(&mut self) {
-        // SAFETY: single-threaded test process; see `new`.
-        unsafe {
-            match self.previous.take() {
-                Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-                None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-            }
-        }
-    }
-}
 
 /// The seeded symbol state for [`with_test_prepared_cell_execution`].
 #[derive(Clone, Copy, Debug)]
@@ -77,7 +49,6 @@ pub(crate) fn with_test_prepared_cell_execution<P>(
         &SymbolHandle,
     ),
 ) -> FixtureReceipt {
-    let _gen1 = Gen1ModePin::new();
     let outcome = Context::try_with_test_symbol_backing_init_era(
         backing,
         |obarray, id| match seed {
@@ -110,17 +81,7 @@ pub(crate) fn with_test_prepared_cell_execution<P>(
         |mut proof, id| {
             let frozen = take_legacy_roots_for_test(&mut proof).expect("rooted setup evidence");
             let (collector, keeper) = proof.finish().expect("small setup return");
-            let admitted = match Gen1Admission::check(collector) {
-                Ok(admitted) => admitted,
-                Err(failure) => {
-                    let (reason, collector) = failure.into_parts();
-                    drop(collector);
-                    drop(frozen);
-                    drop(keeper);
-                    assert_eq!(reason, Gen1AdmissionError::GenerationalRequired);
-                    panic!("the execution fixture requires the GEN1 heap");
-                }
-            };
+            let admitted = Gen1Admission::check(collector);
             let prepared = prepare(&admitted);
             let era = WorldEra::admit_rooted(admitted, keeper, frozen).unwrap_or_else(|failure| {
                 let (reason, collector, keeper) = failure.into_parts();

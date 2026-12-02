@@ -178,10 +178,9 @@ fn non_generational_context() -> Context {
     // specifically require concurrent marking rather than a deferred minor.
     // SAFETY: nextest isolates this test process; configuration precedes
     // Context construction and every runtime worker or environment reader.
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "0") };
+    unsafe { std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", "0") };
     let mut ctx = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut ctx, false);
-    assert!(!ctx.tagged_heap().tagged_heap_generational_enabled());
     assert!(!ctx.gc_stress_for_test());
     ctx
 }
@@ -440,7 +439,6 @@ impl WarmRegexCaches {
 
 fn start_public_concurrent_cycle(ctx: &mut Context) {
     // The completed bootstrap makes the public safe-point path concurrent.
-    assert!(!ctx.tagged_heap().tagged_heap_generational_enabled());
     assert!(ctx.tagged_heap().should_run_concurrent());
     for i in 0..20_000u64 {
         // SAFETY: test-only owner-thread heap setup through the non-swappable mutable accessor contract; the view is used in place for allocation/policy and is never swapped or moved across Worlds.

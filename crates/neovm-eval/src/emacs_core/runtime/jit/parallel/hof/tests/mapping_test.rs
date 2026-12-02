@@ -393,7 +393,7 @@ fn nmjit_n4_hof_fixture_noop_and_unwind_teardown() {
     });
     match receipt {
         ExecutionFixtureReceipt::Gen1Completed => assert!(result.is_err()),
-        ExecutionFixtureReceipt::Gen0Refused | ExecutionFixtureReceipt::TelemetryRefused => {
+        ExecutionFixtureReceipt::TelemetryRefused => {
             assert!(result.is_ok())
         }
     }

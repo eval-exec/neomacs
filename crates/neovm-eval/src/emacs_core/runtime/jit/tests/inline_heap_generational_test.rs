@@ -11,39 +11,11 @@ use neovm_value::intern::intern;
 use neovm_value::symbol::{LispBufferLocalValue, SymbolRedirect};
 use neovm_value::value::LambdaParams;
 
-fn context(generational: bool) -> Context {
-    // Nextest runs each test in a separate process. Select the constructor
-    // knob before creating the heap, and restore the environment afterward:
-    // compilation must read this heap's immutable setting, not the environment.
-    struct RestoreKnob(Option<std::ffi::OsString>);
-    impl Drop for RestoreKnob {
-        fn drop(&mut self) {
-            unsafe {
-                match self.0.take() {
-                    Some(previous) => std::env::set_var("NEOVM_GC_GENERATIONAL", previous),
-                    None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-                }
-            }
-        }
-    }
+fn context(_generational: bool) -> Context {
     crate::test_utils::init_test_tracing();
-    let mut context = {
-        let _restore = RestoreKnob(std::env::var_os("NEOVM_GC_GENERATIONAL"));
-        unsafe {
-            if generational {
-                std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
-            } else {
-                std::env::set_var("NEOVM_GC_GENERATIONAL", "0");
-            }
-        }
-        Context::new(crate::test_utils::unit_runtime())
-    };
+    let mut context = Context::new(crate::test_utils::unit_runtime());
     context.gc_stress = false;
     context.tagged_heap.set_gc_threshold(usize::MAX);
-    assert_eq!(
-        context.tagged_heap.tagged_heap_generational_enabled(),
-        generational
-    );
     context.gc_collect_exact();
     context
 }
@@ -109,31 +81,10 @@ fn heapless_runtime_lowering_does_not_install_a_fallback_heap() {
     neovm_value::tagged::gc::set_tagged_heap(&mut heap);
     // SAFETY: standalone bare `TaggedHeap` test fixture cleared to exercise null-heap store.
     unsafe { neovm_value::tagged::gc::clear_tagged_heap_if_installed(&heap) };
-    // Each store reaches RtCtx's lazy generational-mode capture. With no
-    // installed heap it must choose the legacy gate without creating one.
     for op in [Op::Setcar, Op::Setcdr] {
-        #[cfg(debug_assertions)]
-        let before = neovm_value::tagged::gc::heap_generational_mode_reads_for_test();
-        #[cfg(debug_assertions)]
-        let gates_before = super::heap_inline::GENERATIONAL_CARD_MARKS_EMITTED
-            .load(std::sync::atomic::Ordering::Relaxed);
         let leaf = lower_leaf(&[Op::StackRef(1), Op::StackRef(1), op, Op::Return], &[], 2)
-            .expect("heapless store lowering preserves the legacy shape");
+            .expect("heapless store lowering succeeds");
         assert!(leaf.needs_vmctx, "the heap-store gate must be emitted");
-        #[cfg(debug_assertions)]
-        {
-            assert_eq!(
-                neovm_value::tagged::gc::heap_generational_mode_reads_for_test(),
-                before + 1,
-                "the store gate must query the heapless generational mode"
-            );
-            assert_eq!(
-                super::heap_inline::GENERATIONAL_CARD_MARKS_EMITTED
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                gates_before,
-                "heapless lowering must select the legacy store gate"
-            );
-        }
         assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
         assert_eq!(
             neovm_value::tagged::gc::current_tagged_heap_identity(),
@@ -154,16 +105,10 @@ fn pure_runtime_lowering_does_not_read_an_owner_dropped_context_heap() {
         neovm_value::tagged::gc::current_tagged_heap_identity(),
         None
     );
-    let before = neovm_value::tagged::gc::heap_generational_mode_reads_for_test();
     let leaf = lower_leaf(&[Op::Constant(0), Op::Length, Op::Return], &[Value::NIL], 0);
-    let after = neovm_value::tagged::gc::heap_generational_mode_reads_for_test();
     assert!(
         leaf.is_ok(),
         "pure runtime lowering remains heap-independent"
-    );
-    assert_eq!(
-        after, before,
-        "pure lowering must not query the dropped heap"
     );
     assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
 }
@@ -320,29 +265,6 @@ fn bare_uninterned_symbol_store_marks_the_owner_card_before_a_minor() {
             .eval_str("(gethash (car u34-inline-owner) u34-inline-weak)")
             .expect("weak key survives major"),
         Value::make_int(19),
-    );
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn legacy_cons_store_compilation_emits_no_generational_test() {
-    use std::sync::atomic::Ordering;
-    let mut context = context(false);
-    let before = super::heap_inline::GENERATIONAL_CARD_MARKS_EMITTED.load(Ordering::Relaxed);
-    for op in [Op::Setcar, Op::Setcdr] {
-        let leaf = compile_bytecode_function(&store_function(op)).expect("legacy store compiles");
-        let roots = context.save_specpdl_roots();
-        let owner = Value::cons(Value::NIL, Value::NIL);
-        context.push_specpdl_root(owner);
-        assert_eq!(
-            native(&mut context, &leaf, &[owner, Value::make_int(8)]),
-            Value::make_int(8)
-        );
-        context.restore_specpdl_roots(roots);
-    }
-    assert_eq!(
-        super::heap_inline::GENERATIONAL_CARD_MARKS_EMITTED.load(Ordering::Relaxed),
-        before
     );
 }
 
@@ -551,18 +473,6 @@ mod gen0_observed_collection_revision;
 #[path = "string_observed_capacity_test.rs"]
 mod string_observed_capacity;
 
-#[cfg(test)]
-#[path = "gen0_observed_multi_unbind_test.rs"]
-mod gen0_observed_multi_unbind;
-
-#[cfg(test)]
-#[path = "gen0_observed_blv_cold_capture_test.rs"]
-mod gen0_observed_blv_cold_capture;
-
-#[cfg(test)]
-#[path = "gen0_observed_interior_gap.rs"]
-mod gen0_observed_interior_gap;
-
 /// `(lambda (owner x) BODY)` through the optimizing tier, with its CLIF.
 /// Threading: the forced tier selection is compiler configuration owned by
 /// this test thread and restored on drop; the leaf belongs to the caller.
@@ -731,83 +641,76 @@ fn gen1_optimized_heap_value_stores_remember_their_young_children() {
 /// A proven fixnum makes no old-to-young edge, so GEN1 emits no card mark
 /// for it. The store still overwrites a reference a concurrent mark may
 /// need: the shared owner window must send it to the shim, which logs the old
-/// car as the SATB pre-image. GEN0 compiles the same leaf without the fact.
+/// car as the SATB pre-image.
 #[test]
 fn proven_fixnum_store_logs_its_pointer_pre_image_during_a_concurrent_mark() {
-    for generational in [false, true] {
-        let mut context = context(generational);
-        let (leaf, _) = opt_store_leaf(vec![
-            Op::StackRef(1),
-            Op::StackRef(1),
-            Op::Add1,
-            Op::Setcar,
-            Op::Return,
-        ]);
-        let owner = Value::cons(Value::NIL, Value::NIL);
-        context.assign("u34-satb-owner", owner);
-        let old = context.eval_str("(list 'old)").expect("old child");
-        neovm_value::tagged::mutate::set_cons_car(owner, old);
-        context.gc_collect_exact();
-        assert_eq!(
-            context.tagged_heap.value_is_old_for_test(owner),
-            generational
-        );
-        assert_eq!(owner.cons_car(), old);
+    let mut context = context(true);
+    let (leaf, _) = opt_store_leaf(vec![
+        Op::StackRef(1),
+        Op::StackRef(1),
+        Op::Add1,
+        Op::Setcar,
+        Op::Return,
+    ]);
+    let owner = Value::cons(Value::NIL, Value::NIL);
+    context.assign("u34-satb-owner", owner);
+    let old = context.eval_str("(list 'old)").expect("old child");
+    neovm_value::tagged::mutate::set_cons_car(owner, old);
+    context.gc_collect_exact();
+    assert!(context.tagged_heap.value_is_old_for_test(owner));
+    assert_eq!(owner.cons_car(), old);
 
-        // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
-        unsafe {
-            neovm_value::test_support::authority::set_concurrent_active_for_test(
-                &mut *context.tagged_heap,
-                true,
-            );
-        };
-        let before = cons_shims();
-        assert_eq!(
-            native(&mut context, &leaf, &[owner, Value::make_int(6)]),
-            Value::make_int(7)
+    // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
+    unsafe {
+        neovm_value::test_support::authority::set_concurrent_active_for_test(
+            &mut *context.tagged_heap,
+            true,
         );
-        let logged = unsafe {
+    };
+    let before = cons_shims();
+    assert_eq!(
+        native(&mut context, &leaf, &[owner, Value::make_int(6)]),
+        Value::make_int(7)
+    );
+    let logged = unsafe {
+        // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
+        neovm_value::test_support::authority::take_satb_shared_for_test(&mut *context.tagged_heap)
+    };
+    // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
+    unsafe {
+        neovm_value::test_support::authority::set_concurrent_active_for_test(
+            &mut *context.tagged_heap,
+            false,
+        );
+    };
+    assert_eq!(
+        cons_shims() - before,
+        1,
+        "a mark sends the store to the shim"
+    );
+    assert!(
+        logged.iter().any(|value| value.bits() == old.bits()),
+        "the overwritten car is logged: {logged:?}"
+    );
+    assert_eq!(owner.cons_car(), Value::make_int(7));
+
+    let before = cons_shims();
+    assert_eq!(
+        native(&mut context, &leaf, &[owner, Value::make_int(8)]),
+        Value::make_int(9)
+    );
+    assert_eq!(
+        cons_shims(),
+        before,
+        "outside a mark the store stays inline"
+    );
+    assert!(
+        unsafe {
             // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
             neovm_value::test_support::authority::take_satb_shared_for_test(
                 &mut *context.tagged_heap,
             )
-        };
-        // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
-        unsafe {
-            neovm_value::test_support::authority::set_concurrent_active_for_test(
-                &mut *context.tagged_heap,
-                false,
-            );
-        };
-        assert_eq!(
-            cons_shims() - before,
-            1,
-            "a mark sends the store to the shim"
-        );
-        assert!(
-            logged.iter().any(|value| value.bits() == old.bits()),
-            "generational={generational}: the overwritten car is logged: {logged:?}"
-        );
-        assert_eq!(owner.cons_car(), Value::make_int(7));
-
-        let before = cons_shims();
-        assert_eq!(
-            native(&mut context, &leaf, &[owner, Value::make_int(8)]),
-            Value::make_int(9)
-        );
-        assert_eq!(
-            cons_shims(),
-            before,
-            "outside a mark the store stays inline"
-        );
-        assert!(
-            unsafe {
-                // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
-                neovm_value::test_support::authority::take_satb_shared_for_test(
-                    &mut *context.tagged_heap,
-                )
-            }
-            .is_empty()
-        );
-    }
+        }
+        .is_empty()
+    );
 }

@@ -3,3 +3,9 @@ error: cannot construct `Gen1Admission<'_>` with struct literal syntax due to pr
   |
 4 |     Gen1Admission {}
   |     ^^^^^^^^^^^^^
+  |
+help: you might have meant to use the `check` associated function
+  |
+4 -     Gen1Admission {}
+4 +     Gen1Admission::check(_)
+  |

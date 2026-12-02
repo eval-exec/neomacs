@@ -204,20 +204,11 @@ impl TaggedHeap {
         self.sweep_noncons_pending = self.all_objects;
         self.all_objects = std::ptr::null_mut();
         self.sweep_cons_cursor = 0;
-        if self.generational.enabled {
-            // Promotion atomically handed off and withheld this frozen work.
-            self.sweep_cons_end = self.cons_allocator.sweep_len();
-            // Both terms are post-promotion counts. Old-only unvisited blocks
-            // contribute live cells without a count_old/full sweep traversal.
-            self.sweep_cons_live_cells = self.cons_allocator.sweep_unvisited_old_cells();
-        } else {
-            // SAFETY: collector owns this stopped extent with regions closed
-            // and marker joined; GEN0 still sweeps every cons block.
-            unsafe { self.cons_allocator.stopped_world() }
-                .withhold(self.cons_blocks.iter().map(ConsBlockBase::of));
-            self.sweep_cons_end = self.cons_blocks.len();
-            self.sweep_cons_live_cells = 0;
-        }
+        // Promotion atomically handed off and withheld this frozen work.
+        self.sweep_cons_end = self.cons_allocator.sweep_len();
+        // Both terms are post-promotion counts. Old-only unvisited blocks
+        // contribute live cells without a count_old/full sweep traversal.
+        self.sweep_cons_live_cells = self.cons_allocator.sweep_unvisited_old_cells();
         // Object arena pages are swept in place behind these cursors (no
         // detached list exists for them; the bitmap is re-read per slice),
         // up to the pages that exist now.
@@ -353,38 +344,22 @@ impl TaggedHeap {
         // -- cons: reclaim up to `budget` blocks (each ~64KB of cells) --
         let mut swept_blocks = 0usize;
         while swept_blocks < budget && self.sweep_cons_cursor < self.sweep_cons_end {
-            let idx = if self.generational.enabled {
-                let base = self.cons_allocator.sweep_base_at(self.sweep_cons_cursor);
-                self.cons_block_index_by_base[&base.addr()]
-            } else {
-                self.sweep_cons_cursor
-            };
+            let base = self.cons_allocator.sweep_base_at(self.sweep_cons_cursor);
+            let idx = self.cons_block_index_by_base[&base.addr()];
             let mut head = std::ptr::null_mut();
-            let live = if self.generational.enabled {
-                self.cons_blocks[idx].sweep_generational(&mut head)
-            } else {
-                self.cons_blocks[idx].sweep(&mut head)
-            };
+            let live = self.cons_blocks[idx].sweep_generational(&mut head);
             // SAFETY: this block's sweep just rebuilt its exact dead-cell list;
             // its storage stays heap-owned and publication follows rebuilding.
             unsafe {
-                if self.generational.enabled {
-                    if self.generational.verify {
-                        self.cons_allocator.publish_generational_verified(
-                            &self.cons_blocks[idx],
-                            head,
-                            live,
-                        );
-                    } else {
-                        self.cons_allocator.publish_generational(
-                            &self.cons_blocks[idx],
-                            head,
-                            live,
-                        );
-                    }
+                if self.generational.verify {
+                    self.cons_allocator.publish_generational_verified(
+                        &self.cons_blocks[idx],
+                        head,
+                        live,
+                    );
                 } else {
                     self.cons_allocator
-                        .publish(&self.cons_blocks[idx], head, live);
+                        .publish_generational(&self.cons_blocks[idx], head, live);
                 }
             }
             self.sweep_cons_live_cells += live;
@@ -566,20 +541,13 @@ impl TaggedHeap {
         );
         // I1 (`sweep_in_progress` clears below) and I2 (the recount).
         self.close_alloc_regions();
-        if self.generational.enabled {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                // SAFETY: finish has closed all regions in this stopped extent.
-                // Keep this mutation before recount consumes CURRENT work.
-                unsafe { self.cons_allocator.stopped_world() }.apply_late_clear_mutation_for_test();
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            // SAFETY: finish has closed all regions in this stopped extent.
+            // Keep this mutation before recount consumes CURRENT work.
+            unsafe { self.cons_allocator.stopped_world() }.apply_late_clear_mutation_for_test();
         }
-        let recount: usize = if self.generational.enabled {
-            self.cons_recount_from_sweep()
-        } else {
-            // GEN0 keeps its existing full-heap recount and release path.
-            self.cons_blocks.iter().map(ConsBlock::count_marked).sum()
-        };
+        let recount: usize = self.cons_recount_from_sweep();
         // allocated_count carries the tracked cons live count; replace it with
         // the true recount (delta may be negative -> use checked sub).
         if recount >= self.cons_live_count {
@@ -595,12 +563,8 @@ impl TaggedHeap {
         }
         self.cons_live_count = recount;
 
-        let _released_cons_blocks = if self.generational.enabled {
-            let candidates = self.cons_allocator.take_empty_candidates();
-            self.release_empty_cons_candidates(candidates)
-        } else {
-            self.release_empty_cons_blocks()
-        };
+        let candidates = self.cons_allocator.take_empty_candidates();
+        let _released_cons_blocks = self.release_empty_cons_candidates(candidates);
         let _released_object_pages = self.release_empty_object_pages();
 
         if self.generational.major_in_progress {
@@ -657,9 +621,7 @@ impl TaggedHeap {
         // ABA-safe per-cycle discipline shared with the SATB sets; see the note
         // in `begin_collection` and `complete_collection`.
         self.trace_region_stats();
-        if self.generational.enabled {
-            self.finish_generation_pacing();
-        }
+        self.finish_generation_pacing();
         #[cfg(feature = "gc-memory-telemetry")]
         memory_telemetry::observe(self, memory_telemetry::Phase::SweepComplete);
         self.sweep_in_progress = false;
@@ -1299,14 +1261,10 @@ impl TaggedHeap {
             !self.has_unfinished_concurrent_mark(),
             "sweep_cons cannot reclaim while a concurrent mark is unfinished"
         );
-        if self.generational.enabled && self.is_minor_collection() {
+        if self.is_minor_collection() {
             return self.sweep_minor_cons();
         }
-        if self.generational.enabled {
-            self.sweep_cons_in_generation::<true>()
-        } else {
-            self.sweep_cons_in_generation::<false>()
-        }
+        self.sweep_major_cons()
     }
 
     fn sweep_minor_cons(&mut self) -> usize {
@@ -1341,21 +1299,14 @@ impl TaggedHeap {
         new_live.saturating_mul(size_of::<ConsCell>())
     }
 
-    // Select once for the whole sweep, rather than checking the generation
-    // knob in each block's retain closure.
-    fn sweep_cons_in_generation<const GENERATIONAL: bool>(&mut self) -> usize {
+    fn sweep_major_cons(&mut self) -> usize {
         // Collector code never sees an open allocation region
         // (`alloc_region.rs`, invariant I2).
         self.close_alloc_regions();
         let old_live = self.cons_live_count;
         let mut new_live = 0;
         let mut released = 0usize;
-        if !GENERATIONAL {
-            // SAFETY: GEN0's stopped full sweep owns every closed region.
-            unsafe { self.cons_allocator.stopped_world() }
-                .withhold(self.cons_blocks.iter().map(ConsBlockBase::of));
-        }
-        let verify_generational = GENERATIONAL && self.generational.verify;
+        let verify_generational = self.generational.verify;
 
         // Like GNU's `sweep_conses`, decide each block's fate in this pass.
         // Its private free list is published only for a retained block; an
@@ -1366,87 +1317,64 @@ impl TaggedHeap {
         // a full collection, and the second pass also rebuilt the whole
         // base-address registry. That mattered little while batch runs
         // collected zero times; it is on the critical path as soon as they do.
-        let mut sweep_blocks =
-            |heap: &mut Self, proof: Option<&scan_contract::StoppedMutatorsProof>| {
-                let Self {
-                    cons_blocks,
-                    cons_allocator,
-                    census,
-                    chunk_map,
-                    _satb_layout_reserve,
-                    ..
-                } = heap;
-                let mut logs = proof.map(|proof| {
-                    super::young_registry::StoppedYoungLogs::new(_satb_layout_reserve, proof)
-                        .expect("eager sweep returned every young-only loan")
-                });
-                cons_blocks.retain_mut(|block| {
-                    let mut head = std::ptr::null_mut();
-                    let live = if GENERATIONAL {
-                        block.sweep_generational(&mut head)
-                    } else {
-                        block.sweep(&mut head)
-                    };
-                    if live == 0 {
-                        if GENERATIONAL {
-                            // SAFETY: exact rebuilt list in retained owned storage;
-                            // no mutator runs before immediate unregister/drop.
-                            unsafe {
-                                if verify_generational {
-                                    cons_allocator.publish_generational_verified(block, head, live);
-                                } else {
-                                    cons_allocator.publish_generational(block, head, live);
-                                }
-                            }
-                        }
-                        // Unregister before storage is released: no available list
-                        // may name cells in a dropped block.
-                        if GENERATIONAL {
-                            // SAFETY: storage is still owned through canonical unlink.
-                            unsafe { cons_allocator.stopped_world() }
-                                .unregister(
-                                    ConsBlockBase::of(block),
-                                    logs.as_mut().expect("GEN1 stopped logs"),
-                                )
-                                .expect("released block uses this heap canonical registry");
+        let mut sweep_blocks = |heap: &mut Self, proof: &scan_contract::StoppedMutatorsProof| {
+            let Self {
+                cons_blocks,
+                cons_allocator,
+                census,
+                chunk_map,
+                _satb_layout_reserve,
+                ..
+            } = heap;
+            let mut logs =
+                super::young_registry::StoppedYoungLogs::new(_satb_layout_reserve, proof)
+                    .expect("eager sweep returned every young-only loan");
+            cons_blocks.retain_mut(|block| {
+                let mut head = std::ptr::null_mut();
+                let live = block.sweep_generational(&mut head);
+                if live == 0 {
+                    // SAFETY: exact rebuilt list in retained owned storage;
+                    // no mutator runs before immediate unregister/drop.
+                    unsafe {
+                        if verify_generational {
+                            cons_allocator.publish_generational_verified(block, head, live);
                         } else {
-                            cons_allocator.unregister(ConsBlockBase::of(block));
+                            cons_allocator.publish_generational(block, head, live);
                         }
-                        released += 1;
-                        if let Some(census) = census.as_deref_mut() {
-                            census.forget_cons_block(block.base_addr());
-                        }
-                        if let Some(map) = chunk_map.as_deref() {
-                            map.set(block.base_addr(), ChunkEntry::NONE);
-                        }
-                        false
-                    } else {
-                        // SAFETY: regions are closed and this stopped sweep just
-                        // rebuilt exactly the dead cells of a retained owned block.
-                        unsafe {
-                            if GENERATIONAL {
-                                if verify_generational {
-                                    cons_allocator.publish_generational_verified(block, head, live);
-                                } else {
-                                    cons_allocator.publish_generational(block, head, live);
-                                }
-                            } else {
-                                cons_allocator.publish(block, head, live);
-                            }
-                        };
-                        new_live += live;
-                        true
                     }
-                });
-            };
-        if GENERATIONAL {
-            // SAFETY: the eager collector retains the existing closed extent.
-            unsafe { scan_contract::SingleMutatorWorld::from_heap(self) }
-                .with_stopped_heap(|heap, proof| sweep_blocks(heap, Some(proof)))
-                .expect("eager sweep requires every young-only loan returned");
-        } else {
-            sweep_blocks(self, None);
-        }
+                    // Unregister before storage is released: no available list
+                    // may name cells in a dropped block.
+                    // SAFETY: storage is still owned through canonical unlink.
+                    unsafe { cons_allocator.stopped_world() }
+                        .unregister(ConsBlockBase::of(block), &mut logs)
+                        .expect("released block uses this heap canonical registry");
+                    released += 1;
+                    if let Some(census) = census.as_deref_mut() {
+                        census.forget_cons_block(block.base_addr());
+                    }
+                    if let Some(map) = chunk_map.as_deref() {
+                        map.set(block.base_addr(), ChunkEntry::NONE);
+                    }
+                    false
+                } else {
+                    // SAFETY: regions are closed and this stopped sweep just
+                    // rebuilt exactly the dead cells of a retained owned block.
+                    unsafe {
+                        if verify_generational {
+                            cons_allocator.publish_generational_verified(block, head, live);
+                        } else {
+                            cons_allocator.publish_generational(block, head, live);
+                        }
+                    };
+                    new_live += live;
+                    true
+                }
+            });
+        };
+        // SAFETY: the eager collector retains the existing closed extent.
+        unsafe { scan_contract::SingleMutatorWorld::from_heap(self) }
+            .with_stopped_heap(|heap, proof| sweep_blocks(heap, proof))
+            .expect("eager sweep requires every young-only loan returned");
 
         if released > 0 {
             // Dropping blocks shifts every later index, so the base-address
@@ -1471,10 +1399,8 @@ impl TaggedHeap {
             self.rebuild_card_slot_blocks();
         }
 
-        if GENERATIONAL {
-            let _ = self.cons_allocator.take_completed_sweep_freed();
-            let _ = self.cons_allocator.take_empty_candidates();
-        }
+        let _ = self.cons_allocator.take_completed_sweep_freed();
+        let _ = self.cons_allocator.take_empty_candidates();
         self.cons_live_count = new_live;
         self.current_mutator_gc_mut().allocated_count = self
             .current_mutator_gc()
@@ -1625,33 +1551,25 @@ impl TaggedHeap {
             return 0;
         }
 
-        if self.generational.enabled {
-            // SAFETY: the existing collector caller retains stopped ownership;
-            // no callbacks, allocation safepoints or mutator resumes occur here.
-            unsafe { scan_contract::SingleMutatorWorld::from_heap(self) }
-                .with_stopped_heap(|heap, proof| {
-                    let mut logs = super::young_registry::StoppedYoungLogs::new(
-                        &mut heap._satb_layout_reserve,
-                        proof,
-                    )
-                    .expect("release requires every young-only loan returned");
-                    let mut stopped = unsafe { heap.cons_allocator.stopped_world() };
-                    for block in &heap.cons_blocks {
-                        if block.count_live_generational() == 0 {
-                            stopped
-                                .unregister(ConsBlockBase::of(block), &mut logs)
-                                .expect("released block uses this heap canonical registry");
-                        }
-                    }
-                })
+        // SAFETY: the existing collector caller retains stopped ownership;
+        // no callbacks, allocation safepoints or mutator resumes occur here.
+        unsafe { scan_contract::SingleMutatorWorld::from_heap(self) }
+            .with_stopped_heap(|heap, proof| {
+                let mut logs = super::young_registry::StoppedYoungLogs::new(
+                    &mut heap._satb_layout_reserve,
+                    proof,
+                )
                 .expect("release requires every young-only loan returned");
-        } else {
-            for block in &self.cons_blocks {
-                if self.cons_block_live_count(block) == 0 {
-                    self.cons_allocator.unregister(ConsBlockBase::of(block));
+                let mut stopped = unsafe { heap.cons_allocator.stopped_world() };
+                for block in &heap.cons_blocks {
+                    if block.count_live_generational() == 0 {
+                        stopped
+                            .unregister(ConsBlockBase::of(block), &mut logs)
+                            .expect("released block uses this heap canonical registry");
+                    }
                 }
-            }
-        }
+            })
+            .expect("release requires every young-only loan returned");
         self.mark_cons_block_cache = None;
         if self.census.is_some() || self.chunk_map.is_some() {
             let released: Vec<usize> = self
@@ -1667,14 +1585,8 @@ impl TaggedHeap {
                 }
             }
         }
-        let gen_enabled = self.generational.enabled;
-        self.cons_blocks.retain(|block| {
-            if gen_enabled {
-                block.count_live_generational() != 0
-            } else {
-                block.count_marked() != 0
-            }
-        });
+        self.cons_blocks
+            .retain(|block| block.count_live_generational() != 0);
         self.cons_blocks.shrink_to_fit();
 
         self.cons_block_index_by_base =
@@ -1832,11 +1744,7 @@ impl TaggedHeap {
             !self.has_unfinished_concurrent_mark(),
             "sweep_arena_pages_ranges cannot sweep while a concurrent mark is unfinished"
         );
-        if self.generational.enabled {
-            self.sweep_arena_pages_in_generation::<true>(ranges)
-        } else {
-            self.sweep_arena_pages_in_generation::<false>(ranges)
-        }
+        self.sweep_arena_pages_in_generation::<true>(ranges)
     }
 
     // Select once per sweep call so the legacy slot loop pays no cost for

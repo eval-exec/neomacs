@@ -563,7 +563,7 @@ fn history(size: CohortSize) {
             ExecutionFixtureReceipt::Gen1Completed => {
                 eprintln!("NMJIT_N4_PUBLICATION_HISTORY_COMPLETED {size:?} {backing:?}")
             }
-            ExecutionFixtureReceipt::Gen0Refused | ExecutionFixtureReceipt::TelemetryRefused => {
+            ExecutionFixtureReceipt::TelemetryRefused => {
                 eprintln!("NMJIT_N4_PUBLICATION_TYPED_REFUSAL {size:?}")
             }
         }

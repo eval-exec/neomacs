@@ -14,12 +14,6 @@ use neovm_value::value::eq_value;
 fn nested_custom_type_choices_survive_full_gc() {
     neovm_edit::test_utils::init_test_tracing();
     let mut heap = TaggedHeap::new();
-    // Run this same regression with NEOVM_GC_GENERATIONAL=0 and =1. The knob
-    // is read at construction; the test never mutates process environment.
-    assert_eq!(
-        heap.tagged_heap_generational_enabled(),
-        std::env::var("NEOVM_GC_GENERATIONAL").as_deref() != Ok("0")
-    );
 
     let mut stored = Vec::new();
     let mut strings = Vec::new();

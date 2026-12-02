@@ -12,9 +12,7 @@ use crate::heap_types::{LispMarker, MarkerBuffer};
 use crate::tagged::gc::{TaggedHeap, TaggedValue, set_tagged_heap};
 use crate::tagged::header::{GcHeader, MarkerObj, UNMARKED_AT_REST};
 use neovm_edit::test_support::authority::chain_splice_at_head_for_test;
-use neovm_value::test_support::authority::{
-    publish_barrier_window_for_test, set_generational_enabled_for_test,
-};
+use neovm_value::test_support::authority::publish_barrier_window_for_test;
 use neovm_value::value::positions::CharPos0;
 
 struct ScratchRoots(usize);
@@ -32,11 +30,8 @@ impl Drop for ScratchRoots {
     }
 }
 
-fn heap_with_generations(on: bool) -> TaggedHeap {
+fn heap_with_generations() -> TaggedHeap {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture setup; no young-generation objects or
-    // remembered-set state exist under the new mode.
-    unsafe { set_generational_enabled_for_test(&mut heap, on) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { publish_barrier_window_for_test(&mut heap) };
@@ -58,7 +53,7 @@ fn minor(heap: &mut TaggedHeap, roots: &[TaggedValue]) {
 
 #[test]
 fn minor_unchains_young_dead_marker_and_keeps_old_chain_node() {
-    let mut heap = heap_with_generations(true);
+    let mut heap = heap_with_generations();
     set_tagged_heap(&mut heap);
     let roots = ScratchRoots::new();
     let marker_data = || {

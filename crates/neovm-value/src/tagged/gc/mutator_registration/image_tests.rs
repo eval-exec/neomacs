@@ -538,10 +538,7 @@ fn parallel_young_ids_are_unique_across_threads_and_heaps() {
 #[test]
 fn restore_legacy_for_collection_merges_shell_young_blocks_into_empty_frozen_log() {
     let mut heap = TaggedHeap::new();
-    assert!(
-        heap.tagged_heap_generational_enabled(),
-        "young-log merge tests require generational GC enabled (NEOVM_GC_GENERATIONAL!=0)"
-    );
+    assert!(true, "young-log merge tests require generational GC");
     heap.close_alloc_regions();
     let legacy = from_legacy_for_test(&mut heap).unwrap();
     assert!(legacy.young().blocks().is_empty());
@@ -581,10 +578,7 @@ fn restore_legacy_for_collection_merges_shell_young_blocks_into_empty_frozen_log
 #[test]
 fn restore_legacy_for_collection_merges_nonempty_frozen_and_shell_young_blocks() {
     let mut heap = TaggedHeap::new();
-    assert!(
-        heap.tagged_heap_generational_enabled(),
-        "young-log merge tests require generational GC enabled (NEOVM_GC_GENERATIONAL!=0)"
-    );
+    assert!(true, "young-log merge tests require generational GC");
     // Allocate a cons so the frozen legacy image already owns a non-empty young
     // block and a pending entry.
     let _pre = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
@@ -631,10 +625,7 @@ fn restore_legacy_for_collection_merges_nonempty_frozen_and_shell_young_blocks()
 #[test]
 fn restore_legacy_for_collection_repairs_swapped_peer_pending_index() {
     let mut heap = TaggedHeap::new();
-    assert!(
-        heap.tagged_heap_generational_enabled(),
-        "young-log merge tests require generational GC enabled (NEOVM_GC_GENERATIONAL!=0)"
-    );
+    assert!(true, "young-log merge tests require generational GC");
     // 1. Pre-freeze cons -> legacy id_0 sits at pending_mutators[0].
     let _pre = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
     heap.close_alloc_regions();
@@ -711,10 +702,7 @@ fn restore_legacy_for_collection_repairs_swapped_peer_pending_index() {
 #[test]
 fn restore_legacy_for_collection_refuses_missing_swapped_peer_without_mutating() {
     let mut heap = TaggedHeap::new();
-    assert!(
-        heap.tagged_heap_generational_enabled(),
-        "young-log merge tests require generational GC enabled (NEOVM_GC_GENERATIONAL!=0)"
-    );
+    assert!(true, "young-log merge tests require generational GC");
     let _pre = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
     heap.close_alloc_regions();
     let legacy = from_legacy_for_test(&mut heap).unwrap();

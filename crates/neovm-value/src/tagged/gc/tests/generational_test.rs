@@ -21,11 +21,8 @@ impl Drop for ScratchRoots {
     }
 }
 
-fn heap_with_generations(on: bool) -> TaggedHeap {
+fn heap_with_generations(_on: bool) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(on) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };
@@ -267,29 +264,6 @@ fn reset_generational_remembered_clears_boxed_owner_inside_non_contiguous_mapped
     heap.assert_remembered_membership_for_test(table);
     drop(heap);
     drop(bracket_heap);
-}
-
-#[test]
-fn generational_disabled_never_logs_r() {
-    let mut heap = heap_with_generations(false);
-    set_tagged_heap(&mut heap);
-    let roots = ScratchRoots::new();
-    let image = fake_image::FakeImage::leak(false);
-    let mapped = image.register_vector(&mut heap);
-    roots.keep(mapped);
-    // A generation-disabled partition has no tenured runtime survivors, so
-    // the partition-only barrier's tenured owner is an image resident.
-    let permanent = heap.alloc_vector(vec![TaggedValue::NIL]);
-    roots.keep(permanent);
-    assert_eq!(heap.note_image_object(permanent), ImageStamp::Stamped);
-    heap.collect_rooted(std::iter::once(permanent));
-    let child = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
-    crate::tagged::mutate::set_vector_slot(mapped, 0, child);
-    crate::tagged::mutate::set_vector_slot(permanent, 0, child);
-    assert!(heap.current_mutator_gc().remset.is_empty());
-    assert!(heap.generational.r_seed.is_empty());
-    assert!(heap.mapped_remembered.contains(&mapped.bits()));
-    assert!(heap.mapped_remembered.contains(&permanent.bits()));
 }
 
 #[test]

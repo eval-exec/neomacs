@@ -97,7 +97,6 @@ fn heap(on: bool) -> TestHeap {
     let mut raw = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { raw.set_generational_enabled(on) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { raw.publish_barrier_window() };

@@ -140,13 +140,8 @@ impl CollectionSnapshot {
     }
 }
 
-fn heap(enabled: bool) -> TaggedHeap {
-    let mut heap = TaggedHeap::new();
-    heap.generational = GenState::new(enabled);
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(enabled) };
-    heap
+fn heap() -> TaggedHeap {
+    TaggedHeap::new()
 }
 
 #[derive(Clone, Copy, Debug, strum::EnumIter)]
@@ -203,33 +198,31 @@ impl Drop for SyntheticBusyGuard<'_> {
 
 #[test]
 fn minor_and_major_admissions_reject_each_independent_busy_state() {
-    for enabled in [false, true] {
-        for state in SyntheticBusyState::iter() {
-            let mut heap = heap(enabled);
-            let root = heap.alloc_float(11.5);
-            let idle = CollectionSnapshot::capture(&heap, &[root]);
-            {
-                let busy = SyntheticBusyGuard::new(&mut heap, state, root);
-                let before = CollectionSnapshot::capture(busy.heap, &[root]);
-                // SAFETY: the stopped fixture is the sole heap owner; no real
-                // worker or callback exists in these synthetic busy states.
-                assert!(
-                    matches!(
-                        unsafe { busy.heap.permit_concurrent_mark() },
-                        Err(ConcurrentMarkAdmissionError::CollectorBusy)
-                    ),
-                    "GEN1={enabled}, {state:?}"
-                );
-                assert_eq!(CollectionSnapshot::capture(busy.heap, &[root]), before);
-                assert_eq!(
-                    busy.heap.begin_minor_collection_for_test(),
-                    Err(MinorCollectionAdmissionError::CollectorBusy),
-                    "GEN1={enabled}, {state:?}"
-                );
-                assert_eq!(CollectionSnapshot::capture(busy.heap, &[root]), before);
-            }
-            assert_eq!(CollectionSnapshot::capture(&heap, &[root]), idle);
+    for state in SyntheticBusyState::iter() {
+        let mut heap = heap();
+        let root = heap.alloc_float(11.5);
+        let idle = CollectionSnapshot::capture(&heap, &[root]);
+        {
+            let busy = SyntheticBusyGuard::new(&mut heap, state, root);
+            let before = CollectionSnapshot::capture(busy.heap, &[root]);
+            // SAFETY: the stopped fixture is the sole heap owner; no real
+            // worker or callback exists in these synthetic busy states.
+            assert!(
+                matches!(
+                    unsafe { busy.heap.permit_concurrent_mark() },
+                    Err(ConcurrentMarkAdmissionError::CollectorBusy)
+                ),
+                "{state:?}"
+            );
+            assert_eq!(CollectionSnapshot::capture(busy.heap, &[root]), before);
+            assert_eq!(
+                busy.heap.begin_minor_collection_for_test(),
+                Err(MinorCollectionAdmissionError::CollectorBusy),
+                "{state:?}"
+            );
+            assert_eq!(CollectionSnapshot::capture(busy.heap, &[root]), before);
         }
+        assert_eq!(CollectionSnapshot::capture(&heap, &[root]), idle);
     }
 }
 
@@ -241,10 +234,7 @@ fn reject_and_recover(
 ) {
     assert!(heap.mark_in_progress());
     assert!(!heap.concurrent_mark_running());
-    assert_eq!(
-        heap.generational.major_in_progress,
-        heap.generational.enabled
-    );
+    assert!(heap.generational.major_in_progress);
     assert_eq!(heap.generational.cycle, GenerationCycle::Major);
     // Draining gray work is one step of termination, not collection completion.
     // Leave populated marks and promotion records, then reseed residual work so
@@ -254,9 +244,7 @@ fn reject_and_recover(
     assert!(!heap.gray_queue.is_empty());
     assert!(heap.is_value_marked(root));
     assert!(heap.is_value_marked(child));
-    if heap.generational.enabled {
-        assert!(!heap.generational.promo.is_empty());
-    }
+    assert!(!heap.generational.promo.is_empty());
     let before = CollectionSnapshot::capture(heap, &[child, garbage]);
     // SAFETY: the stopped fixture remains the sole owner through admission;
     // rejection must not change any residual collector work or marks.
@@ -285,110 +273,92 @@ fn reject_and_recover(
     assert!(!heap.owns_heap_value_for_test(garbage));
     assert_eq!(root.cons_car(), child);
     assert_eq!(child.xfloat(), 9.5);
-    if heap.generational.enabled {
-        assert!(heap.value_is_old_for_test(root));
-        assert!(heap.value_is_old_for_test(child));
-    }
+    assert!(heap.value_is_old_for_test(root));
+    assert!(heap.value_is_old_for_test(child));
 }
 
 #[test]
 fn minor_rejects_joined_major_without_changing_collection_state() {
-    for enabled in [false, true] {
-        let mut heap = heap(enabled);
-        let child = heap.alloc_float(9.5);
-        let root = heap.alloc_cons(child, TaggedValue::NIL);
-        let garbage = heap.alloc_float(10.5);
-        let orphan = heap.alloc_cons(TaggedValue::fixnum(317), TaggedValue::NIL);
-        // SAFETY: this direct Rust fixture owns its heap exclusively, including
-        // root seeding and publication; no callbacks or mutator aliases exist.
-        let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
-        capture.heap_mut().seed_root(root);
-        capture.launch().unwrap();
-        // The published worker retains the running flag through explicit
-        // finish, including when it has tentatively drained. Inspect only
-        // owner-written phase state while worker mark words may still change.
-        let phase = (
+    let mut heap = heap();
+    let child = heap.alloc_float(9.5);
+    let root = heap.alloc_cons(child, TaggedValue::NIL);
+    let garbage = heap.alloc_float(10.5);
+    let orphan = heap.alloc_cons(TaggedValue::fixnum(317), TaggedValue::NIL);
+    // SAFETY: this direct Rust fixture owns its heap exclusively, including
+    // root seeding and publication; no callbacks or mutator aliases exist.
+    let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
+    capture.heap_mut().seed_root(root);
+    capture.launch().unwrap();
+    // The published worker retains the running flag through explicit
+    // finish, including when it has tentatively drained. Inspect only
+    // owner-written phase state while worker mark words may still change.
+    let phase = (
+        heap.generational.cycle,
+        heap.generational.major_in_progress,
+        heap.mark_in_progress,
+        heap.concurrent_mark_running(),
+        heap.mark_parity,
+    );
+    assert!(heap.concurrent_mark_running());
+    // SAFETY: this serialized fixture owns the mutator side; admission
+    // must refuse the published worker without touching its live marks.
+    assert!(matches!(
+        unsafe { heap.permit_concurrent_mark() },
+        Err(ConcurrentMarkAdmissionError::CollectorBusy)
+    ));
+    assert_eq!(
+        heap.begin_minor_collection_for_test(),
+        Err(MinorCollectionAdmissionError::CollectorBusy)
+    );
+    assert_eq!(
+        (
             heap.generational.cycle,
             heap.generational.major_in_progress,
             heap.mark_in_progress,
             heap.concurrent_mark_running(),
             heap.mark_parity,
-        );
-        assert!(heap.concurrent_mark_running());
-        // SAFETY: this serialized fixture owns the mutator side; admission
-        // must refuse the published worker without touching its live marks.
-        assert!(matches!(
-            unsafe { heap.permit_concurrent_mark() },
-            Err(ConcurrentMarkAdmissionError::CollectorBusy)
-        ));
-        assert_eq!(
-            heap.begin_minor_collection_for_test(),
-            Err(MinorCollectionAdmissionError::CollectorBusy)
-        );
-        assert_eq!(
-            (
-                heap.generational.cycle,
-                heap.generational.major_in_progress,
-                heap.mark_in_progress,
-                heap.concurrent_mark_running(),
-                heap.mark_parity,
-            ),
-            phase
-        );
-        // This owner-resident partial is not visible to the live worker.
-        // No mark-word/transport snapshot is read until finish joins it.
-        heap.note_root_overwrite_value(orphan);
-        heap.finish_concurrent_mark().unwrap();
-        reject_and_recover(&mut heap, root, child, garbage);
-        assert!(heap.owns_heap_value_for_test(orphan));
-        assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(317).bits());
-    }
+        ),
+        phase
+    );
+    // This owner-resident partial is not visible to the live worker.
+    // No mark-word/transport snapshot is read until finish joins it.
+    heap.note_root_overwrite_value(orphan);
+    heap.finish_concurrent_mark().unwrap();
+    reject_and_recover(&mut heap, root, child, garbage);
+    assert!(heap.owns_heap_value_for_test(orphan));
+    assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(317).bits());
 }
 
 #[test]
 fn minor_rejects_dropped_major_capture_without_changing_collection_state() {
-    for enabled in [false, true] {
-        let mut heap = heap(enabled);
-        let child = heap.alloc_float(9.5);
-        let root = heap.alloc_cons(child, TaggedValue::NIL);
-        let garbage = heap.alloc_float(10.5);
-        let orphan = heap.alloc_cons(TaggedValue::fixnum(317), TaggedValue::NIL);
-        // SAFETY: this direct Rust fixture is the serialized heap owner, and
-        // no Lisp callback or allocation safepoint runs during capture.
-        let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
-        capture.heap_mut().seed_root(root);
-        capture.heap_mut().note_root_overwrite_value(orphan);
-        drop(capture);
-        assert_eq!(
-            heap.current_mutator_satb()
-                .satb
-                .words_for_test()
-                .iter()
-                .map(|word| word.bits())
-                .collect::<Vec<_>>(),
-            vec![orphan.bits()]
-        );
-        reject_and_recover(&mut heap, root, child, garbage);
-        assert!(heap.owns_heap_value_for_test(orphan));
-        assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(317).bits());
-    }
-}
-
-#[test]
-fn minor_rejects_quiescent_gen0_without_changing_collection_state() {
-    let mut heap = heap(false);
-    let value = heap.alloc_float(11.5);
-    let before = CollectionSnapshot::capture(&heap, &[value]);
+    let mut heap = heap();
+    let child = heap.alloc_float(9.5);
+    let root = heap.alloc_cons(child, TaggedValue::NIL);
+    let garbage = heap.alloc_float(10.5);
+    let orphan = heap.alloc_cons(TaggedValue::fixnum(317), TaggedValue::NIL);
+    // SAFETY: this direct Rust fixture is the serialized heap owner, and
+    // no Lisp callback or allocation safepoint runs during capture.
+    let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
+    capture.heap_mut().seed_root(root);
+    capture.heap_mut().note_root_overwrite_value(orphan);
+    drop(capture);
     assert_eq!(
-        heap.begin_minor_collection_for_test(),
-        Err(MinorCollectionAdmissionError::GenerationalDisabled)
+        heap.current_mutator_satb()
+            .satb
+            .words_for_test()
+            .iter()
+            .map(|word| word.bits())
+            .collect::<Vec<_>>(),
+        vec![orphan.bits()]
     );
-    assert_eq!(CollectionSnapshot::capture(&heap, &[value]), before);
+    reject_and_recover(&mut heap, root, child, garbage);
+    assert!(heap.owns_heap_value_for_test(orphan));
+    assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(317).bits());
 }
 
 #[test]
 fn minor_accepts_quiescent_gen1_and_completes() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     let child = heap.alloc_float(9.5);
     let root = heap.alloc_cons(child, TaggedValue::NIL);
     let garbage = heap.alloc_float(10.5);
@@ -465,54 +435,50 @@ fn assert_both_admissions_preserve(heap: &mut TaggedHeap, headers: &[TaggedValue
 
 #[test]
 fn minor_and_major_admissions_reject_satb_residuals_before_collection_mutations() {
-    for enabled in [false, true] {
-        for source in SatbResidualSource::iter() {
-            let mut heap = heap(enabled);
-            let orphan = heap.alloc_float(317.5);
-            inject_satb_preimage(&mut heap, source, orphan);
-            assert!(!heap.mark_in_progress && !heap.generational.major_in_progress);
-            assert!(!heap.concurrent_mark_running() && !heap.sweep_in_progress);
-            assert!(heap.gray_queue.is_empty());
-            let before = CollectionSnapshot::capture(&heap, &[orphan]);
-            let words = before.satb_published.as_ref().unwrap().len()
-                + before
-                    .satb_mutators
-                    .iter()
-                    .map(|owner| owner.words.len())
-                    .sum::<usize>();
-            assert_eq!(words, 1, "GEN1={enabled}, {source:?}");
-            assert_both_admissions_preserve(&mut heap, &[orphan]);
-            // Cleanup the intentionally unattached preimage through the same
-            // stopped capability; no collector epoch was started by this test.
-            let mut world = unsafe { scan_contract::SingleMutatorWorld::from_heap(&mut heap) };
-            assert_eq!(world.fold_satb().unwrap(), 1);
-            world.ensure_satb_empty().unwrap();
-            drop(world);
-            heap.gray_queue.clear();
-        }
+    for source in SatbResidualSource::iter() {
+        let mut heap = heap();
+        let orphan = heap.alloc_float(317.5);
+        inject_satb_preimage(&mut heap, source, orphan);
+        assert!(!heap.mark_in_progress && !heap.generational.major_in_progress);
+        assert!(!heap.concurrent_mark_running() && !heap.sweep_in_progress);
+        assert!(heap.gray_queue.is_empty());
+        let before = CollectionSnapshot::capture(&heap, &[orphan]);
+        let words = before.satb_published.as_ref().unwrap().len()
+            + before
+                .satb_mutators
+                .iter()
+                .map(|owner| owner.words.len())
+                .sum::<usize>();
+        assert_eq!(words, 1, "{source:?}");
+        assert_both_admissions_preserve(&mut heap, &[orphan]);
+        // Cleanup the intentionally unattached preimage through the same
+        // stopped capability; no collector epoch was started by this test.
+        let mut world = unsafe { scan_contract::SingleMutatorWorld::from_heap(&mut heap) };
+        assert_eq!(world.fold_satb().unwrap(), 1);
+        world.ensure_satb_empty().unwrap();
+        drop(world);
+        heap.gray_queue.clear();
     }
 }
 
 #[test]
 fn minor_and_major_admissions_reject_poisoned_satb_without_collection_mutations() {
-    for enabled in [false, true] {
-        let mut heap = heap(enabled);
-        let orphan = heap.alloc_float(319.5);
-        inject_satb_preimage(&mut heap, SatbResidualSource::OwnerPartial, orphan);
-        heap.satb_handoff.poison_for_test();
-        assert_both_admissions_preserve(&mut heap, &[orphan]);
-        assert_eq!(
-            heap.current_mutator_satb()
-                .satb
-                .words_for_test()
-                .iter()
-                .map(|word| word.bits())
-                .collect::<Vec<_>>(),
-            vec![orphan.bits()]
-        );
-        // Poisoned state is terminal: this fixture does not fabricate a drain
-        // or clear poison. Heap Drop abandons its owner buffers explicitly.
-    }
+    let mut heap = heap();
+    let orphan = heap.alloc_float(319.5);
+    inject_satb_preimage(&mut heap, SatbResidualSource::OwnerPartial, orphan);
+    heap.satb_handoff.poison_for_test();
+    assert_both_admissions_preserve(&mut heap, &[orphan]);
+    assert_eq!(
+        heap.current_mutator_satb()
+            .satb
+            .words_for_test()
+            .iter()
+            .map(|word| word.bits())
+            .collect::<Vec<_>>(),
+        vec![orphan.bits()]
+    );
+    // Poisoned state is terminal: this fixture does not fabricate a drain
+    // or clear poison. Heap Drop abandons its owner buffers explicitly.
 }
 
 #[derive(Clone, Copy, Debug, strum::EnumIter)]
@@ -523,68 +489,64 @@ enum MajorHandoffRoute {
 
 #[test]
 fn minor_rejection_then_major_drain_preserves_each_satb_orphan_source() {
-    for enabled in [false, true] {
-        for route in MajorHandoffRoute::iter() {
-            for source in SatbResidualSource::iter() {
-                let mut heap = heap(enabled);
-                let child = heap.alloc_float(9.5);
-                let root = heap.alloc_cons(child, TaggedValue::NIL);
-                let garbage = heap.alloc_float(10.5);
-                let orphan = heap.alloc_cons(TaggedValue::fixnum(331), TaggedValue::NIL);
-                // SAFETY: the fixture owns every writer and registration; no
-                // callbacks or allocation safepoints run through this capture.
-                let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
-                capture.heap_mut().seed_root(root);
-                match route {
-                    MajorHandoffRoute::JoinedWorker => {
-                        // Launch requires every SATB transport to be empty.
-                        // Join before synthetic residual transport injection,
-                        // so no worker can consume or race its published chunk.
-                        capture.launch().unwrap();
-                        heap.finish_concurrent_mark().unwrap();
-                    }
-                    MajorHandoffRoute::DroppedCapture => drop(capture),
+    for route in MajorHandoffRoute::iter() {
+        for source in SatbResidualSource::iter() {
+            let mut heap = heap();
+            let child = heap.alloc_float(9.5);
+            let root = heap.alloc_cons(child, TaggedValue::NIL);
+            let garbage = heap.alloc_float(10.5);
+            let orphan = heap.alloc_cons(TaggedValue::fixnum(331), TaggedValue::NIL);
+            // SAFETY: the fixture owns every writer and registration; no
+            // callbacks or allocation safepoints run through this capture.
+            let mut capture = unsafe { heap.permit_concurrent_mark() }.unwrap().begin();
+            capture.heap_mut().seed_root(root);
+            match route {
+                MajorHandoffRoute::JoinedWorker => {
+                    // Launch requires every SATB transport to be empty.
+                    // Join before synthetic residual transport injection,
+                    // so no worker can consume or race its published chunk.
+                    capture.launch().unwrap();
+                    heap.finish_concurrent_mark().unwrap();
                 }
-                assert!(heap.mark_in_progress());
-                assert!(!heap.concurrent_mark_running());
-                assert!(!heap.sweep_in_progress());
-                assert_eq!(heap.generational.major_in_progress, enabled);
-                assert_eq!(heap.generational.cycle, GenerationCycle::Major);
-                assert!(
-                    !heap.is_value_marked(orphan),
-                    "orphan must be absent from the explicit root graph"
-                );
-                // Both routes now retain an unfinished major with no worker.
-                // Keep this orphan ONLY in the selected SATB source; root and
-                // child were seeded above, but orphan was never seeded/marked.
-                inject_satb_preimage(&mut heap, source, orphan);
-                assert!(!heap.is_value_marked(orphan));
-                let transport = CollectionSnapshot::capture(&heap, &[child, garbage]);
-                let residual_words = transport.satb_published.as_ref().unwrap().len()
-                    + transport
-                        .satb_mutators
-                        .iter()
-                        .map(|owner| owner.words.len())
-                        .sum::<usize>();
-                assert_eq!(residual_words, 1, "GEN1={enabled}, {route:?}, {source:?}");
-                // This helper snapshots only after join or before any launch,
-                // rejects both admissions without mutation, then drains the
-                // one existing major using its complete external root graph.
-                reject_and_recover(&mut heap, root, child, garbage);
-                assert!(
-                    heap.owns_heap_value_for_test(orphan),
-                    "GEN1={enabled}, {route:?}, {source:?}"
-                );
-                assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(331).bits());
-                if enabled {
-                    assert!(heap.value_is_old_for_test(orphan));
-                }
-                assert!(heap.satb_handoff.is_empty().unwrap());
-                assert!(
-                    heap.mutator_satb_states()
-                        .all(|owner| owner.satb.is_empty())
-                );
+                MajorHandoffRoute::DroppedCapture => drop(capture),
             }
+            assert!(heap.mark_in_progress());
+            assert!(!heap.concurrent_mark_running());
+            assert!(!heap.sweep_in_progress());
+            assert!(heap.generational.major_in_progress);
+            assert_eq!(heap.generational.cycle, GenerationCycle::Major);
+            assert!(
+                !heap.is_value_marked(orphan),
+                "orphan must be absent from the explicit root graph"
+            );
+            // Both routes now retain an unfinished major with no worker.
+            // Keep this orphan ONLY in the selected SATB source; root and
+            // child were seeded above, but orphan was never seeded/marked.
+            inject_satb_preimage(&mut heap, source, orphan);
+            assert!(!heap.is_value_marked(orphan));
+            let transport = CollectionSnapshot::capture(&heap, &[child, garbage]);
+            let residual_words = transport.satb_published.as_ref().unwrap().len()
+                + transport
+                    .satb_mutators
+                    .iter()
+                    .map(|owner| owner.words.len())
+                    .sum::<usize>();
+            assert_eq!(residual_words, 1, "{route:?}, {source:?}");
+            // This helper snapshots only after join or before any launch,
+            // rejects both admissions without mutation, then drains the
+            // one existing major using its complete external root graph.
+            reject_and_recover(&mut heap, root, child, garbage);
+            assert!(
+                heap.owns_heap_value_for_test(orphan),
+                "{route:?}, {source:?}"
+            );
+            assert_eq!(orphan.cons_car().bits(), TaggedValue::fixnum(331).bits());
+            assert!(heap.value_is_old_for_test(orphan));
+            assert!(heap.satb_handoff.is_empty().unwrap());
+            assert!(
+                heap.mutator_satb_states()
+                    .all(|owner| owner.satb.is_empty())
+            );
         }
     }
 }

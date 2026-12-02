@@ -671,13 +671,10 @@ fn tier_h_failed_header_claim_finishes_without_reading_the_backing() {
     assert!(!snapshot.is_poisoned());
 }
 
-fn real_heap(generational: bool) -> Box<TaggedHeap> {
+fn real_heap(_generational: bool) -> Box<TaggedHeap> {
     knobs::set_concurrent_claims_for_test(Some(true));
     let mut heap = Box::new(TaggedHeap::new());
     knobs::set_concurrent_claims_for_test(None);
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(generational) };
     assert!(heap.concurrent_claims());
     set_tagged_heap(&mut heap);
     heap
@@ -729,7 +726,7 @@ fn finish_cycle(heap: &mut TaggedHeap, roots: &[TaggedValue]) {
 
 #[test]
 fn tier_h_real_wrapper_retraces_done_table_and_releases_any_legacy_retirement_at_finish() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let removed = heap.alloc_record(vec![TaggedValue::fixnum(1001)]);
         let inserted = heap.alloc_record(vec![TaggedValue::fixnum(1002)]);
@@ -857,7 +854,7 @@ fn tier_h_real_wrapper_retraces_done_table_and_releases_any_legacy_retirement_at
 
 #[test]
 fn tier_h_real_demand_trace_does_not_retain_dead_table_children() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let child = heap.alloc_record(vec![TaggedValue::fixnum(1101)]);
         let dead = heap.alloc_hash_table(LispHashTable::new(HashTableTest::Eq));
@@ -879,7 +876,7 @@ fn tier_h_real_demand_trace_does_not_retain_dead_table_children() {
 
 #[test]
 fn tier_h_real_weak_and_pending_tables_defer_before_header_claim() {
-    for generational in [false, true] {
+    for generational in [true] {
         for weakness in [
             HashTableWeakness::Key,
             HashTableWeakness::Value,
@@ -938,7 +935,7 @@ fn tier_h_real_weak_and_pending_tables_defer_before_header_claim() {
 
 #[test]
 fn tier_h_real_whole_replacement_preserves_old_and_new_callback_children() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let old_cmp = heap.alloc_lambda(vec![TaggedValue::fixnum(1301)]);
         let old_hash = heap.alloc_lambda(vec![TaggedValue::fixnum(1302)]);
@@ -996,7 +993,7 @@ fn tier_h_old_table_remembers_young_child_for_next_minor() {
 
 #[test]
 fn tier_h_snapshot_symbol_handoff_keeps_only_strongly_held_weak_keys() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let symbol = TaggedValue::from_sym_id(make_uninterned_symbol("u35-tier-h-weak-symbol"));
         let id = symbol.as_bare_symbol_id().unwrap();
@@ -1027,7 +1024,7 @@ fn tier_h_snapshot_symbol_handoff_keeps_only_strongly_held_weak_keys() {
 
 #[test]
 fn tier_h_strong_to_weak_replacement_registers_current_weakness_and_callbacks() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let old_key = heap.alloc_record(vec![TaggedValue::fixnum(1601)]);
         let old_value = heap.alloc_record(vec![TaggedValue::fixnum(1602)]);
@@ -1072,7 +1069,7 @@ fn tier_h_strong_to_weak_replacement_registers_current_weakness_and_callbacks() 
 
 #[test]
 fn tier_h_wrapper_unwind_poison_is_observed_and_join_refuses_to_sweep() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = real_heap(generational);
         let owner = heap.alloc_hash_table(table_with_entries(1));
         start_cycle(&mut heap, &[owner]);
@@ -1140,8 +1137,8 @@ fn admitted_snapshot(heap: &mut TaggedHeap, owner: usize) -> Arc<HashTableScanSn
 #[should_panic(expected = "Tier-H snapshot belongs to another heap")]
 fn tier_h_snapshot_admitted_by_one_heap_is_refused_by_another() {
     let object = boxed_table(table_with_entries(1));
-    let mut admitting = TaggedHeap::new_for_concurrent_hash_test(false);
-    let mut other = TaggedHeap::new_for_concurrent_hash_test(false);
+    let mut admitting = TaggedHeap::new_for_concurrent_hash_test();
+    let mut other = TaggedHeap::new_for_concurrent_hash_test();
     let snapshot = admitted_snapshot(&mut admitting, address(&object));
     other.set_concurrent_hash_snapshot(Some(snapshot));
 }
@@ -1150,7 +1147,7 @@ fn tier_h_snapshot_admitted_by_one_heap_is_refused_by_another() {
 fn poisoned_tier_h_protocol_fails_finish_before_state_changes() {
     let object = boxed_table(table_with_entries(1));
     let owner = address(&object);
-    let mut heap = TaggedHeap::new_for_concurrent_hash_test(false);
+    let mut heap = TaggedHeap::new_for_concurrent_hash_test();
     let snapshot = admitted_snapshot(&mut heap, owner);
     let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = snapshot.lock_mutation(owner).unwrap();
@@ -1183,7 +1180,7 @@ fn poisoned_tier_h_protocol_fails_finish_before_state_changes() {
 
 #[test]
 fn poisoned_tier_h_dirty_log_fails_finish_before_state_changes() {
-    let mut heap = TaggedHeap::new_for_concurrent_hash_test(false);
+    let mut heap = TaggedHeap::new_for_concurrent_hash_test();
     let entry = heap.current_concurrent_hash_mutator();
     let poison = std::panic::catch_unwind(|| {
         let _held = entry.lock().unwrap();
@@ -1207,7 +1204,7 @@ fn poisoned_tier_h_dirty_log_fails_finish_before_state_changes() {
 
 #[test]
 fn abandoned_marker_retains_retired_tier_h_original() {
-    let mut heap = TaggedHeap::new_for_concurrent_hash_test(false);
+    let mut heap = TaggedHeap::new_for_concurrent_hash_test();
     let heap_id = heap.heap_identity();
     let tx = stalled_claims_mark(&mut heap);
     let original = vec![Some(HashTableEntry {

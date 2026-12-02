@@ -153,7 +153,7 @@ where
     let roots = ledger(era, &mut stopped, world_roots);
     let (cycle, before) = era
         .with_stopped_heap_for_test(&stopped, |heap| {
-            let cycle = match heap.tagged_heap_generational_enabled() {
+            let cycle = match true {
                 true => Cycle::Minor,
                 false => Cycle::Full,
             };

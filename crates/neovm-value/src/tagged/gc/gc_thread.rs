@@ -2339,48 +2339,6 @@ impl Drop for NestedTaggedHeapInstall<'_> {
     }
 }
 
-/// Compile-time mode of the active mutator's heap, without installing one.
-/// Heapless lowering preserves the legacy shape. Heap-store leaves must be
-/// compiled on their intended heap; cached runtime leaves already obey this
-/// identity contract, as do BLV leaves with baked cell addresses.
-#[doc(hidden)]
-pub fn current_heap_generational_enabled() -> bool {
-    #[cfg(all(any(test, feature = "test-support"), debug_assertions, feature = "jit"))]
-    HEAP_GENERATIONAL_MODE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    TAGGED_HEAP.with(|slot| {
-        // SAFETY: an installed heap is live while its mutator lowers code.
-        unsafe { installed_heap_generational_enabled(slot.get()) }
-    })
-}
-
-/// Compiler-only regression instrumentation, absent from production. This
-/// counts mode captures, not mutator GC events or cached heap state.
-#[cfg(all(any(test, feature = "test-support"), debug_assertions, feature = "jit"))]
-static HEAP_GENERATIONAL_MODE_READS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(all(any(test, feature = "test-support"), debug_assertions, feature = "jit"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn heap_generational_mode_reads_for_test() -> usize {
-    HEAP_GENERATIONAL_MODE_READS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Read the frozen compile-time mode without creating a fallback heap. The
-/// false target is an immutable promoted literal, not a mutator cache.
-/// Rust stores select their protocol window without reading this flag.
-///
-/// SAFETY: `heap` is null or the current mutator's live, initialized heap.
-#[inline(always)]
-unsafe fn installed_heap_generational_enabled(heap: *const TaggedHeap) -> bool {
-    let flag = if heap.is_null() {
-        &false as *const bool
-    } else {
-        unsafe { std::ptr::addr_of!((*heap).generational.enabled) }
-    };
-    // Both selected targets are initialized and readable; the knob is immutable.
-    unsafe { *flag }
-}
-
 /// Access the thread-local tagged heap.
 ///
 /// # Safety
@@ -2771,22 +2729,17 @@ pub(super) fn barrier_needs_heap(
 ) -> bool {
     let bits = record.owner.bits();
     if disabled && !concurrent {
-        // The Rust cons mirror is ALL under generations; compiled cons
-        // stores arrive through the real window or their inline bitmap.
-        // Reject irrelevant generation-only writes before claiming the owner.
-        // Tracking and concurrent marking use the legacy barrier below and
-        // must not pay for a generational heap lookup.
+        // The Rust cons mirror is ALL; compiled cons stores arrive through the
+        // real window or their inline bitmap. Reject irrelevant writes before
+        // claiming the owner.
         let check_gen = |heap: &mut TaggedHeap| {
-            if !heap.tagged_heap_generational_enabled() {
-                return None;
-            }
             // Characters have fixnum encoding. Symbols (including nil/t) and
             // all pointer/handle tags remain conservative: symbols have GC
             // side-table liveness, and SymbolWithPos is a traced heap object.
             if record.value.is_some_and(TaggedValue::is_fixnum) {
-                return Some(false);
+                return false;
             }
-            let needs_log = if heap.owner_is_mapped(record.owner) {
+            if heap.owner_is_mapped(record.owner) {
                 !heap
                     .current_mutator_gc()
                     .r_mapped_seen
@@ -2800,45 +2753,12 @@ pub(super) fn barrier_needs_heap(
                     // whose address begins with its initialized `GcHeader`.
                     unsafe { GcHeader::needs_remembering(addr as *const GcHeader) }
                 })
-            };
-            Some(needs_log)
+            }
         };
         // SAFETY: read-only generational barrier filter; never collects,
         // re-enters `with_tagged_heap`, mints capability tokens, or mutates
         // Lisp object payloads.
-        let gen_decision = unsafe { with_tagged_heap(check_gen) };
-        if let Some(needs_log) = gen_decision {
-            return needs_log;
-        }
-        // Partition-only path: the barrier's sole job is the append-only dump
-        // remembered set (see `record_heap_write`), whose only effect here is
-        // inserting a mapped or tenured owner, so two cheap
-        // rejects apply. (1) An owner already inserted has nothing to add —
-        // its entry is permanent. (2) An owner outside the dump span that is
-        // not tenured is not inserted: a cons never is (`value_is_tenured` is
-        // false for cons), and any other heap value points at a `GcHeader`
-        // whose `tenured` byte is exactly what `value_is_tenured` reads.
-        let cached = TAGGED_HEAP.with(|current| {
-            let heap = current.get();
-            // SAFETY: an installed heap is live until its owner uninstalls it.
-            // Only this mutator accesses the cache, and this check is reached
-            // through the outlined store barrier.
-            !heap.is_null()
-                && unsafe {
-                    (*heap).current_mutator_gc().remembered_cache[barrier_cache_slot(bits)] == bits
-                }
-        });
-        if cached {
-            return false;
-        }
-        if let Some(addr) = TaggedHeap::value_heap_addr(record.owner) {
-            let (lo, hi) = TAGGED_HEAP_DUMP_SPAN.with(|s| s.get());
-            if (addr < lo || addr >= hi)
-                && (record.owner.is_cons() || !unsafe { (*(addr as *const GcHeader)).tenured })
-            {
-                return false;
-            }
-        }
+        return unsafe { with_tagged_heap(check_gen) };
     } else if disabled
         && !record.owner.is_cons()
         && TAGGED_HEAP_SATB_CACHE.with(|slots| slots[barrier_cache_slot(bits)].get()) == bits

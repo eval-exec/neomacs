@@ -254,7 +254,6 @@ struct CatalogState {
     chunk_map: Option<Arc<ChunkMap>>,
     live_count: usize,
     active_regions: usize,
-    generational: bool,
     /// Detached together with the cons spine, before the whole-heap loan is
     /// suspended. Only new, unpublished hash-table headers are prepended.
     all_objects: *mut GcHeader,
@@ -435,20 +434,16 @@ impl ConsCatalog {
     }
 
     fn publish_card_base(&self, heap: &TaggedHeap) {
-        let base = if heap.tagged_heap_generational_enabled() {
-            usize::from_ne_bytes([
-                heap.card_table_base_0.get(),
-                heap.card_table_base_1.get(),
-                heap.card_table_base_2.get(),
-                heap.card_table_base_3.get(),
-                heap.card_table_base_4.get(),
-                heap.card_table_base_5.get(),
-                heap.card_table_base_6.get(),
-                heap.card_table_base_7.get(),
-            ])
-        } else {
-            0
-        };
+        let base = usize::from_ne_bytes([
+            heap.card_table_base_0.get(),
+            heap.card_table_base_1.get(),
+            heap.card_table_base_2.get(),
+            heap.card_table_base_3.get(),
+            heap.card_table_base_4.get(),
+            heap.card_table_base_5.get(),
+            heap.card_table_base_6.get(),
+            heap.card_table_base_7.get(),
+        ]);
         self.card_base.store(base, Ordering::Release);
     }
 
@@ -588,7 +583,6 @@ impl ConsCatalog {
             chunk_map: heap.chunk_map.as_ref().map(|map| Arc::clone(map.shared())),
             live_count: std::mem::take(&mut heap.cons_live_count),
             active_regions: 0,
-            generational: heap.generational.enabled,
             all_objects: std::mem::replace(&mut heap.all_objects, std::ptr::null_mut()),
             non_cons_object_addrs: std::mem::take(&mut heap.non_cons_object_addrs),
             mark_parity: heap.mark_parity,
@@ -649,7 +643,6 @@ impl ConsCatalog {
             || heap.mark_parity != state.mark_parity
             || heap.cons_allocator.threads_admitted()
             || !heap.cons_allocator.free_counts().is_empty()
-            || heap.generational.enabled != state.generational
             || !same_map
             || heap.card_slots().is_some() != state.cards.is_some()
             || heap.card_slots().is_some_and(|slots| !slots.is_empty())
@@ -774,10 +767,8 @@ impl ConsCatalog {
                     state.by_base.insert(base, index).is_none(),
                     "duplicate cons base"
                 );
-                if state.generational {
-                    if let Some(cards) = &mut state.cards {
-                        cards.insert_block(base);
-                    }
+                if let Some(cards) = &mut state.cards {
+                    cards.insert_block(base);
                 }
                 // Release publication is LAST: a reader must never discover a
                 // chunk entry before allocator/vector/base/card registration.
@@ -792,16 +783,14 @@ impl ConsCatalog {
             .by_base
             .get(&base)
             .expect("grant has canonical base index");
-        if state.generational {
-            if let Err(error) = state
-                .allocator
-                .note_carve(ConsBlockBase::of(&state.blocks[index]), young)
-            {
-                // No marks, initialization, charge or handout occurred. The
-                // reserved run remains uniquely ours in retained storage.
-                unsafe { state.allocator.return_unused(first, count) };
-                return Err(error.into());
-            }
+        if let Err(error) = state
+            .allocator
+            .note_carve(ConsBlockBase::of(&state.blocks[index]), young)
+        {
+            // No marks, initialization, charge or handout occurred. The
+            // reserved run remains uniquely ours in retained storage.
+            unsafe { state.allocator.return_unused(first, count) };
+            return Err(error.into());
         }
         state.live_count += count;
         state.active_regions = active;
@@ -887,11 +876,6 @@ impl ConsCatalog {
         base: usize,
         young: &mut YoungBlockLog,
     ) -> Result<(), crate::tagged::gc::young_registry::YoungRegistryError> {
-        // Non-generational eras keep every owner young log empty exactly as
-        // the per-region grant did: capture_young refuses a nonempty GEN0 log.
-        if !state.generational {
-            return Ok(());
-        }
         let index = *state
             .by_base
             .get(&base)
@@ -1040,10 +1024,8 @@ impl ConsCatalog {
                         state.by_base.insert(base, index).is_none(),
                         "duplicate cons base"
                     );
-                    if state.generational {
-                        if let Some(cards) = &mut state.cards {
-                            cards.insert_block(base);
-                        }
+                    if let Some(cards) = &mut state.cards {
+                        cards.insert_block(base);
                     }
                     // Release publication is LAST: a reader must never
                     // discover a chunk entry before allocator/vector/base/
@@ -1213,12 +1195,11 @@ impl ConsCatalog {
                         let entry = map.get(base);
                         entry.is(ChunkClass::Cons) && entry.index() == index
                     })
-                    && (!state.generational
-                        || state.cards.as_ref().is_none_or(|cards| {
-                            cards
-                                .blocks(super::card_table::ChunkSlot::of(base))
-                                .contains(&base)
-                        }))
+                    && state.cards.as_ref().is_none_or(|cards| {
+                        cards
+                            .blocks(super::card_table::ChunkSlot::of(base))
+                            .contains(&base)
+                    })
             });
         Ok(CatalogSnapshot {
             installed: true,
@@ -1233,7 +1214,7 @@ impl ConsCatalog {
             active_regions: state.active_regions,
             live_count: state.live_count,
             source_grants: state.source_grants,
-            generational: state.generational,
+            generational: true,
         })
     }
 }

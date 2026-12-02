@@ -268,23 +268,20 @@ impl TaggedHeap {
         if stw_entry {
             self.generational.cycle = generational::GenerationCycle::Major;
         }
-        self.generational.major_in_progress =
-            self.generational.enabled && !self.is_minor_collection();
-        if self.generational.enabled {
-            self.generational.promo.clear();
-            if self.generational.major_in_progress {
-                self.reset_generational_remembered_world_stopped(stopped);
-            }
-            for mutator in self.mutators_mut() {
-                debug_assert!(mutator.black_cons_region_start.is_none());
-                debug_assert!(mutator.black_float_region_start.is_none());
-                debug_assert!(mutator.black_born.is_empty());
-                debug_assert!(mutator.black_born_regions.is_empty());
-                debug_assert!(mutator.major_symbol_preimages.is_empty());
-                debug_assert!(mutator.major_cons_writes.is_empty());
-            }
+        self.generational.major_in_progress = !self.is_minor_collection();
+        self.generational.promo.clear();
+        if self.generational.major_in_progress {
+            self.reset_generational_remembered_world_stopped(stopped);
         }
-        if self.generational.enabled && std::env::var("NEOVM_GC_TRACE").as_deref() == Ok("1") {
+        for mutator in self.mutators_mut() {
+            debug_assert!(mutator.black_cons_region_start.is_none());
+            debug_assert!(mutator.black_float_region_start.is_none());
+            debug_assert!(mutator.black_born.is_empty());
+            debug_assert!(mutator.black_born_regions.is_empty());
+            debug_assert!(mutator.major_symbol_preimages.is_empty());
+            debug_assert!(mutator.major_cons_writes.is_empty());
+        }
+        if std::env::var("NEOVM_GC_TRACE").as_deref() == Ok("1") {
             tracing::info!(target: "neovm::gc", kind = if self.is_minor_collection() { "minor" } else { "major" },
                 cycle = self.gc_collections + 1, "generation_cycle_begin");
         }
@@ -330,7 +327,7 @@ impl TaggedHeap {
         let partitioned = self.partition_dump && self.dump_blackened;
 
         // -- Clear marks (heap cons) --
-        if self.generational.enabled && self.is_minor_collection() {
+        if self.is_minor_collection() {
             for base in self.cons_allocator.mark_work_snapshot() {
                 let index = self.cons_block_index_by_base[&base.addr()];
                 self.cons_blocks[index].clear_marks();
@@ -530,22 +527,17 @@ impl TaggedHeap {
                         (*obj).next = self.tenured_objects;
                         self.tenured_objects = obj;
                     }
-                    None if self.generational.enabled => {
+                    None => {
                         (*obj).promote_to_old_generation();
                         self.link_old_object_world_stopped(stopped, obj);
-                    }
-                    None => {
-                        (*obj).next = young_head;
-                        young_head = obj;
                     }
                 }
                 obj = next;
             }
         }
-        // Image residents and GEN1 runtime survivors are already linked to
-        // their canonical permanent/ordinary-old lists. GEN0 runtime survivors
-        // remain on the young list.
-        self.all_objects = young_head;
+        // Image residents and runtime survivors are already linked to their
+        // canonical permanent/ordinary-old lists.
+        self.all_objects = std::ptr::null_mut();
         // 1b. PROMOTION PAGE WALK (stage 3): page objects are on no intrusive
         //     list. Classify every ALLOCATED slot (the sweep has already run,
         //     so allocated ≡ survivor) exactly like the list above: an image
@@ -612,7 +604,7 @@ impl TaggedHeap {
     pub(super) fn promote_arena_pages(&mut self) {
         // A retired page's slots are all permanent image residents, so the
         // gate is per page: FULL occupancy and no runtime survivor.
-        fn walk_one<T: PagedObject>(arena: &mut ObjectArena<T>, promote_old: bool) {
+        fn walk_one<T: PagedObject>(arena: &mut ObjectArena<T>) {
             for page in &mut arena.pages {
                 let mut all_resident = true;
                 for word_index in 0..ObjectPage::<T>::ALLOC_WORDS {
@@ -630,9 +622,7 @@ impl TaggedHeap {
                             Some(resident) => unsafe { (*slot).make_permanent(&resident) },
                             None => {
                                 all_resident = false;
-                                if promote_old {
-                                    unsafe { (*slot).promote_to_old_generation() };
-                                }
+                                unsafe { (*slot).promote_to_old_generation() };
                             }
                         }
                     }
@@ -647,17 +637,16 @@ impl TaggedHeap {
                 }
             }
         }
-        let promote_old = self.generational.enabled;
-        walk_one(&mut self.float_arena, promote_old);
-        walk_one(&mut self.string_arena, promote_old);
-        walk_one(&mut self.vector_arena, promote_old);
-        walk_one(&mut self.bytecode_arena, promote_old);
-        walk_one(&mut self.lambda_arena, promote_old);
-        walk_one(&mut self.macro_arena, promote_old);
-        walk_one(&mut self.record_arena, promote_old);
-        walk_one(&mut self.symbol_with_pos_arena, promote_old);
-        walk_one(&mut self.marker_arena, promote_old);
-        walk_one(&mut self.bignum_arena, promote_old);
+        walk_one(&mut self.float_arena);
+        walk_one(&mut self.string_arena);
+        walk_one(&mut self.vector_arena);
+        walk_one(&mut self.bytecode_arena);
+        walk_one(&mut self.lambda_arena);
+        walk_one(&mut self.macro_arena);
+        walk_one(&mut self.record_arena);
+        walk_one(&mut self.symbol_with_pos_arena);
+        walk_one(&mut self.marker_arena);
+        walk_one(&mut self.bignum_arena);
     }
 
     /// Scan every permanent object (mapped dump + tenured old gen) for edges to
@@ -824,9 +813,6 @@ impl TaggedHeap {
     /// Cold first-partition scan: permanent owners never trace again, so
     /// preserve their edges to all collectible generations and symbol ids.
     fn permanent_child_needs_trace(&self, value: TaggedValue) -> bool {
-        if !self.generational.enabled {
-            return self.is_heap_young(value);
-        }
         if let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind() {
             return !crate::intern::is_canonical_id(id);
         }
@@ -1380,19 +1366,17 @@ impl TaggedHeap {
         // Ordinary old conses are black during a minor even when their mark
         // bit is clear. Include their children here so partition verification
         // catches a missed old-to-young edge before the young child is freed.
-        if self.generational.enabled {
-            for block in &self.cons_blocks {
-                for i in 0..block.next_index() {
-                    if !block.trailer().is_old(i)
-                        || (!self.is_minor_collection() && !block.trailer().is_marked(i))
-                    {
-                        continue;
-                    }
-                    let cell = unsafe { block.cells_ptr().add(i) };
-                    for child in [unsafe { (*cell).load_car() }, unsafe { (*cell).load_cdr() }] {
-                        if child.is_heap_object() && !self.is_value_marked(child) {
-                            record("old:Cons", child);
-                        }
+        for block in &self.cons_blocks {
+            for i in 0..block.next_index() {
+                if !block.trailer().is_old(i)
+                    || (!self.is_minor_collection() && !block.trailer().is_marked(i))
+                {
+                    continue;
+                }
+                let cell = unsafe { block.cells_ptr().add(i) };
+                for child in [unsafe { (*cell).load_car() }, unsafe { (*cell).load_cdr() }] {
+                    if child.is_heap_object() && !self.is_value_marked(child) {
+                        record("old:Cons", child);
                     }
                 }
             }
@@ -2515,9 +2499,7 @@ impl TaggedHeap {
             self.dump_blackened = true;
             self.recompute_old_bytes_world_stopped(stopped);
         }
-        if self.generational.enabled {
-            self.finish_generation_pacing();
-        }
+        self.finish_generation_pacing();
         self.generational.major_in_progress = false;
         self.first_cycle_concurrent = false;
         self.staged_mapped_cons_scan = None;

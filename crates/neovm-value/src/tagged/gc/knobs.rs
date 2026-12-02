@@ -287,19 +287,10 @@ impl GenerationalPacingKnobs {
     }
 }
 
-/// Call exactly once in GenState::new, reached by TaggedHeap::new. Disabled
-/// heaps do not inspect the new environment variables or log new behaviour.
+/// Call exactly once in GenState::new, reached by TaggedHeap::new.
 #[cold]
 #[inline(never)]
-pub(super) fn generational_pacing_knobs(enabled: bool) -> GenerationalPacingKnobs {
-    if !enabled {
-        // Disabled heaps never consult these limits. Preserve their existing
-        // constructor values while changing the generational policy.
-        return GenerationalPacingKnobs {
-            major_growth_percent: 100,
-            ..GenerationalPacingKnobs::default()
-        };
-    }
+pub(super) fn generational_pacing_knobs() -> GenerationalPacingKnobs {
     let growth = std::env::var("NEOVM_GC_MAJOR_GROWTH_PERCENT").ok();
     let minors = std::env::var("NEOVM_GC_MAJOR_MAX_MINORS").ok();
     let stress = std::env::var("NEOVM_GC_STRESS_MAJOR_EVERY").ok();

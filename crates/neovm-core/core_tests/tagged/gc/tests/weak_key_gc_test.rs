@@ -15,7 +15,7 @@
 //! vars, lambda with free vars, eval-fresh lambda, marker and a cons control,
 //! under lexical-binding t and nil.
 
-use crate::test_utils::{runtime_startup_context, with_legacy_gc};
+use crate::test_utils::runtime_startup_context;
 
 /// GNU truth per weakness kind; the probe prints `rooted d1 d2`.
 const KINDS: &[(&str, [i64; 3])] = &[
@@ -40,33 +40,6 @@ const MAKERS: &[(&str, &str)] = &[
     ("marker", "(make-marker)"),
     ("cons", "(list 1 2)"),
 ];
-
-/// Pin NEOVM_GC_GENERATIONAL for the context creation, restoring it on drop
-/// (nextest gives each test its own process; the evaluator is created after
-/// the variable is set).
-struct GenerationalEnv(Option<std::ffi::OsString>);
-
-impl GenerationalEnv {
-    fn set(value: &str) -> Self {
-        let previous = std::env::var_os("NEOVM_GC_GENERATIONAL");
-        // SAFETY: the test process is single-threaded until nextest starts
-        // other tests, and this restores the caller's value on drop.
-        unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", value) };
-        Self(previous)
-    }
-}
-
-impl Drop for GenerationalEnv {
-    fn drop(&mut self) {
-        // SAFETY: see `set`.
-        unsafe {
-            match self.0.take() {
-                Some(previous) => std::env::set_var("NEOVM_GC_GENERATIONAL", previous),
-                None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-            }
-        }
-    }
-}
 
 fn probe(ev: &mut crate::emacs_core::eval::Context, weakness: &str, maker: &str) -> [i64; 3] {
     // Globals + one progn per step (the shape whose GNU truth is recorded in
@@ -118,14 +91,7 @@ fn run_matrix(ev: &mut crate::emacs_core::eval::Context) {
 
 #[test]
 fn weak_key_matrix_matches_gnu_gen1() {
-    let _env = GenerationalEnv::set("1");
     let mut ev = runtime_startup_context();
-    run_matrix(&mut ev);
-}
-
-#[test]
-fn weak_key_matrix_matches_gnu_gen0() {
-    let mut ev = with_legacy_gc(runtime_startup_context);
     run_matrix(&mut ev);
 }
 

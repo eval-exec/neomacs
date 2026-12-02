@@ -127,13 +127,8 @@ impl ConcurrentClaimsState {
 impl TaggedHeap {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn new_for_concurrent_hash_test(generational: bool) -> Self {
-        let mut heap = knobs::with_concurrent_claims_for_test(true, Self::new);
-        heap.generational = super::generational::GenState::new(generational);
-        // SAFETY: freshly constructed exclusive heap; no marker or
-        // compiled leaf can run across the constructor's switch.
-        unsafe { heap.set_generational_enabled(generational) };
-        heap
+    pub(crate) fn new_for_concurrent_hash_test() -> Self {
+        knobs::with_concurrent_claims_for_test(true, Self::new)
     }
 
     /// Construction-only: claims do not enable census measurement. Both
@@ -329,7 +324,7 @@ mod tests {
     fn u35_cold_carrier_is_absent_off_and_separates_census_from_claims() {
         let off = heap(false, knobs::CensusMode::Off);
         // Only a GEN1 heap's card table occupies the carrier then.
-        assert_eq!(off.census.is_some(), off.tagged_heap_generational_enabled());
+        assert!(off.census.is_some());
         assert!(!off.concurrent_claims());
         assert!(off.concurrent_hash_mutators().next().is_none());
         assert!(off.concurrent_leaf_claimed().is_none());
@@ -366,12 +361,9 @@ mod tests {
     #[test]
     fn u35_test_heap_scope_restores_claims_after_nested_construction_and_panic() {
         knobs::with_concurrent_claims_for_test(false, || {
-            for generational in [false, true] {
-                let heap = TaggedHeap::new_for_concurrent_hash_test(generational);
-                assert!(heap.concurrent_claims());
-                assert_eq!(heap.tagged_heap_generational_enabled(), generational);
-                assert!(!knobs::concurrent_claims_on());
-            }
+            let heap = TaggedHeap::new_for_concurrent_hash_test();
+            assert!(heap.concurrent_claims());
+            assert!(!knobs::concurrent_claims_on());
             let result = std::panic::catch_unwind(|| {
                 knobs::with_concurrent_claims_for_test(true, || {
                     assert!(knobs::concurrent_claims_on());
@@ -432,7 +424,7 @@ mod tests {
         // alter accounting layout; the OFF allocation uses the original path.
         let cons = off.alloc_cons(TaggedValue::fixnum(5), TaggedValue::NIL);
         assert!(cons.is_cons());
-        assert_eq!(off.census.is_some(), off.tagged_heap_generational_enabled());
+        assert!(off.census.is_some());
     }
 
     #[test]

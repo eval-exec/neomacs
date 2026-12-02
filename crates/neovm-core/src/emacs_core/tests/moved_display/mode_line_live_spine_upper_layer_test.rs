@@ -6,13 +6,7 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::save_scratch_gc_roots;
 use neovm_value::value::Value;
 
-fn replacing_tail(generational: bool, display: bool) {
-    unsafe {
-        std::env::set_var(
-            "NEOVM_GC_GENERATIONAL",
-            if generational { "1" } else { "0" },
-        );
-    }
+fn replacing_tail(display: bool) {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, false);
@@ -49,21 +43,11 @@ fn replacing_tail(generational: bool, display: bool) {
 }
 
 #[test]
-fn gc_mode_line_replaced_tail_is_rendered_gen0() {
-    replacing_tail(false, false);
-}
-
-#[test]
 fn gc_mode_line_replaced_tail_is_rendered_gen1() {
-    replacing_tail(true, false);
-}
-
-#[test]
-fn gc_mode_line_display_replaced_tail_is_rendered_gen0() {
-    replacing_tail(false, true);
+    replacing_tail(false);
 }
 
 #[test]
 fn gc_mode_line_display_replaced_tail_is_rendered_gen1() {
-    replacing_tail(true, true);
+    replacing_tail(true);
 }

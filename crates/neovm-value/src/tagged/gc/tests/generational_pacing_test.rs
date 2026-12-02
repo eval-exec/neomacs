@@ -20,11 +20,8 @@ fn counters(promoted: usize, minors: usize, stress_cycles: usize) -> GenerationP
     }
 }
 
-fn ready_heap(enabled: bool) -> TaggedHeap {
+fn ready_heap() -> TaggedHeap {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(enabled) };
     heap.generational.pacing_knobs = GenerationalPacingKnobs::default();
     heap.bootstrap_collected = true;
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
@@ -75,13 +72,6 @@ fn generational_pacing_zero_limits_and_constructor_off_defaults() {
         MIN_MAJOR_GROWTH_BYTES
     );
     assert!(major_due(knobs, 0, counters(0, 0, 0), false, false));
-    assert_eq!(
-        super::knobs::generational_pacing_knobs(false),
-        GenerationalPacingKnobs {
-            major_growth_percent: 100,
-            ..GenerationalPacingKnobs::default()
-        }
-    );
 }
 
 #[test]
@@ -236,7 +226,7 @@ fn generational_pacing_minor_cap_has_exact_boundary() {
 
 #[test]
 fn generational_pacing_memory_full_forces_major_when_cycle_is_due() {
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     assert!(heap.should_run_minor(false, false));
     assert!(!heap.should_run_minor(true, false));
     heap.partition_dump = true;
@@ -246,7 +236,7 @@ fn generational_pacing_memory_full_forces_major_when_cycle_is_due() {
 
 #[test]
 fn generational_pacing_stress_selects_the_eighth_cycle_and_major_resets_stride() {
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     for expected in 1..=7 {
         assert!(heap.should_run_minor(false, true));
         heap.note_generation_stress_cycle_started();
@@ -270,7 +260,7 @@ fn generational_pacing_stress_selects_the_eighth_cycle_and_major_resets_stride()
 
 #[test]
 fn generational_pacing_poll_is_read_only_and_normal_cycles_ignore_stress_stride() {
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     heap.current_mutator_gc_mut().pacing = counters(0, 7, 7);
     let before = heap.current_mutator_gc().pacing;
     for _ in 0..16 {
@@ -301,7 +291,7 @@ fn generational_pacing_sums_every_mutator_counter_with_saturation() {
 
 #[test]
 fn generational_pacing_completed_major_resets_counters_and_snapshots_exact_old_bytes() {
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     heap.current_mutator_gc_mut().pacing = counters(usize::MAX, 64, 7);
     heap.generational.old_bytes = 19 * 1024 * 1024;
     heap.generational.old_bytes_after_major = 3;
@@ -316,7 +306,7 @@ fn generational_pacing_completed_major_resets_counters_and_snapshots_exact_old_b
 
 #[test]
 fn generational_pacing_first_partition_baseline_refresh_does_not_reset_again() {
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     heap.generational.cycle = GenerationCycle::Major;
     heap.generational.old_bytes = 1000;
     heap.finish_generation_pacing();
@@ -336,26 +326,6 @@ fn generational_pacing_first_partition_baseline_refresh_does_not_reset_again() {
 }
 
 #[test]
-fn generational_pacing_off_does_not_select_or_touch_new_accounting() {
-    let mut heap = ready_heap(false);
-    heap.current_mutator_gc_mut().pacing = counters(2, 3, 4);
-    heap.generational.old_bytes_after_major = 5;
-    heap.generational.old_bytes = 6;
-    assert!(!heap.should_run_minor(false, false));
-    heap.record_generation_promoted_bytes(8);
-    heap.note_generation_stress_cycle_started();
-    heap.finish_generation_pacing();
-    // SAFETY: serial fixture; sole owner, no marker, no callback.
-    unsafe {
-        StoppedWorldProof::with_stopped_world(&mut heap, |heap, stopped| {
-            heap.refresh_generation_major_baseline_world_stopped(stopped)
-        })
-    };
-    assert_eq!(heap.current_mutator_gc().pacing, counters(2, 3, 4));
-    assert_eq!(heap.generational.old_bytes_after_major, 5);
-}
-
-#[test]
 fn generational_pacing_real_minor_credits_promotion_and_major_resets_after_reclamation() {
     struct Roots(usize);
     impl Drop for Roots {
@@ -363,7 +333,7 @@ fn generational_pacing_real_minor_credits_promotion_and_major_resets_after_recla
             restore_scratch_gc_roots(self.0);
         }
     }
-    let mut heap = ready_heap(true);
+    let mut heap = ready_heap();
     set_tagged_heap(&mut heap);
     let roots = Roots(save_scratch_gc_roots());
     let owner = heap.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);

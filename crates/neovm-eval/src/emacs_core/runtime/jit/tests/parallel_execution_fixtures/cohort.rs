@@ -240,18 +240,7 @@ fn prepared_cohort<P: Send>(
         |mut proof, id| {
             let frozen = take_legacy_roots_for_test(&mut proof).expect("cohort frozen setup roots");
             let (collector, keeper) = proof.finish().expect("cohort setup return");
-            let admitted = match Gen1Admission::check(collector) {
-                Ok(admitted) => admitted,
-                Err(failed) => {
-                    let (reason, collector) = failed.into_parts();
-                    drop(collector);
-                    drop(frozen);
-                    drop(keeper);
-                    assert_eq!(reason, Gen1AdmissionError::GenerationalRequired);
-                    eprintln!("NMJIT_N4_GEN0_COHORT_ADMISSION_REFUSED_CLEAN");
-                    return FixtureReceipt::Gen0Refused;
-                }
-            };
+            let admitted = Gen1Admission::check(collector);
             let compiled = (0..size.count())
                 .map(|_| prepare(&admitted))
                 .collect::<Vec<_>>();

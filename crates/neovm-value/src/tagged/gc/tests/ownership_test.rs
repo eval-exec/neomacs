@@ -2203,7 +2203,7 @@ fn parity_string_claim_works_across_two_cycles() {
         heap.finish_incremental_sweep_now_for_test();
         assert!(!heap.sweep_in_progress());
         assert!(heap.owns_non_cons_object(s_ptr));
-        if heap.tagged_heap_generational_enabled() {
+        if true {
             assert!(heap.value_is_old_for_test(s));
             assert_eq!(
                 unsafe { (*(s_ptr as *const StringObj)).header.raw_mark() },
@@ -3187,7 +3187,7 @@ fn write_barrier_caches_skip_only_writes_with_nothing_to_record() {
     // boundary; OFF inserts directly into the persistent mapped set.
     for &owner in &owners {
         assert!(heap.is_remembered_for_test(owner));
-        if heap.tagged_heap_generational_enabled() {
+        if true {
             assert!(heap.mutators().any(|mutator| {
                 mutator.r_mapped_seen.contains(&owner.bits())
                     && mutator

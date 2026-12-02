@@ -9,7 +9,6 @@ use crate::emacs_core::eval::Context;
 use neovm_eval::test_support::authority::{set_gc_pending_for_test, set_gc_stress_for_test};
 use neovm_value::tagged::gc::TaggedHeap;
 use neovm_value::tagged::value::TaggedValue;
-use neovm_value::test_support::authority::set_generational_enabled_for_test;
 use neovm_value::test_support::authority::{
     concurrent_hash_mutator_state_for_test, concurrent_hash_scan_policy_is_always_clone_for_test,
     concurrent_obarray_start_slots_present_for_test, hash_snapshot_entry_state_for_test,
@@ -62,15 +61,12 @@ fn assert_user_guard_did_not_enter_tier_h(context: &Context, table: TaggedValue,
 #[test]
 fn tier_h_user_test_guards_inhibit_gc_without_cow_and_restore_after_all_exits() {
     crate::test_utils::init_test_tracing();
-    for generational in [false, true] {
+    {
         // Freeze the policy before Context bootstrap allocates any tables, so
         // the real table enters the chosen Tier-H ownership inventory.
         set_concurrent_claims_for_test(Some(true));
         let mut context = crate::test_utils::new_context();
         set_concurrent_claims_for_test(None);
-        // SAFETY: serial fixture heap; the caller holds the only heap view and no
-        // collector or compiled leaf runs.
-        unsafe { set_generational_enabled_for_test(context.tagged_heap_mut(), generational) };
         // Bootstrap through the actual Context driver before requesting an
         // automatic concurrent major. This fixture deliberately tests that
         // path even when the process-wide suite requests GC stress elsewhere.
@@ -96,10 +92,8 @@ fn tier_h_user_test_guards_inhibit_gc_without_cow_and_restore_after_all_exits() 
         // A Context termination skips the old obarray cells because the real
         // start handshake scans their snapshot concurrently. A table-only
         // heap start omits that snapshot and would sweep live Context state.
-        if generational {
-            // SAFETY: same serial exclusive heap view as above.
-            set_minors_since_major_for_test(unsafe { context.tagged_heap_mut() }, usize::MAX);
-        }
+        // SAFETY: same serial exclusive heap view as above.
+        set_minors_since_major_for_test(unsafe { context.tagged_heap_mut() }, usize::MAX);
         set_gc_pending_for_test(&mut context, true);
         context.gc_safe_point_exact();
         assert!(context.tagged_heap().concurrent_mark_running());

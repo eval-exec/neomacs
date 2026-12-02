@@ -33,7 +33,6 @@ fn verified_heap() -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     heap.generational.verify = true;
     heap.partition_dump = false;
     heap.dump_blackened = false;
@@ -241,27 +240,6 @@ fn verify_mode_rejects_an_old_cons_edge_with_a_clean_card() {
         .or_else(|| panic.downcast_ref::<&str>().copied())
         .unwrap_or("");
     assert!(message.contains("clean card"), "{message}");
-}
-
-/// A GEN0 heap marks no card: under a GEN1 environment the constructor
-/// still installs a table, which GEN0 stores must leave clean.
-#[test]
-fn gen0_heap_never_marks_a_card() {
-    let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(false) };
-    // SAFETY: serial fixture; the heap is exclusively borrowed by the test
-    // thread and no other mutator or compiled leaf runs across the publication.
-    unsafe { heap.publish_barrier_window() };
-    set_tagged_heap(&mut heap);
-    let roots = ScratchRoots::new();
-    let owner = heap.alloc_vector(vec![TaggedValue::NIL]);
-    roots.keep(owner);
-    heap.collect_rooted(std::iter::once(owner));
-    let child = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
-    store_young_child(owner, OwnerClass::ArenaVector, child);
-    assert!(!heap.owner_card_is_dirty(card_addr(owner)));
 }
 
 /// S2: the minor traces old owners through their dirty cards, not the R log.

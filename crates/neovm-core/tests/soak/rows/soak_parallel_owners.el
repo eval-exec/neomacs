@@ -8,10 +8,10 @@
 ;; 0..N-1.  Rounds repeat until SOAK_SECS elapse.
 ;;
 ;; Arm independence, which is what makes the digest comparable:
-;;   - under the `sim' reference arm the creator is refused (GenerationalDisabled
-;;     / Unavailable) and falls back to `make-thread', which in Sim runs the
-;;     body inline, so the same ids still reach the shared list;
-;;   - under `green' it is admitted whenever the world is Green and GEN1 is on;
+;;   - under the `sim' reference arm the creator is refused (Unavailable)
+;;     and falls back to `make-thread', which in Sim runs the body inline,
+;;     so the same ids still reach the shared list;
+;;   - under `green' it is admitted whenever the world is Green;
 ;;   - under `parallel' it MUST be admitted, and the row asserts that.
 ;;
 ;; The assertion is the load-bearing part (`E8-P` ruling #17075): a silent

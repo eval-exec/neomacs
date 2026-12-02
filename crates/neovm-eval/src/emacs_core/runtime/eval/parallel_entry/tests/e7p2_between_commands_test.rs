@@ -35,13 +35,6 @@ use std::time::{Duration, Instant};
 fn green_gen1_context() -> Context {
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-    // SAFETY: fresh serial test fixture before any concurrent activity.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut ctx.tagged_heap,
-            true,
-        );
-    }
     ctx.setup_thread_locals();
     ctx.start_green_threads()
         .expect("start Green threads on Main");
@@ -1390,41 +1383,18 @@ fn e7p2_d4_and_qb_measurement_probe() {
     });
 }
 
-fn green_gen0_context() -> Context {
-    let mut ctx =
-        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-    // SAFETY: fresh serial fixture before TLS install or worker threads.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut ctx.tagged_heap,
-            false,
-        );
-    }
-    ctx.setup_thread_locals();
-    ctx.start_green_threads()
-        .expect("start Green runtime for E7-P.2 GEN0 test");
-    ctx
-}
-
 /// T1: Permanent `BetweenCommands` refusal (`PendingUpgrade -> Refused`) on
-/// unreachable session invariants (`NotGreenWorld` and `GenerationalDisabled`)
-/// falls back to Baton with hint `nil` and clears `parallel_activation_fast`
-/// so later boundaries do not re-probe.
+/// unreachable session invariants (`NotGreenWorld`) falls back to Baton with
+/// hint `nil` and clears `parallel_activation_fast` so later boundaries do not
+/// re-probe.
 #[test]
 fn e7p2_t1_permanent_refusal_falls_back_to_baton_without_reprobe() {
     with_parallel_admission_enabled_for_test(|| {
-        // 1. NotGreenWorld (Sim mode with generational enabled).
+        // NotGreenWorld (Sim mode).
         let mut sim_ctx = Context::new_with_threading(
             crate::emacs_core::eval::ThreadingMode::Sim,
             crate::test_utils::unit_runtime(),
         );
-        // SAFETY: fresh serial fixture before TLS install or worker threads.
-        unsafe {
-            neovm_value::test_support::authority::set_generational_enabled_for_test(
-                &mut sim_ctx.tagged_heap,
-                true,
-            );
-        }
         sim_ctx.setup_thread_locals();
         let (sim_outer, sim_guard) = enter_simulated_top_level_command_loop(&mut sim_ctx);
         // Sim worlds bypass `spawn_parallel_opt_in_thread` in the creator, so
@@ -1471,73 +1441,6 @@ fn e7p2_t1_permanent_refusal_falls_back_to_baton_without_reprobe() {
         sim_ctx.command_loop_mut().recursive_depth = 0;
         sim_ctx.command_loop_mut().running = false;
         drop(sim_ctx);
-
-        // 2. GenerationalDisabled (Green GEN0 world).
-        let mut gen0_ctx = green_gen0_context();
-        let (gen0_outer, gen0_guard) = enter_simulated_top_level_command_loop(&mut gen0_ctx);
-        // `admit_parallel` already refuses GEN0 before `spawn_parallel_opt_in_thread`,
-        // so arm `PendingUpgrade` explicitly to exercise the `GenerationalDisabled`
-        // permanent-refusal arm at `BetweenCommands`.
-        gen0_ctx.arm_pending_upgrade_for_test();
-        assert_eq!(
-            gen0_ctx.parallel_activation_tag_for_test(),
-            ParallelActivationTag::PendingUpgrade
-        );
-
-        gen0_ctx
-            .parallel_between_commands_boundary()
-            .expect("BetweenCommands records permanent GenerationalDisabled refusal");
-        assert_eq!(
-            gen0_ctx.parallel_activation_tag_for_test(),
-            ParallelActivationTag::Refused
-        );
-        assert_eq!(
-            gen0_ctx.parallel_activation_refusal_for_test(),
-            Some(ActivationRefusal::GenerationalDisabled)
-        );
-        assert!(!gen0_ctx.parallel_activation_fast_for_test());
-        assert!(!gen0_ctx.legacy_jit_withdrawn_for_test());
-        assert!(!gen0_ctx.green_control().era_is_open());
-
-        // Subsequent boundary and creator calls fall back to Baton without re-probing.
-        gen0_ctx
-            .parallel_between_commands_boundary()
-            .expect("Refused fast path is a no-op");
-        let closure = gen0_ctx
-            .eval_str("(lambda () (+ 41 2))")
-            .expect("eval closure");
-        assert!(
-            matches!(
-                gen0_ctx.spawn_parallel_opt_in_thread(&[closure]),
-                Err(super::super::live_admission::SpawnParallelError::Refused(
-                    super::super::live_admission::LiveEraOpenError::ActivationRefused
-                ))
-            ),
-            "T1: Refused state must short-circuit spawn_parallel_opt_in_thread with ActivationRefused without re-probing"
-        );
-        let second_gen0 = eval_printed(
-            &mut gen0_ctx,
-            "(let ((th (neomacs-make-parallel-thread (lambda () (+ 41 2)) \"t1-gen0-2\")))
-               (list (thread-join th) (neomacs-thread-parallel-p th)))",
-        );
-        assert_eq!(second_gen0, "(43 nil)");
-        assert_eq!(
-            gen0_ctx.parallel_activation_tag_for_test(),
-            ParallelActivationTag::Refused
-        );
-        assert!(!gen0_ctx.green_control().era_is_open());
-
-        drop(gen0_guard);
-        gen0_ctx.unbind_to(gen0_outer);
-        gen0_ctx.command_loop_mut().recursive_depth = 0;
-        gen0_ctx.command_loop_mut().running = false;
-        gen0_ctx.green_teardown();
-        assert_eq!(
-            gen0_ctx.parallel_activation_tag_for_test(),
-            ParallelActivationTag::Inactive
-        );
-        assert!(!gen0_ctx.parallel_activation_fast_for_test());
-        assert!(!gen0_ctx.legacy_jit_withdrawn_for_test());
     });
 }
 
@@ -1658,13 +1561,6 @@ fn e7p2_h3_non_main_baton_worker_cannot_activate_or_refuse_or_mutate_fairness() 
 
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-    // SAFETY: fresh serial fixture before TLS install or worker threads.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut ctx.tagged_heap,
-            true,
-        );
-    }
     ctx.setup_thread_locals();
     // Register test subr BEFORE starting Green threads (hosted/Green startup order).
     ctx.register_subr(SubrSpec::new(
@@ -1740,10 +1636,6 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
             EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession),
         ),
         (
-            LiveEraOpenError::GenerationalRequired,
-            EraOpenErrorClass::Permanent(ActivationRefusal::GenerationalDisabled),
-        ),
-        (
             LiveEraOpenError::HeapUnsupported,
             EraOpenErrorClass::Permanent(ActivationRefusal::HeapUnsupported),
         ),
@@ -1803,8 +1695,7 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
     let mut covered = 0usize;
     for &(err, expected) in cases {
         match err {
-            LiveEraOpenError::GenerationalRequired
-            | LiveEraOpenError::HeapUnsupported
+            LiveEraOpenError::HeapUnsupported
             | LiveEraOpenError::LegacyJitWithdrawalFailed
             | LiveEraOpenError::HostedSession
             | LiveEraOpenError::NotSeatedMain

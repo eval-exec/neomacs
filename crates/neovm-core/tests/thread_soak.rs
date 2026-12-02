@@ -17,15 +17,13 @@
 //!                would be Green-vs-Green.
 //!   green        `NEOVM_THREADS=green`, GEN1 default, JIT on
 //!   gen1verify   green + `NEOVM_GC_VERIFY_GENERATIONAL=1`
-//!   gen0         green + `NEOVM_GC_GENERATIONAL=0`
+//!   majoronly    green + `NEOVM_GC_MAJOR_MAX_MINORS=0` (full major every cycle)
 //!   inlineoff    green + `NEOVM_JIT_INLINE=off`
 //!   parallel     green + `SOAK_PARALLEL=1`: the N-mutator arm (E8-P.3). Its
 //!                rows spawn through `neomacs-make-parallel-thread` and, under
 //!                the marker, a row REQUIRES `(neomacs-thread-parallel-p th)`
 //!                non-nil for every spawned owner -- a Baton fallback must
-//!                fail the row, not pass as N-mutator evidence. GEN1 only:
-//!                GEN0 refuses parallel admission (`GenerationalDisabled`),
-//!                so a `gen0` run of these rows is a negative-refusal check.
+//!                fail the row, not pass as N-mutator evidence.
 //!   parallelverify
 //!                parallel + `NEOVM_GC_VERIFY_GENERATIONAL=1`: the verified
 //!                N-mutator arm (E8-P.4). Same admission requirement as
@@ -345,7 +343,7 @@ enum Arm {
     Sim,
     Green,
     Gen1Verify,
-    Gen0,
+    MajorOnly,
     InlineOff,
     Parallel,
     ParallelVerify,
@@ -357,12 +355,12 @@ impl Arm {
             "sim" => Arm::Sim,
             "green" => Arm::Green,
             "gen1verify" => Arm::Gen1Verify,
-            "gen0" => Arm::Gen0,
+            "majoronly" => Arm::MajorOnly,
             "inlineoff" => Arm::InlineOff,
             "parallel" => Arm::Parallel,
             "parallelverify" => Arm::ParallelVerify,
             other => panic!(
-                "unknown SOAK_ARM {other} (sim|green|gen1verify|gen0|inlineoff|parallel|parallelverify)"
+                "unknown SOAK_ARM {other} (sim|green|gen1verify|majoronly|inlineoff|parallel|parallelverify)"
             ),
         }
     }
@@ -372,7 +370,7 @@ impl Arm {
             Arm::Sim => "sim",
             Arm::Green => "green",
             Arm::Gen1Verify => "gen1verify",
-            Arm::Gen0 => "gen0",
+            Arm::MajorOnly => "majoronly",
             Arm::InlineOff => "inlineoff",
             Arm::Parallel => "parallel",
             Arm::ParallelVerify => "parallelverify",
@@ -384,7 +382,7 @@ impl Arm {
     fn apply(self, command: &mut Command) {
         for var in [
             "NEOVM_THREADS",
-            "NEOVM_GC_GENERATIONAL",
+            "NEOVM_GC_MAJOR_MAX_MINORS",
             "NEOVM_GC_VERIFY_GENERATIONAL",
             "NEOVM_JIT_INLINE",
             "NEOVM_JIT_THRESHOLD",
@@ -404,18 +402,15 @@ impl Arm {
                 command.env("NEOVM_THREADS", "green");
                 command.env("NEOVM_GC_VERIFY_GENERATIONAL", "1");
             }
-            Arm::Gen0 => {
+            Arm::MajorOnly => {
                 command.env("NEOVM_THREADS", "green");
-                command.env("NEOVM_GC_GENERATIONAL", "0");
+                command.env("NEOVM_GC_MAJOR_MAX_MINORS", "0");
             }
             Arm::InlineOff => {
                 command.env("NEOVM_THREADS", "green");
                 command.env("NEOVM_JIT_INLINE", "off");
             }
             Arm::Parallel => {
-                // GEN1 is the default and the only mode that admits parallel
-                // owners (`admit_parallel` refuses GEN0), so this arm does not
-                // set the GC knob; the row asserts the admission itself.
                 command.env("NEOVM_THREADS", "green");
                 command.env("SOAK_PARALLEL", "1");
             }
@@ -846,7 +841,7 @@ fn run_row(config: &Config, scenario: &Scenario, arm: Arm, gnu: bool) -> Run {
         // GNU has no neomacs arm knobs; expose the seed to the row only.
         for var in [
             "NEOVM_THREADS",
-            "NEOVM_GC_GENERATIONAL",
+            "NEOVM_GC_MAJOR_MAX_MINORS",
             "NEOVM_GC_VERIFY_GENERATIONAL",
             "NEOVM_JIT_INLINE",
         ] {

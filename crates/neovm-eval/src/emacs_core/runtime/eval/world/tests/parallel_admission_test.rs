@@ -6,37 +6,6 @@ use neovm_value::tagged::gc::MutatorKey;
 const VALUE_NAME: &str = "nmjit-n2-owned-context-value";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ActualMode {
-    Gen0,
-    Gen1,
-}
-
-impl ActualMode {
-    #[doc(hidden)]
-    pub fn read(context: &Context) -> Self {
-        match context.tagged_heap.tagged_heap_generational_enabled() {
-            false => Self::Gen0,
-            true => Self::Gen1,
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn configure(self, context: &mut Context) {
-        // SAFETY: serial fixture setup; no young-generation objects or
-        // remembered-set state exist under the new mode.
-        unsafe {
-            neovm_value::test_support::authority::set_generational_enabled_for_test(
-                &mut context.tagged_heap,
-                match self {
-                    Self::Gen0 => false,
-                    Self::Gen1 => true,
-                },
-            )
-        };
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BodyVisit {
     NotEntered,
     Entered,
@@ -125,75 +94,36 @@ fn exercise_actual_context(mut context: Context) -> Result<(), String> {
     context.setup_thread_locals();
     context.set_variable("window-dead-windows-table", TaggedValue::NIL);
     context.gc_collect_exact();
-    let actual = ActualMode::read(&context);
     context.set_variable(VALUE_NAME, TaggedValue::fixnum(41));
     let first = attempt(&mut context);
-    match actual {
-        ActualMode::Gen0 => {
-            if first.visit != BodyVisit::NotEntered {
-                return Err("GEN0 entered the production multi-mutator body".to_owned());
-            }
-            match first.outcome {
-                Err(OwnedParallelError::GenerationalRequired) => {}
-                Err(error) => return Err(format!("GEN0 refusal lost its typed reason: {error:?}")),
-                Ok(evidence) => {
-                    return Err(format!("GEN0 admitted production authority: {evidence:?}"));
-                }
-            }
-            check_serial_recovery(&mut context, 41)?;
-            context.set_variable(VALUE_NAME, TaggedValue::fixnum(42));
-            let second = attempt(&mut context);
-            if second.visit != BodyVisit::NotEntered {
-                return Err("GEN0 retry entered the production multi-mutator body".to_owned());
-            }
-            match second.outcome {
-                Err(OwnedParallelError::GenerationalRequired) => {}
-                Err(error) => return Err(format!("GEN0 retry lost its typed reason: {error:?}")),
-                Ok(evidence) => {
-                    return Err(format!(
-                        "GEN0 retry admitted production authority: {evidence:?}"
-                    ));
-                }
-            }
-            check_serial_recovery(&mut context, 42)?;
-            eprintln!("NMJIT_N2_CONTEXT_GEN0_TYPED_REFUSAL_CLEAN_RECOVERY");
-        }
-        ActualMode::Gen1 => {
-            if first.visit != BodyVisit::Entered {
-                return Err(format!(
-                    "GEN1 production body not entered: {:?}",
-                    first.outcome
-                ));
-            }
-            let first = first
-                .outcome
-                .map_err(|error| format!("GEN1 admission: {error:?}"))??;
-            check_serial_recovery(&mut context, 41)?;
-            context.set_variable(VALUE_NAME, TaggedValue::fixnum(42));
-            let second = attempt(&mut context);
-            if second.visit != BodyVisit::Entered {
-                return Err(format!(
-                    "GEN1 production re-admission not entered: {:?}",
-                    second.outcome
-                ));
-            }
-            let second = second
-                .outcome
-                .map_err(|error| format!("GEN1 re-admission: {error:?}"))??;
-            if first.keys[0].generation() == second.keys[0].generation()
-                || first.keys[1].generation() == second.keys[1].generation()
-            {
-                return Err(
-                    "GEN1 production re-admission reused registration generations".to_owned(),
-                );
-            }
-            check_serial_recovery(&mut context, 42)?;
-            eprintln!("NMJIT_N2_CONTEXT_GEN1_TWO_PERMITS_FINISH_AND_READMIT");
-        }
+    if first.visit != BodyVisit::Entered {
+        return Err(format!(
+            "GEN1 production body not entered: {:?}",
+            first.outcome
+        ));
     }
-    if ActualMode::read(&context) != actual {
-        return Err("production admission changed the actual collector mode".to_owned());
+    let first = first
+        .outcome
+        .map_err(|error| format!("GEN1 admission: {error:?}"))??;
+    check_serial_recovery(&mut context, 41)?;
+    context.set_variable(VALUE_NAME, TaggedValue::fixnum(42));
+    let second = attempt(&mut context);
+    if second.visit != BodyVisit::Entered {
+        return Err(format!(
+            "GEN1 production re-admission not entered: {:?}",
+            second.outcome
+        ));
     }
+    let second = second
+        .outcome
+        .map_err(|error| format!("GEN1 re-admission: {error:?}"))??;
+    if first.keys[0].generation() == second.keys[0].generation()
+        || first.keys[1].generation() == second.keys[1].generation()
+    {
+        return Err("GEN1 production re-admission reused registration generations".to_owned());
+    }
+    check_serial_recovery(&mut context, 42)?;
+    eprintln!("NMJIT_N2_CONTEXT_GEN1_TWO_PERMITS_FINISH_AND_READMIT");
     Ok(())
 }
 
@@ -210,19 +140,17 @@ impl Context {
 
 #[test]
 fn nmjit_n2_owned_context_actual_mode_boundary_and_recovery() {
-    Context::nmjit_n2_production_boundary_for_test().expect("actual production Context boundary");
+    Context::nmjit_n2_production_boundary_and_recovery_helper();
 }
 
-#[test]
-fn nmjit_n2_owned_context_gen0_refuses_without_entering_and_recovers() {
-    let mut context = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
-    ActualMode::Gen0.configure(&mut context);
-    exercise_actual_context(context).expect("actual GEN0 production refusal and recovery");
+impl Context {
+    fn nmjit_n2_production_boundary_and_recovery_helper() {
+        Self::nmjit_n2_production_boundary_for_test().expect("actual production Context boundary");
+    }
 }
 
 #[test]
 fn nmjit_n2_owned_context_gen1_two_permits_finish_and_readmit() {
-    let mut context = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
-    ActualMode::Gen1.configure(&mut context);
+    let context = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
     exercise_actual_context(context).expect("actual GEN1 production admission and recovery");
 }

@@ -33,7 +33,6 @@ impl Drop for ScratchRoots {
 fn heap_with_generations(on: bool) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial test heap exclusively owned by the test thread.
-    unsafe { heap.set_generational_enabled(on) };
     // SAFETY: serial test heap exclusively owned by the test thread.
     unsafe { heap.publish_barrier_window() };
     heap

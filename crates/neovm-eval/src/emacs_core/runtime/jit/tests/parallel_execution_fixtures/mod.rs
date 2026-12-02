@@ -31,12 +31,12 @@ pub(crate) use hof::{
     HofTestInputs, prepared_hof_fixture, prepared_hof_fixture as with_test_prepared_hof_execution,
 };
 use neovm_value::tagged::gc::mutator_registration::*;
-use neovm_value::tagged::gc::{Gen1Admission, Gen1AdmissionError, HeapIdentity};
+use neovm_value::tagged::gc::{Gen1Admission, HeapIdentity};
 use neovm_value::tagged::value::{Fixnum, TaggedValue};
 use neovm_value::test_support::authority::{
-    Deadline, Retry, SPIN_WAIT, collector_generational_enabled_for_test,
-    era_prepare_hof_builtin_for_test, era_prepare_unary_function_symbol_for_test, function, global,
-    hof_scratch_new_for_test, hof_singleton_new_for_test, nil_root_for_test, registration,
+    Deadline, Retry, SPIN_WAIT, era_prepare_hof_builtin_for_test,
+    era_prepare_unary_function_symbol_for_test, function, global, hof_scratch_new_for_test,
+    hof_singleton_new_for_test, nil_root_for_test, registration,
     registry_first_chunk_word_for_test, registry_publication_facts_for_test, rendezvous, retry,
     retry_owned, suppress_for_test, take_legacy_roots_for_test,
     with_registry_admission_gate_for_test,
@@ -49,18 +49,9 @@ pub(crate) use neovm_value::test_support::authority::{
 // authority fence path (TA2: a rename must not resolve to a fence module).
 use std::ops::ControlFlow;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ActualMode {
-    Gen0,
-    Gen1,
-}
-/// Value-local receipt for the cohort/hof fixtures. The core fixture helper
-/// has its own diverged receipt (it panics on a GEN0 refusal instead of
-/// returning `Gen0Refused`); the two are kept separate so the cohort/hof
-/// fixtures keep their exact pre-split behavior.
+/// Value-local receipt for the cohort/hof fixtures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FixtureReceipt {
-    Gen0Refused,
     Gen1Completed,
     TelemetryRefused,
 }

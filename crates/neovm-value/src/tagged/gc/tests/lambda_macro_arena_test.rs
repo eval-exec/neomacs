@@ -742,10 +742,7 @@ fn tenured_page_lambda_keeps_young_cons_child_alive_body(verify: bool) {
     assert!(heap.dump_blackened);
     // Runtime owner: ordinary old in GEN1; in GEN0 it stays young and every
     // full collection traces the child directly.
-    assert_eq!(
-        unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured },
-        heap.tagged_heap_generational_enabled(),
-    );
+    assert_eq!(unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured }, true,);
 
     for cycle in 0..2 {
         heap.collect_rooted(std::iter::once(root));

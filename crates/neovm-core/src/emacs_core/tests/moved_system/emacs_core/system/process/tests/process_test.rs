@@ -20517,15 +20517,7 @@ fn an_automatic_collection_reclaims_a_dead_process_nothing_refers_to() {
     assert_eq!(setup, "OK (t exit t 1)");
     assert_eq!(ev.processes().deleted_process_map().len(), 1);
 
-    // SAFETY: the fixture Context is between evaluations and this test holds
-    // it exclusively; no callback or collector runs across the switch.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            ev.tagged_heap_mut(),
-            false,
-        )
-    };
-    ev.gc_collect_from_current_roots();
+    ev.gc_collect_exact();
 
     let after = ev.eval_str("(hash-table-count retired-payloads)");
     assert_eq!(format_eval_result(&after), "OK 0");

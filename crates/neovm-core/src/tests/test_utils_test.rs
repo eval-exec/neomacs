@@ -25,7 +25,6 @@ use std::path::PathBuf;
 pub use neovm_eval::test_utils::{
     canonical_oracle_command, canonical_test_command, gnu_probe_command, gnu_refresh_command,
 };
-pub(crate) use neovm_value::test_support::authority::with_legacy_gc;
 pub use neovm_value::test_utils::{cargo_workspace_root, nextest_workspace_root, workspace_root};
 
 /// Initialize process-wide test tracing and publish the canonical eval hook

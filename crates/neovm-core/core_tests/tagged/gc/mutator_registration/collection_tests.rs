@@ -83,7 +83,7 @@ fn requesters_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>, Request
                 dead,
                 shared_only,
                 internal.bits(),
-                context.tagged_heap().tagged_heap_generational_enabled(),
+                true,
             )
         },
         |era, fixture| body(era, fixture),

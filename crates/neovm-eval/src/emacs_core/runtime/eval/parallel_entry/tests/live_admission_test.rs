@@ -31,16 +31,9 @@ use std::panic::AssertUnwindSafe;
 use std::sync::mpsc;
 use std::time::Duration;
 
-fn green_context(generational: bool) -> Context {
+fn green_context(_generational: bool) -> Context {
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-    // SAFETY: fresh serial test fixture before any concurrent activity.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut ctx.tagged_heap,
-            generational,
-        );
-    }
     ctx.setup_thread_locals();
     ctx.start_green_threads()
         .expect("start Green threads on Main");
@@ -160,45 +153,6 @@ fn e6p4_row2_make_thread_only_never_opens_keeper_era() {
 }
 
 #[test]
-fn e6p4_row3_gen0_falls_back_to_baton_with_hint_nil_and_no_era() {
-    with_parallel_admission_enabled_for_test(|| {
-        let mut ctx = green_context(false);
-        let out = eval_printed(
-            &mut ctx,
-            "(progn
-               (setq g0-m (make-mutex \"g0-m\"))
-               (setq g0-c (make-condition-variable g0-m \"g0-c\"))
-               (setq g0-ready nil)
-               (setq g0-done nil)
-               (setq g0-th (neomacs-make-parallel-thread
-                            (lambda ()
-                              (mutex-lock g0-m)
-                              (setq g0-ready t)
-                              (condition-wait g0-c)
-                              (setq g0-done 'ok)
-                              (mutex-unlock g0-m)
-                              99)
-                            \"gen0-fallback\"))
-               (while (null g0-ready) (thread-yield))
-               (let ((live-hint (neomacs-thread-parallel-p g0-th)))
-                 (mutex-lock g0-m)
-                 (condition-notify g0-c)
-                 (mutex-unlock g0-m)
-                 (let ((val (thread-join g0-th)))
-                   (list val g0-done live-hint (neomacs-thread-parallel-p g0-th)))))",
-        );
-        assert_eq!(out, "(99 ok nil nil)");
-        let control = ctx.green_control();
-        assert!(
-            !control.era_is_open(),
-            "GEN0 fallback must not open a keeper era"
-        );
-        assert!(control.era_state_is_solo_active());
-        ctx.green_teardown();
-    });
-}
-
-#[test]
 fn e6p4_row4_sim_mode_falls_back_to_sim_with_hint_nil() {
     with_parallel_admission_enabled_for_test(|| {
         // S3: the simulated world is explicit; the default is the Green runtime.
@@ -206,14 +160,6 @@ fn e6p4_row4_sim_mode_falls_back_to_sim_with_hint_nil() {
             crate::emacs_core::eval::ThreadingMode::Sim,
             crate::test_utils::unit_runtime(),
         );
-        // SAFETY: fresh serial fixture before TLS install or worker threads;
-        // no young objects or compiled leaves exist under this mode toggle.
-        unsafe {
-            neovm_value::test_support::authority::set_generational_enabled_for_test(
-                &mut ctx.tagged_heap,
-                true,
-            );
-        }
         ctx.setup_thread_locals();
         let out = eval_printed(
             &mut ctx,
@@ -860,7 +806,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
     let owner_wh = world_handle.try_clone().expect("clone era_world_handle");
     let heap_ptr = ctx.tagged_heap.heap_root().as_ptr();
     let collector = unsafe { (*heap_ptr).drain_to_quiescent(|_| {}) }.expect("drain");
-    let admission = Gen1Admission::check(collector).expect("GEN1");
+    let admission = Gen1Admission::check(collector);
     let frozen = unsafe { freeze_live_legacy_roots(&baton) };
     let (pending_return, transfer) =
         unsafe { prepare_reference_free_transfer(admission, baton, frozen) }.expect("transfer");
@@ -1024,7 +970,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
     let owner_wh = world_handle.try_clone().expect("clone era_world_handle");
     let heap_ptr = ctx.tagged_heap.heap_root().as_ptr();
     let collector = unsafe { (*heap_ptr).drain_to_quiescent(|_| {}) }.expect("drain");
-    let admission = Gen1Admission::check(collector).expect("GEN1");
+    let admission = Gen1Admission::check(collector);
     let frozen = unsafe { freeze_live_legacy_roots(&baton) };
     let (pending_return, transfer) =
         unsafe { prepare_reference_free_transfer(admission, baton, frozen) }.expect("transfer");
@@ -1369,7 +1315,7 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
     ctx.with_green_runtime(|rt| rt.carried.borrow_mut().swap_observations_only());
     let heap_ptr = ctx.tagged_heap.heap_root().as_ptr();
     let collector = unsafe { (*heap_ptr).drain_to_quiescent(|_| {}) }.expect("drain");
-    let admission = Gen1Admission::check(collector).expect("GEN1");
+    let admission = Gen1Admission::check(collector);
     let frozen = unsafe { freeze_live_legacy_roots(&baton) };
     let (pending_return, transfer) =
         unsafe { prepare_reference_free_transfer(admission, baton, frozen) }.expect("transfer");

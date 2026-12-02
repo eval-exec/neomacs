@@ -177,16 +177,8 @@ enum DrainYoungPhase {
     DroppedMajorCapture,
 }
 
-fn drain_young_heap(generation: DrainYoungGeneration) -> TaggedHeap {
+fn drain_young_heap(_generation: DrainYoungGeneration) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe {
-        heap.set_generational_enabled(match generation {
-            DrainYoungGeneration::Gen0 => false,
-            DrainYoungGeneration::Gen1 => true,
-        })
-    };
     heap.generational.verify = true;
     heap.partition_dump = false;
     heap.dump_blackened = false;
@@ -221,7 +213,7 @@ fn drain_young_return_loan(heap: &mut TaggedHeap, loan: YoungLogLoan) {
 
 #[test]
 fn drain_rejects_current_and_registered_young_loans_before_roots_or_buffers_change() {
-    for generation in [DrainYoungGeneration::Gen0, DrainYoungGeneration::Gen1] {
+    for generation in [DrainYoungGeneration::Gen1] {
         for owner in [DrainYoungOwner::Current, DrainYoungOwner::Registered] {
             for phase in [DrainYoungPhase::Idle, DrainYoungPhase::DroppedMajorCapture] {
                 let mut heap = drain_young_heap(generation);
@@ -312,7 +304,7 @@ fn drain_rejects_current_and_registered_young_loans_before_roots_or_buffers_chan
 
 #[test]
 fn drain_young_loan_refusal_precedes_marker_completion_take_or_stop_request() {
-    for generation in [DrainYoungGeneration::Gen0, DrainYoungGeneration::Gen1] {
+    for generation in [DrainYoungGeneration::Gen1] {
         for owner in [DrainYoungOwner::Current, DrainYoungOwner::Registered] {
             let mut heap = drain_young_heap(generation);
             let root = heap.alloc_float(13.5);

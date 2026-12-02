@@ -288,7 +288,6 @@ mod tests {
         );
         source.gc_collect_exact();
         let heap = source.tagged_heap.heap_identity();
-        let generational = source.tagged_heap.tagged_heap_generational_enabled();
         // SAFETY: `source` is not re-entered while cleared; `recover_serial_context`
         // below unconditionally reinstalls its heap before further use.
         let PreparedAdmission {
@@ -309,10 +308,6 @@ mod tests {
         assert!(neovm_value::tagged::gc::tagged_heap_is_current(
             &source.tagged_heap
         ));
-        assert_eq!(
-            source.tagged_heap.tagged_heap_generational_enabled(),
-            generational
-        );
         let pair = neovm_value::tagged::value::TaggedValue::cons(
             neovm_value::tagged::value::TaggedValue::fixnum(47),
             neovm_value::tagged::value::TaggedValue::NIL,

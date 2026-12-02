@@ -34,16 +34,6 @@ fn ready() -> (Context, FrameId, RestoreTerminal) {
     let mut context = crate::test_utils::new_context();
     let restore = RestoreTerminal;
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut context, false);
-    // These receipts require GEN1, independently of the test runner's policy.
-    // SAFETY: this test owns the Context on this thread. The heap view is
-    // used only to switch generational collection in place; no young objects
-    // or remembered-set state exist under the new mode.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            context.tagged_heap_mut(),
-            true,
-        )
-    };
     context.set_gc_threshold(usize::MAX);
     context.gc_collect_exact();
     pure::configure_terminal_runtime(tty_config());
@@ -58,10 +48,6 @@ fn ready() -> (Context, FrameId, RestoreTerminal) {
     );
     context.sync_runtime_faces_for_frame(frame);
     context.setup_thread_locals();
-    assert!(
-        context.tagged_heap().tagged_heap_generational_enabled(),
-        "GEN1 test policy required"
-    );
     assert!(
         context
             .frame_manager()

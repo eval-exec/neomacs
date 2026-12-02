@@ -79,7 +79,6 @@ const _: () = {
 pub(crate) enum ActivationRefusal {
     /// The session is hosted (GUI or TUI): parallel owners have no host route.
     HostedSession,
-    GenerationalDisabled,
     NotGreenWorld,
     HeapUnsupported,
     LegacyJitWithdrawalImpossible,
@@ -100,9 +99,6 @@ pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErr
         // Structural session invariants that cannot heal within a session:
         LiveEraOpenError::HostedSession => {
             EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession)
-        }
-        LiveEraOpenError::GenerationalRequired => {
-            EraOpenErrorClass::Permanent(ActivationRefusal::GenerationalDisabled)
         }
         LiveEraOpenError::HeapUnsupported => {
             EraOpenErrorClass::Permanent(ActivationRefusal::HeapUnsupported)
@@ -425,10 +421,6 @@ impl Context {
         }
 
         // Preflight permanent eligibility before attempting era open.
-        if !self.tagged_heap.tagged_heap_generational_enabled() {
-            self.record_activation_refusal(ActivationRefusal::GenerationalDisabled);
-            return;
-        }
         if !crate::emacs_core::eval::green_world(self) {
             self.record_activation_refusal(ActivationRefusal::NotGreenWorld);
             return;

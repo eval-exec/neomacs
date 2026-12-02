@@ -194,15 +194,12 @@ fn marker() -> LispMarker {
     )
 }
 
-fn heap(enabled: bool, chunk_map: bool, generational: bool) -> TestHeap {
+fn heap(enabled: bool, chunk_map: bool, _generational: bool) -> TestHeap {
     knobs::set_concurrent_claims_for_test(Some(enabled));
     knobs::set_chunk_map_for_test(Some(chunk_map));
     let mut heap = TestHeap::new();
     knobs::set_concurrent_claims_for_test(None);
     knobs::set_chunk_map_for_test(None);
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(generational) };
     heap.install();
     heap
 }
@@ -503,7 +500,7 @@ fn concurrent_cycle(heap: &mut TestHeap, roots: &[TaggedValue]) {
 
 fn concurrent_leaf_claims_preserve_weak_symbol_liveness_and_reclaim_dead_objects() {
     use crate::value::{HashTableTest, LispHashTable};
-    for generational in [false, true] {
+    for generational in [true] {
         for chunk_map in [false, true] {
             let mut heap = heap(true, chunk_map, generational);
             let key = TaggedValue::from_sym_id(make_uninterned_symbol("u35-leaf-weak-key"));
@@ -545,7 +542,7 @@ fn concurrent_leaf_claims_preserve_weak_symbol_liveness_and_reclaim_dead_objects
 }
 
 fn concurrent_leaf_claims_do_not_read_marker_chain_payloads() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = heap(true, true, generational);
         let text = MarkerText::new();
         let live = Leaf::Marker.allocate(&mut heap);

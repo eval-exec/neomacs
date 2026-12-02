@@ -8,15 +8,6 @@ use neovm_value::value::Value;
 fn ready() -> (Context, FrameId) {
     let mut context = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut context, false);
-    // These receipts require GEN1, independently of the test runner's policy.
-    // SAFETY: serial fixture heap; no collector or compiled leaf runs across
-    // the GEN1 policy change.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            context.tagged_heap_mut(),
-            true,
-        )
-    };
     unsafe { context.tagged_heap_mut() }.set_gc_threshold(usize::MAX);
     context.gc_collect_exact();
     let source = context.buffer_manager().current_buffer().unwrap().id();
@@ -30,10 +21,6 @@ fn ready() -> (Context, FrameId) {
         .set_window_system(Some(Value::symbol("x")));
     context.sync_runtime_faces_for_frame(frame);
     context.setup_thread_locals();
-    assert!(
-        context.tagged_heap().tagged_heap_generational_enabled(),
-        "GEN1 test policy required"
-    );
     (context, frame)
 }
 
@@ -205,7 +192,7 @@ fn rows_observation_graphical_warm_frame_is_required_at_both_ends() {
 }
 
 #[test]
-fn rows_observation_cold_faces_and_test_only_gen0_switch_refuse() {
+fn rows_observation_cold_faces_refuse() {
     let (mut context, frame) = ready();
     *context.face_change_count_mut() += 1;
     assert!(matches!(
@@ -213,28 +200,7 @@ fn rows_observation_cold_faces_and_test_only_gen0_switch_refuse() {
         Err(RowsObservationRefusal::ColdFaces)
     ));
     context.sync_runtime_faces_for_frame(frame);
-    // Production enabled is immutable after construction. This cfg(test)
-    // setter tests the admission predicate, not a supported policy transition.
-    // SAFETY: serial fixture heap; no collector or compiled leaf runs across
-    // the GEN1 policy change.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            context.tagged_heap_mut(),
-            false,
-        )
-    };
-    assert!(matches!(
-        context.begin_static_rows_observation(frame),
-        Err(RowsObservationRefusal::GenerationalDisabled)
-    ));
-    // SAFETY: serial fixture heap; no collector or compiled leaf runs across
-    // the GEN1 policy change.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            context.tagged_heap_mut(),
-            true,
-        )
-    };
+    assert!(context.begin_static_rows_observation(frame).is_ok());
 }
 
 struct RefusingHost;

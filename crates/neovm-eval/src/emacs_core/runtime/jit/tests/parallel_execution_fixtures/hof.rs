@@ -90,25 +90,8 @@ pub(crate) fn prepared_hof_fixture<P>(
         },
         |mut proof, id| {
             let frozen = take_legacy_roots_for_test(&mut proof).expect("rooted HOF setup evidence");
-            let (mut collector, keeper) = proof.finish().expect("small HOF setup return");
-            let mode = if collector_generational_enabled_for_test(&mut collector) {
-                ActualMode::Gen1
-            } else {
-                ActualMode::Gen0
-            };
-            let admitted = match Gen1Admission::check(collector) {
-                Ok(admitted) => admitted,
-                Err(failure) => {
-                    let (reason, collector) = failure.into_parts();
-                    drop(collector);
-                    drop(frozen);
-                    drop(keeper);
-                    assert_eq!(reason, Gen1AdmissionError::GenerationalRequired);
-                    assert_eq!(mode, ActualMode::Gen0);
-                    eprintln!("NMJIT_N4_GEN0_EXECUTION_ADMISSION_REFUSED_CLEAN");
-                    return FixtureReceipt::Gen0Refused;
-                }
-            };
+            let (collector, keeper) = proof.finish().expect("small HOF setup return");
+            let admitted = Gen1Admission::check(collector);
             let prepared = prepare(&admitted);
             let era = ParallelHeapEra::admit_rooted(admitted, keeper, frozen)
                 .expect("real rooted HOF GEN1 era");
@@ -225,7 +208,6 @@ pub(crate) fn prepared_hof_fixture<P>(
             drop(prepared);
             eprintln!("NMJIT_N4_HOF_EXECUTION_TEARDOWN_OK {operation:?} {backing:?}");
             assert_eq!(cleanup, Ok(()));
-            assert_eq!(mode, ActualMode::Gen1);
             if let Err(assertion) = result {
                 std::panic::resume_unwind(assertion);
             }

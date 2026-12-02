@@ -310,23 +310,11 @@ fn classify(sym: u32) -> Option<VarSite> {
 /// when it is one: the compile of a site that may store into the default.
 fn with_remembered_defcell(mut site: VarSite) -> VarSite {
     if let VarShape::Localized {
-        blv,
         ref mut remembered_defcell,
         ..
     } = site.shape
     {
-        // SAFETY: a live BLV record (see `classify`).
-        let defcell =
-            unsafe { (*(blv as *const neovm_value::symbol::LispBufferLocalValue)).defcell() };
-        // SAFETY: records a mapped cons in the remembered-set table ahead of
-        // compiled stores; never collects, re-enters `with_tagged_heap`, mints
-        // capability tokens, or mutates Lisp object payloads.
-        let remembered = unsafe {
-            neovm_value::tagged::gc::with_tagged_heap(|heap| {
-                heap.remember_mapped_cons_ahead_of_writes(defcell)
-            })
-        };
-        *remembered_defcell = remembered.then_some(defcell.bits());
+        *remembered_defcell = None;
     }
     site
 }
@@ -852,13 +840,6 @@ fn window_len(fb: &mut FunctionBuilder, window: Window) -> ClifValue {
         .unwrap_or_else(|| load_word(fb, window.heap, HEAP_JIT_BARRIER_LEN))
 }
 
-fn observed_cons_guards(rt: &RtCtx) -> bool {
-    !rt.generational_enabled()
-        && rt
-            .refs
-            .group_enabled(super::shim_refs::ShimGroup::CollectionObservationGate)
-}
-
 /// The window is not ALL: no concurrent mark and no owner tracking, so a
 /// symbol cell or forwarder may be stored without the seqlock or SATB note.
 fn not_marking(fb: &mut FunctionBuilder, window: Window) -> ClifValue {
@@ -1298,41 +1279,21 @@ fn emit_varset_fast(
             let default_loaded = eq(fb, valcell, defcell);
             let to_default = fb.ins().band(neither, default_loaded);
             let own_cell = fb.ins().bor(found, to_default);
-            let observed = observed_cons_guards(rt);
-            let window = if observed {
-                observed_barrier_window(fb, rt)
-            } else {
-                barrier_window(fb, rt)
-            };
-            let plain_store = (!rt.generational_enabled() && !observed)
-                .then(|| cons_store_ok(fb, rt, window, valcell, remembered_defcell));
             let (rule_ok, stored) = blv_rule(fb, rule, val);
             let mut conds: SmallVec<[ClifValue; 8]> =
                 smallvec::smallvec![writable, same, hit, fwd_same, own_cell];
-            // Off/Eager/GEN1 keep the original complete guard. Observed
-            // consumes every shape predicate before its branching owner
-            // admission, so only the selected owner/value remain live.
-            conds.extend(plain_store);
             conds.extend(rule_ok);
             let ok = all(fb, &conds);
             guard(fb, ok, slow);
-            if observed {
-                guard_observed_cons_store(fb, window, valcell, remembered_defcell, slow);
-            }
-            if rt.generational_enabled() {
-                let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-                super::heap_inline::emit_cons_store_barrier(
-                    fb,
-                    rt,
-                    owner,
-                    stored,
-                    super::heap_inline::StoredValueProof::Dynamic,
-                    slow,
-                );
-            } else if super::jit_gen0_collection_journal_eager() {
-                let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-                super::heap_inline::emit_collection_write(fb, rt, owner, TAG_CONS);
-            }
+            let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
+            super::heap_inline::emit_cons_store_barrier(
+                fb,
+                rt,
+                owner,
+                stored,
+                super::heap_inline::StoredValueProof::Dynamic,
+                slow,
+            );
             store_word(fb, stored, valcell, TAGGED_CONS_CDR);
         }
         VarShape::Forwarded { desc, kind } => {
@@ -1569,40 +1530,20 @@ fn emit_varbind_fast(
             let own_cell = fb.ins().bor(found, default_loaded);
             let old = load_word(fb, valcell, TAGGED_CONS_CDR);
             let bound = ne_imm(fb, old, Value::UNBOUND.bits() as i64);
-            let observed = observed_cons_guards(rt);
-            let window = if observed {
-                observed_barrier_window(fb, rt)
-            } else {
-                barrier_window(fb, rt)
-            };
-            let plain_store = (!rt.generational_enabled() && !observed)
-                .then(|| cons_store_ok(fb, rt, window, valcell, remembered_defcell));
             let (rule_ok, stored) = blv_rule(fb, rule, val);
             let mut conds: SmallVec<[ClifValue; 5]> = smallvec::smallvec![own_cell, bound];
-            // Off/Eager/GEN1 keep the original complete guard. Observed
-            // consumes every shape predicate before its branching owner
-            // admission, so only the selected owner/value remain live.
-            conds.extend(plain_store);
             conds.extend(rule_ok);
             let ok = all(fb, &conds);
             guard(fb, ok, slow);
-            if observed {
-                guard_observed_cons_store(fb, window, valcell, remembered_defcell, slow);
-            }
-            if rt.generational_enabled() {
-                let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-                super::heap_inline::emit_cons_store_barrier(
-                    fb,
-                    rt,
-                    owner,
-                    stored,
-                    super::heap_inline::StoredValueProof::Dynamic,
-                    slow,
-                );
-            } else if super::jit_gen0_collection_journal_eager() {
-                let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-                super::heap_inline::emit_collection_write(fb, rt, owner, TAG_CONS);
-            }
+            let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
+            super::heap_inline::emit_cons_store_barrier(
+                fb,
+                rt,
+                owner,
+                stored,
+                super::heap_inline::StoredValueProof::Dynamic,
+                slow,
+            );
             let local = imm64(fb, lets.let_local.header_with(sym) as i64);
             let default = imm64(fb, lets.let_default.header_with(sym) as i64);
             let header = fb.ins().select(found, local, default);
@@ -1843,29 +1784,12 @@ fn emit_unbind_fast(
     }
     let consecutive = all(fb, &conds);
     guard(fb, consecutive, slow);
-    let observed = sites
-        .iter()
-        .any(|site| matches!(site.shape, VarShape::Localized { .. }))
-        && observed_cons_guards(rt);
-    let window = if observed {
-        observed_barrier_window(fb, rt)
-    } else {
-        barrier_window(fb, rt)
-    };
+    let window = barrier_window(fb, rt);
     let cur = sites
         .iter()
         .any(|site| matches!(site.shape, VarShape::Localized { .. }))
         .then(|| current_buffer(fb, rt));
-    // Only localized restores write heap conses. Plain/forwarded restores
-    // must not consult a possibly inactive allocation view during lowering.
-    let generational = cur.is_some() && rt.generational_enabled();
-    let cons_barrier = if generational {
-        ConsRestoreBarrier::Generational
-    } else if observed {
-        ConsRestoreBarrier::Observed
-    } else {
-        ConsRestoreBarrier::Window
-    };
+    let cons_barrier = ConsRestoreBarrier::Generational;
     let mut conds: SmallVec<[ClifValue; 16]> = SmallVec::new();
     let gate = if sites
         .iter()
@@ -1903,24 +1827,7 @@ fn emit_unbind_fast(
             None
         }
     };
-    if observed {
-        for (site, restore) in sites.iter().zip(&restores) {
-            if let Restore::Cons { cons, .. } = restore {
-                let remembered = if site.projected {
-                    None
-                } else {
-                    match site.shape {
-                        VarShape::Localized {
-                            remembered_defcell, ..
-                        } => remembered_defcell,
-                        _ => None,
-                    }
-                };
-                guard_observed_cons_store(fb, window, *cons, remembered, slow);
-            }
-        }
-    }
-    if generational {
+    if cur.is_some() {
         // All shapes are valid before touching a trailer, and every selected
         // restore is checked before any write. A later refusal cannot leave
         // partial unbinding effects for the unchanged fallback shim.
@@ -1948,10 +1855,6 @@ fn emit_unbind_fast(
                 fwd_store(fb, rt, permit, desc, kind, value);
             }
             Restore::Cons { cons, value } => {
-                if !generational && super::jit_gen0_collection_journal_eager() {
-                    let owner = iadd_imm_p(fb, cons, -(TAG_CONS as i64));
-                    super::heap_inline::emit_collection_write(fb, rt, owner, TAG_CONS);
-                }
                 store_word(fb, value, cons, TAGGED_CONS_CDR);
             }
         }

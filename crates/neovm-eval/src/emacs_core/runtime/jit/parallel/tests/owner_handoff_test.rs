@@ -220,7 +220,7 @@ fn cohort(size: CohortSize) {
             ExecutionFixtureReceipt::Gen1Completed => {
                 eprintln!("NMJIT_N4_OWNED_NATIVE_HANDOFF_OK {size:?} {backing:?}")
             }
-            ExecutionFixtureReceipt::Gen0Refused | ExecutionFixtureReceipt::TelemetryRefused => {}
+            ExecutionFixtureReceipt::TelemetryRefused => {}
         }
     }
 }
@@ -283,7 +283,7 @@ fn nmjit_n4_owner_cohort_noop_and_body_failure_teardown() {
                     "{text}"
                 );
             }
-            ExecutionFixtureReceipt::Gen0Refused | ExecutionFixtureReceipt::TelemetryRefused => {
+            ExecutionFixtureReceipt::TelemetryRefused => {
                 assert!(result.is_ok())
             }
         }

@@ -156,9 +156,7 @@ impl TaggedHeap {
         self.promote_and_blacken_world_stopped(stopped);
         self.dump_blackened = true;
         self.recompute_old_bytes_world_stopped(stopped);
-        if self.generational.enabled {
-            self.refresh_generation_major_baseline_world_stopped(stopped);
-        }
+        self.refresh_generation_major_baseline_world_stopped(stopped);
         self.first_cycle_concurrent = false;
     }
 
@@ -802,34 +800,32 @@ impl TaggedHeap {
         for id in symbols {
             self.mark_symbol(id);
         }
-        if self.generational.enabled {
-            let mut symbols = Vec::new();
-            for mutator in self.mutators_mut() {
-                symbols.append(&mut mutator.major_symbol_preimages);
-            }
-            for id in symbols {
-                self.mark_symbol(id);
-            }
-            let mut cons_owners = Vec::new();
-            for mutator in self.mutators_mut() {
-                cons_owners.append(&mut mutator.major_cons_writes);
-            }
-            // Every owner is still live storage: the worker has joined, no
-            // mutator can append and no sweep/free has begun. Enumeration
-            // performs no Lisp allocation or safepoint before this is consumed.
-            let mut seen_cons_owners = FxHashSet::default();
-            for owner in cons_owners {
-                if seen_cons_owners.insert(owner.bits()) {
-                    self.push_value_children_to_gray(owner, "major-cons-written-retrace");
-                }
-            }
-            if !self.is_partition_first_cycle() {
-                self.generational
-                    .promo
-                    .extend(promo.into_iter().map(|addr| addr as *mut GcHeader));
-            }
-            self.publish_persistent_remembered_world_stopped();
+        let mut major_symbols = Vec::new();
+        for mutator in self.mutators_mut() {
+            major_symbols.append(&mut mutator.major_symbol_preimages);
         }
+        for id in major_symbols {
+            self.mark_symbol(id);
+        }
+        let mut cons_owners = Vec::new();
+        for mutator in self.mutators_mut() {
+            cons_owners.append(&mut mutator.major_cons_writes);
+        }
+        // Every owner is still live storage: the worker has joined, no
+        // mutator can append and no sweep/free has begun. Enumeration
+        // performs no Lisp allocation or safepoint before this is consumed.
+        let mut seen_cons_owners = FxHashSet::default();
+        for owner in cons_owners {
+            if seen_cons_owners.insert(owner.bits()) {
+                self.push_value_children_to_gray(owner, "major-cons-written-retrace");
+            }
+        }
+        if !self.is_partition_first_cycle() {
+            self.generational
+                .promo
+                .extend(promo.into_iter().map(|addr| addr as *mut GcHeader));
+        }
+        self.publish_persistent_remembered_world_stopped();
         // Residual SATB (children overwritten after the GC's last drain) +
         // deferred (every non-cons + non-owned cons the GC parked) become gray;
         // the caller reseeds roots, then drains to a fixpoint stop-the-world.

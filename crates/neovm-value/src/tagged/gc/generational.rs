@@ -11,8 +11,7 @@ pub(super) enum GenerationCycle {
 }
 
 pub(super) struct GenState {
-    pub(super) enabled: bool,
-    /// Constructor-frozen verification; inactive even if requested with GEN0.
+    /// Constructor-frozen generational verifier (`NEOVM_GC_VERIFY_GENERATIONAL=1`).
     pub(super) verify: bool,
     pub(super) cycle: GenerationCycle,
     /// Full scope lasts until every deferred sweep cursor completes.
@@ -32,17 +31,16 @@ pub(super) struct GenState {
 }
 
 impl GenState {
-    pub(super) fn new(enabled: bool) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            enabled,
-            verify: enabled && std::env::var("NEOVM_GC_VERIFY_GENERATIONAL").as_deref() == Ok("1"),
+            verify: std::env::var("NEOVM_GC_VERIFY_GENERATIONAL").as_deref() == Ok("1"),
             cycle: GenerationCycle::Major,
             major_in_progress: false,
             old_sweep_pending: std::ptr::null_mut(),
             promo: Vec::new(),
             old_objects: std::ptr::null_mut(),
             old_bytes: 0,
-            pacing_knobs: knobs::generational_pacing_knobs(enabled),
+            pacing_knobs: knobs::generational_pacing_knobs(),
             old_bytes_after_major: 0,
             old_cons_count: 0,
             r_seed: Vec::new(),
@@ -51,12 +49,6 @@ impl GenState {
 }
 
 impl TaggedHeap {
-    #[inline]
-    #[doc(hidden)]
-    pub fn tagged_heap_generational_enabled(&self) -> bool {
-        self.generational.enabled
-    }
-
     #[inline]
     pub(super) fn old_cons_trailer(
         &self,
@@ -91,9 +83,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn seed_generational_remembered(&mut self, stopped: &StoppedWorldProof<'_>) {
-        if !self.generational.enabled {
-            return;
-        }
         self.publish_persistent_remembered_world_stopped();
         debug_assert!(self.generational.r_seed.is_empty());
         let mut owners = Vec::new();
@@ -125,9 +114,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn publish_persistent_remembered_world_stopped(&mut self) {
-        if !self.generational.enabled {
-            return;
-        }
         let mut additions = Vec::new();
         for mutator in self.mutators_mut() {
             additions.extend(mutator.r_mapped_seen.drain());
@@ -200,9 +186,6 @@ impl TaggedHeap {
         &mut self,
         stopped: &StoppedWorldProof<'_>,
     ) {
-        if !self.generational.enabled {
-            return;
-        }
         self.publish_persistent_remembered_world_stopped();
         // Cons stores mark cards without logging their owner; every dirty
         // chunk's slot was logged when its summary went dirty, so cleaning
@@ -278,8 +261,6 @@ impl TaggedHeap {
 pub enum MinorCollectionAdmissionError {
     #[error("the heap has unfinished collector work")]
     CollectorBusy,
-    #[error("minor collection requires the generational collector")]
-    GenerationalDisabled,
 }
 
 static_assertions::assert_impl_all!(MinorCollectionAdmissionError: Send, Sync, std::fmt::Debug);
@@ -355,9 +336,6 @@ impl TaggedHeap {
     pub(super) fn check_minor_admission(&mut self) -> Result<(), MinorCollectionAdmissionError> {
         facade_mark::CollectorQuiescence::check(self)
             .map_err(|_| MinorCollectionAdmissionError::CollectorBusy)?;
-        if !self.generational.enabled {
-            return Err(MinorCollectionAdmissionError::GenerationalDisabled);
-        }
         Ok(())
     }
 
@@ -438,7 +416,7 @@ impl TaggedHeap {
     /// `header` must point to a valid, live [`GcHeader`] owned by this heap.
     #[inline]
     pub(super) unsafe fn note_minor_survivor(&mut self, header: *mut GcHeader) {
-        if self.generational.enabled && !unsafe { (*header).tenured } {
+        if !unsafe { (*header).tenured } {
             self.generational.promo.push(header);
         }
     }
@@ -453,9 +431,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn promote_survivors_world_stopped(&mut self, stopped: &StoppedWorldProof<'_>) {
-        if !self.generational.enabled {
-            return;
-        }
         // Refuse before moving promotion buffers or changing any old bits.
         // SAFETY: the caller retains the existing stopped-owner contract.
         unsafe { scan_contract::SingleMutatorWorld::from_heap(self) }
@@ -590,11 +565,7 @@ impl TaggedHeap {
 
     #[inline]
     pub(super) fn cons_block_live_count(&self, block: &ConsBlock) -> usize {
-        if self.generational.enabled {
-            block.count_live_generational()
-        } else {
-            block.count_marked()
-        }
+        block.count_live_generational()
     }
 
     #[inline]
@@ -680,11 +651,8 @@ impl TaggedHeap {
     }
 
     /// Re-register the surviving cons blocks under their card chunk slots
-    /// after a release. GEN1 only.
+    /// after a release.
     pub(super) fn rebuild_card_slot_blocks(&mut self) {
-        if !self.generational.enabled {
-            return;
-        }
         let Some(census) = self.census.as_deref_mut() else {
             return;
         };
@@ -715,20 +683,6 @@ impl TaggedHeap {
         self.census
             .as_deref_mut()
             .map(|carrier| &mut carrier.card_slots)
-    }
-
-    /// Turn generations on or off. A GEN1 heap builds its card table here,
-    /// before any leaf can compile a card mark against it.
-    ///
-    /// # Safety
-    /// The heap must be this mutator's exclusively borrowed owner and no
-    /// concurrent marker or compiled leaf may run across the barrier switch.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) unsafe fn set_generational_enabled(&mut self, enabled: bool) {
-        self.generational.enabled = enabled;
-        if enabled {
-            self.install_card_table();
-        }
     }
 
     /// Build the GEN1 card table, carried with the heap's other optional

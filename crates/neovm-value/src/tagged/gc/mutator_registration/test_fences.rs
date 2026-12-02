@@ -411,17 +411,6 @@ pub fn with_registry_admission_gate_for_test<'era, R>(
     }
 }
 
-/// FENCE (copied read; peer #1482 design rubric 7): the retained collector
-/// heap's generational mode, so the fixture keeps a REAL pre-admission mode
-/// observation without widening the collector's heap accessor.
-pub fn collector_generational_enabled_for_test(
-    collector: &mut crate::tagged::gc::QuiescentCollector<'_>,
-) -> bool {
-    collector
-        .registration_heap_mut()
-        .tagged_heap_generational_enabled()
-}
-
 /// FENCE (re-homed execution fixtures): construct a HOF singleton on the
 /// calling owner. The constructor reserves root homes and cons storage, so
 /// it is a WRITE; the original `HofSingleton::new` stays `pub(crate)`.

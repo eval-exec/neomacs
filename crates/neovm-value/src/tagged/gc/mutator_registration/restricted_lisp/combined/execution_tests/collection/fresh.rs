@@ -165,11 +165,9 @@ impl Placement {
             | Scenario::RelogUnwind => {
                 let mut stopped = era.stop().unwrap();
                 let cycle = era
-                    .with_stopped_heap_for_test(&stopped, |heap| {
-                        match heap.tagged_heap_generational_enabled() {
-                            true => Cycle::Minor,
-                            false => Cycle::Full,
-                        }
+                    .with_stopped_heap_for_test(&stopped, |heap| match true {
+                        true => Cycle::Minor,
+                        false => Cycle::Full,
                     })
                     .unwrap();
                 stopped.trace(|_, _| Ok(())).unwrap();

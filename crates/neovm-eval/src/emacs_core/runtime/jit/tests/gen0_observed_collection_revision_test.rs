@@ -247,108 +247,6 @@ fn gen0_cons_shim_rejects_outside_mutator_observations_before_exact_query() {
     );
 }
 
-fn check_mapped_blv_binding() {
-    let _journal = JournalMode::observed();
-    let mut source = blv_context(false);
-    let source_owner = blv_cell(&source, false);
-    source
-        .obarray_mut()
-        .set_symbol_value("fx1-mapped-default-owner", source_owner);
-    let directory = tempfile::tempdir().expect("private dump fixture");
-    let image = directory.path().join("mapped-blv.pdump");
-    crate::emacs_core::pdump::dump_to_file(&source, &image).expect("dump the localized symbol");
-    let proof = source.hooks_installed();
-    drop(source);
-    let mut context = crate::test_utils::with_legacy_gc(|| {
-        crate::emacs_core::pdump::load_from_dump_with_proof(&image, proof)
-            .expect("map the localized symbol")
-    });
-    set_tagged_heap(&mut context.tagged_heap);
-    context.specpdl.reserve(16);
-    context.jit_bind_stack.reserve(16);
-    let owner = context
-        .obarray()
-        .symbol_value_copied("fx1-mapped-default-owner")
-        .expect("mapped owner root");
-    let id = intern("u34-inline-blv");
-    assert_eq!(
-        context
-            .obarray()
-            .get_by_id(id)
-            .expect("dumped BLV")
-            .redirect(),
-        neovm_value::symbol::SymbolRedirect::Localized
-    );
-    // The image reconstructs ordinary BLV records with fresh defcells. Install
-    // the same coherent (SYMBOL . DEFAULT) pair retained explicitly in this
-    // image, so the remembered mapped-cell proof is exercised rather than
-    // silently testing a newly allocated owner outside the dump window.
-    context.obarray.replace_blv_defcell_for_test(id, owner);
-    assert!(
-        context
-            .tagged_heap
-            .remember_mapped_cons_ahead_of_writes(owner)
-    );
-    assert!(!unsafe { is_observed(owner.bits()) });
-    super::super::inline_vars::reset_inline_var_sites();
-    let leaf = compile_blv(
-        &context,
-        &[
-            Op::StackRef(0),
-            Op::VarBind(0),
-            Op::Unbind(1),
-            Op::StackRef(0),
-            Op::Return,
-        ],
-        &[Value::symbol("u34-inline-blv")],
-        1,
-    );
-    assert_eq!(
-        super::super::inline_vars::inline_var_sites(super::super::inline_vars::InlineVarOp::Bind),
-        1
-    );
-    assert_eq!(
-        super::super::inline_vars::inline_var_sites(super::super::inline_vars::InlineVarOp::Unbind),
-        1
-    );
-    for _ in 0..3 {
-        assert_eq!(native(&mut context, &leaf, &[Value::T]), Value::T);
-    }
-    let binds = super::super::shims::VARBIND_SHIM_CALLS.with(|count| count.get());
-    let unbinds = super::super::shims::UNBIND_SHIM_CALLS.with(|count| count.get());
-    assert_eq!(native(&mut context, &leaf, &[Value::T]), Value::T);
-    assert_eq!(
-        super::super::shims::VARBIND_SHIM_CALLS.with(|count| count.get()) - binds,
-        0,
-        "the remembered binding stays inline",
-    );
-    assert_eq!(
-        super::super::shims::UNBIND_SHIM_CALLS.with(|count| count.get()) - unbinds,
-        0
-    );
-    assert!(
-        !unsafe { is_observed(owner.bits()) },
-        "plain stores do not publish reads"
-    );
-    let (_, reads) = capture(|| owner.cons_cdr());
-    let reads = reads.expect("retained default-cell read");
-    let revision = LispCollectionRevision::current();
-    assert_eq!(native(&mut context, &leaf, &[Value::T]), Value::T);
-    assert_eq!(
-        LispCollectionRevision::current().steps_since_for_test(revision),
-        2
-    );
-    assert!(
-        !reads.unchanged(),
-        "bind and restore each journal their observed cell"
-    );
-}
-
-#[test]
-fn gen0_mapped_blv_keeps_remembered_proof_until_its_default_cell_is_observed() {
-    check_mapped_blv_binding();
-}
-
 fn blv_context(local: bool) -> Context {
     blv_context_in(local, false)
 }
@@ -715,73 +613,6 @@ fn gen0_observed_certificate_survives_context_switch_until_its_owner_is_stored()
 }
 
 #[test]
-fn gen0_native_refined_gap_closes_when_owner_is_read_after_store() {
-    let _journal = JournalMode::observed();
-    for (op, kind) in [
-        (Op::Setcar, StoreKind::Setcar),
-        (Op::Setcdr, StoreKind::Setcdr),
-    ] {
-        let mut context = context(false);
-        let mut owners = std::array::from_fn::<_, 3, _>(|_| {
-            context.tagged_heap.alloc_cons(Value::NIL, Value::NIL)
-        });
-        owners.sort_unstable_by_key(|owner| owner.bits());
-        let [first, target, last] = owners;
-        for owner in owners {
-            context.push_specpdl_root(owner);
-        }
-        let (_, endpoints) = capture(|| (first.cons_car(), last.cons_car()));
-        let endpoints = endpoints.expect("the endpoints bound a real empty interval");
-        let leaf = compile_bytecode_function(&store_function(op)).expect("native cons setter");
-        let before = LispCollectionRevision::current();
-        let shims = cons_shims();
-        for value in [12, 23, 34] {
-            native(
-                &mut context,
-                &leaf,
-                &kind.args(target, Value::make_int(value)),
-            );
-        }
-        assert_eq!(LispCollectionRevision::current(), before);
-        assert_eq!(
-            cons_shims(),
-            shims + 1,
-            "the first refusal completes in the shim; later stores stay inline"
-        );
-        assert!(endpoints.unchanged());
-        let address = target.bits() & !neovm_value::tagged::value::TAG_MASK;
-        assert!(
-            context
-                .tagged_heap
-                .jit_barrier_window_for_test()
-                .covers(address),
-            "the primary hull is retained; the native secondary interval bypasses its empty interior"
-        );
-        let (value, reads) = capture(|| kind.read(target));
-        assert_eq!(value, Value::make_int(34));
-        let reads = reads.expect("a certificate taken after the inline mutation");
-        assert!(reads.unchanged());
-        assert!(
-            context
-                .tagged_heap
-                .jit_barrier_window_for_test()
-                .covers(address)
-        );
-        native(&mut context, &leaf, &kind.args(target, Value::make_int(45)));
-        assert_eq!(
-            LispCollectionRevision::current().steps_since_for_test(before),
-            1
-        );
-        assert_eq!(cons_shims(), shims + 2);
-        assert!(
-            !reads.unchanged(),
-            "the same leaf journals the newly observed owner"
-        );
-        assert!(endpoints.unchanged());
-    }
-}
-
-#[test]
 fn gen0_pre_capture_leaf_completes_interior_stores_in_the_shim() {
     let _journal = JournalMode::observed();
     let mut context = context(false);
@@ -817,19 +648,6 @@ fn gen0_pre_capture_leaf_completes_interior_stores_in_the_shim() {
 }
 
 fn standalone_heap() -> TaggedHeap {
-    struct Restore(Option<std::ffi::OsString>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            unsafe {
-                match self.0.take() {
-                    Some(previous) => std::env::set_var("NEOVM_GC_GENERATIONAL", previous),
-                    None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-                }
-            }
-        }
-    }
-    let _restore = Restore(std::env::var_os("NEOVM_GC_GENERATIONAL"));
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "0") };
     TaggedHeap::new()
 }
 

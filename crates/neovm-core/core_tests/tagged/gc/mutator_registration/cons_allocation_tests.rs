@@ -58,20 +58,7 @@ fn numeric_roots_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>, Root
 fn owner_reserve_gen1_roots_era_impl(
     body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>, RootsFixture),
 ) {
-    Context::with_test_collection_era(
-        |context| {
-            // SAFETY: setup owns the serial Context before era admission,
-            // with no marker, worker, or foreign heap loan.
-            unsafe {
-                neovm_value::test_support::authority::set_generational_enabled_for_test(
-                    context.tagged_heap_mut(),
-                    true,
-                );
-            }
-            roots(context)
-        },
-        |era, input| body(era, input),
-    );
+    Context::with_test_collection_era(roots, |era, input| body(era, input));
 }
 
 fn empty_outer_era_impl(_flag: i64, body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>)) {

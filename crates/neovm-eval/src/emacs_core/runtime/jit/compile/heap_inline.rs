@@ -155,79 +155,25 @@ pub(crate) fn heap_ptr(fb: &mut FunctionBuilder, rt: &RtCtx) -> ClifValue {
 /// shim or safe point between two sites may have changed it.
 fn emit_barrier_window_check(
     fb: &mut FunctionBuilder,
-    rt: &RtCtx,
+    _rt: &RtCtx,
     heap: ClifValue,
     owner: ClifValue,
     slow: Block,
-    owner_kind: NativeStoreOwner,
+    _owner_kind: NativeStoreOwner,
 ) {
-    let observed = rt
-        .refs
-        .group_enabled(super::shim_refs::ShimGroup::CollectionObservationGate)
-        && !rt.generational_enabled();
     let outside = fb.create_block();
-    let first_probe = observed
-        && owner_kind == NativeStoreOwner::Cons
-        && rt.refs.observation_exclusions_enabled();
-    if first_probe {
-        emit_cons_observation_exemptions(fb, heap, owner, outside);
-    }
-    let (lo_offset, len_offset, flags) = match owner_kind {
-        NativeStoreOwner::Slots if observed => (
-            HEAP_JIT_SLOT_BARRIER_LO,
-            HEAP_JIT_SLOT_BARRIER_LEN,
-            MemFlagsData::new().with_notrap(),
-        ),
-        NativeStoreOwner::Cons | NativeStoreOwner::Slots => (
-            HEAP_JIT_BARRIER_LO,
-            HEAP_JIT_BARRIER_LEN,
-            MemFlagsData::trusted(),
-        ),
-    };
-    let lo = fb.ins().load(types::I64, flags, heap, lo_offset as i32);
-    let len = fb.ins().load(types::I64, flags, heap, len_offset as i32);
+    let flags = MemFlagsData::trusted();
+    let lo = fb
+        .ins()
+        .load(types::I64, flags, heap, HEAP_JIT_BARRIER_LO as i32);
+    let len = fb
+        .ins()
+        .load(types::I64, flags, heap, HEAP_JIT_BARRIER_LEN as i32);
     let offset = fb.ins().isub(owner, lo);
     let inside = fb.ins().icmp(IntCC::UnsignedLessThan, offset, len);
-    // A pre-capture leaf keeps main's hull rejection byte-for-byte: interior
-    // probes there perturbed its hot loop's register allocation, while the
-    // collection shim already completes any store a later capture exempts.
     fb.ins().brif(inside, slow, &[], outside, &[]);
     fb.switch_to_block(outside);
     fb.seal_block(outside);
-}
-
-/// Negative proofs are current heap protocol, not hoisted owner facts. A
-/// first real read clears them before its certificate snapshots a revision;
-/// ordinary ALL and GEN1 publish zero. No callback or safepoint occurs here.
-/// The exact old-cell admission avoids repeating the hull test, while the
-/// separate empty range admits fresh cells without evicting that old cell.
-fn emit_cons_observation_exemptions(
-    fb: &mut FunctionBuilder,
-    heap: ClifValue,
-    owner: ClifValue,
-    outside: Block,
-) {
-    let flags = MemFlagsData::new().with_notrap();
-    let single = fb
-        .ins()
-        .load(types::I64, flags, heap, HEAP_JIT_SINGLE_CONS as i32);
-    let same = fb.ins().icmp(IntCC::Equal, owner, single);
-    let range = fb.create_block();
-    fb.ins().brif(same, outside, &[], range, &[]);
-    fb.switch_to_block(range);
-    fb.seal_block(range);
-    let lo = fb
-        .ins()
-        .load(types::I64, flags, heap, HEAP_JIT_EXCLUSION_LO as i32);
-    let len = fb
-        .ins()
-        .load(types::I64, flags, heap, HEAP_JIT_EXCLUSION_LEN as i32);
-    let offset = fb.ins().isub(owner, lo);
-    let exempt = fb.ins().icmp(IntCC::UnsignedLessThan, offset, len);
-    let hull = fb.create_block();
-    fb.ins().brif(exempt, outside, &[], hull, &[]);
-    fb.switch_to_block(hull);
-    fb.seal_block(hull);
 }
 
 /// Whether GEN1 native stores record collection history for every owner.
@@ -290,12 +236,6 @@ pub(crate) fn emit_cons_store_barrier(
     note_inline_site();
     let heap = heap_ptr(fb, rt);
     emit_barrier_window_check(fb, rt, heap, owner, slow, NativeStoreOwner::Cons);
-    if !rt.generational_enabled() {
-        if jit_gen0_collection_journal_eager() {
-            emit_collection_write(fb, rt, owner, TAG_CONS);
-        }
-        return;
-    }
     let journal = gen1_journals_every_store();
     let class = value_proof.class_of(fb, value);
     if class == Some(StoredValueClass::Fixnum) {
@@ -412,22 +352,15 @@ fn emit_slot_store_barrier(
     use super::jit_layout::heap::GC_HEADER_TENURED_OFFSET;
     use neovm_value::tagged::header::GcHeader;
     emit_barrier_window_check(fb, rt, heap, owner, slow, NativeStoreOwner::Slots);
-    let journal = if rt.generational_enabled() {
-        gen1_journals_every_store()
-    } else {
-        jit_gen0_collection_journal_eager()
-    };
-    let class = rt
-        .generational_enabled()
-        .then(|| value_proof.class_of(fb, value))
-        .flatten();
+    let journal = gen1_journals_every_store();
+    let class = value_proof.class_of(fb, value);
     if class == Some(StoredValueClass::Fixnum) {
         if journal {
             emit_collection_write(fb, rt, owner, neovm_value::tagged::value::TAG_VECLIKE);
         }
         return;
     }
-    let immediate_store = if rt.generational_enabled() && class.is_none() {
+    let immediate_store = if class.is_none() {
         let store = fb.create_block();
         let check = fb.create_block();
         let immediate = super::lowering::fixnum_tag_test(fb, value);
@@ -631,76 +564,7 @@ pub(crate) fn emit_explicit_cons_store_with_proof(
     merge: Block,
     proof: StoreProof,
 ) {
-    let observed = rt
-        .refs
-        .group_enabled(super::shim_refs::ShimGroup::CollectionObservationGate)
-        && !rt.generational_enabled();
-    if !observed || !rt.refs.observation_exclusions_enabled() {
-        emit_inline_cons_store_with_proof(fb, rt, cell, value, is_cdr, slow, res, merge, proof);
-        return;
-    }
-    if !matches!(proof.owner, ConsStoreProof::GuardedCons(checked) if checked == cell) {
-        let tag = band_imm_p(fb, cell, TAG_MASK as i64);
-        let is_cons = icmp_imm_p(fb, IntCC::Equal, tag, TAG_CONS as i64);
-        let typed = fb.create_block();
-        fb.ins().brif(is_cons, typed, &[], slow, &[]);
-        fb.switch_to_block(typed);
-        fb.seal_block(typed);
-    }
-    note_inline_site();
-    // The extra interactive refusal paths must not retain the entry's heap
-    // SSA across the loop. This Context owns the stable box and no callback
-    // or safepoint intervenes in this store site.
-    let vmctx = fb.use_var(rt.vmctx_var);
-    let heap = load_heap_ptr(fb, vmctx);
-    for (probe_index, probe) in rt.cons_store_probe_order.probes().into_iter().enumerate() {
-        let flags = MemFlagsData::new().with_notrap();
-        let admitted = match probe {
-            ConsStoreProbe::Exact => {
-                let single = fb
-                    .ins()
-                    .load(types::I64, flags, heap, HEAP_JIT_SINGLE_CONS as i32);
-                let owner = if probe_index == 0 {
-                    iadd_imm_p(fb, cell, -(TAG_CONS as i64))
-                } else {
-                    // Keep refusal-path addresses separate from the hot
-                    // owner's destructive subtraction.
-                    band_imm_p(fb, cell, !(TAG_MASK as i64))
-                };
-                fb.ins().icmp(IntCC::Equal, owner, single)
-            }
-            ConsStoreProbe::Range => {
-                let owner = if probe_index == 0 {
-                    iadd_imm_p(fb, cell, -(TAG_CONS as i64))
-                } else {
-                    // This owner has passed the tag guard. Masking is
-                    // equivalent, but keeps refusal-path owner SSA separate.
-                    band_imm_p(fb, cell, !(TAG_MASK as i64))
-                };
-                let len = fb
-                    .ins()
-                    .load(types::I64, flags, heap, HEAP_JIT_EXCLUSION_LEN as i32);
-                // Keep LO adjacent to SUB so x86 lowering can fold its load.
-                let lo = fb
-                    .ins()
-                    .load(types::I64, flags, heap, HEAP_JIT_EXCLUSION_LO as i32);
-                let offset = fb.ins().isub(owner, lo);
-                fb.ins().icmp(IntCC::UnsignedLessThan, offset, len)
-            }
-        };
-        let store = fb.create_block();
-        let next_probe = fb.create_block();
-        fb.ins().brif(admitted, store, &[], next_probe, &[]);
-        fb.switch_to_block(store);
-        fb.seal_block(store);
-        emit_direct_admitted_cons_store(fb, cell, value, is_cdr, res, merge);
-        fb.switch_to_block(next_probe);
-        fb.seal_block(next_probe);
-    }
-    let owner = band_imm_p(fb, cell, !(TAG_MASK as i64));
-    emit_explicit_cons_hull_admission(fb, heap, owner, cell, value, is_cdr, res, merge, slow);
-    #[cfg(debug_assertions)]
-    INLINE_HEAP_STORES_EMITTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    emit_inline_cons_store_with_proof(fb, rt, cell, value, is_cdr, slow, res, merge, proof);
 }
 
 /// Keep each hull-outside admission adjacent to its store too. The rejected

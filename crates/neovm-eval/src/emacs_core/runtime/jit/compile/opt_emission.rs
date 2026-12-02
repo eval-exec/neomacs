@@ -1048,7 +1048,7 @@ pub(super) fn emit(mut ctx: EmitContext<'_, '_>) -> Result<(), CompileError> {
     if let Some(proof) = ctx.verified_sink {
         ctx.numeric_facts = sink_numeric_facts::NumericFacts::build(ctx.func, proof);
     }
-    if ctx.rt.is_some_and(RtCtx::generational_enabled) {
+    if ctx.rt.is_some() {
         ctx.stored_values = store_facts::StoredValueFacts::build(ctx.func);
     }
     if ctx.func.values.iter().enumerate().any(|(index, value)| {

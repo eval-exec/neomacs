@@ -348,14 +348,13 @@ fn start_deferred_sweep(context: &mut Context) {
 }
 
 fn non_generational_context() -> Context {
-    // Nextest gives each test its own process. Select the legacy concurrent
-    // path before the constructor reads the generational knob.
+    // Nextest gives each test its own process. Force concurrent major cycles
+    // instead of deferred minors.
     // SAFETY: nextest isolates this test process; configuration precedes
     // Context construction and every runtime worker or environment reader.
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "0") };
+    unsafe { std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", "0") };
     let mut context = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut context, false);
-    assert!(!context.tagged_heap().tagged_heap_generational_enabled());
     assert!(!context.gc_stress_for_test());
     context
 }

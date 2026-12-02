@@ -252,7 +252,7 @@ impl TaggedHeap {
         let want = self.region_budget(size_of::<ConsCell>(), CONS_REGION_MAX_CELLS);
         let (first, n, source) = self.reserve_cons_run(want);
         debug_assert!(n >= 1 && n <= want);
-        let recorded_block = if self.generational.enabled {
+        let recorded_block = {
             // All three sources prove retained, registered storage before
             // returning a run. Record it before initializing/publishing cells,
             // unless this same epoch already recorded the identical block.
@@ -295,8 +295,6 @@ impl TaggedHeap {
                     panic!("canonical young recording refused an unhanded cons grant: {error:?}");
                 }
             }
-        } else {
-            None
         };
         let color = if self.allocates_black() {
             let base = ConsBlock::block_base_for_ptr(first);
@@ -372,9 +370,7 @@ impl TaggedHeap {
         let block_index = self.cons_blocks.len() - 1;
         self.cons_block_index_by_base
             .insert(block_base, block_index);
-        if self.generational.enabled
-            && let Some(slots) = self.card_slots_mut()
-        {
+        if let Some(slots) = self.card_slots_mut() {
             slots.insert_block(block_base);
         }
         if let Some(map) = self.chunk_map.as_deref() {
@@ -498,9 +494,7 @@ impl TaggedHeap {
                 );
             }
         }
-        if self.generational.enabled {
-            self.note_black_float_region_start(first);
-        }
+        self.note_black_float_region_start(first);
         self.charge_floats(run.count);
         self.region_book.float = FloatRegionSource::Run {
             page: run.page,
@@ -543,9 +537,7 @@ impl TaggedHeap {
     fn close_float_region(&mut self) {
         let book = self.region_book.float;
         let (cur, lim) = self.jit.clear_float_region();
-        if self.generational.enabled {
-            self.close_black_float_region(cur);
-        }
+        self.close_black_float_region(cur);
         self.region_book.float = FloatRegionSource::Closed;
         let FloatRegionSource::Run { page, source } = book else {
             debug_assert!(cur == 0 && lim == 0, "a closed region has no cursor");

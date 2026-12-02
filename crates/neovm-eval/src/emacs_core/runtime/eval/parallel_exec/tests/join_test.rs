@@ -590,15 +590,6 @@ fn two_owner_regions_keep_only_the_joined_scan_and_refuse_an_open_book() {
             context.set_gc_stress_for_test(false);
             context.tagged_heap.set_gc_threshold(usize::MAX);
             context.tagged_heap.close_alloc_regions();
-            // SAFETY: setup holds the sole serial Context, before admission.
-            // Post-image cons grants must not append to the detached legacy
-            // young log. The stopped fixture exercises major collection.
-            unsafe {
-                neovm_value::test_support::authority::set_generational_enabled_for_test(
-                    &mut context.tagged_heap,
-                    false,
-                );
-            }
             context.tagged_heap.heap_root().as_ptr() as usize
         },
         |era, heap_addr| {

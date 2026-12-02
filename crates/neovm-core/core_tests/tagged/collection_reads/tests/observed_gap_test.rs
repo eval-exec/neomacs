@@ -34,25 +34,10 @@ impl Drop for ObservedMode {
 }
 
 fn context() -> Context {
-    struct RestoreGeneration(Option<std::ffi::OsString>);
-    impl Drop for RestoreGeneration {
-        fn drop(&mut self) {
-            // This isolated process has no concurrent heap constructors.
-            unsafe {
-                match self.0.take() {
-                    Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-                    None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-                }
-            }
-        }
-    }
-    let _restore = RestoreGeneration(std::env::var_os("NEOVM_GC_GENERATIONAL"));
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "0") };
     let mut context = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut context, false);
     // SAFETY: serial test setup; the WorldView is used in place and never swapped.
     unsafe { context.tagged_heap_mut() }.set_gc_threshold(usize::MAX);
-    assert!(!context.tagged_heap().tagged_heap_generational_enabled());
     context
 }
 

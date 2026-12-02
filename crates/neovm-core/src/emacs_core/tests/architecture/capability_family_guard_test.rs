@@ -136,7 +136,7 @@ const C12_FAMILY_CALLS: &[(&str, &str, &str, usize)] = &[
     ("neovm-value/src/tagged/gc/generational.rs", "TaggedHeap::promote_survivors_world_stopped", "SingleMutatorWorld::from_heap", 2),
     ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::release_empty_cons_blocks", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::release_empty_cons_candidates", "SingleMutatorWorld::from_heap", 1),
-    ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::sweep_cons_in_generation", "SingleMutatorWorld::from_heap", 1),
+    ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::sweep_major_cons", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/mark_sweep.rs", "TaggedHeap::begin_collection_with", "SingleMutatorWorld::from_heap", 2),
     ("neovm-value/src/tagged/gc/mutator_registration/collection.rs", "StoppedCollectorJob::run", "StoppedWorldProof::with_all_stopped", 1),
     ("neovm-value/src/tagged/gc/mutator_registration/rendezvous/keeper.rs", "AllStopped::trace", "ParallelStoppedMutatorsProof::from_trace", 1),

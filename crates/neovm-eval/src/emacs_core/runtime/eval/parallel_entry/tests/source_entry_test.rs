@@ -15,12 +15,8 @@ fn source() -> Context {
     source
 }
 
-fn ready_result(source: &Context) -> Result<(), SourceEntryRefusal> {
-    if source.tagged_heap.tagged_heap_generational_enabled() {
-        Ok(())
-    } else {
-        Err(SourceEntryRefusal::GenerationalRequired)
-    }
+fn ready_result(_source: &Context) -> Result<(), SourceEntryRefusal> {
+    Ok(())
 }
 
 #[test]

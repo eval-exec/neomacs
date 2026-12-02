@@ -66,31 +66,8 @@ impl OwnerKind {
     }
 }
 
-fn heap_with_generation(generational: bool) -> Box<TaggedHeap> {
-    struct RestoreGeneration(Option<std::ffi::OsString>);
-    impl Drop for RestoreGeneration {
-        fn drop(&mut self) {
-            // This isolated test owns the process environment and runs no
-            // concurrent constructors while its private heap is initialized.
-            unsafe {
-                match self.0.take() {
-                    Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-                    None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-                }
-            }
-        }
-    }
-    let _restore = RestoreGeneration(std::env::var_os("NEOVM_GC_GENERATIONAL"));
-    unsafe {
-        if generational {
-            std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
-        } else {
-            std::env::set_var("NEOVM_GC_GENERATIONAL", "0");
-        }
-    }
-    let heap = Box::new(TaggedHeap::new());
-    assert_eq!(heap.tagged_heap_generational_enabled(), generational);
-    heap
+fn heap_with_generation(_generational: bool) -> Box<TaggedHeap> {
+    Box::new(TaggedHeap::new())
 }
 
 fn repeated_real_reads(kind: OwnerKind) {

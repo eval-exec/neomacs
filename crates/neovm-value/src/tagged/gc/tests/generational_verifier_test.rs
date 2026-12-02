@@ -32,7 +32,6 @@ fn verified_heap() -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     heap.generational.verify = true;
     // The independent verifier must work without a blackened dump partition.
     heap.partition_dump = false;
@@ -264,17 +263,15 @@ fn generational_verifier_knob_is_constructor_read_and_disabled_with_generations_
     // Nextest isolates each test in its own process. No collector thread is
     // started here; restore both variables even if an assertion panics.
     let _restore = RestoreEnvironment(
-        ["NEOVM_GC_GENERATIONAL", "NEOVM_GC_VERIFY_GENERATIONAL"]
+        ["NEOVM_GC_VERIFY_GENERATIONAL"]
             .into_iter()
             .map(|name| (name, std::env::var_os(name)))
             .collect(),
     );
     unsafe {
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
         std::env::set_var("NEOVM_GC_VERIFY_GENERATIONAL", "1");
     }
     let enabled = TaggedHeap::new();
-    assert!(enabled.generational.enabled);
     assert!(enabled.generational.verify);
     unsafe { std::env::set_var("NEOVM_GC_VERIFY_GENERATIONAL", "0") };
     assert!(
@@ -282,45 +279,4 @@ fn generational_verifier_knob_is_constructor_read_and_disabled_with_generations_
         "a live heap keeps its constructor setting"
     );
     assert!(!TaggedHeap::new().generational.verify);
-    unsafe {
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "0");
-        std::env::set_var("NEOVM_GC_VERIFY_GENERATIONAL", "1");
-    }
-    let disabled = TaggedHeap::new();
-    assert!(!disabled.generational.enabled);
-    assert!(!disabled.generational.verify);
-}
-
-fn constructor_generation_with_knob(value: Option<&str>) -> bool {
-    // Nextest isolates each constructor/environment contract in its own process.
-    let _restore = RestoreEnvironment(vec![(
-        "NEOVM_GC_GENERATIONAL",
-        std::env::var_os("NEOVM_GC_GENERATIONAL"),
-    )]);
-    unsafe {
-        match value {
-            Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-            None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-        }
-    }
-    TaggedHeap::new().tagged_heap_generational_enabled()
-}
-
-#[test]
-fn generational_constructor_zero_selects_gen0() {
-    assert!(!constructor_generation_with_knob(Some("0")));
-}
-
-#[test]
-fn generational_constructor_unset_and_empty_select_gen1() {
-    for value in [None, Some("")] {
-        assert!(constructor_generation_with_knob(value), "{value:?}");
-    }
-}
-
-#[test]
-fn generational_constructor_other_values_select_gen1() {
-    for value in ["1", "off"] {
-        assert!(constructor_generation_with_knob(Some(value)), "{value:?}");
-    }
 }

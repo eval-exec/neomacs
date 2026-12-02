@@ -6,7 +6,6 @@
 //! compiled for the crate's own unit tests and, behind `test-support`, for
 //! core's test build; the helpers are the single value-level definitions.
 
-pub(crate) use neovm_value::test_support::authority::with_legacy_gc;
 pub use neovm_value::test_utils::{
     cargo_workspace_root, init_test_tracing, nextest_workspace_root, workspace_root,
 };

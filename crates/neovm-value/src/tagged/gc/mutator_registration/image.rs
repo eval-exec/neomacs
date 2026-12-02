@@ -151,14 +151,11 @@ impl CollectionHistory {
             pacing: h.pacing,
         }
     }
-    pub(super) fn restore(self, heap: &mut TaggedHeap, generational: bool) {
+    pub(super) fn restore(self, heap: &mut TaggedHeap) {
         let h = heap.current_mutator_gc_mut();
         h.memory_use_counts = self.memory;
         h.bytes_banked_at_resets = self.banked.saturating_add(self.pending as u64);
         h.bytes_since_gc = 0;
-        if !generational {
-            h.pacing = self.pacing;
-        }
     }
 }
 

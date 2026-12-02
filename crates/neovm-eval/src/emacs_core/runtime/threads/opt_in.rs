@@ -5,7 +5,8 @@
 //! the creator starts an ordinary Baton thread, with the same object, the
 //! same thread, mutex and condition APIs, and `neomacs-thread-parallel-p`
 //! nil. The creator preflight reads the installed heap: GEN0 is
-//! [`NMutatorEntryError::GenerationalDisabled`], and an eligible heap stays
+//! An ineligible world returns a typed refusal (`Unavailable`), and an
+//! eligible heap stays on the serial Baton path until the era is admitted.
 //! [`NMutatorEntryError::Unavailable`] until E6-P.2. `Gen1Admission::check`
 //! stays at era construction.
 
@@ -86,32 +87,12 @@ pub(crate) enum NMutatorEntryError {
     /// Production admission is dormant, or the current runtime/context is not
     /// eligible for live-Green N-mutator admission (e.g. Sim mode).
     Unavailable,
-    /// The installed heap is GEN0. DESIGN's name for
-    /// [`neovm_value::tagged::gc::Gen1AdmissionError::GenerationalRequired`].
-    GenerationalDisabled,
 }
 
 /// The admission the opt-in creator asks for.
 ///
 /// Read-only preflight before opening or enrolling in a live parallel era.
 fn admit_parallel(eval: &Context) -> Result<ParallelAdmission, NMutatorEntryError> {
-    // The subr runs with this heap installed. A caller that has not installed
-    // it yet must not observe a different thread-local heap.
-    let eligible = if neovm_value::tagged::gc::tagged_heap_is_current(&eval.tagged_heap) {
-        // SAFETY: reads the generational-GC configuration flag only; never
-        // collects, re-enters `with_tagged_heap`, mints capability tokens, or
-        // mutates any Lisp payload.
-        unsafe {
-            neovm_value::tagged::gc::with_tagged_heap(|heap| {
-                heap.tagged_heap_generational_enabled()
-            })
-        }
-    } else {
-        eval.tagged_heap.tagged_heap_generational_enabled()
-    };
-    if !eligible {
-        return Err(NMutatorEntryError::GenerationalDisabled);
-    }
     if !parallel_admission_enabled() || !crate::emacs_core::eval::green_world(eval) {
         return Err(NMutatorEntryError::Unavailable);
     }
@@ -137,9 +118,7 @@ pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>
                 builtin_make_thread(eval, args)
             }
         },
-        Err(NMutatorEntryError::Unavailable | NMutatorEntryError::GenerationalDisabled) => {
-            builtin_make_thread(eval, args)
-        }
+        Err(NMutatorEntryError::Unavailable) => builtin_make_thread(eval, args),
     }
 }
 
@@ -231,29 +210,13 @@ mod tests {
     use crate::emacs_core::eval::Context;
     use crate::emacs_core::print::print_value;
 
-    fn context_in(generational: bool) -> Context {
-        context_with(
-            crate::emacs_core::eval::ThreadingMode::from_env(),
-            generational,
-        )
-    }
-
     /// A simulated world, explicitly: S3 made the Green runtime the default,
     /// so the Sim fallback arm can only be built by naming it.
-    fn sim_context_in(generational: bool) -> Context {
-        context_with(crate::emacs_core::eval::ThreadingMode::Sim, generational)
-    }
-
-    fn context_with(mode: crate::emacs_core::eval::ThreadingMode, generational: bool) -> Context {
-        let mut context = Context::new_with_threading(mode, crate::test_utils::unit_runtime());
-        // SAFETY: serial fixture setup. No young objects or compiled leaves
-        // exist under the mode this call installs.
-        unsafe {
-            neovm_value::test_support::authority::set_generational_enabled_for_test(
-                &mut context.tagged_heap,
-                generational,
-            );
-        }
+    fn sim_context() -> Context {
+        let mut context = Context::new_with_threading(
+            crate::emacs_core::eval::ThreadingMode::Sim,
+            crate::test_utils::unit_runtime(),
+        );
         context.setup_thread_locals();
         assert!(neovm_value::tagged::gc::tagged_heap_is_current(
             &context.tagged_heap
@@ -279,26 +242,14 @@ mod tests {
     }
 
     #[test]
-    fn gen0_opt_in_is_baton_with_hint_nil_because_generational_is_disabled() {
-        let mut context = context_in(false);
-        let reason = admit_parallel(&context);
-        assert!(matches!(
-            reason,
-            Err(NMutatorEntryError::GenerationalDisabled)
-        ));
-        assert_no_permit(&reason);
-        hint_nil(&mut context);
-    }
-
-    #[test]
     fn sim_world_opt_in_is_baton_with_hint_nil() {
         // S3 made the Green runtime the default dispatch and ADMISSION-ON made
-        // the production route live, so an eligible GEN1 heap in a *Green*
+        // the production route live, so an eligible heap in a *Green*
         // world is now admitted (covered by the live-admission rows). What
         // remains provable here is the simulated fallback: `green_world` is
         // false, so the creator starts the ordinary Baton thread and the hint
         // stays nil.
-        let mut context = sim_context_in(true);
+        let mut context = sim_context();
         let reason = admit_parallel(&context);
         assert!(matches!(reason, Err(NMutatorEntryError::Unavailable)));
         assert_no_permit(&reason);

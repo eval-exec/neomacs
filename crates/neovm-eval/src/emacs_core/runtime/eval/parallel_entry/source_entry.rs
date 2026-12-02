@@ -28,7 +28,6 @@ pub(crate) enum SourceEntryRefusal {
     GreenSlotBorrowed,
     FunctionActivation,
     PoisonedHeap,
-    GenerationalRequired,
 }
 
 /// Copy of the system module-scope observation. This is data, not a
@@ -146,9 +145,6 @@ pub(crate) fn validate_serial_source_entry(source: &Context) -> Result<(), Sourc
     }
     if source.tagged_heap.gc_locks_poisoned() {
         return Err(SourceEntryRefusal::PoisonedHeap);
-    }
-    if !source.tagged_heap.tagged_heap_generational_enabled() {
-        return Err(SourceEntryRefusal::GenerationalRequired);
     }
     Ok(())
 }

@@ -159,7 +159,6 @@ pub enum TransferError {
     WrongReturn,
     InstalledTls,
     Observations(SourceObservationError),
-    GenerationalRequired,
     Exhausted,
     Capacity,
     Roots,
@@ -807,14 +806,7 @@ impl PreparedHeapTransfer {
         let collector = unsafe {
             QuiescentCollector::from_retained_root(&mut *self.root.as_non_null().as_ptr())
         };
-        let admission = match Gen1Admission::check(collector) {
-            Ok(admission) => admission,
-            Err(failure) => {
-                let (_reason, collector) = failure.into_parts();
-                drop(collector);
-                return Err(TransferError::GenerationalRequired);
-            }
-        };
+        let admission = Gen1Admission::check(collector);
         let (mut collector, result) = body(admission);
         let correct = collector.heap_identity() == self.control.identity.heap
             && std::ptr::from_mut(collector.registration_heap_mut())

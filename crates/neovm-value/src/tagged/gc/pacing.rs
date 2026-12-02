@@ -74,9 +74,7 @@ impl TaggedHeap {
     pub fn should_run_minor(&self, memory_full: bool, stress: bool) -> bool {
         #[cfg(feature = "gc-memory-telemetry")]
         memory_telemetry::note_selection(self, memory_full, stress);
-        self.generational.enabled
-            && self.should_run_concurrent()
-            && !self.generation_major_due(memory_full, stress)
+        self.should_run_concurrent() && !self.generation_major_due(memory_full, stress)
     }
 
     #[cold]
@@ -98,9 +96,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn record_generation_promoted_bytes(&mut self, bytes: usize) {
-        if !self.generational.enabled {
-            return;
-        }
         let pacing = &mut self.current_mutator_gc_mut().pacing;
         pacing.promoted_since_major = pacing.promoted_since_major.saturating_add(bytes);
     }
@@ -111,9 +106,6 @@ impl TaggedHeap {
     #[inline(never)]
     #[doc(hidden)]
     pub fn note_generation_stress_cycle_started(&mut self) {
-        if !self.generational.enabled {
-            return;
-        }
         let pacing = &mut self.current_mutator_gc_mut().pacing;
         pacing.stress_cycles_since_major = pacing.stress_cycles_since_major.saturating_add(1);
     }
@@ -125,9 +117,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn finish_generation_pacing(&mut self) {
-        if !self.generational.enabled {
-            return;
-        }
         match self.generational.cycle {
             GenerationCycle::Major => {
                 self.generational.old_bytes_after_major = self.generational.old_bytes;
@@ -151,9 +140,7 @@ impl TaggedHeap {
         &mut self,
         _stopped: &StoppedWorldProof<'_>,
     ) {
-        if self.generational.enabled {
-            debug_assert_eq!(self.generational.cycle, GenerationCycle::Major);
-            self.generational.old_bytes_after_major = self.generational.old_bytes;
-        }
+        debug_assert_eq!(self.generational.cycle, GenerationCycle::Major);
+        self.generational.old_bytes_after_major = self.generational.old_bytes;
     }
 }

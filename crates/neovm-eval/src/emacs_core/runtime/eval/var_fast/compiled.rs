@@ -7,27 +7,13 @@
 
 use super::*;
 
-/// Compiled observed stores refine their own empty gaps only at GEN0, with
-/// explicit tracking disabled. Every other policy keeps the interpreter tier.
-#[inline]
-fn observed_compiled_policy() -> bool {
-    use neovm_value::tagged::collection_reads::{CompiledJournalMode, compiled_journal_mode};
-    compiled_journal_mode() == CompiledJournalMode::Observed
-        && !neovm_value::tagged::gc::current_heap_generational_enabled()
-        && !neovm_value::tagged::gc::current_write_tracking_enabled()
-}
-
 impl Context {
     /// The unchanged variable-cache decisions with compiled cons bookkeeping.
     /// No hit runs Lisp, allocates a Lisp object or reaches a GC safe point.
     #[inline(never)]
     #[doc(hidden)]
     pub fn try_set_var_cached_compiled(&mut self, id: SymId, value: Value) -> bool {
-        if observed_compiled_policy() {
-            self.try_set_var_cached_impl::<true>(id, value)
-        } else {
-            self.try_set_var_cached(id, value)
-        }
+        self.try_set_var_cached(id, value)
     }
 
     /// Save the old binding exactly as inline native code does, without making
@@ -37,11 +23,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn specbind_cached_compiled(&mut self, id: SymId, value: Value) -> bool {
-        if observed_compiled_policy() {
-            self.specbind_cached_impl::<true>(id, value)
-        } else {
-            self.specbind_cached(id, value)
-        }
+        self.specbind_cached(id, value)
     }
 
     #[inline(always)]
@@ -52,21 +34,13 @@ impl Context {
         old: Value,
         buffer_id: neovm_edit::buffer::BufferId,
     ) -> bool {
-        if observed_compiled_policy() {
-            self.pop_let_local_cached_impl::<true>(id, old, buffer_id)
-        } else {
-            self.pop_let_local_cached(id, old, buffer_id)
-        }
+        self.pop_let_local_cached(id, old, buffer_id)
     }
 
     #[inline(always)]
     #[doc(hidden)]
     pub fn pop_let_default_cached_compiled(&mut self, id: SymId, old: SavedBindingValue) -> bool {
-        if observed_compiled_policy() {
-            self.pop_let_default_cached_impl::<true>(id, old)
-        } else {
-            self.pop_let_default_cached(id, old)
-        }
+        self.pop_let_default_cached(id, old)
     }
 
     /// Mirror the original suffix-pop loop, changing only its two localized

@@ -108,12 +108,11 @@ fn heap_with_hash_claims(claims: bool) -> Box<TaggedHeap> {
 #[test]
 fn gc_tls_hash_activation_follows_real_launch_join_and_termination() {
     use crate::value::{HashTableTest, LispHashTable};
-    for generational in [false, true] {
+    for generational in [true] {
         for claims in [false, true] {
             let mut heap = heap_with_hash_claims(claims);
             // SAFETY: serial fixture heap; the caller holds the only heap view and no
             // collector or compiled leaf runs.
-            unsafe { heap.set_generational_enabled(generational) };
             set_tagged_heap(&mut heap);
             let owner = heap.alloc_hash_table(LispHashTable::new(HashTableTest::Eq));
             assert!(!concurrent_hash_mutation_active());

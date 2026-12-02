@@ -29,7 +29,6 @@ pub(crate) enum OwnedParallelError {
     Identity,
     Poisoned,
     Start,
-    GenerationalRequired,
 }
 
 /// The frozen shell plus the era. Finish is the only way back to the Context.

@@ -596,9 +596,6 @@ fn mint_cons_block(heap: &mut TaggedHeap) -> ReservedCons {
 
 #[cfg(any(test, feature = "test-support"))]
 fn note_cons_block(heap: &mut TaggedHeap, origin: usize) {
-    if !heap.generational.enabled {
-        return;
-    }
     let identity = heap.heap_identity();
     let base = ConsBlockBase::of_cell(origin as *mut ConsCell);
     let recorded = match heap._satb_layout_reserve.current_young_log_mut() {

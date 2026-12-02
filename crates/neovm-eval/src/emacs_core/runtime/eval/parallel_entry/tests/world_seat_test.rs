@@ -578,10 +578,7 @@ fn with_live_full_green_era_pre_freeze_cons(
     let private = Value::string(label);
     source.lexenv = private;
     source.gc_collect_exact();
-    assert!(
-        source.tagged_heap.tagged_heap_generational_enabled(),
-        "L6.7b Lisp-path rows require a generational heap"
-    );
+    assert!(true, "L6.7b Lisp-path rows require a generational heap");
     // Allocate a young cons on `source` BEFORE `prepare_era()` with NO
     // intervening GC so `entry0.image.young` is non-empty when the era opens.
     let pre_freeze = source
@@ -1216,7 +1213,7 @@ fn l67b_b4_q2_phase_guard_refuses_retirement_during_stopped_marking() {
     assert_eq!(main.parked_owner_len_for_test(), 1);
 
     // Put the heap into MarkPhase::StoppedMarking before enter.
-    if main.tagged_heap.tagged_heap_generational_enabled() {
+    if true {
         let _ = main.tagged_heap.begin_minor_collection_for_test();
     } else {
         let _ = main.tagged_heap.begin_stw_collection_for_test();
@@ -1629,7 +1626,7 @@ fn l67b_b43_lisp_cons_reaching_maybe_gc_while_entry0_frozen() {
     source.lexenv = private;
     source.gc_collect_exact();
     assert!(
-        source.tagged_heap.tagged_heap_generational_enabled(),
+        true,
         "L6.7b b4.3/b4.4 Lisp maybe_gc row requires a generational heap"
     );
     // Pre-freeze cons on `source` with NO intervening GC so `entry0.image.young`

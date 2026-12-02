@@ -76,8 +76,6 @@ pub type CollectionError = RendezvousError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MinorCollectionError {
-    #[error("minor collection requires the generational collector")]
-    GenerationalDisabled,
     #[error(transparent)]
     Collection(#[from] CollectionError),
 }
@@ -89,9 +87,6 @@ fn minor_admission(error: ParallelMinorAdmissionError) -> CollectionError {
         ParallelMinorAdmissionError::Admission(MinorCollectionAdmissionError::CollectorBusy) => {
             RendezvousError::Busy
         }
-        ParallelMinorAdmissionError::Admission(
-            MinorCollectionAdmissionError::GenerationalDisabled,
-        ) => RendezvousError::Publication,
         ParallelMinorAdmissionError::Capture(error) => error.into(),
     }
 }
@@ -747,9 +742,6 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 Err(MinorCollectionAdmissionError::CollectorBusy) => {
                     return Err(RendezvousError::Busy.into());
                 }
-                Err(MinorCollectionAdmissionError::GenerationalDisabled) => {
-                    return Err(MinorCollectionError::GenerationalDisabled);
-                }
             }
         }
         self.collect_stopped_kind(stopped, GenerationCycle::Minor, roots)
@@ -1076,13 +1068,8 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
         let allocated_count = heap.current_mutator_gc().allocated_count;
         let memory_use_counts = heap.memory_use_counts_snapshot();
         let total_allocated_bytes = heap.total_allocated_bytes();
-        let generational = heap.tagged_heap_generational_enabled();
-        history.restore(heap, generational);
-        let response_pacing = if generational {
-            ResponsePacing::Reset
-        } else {
-            ResponsePacing::Preserve
-        };
+        history.restore(heap);
+        let response_pacing = ResponsePacing::Reset;
         // SAFETY: world-stopped collection just finished on `heap` with
         // exclusive `&mut TaggedHeap` authority and closed regions.
         images.images[0].1 =
@@ -1302,33 +1289,14 @@ fn capture_young_with_peers(
         legacy,
         peers,
     };
-    if heap.generational.enabled {
-        match kind {
-            GenerationCycle::Major => {
-                stopped.capture_parallel_major(&mut logs)?;
-                Ok(YoungCapture::Major)
-            }
-            GenerationCycle::Minor => Ok(YoungCapture::Minor(
-                stopped.capture_parallel_minor(&mut logs)?,
-            )),
+    match kind {
+        GenerationCycle::Major => {
+            stopped.capture_parallel_major(&mut logs)?;
+            Ok(YoungCapture::Major)
         }
-    } else {
-        for id in logs.ids.clone() {
-            if id.heap_identity() != identity {
-                return Err(RendezvousError::Identity);
-            }
-            let log = logs.resolve_mut(id)?;
-            if log.id() != id || log.id().heap_identity() != identity {
-                return Err(RendezvousError::Identity);
-            }
-            if !log.blocks().is_empty() || log.pending_index().is_some() {
-                return Err(RendezvousError::Publication);
-            }
-        }
-        match kind {
-            GenerationCycle::Major => Ok(YoungCapture::Major),
-            GenerationCycle::Minor => Err(RendezvousError::Publication),
-        }
+        GenerationCycle::Minor => Ok(YoungCapture::Minor(
+            stopped.capture_parallel_minor(&mut logs)?,
+        )),
     }
 }
 
@@ -1443,13 +1411,8 @@ mod post_swap_tests {
     }
 
     #[test]
-    fn non_generational_capture_young_rejects_mismatched_young_log_id() {
+    fn capture_young_rejects_mismatched_young_log_id() {
         let mut heap_a = TaggedHeap::new();
-        heap_a.generational.enabled = false;
-        assert!(
-            !heap_a.generational.enabled,
-            "test must exercise the non-generational capture_young branch"
-        );
         let heap_b = TaggedHeap::new();
         let id_a = heap_a.heap_identity();
         let id_b = heap_b.heap_identity();
@@ -1476,8 +1439,8 @@ mod post_swap_tests {
             GenerationCycle::Major,
         )
         .err()
-        .expect("non-generational capture_young must reject cross-heap young log ID");
-        assert_eq!(err, RendezvousError::Identity);
+        .expect("capture_young must reject cross-heap young log ID");
+        assert_eq!(err, RendezvousError::Loan);
 
         // 2. Same-heap image from a different registration placed under `entry_a`.
         let mut other_owner = OwnerGcState::new(id_a, other_young_a, 0).unwrap();
@@ -1491,10 +1454,10 @@ mod post_swap_tests {
             GenerationCycle::Major,
         )
         .err()
-        .expect("non-generational capture_young must reject same-heap mismatched young log ID");
-        assert_eq!(err, RendezvousError::Identity);
+        .expect("capture_young must reject same-heap mismatched young log ID");
+        assert_eq!(err, RendezvousError::Loan);
 
-        // 3. Matching registration ID succeeds on the same non-generational heap.
+        // 3. Matching registration ID succeeds on the same heap.
         let mut matching_owner = OwnerGcState::new(id_a, peer_young_a, 0).unwrap();
         // SAFETY: fresh empty owner in unit test.
         let matching_image = unsafe { matching_owner.publish() }.unwrap();

@@ -95,7 +95,7 @@ impl TaggedHeap {
         if !self.concurrent_mark_running() {
             return;
         }
-        debug_assert!(self.generational.enabled && self.mark_in_progress);
+        debug_assert!(self.mark_in_progress);
         debug_assert!(!header.is_null());
         // SAFETY: the allocating mutator has fully initialized this owned,
         // unpublished header and its payload before calling the log hook.
@@ -109,7 +109,7 @@ impl TaggedHeap {
     pub(super) fn note_black_cons_region_start(&mut self, first: *mut ConsCell) {
         debug_assert!(self.current_mutator_gc().black_cons_region_start.is_none());
         if self.generational.major_in_progress && self.concurrent_mark_running() {
-            debug_assert!(self.generational.enabled && self.mark_in_progress);
+            debug_assert!(self.mark_in_progress);
             self.current_mutator_gc_mut().black_cons_region_start = Some(first as usize);
         }
     }
@@ -119,7 +119,7 @@ impl TaggedHeap {
     pub(super) fn note_black_float_region_start(&mut self, first: *mut FloatObj) {
         debug_assert!(self.current_mutator_gc().black_float_region_start.is_none());
         if self.generational.major_in_progress && self.concurrent_mark_running() {
-            debug_assert!(self.generational.enabled && self.mark_in_progress);
+            debug_assert!(self.mark_in_progress);
             self.current_mutator_gc_mut().black_float_region_start = Some(first as usize);
         }
     }

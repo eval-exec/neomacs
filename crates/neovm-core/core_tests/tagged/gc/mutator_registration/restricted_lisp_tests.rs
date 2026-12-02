@@ -14,7 +14,7 @@ use neovm_value::test_support::authority::run_restricted_lisp_test_for_test;
 
 fn run(name: &str) {
     let context = crate::test_utils::new_context();
-    let generational = context.tagged_heap().tagged_heap_generational_enabled();
+    let generational = true;
     let cell = RefCell::new(context);
 
     let mut eval = |source: &str| {

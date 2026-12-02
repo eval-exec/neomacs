@@ -221,11 +221,6 @@ fn exercise(cycles: &[Cycle]) {
             owner.enter_native(&[]).unwrap();
             let mut stopped = era.stop().unwrap();
             let before = inspect(&era, &stopped, &graph, unrelated);
-            let generations = era
-                .with_stopped_heap_for_test(&stopped, |heap| {
-                    heap.tagged_heap_generational_enabled()
-                })
-                .unwrap();
             if let Cycle::Minor = cycle {
                 // Preparation must not have secretly promoted these children
                 // while draining an active serial cycle before era admission.
@@ -245,22 +240,8 @@ fn exercise(cycles: &[Cycle]) {
                     match ParallelHeapEraWorldCollectExt::collect_stopped_minor(&era, &mut stopped)
                     {
                         Ok(report) => {
-                            assert!(generations);
                             assert!(!report.major);
                             unrelated = Unrelated::Reclaimed;
-                        }
-                        Err(MinorCollectionError::GenerationalDisabled) => {
-                            assert!(!generations);
-                            assert_eq!(
-                                inspect(&era, &stopped, &graph, unrelated),
-                                before,
-                                "GEN0 minor refusal changes no cycle, child or age"
-                            );
-                            // The typed refusal preceded AllStopped::trace. A
-                            // no-op acknowledgement permits normal fixture cleanup;
-                            // it performs no collection or payload traversal.
-                            // That helper is this public trace with an empty body.
-                            stopped.trace(|_, _| Ok(())).unwrap();
                         }
                         Err(error @ MinorCollectionError::Collection(_)) => {
                             panic!("threading adapter minor failed: {error:?}");
@@ -269,15 +250,8 @@ fn exercise(cycles: &[Cycle]) {
                 }
             }
             let after = inspect(&era, &stopped, &graph, unrelated);
-            match cycle {
-                Cycle::Minor if !generations => assert_eq!(after, before),
-                Cycle::Full | Cycle::Minor => {
-                    assert_eq!(after.cycle, CollectionCycle(before.cycle.0 + 1));
-                    if generations {
-                        assert_eq!(after.children, [Age::Old; 10]);
-                    }
-                }
-            }
+            assert_eq!(after.cycle, CollectionCycle(before.cycle.0 + 1));
+            assert_eq!(after.children, [Age::Old; 10]);
             stopped.complete().unwrap();
             owner.leave_native().unwrap();
         }

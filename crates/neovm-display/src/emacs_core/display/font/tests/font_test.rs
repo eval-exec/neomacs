@@ -3243,43 +3243,36 @@ fn font_shape_gstring_cache_is_the_sole_edge_across_minor_and_full_gc() {
     };
 
     let completed = eval.gc_count_for_test();
-    if eval.tagged_heap().tagged_heap_generational_enabled() {
-        assert!(eval.tagged_heap().should_run_minor(false, false));
-        assert!(
-            !eval
-                .tagged_heap()
-                .value_is_old_for_test(unsafe { Value::from_bits(cached_bits) })
-        );
-        neovm_eval::test_support::authority::set_gc_pending_for_test(&mut eval, true);
-        eval.gc_safe_point_exact();
-        assert!(
-            eval.tagged_heap().sweep_in_progress(),
-            "expected deferred minor sweep"
-        );
-        assert!(!eval.tagged_heap().concurrent_mark_running());
-        for _ in 0..10_000 {
-            if !eval.tagged_heap().sweep_in_progress() {
-                break;
-            }
-            eval.gc_safe_point_exact();
+    assert!(eval.tagged_heap().should_run_minor(false, false));
+    assert!(
+        !eval
+            .tagged_heap()
+            .value_is_old_for_test(unsafe { Value::from_bits(cached_bits) })
+    );
+    neovm_eval::test_support::authority::set_gc_pending_for_test(&mut eval, true);
+    eval.gc_safe_point_exact();
+    assert!(
+        eval.tagged_heap().sweep_in_progress(),
+        "expected deferred minor sweep"
+    );
+    assert!(!eval.tagged_heap().concurrent_mark_running());
+    for _ in 0..10_000 {
+        if !eval.tagged_heap().sweep_in_progress() {
+            break;
         }
-        assert!(
-            !eval.tagged_heap().sweep_in_progress(),
-            "minor sweep did not finish"
-        );
-        assert!(!eval.tagged_heap().mark_in_progress());
-    } else {
-        // GEN0 has no minor collector: exercise its real full entry instead.
-        eval.gc_collect_exact();
+        eval.gc_safe_point_exact();
     }
+    assert!(
+        !eval.tagged_heap().sweep_in_progress(),
+        "minor sweep did not finish"
+    );
+    assert!(!eval.tagged_heap().mark_in_progress());
     assert_eq!(eval.gc_count_for_test(), completed + 1);
     check_cached_graph(&eval);
-    if eval.tagged_heap().tagged_heap_generational_enabled() {
-        assert!(
-            eval.tagged_heap()
-                .value_is_old_for_test(unsafe { Value::from_bits(cached_bits) })
-        );
-    }
+    assert!(
+        eval.tagged_heap()
+            .value_is_old_for_test(unsafe { Value::from_bits(cached_bits) })
+    );
 
     let completed = eval.gc_count_for_test();
     eval.gc_collect_exact();

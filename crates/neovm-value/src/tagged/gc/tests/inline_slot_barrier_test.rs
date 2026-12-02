@@ -8,11 +8,8 @@ use super::*;
 use crate::tagged::mutate::{set_cons_car, set_cons_cdr, set_vector_slot};
 use crate::tagged::value::TAG_MASK;
 
-fn installed_heap(generational: bool) -> Box<TaggedHeap> {
+fn installed_heap(_generational: bool) -> Box<TaggedHeap> {
     let mut heap = Box::new(TaggedHeap::new());
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(generational) };
     set_tagged_heap(&mut heap);
     heap
 }
@@ -94,7 +91,7 @@ fn generational_inline_slot_symbols_still_dirty_cards_and_remember_vectors() {
 
 #[test]
 fn inline_slot_immediate_overwrites_capture_cons_and_vector_satb_preimages() {
-    for generational in [false, true] {
+    for generational in [true] {
         for value in [TaggedValue::fixnum(23), TaggedValue::char('界')] {
             let mut heap = installed_heap(generational);
             let car_child = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
@@ -124,7 +121,7 @@ fn inline_slot_immediate_overwrites_capture_cons_and_vector_satb_preimages() {
 
 #[test]
 fn inline_slot_immediates_preserve_owner_tracking_and_exact_write_records() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = installed_heap(generational);
         let cons = heap.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);
         let vector = heap.alloc_vector(vec![TaggedValue::NIL]);
@@ -155,70 +152,29 @@ fn inline_slot_immediates_preserve_owner_tracking_and_exact_write_records() {
 }
 
 #[test]
-fn gen0_inline_slot_mapped_immediates_keep_persistent_owner_bookkeeping() {
-    for value in [TaggedValue::fixnum(41), TaggedValue::char('m')] {
-        let mut heap = installed_heap(false);
-        let image = FakeImage::leak(false);
-        let cons = image.register_cons(&mut heap);
-        let vector = image.register_vector(&mut heap);
-        assert!(set_cons_car(cons, value));
-        assert!(set_cons_cdr(cons, value));
-        assert!(set_vector_slot(vector, 0, value));
-        assert!(heap.mapped_remembered.contains(&cons.bits()));
-        assert!(heap.mapped_remembered.contains(&vector.bits()));
-        assert!(heap.current_mutator_gc().remset.is_empty());
-    }
-}
-
-#[test]
-fn gen0_inline_slot_tenured_immediates_outside_window_keep_bookkeeping() {
-    let mut heap = installed_heap(false);
-    let image = FakeImage::leak(false);
-    image.register_cons(&mut heap);
-    let vector = heap.alloc_vector(vec![TaggedValue::NIL]);
-    // GEN0 has no old generation for runtime allocations: the only tenured
-    // owner there is a loader-stamped image resident. Stamp the row and let
-    // the first partition cycle make it permanent; it stays outside the dump
-    // span, so the inline store still takes the remembered gate.
-    assert_eq!(heap.note_image_object(vector), ImageStamp::Stamped);
-    heap.collect_rooted(std::iter::once(vector));
-    assert!(heap.is_tenured_for_test(vector));
-    assert!(!heap.is_remembered_for_test(vector));
-    assert!(!heap.barrier_window().covers(vector.bits() & !TAG_MASK));
-    assert!(set_vector_slot(vector, 0, TaggedValue::fixnum(47)));
-    assert!(heap.mapped_remembered.contains(&vector.bits()));
-    assert!(unsafe { &*(vector.as_veclike_ptr().unwrap() as *const GcHeader) }.is_remembered());
-    assert!(heap.current_mutator_gc().remset.is_empty());
-}
-
-#[test]
-fn inline_slot_heap_switch_rederives_generation_and_real_window_obligations() {
+fn inline_slot_heap_switch_rederives_real_window_obligations() {
     let mut generational = installed_heap(true);
     let cons = generational.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);
     make_old_cons(&mut generational, cons, &[]);
     assert!(set_cons_car(cons, TaggedValue::fixnum(53)));
     assert!(!generational.owner_card_is_dirty_for_test(cons));
 
-    // SAFETY: bare `TaggedHeap` unit test switching to `legacy`.
+    // SAFETY: bare `TaggedHeap` unit test switching to `other`.
     unsafe { clear_tagged_heap_if_installed(&generational) };
-    let mut legacy = installed_heap(false);
-    let image = FakeImage::leak(false);
-    let mapped = image.register_cons(&mut legacy);
-    assert!(set_cons_car(mapped, TaggedValue::char('s')));
-    assert!(legacy.mapped_remembered.contains(&mapped.bits()));
+    let mut other = installed_heap(true);
 
     // SAFETY: bare `TaggedHeap` unit test switching back to `generational`.
-    unsafe { clear_tagged_heap_if_installed(&legacy) };
+    unsafe { clear_tagged_heap_if_installed(&other) };
     set_tagged_heap(&mut generational);
     let child = generational.alloc_cons(TaggedValue::T, TaggedValue::NIL);
     assert!(set_cons_car(cons, child));
     // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.
     unsafe { generational.set_concurrent_active_for_test(true) };
-    // SAFETY: bare `TaggedHeap` unit test switching to `legacy` and back.
+    // SAFETY: bare `TaggedHeap` unit test switching to `other` and back.
     unsafe { clear_tagged_heap_if_installed(&generational) };
-    set_tagged_heap(&mut legacy);
+    set_tagged_heap(&mut other);
     // SAFETY: bare `TaggedHeap` unit test switching back to `generational`.
-    unsafe { clear_tagged_heap_if_installed(&legacy) };
+    unsafe { clear_tagged_heap_if_installed(&other) };
     set_tagged_heap(&mut generational);
     assert!(set_cons_car(cons, TaggedValue::fixnum(59)));
     // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.

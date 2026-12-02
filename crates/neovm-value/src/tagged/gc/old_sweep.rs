@@ -67,9 +67,6 @@ impl TaggedHeap {
     #[cold]
     #[inline(never)]
     pub(super) fn recompute_old_bytes_world_stopped(&mut self, _stopped: &StoppedWorldProof<'_>) {
-        if !self.generational.enabled {
-            return;
-        }
         debug_assert!(self.generational.old_sweep_pending.is_null());
         let conses: usize = self.cons_blocks.iter().map(ConsBlock::count_old).sum();
         let mut bytes = conses * size_of::<ConsCell>();
@@ -108,9 +105,6 @@ impl TaggedHeap {
         &mut self,
         _stopped: &StoppedWorldProof<'_>,
     ) {
-        if !self.generational.enabled {
-            return;
-        }
         let mut ptr = std::mem::replace(&mut self.generational.old_objects, std::ptr::null_mut());
         while !ptr.is_null() {
             unsafe {

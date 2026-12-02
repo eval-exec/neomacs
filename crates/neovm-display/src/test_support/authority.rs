@@ -294,16 +294,14 @@ pub fn mode_line_plain_field_compare_for_test(
     crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::compare(make_context, setup)
 }
 
-/// FENCE (peer #981 R1): GC-generational process knob + accumulated-property assert.
+/// FENCE (peer #981 R1): accumulated-property assert.
 pub fn mode_line_gc_assert_accumulated_property_survives_for_test(
     make_context: impl FnOnce() -> neovm_eval::emacs_core::eval::Context,
-    generational: bool,
     source: crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::PropertySource,
     entry: crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::FormatEntry,
 ) {
     crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::assert_accumulated_property_survives(
         make_context,
-        generational,
         source,
         entry,
     )

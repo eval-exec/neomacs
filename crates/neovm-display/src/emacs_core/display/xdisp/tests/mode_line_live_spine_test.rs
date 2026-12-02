@@ -103,13 +103,7 @@ fn assert_checkpoint_retained(eval: &Context, checkpoint_bits: usize, car_bits: 
     );
 }
 
-fn checkpoint_survives_detaching_eval(generational: bool, display: bool) {
-    unsafe {
-        std::env::set_var(
-            "NEOVM_GC_GENERATIONAL",
-            if generational { "1" } else { "0" },
-        );
-    }
+fn checkpoint_survives_detaching_eval(display: bool) {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, false);
@@ -133,32 +127,16 @@ fn checkpoint_survives_detaching_eval(generational: bool, display: bool) {
 }
 
 #[test]
-fn gc_mode_line_brent_checkpoint_survives_detaching_eval_gen0() {
-    checkpoint_survives_detaching_eval(false, false);
-}
-
-#[test]
 fn gc_mode_line_brent_checkpoint_survives_detaching_eval_gen1() {
-    checkpoint_survives_detaching_eval(true, false);
-}
-
-#[test]
-fn gc_mode_line_display_brent_checkpoint_survives_detaching_eval_gen0() {
-    checkpoint_survives_detaching_eval(false, true);
+    checkpoint_survives_detaching_eval(false);
 }
 
 #[test]
 fn gc_mode_line_display_brent_checkpoint_survives_detaching_eval_gen1() {
-    checkpoint_survives_detaching_eval(true, true);
+    checkpoint_survives_detaching_eval(true);
 }
 
-fn split_checkpoint_survives_collection(generational: bool) {
-    unsafe {
-        std::env::set_var(
-            "NEOVM_GC_GENERATIONAL",
-            if generational { "1" } else { "0" },
-        );
-    }
+fn split_checkpoint_survives_collection() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, false);
@@ -213,11 +191,6 @@ fn split_checkpoint_survives_collection(generational: bool) {
 }
 
 #[test]
-fn gc_mode_line_split_brent_checkpoint_survives_collection_gen0() {
-    split_checkpoint_survives_collection(false);
-}
-
-#[test]
 fn gc_mode_line_split_brent_checkpoint_survives_collection_gen1() {
-    split_checkpoint_survives_collection(true);
+    split_checkpoint_survives_collection();
 }

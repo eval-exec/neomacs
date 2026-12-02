@@ -29,7 +29,6 @@ fn heap(enabled: bool) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(enabled) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };
@@ -192,7 +191,7 @@ fn interval_string(
 
 #[test]
 fn major_symbol_public_root_producers_are_idle_without_concurrent_tls() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
@@ -212,7 +211,7 @@ fn major_symbol_public_root_producers_are_idle_without_concurrent_tls() {
 
 #[test]
 fn major_symbol_root_overwrite_gates_keep_exact_kind_and_symbol_with_pos_paths() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
@@ -242,7 +241,7 @@ fn major_symbol_root_overwrite_gates_keep_exact_kind_and_symbol_with_pos_paths()
 
 #[test]
 fn major_symbol_root_sink_defensively_rejects_special_immediates() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let _phase = MarkPhase::synthetic(&mut heap);
@@ -256,7 +255,7 @@ fn major_symbol_root_sink_defensively_rejects_special_immediates() {
 
 #[test]
 fn major_symbol_obarray_value_function_and_plist_writers_log_their_old_cells() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let mut obarray = Obarray::new();
@@ -309,7 +308,7 @@ fn runtime_plist_head_store_notes_a_heap_preimage_through_the_seam() {
 
 #[test]
 fn major_symbol_owner_store_preimages_use_mutator_logs_and_preserve_legacy_repair() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
@@ -344,7 +343,7 @@ fn major_symbol_owner_store_preimages_use_mutator_logs_and_preserve_legacy_repai
 
 #[test]
 fn major_symbol_live_root_batches_filter_special_immediates_and_keep_heap_values() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
@@ -373,7 +372,7 @@ fn major_symbol_live_root_batches_filter_special_immediates_and_keep_heap_values
 
 #[test]
 fn major_symbol_raw_interval_choke_points_retain_plists_once_and_ignore_nil_gaps() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let roots = ScratchRoots::new();
@@ -412,7 +411,7 @@ fn major_symbol_raw_interval_choke_points_retain_plists_once_and_ignore_nil_gaps
 
 #[test]
 fn major_symbol_join_merges_worker_and_mutator_results_after_publication_stops() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         // U3.5 full cycles preserve worker-discovered Symbols independently
         // of the still-major-only mutator preimage producers below.
@@ -508,7 +507,7 @@ fn major_symbol_first_partition_join_keeps_symbols_and_discards_worker_promo() {
 
 #[test]
 fn major_symbol_generic_cons_write_retraces_current_children_before_sweep() {
-    for enabled in [false, true] {
+    for enabled in [true] {
         for is_cdr in [false, true] {
             let mut heap = heap(enabled);
             set_tagged_heap(&mut heap);
@@ -574,7 +573,7 @@ fn major_symbol_generic_cons_write_retraces_current_children_before_sweep() {
 #[test]
 fn atomic_forwarder_stores_keep_root_preimages_before_publication() {
     use crate::forward::{LispInteger, alloc_intfwd, alloc_kboard_objfwd, alloc_objfwd};
-    for enabled in [false, true] {
+    for enabled in [true] {
         let mut heap = heap(enabled);
         set_tagged_heap(&mut heap);
         let first = heap.alloc_cons(TaggedValue::fixnum(11), TaggedValue::NIL);

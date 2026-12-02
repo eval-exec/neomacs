@@ -255,7 +255,6 @@ fn owner_cons_reserve_old_store<K, W>(
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         let old = with_stopped_legacy_heap(&era, &stopped, |heap| {
-            assert!(heap.generational.enabled);
             heap.generational.verify = true;
             heap.partition_dump = false;
             heap.dump_blackened = false;

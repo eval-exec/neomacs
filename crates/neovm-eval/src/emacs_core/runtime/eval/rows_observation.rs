@@ -18,8 +18,6 @@ pub enum RowsObservationRefusal {
     DisplayQueryHooksUninstalled,
     #[error("the Context is not the installed owning mutator")]
     InactiveContext,
-    #[error("GEN0 does not provide the required partial/error collector refusal")]
-    GenerationalDisabled,
     #[error("a runtime collector driver is active or unwound")]
     DriverActive,
     #[error("the collector or owner transport is not idle")]
@@ -111,9 +109,6 @@ impl Context {
     pub fn rows_mutator_current(&self) -> Result<(), RowsObservationRefusal> {
         if !gc::tagged_heap_is_current(&self.tagged_heap) {
             return Err(RowsObservationRefusal::InactiveContext);
-        }
-        if !self.tagged_heap.tagged_heap_generational_enabled() {
-            return Err(RowsObservationRefusal::GenerationalDisabled);
         }
         if self.gc_driver_active {
             return Err(RowsObservationRefusal::DriverActive);
@@ -267,9 +262,6 @@ impl Context {
             || self.context_instance_id != epoch.context
         {
             return Err(RowsObservationRefusal::RuntimeChanged);
-        }
-        if !self.tagged_heap.tagged_heap_generational_enabled() {
-            return Err(RowsObservationRefusal::GenerationalDisabled);
         }
         if self.gc_driver_active {
             return Err(RowsObservationRefusal::DriverActive);

@@ -23443,7 +23443,8 @@ fn gc_safe_point_runs_concurrent_cycles_without_a_dump() {
 #[test]
 fn gc_concurrent_handshake_stats_populate_per_group() {
     crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::with_legacy_gc(crate::test_utils::new_context);
+    unsafe { std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", "0") };
+    let mut ev = crate::test_utils::new_context();
     ev.eval_str_each("(setq gc-handshake-root (cons 1 2))");
     // SAFETY: test-only owner-thread heap policy setup through the non-swappable mutable accessor contract; the view is used in place and never swapped or moved across Worlds.
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1024);
@@ -26473,13 +26474,16 @@ fn gc_drain_kinds_profile(pdump: bool, chunks: usize) {
 #[test]
 fn gc_concurrent_leaked_subr_drop_under_pdump_verifiers() {
     crate::test_utils::init_test_tracing();
-    unsafe { std::env::set_var("NEOVM_GC_VERIFY_PARTITION", "1") };
-    let mut ev = crate::test_utils::with_legacy_gc(runtime_startup_context);
+    unsafe {
+        std::env::set_var("NEOVM_GC_VERIFY_PARTITION", "1");
+        std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", "0");
+    }
+    let mut ev = runtime_startup_context();
     if !ev.tagged_heap().dump_partition_active() {
         // Cold bootstrap cache: the first call ran the live bootstrap and
         // wrote it; reload so the measured heap has the mapped partition
         // (mirrors the drain profiler's cold-cache handling).
-        ev = crate::test_utils::with_legacy_gc(runtime_startup_context);
+        ev = runtime_startup_context();
     }
     ev.set_lexical_binding(true);
 
@@ -26555,11 +26559,14 @@ fn gc_concurrent_obarray_scan_vs_defalias_churn() {
     }
     // Real pdump-partitioned config, same guard as the leaked-subr repro: the
     // concurrent mark engages and its obarray scan runs on the GC thread.
-    unsafe { std::env::set_var("NEOVM_GC_VERIFY_PARTITION", "1") };
-    let mut ev = crate::test_utils::with_legacy_gc(runtime_startup_context);
+    unsafe {
+        std::env::set_var("NEOVM_GC_VERIFY_PARTITION", "1");
+        std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", "0");
+    }
+    let mut ev = runtime_startup_context();
     if !ev.tagged_heap().dump_partition_active() {
         // Cold bootstrap cache: reload so the measured heap has the partition.
-        ev = crate::test_utils::with_legacy_gc(runtime_startup_context);
+        ev = runtime_startup_context();
     }
     ev.set_lexical_binding(true);
 

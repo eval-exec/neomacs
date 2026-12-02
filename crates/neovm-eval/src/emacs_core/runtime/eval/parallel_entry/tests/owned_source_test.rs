@@ -28,19 +28,7 @@ fn capture(source: Box<Context>) -> Result<OwnedSourceRegistries, SourceWithdraw
 
 fn gen1_source() -> Box<Context> {
     let source = source();
-    if source.tagged_heap.tagged_heap_generational_enabled() {
-        return source;
-    }
-    match capture(source) {
-        Err(SourceWithdrawalFailure::BeforeEffects(failure)) => {
-            assert_eq!(failure.reason, SourceEntryRefusal::GenerationalRequired);
-            assert!(neovm_value::tagged::gc::tagged_heap_is_current(
-                &failure.source.tagged_heap
-            ));
-            panic!("these rows need a generational heap; NEOVM_GC_GENERATIONAL=0 disables it")
-        }
-        other => panic!("GEN0 must refuse before any effect: {:?}", other.err()),
-    }
+    source
 }
 
 fn retained(error: SourceWithdrawalFailure, step: SourceWithdrawalStep) -> RetainedSourceFailure {

@@ -22,9 +22,6 @@ fn promote_cons_until_old(heap: &mut TaggedHeap, owner: TaggedValue) {
 #[test]
 fn symbol_cons_stores_do_not_install_a_heap() {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(false) };
     set_tagged_heap(&mut heap);
     let owner = heap.alloc_cons(TaggedValue::NIL, TaggedValue::NIL);
     // SAFETY: bare `TaggedHeap` unit test checking null-heap write recording.
@@ -49,76 +46,58 @@ fn symbol_cons_stores_do_not_install_a_heap() {
 fn assert_published_windows(heap: &TaggedHeap, ordinary: BarrierWindow) {
     assert_eq!(published_barrier_window(), ordinary);
     assert_eq!(heap.jit_barrier_window_for_test(), ordinary);
-    assert_eq!(
-        published_cons_barrier_window(),
-        if heap.generational.enabled {
-            BarrierWindow::ALL
-        } else {
-            ordinary
-        }
-    );
+    assert_eq!(published_cons_barrier_window(), BarrierWindow::ALL);
 }
 
 #[test]
-fn generational_cons_protocol_window_preserves_disabled_window_transitions() {
-    for enabled in [false, true] {
-        let mut heap = Box::new(TaggedHeap::new());
-        // SAFETY: serial fixture heap; the caller holds the only heap view and no
-        // collector or compiled leaf runs.
-        unsafe { heap.set_generational_enabled(enabled) };
-        // SAFETY: serial fixture; the heap is exclusively borrowed by the test
-        // thread and no other mutator or compiled leaf runs across the publication.
-        unsafe { heap.publish_barrier_window() };
-        set_tagged_heap(&mut heap);
-        assert_published_windows(&heap, BarrierWindow::NONE);
-        heap.extend_dump_span(4096, 4096);
-        let span = BarrierWindow::span(4096, 8192);
-        assert_published_windows(&heap, span);
-        // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.
-        unsafe { heap.set_concurrent_active_for_test(true) };
-        assert_published_windows(&heap, BarrierWindow::ALL);
-        // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.
-        unsafe { heap.set_concurrent_active_for_test(false) };
-        assert_published_windows(&heap, span);
-        heap.set_write_tracking_mode(WriteTrackingMode::OwnersAndRecords);
-        assert_published_windows(&heap, BarrierWindow::ALL);
-        heap.set_write_tracking_mode(WriteTrackingMode::Disabled);
-        assert_published_windows(&heap, span);
-    }
+fn generational_cons_protocol_window_preserves_window_transitions() {
+    let mut heap = Box::new(TaggedHeap::new());
+    // SAFETY: serial fixture; the heap is exclusively borrowed by the test
+    // thread and no other mutator or compiled leaf runs across the publication.
+    unsafe { heap.publish_barrier_window() };
+    set_tagged_heap(&mut heap);
+    assert_published_windows(&heap, BarrierWindow::NONE);
+    heap.extend_dump_span(4096, 4096);
+    let span = BarrierWindow::span(4096, 8192);
+    assert_published_windows(&heap, span);
+    // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.
+    unsafe { heap.set_concurrent_active_for_test(true) };
+    assert_published_windows(&heap, BarrierWindow::ALL);
+    // SAFETY: serial test heap; no concurrent marker has been launched and none can run during the call.
+    unsafe { heap.set_concurrent_active_for_test(false) };
+    assert_published_windows(&heap, span);
+    heap.set_write_tracking_mode(WriteTrackingMode::OwnersAndRecords);
+    assert_published_windows(&heap, BarrierWindow::ALL);
+    heap.set_write_tracking_mode(WriteTrackingMode::Disabled);
+    assert_published_windows(&heap, span);
 }
 
 #[test]
 fn generational_cons_protocol_window_rederives_on_heap_switch_and_uninstall() {
     let mut enabled = Box::new(TaggedHeap::new());
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { enabled.set_generational_enabled(true) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { enabled.publish_barrier_window() };
     set_tagged_heap(&mut enabled);
     assert_published_windows(&enabled, BarrierWindow::NONE);
-    let mut disabled = Box::new(TaggedHeap::new());
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { disabled.set_generational_enabled(false) };
-    disabled.extend_dump_span(4096, 4096);
-    // SAFETY: bare `TaggedHeap` unit test switching from `enabled` to `disabled`.
+    let mut other = Box::new(TaggedHeap::new());
+    other.extend_dump_span(4096, 4096);
+    // SAFETY: bare `TaggedHeap` unit test switching from `enabled` to `other`.
     unsafe { clear_tagged_heap_if_installed(&enabled) };
-    set_tagged_heap(&mut disabled);
-    assert_published_windows(&disabled, BarrierWindow::span(4096, 8192));
+    set_tagged_heap(&mut other);
+    assert_published_windows(&other, BarrierWindow::span(4096, 8192));
     // A displaced heap's teardown must not disarm the current heap.
     // SAFETY: bare `TaggedHeap` unit test verifying non-current clear is a no-op.
     unsafe { clear_tagged_heap_if_installed(&enabled) };
-    assert_published_windows(&disabled, BarrierWindow::span(4096, 8192));
-    // SAFETY: bare `TaggedHeap` unit test clearing `disabled` before restoring
+    assert_published_windows(&other, BarrierWindow::span(4096, 8192));
+    // SAFETY: bare `TaggedHeap` unit test clearing `other` before restoring
     // `enabled`; seed a stale cons-barrier mirror so `set_tagged_heap` must
     // still re-derive `enabled`'s window.
-    unsafe { clear_tagged_heap_if_installed(&disabled) };
+    unsafe { clear_tagged_heap_if_installed(&other) };
     TAGGED_HEAP_CONS_BARRIER_WINDOW.with(|w| w.set(BarrierWindow::span(8, 16)));
     set_tagged_heap(&mut enabled);
     assert_published_windows(&enabled, BarrierWindow::NONE);
-    drop(disabled);
+    drop(other);
     assert_published_windows(&enabled, BarrierWindow::NONE);
     drop(enabled);
     assert_eq!(published_barrier_window(), BarrierWindow::NONE);
@@ -161,7 +140,6 @@ fn generational_cons_protocol_window_marks_symbols_and_keeps_preimages() {
     let mut heap = Box::new(TaggedHeap::new());
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };
@@ -192,7 +170,6 @@ fn generational_cold_cons_reject_skips_full_hook_for_immediates_and_ineligible_o
     let mut heap = Box::new(TaggedHeap::new());
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };
@@ -226,7 +203,6 @@ fn generational_cold_cons_reject_preserves_real_window_immediate_writes() {
     let mut heap = Box::new(TaggedHeap::new());
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };

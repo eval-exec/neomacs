@@ -47,12 +47,6 @@ fn green_jit_context() -> Context {
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     // SAFETY: fresh serial test fixture before any concurrent activity.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut ctx.tagged_heap,
-            true,
-        );
-    }
     ctx.setup_thread_locals();
     ctx.start_green_threads()
         .expect("start Green threads on Main");

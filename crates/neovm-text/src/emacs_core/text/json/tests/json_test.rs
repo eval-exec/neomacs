@@ -756,9 +756,8 @@ fn parse_nested_hash_tables_during_concurrent_gen1_mark() {
     use std::time::{Duration, Instant};
 
     assert!(!gc::tagged_heap_is_installed());
-    let mut heap = Box::new(TaggedHeap::new_for_concurrent_hash_test(true));
+    let mut heap = Box::new(TaggedHeap::new_for_concurrent_hash_test());
     gc::set_tagged_heap(&mut heap);
-    assert!(heap.tagged_heap_generational_enabled());
 
     // Only the holder is a root at mark start. The parser's custom null
     // object is white until new, born-black JSON containers retain it.
@@ -886,7 +885,7 @@ fn parse_nested_hash_error_releases_inactive_guard_before_collection() {
     use neovm_value::tagged::gc::{self, TaggedHeap};
 
     assert!(!gc::tagged_heap_is_installed());
-    let mut heap = Box::new(TaggedHeap::new_for_concurrent_hash_test(true));
+    let mut heap = Box::new(TaggedHeap::new_for_concurrent_hash_test());
     gc::set_tagged_heap(&mut heap);
     assert!(!gc::concurrent_hash_mutation_active());
     let mut parser = JsonParser::new(br#"{"nested":[{"bad":}]}"#, false, ParseOpts::default());

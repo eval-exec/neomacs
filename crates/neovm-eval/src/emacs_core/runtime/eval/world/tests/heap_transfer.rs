@@ -15,8 +15,8 @@ use neovm_value::tagged::gc::heap_transfer::{
 };
 use neovm_value::tagged::gc::{
     AllStopped, EraWorldLoan, FacadeEpochRetention, FacadeMarkExclusionError, FrozenFunctionRoots,
-    FrozenLegacyRoots, Gen1Admission, Gen1AdmissionError, HeapIdentity, PlainSymbolBacking,
-    RegistrationError, RendezvousError, SymbolRootDesignators, WorldLoan,
+    FrozenLegacyRoots, Gen1Admission, HeapIdentity, PlainSymbolBacking, RegistrationError,
+    RendezvousError, SymbolRootDesignators, WorldLoan,
 };
 use neovm_value::tagged::header::MarkerObj;
 use neovm_value::tagged::value::TaggedValue;
@@ -71,22 +71,7 @@ fn with_prepared_case(
             // detached; no Context is active on this thread until recovery.
             unsafe { heap_transfer_adapter::detach_source_heap(root.as_non_null()) };
             assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
-            let mut admission = match Gen1Admission::check(collector) {
-                Ok(admission) => admission,
-                Err(failure) => {
-                    let (reason, returned) = failure.into_parts();
-                    assert_eq!(reason, Gen1AdmissionError::GenerationalRequired);
-                    assert_eq!(returned.heap_identity(), heap);
-                    assert_eq!(owner.parallel_heap_identity(), heap);
-                    assert!(owner.held_here());
-                    assert_eq!(census_words(&roots).len(), 3);
-                    drop(returned);
-                    drop(roots);
-                    drop(owner);
-                    eprintln!("PENTRY_E2B_GEN0_TYPED_REFUSAL_OWNERSHIP_RETURNED");
-                    return None;
-                }
-            };
+            let mut admission = Gen1Admission::check(collector);
             let observations = admission
                 .detach_source_observations()
                 .expect("actual source observation detachment");
@@ -652,10 +637,7 @@ fn prepare_closed_fixture() -> Option<(PendingHeapReturn, PreparedHeapTransfer)>
     // closed quiescent allocation.
     match unsafe { PreparedHeapTransfer::prepare_closed_source(owner, roots, observations) } {
         Ok(prepared) => Some(prepared),
-        Err(failure) => {
-            assert_eq!(failure.reason(), TransferError::GenerationalRequired);
-            None
-        }
+        Err(failure) => panic!("closed source preparation failed: {:?}", failure.reason()),
     }
 }
 
@@ -829,7 +811,7 @@ fn pentry_e2b_heap_transfer_closed_source_unwind_retains_actual_owner() {
             payload.downcast_ref::<&str>().copied(),
             Some("CLOSED_SOURCE_RETENTION_HOOK_UNWIND")
         ),
-        Ok(Err(failure)) => assert_eq!(failure.reason(), TransferError::GenerationalRequired),
+        Ok(Err(failure)) => panic!("unexpected closed source refusal: {:?}", failure.reason()),
         Ok(Ok(_)) => panic!("retention hook did not execute"),
     }
     assert!(
@@ -863,7 +845,7 @@ fn pentry_e2b_retained_era_owner_actual_thread_roundtrip_preserves_backing() {
     // mutation occurred during the reference-free owner handoff.
     match unsafe { PreparedHeapTransfer::prepare_closed_source(owner, roots, observations) } {
         Ok((pending, transfer)) => finish_closed_source(pending, transfer),
-        Err(failure) => assert_eq!(failure.reason(), TransferError::GenerationalRequired),
+        Err(failure) => panic!("closed source preparation failed: {:?}", failure.reason()),
     }
 }
 

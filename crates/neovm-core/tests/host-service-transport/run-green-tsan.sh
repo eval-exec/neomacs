@@ -116,13 +116,11 @@ rustup run "$toolchain" rustc -vV
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_BUILD_JOBS=2
 export RUSTC_WRAPPER=
-for generation in 1 0; do
-    NEOVM_GC_GENERATIONAL="$generation" rustup run "$toolchain" cargo nextest run \
-        --manifest-path "$harness_dir/../../Cargo.toml" \
-        --locked --offline -p neovm-core --lib --target "$target" \
-        -Z build-std=std,panic_abort \
-        --config-file "$harness_dir/green-tsan-nextest.toml" \
-        -E 'test(/host_service::/)' \
-        --test-threads 1 --retries 0 --no-tests fail --no-fail-fast
-    printf 'TSAN_REAL_GREEN_PUMP_GEN%s_PASS\n' "$generation"
-done
+rustup run "$toolchain" cargo nextest run \
+    --manifest-path "$harness_dir/../../Cargo.toml" \
+    --locked --offline -p neovm-core --lib --target "$target" \
+    -Z build-std=std,panic_abort \
+    --config-file "$harness_dir/green-tsan-nextest.toml" \
+    -E 'test(/host_service::/)' \
+    --test-threads 1 --retries 0 --no-tests fail --no-fail-fast
+printf 'TSAN_REAL_GREEN_PUMP_GEN1_PASS\n'

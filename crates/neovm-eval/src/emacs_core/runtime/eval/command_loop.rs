@@ -1697,8 +1697,7 @@ impl Context {
     #[doc(hidden)]
     pub fn gc_collect_from_current_roots_flow(&mut self) -> Result<(), Flow> {
         self.profiler_gc_start();
-        let force_complete = self.gc_stress && !self.tagged_heap.tagged_heap_generational_enabled();
-        let result = self.gc_collect_from_current_roots_impl_flow(force_complete);
+        let result = self.gc_collect_from_current_roots_impl_flow(false);
         self.profiler_gc_finish();
         result
     }
@@ -2067,8 +2066,7 @@ impl Context {
                         // admitted, synchronous STW otherwise); the major is
                         // armed with every record and settles the debt, so at
                         // most one major is forced per retirement batch.
-                        let stress_cycle =
-                            self.gc_stress && (*heap_ptr).tagged_heap_generational_enabled();
+                        let stress_cycle = self.gc_stress;
                         let minor_due = (*heap_ptr).should_run_minor(
                             self.gc_runtime_settings_cache.memory_full.is_full(),
                             stress_cycle,

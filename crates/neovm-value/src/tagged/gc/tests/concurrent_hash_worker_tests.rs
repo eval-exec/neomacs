@@ -11,13 +11,10 @@ use crate::value::{HashTableWeakness, LambdaParams};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-fn heap(generational: bool) -> TestHeap {
+fn heap(_generational: bool) -> TestHeap {
     knobs::set_concurrent_claims_for_test(Some(true));
     let mut heap = TestHeap::new();
     knobs::set_concurrent_claims_for_test(None);
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(generational) };
     heap.install();
     heap
 }
@@ -81,9 +78,6 @@ fn transitive_bare_symbol_cycle(claims: bool, generational: bool, ancestor: Symb
     knobs::set_concurrent_claims_for_test(Some(claims));
     let mut heap = TestHeap::new();
     knobs::set_concurrent_claims_for_test(None);
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(generational) };
     heap.install();
 
     let symbol = TaggedValue::from_sym_id(make_uninterned_symbol("u35-transitive-worker-weak-key"));
@@ -185,7 +179,7 @@ fn transitive_bare_symbol_cycle(claims: bool, generational: bool, ancestor: Symb
 #[test]
 fn tier_h_actual_worker_transitive_cons_symbol_keeps_only_strongly_held_weak_keys() {
     for claims in [false, true] {
-        for generational in [false, true] {
+        for generational in [true] {
             transitive_bare_symbol_cycle(claims, generational, SymbolAncestor::Cons);
         }
     }
@@ -194,7 +188,7 @@ fn tier_h_actual_worker_transitive_cons_symbol_keeps_only_strongly_held_weak_key
 #[test]
 fn tier_h_actual_worker_transitive_bytecode_symbol_keeps_only_strongly_held_weak_keys() {
     for claims in [false, true] {
-        for generational in [false, true] {
+        for generational in [true] {
             transitive_bare_symbol_cycle(claims, generational, SymbolAncestor::Bytecode);
         }
     }
@@ -203,7 +197,7 @@ fn tier_h_actual_worker_transitive_bytecode_symbol_keeps_only_strongly_held_weak
 #[test]
 fn tier_h_actual_worker_transitive_vector_symbol_keeps_only_strongly_held_weak_keys() {
     for claims in [false, true] {
-        for generational in [false, true] {
+        for generational in [true] {
             transitive_bare_symbol_cycle(claims, generational, SymbolAncestor::Vector);
         }
     }
@@ -366,7 +360,7 @@ fn tier_h_actual_worker_stop_mid_scan_hands_off_every_child_before_termination()
     // The worker's stop quantum is 512; a larger record population makes it
     // exit with residual gray work instead of simply draining before stop.
     const CHILDREN: usize = 4096;
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = heap(generational);
         let records: Vec<_> = (0..CHILDREN)
             .map(|i| heap.alloc_record(vec![TaggedValue::fixnum(i as i64)]))
@@ -450,7 +444,7 @@ fn tier_h_actual_worker_stop_mid_scan_hands_off_every_child_before_termination()
 
 #[test]
 fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_sets() {
-    for generational in [false, true] {
+    for generational in [true] {
         for pause_at in [PauseAt::BeforeClaim, PauseAt::AfterFirstWord] {
             let mut heap = heap(generational);
             let old_children: Vec<_> = (0..64)
@@ -648,7 +642,7 @@ fn tier_h_actual_worker_first_write_before_and_after_claim_preserves_both_child_
 
 #[test]
 fn tier_h_actual_worker_deferred_first_write_keeps_header_white_and_both_child_sets_live() {
-    for generational in [false, true] {
+    for generational in [true] {
         let mut heap = heap(generational);
         let removed = heap.alloc_record(vec![TaggedValue::fixnum(1901)]);
         let inserted = heap.alloc_record(vec![TaggedValue::fixnum(1902)]);
@@ -773,7 +767,7 @@ pub(crate) fn run_tier_h_builtin_cold_mutation_paths(builtins: &mut ColdMutation
     } = builtins;
     use concurrent_hash::HashTableScanPolicy::{CloneUntilTraced, DeferWrites};
 
-    for generational in [false, true] {
+    for generational in [true] {
         for policy in [CloneUntilTraced, DeferWrites] {
             let mut heap = heap(generational);
             let removed = heap.alloc_record(vec![TaggedValue::fixnum(2301)]);
@@ -860,7 +854,7 @@ fn wait_for_hash_worker(heap: &TestHeap) {
 
 #[test]
 fn tier_h_exact_inventory_tracks_current_boxes_and_ordinary_old_owners() {
-    for generational in [false, true] {
+    for generational in [true] {
         // This image-shaped fixture is owned outside the heap and must outlive
         // its mapped registry. It has no ordinary-Box ownership membership.
         let mut mapped = Box::new(HashTableObj::new(worker_hash_table(TaggedValue::fixnum(

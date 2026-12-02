@@ -1,25 +1,24 @@
-;;; soak_parallel_refusal.el --- GEN0 must REFUSE parallel admission, cleanly -*- lexical-binding: t; -*-
+;;; soak_parallel_refusal.el --- Sim must REFUSE parallel admission, cleanly -*- lexical-binding: t; -*-
 ;;
 ;; The negative-refusal half of the N-mutator qualification (E8-P ruling
-;; #17075). Under a GEN0 world `admit_parallel` returns
-;; `NMutatorEntryError::GenerationalDisabled` and the creator falls back to an
-;; ordinary Baton thread. That refusal must be TOTAL and CLEAN:
+;; #17075). Under a Sim world `admit_parallel` returns
+;; `NMutatorEntryError::Unavailable` and the creator falls back to an
+;; ordinary thread. That refusal must be TOTAL and CLEAN:
 ;;
 ;;   * `neomacs-thread-parallel-p` is nil for EVERY spawned owner (a partial
 ;;     admission -- some owners parallel, some not -- would be the dangerous
 ;;     outcome, so the assertion is an exact count, not "at least one refused");
-;;   * the bodies still run and join normally: the fallback is a working Baton
+;;   * the bodies still run and join normally: the fallback is a working
 ;;     thread, not a dropped one;
 ;;   * the round's id multiset is exactly 0..N-1, so the state= digest is the
 ;;     same as the sim reference and this row compares like any other.
 ;;
 ;; Arm discipline: the run is evidence for exactly one claim per arm, and the
 ;; row only asserts what its arm can support.
-;;   - `SOAK_ARM=gen0`   (NEOVM_GC_GENERATIONAL=0): every owner must be refused.
+;;   - `SOAK_ARM=sim`      (NEOVM_THREADS=sim): every owner must be refused.
 ;;   - `SOAK_ARM=parallel` (SOAK_PARALLEL=1): every owner must be admitted.
 ;;   - any other arm: no admission claim is made here; the row just runs the
-;;     work and contributes its digest, so a GEN0 result can never be counted
-;;     as parallel-owner evidence.
+;;     work and contributes its digest.
 
 (require 'cl-lib)
 (load (concat (file-name-directory (or load-file-name buffer-file-name)) "soak_common.el") nil t)
@@ -27,7 +26,7 @@
 (defconst spr-secs (max 1 (string-to-number (or (getenv "SOAK_SECS") "10"))))
 (defconst spr-seed (string-to-number (or (getenv "SOAK_SEED") "1")))
 (defconst spr-n (max 1 (string-to-number (or (getenv "SOAK_OWNERS") "2"))))
-(defconst spr-gen0 (equal (getenv "NEOVM_GC_GENERATIONAL") "0"))
+(defconst spr-sim (equal (getenv "NEOVM_THREADS") "sim"))
 (defconst spr-parallel
   (let ((value (getenv "SOAK_PARALLEL")))
     (and value (not (string= value "0")))))
@@ -61,10 +60,10 @@
           (when (neomacs-thread-parallel-p th)
             (setq admitted (1+ admitted))))
         (setq spr-admitted admitted)
-        (when spr-gen0
+        (when spr-sim
           (unless (= admitted 0)
             (error
-             "soak_parallel_refusal: GEN0 admitted %d of %d owners; a partial or total admission under GenerationalDisabled must never happen"
+             "soak_parallel_refusal: Sim admitted %d of %d owners; a partial or total admission under Unavailable must never happen"
              admitted spr-n)))
         (when spr-parallel
           (unless (= admitted spr-n)
@@ -86,6 +85,6 @@
         (setq progress-at (+ progress-at 60))))))
 
 (soak-gc-mark "end")
-(princ (format "SOAK-RESULT parallel_refusal_%d seed=%d iters=%d state=%s n=%d seen=%d admitted=%d gen0=%S parallel=%S bad=%S\n"
+(princ (format "SOAK-RESULT parallel_refusal_%d seed=%d iters=%d state=%s n=%d seen=%d admitted=%d sim=%S parallel=%S bad=%S\n"
                spr-n spr-seed spr-iters (if spr-bad "fail" "ok") spr-n
-               (length (or spr-seen '())) spr-admitted spr-gen0 spr-parallel spr-bad))
+               (length (or spr-seen '())) spr-admitted spr-sim spr-parallel spr-bad))

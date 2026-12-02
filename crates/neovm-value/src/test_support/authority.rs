@@ -468,17 +468,6 @@ pub fn with_registry_admission_gate_for_test<'era, R>(
     )
 }
 
-/// FENCE (copied read; peer #1482 design rubric 7): the retained collector
-/// heap's generational mode. The collector's heap accessor stays
-/// `pub(super)`; only the bool crosses.
-pub fn collector_generational_enabled_for_test(
-    collector: &mut crate::tagged::gc::QuiescentCollector<'_>,
-) -> bool {
-    crate::tagged::gc::mutator_registration::test_fences::collector_generational_enabled_for_test(
-        collector,
-    )
-}
-
 /// Fence-only symbol-authority word occupancy (peer 09:2xZ): the word itself
 /// never leaves value. Callers get a copied u64 reading or an RAII guard whose
 /// Drop restores quiescence; the reader/writer sentinel stays private.
@@ -1047,30 +1036,6 @@ pub fn reset_plain_value_slot_visits() {
 pub fn set_force_interpret_for_test(state: &crate::value::jit_runtime::RuntimeState, on: bool) {
     state.set_force_interpret_for_test(on);
 }
-/// Value-FENCE row (P1-CLASSES-ALL-CRATES C3): typed GEN1 policy write for the
-/// re-homed rows-authority fixture.
-///
-/// # Safety
-/// The heap view must be the owning mutator's exclusive view, obtained through
-/// the Context's sanctioned accessor, and no collector or compiled leaf may run
-/// across the barrier switch.
-#[cfg(any(test, feature = "test-support"))]
-pub unsafe fn set_generational_enabled_for_test(
-    heap: &mut crate::tagged::gc::TaggedHeap,
-    enabled: bool,
-) {
-    // SAFETY: the caller upholds the exclusive-quiescent-heap contract above.
-    unsafe { heap.set_generational_enabled(enabled) }
-}
-
-/// Value-FENCE row (PC1 ruling 11:5xZ): read-only GEN1 policy observation
-/// for the re-homed rows fixtures. App-crate tests use this instead of the
-/// fenced hot-path getter, so the name-keyed fence has no app-crate callers.
-#[cfg(any(test, feature = "test-support"))]
-pub fn generational_enabled_for_test(heap: &crate::tagged::gc::TaggedHeap) -> bool {
-    heap.tagged_heap_generational_enabled()
-}
-
 /// Value-FENCE row (P1-CLASSES-ALL-CRATES C3): start a real mark cycle so the
 /// re-homed rows oracle can observe the collector-busy refusal.
 ///
@@ -1152,15 +1117,6 @@ pub unsafe fn heap_types__LispString__from_borrowed_bytes(
             static_rodata,
         )
     }
-}
-
-/// Construct a legacy-GC fixture with the knob selected before heap creation,
-/// restoring the caller's environment on return or unwind.  The knob is
-/// process-global state that the production heap constructor reads, so this
-/// closure-scoped write is an AUTHORITY seam, not a VIS read; the body in
-/// `test_utils` stays `pub(crate)`, making this fence the sole public route.
-pub fn with_legacy_gc<T>(create: impl FnOnce() -> T) -> T {
-    crate::test_utils::with_legacy_gc(create)
 }
 
 // ---------------------------------------------------------------------------

@@ -29,11 +29,8 @@ impl Drop for Roots {
     }
 }
 
-fn heap(on: bool) -> TaggedHeap {
+fn heap() -> TaggedHeap {
     let mut heap = TaggedHeap::new();
-    // SAFETY: serial fixture heap; the caller holds the only heap view and no
-    // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(on) };
     // SAFETY: serial fixture; the heap is exclusively borrowed by the test
     // thread and no other mutator or compiled leaf runs across the publication.
     unsafe { heap.publish_barrier_window() };
@@ -48,7 +45,7 @@ struct BirthPhase<'a>(&'a mut TaggedHeap);
 impl<'a> BirthPhase<'a> {
     fn new(heap: &'a mut TaggedHeap, concurrent: bool) -> Self {
         heap.concurrent_begin();
-        heap.generational.major_in_progress = heap.generational.enabled;
+        heap.generational.major_in_progress = true;
         // SAFETY: synthetic serial fixture, no live worker.
         unsafe { heap.concurrent_mark_running.set(concurrent) };
         Self(heap)
@@ -118,26 +115,8 @@ fn marker() -> LispMarker {
 }
 
 #[test]
-fn black_birth_logging_is_empty_in_legacy_concurrent_marking() {
-    let mut heap = heap(false);
-    set_tagged_heap(&mut heap);
-    let roots = Roots::new();
-    let mut phase = BirthPhase::new(&mut heap, true);
-    roots.keep(phase.alloc_vector(vec![TaggedValue::NIL]));
-    roots.keep(phase.alloc_cons(TaggedValue::T, TaggedValue::NIL));
-    roots.keep(phase.alloc_float(1.25));
-    phase.stop();
-    let mutator = phase.current_mutator_gc();
-    assert!(!phase.generational.major_in_progress);
-    assert!(mutator.black_born.is_empty());
-    assert!(mutator.black_born_regions.is_empty());
-    assert!(mutator.black_cons_region_start.is_none());
-    assert!(mutator.black_float_region_start.is_none());
-}
-
-#[test]
 fn stop_the_world_major_allocations_need_no_black_birth_log() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, false);
@@ -151,7 +130,7 @@ fn stop_the_world_major_allocations_need_no_black_birth_log() {
 
 #[test]
 fn black_deferred_sweep_allocations_need_no_major_birth_log() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     heap.set_sweep_in_progress_for_test(true);
@@ -165,7 +144,7 @@ fn black_deferred_sweep_allocations_need_no_major_birth_log() {
 
 #[test]
 fn every_page_header_and_box_link_records_a_fully_constructed_birth() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, true);
@@ -214,7 +193,7 @@ fn every_page_header_and_box_link_records_a_fully_constructed_birth() {
 
 #[test]
 fn canonical_empty_string_reuse_is_not_a_new_birth() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, true);
@@ -229,7 +208,7 @@ fn canonical_empty_string_reuse_is_not_a_new_birth() {
 
 #[test]
 fn partial_regions_log_only_used_cells_and_float_headers() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, true);
@@ -259,7 +238,7 @@ fn partial_regions_log_only_used_cells_and_float_headers() {
 
 #[test]
 fn fully_used_regions_log_before_the_zero_unused_early_return() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, true);
@@ -284,7 +263,7 @@ fn fully_used_regions_log_before_the_zero_unused_early_return() {
 
 #[test]
 fn exhausted_refills_preserve_each_preceding_used_prefix() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let mut phase = BirthPhase::new(&mut heap, true);
@@ -306,7 +285,7 @@ fn exhausted_refills_preserve_each_preceding_used_prefix() {
 
 #[test]
 fn born_black_children_trace_without_consuming_promotion_logs() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let cons_child = roots.keep(heap.alloc_cons(TaggedValue::fixnum(17), TaggedValue::NIL));
@@ -355,7 +334,7 @@ fn born_black_children_trace_without_consuming_promotion_logs() {
 
 #[test]
 fn born_black_weak_table_registers_before_weak_decisions() {
-    let mut heap = heap(true);
+    let mut heap = heap();
     set_tagged_heap(&mut heap);
     let roots = Roots::new();
     let strong = roots.keep(heap.alloc_string(LispString::from_utf8("custom weak test")));

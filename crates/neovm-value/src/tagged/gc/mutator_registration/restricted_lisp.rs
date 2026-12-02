@@ -4811,11 +4811,7 @@ fn tp_drive<H: HostParts>(
         close_max_ns: 0,
     };
     with_admitted(host, |era, generational, nil, _one, roots| {
-        assert_eq!(
-            generational,
-            std::env::var("NEOVM_GC_GENERATIONAL").as_deref() != Ok("0"),
-            "row must record the heap mode it ran under"
-        );
+        assert!(generational, "row must record the heap mode it ran under");
         thread::scope(|scope| {
             let _panic = PanicFlag {
                 registry: era.registry(),
@@ -4973,7 +4969,7 @@ fn a8_throughput_rows<H: HostParts>(host: &mut H) {
         .and_then(|value| value.parse().ok())
         .unwrap_or(1);
     let mut tsv = String::new();
-    let generational = std::env::var("NEOVM_GC_GENERATIONAL").as_deref() != Ok("0");
+    let generational = true;
 
     // Identical per-owner work at 1..4 tokens.
     if want("pof") {

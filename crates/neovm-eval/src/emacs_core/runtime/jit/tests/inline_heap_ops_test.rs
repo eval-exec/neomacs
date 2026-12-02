@@ -77,40 +77,16 @@ fn keep(eval: &mut Context, srcs: &[&str]) -> Vec<Value> {
     neovm_value::value::list_to_vec(&list).expect("list")
 }
 
-// This module checks the pre-generational emitter's inline/slow-path counts.
-// Stage A deliberately widens the generational window until C2.8; its stores
-// and survival behavior are tested in gc_generational through real entry points.
 fn legacy_context() -> Context {
-    crate::test_utils::with_legacy_gc(|| Context::new(crate::test_utils::unit_runtime()))
+    Context::new(crate::test_utils::unit_runtime())
 }
 
 /// A GEN1 evaluator whose collection pacing is out of the way until a test
 /// asks for one minor.
 fn generational_context() -> Context {
-    // Nextest runs each test in a separate process. Select the constructor
-    // knob before creating the heap, and restore the environment afterward:
-    // compilation must read this heap's immutable setting, not the variable.
-    struct RestoreKnob(Option<std::ffi::OsString>);
-    impl Drop for RestoreKnob {
-        fn drop(&mut self) {
-            unsafe {
-                match self.0.take() {
-                    Some(previous) => std::env::set_var("NEOVM_GC_GENERATIONAL", previous),
-                    None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-                }
-            }
-        }
-    }
-    let mut context = {
-        let _restore = RestoreKnob(std::env::var_os("NEOVM_GC_GENERATIONAL"));
-        // SAFETY: the process is single-threaded here and the heap reads this
-        // knob at construction.
-        unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "1") };
-        Context::new(crate::test_utils::unit_runtime())
-    };
+    let mut context = Context::new(crate::test_utils::unit_runtime());
     context.gc_stress = false;
     context.tagged_heap.set_gc_threshold(usize::MAX);
-    assert!(context.tagged_heap.tagged_heap_generational_enabled());
     context.gc_collect_exact();
     context
 }
@@ -220,8 +196,8 @@ fn a_covering_window_sends_every_store_to_the_barrier() {
     assert_eq!(native(ctx_ptr, &leaf, &[cell, Value::T], "untracked"), "t");
     assert_eq!(
         shim_calls() - before,
-        usize::from(eval.tagged_heap.tagged_heap_generational_enabled()),
-        "Stage A generations keep the window covering until C2.8"
+        0,
+        "untracked cons store runs inline with card mark"
     );
     assert_eq!(print_value(&cell), "(t . 2)");
 }
@@ -230,7 +206,6 @@ fn a_covering_window_sends_every_store_to_the_barrier() {
 /// the temporary module belong to this invocation and contain no Lisp state.
 fn cons_store_clif(
     is_cdr: bool,
-    generational: bool,
     proof: impl FnOnce(ClifValue, ClifValue) -> heap_inline::StoreProof,
 ) -> Function {
     let mut module = JITModule::new(
@@ -287,7 +262,6 @@ fn cons_store_clif(
             heap: Some(params[0]),
             cons_store_probe_order: Default::default(),
             inline_alloc: false,
-            generational: std::cell::Cell::new(Some(generational)),
             direct_sites: std::cell::Cell::new(0),
             self_direct_source: None,
             poll: t2_profile::PollEmit::default(),
@@ -366,11 +340,11 @@ fn opt_cons_store_proofs_keep_deopt_and_barrier_paths() {
             owner,
             ..Default::default()
         };
-        let dynamic = cons_store_clif(is_cdr, false, |_, _| Default::default());
-        let wrong = cons_store_clif(is_cdr, false, |_, other| {
+        let dynamic = cons_store_clif(is_cdr, |_, _| Default::default());
+        let wrong = cons_store_clif(is_cdr, |_, other| {
             owner(heap_inline::ConsStoreProof::GuardedCons(other))
         });
-        let matching = cons_store_clif(is_cdr, false, |cell, _| {
+        let matching = cons_store_clif(is_cdr, |cell, _| {
             owner(heap_inline::ConsStoreProof::GuardedCons(cell))
         });
         assert_eq!(
@@ -386,18 +360,20 @@ fn opt_cons_store_proofs_keep_deopt_and_barrier_paths() {
                 .count()
         };
         use cranelift_codegen::ir::Opcode;
-        assert_eq!(instruction_count(&dynamic, Opcode::Band), 1);
-        assert_eq!(instruction_count(&matching, Opcode::Band), 0);
-        assert_eq!(instruction_count(&dynamic, Opcode::Brif), 2);
-        assert_eq!(instruction_count(&matching, Opcode::Brif), 1);
-        for (retained, count) in [(Opcode::Load, 2), (Opcode::Store, 1)] {
-            assert_eq!(instruction_count(&matching, retained), count);
+        assert_eq!(
+            instruction_count(&matching, Opcode::Band),
+            instruction_count(&dynamic, Opcode::Band) - 1
+        );
+        assert_eq!(
+            instruction_count(&matching, Opcode::Brif),
+            instruction_count(&dynamic, Opcode::Brif) - 1
+        );
+        for retained in [Opcode::Load, Opcode::Store] {
             assert_eq!(
                 instruction_count(&dynamic, retained),
                 instruction_count(&matching, retained)
             );
         }
-        assert_eq!(instruction_count(&matching, Opcode::Icmp), 1);
         let mut f = store_fn(op.clone());
         f.seal_hand_assembled_ops();
         force_opt_for_test(Some(OptMode::Off), Some(OptAdmit::ALL));
@@ -524,49 +500,39 @@ fn stored_value_proofs_shape_only_the_gen1_card_mark() {
         }
     }
     for is_cdr in [false, true] {
-        for generational in [false, true] {
-            let clif = |proof: fn(ClifValue, ClifValue) -> StoreProof| {
-                cons_store_clif(is_cdr, generational, proof)
-            };
-            let dynamic = clif(|_, _| StoreProof::default());
-            let fixnum = clif(|_, value| proven(value, StoredValueClass::Fixnum));
-            let non_fixnum = clif(|_, value| proven(value, StoredValueClass::NonFixnum));
-            let other_word = clif(|cell, _| proven(cell, StoredValueClass::Fixnum));
-            let text = |clif: &Function| clif.display().to_string();
-            assert_eq!(
-                text(&other_word),
-                text(&dynamic),
-                "a proof for another word is ignored"
-            );
-            assert_eq!(count(&dynamic, Opcode::AtomicLoad), 0, "no bitmap test");
-            if !generational {
-                assert_eq!(text(&fixnum), text(&dynamic), "GEN0 ignores proofs");
-                assert_eq!(text(&non_fixnum), text(&dynamic), "GEN0 ignores proofs");
-                assert_eq!(card_marks(&dynamic), 0);
-                continue;
-            }
-            assert_eq!(card_marks(&dynamic), 2, "the card and its chunk summary");
-            assert_eq!(
-                card_marks(&fixnum),
-                0,
-                "a fixnum creates no old-to-young edge"
-            );
-            assert_eq!(
-                count(&fixnum, Opcode::Brif),
-                count(&dynamic, Opcode::Brif) - 1,
-                "the owner-age test goes with the mark"
-            );
-            assert_eq!(
-                text(&non_fixnum),
-                text(&dynamic),
-                "with the tag filter off, a non-fixnum proof changes nothing"
-            );
-            assert_eq!(
-                count(&fixnum, Opcode::Load),
-                count(&dynamic, Opcode::Load) - 2,
-                "the old-bitmap word and the table base"
-            );
-        }
+        let clif = |proof: fn(ClifValue, ClifValue) -> StoreProof| cons_store_clif(is_cdr, proof);
+        let dynamic = clif(|_, _| StoreProof::default());
+        let fixnum = clif(|_, value| proven(value, StoredValueClass::Fixnum));
+        let non_fixnum = clif(|_, value| proven(value, StoredValueClass::NonFixnum));
+        let other_word = clif(|cell, _| proven(cell, StoredValueClass::Fixnum));
+        let text = |clif: &Function| clif.display().to_string();
+        assert_eq!(
+            text(&other_word),
+            text(&dynamic),
+            "a proof for another word is ignored"
+        );
+        assert_eq!(count(&dynamic, Opcode::AtomicLoad), 0, "no bitmap test");
+        assert_eq!(card_marks(&dynamic), 2, "the card and its chunk summary");
+        assert_eq!(
+            card_marks(&fixnum),
+            0,
+            "a fixnum creates no old-to-young edge"
+        );
+        assert_eq!(
+            count(&fixnum, Opcode::Brif),
+            count(&dynamic, Opcode::Brif) - 1,
+            "the owner-age test goes with the mark"
+        );
+        assert_eq!(
+            text(&non_fixnum),
+            text(&dynamic),
+            "with the tag filter off, a non-fixnum proof changes nothing"
+        );
+        assert_eq!(
+            count(&fixnum, Opcode::Load),
+            count(&dynamic, Opcode::Load) - 2,
+            "the old-bitmap word and the table base"
+        );
     }
 }
 
@@ -1173,10 +1139,6 @@ fn gen0_image_residents_are_tenured_and_store_inline_once_remembered() {
         assert!(
             eval.tagged_heap.is_persistently_remembered_for_test(owner),
             "{owner:?}: a permanent owner is remembered persistently"
-        );
-        assert!(
-            !eval.tagged_heap.is_claimed_remembered_for_test(owner),
-            "{owner:?}: GEN0 has no claimed old-generation log"
         );
         let before = aset_shim_calls();
         for n in 0..4 {

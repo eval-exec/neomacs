@@ -178,13 +178,6 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     crate::test_utils::init_test_tracing();
     let _policy = legacy_redisplay_fixture_policy();
     let mut ev = crate::test_utils::new_green_context();
-    // SAFETY: serial fixture setup on fresh Context before any concurrent work.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            ev.tagged_heap_mut(),
-            true,
-        );
-    }
     ev.setup_thread_locals();
     ev.set_variable("noninteractive", Value::NIL);
     let scratch = ev.edit.buffers.create_buffer("*e7p2-cmd-loop*");
@@ -305,13 +298,6 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     drop(_input_owner);
     drop(ev);
     let mut ev2 = crate::test_utils::new_green_context();
-    // SAFETY: serial fixture setup on fresh Context before any concurrent work.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            ev2.tagged_heap_mut(),
-            true,
-        );
-    }
     ev2.setup_thread_locals();
     ev2.set_variable("noninteractive", Value::NIL);
     let scratch2 = ev2.edit.buffers.create_buffer("*e7p2-cmd-loop-2*");

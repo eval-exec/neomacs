@@ -27,7 +27,7 @@
 //!   objects.
 //!
 //! Generational collection (GEN1) is enabled by default. Set
-//! `NEOVM_GC_GENERATIONAL=0` before heap construction to use full-heap-only
+//! Generational concurrent mark-and-sweep garbage collector.
 //! collection (GEN0); an unset or empty value keeps GEN1 enabled.
 
 use super::header::*;
@@ -1177,9 +1177,7 @@ impl TaggedHeap {
         let identity = HeapIdentity::issue();
         let mut heap = Self {
             store: std::mem::MaybeUninit::uninit(),
-            generational: generational::GenState::new(
-                std::env::var("NEOVM_GC_GENERATIONAL").as_deref() != Ok("0"),
-            ),
+            generational: generational::GenState::new(),
             jit: JitHeapState::new(),
             region_book: RegionBook::new(),
             region_stats: RegionStats::default(),
@@ -1400,9 +1398,7 @@ impl TaggedHeap {
         if knobs::concurrent_claims_on() {
             heap.install_concurrent_claims();
         }
-        if heap.generational.enabled {
-            heap.install_card_table();
-        }
+        heap.install_card_table();
         // The census's remembered-set probe widens the window compiled code
         // tests from the start (the thread-local mirror follows when the heap
         // is installed, `set_tagged_heap`).
@@ -1640,48 +1636,32 @@ impl TaggedHeap {
         // (a heap owner inside the dump address span) just adds a redundant
         // root; a false negative would be a use-after-free, so the span test
         // must cover every mapped object (see `register_mapped_*`).
-        debug_assert!(
-            self.generational.enabled
-                || self.partition_dump
-                || !self.value_is_tenured(record.owner),
-            "tenured owner without partition or generations: {:?}",
-            record.owner,
-        );
         #[cfg(debug_assertions)]
         self.debug_assert_remembered_membership(record.owner);
-        if self.generational.enabled {
-            if self.concurrent_mark_running() && self.generational.major_in_progress {
-                if record.owner.is_cons() {
-                    // A claimed cons can gain an existing white old object;
-                    // SATB preimages and allocate-black births do not cover it.
-                    // Deduplicate owners at the stopped-world join, then trace
-                    // their current children before any weak decision or free.
-                    self.current_mutator_gc_mut()
-                        .major_cons_writes
-                        .push(record.owner);
-                }
-                if let Some(value) = record.value
-                    && let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind()
-                {
-                    // Bare symbols have no born-black heap header. Keep the
-                    // inserted-symbol fact for roots and non-cons owners too.
-                    self.current_mutator_gc_mut()
-                        .major_symbol_preimages
-                        .push(id);
-                }
+        if self.concurrent_mark_running() && self.generational.major_in_progress {
+            if record.owner.is_cons() {
+                // A claimed cons can gain an existing white old object;
+                // SATB preimages and allocate-black births do not cover it.
+                // Deduplicate owners at the stopped-world join, then trace
+                // their current children before any weak decision or free.
+                self.current_mutator_gc_mut()
+                    .major_cons_writes
+                    .push(record.owner);
             }
-            // Concurrent majors use SATB plus P-all. Persistent image-owner
-            // additions still log locally; ordinary R resumes after termination.
-            if self.concurrent_mark_running() || record.value.is_none_or(|value| !value.is_fixnum())
+            if let Some(value) = record.value
+                && let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind()
             {
-                self.remember_owner(record.owner);
+                // Bare symbols have no born-black heap header. Keep the
+                // inserted-symbol fact for roots and non-cons owners too.
+                self.current_mutator_gc_mut()
+                    .major_symbol_preimages
+                    .push(id);
             }
-        } else if self.partition_dump
-            && (self.owner_is_mapped(record.owner) || self.value_is_tenured(record.owner))
-        {
-            let bits = record.owner.bits();
+        }
+        // Concurrent majors use SATB plus P-all. Persistent image-owner
+        // additions still log locally; ordinary R resumes after termination.
+        if self.concurrent_mark_running() || record.value.is_none_or(|value| !value.is_fixnum()) {
             self.remember_owner(record.owner);
-            self.current_mutator_gc_mut().remembered_cache[barrier_cache_slot(bits)] = bits;
         }
         // SATB (snapshot-at-the-beginning) barrier. Runs BEFORE the store, so the
         // owner's current children are its PRE-overwrite values; logging them
@@ -1711,81 +1691,41 @@ impl TaggedHeap {
     /// mapped dedup is per-mutator and duplicates are merged at the drain.
     /// The stop-all boundary must wait for claims to finish appending.
     pub(super) fn remember_owner(&mut self, owner: TaggedValue) {
-        if self.generational.enabled {
-            let mapped = self.owner_is_mapped(owner);
-            let major_mark = self.is_generational_major_marking();
-            if mapped {
-                if self
-                    .current_mutator_gc_mut()
-                    .r_mapped_seen
-                    .insert(owner.bits())
-                    && !major_mark
-                {
-                    self.current_mutator_gc_mut().remset.push(owner);
-                }
-            } else if owner.is_cons() {
-                // An old owned cons is remembered by its card alone, as
-                // compiled stores do; the minor traces its dirty cards.
-                if self
-                    .old_cons_trailer(owner)
-                    .is_some_and(|(trailer, index)| trailer.age_is_old(index))
-                {
-                    self.mark_owner_card(owner.gc_cons_ptr() as usize);
-                }
-            } else if let Some(addr) = Self::value_heap_addr(owner) {
-                let header = unsafe { &*(addr as *const GcHeader) };
-                if !header.tenured {
-                    return;
-                }
-                let permanent = header.generation.permanent();
-                if permanent {
-                    self.current_mutator_gc_mut()
-                        .r_mapped_seen
-                        .insert(owner.bits());
-                }
-                if !major_mark && unsafe { &*(addr as *const GcHeader) }.claim_remembered() {
-                    self.current_mutator_gc_mut().remset.push(owner);
-                }
+        let mapped = self.owner_is_mapped(owner);
+        let major_mark = self.is_generational_major_marking();
+        if mapped {
+            if self
+                .current_mutator_gc_mut()
+                .r_mapped_seen
+                .insert(owner.bits())
+                && !major_mark
+            {
+                self.current_mutator_gc_mut().remset.push(owner);
             }
-            return;
-        }
-        self.mapped_remembered.insert(owner.bits());
-        if owner.is_cons() || self.owner_is_mapped(owner) {
-            return;
-        }
-        if let Some(addr) = Self::value_heap_addr(owner) {
+        } else if owner.is_cons() {
+            // An old owned cons is remembered by its card alone, as
+            // compiled stores do; the minor traces its dirty cards.
+            if self
+                .old_cons_trailer(owner)
+                .is_some_and(|(trailer, index)| trailer.age_is_old(index))
+            {
+                self.mark_owner_card(owner.gc_cons_ptr() as usize);
+            }
+        } else if let Some(addr) = Self::value_heap_addr(owner) {
             let header = unsafe { &*(addr as *const GcHeader) };
-            debug_assert!(header.tenured, "only tenured owners are remembered");
-            header
-                .remembered
-                .store(RememberedState::Logged as u8, Ordering::Relaxed);
+            if !header.tenured {
+                return;
+            }
+            let permanent = header.generation.permanent();
+            if permanent {
+                self.current_mutator_gc_mut()
+                    .r_mapped_seen
+                    .insert(owner.bits());
+            }
+            if !major_mark && unsafe { &*(addr as *const GcHeader) }.claim_remembered() {
+                self.current_mutator_gc_mut().remset.push(owner);
+            }
         }
-    }
-
-    /// Enter the mapped (dump-image) cons CONS into the dump remembered set
-    /// before anything writes it -- exactly what `record_heap_write` does at
-    /// its first write -- so that later writes by compiled code may be plain
-    /// stores while neither a concurrent mark nor owner tracking is on
-    /// (P1.4 Stage B: a buffer-local variable's dumped default cell, which
-    /// sits in the barrier window's dump span). The set is append-only for
-    /// the heap's life and mapped objects are never freed, so the entry
-    /// outlives every leaf baked against it (the JIT cache is dropped with
-    /// the heap). A spurious entry only re-scans one cons per collection.
-    /// `false`, doing nothing, for anything but a mapped cons of a heap with
-    /// the dump partition on.
-    #[doc(hidden)]
-    pub fn remember_mapped_cons_ahead_of_writes(&mut self, cons: TaggedValue) -> bool {
-        if self.generational.enabled
-            || !cons.is_cons()
-            || !self.partition_dump
-            || !self.owner_is_mapped(cons)
-        {
-            return false;
-        }
-        let bits = cons.bits();
-        self.remember_owner(cons);
-        self.current_mutator_gc_mut().remembered_cache[barrier_cache_slot(bits)] = bits;
-        true
     }
 
     /// Raw object address for a heap-tagged value (cons/veclike/string/float),
@@ -2681,7 +2621,7 @@ mod census;
 mod cold_gc;
 mod facade_mark;
 mod gen1_admission;
-pub use gen1_admission::{Gen1Admission, Gen1AdmissionError};
+pub use gen1_admission::Gen1Admission;
 #[cfg(not(feature = "test-support"))]
 mod mutator_registration;
 #[cfg(feature = "test-support")]

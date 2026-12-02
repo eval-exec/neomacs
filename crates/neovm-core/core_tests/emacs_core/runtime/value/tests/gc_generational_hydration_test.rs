@@ -20,21 +20,6 @@ impl Drop for ScratchRootGuard {
     }
 }
 
-fn heap_with_generational_knob(enabled: bool) -> Box<TaggedHeap> {
-    let previous = std::env::var_os("NEOVM_GC_GENERATIONAL");
-    // Nextest isolates each test in its own process. Restore the environment
-    // immediately after constructing the heap; the knob is read per heap.
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", if enabled { "1" } else { "0" }) };
-    let heap = Box::new(TaggedHeap::new());
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var("NEOVM_GC_GENERATIONAL", value),
-            None => std::env::remove_var("NEOVM_GC_GENERATIONAL"),
-        }
-    }
-    heap
-}
-
 fn pending_permanent_table(heap: &mut TaggedHeap) -> Value {
     let mut table = LispHashTable::new(HashTableTest::Equal);
     table.set_pending_dump_entries(vec![(
@@ -61,7 +46,7 @@ fn pending_permanent_table(heap: &mut TaggedHeap) -> Value {
 #[test]
 fn gc_generational_hydration_remembers_the_permanent_owner() {
     crate::test_utils::init_test_tracing();
-    let mut heap = heap_with_generational_knob(true);
+    let mut heap = Box::new(TaggedHeap::new());
     set_tagged_heap(&mut heap);
     let owner = pending_permanent_table(&mut heap);
     let _owner_root = ScratchRootGuard::root(owner);
@@ -74,20 +59,6 @@ fn gc_generational_hydration_remembers_the_permanent_owner() {
     assert_eq!(key.cons_car(), Value::fixnum(7));
     assert!(unsafe { (*header).is_remembered() });
     assert!(heap.is_remembered_for_test(owner));
-}
-
-#[test]
-fn gc_generational_hydration_knob_off_keeps_the_original_path() {
-    crate::test_utils::init_test_tracing();
-    let mut heap = heap_with_generational_knob(false);
-    set_tagged_heap(&mut heap);
-    let owner = pending_permanent_table(&mut heap);
-    let _owner_root = ScratchRootGuard::root(owner);
-    let header = owner.as_veclike_ptr().unwrap() as *const crate::tagged::header::GcHeader;
-    let table = owner.as_hash_table().unwrap();
-    assert!(table.key_snapshots().next().unwrap().is_cons());
-    assert!(!unsafe { (*header).is_remembered() });
-    assert!(!heap.is_remembered_for_test(owner));
 }
 
 fn assert_owned_old_hydrated_key(heap: &TaggedHeap, owner: Value, key_address: usize) {
@@ -113,9 +84,8 @@ fn assert_owned_old_hydrated_key(heap: &TaggedHeap, owner: Value, key_address: u
 #[test]
 fn gc_generational_hydration_old_owner_keeps_key_through_minors_and_majors() {
     crate::test_utils::init_test_tracing();
-    let mut heap = heap_with_generational_knob(true);
+    let mut heap = Box::new(TaggedHeap::new());
     set_tagged_heap(&mut heap);
-    assert!(heap.tagged_heap_generational_enabled());
     assert!(!heap.dump_partition_active());
     let mut table = LispHashTable::new(HashTableTest::Equal);
     table.set_pending_dump_entries(vec![(

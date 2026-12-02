@@ -6,9 +6,7 @@ use super::super::{Baton, FrozenLegacyRoots};
 use super::OwnedProofProjection;
 use super::{OwnedParallelError, OwnedParallelProjection, map_registration};
 use crate::emacs_core::eval::world::ParallelHeapEraWorldExt;
-use neovm_value::tagged::gc::{
-    Gen1Admission, Gen1AdmissionError, ParallelHeapEra, QuiescentCollector,
-};
+use neovm_value::tagged::gc::{Gen1Admission, ParallelHeapEra, QuiescentCollector};
 #[cfg(any(test, feature = "test-support"))]
 use neovm_value::tagged::value::TaggedValue;
 
@@ -47,22 +45,7 @@ impl AdmissionPlan for ProductionPlan {
         keeper: Baton,
         roots: FrozenLegacyRoots,
     ) -> Result<Self::Projection<'heap>, AdmissionFailure<'heap>> {
-        let admission = match Gen1Admission::check(collector) {
-            Ok(admission) => admission,
-            Err(failure) => {
-                let (gen1_reason, collector) = failure.into_parts();
-                let reason = match gen1_reason {
-                    Gen1AdmissionError::GenerationalRequired => {
-                        OwnedParallelError::GenerationalRequired
-                    }
-                };
-                return Err(AdmissionFailure {
-                    reason,
-                    collector,
-                    keeper,
-                });
-            }
-        };
+        let admission = Gen1Admission::check(collector);
         ParallelHeapEra::admit_rooted(admission, keeper, roots)
             .map(|era| OwnedParallelProjection { era })
             .map_err(|failure| {

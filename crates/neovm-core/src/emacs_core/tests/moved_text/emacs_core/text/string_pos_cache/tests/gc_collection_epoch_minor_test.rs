@@ -98,14 +98,12 @@ fn generational_context() -> Context {
     // SAFETY: nextest isolates this test process; no runtime workers exist
     // before constructor configuration, so no thread reads the environment.
     unsafe {
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
         std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", usize::MAX.to_string());
         std::env::set_var("NEOVM_GC_MAJOR_GROWTH_PERCENT", usize::MAX.to_string());
     }
     crate::test_utils::init_test_tracing();
     let mut context = crate::test_utils::new_context();
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut context, false);
-    assert!(context.tagged_heap().tagged_heap_generational_enabled());
     assert!(!context.gc_stress_for_test());
     // SAFETY: test-only owner-thread heap setup through the non-swappable mutable accessor contract; the view is used in place for allocation/policy and is never swapped or moved across Worlds.
     unsafe { context.tagged_heap_mut() }.set_gc_threshold(usize::MAX);
@@ -127,7 +125,6 @@ fn cache_young_string(context: &mut Context) -> Value {
 }
 
 fn start_minor(context: &mut Context) -> usize {
-    assert!(context.tagged_heap().tagged_heap_generational_enabled());
     assert!(!context.gc_stress_for_test());
     assert!(context.tagged_heap().should_run_minor(false, false));
     assert!(!context.tagged_heap().mark_in_progress());

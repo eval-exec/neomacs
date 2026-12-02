@@ -160,16 +160,6 @@ fn quiet_setup(context: &mut Context) -> usize {
     context.set_gc_stress_for_test(false);
     context.tagged_heap.set_gc_threshold(usize::MAX);
     context.tagged_heap.close_alloc_regions();
-    // SAFETY: setup is the sole serial mutator, before the era admits anyone.
-    // A post-image owner grant records the new block on the resident young
-    // shell, and `restore_owner_payload` refuses that shell. Pinning
-    // generational off keeps the grant off that log.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            &mut context.tagged_heap,
-            false,
-        );
-    }
     context.tagged_heap.heap_root().as_ptr() as usize
 }
 

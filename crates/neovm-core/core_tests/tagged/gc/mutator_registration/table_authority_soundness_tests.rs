@@ -237,7 +237,6 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
     use neovm_eval::test_support::authority::admit_owned_proof_parallel_for_test;
     use neovm_value::tagged::gc::TaggedHeap;
     use neovm_value::tagged::header::{GcHeader, HashTableObj, VecLikeHeader};
-    use neovm_value::test_support::authority::set_generational_enabled_for_test;
     use neovm_value::value::HashKey;
 
     // Declare `bracket_heap` BEFORE `context` so its allocated `HashTableObj`
@@ -251,7 +250,6 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
     let mut bracket_heap = TaggedHeap::new();
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     context.set_variable("window-dead-windows-table", TaggedValue::NIL);
-    unsafe { set_generational_enabled_for_test(context.tagged_heap_mut(), true) };
 
     let mut candidates = Vec::new();
     let mut heap_tables = Vec::new();

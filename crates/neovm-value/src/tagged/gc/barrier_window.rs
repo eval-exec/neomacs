@@ -296,12 +296,8 @@ impl TaggedHeap {
     /// Derive the Rust cons protocol mirror once per publication. This carries
     /// no mutator log or cache; future parallel mutators need the same window
     /// publication handshake as the existing ordinary mirror.
-    pub(super) fn cons_barrier_window(&self, ordinary: BarrierWindow) -> BarrierWindow {
-        if self.generational.enabled {
-            BarrierWindow::ALL
-        } else {
-            ordinary
-        }
+    pub(super) fn cons_barrier_window(&self, _ordinary: BarrierWindow) -> BarrierWindow {
+        BarrierWindow::ALL
     }
 
     /// Raw-place equivalent of [`Self::barrier_window`] for TLS callers that
@@ -367,24 +363,11 @@ impl TaggedHeap {
         gate: CompiledObservationGate,
     ) {
         // SAFETY: caller upholds that `heap` is live on this mutator thread;
-        // reading `generational.enabled` and writing the individual `Cell`
-        // fields via `addr_of!` never retags sibling `TaggedHeap` fields.
+        // writing the individual `Cell` fields via `addr_of!` never retags
+        // sibling `TaggedHeap` fields.
         unsafe {
-            let generational_enabled =
-                std::ptr::read(std::ptr::addr_of!((*heap).generational.enabled));
-            let negatives_enabled = !generational_enabled
-                && ordinary != BarrierWindow::ALL
-                && gate.observed.iter().any(|range| range.len != 0);
-            let gap = if negatives_enabled {
-                gate.excluded.unwrap_or(BarrierWindow::NONE)
-            } else {
-                BarrierWindow::NONE
-            };
-            let single = if negatives_enabled {
-                gate.single_cons
-            } else {
-                0
-            };
+            let gap = BarrierWindow::NONE;
+            let single: usize = 0;
             let slot_window = Self::compiled_barrier_window_for(
                 ordinary,
                 CompiledObservationGate {
@@ -533,19 +516,8 @@ impl TaggedHeap {
         ordinary: BarrierWindow,
         gate: CompiledObservationGate,
     ) {
-        let negatives_enabled = !self.generational.enabled
-            && ordinary != BarrierWindow::ALL
-            && gate.observed.iter().any(|range| range.len != 0);
-        let gap = if negatives_enabled {
-            gate.excluded.unwrap_or(BarrierWindow::NONE)
-        } else {
-            BarrierWindow::NONE
-        };
-        let single = if negatives_enabled {
-            gate.single_cons
-        } else {
-            0
-        };
+        let gap = BarrierWindow::NONE;
+        let single: usize = 0;
         let slot_window = self.compiled_barrier_window(
             ordinary,
             CompiledObservationGate {
@@ -831,10 +803,9 @@ impl TaggedHeap {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn is_persistently_remembered_for_test(&self, owner: TaggedValue) -> bool {
         self.mapped_remembered.contains(&owner.bits())
-            || (self.generational.enabled
-                && self
-                    .mutators()
-                    .any(|mutator| mutator.r_mapped_seen.contains(&owner.bits())))
+            || self
+                .mutators()
+                .any(|mutator| mutator.r_mapped_seen.contains(&owner.bits()))
     }
 
     /// The owner was claimed into a mutator remembered log (`remset`, drained
@@ -842,18 +813,16 @@ impl TaggedHeap {
     /// remembered only this way.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn is_claimed_remembered_for_test(&self, owner: TaggedValue) -> bool {
-        self.generational.enabled
-            && (self
-                .generational
-                .r_seed
-                .iter()
-                .any(|value| value.bits() == owner.bits())
-                || self.mutators().any(|mutator| {
-                    mutator
-                        .remset
-                        .iter()
-                        .any(|value| value.bits() == owner.bits())
-                }))
+        self.generational
+            .r_seed
+            .iter()
+            .any(|value| value.bits() == owner.bits())
+            || self.mutators().any(|mutator| {
+                mutator
+                    .remset
+                    .iter()
+                    .any(|value| value.bits() == owner.bits())
+            })
     }
 }
 
@@ -915,19 +884,18 @@ impl TaggedHeap {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn is_remembered_for_test(&self, owner: TaggedValue) -> bool {
         self.mapped_remembered.contains(&owner.bits())
-            || (self.generational.enabled
-                && (self
-                    .generational
-                    .r_seed
+            || self
+                .generational
+                .r_seed
+                .iter()
+                .any(|value| value.bits() == owner.bits())
+            || self.mutators().any(|mutator| {
+                mutator
+                    .remset
                     .iter()
                     .any(|value| value.bits() == owner.bits())
-                    || self.mutators().any(|mutator| {
-                        mutator
-                            .remset
-                            .iter()
-                            .any(|value| value.bits() == owner.bits())
-                            || mutator.r_mapped_seen.contains(&owner.bits())
-                    })))
+                    || mutator.r_mapped_seen.contains(&owner.bits())
+            })
     }
 }
 

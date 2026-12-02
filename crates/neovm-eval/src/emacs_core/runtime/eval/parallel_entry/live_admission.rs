@@ -79,7 +79,6 @@ pub(crate) enum LiveEraOpenError {
     NotSeatedMain,
     NotSolo,
     GcBusy,
-    GenerationalRequired,
     Closing,
     SeatPark,
     DrainFailed,
@@ -1456,9 +1455,6 @@ impl Context {
         if self.gc_driver_active || self.gc_inhibit_depth > 0 {
             return Err(LiveEraOpenError::GcBusy);
         }
-        if !self.tagged_heap.tagged_heap_generational_enabled() {
-            return Err(LiveEraOpenError::GenerationalRequired);
-        }
         let Some(seat) = self.green_seat() else {
             return Err(LiveEraOpenError::NotSeatedMain);
         };
@@ -1574,14 +1570,7 @@ impl Context {
         // TLS is uninstalled.
         let collector = unsafe { (*heap_ptr).drain_to_quiescent(|_| {}) }
             .map_err(|_| LiveEraOpenError::DrainFailed)?;
-        let mut admission = match Gen1Admission::check(collector) {
-            Ok(admission) => admission,
-            Err(failure) => {
-                let (_err, collector) = failure.into_parts();
-                drop(collector);
-                return Err(LiveEraOpenError::GenerationalRequired);
-            }
-        };
+        let mut admission = Gen1Admission::check(collector);
         if let Err(err) = admission.preflight_era_supported() {
             tracing::warn!(?err, "E6-P.4 heap stopped-collection preflight refused");
             drop(admission);

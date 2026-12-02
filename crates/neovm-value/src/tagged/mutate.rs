@@ -426,34 +426,7 @@ pub unsafe fn finish_slot_store_in_store(
 #[inline]
 #[doc(hidden)]
 pub fn set_compiled_cons_cdr(cell: TaggedValue, value: TaggedValue) -> bool {
-    use super::collection_reads::{CompiledJournalMode, compiled_journal_mode, is_observed};
-    if compiled_journal_mode() != CompiledJournalMode::Observed
-        || super::gc::current_heap_generational_enabled()
-        || super::gc::current_write_tracking_enabled()
-    {
-        return set_cons_cdr(cell, value);
-    }
-    if !cell.is_cons() {
-        return false;
-    }
-    let address = cell.bits() & !TAG_MASK;
-    let (lo, hi) = super::collection_reads::compiled_observation_window();
-    // SAFETY: `cell` passed the Cons tag check above; cons observation queries
-    // side-bitmap metadata only and never dereferences `cell`.
-    let observed = lo <= address && address < hi && unsafe { is_observed(cell.bits()) };
-    if !observed {
-        // SAFETY: `cell` passed the cons check above and is a live word this mutator owns.
-        unsafe {
-            super::gc::neovm_jit_unobserved_collection_owner(cell.bits() as i64);
-        }
-    }
-    with_store_state(|store| {
-        if observed {
-            record_projected_write_in_store(store, cell, WriteProjection::Cons);
-        }
-        // SAFETY: the preceding Cons tag check validated this BLV owner.
-        unsafe { finish_cons_store_in_store(store, cell, value, true) }
-    })
+    set_cons_cdr(cell, value)
 }
 
 #[inline]

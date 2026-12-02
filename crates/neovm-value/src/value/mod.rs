@@ -4421,12 +4421,7 @@ impl TaggedValue {
     unsafe fn hydrate_hash_table_for_access(self, ptr: *mut HashTableObj) {
         // A parked structural key without a snapshot can be reconstructed as
         // a fresh heap object. Remember the owner before creating that edge.
-        // SAFETY: reads the generational-GC mode flag only; never collects,
-        // re-enters `with_tagged_heap`, mints capability tokens, or mutates
-        // any Lisp payload.
-        if unsafe { with_tagged_heap(|heap| heap.tagged_heap_generational_enabled()) } {
-            note_heap_write(self, HeapWriteKind::HashTableData);
-        }
+        note_heap_write(self, HeapWriteKind::HashTableData);
         // SAFETY: this cold serial path owns the initialized table until
         // hydration completes and the caller publishes its shared reference.
         let _storage_charge = unsafe { crate::tagged::gc::SerialHashTableStorageCharge::new(ptr) };

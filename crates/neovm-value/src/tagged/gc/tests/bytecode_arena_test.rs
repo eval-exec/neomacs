@@ -1210,10 +1210,7 @@ fn bytecode_constants_test_seam_fires_write_barrier_body(verify: bool) {
     heap.collect_rooted(std::iter::once(root));
     // Runtime owner: ordinary old in GEN1; young (traced each collection)
     // in GEN0. The seam fires either way; GEN0 needs no remembered edge.
-    assert_eq!(
-        unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured },
-        heap.tagged_heap_generational_enabled(),
-    );
+    assert_eq!(unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured }, true,);
 
     // The seam refuses non-bytecode values.
     assert!(crate::tagged::mutate::with_bytecode_data_mut_for_test(root, |_| ()).is_none());
@@ -1271,10 +1268,7 @@ fn tenured_page_bytecode_keeps_young_cons_child_alive_body(verify: bool) {
     // young (GEN0); y stays young either way.
     heap.collect_rooted(std::iter::once(root));
     assert!(heap.dump_blackened);
-    assert_eq!(
-        unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured },
-        heap.tagged_heap_generational_enabled(),
-    );
+    assert_eq!(unsafe { (*b.as_veclike_ptr().unwrap()).gc.tenured }, true,);
 
     // Two partitioned cycles (one per parity): the owner is black and
     // never re-traced; the child survives ONLY via the promotion-time

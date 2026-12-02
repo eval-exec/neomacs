@@ -2097,18 +2097,9 @@ pub mod mode_line_gc_roots_test_upper_layer_helpers {
     use neovm_eval::emacs_core::eval::Context;
     pub(crate) fn assert_accumulated_property_survives(
         make_context: impl FnOnce() -> neovm_eval::emacs_core::eval::Context,
-        generational: bool,
         source: PropertySource,
         entry: FormatEntry,
     ) {
-        // Nextest runs each case in a fresh process. The constructor reads this
-        // knob once; the explicit collection inside :eval is the trigger here.
-        unsafe {
-            std::env::set_var(
-                "NEOVM_GC_GENERATIONAL",
-                if generational { "1" } else { "0" },
-            );
-        }
         crate::test_utils::init_test_tracing();
         let mut eval = make_context();
         neovm_eval::test_support::authority::set_gc_stress_for_test(&mut eval, false);

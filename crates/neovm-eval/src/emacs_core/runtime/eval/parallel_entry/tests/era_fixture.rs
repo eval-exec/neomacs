@@ -32,18 +32,7 @@ pub(in crate::emacs_core::eval::parallel_entry) fn ready()
     ));
     source.setup_thread_locals();
     source.gc_collect_exact();
-    if source.tagged_heap.tagged_heap_generational_enabled() {
-        return source;
-    }
-    match capture(source) {
-        Err(SourceWithdrawalFailure::BeforeEffects(failure)) => {
-            assert_eq!(failure.reason, SourceEntryRefusal::GenerationalRequired);
-            panic!(
-                "the live-era rows need a generational heap; NEOVM_GC_GENERATIONAL=0 disables it"
-            )
-        }
-        other => panic!("GEN0 must refuse before any effect: {:?}", other.err()),
-    }
+    source
 }
 
 fn capture(

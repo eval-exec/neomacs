@@ -6,7 +6,6 @@ fn cons_young_minor_preserves_old_only_marks_and_visits_only_new_carve_block() {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
-    unsafe { heap.set_generational_enabled(true) };
     heap.generational.verify = true;
     heap.partition_dump = false;
     heap.dump_blackened = false;

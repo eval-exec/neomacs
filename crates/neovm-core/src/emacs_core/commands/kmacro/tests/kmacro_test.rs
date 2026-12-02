@@ -90,26 +90,22 @@ fn kmacro_copied_properties_have_only_manager_roots() {
             );
         };
         let completed = eval.gc_count_for_test();
-        if eval.tagged_heap().tagged_heap_generational_enabled() {
-            assert!(eval.tagged_heap().should_run_minor(false, false));
-            neovm_eval::test_support::authority::set_gc_pending_for_test(&mut eval, true);
-            eval.gc_safe_point_exact();
-            assert!(
-                eval.tagged_heap().sweep_in_progress(),
-                "expected minor sweep"
-            );
-            assert!(!eval.tagged_heap().concurrent_mark_running());
-            for _ in 0..10_000 {
-                if !eval.tagged_heap().sweep_in_progress() {
-                    break;
-                }
-                eval.gc_safe_point_exact();
+        assert!(eval.tagged_heap().should_run_minor(false, false));
+        neovm_eval::test_support::authority::set_gc_pending_for_test(&mut eval, true);
+        eval.gc_safe_point_exact();
+        assert!(
+            eval.tagged_heap().sweep_in_progress(),
+            "expected minor sweep"
+        );
+        assert!(!eval.tagged_heap().concurrent_mark_running());
+        for _ in 0..10_000 {
+            if !eval.tagged_heap().sweep_in_progress() {
+                break;
             }
-            assert!(!eval.tagged_heap().sweep_in_progress());
-            assert!(!eval.tagged_heap().mark_in_progress());
-        } else {
-            eval.gc_collect_exact();
+            eval.gc_safe_point_exact();
         }
+        assert!(!eval.tagged_heap().sweep_in_progress());
+        assert!(!eval.tagged_heap().mark_in_progress());
         assert_eq!(eval.gc_count_for_test(), completed + 1);
         check_live(&mut eval);
         let completed = eval.gc_count_for_test();

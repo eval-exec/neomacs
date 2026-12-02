@@ -6,25 +6,6 @@ fn parse(args: &[&str]) -> Result<StartupOptions, String> {
     parse_startup_options(args.iter().map(|arg| (*arg).to_owned()))
 }
 
-/// Pin the collector mode through value's signed per-heap test fence. The
-/// canonical Rows producers require GEN1; the GEN0 twins assert the typed
-/// refusal instead. Neither configuration is inherited from the test runner.
-fn pin_gc_mode(context: &mut Context, generational: bool) {
-    // SAFETY: each test owns this fresh Context and pins the heap before any
-    // Layout query; no collector or compiled leaf runs across the switch.
-    unsafe {
-        neovm_value::test_support::authority::set_generational_enabled_for_test(
-            context.tagged_heap_mut(),
-            generational,
-        );
-    }
-    assert_eq!(
-        neovm_value::test_support::authority::generational_enabled_for_test(context.tagged_heap()),
-        generational,
-        "the Rows query fixture must run under its explicitly pinned GC mode",
-    );
-}
-
 struct RestoreTerminal;
 impl Drop for RestoreTerminal {
     fn drop(&mut self) {
@@ -299,7 +280,6 @@ fn rows_query_admission_rejects_unknown_or_missing_value() {
 #[test]
 fn rows_query_admission_actual_tty_host_matches_inert_type_authority() {
     let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
-    pin_gc_mode(&mut context, true);
     let _restore = RestoreTerminal;
     let epoch = begin_actual_tty_rows_observation(&mut context)
         .expect("GEN1 must admit the TTY Rows observation");
@@ -310,38 +290,13 @@ fn rows_query_admission_actual_tty_host_matches_inert_type_authority() {
 }
 
 #[test]
-fn rows_query_admission_gen0_tty_host_refuses_typed_generational_disabled() {
-    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
-    pin_gc_mode(&mut context, false);
-    let _restore = RestoreTerminal;
-    let refusal = begin_actual_tty_rows_observation(&mut context)
-        .expect_err("GEN0 must refuse the TTY Rows observation");
-    assert_eq!(refusal, RowsObservationRefusal::GenerationalDisabled);
-}
-
-#[test]
 fn rows_query_admission_actual_tty_host_canonical_rows_certifies_and_drops_lease() {
     let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
-    pin_gc_mode(&mut context, true);
     let _restore = RestoreTerminal;
     let (rows, points, reports) = canonical_tty_rows_lease_case(&mut context);
     assert_eq!(
         reports,
         vec![format!("Certified {{ rows: {rows}, points: {points} }}")],
         "exactly one real canonical producer must close all fontification, face-entry, source and dependency proofs",
-    );
-}
-
-#[test]
-fn rows_query_admission_gen0_canonical_rows_records_typed_generational_refusal() {
-    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
-    pin_gc_mode(&mut context, false);
-    let _restore = RestoreTerminal;
-    let (rows, points, reports) = canonical_tty_rows_lease_case(&mut context);
-    assert!(rows > 0 && points > 0);
-    assert_eq!(
-        reports,
-        vec!["Refused(Core(GenerationalDisabled))".to_owned()],
-        "GEN0 has no partial/error collector refusal to offer the Rows producer, so the canonical query must record exactly the typed refusal",
     );
 }

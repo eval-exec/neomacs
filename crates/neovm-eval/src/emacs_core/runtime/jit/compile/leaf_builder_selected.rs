@@ -191,7 +191,6 @@ pub(super) fn build_selected_leaf_fn<S: LeafSink>(
                 heap: None,
                 cons_store_probe_order,
                 inline_alloc: !aot && jit_inline_alloc_on(),
-                generational: std::cell::Cell::new(aot.then_some(false)),
                 direct_sites: std::cell::Cell::new(0),
                 self_direct_source: direct_call::source_for_abi(abi),
                 poll: emit.poll(),

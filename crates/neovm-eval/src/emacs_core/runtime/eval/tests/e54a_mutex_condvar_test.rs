@@ -128,10 +128,7 @@ where
     let private = Value::string(label);
     source.lexenv = private;
     source.gc_collect_exact();
-    assert!(
-        source.tagged_heap.tagged_heap_generational_enabled(),
-        "E5.4a live era rows require a generational heap"
-    );
+    assert!(true, "E5.4a live era rows require a generational heap");
     source.tagged_heap.close_alloc_regions();
     let bootstrap = source.capture_green_bootstrap_for_test();
     let (shell, start) = close(source).prepare_era().unwrap();

@@ -384,16 +384,6 @@ impl QuiescentCollector<'_> {
         self.heap
     }
 
-    /// Copied generational-mode bit of this exclusive loan. The heap stays
-    /// inside the collector; callers only learn the mode the admission check
-    /// reads.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn generational_enabled_for_test(&mut self) -> bool {
-        self.registration_heap_mut()
-            .tagged_heap_generational_enabled()
-    }
-
     pub fn heap_identity(&self) -> HeapIdentity {
         self.heap.heap_identity()
     }
@@ -726,12 +716,7 @@ mod tests {
         let idle = unsafe { heap.drain_to_quiescent(|_| {}) }.unwrap();
         let exclusion = idle.exclude_concurrent_mark().unwrap();
         assert!(heap.dump_blackened);
-        // GEN1 tenures the runtime child; GEN0 keeps it young and the mapped
-        // owner's remembered edge keeps it live.
-        assert_eq!(
-            heap.value_is_tenured(image_child),
-            heap.tagged_heap_generational_enabled(),
-        );
+        assert!(heap.value_is_tenured(image_child));
         assert_eq!(image_child.xfloat(), 8.25);
         assert!(!heap.first_cycle_concurrent);
         assert!(!heap.mark_in_progress && !heap.sweep_in_progress);
@@ -820,43 +805,37 @@ mod tests {
 
     #[test]
     fn dropped_capture_drains_residual_mark_and_entire_sweep() {
-        for generational in [false, true] {
-            let mut heap = TaggedHeap::new();
-            heap.generational = generational::GenState::new(generational);
-            // SAFETY: serial fixture heap; the caller holds the only heap view and no
-            // collector or compiled leaf runs.
-            unsafe { heap.set_generational_enabled(generational) };
-            let child = heap.alloc_float(9.5);
-            let root = heap.alloc_cons(child, TaggedValue::NIL);
-            let garbage = heap.alloc_float(10.5);
-            let garbage_address = garbage.as_float_ptr().unwrap().cast::<u8>();
-            let mut capture = admit(&mut heap).unwrap().begin();
-            capture.heap_mut().seed_root(root);
-            drop(capture);
-            assert!(heap.mark_in_progress);
-            assert!(!heap.concurrent_mark_running());
-            assert!(!heap.gray_queue.is_empty());
-            let mut reseeded = false;
-            // SAFETY: root is this heap's complete external root set. The
-            // start loan has ended; no worker, writer alias or callback exists.
-            let idle = unsafe {
-                heap.drain_to_quiescent(|heap| {
-                    reseeded = true;
-                    heap.seed_root(root);
-                })
-            }
-            .unwrap();
-            assert!(reseeded);
-            let exclusion = idle.exclude_concurrent_mark().unwrap();
-            assert!(!heap.mark_in_progress && !heap.sweep_in_progress);
-            assert!(!heap.concurrent_mark_running());
-            assert!(heap.gray_queue.is_empty());
-            assert!(!heap.owns_non_cons_object(garbage_address));
-            assert!(heap.owns_non_cons_object(child.as_float_ptr().unwrap().cast::<u8>()));
-            assert_eq!(root.cons_car(), child);
-            assert_eq!(child.xfloat(), 9.5);
-            drop(exclusion);
+        let mut heap = TaggedHeap::new();
+        let child = heap.alloc_float(9.5);
+        let root = heap.alloc_cons(child, TaggedValue::NIL);
+        let garbage = heap.alloc_float(10.5);
+        let garbage_address = garbage.as_float_ptr().unwrap().cast::<u8>();
+        let mut capture = admit(&mut heap).unwrap().begin();
+        capture.heap_mut().seed_root(root);
+        drop(capture);
+        assert!(heap.mark_in_progress);
+        assert!(!heap.concurrent_mark_running());
+        assert!(!heap.gray_queue.is_empty());
+        let mut reseeded = false;
+        // SAFETY: root is this heap's complete external root set. The
+        // start loan has ended; no worker, writer alias or callback exists.
+        let idle = unsafe {
+            heap.drain_to_quiescent(|heap| {
+                reseeded = true;
+                heap.seed_root(root);
+            })
         }
+        .unwrap();
+        assert!(reseeded);
+        let exclusion = idle.exclude_concurrent_mark().unwrap();
+        assert!(!heap.mark_in_progress && !heap.sweep_in_progress);
+        assert!(!heap.concurrent_mark_running());
+        assert!(heap.gray_queue.is_empty());
+        assert!(!heap.owns_non_cons_object(garbage_address));
+        assert!(heap.owns_non_cons_object(child.as_float_ptr().unwrap().cast::<u8>()));
+        assert_eq!(root.cons_car(), child);
+        assert_eq!(child.xfloat(), 9.5);
+        drop(exclusion);
     }
 
     #[test]

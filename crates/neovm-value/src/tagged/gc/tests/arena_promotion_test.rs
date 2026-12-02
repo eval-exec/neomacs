@@ -460,13 +460,10 @@ fn tenured_page_owner_keeps_young_cons_child_alive_body(verify: bool) {
     // in GEN0); y_* stay young either way.
     heap.collect_rooted(std::iter::once(root));
     assert!(heap.dump_blackened);
-    assert_eq!(
-        unsafe { (*(v.as_veclike_ptr().unwrap())).gc.tenured },
-        heap.tagged_heap_generational_enabled(),
-    );
+    assert_eq!(unsafe { (*(v.as_veclike_ptr().unwrap())).gc.tenured }, true,);
     assert_eq!(
         unsafe { (*(s.as_string_ptr().unwrap())).header.tenured },
-        heap.tagged_heap_generational_enabled(),
+        true,
     );
 
     // Two partitioned cycles (one per parity): the owners are black and

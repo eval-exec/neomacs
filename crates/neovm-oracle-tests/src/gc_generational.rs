@@ -13,10 +13,7 @@
 
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
-const GENERATIONAL_MODES: &[&[(&str, &str)]] = &[
-    &[("NEOVM_GC_GENERATIONAL", "0")],
-    &[("NEOVM_GC_GENERATIONAL", "1")],
-];
+const GENERATIONAL_MODES: &[&[(&str, &str)]] = &[&[], &[("NEOVM_GC_MAJOR_MAX_MINORS", "0")]];
 
 fn check_case(label: &str, form: &str, expected: expect_test::Expect) {
     tracing::info!(case = label, "starting generational GNU oracle case");

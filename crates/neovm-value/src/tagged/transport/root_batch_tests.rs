@@ -541,7 +541,7 @@ fn restored_batch_retirement_preserves_deferred_sweep_and_owner_roots() {
         // This sole owner executes the whole mark extent, including every
         // explicit table reader. GEN1 exercises a young minor survivor;
         // GEN0 uses the same deferred sweep after a full stopped-world mark.
-        if heap.tagged_heap_generational_enabled() {
+        if true {
             assert!(!heap.value_is_old_for_test(parent));
             heap.begin_minor_collection_for_test();
         } else {

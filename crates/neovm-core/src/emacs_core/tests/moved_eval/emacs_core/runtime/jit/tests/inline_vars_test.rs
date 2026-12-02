@@ -331,7 +331,7 @@ fn cached_shapes_take_no_shim_and_answer_as_the_interpreter() {
     for &var in VARS {
         for (name, prog, args) in &progs {
             // Each engine in its own fixture: a `setq` changes the variable.
-            let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+            let mut ev = fixture();
             // This test measures the original emitter's shim counts.
             warm(&mut ev, VARS);
             let want = interpret(&mut ev, prog, var, args);
@@ -339,7 +339,7 @@ fn cached_shapes_take_no_shim_and_answer_as_the_interpreter() {
             // The answers are owned strings. Drop this fixture before the
             // next one: a second `let` would leave the first Context active.
             drop(ev);
-            let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+            let mut ev = fixture();
             warm(&mut ev, VARS);
             reset_inline_var_sites_for_test();
             let leaf = compile(&ev, ALL, prog, var);
@@ -355,7 +355,7 @@ fn cached_shapes_take_no_shim_and_answer_as_the_interpreter() {
 /// With the knob off nothing is inlined: every op calls its shim.
 #[test]
 fn knob_off_inlines_nothing() {
-    let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+    let mut ev = fixture();
     // Isolate the inline-variable knob's legacy fast-path counts.
     warm(&mut ev, &["ivt-plain", "ivt-loc"]);
     for (knob, inline) in [(OFF, false), (ALL, true)] {
@@ -417,14 +417,14 @@ fn a_class_change_after_compile_takes_the_shim() {
     ];
     for &(what, change, refused) in changes {
         for ((name, prog, args), refused) in progs.iter().zip(refused) {
-            let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+            let mut ev = fixture();
             // This test identifies class guards through original shim counts.
             eval_ok(&mut ev, change);
             let want = interpret(&mut ev, prog, "ivt-plain", args);
             let want_after = observe(&mut ev, "ivt-plain");
             let want_log = eval(&mut ev, "(prog1 (reverse ivt-log) (setq ivt-log nil))");
             drop(ev);
-            let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+            let mut ev = fixture();
             // Compiled while the variable was a plain special.
             let leaf = compile(&ev, ALL, prog, "ivt-plain");
             eval_ok(&mut ev, change);
@@ -450,7 +450,7 @@ fn a_class_change_after_compile_takes_the_shim() {
 /// run hits again.
 #[test]
 fn a_cache_miss_takes_the_shim_and_the_next_run_hits() {
-    let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+    let mut ev = fixture();
     // A subsequent zero-shim store is a legacy emitter assertion.
     warm(&mut ev, &["ivt-locd"]);
     let leaf = compile(&ev, ALL, &Prog::read(), "ivt-locd");
@@ -524,7 +524,7 @@ fn type_rules_match_the_interpreter() {
 /// symbol cell, a forwarder and a BLV cons go to the shims, which bracket
 /// the seqlock and log the pre-image; after it ends stores are inline again.
 fn check_concurrent_mark_store_shims() {
-    let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+    let mut ev = fixture();
     // This test pins the legacy window's shim counts. Generational Stage A
     // keeps ALL until C2.8, including the BLV store guard's marking test.
     warm(&mut ev, &["ivt-loc"]);
@@ -652,13 +652,7 @@ fn warmed_runtime(knob: TestInlineVars, src: &str, legacy_gc: bool) -> Context {
     force_profit_gate_for_test(false);
     force_profit_defer_for_test(Some(1));
     force_inline_vars_token_for_test(Some(knob));
-    let mut ev = if legacy_gc {
-        neovm_value::test_support::authority::with_legacy_gc(
-            crate::test_utils::runtime_startup_context,
-        )
-    } else {
-        crate::test_utils::runtime_startup_context()
-    };
+    let mut ev = crate::test_utils::runtime_startup_context();
     eval_fixture_program_named(&mut ev, src, &["ivt-r", "ivt-g", "ivt-f", "ivt-h"])
         .expect("warmed");
     ev
@@ -825,9 +819,7 @@ fn osr_into_a_let_unbinds_inline_what_the_interpreter_bound() {
         for knob in [OFF, ALL] {
             force_inline_vars_token_for_test(Some(knob));
             force_osr_for_test(true);
-            let mut ctx = neovm_value::test_support::authority::with_legacy_gc(|| {
-                crate::test_utils::new_context()
-            });
+            let mut ctx = crate::test_utils::new_context();
             // This test requires the original inline bind/unbind counts.
             clear_jit_cache_for_test();
             ctx.eval_str("(setq osr-bound 17)").unwrap();
@@ -902,7 +894,7 @@ fn unbind_sites_meet_across_paths() {
         ("ivt-plain", "ivt-plain", true),
         ("ivt-plain", "ivt-loc", false),
     ] {
-        let mut ev = neovm_value::test_support::authority::with_legacy_gc(fixture);
+        let mut ev = fixture();
         // The CFG test identifies inlined sites through original shim counts.
         warm(&mut ev, &["ivt-loc"]);
         eval_ok(

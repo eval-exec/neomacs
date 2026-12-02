@@ -178,10 +178,6 @@ fn pacing_snapshot(heap: &TaggedHeap) -> PacingSnapshot {
 
 fn selection_reasons(heap: &TaggedHeap, memory_full: bool, stress: bool) -> Vec<&'static str> {
     let mut reasons = Vec::new();
-    if !heap.generational.enabled {
-        reasons.push("generational_disabled");
-        return reasons;
-    }
     let state = pacing_snapshot(heap);
     if !heap.should_run_concurrent() {
         reasons.push("bootstrap_or_partition");
@@ -285,14 +281,12 @@ pub(super) fn observe(heap: &TaggedHeap, phase: Phase) {
         time_us: elapsed_us,
         phase: phase.name(),
         cycle,
-        kind: if !heap.generational.enabled {
-            "full"
-        } else if heap.is_minor_collection() {
+        kind: if heap.is_minor_collection() {
             "minor"
         } else {
             "major"
         },
-        generational: heap.generational.enabled,
+        generational: true,
         marks_final,
         process,
         allocator,

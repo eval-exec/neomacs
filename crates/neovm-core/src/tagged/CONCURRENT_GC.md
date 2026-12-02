@@ -379,9 +379,10 @@ unchanged outlined rejects and `record_heap_write`).
 
 ### Generational obligations
 
-GEN1 is the constructor default. Only `NEOVM_GC_GENERATIONAL=0` opts out
-into GEN0; an unset or empty value keeps GEN1 enabled. The choice is frozen
-when the heap is created, and native compilation reads that heap's mode.
+GEN1 is the sole collector mode (GEN0 and `NEOVM_GC_GENERATIONAL` have been
+deleted; use `NEOVM_GC_MAJOR_MAX_MINORS=0` or `NEOVM_GC_STRESS=1
+NEOVM_GC_STRESS_MAJOR_EVERY=1` to run a full-heap major collection on every
+cycle).
 
 GEN1 preserves old-to-young store barriers on interpreted and native mutation
 paths. The S6 run at `d1f9471eb0` measured the accepted interpreter-only

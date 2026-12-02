@@ -183,17 +183,7 @@ impl EraScope {
         // is outstanding. The callback drops that loan before returning.
         let outcome = unsafe {
             super::with_retained_collector(root, move |collector| {
-                let admission = match Gen1Admission::check(collector) {
-                    Ok(admission) => admission,
-                    Err(failure) => {
-                        let (_reason, collector) = failure.into_parts();
-                        drop(collector);
-                        return Err((
-                            ScopedEraError::Transfer(TransferError::GenerationalRequired),
-                            Some(owner),
-                        ));
-                    }
-                };
+                let admission = Gen1Admission::check(collector);
                 body(admission, owner, heap, decoded, functions)
             })
         };

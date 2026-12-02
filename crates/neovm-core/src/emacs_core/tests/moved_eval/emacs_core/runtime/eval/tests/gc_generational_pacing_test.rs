@@ -47,7 +47,6 @@ fn context(max_minors: usize, stress_every: usize) -> Context {
     // Nextest executes each test in its own process. The heap constructor
     // reads the generation/pacing variables once. Avoid absolute boot counts.
     unsafe {
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
         std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", max_minors.to_string());
         std::env::set_var("NEOVM_GC_MAJOR_GROWTH_PERCENT", usize::MAX.to_string());
         std::env::set_var("NEOVM_GC_STRESS_MAJOR_EVERY", stress_every.to_string());
@@ -67,7 +66,6 @@ fn context(max_minors: usize, stress_every: usize) -> Context {
             .expect("controlled fixture pacing");
     });
     context.gc_collect_exact();
-    assert!(context.tagged_heap().tagged_heap_generational_enabled());
     context.with_gc_inhibited(|context| {
         context
             .eval_str(

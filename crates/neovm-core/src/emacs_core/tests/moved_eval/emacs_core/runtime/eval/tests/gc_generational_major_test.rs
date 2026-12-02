@@ -31,7 +31,6 @@ impl Drop for ScratchRoots {
 }
 
 fn context() -> Context {
-    unsafe { std::env::set_var("NEOVM_GC_GENERATIONAL", "1") };
     crate::test_utils::init_test_tracing();
     let mut context = crate::test_utils::new_context();
     // This fixture observes manual deferred minors. Automatic synchronous
@@ -43,7 +42,6 @@ fn context() -> Context {
             .expect("set bounded test pacing");
     });
     context.gc_collect_exact();
-    assert!(context.tagged_heap().tagged_heap_generational_enabled());
     assert!(context.tagged_heap().should_run_minor(false, false));
     context
 }

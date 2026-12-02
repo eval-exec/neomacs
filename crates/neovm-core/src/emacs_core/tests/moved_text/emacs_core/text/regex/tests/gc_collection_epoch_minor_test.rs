@@ -160,7 +160,6 @@ fn generational_context() -> Context {
     // SAFETY: nextest isolates this test process; no runtime workers exist
     // before constructor configuration, so no thread reads the environment.
     unsafe {
-        std::env::set_var("NEOVM_GC_GENERATIONAL", "1");
         std::env::set_var("NEOVM_GC_MAJOR_MAX_MINORS", usize::MAX.to_string());
         std::env::set_var("NEOVM_GC_MAJOR_GROWTH_PERCENT", usize::MAX.to_string());
         std::env::set_var("NEOVM_GC_STRESS_MAJOR_EVERY", usize::MAX.to_string());
@@ -179,13 +178,11 @@ fn generational_context() -> Context {
     ctx.gc_collect_exact();
     ctx.setup_thread_locals();
     ctx.set_gc_threshold(usize::MAX);
-    assert!(ctx.tagged_heap().tagged_heap_generational_enabled());
     assert!(ctx.tagged_heap().should_run_minor(false, false));
     ctx
 }
 
 fn start_public_minor(ctx: &mut Context) -> MinorCounts {
-    assert!(ctx.tagged_heap().tagged_heap_generational_enabled());
     assert!(!ctx.gc_stress_for_test());
     assert!(ctx.tagged_heap().should_run_minor(false, false));
     assert!(!ctx.tagged_heap().mark_in_progress());

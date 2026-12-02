@@ -6,8 +6,7 @@ use super::super::QuiescentCollector;
 use super::{PendingHeapReturn, PreparedHeapTransfer, RetainedBootstrapParts, TransferError};
 use crate::tagged::collection_reads::SourceObservationsDetached;
 use crate::tagged::gc::{
-    EraWorldLoan, FrozenLegacyRoots, Gen1Admission, Gen1AdmissionError, WorldLoan,
-    tagged_heap_is_installed,
+    EraWorldLoan, FrozenLegacyRoots, Gen1Admission, WorldLoan, tagged_heap_is_installed,
 };
 
 /// `prepare_closed_source` refused before publishing a right.
@@ -109,17 +108,7 @@ impl PreparedHeapTransfer {
         // Reconstruct the quiescent loan without a collecting operation.
         let collector =
             unsafe { QuiescentCollector::from_retained_root(&mut *root.as_non_null().as_ptr()) };
-        let admission = match Gen1Admission::check(collector) {
-            Ok(admission) => admission,
-            Err(failure) => {
-                let (reason, collector) = failure.into_parts();
-                drop(collector);
-                let reason = match reason {
-                    Gen1AdmissionError::GenerationalRequired => TransferError::GenerationalRequired,
-                };
-                return Err(ClosedSourcePrepareFailure { reason, parts });
-            }
-        };
+        let admission = Gen1Admission::check(collector);
         let (owner, roots, observations) = parts.into_parts();
         // SAFETY: the caller met this constructor's source-frame contract. The
         // inner constructor checks the receipt and publishes the original

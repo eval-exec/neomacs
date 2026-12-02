@@ -15,7 +15,6 @@ use neovm_value::tagged::value::TaggedValue;
 use neovm_value::test_support::authority::{
     assert_stopped_adapter_ephemerons, assert_stopped_adapter_resources,
     prepare_stopped_adapter_ephemerons, prepare_stopped_adapter_resources,
-    set_generational_enabled_for_test,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -113,8 +112,6 @@ fn run_stopped_minor(context: &mut Context) -> Result<(), String> {
 #[test]
 fn stopped_minor_admits_a_finalizer_and_queues_its_function() {
     let mut context = clean_context();
-    // R4 GEN0 evidence: the minor termination reaches the same adapter.
-    unsafe { set_generational_enabled_for_test(context.tagged_heap_mut(), true) };
     let function = TaggedValue::fixnum(9);
     let _finalizer = unsafe { context.tagged_heap_mut() }.alloc_finalizer(function);
 
@@ -530,7 +527,6 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
     let mut mapped_guard = MappedTableGuard::new();
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     context.set_variable("window-dead-windows-table", TaggedValue::NIL);
-    unsafe { set_generational_enabled_for_test(context.tagged_heap_mut(), true) };
 
     let mapped_weak = mapped_guard.register(
         unsafe { context.tagged_heap_mut() },
