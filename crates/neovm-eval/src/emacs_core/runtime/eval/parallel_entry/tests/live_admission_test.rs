@@ -1695,3 +1695,95 @@ fn e8p4_parallel_owner_gc_does_not_corrupt_main_lexenv_cache() {
         ctx.green_teardown();
     });
 }
+
+/// Pin the invariant that sibling `(set-buffer B2)` and dynamic/buffer-local
+/// bindings across `condition-wait` / `mutex-lock` preserve each owner's own
+/// current buffer and bindings, and that spawning a parallel owner from a
+/// non-`*scratch*` buffer does not overwrite Main's `thread_current_buffer`.
+#[test]
+fn e8p4_parallel_owner_preserves_current_buffer_and_bindings_across_sibling_set_buffer() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        let out = eval_printed(
+            &mut ctx,
+            r#"(eval
+                '(progn
+                   (defvar par-sib-dyn 'global-dyn)
+                   (defvar par-sib-blv 'default-blv)
+                   (let* ((b-main (get-buffer-create "*par-sib-main*"))
+                          (b1 (get-buffer-create "*par-sib-b1*"))
+                          (b2 (get-buffer-create "*par-sib-b2*"))
+                          (m (make-mutex))
+                          (c (make-condition-variable m))
+                          (ready nil)
+                          (go nil))
+                     (save-current-buffer
+                       (set-buffer b1)
+                       (make-local-variable 'par-sib-blv)
+                       (setq par-sib-blv 'b1-init))
+                     (save-current-buffer
+                       (set-buffer b2)
+                       (make-local-variable 'par-sib-blv)
+                       (setq par-sib-blv 'b2-init))
+                     (save-current-buffer
+                       (set-buffer b-main)
+                       (let ((w1 (save-current-buffer
+                                   (set-buffer b1)
+                                   (neomacs-make-parallel-thread
+                                    (lambda ()
+                                      (let ((par-sib-dyn 'w1-dyn)
+                                            (par-sib-blv 'w1-blv))
+                                        (mutex-lock m)
+                                        (unwind-protect
+                                            (progn
+                                              (setq ready t)
+                                              (while (null go) (condition-wait c)))
+                                          (mutex-unlock m))
+                                        (list (buffer-name)
+                                              par-sib-dyn
+                                              par-sib-blv
+                                              (buffer-local-value 'par-sib-blv b1)
+                                              (buffer-local-value 'par-sib-blv b2))))
+                                    "par-sib-w1")))
+                             (w2 (save-current-buffer
+                                   (set-buffer b2)
+                                   (neomacs-make-parallel-thread
+                                    (lambda ()
+                                      (let ((par-sib-dyn 'w2-dyn)
+                                            (par-sib-blv 'w2-blv))
+                                        (thread-yield)
+                                        (list (buffer-name) par-sib-dyn par-sib-blv)))
+                                    "par-sib-w2"))))
+                         (while (null ready) (thread-yield))
+                         ;; Main keeps `b-main` as its current buffer even after
+                         ;; spawning parallel owners whose initial `Context`
+                         ;; starts on `*scratch*`.
+                         (let ((main-buf-before (buffer-name)))
+                           (save-current-buffer
+                             (set-buffer b2)
+                             (let ((par-sib-dyn 'main-dyn))
+                               (mutex-lock m)
+                               (unwind-protect
+                                   (progn
+                                     (setq go t)
+                                     (condition-notify c))
+                                 (mutex-unlock m))))
+                           (let ((r1 (thread-join w1))
+                                 (r2 (thread-join w2)))
+                             (list (neomacs-thread-parallel-p w1)
+                                   (neomacs-thread-parallel-p w2)
+                                   main-buf-before
+                                   (buffer-name)
+                                   r1
+                                   r2
+                                   (buffer-local-value 'par-sib-blv b1)
+                                   (buffer-local-value 'par-sib-blv b2))))))))
+                t)"#,
+        );
+        assert_eq!(
+            out,
+            "(t t \"*par-sib-main*\" \"*par-sib-main*\" (\"*par-sib-b1*\" w1-dyn w1-blv w1-blv b2-init) (\"*par-sib-b2*\" w2-dyn w2-blv) b1-init b2-init)"
+        );
+        ctx.green_teardown();
+    });
+}

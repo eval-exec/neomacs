@@ -952,3 +952,83 @@ fn l64_reattach_preserves_byte_compiled_subr_tables_for_green_and_sim() {
         );
     }
 }
+
+/// Regression for GNU `release_global_lock` / `post_acquire_global_lock`
+/// (`src/thread.c:105-133`): `detach_serial_owner` must record this owner's
+/// current buffer on `ThreadManager`, and `reattach_serial_owner` must adopt a
+/// moved live replacement buffer BEFORE `resume_owner` and resync its buffer
+/// runtime tables (case/syntax tables).
+#[test]
+fn l64_detach_records_current_buffer_and_reattach_restores_moved_buffer() {
+    let mut ev = owner();
+    assert_eq!(
+        eval(
+            &mut ev,
+            r#"(progn
+                 (setq sd-b1 (get-buffer-create " sd-moved-b1"))
+                 (setq sd-b2 (get-buffer-create " sd-moved-b2"))
+                 (save-current-buffer
+                   (set-buffer sd-b2)
+                   (let ((down (copy-sequence (standard-case-table))))
+                     (aset down ?Q ?z)
+                     (set-case-table down))
+                   (let ((table (copy-syntax-table)))
+                     (modify-syntax-entry ?a "." table)
+                     (set-syntax-table table))
+                   (list (downcase ?Q) (char-syntax ?a))))"#,
+        ),
+        "(122 46)",
+        "precondition: sd-b2 carries its own custom case and syntax tables"
+    );
+    let b1 = ev
+        .edit
+        .buffers
+        .find_buffer_by_name(" sd-moved-b1")
+        .expect("b1 exists");
+    let b2 = ev
+        .edit
+        .buffers
+        .find_buffer_by_name(" sd-moved-b2")
+        .expect("b2 exists");
+    let tid = ev.threads.current_thread_id();
+
+    // Select `b1` directly on `edit.buffers` without calling
+    // `sync_current_thread_buffer_state`, proving `detach_serial_owner` itself
+    // publishes the owner's current buffer to `ThreadManager`.
+    assert!(ev.edit.buffers.switch_current_unrecorded(b1));
+    assert_ne!(
+        ev.threads.thread_current_buffer(tid),
+        Some(b1),
+        "precondition: ThreadManager did not yet know about b1"
+    );
+
+    let detached = detach(&mut ev);
+    assert_eq!(
+        ev.threads.thread_current_buffer(tid),
+        Some(b1),
+        "detach_serial_owner must record the owner's current buffer in ThreadManager"
+    );
+
+    // Simulate a peer holding the World heap while `ev` is detached, running
+    // `kill-buffer` on `b1` and moving this thread to live replacement buffer
+    // `b2`, then parking carrier TLS again before `ev` reattaches.
+    ev.tagged_heap.install_tagged_heap();
+    assert!(ev.threads.set_thread_current_buffer(tid, Some(b2)));
+    // SAFETY: test simulates peer release of carrier TLS before reattach.
+    unsafe { super::super::super::green::carrier_tls::park_carrier_tls() };
+
+    reattach(&mut ev, detached);
+    assert_eq!(
+        ev.edit.buffers.current_buffer_id(),
+        Some(b2),
+        "reattach_serial_owner must switch to the moved live buffer"
+    );
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(list (buffer-name) (downcase ?Q) (char-syntax ?a))"
+        ),
+        "(\" sd-moved-b2\" 122 46)",
+        "reattach_serial_owner must sync the moved buffer's case and syntax tables"
+    );
+}

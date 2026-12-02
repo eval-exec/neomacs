@@ -214,6 +214,14 @@ impl Context {
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("detach");
         let saved_thread_id = self.threads.current_thread_id();
+        // Record this owner's current buffer on its thread record before
+        // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
+        // `green/switch.rs:1179-1180`) so a peer running `kill-buffer` while
+        // detached observes its real buffer and moves it or honors
+        // `thread-buffer-disposition`.
+        let current_buffer = self.edit.buffers.current_buffer_id();
+        self.threads
+            .set_thread_current_buffer(saved_thread_id, current_buffer);
         let sim_native_tables = self
             .green_runtime_ref()
             .is_none()
@@ -267,6 +275,12 @@ impl Context {
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("serial-collect-detach");
         let saved_thread_id = self.threads.current_thread_id();
+        // Record this owner's current buffer on its thread record before
+        // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
+        // `green/switch.rs:1179-1180`).
+        let current_buffer = self.edit.buffers.current_buffer_id();
+        self.threads
+            .set_thread_current_buffer(saved_thread_id, current_buffer);
         let sim_native_tables = self
             .green_runtime_ref()
             .is_none()
@@ -465,6 +479,31 @@ impl Context {
             }
         }
         self.unstow_serial_world_state();
+        // Restore this serial owner's World-global `ThreadManager::current_thread`
+        // (matching `green/switch.rs:1325`) before checking moved buffer state
+        // or syncing buffer runtime tables, so Baton or peer turns running
+        // while detached cannot leave stale thread identity across
+        // `begin_turn`, `ParkedSerial::resume`, `with_world_parkable`, or
+        // `with_world_collectible`.
+        self.threads.enter_thread(saved_thread_id);
+        // GNU `post_acquire_global_lock` (`src/thread.c:129-132`): if a peer
+        // killed this owner's current buffer while it was detached,
+        // `move_threads_off_killed_buffer` moved its thread record to a live
+        // replacement buffer. Switch `self.edit.buffers` BEFORE `resume_owner`
+        // so owner mirrors refresh from the live buffer instead of
+        // dereferencing a freed `BufferManager::current_ptr`
+        // (`green/switch.rs:1347-1359`).
+        let moved = self
+            .threads
+            .thread_current_buffer(saved_thread_id)
+            .filter(|buffer| {
+                self.edit.buffers.current_buffer_id() != Some(*buffer)
+                    && self.edit.buffers.get(*buffer).is_some()
+            });
+        if let Some(buffer) = moved {
+            let _ = self.edit.buffers.switch_current_unrecorded(buffer);
+        }
+        self.edit.buffers.clear_current_if_dead();
         if let Some(mut parked_roots) = parked_roots {
             // Restore JIT pins with explicit heap identity (`pin_redefined_function_for_heap`,
             // F1) while `lease` still roots them, before `resume_owner` swaps host bindings
@@ -494,11 +533,10 @@ impl Context {
         } else {
             self.resume_owner(host.parked);
         }
-        // Restore this serial owner's World-global `ThreadManager::current_thread`
-        // (matching `green/switch.rs:1000`) so Baton or peer turns running while
-        // detached cannot leave stale thread identity across `begin_turn`,
-        // `ParkedSerial::resume`, `with_world_parkable`, or `with_world_collectible`.
-        self.threads.enter_thread(saved_thread_id);
+        drop(_abort);
+        if moved.is_some() {
+            let _ = self.sync_current_buffer_runtime_state();
+        }
         Ok(())
     }
 }

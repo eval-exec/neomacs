@@ -7653,6 +7653,19 @@ impl BufferManager {
         self.current_ptr = selected.map(|(_, ptr)| ptr);
     }
 
+    /// Clear `current`, `current_raw`, and `current_ptr` if the selected
+    /// buffer was killed while this `BufferManager` view was detached or
+    /// parked, ensuring `current_buffer()` can never dereference a freed
+    /// `Box<Buffer>`.
+    #[inline]
+    pub fn clear_current_if_dead(&mut self) {
+        if let Some(id) = self.current
+            && !self.buffers.contains_key(&id)
+        {
+            self.set_current_id(None);
+        }
+    }
+
     pub fn buffer_hooks_inhibited(&self, id: BufferId) -> bool {
         self.buffers
             .get(&id)

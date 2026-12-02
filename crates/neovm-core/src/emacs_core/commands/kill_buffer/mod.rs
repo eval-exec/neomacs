@@ -276,7 +276,7 @@ pub(crate) fn builtin_kill_buffer(
 
     // GNU buffer.c:2055-2059: check the threads again, in case a hook
     // changed something, then move the other threads out of the buffers.
-    if eval.green_threads_running() {
+    if eval.green_runtime_started() {
         if eval.green_buffer_held(id) {
             return Ok(Value::NIL);
         }

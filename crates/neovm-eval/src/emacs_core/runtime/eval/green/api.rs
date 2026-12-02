@@ -241,7 +241,7 @@ impl Context {
     /// another thread's current buffer is BUFFER and keeps it alive.
     #[doc(hidden)]
     pub fn green_buffer_held(&mut self, buffer: neovm_edit::buffer::BufferId) -> bool {
-        self.green_threads_running() && self.threads.buffer_held_by_other_thread(buffer)
+        self.green_runtime_started() && self.threads.buffer_held_by_other_thread(buffer)
     }
 
     /// GNU `thread_all_before_buffer_killed`, before `kill-buffer` kills
@@ -251,7 +251,7 @@ impl Context {
         &mut self,
         buffer: neovm_edit::buffer::BufferId,
     ) -> Result<(), neovm_value::error::Flow> {
-        if !self.green_threads_running() || !self.threads.buffer_current_in_other_thread(buffer) {
+        if !self.green_runtime_started() || !self.threads.buffer_current_in_other_thread(buffer) {
             return Ok(());
         }
         let other = crate::emacs_core::eval::buffer_kill::other_buffer_for_killed(

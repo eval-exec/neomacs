@@ -1199,7 +1199,18 @@ fn run_parallel_opt_in_owner<'era>(
         };
 
     // Holding `seat` proves exclusive World ownership on this OS thread.
-    let ctx = world_handle.spawn_unseated_serial_context(&seat);
+    let mut ctx = world_handle.spawn_unseated_serial_context(&seat);
+    // Enter this parallel owner's Lisp thread and adopt its inherited buffer
+    // BEFORE `OwnerSerialState::new` runs its initial `detach_serial_owner`, so
+    // the initial detach records this owner's own thread id and buffer instead
+    // of overwriting the previously running peer's (e.g. Main's) buffer.
+    ctx.threads.enter_thread(thread_key.id());
+    if let Some(buf) = ctx.threads.thread_current_buffer(thread_key.id())
+        && ctx.edit.buffers.current_buffer_id() != Some(buf)
+        && ctx.edit.buffers.get(buf).is_some()
+    {
+        let _ = ctx.edit.buffers.switch_current_unrecorded(buf);
+    }
     let mut state = match OwnerSerialState::new(home.owner, Box::new(ctx)) {
         Ok(state) => state,
         Err((_ctx, _refusal)) => {
@@ -1283,7 +1294,10 @@ fn run_opt_in_owner_lisp_body(
     };
 
     if let Some(buf) = ev.threads.thread_current_buffer(thread_id) {
-        let _ = ev.edit.buffers.set_current(buf);
+        if ev.edit.buffers.current_buffer_id() != Some(buf) && ev.edit.buffers.get(buf).is_some() {
+            let _ = ev.edit.buffers.switch_current_unrecorded(buf);
+        }
+        let _ = ev.sync_current_buffer_runtime_state();
     }
     ev.threads.mark_handlerlist_installed(thread_id);
 
