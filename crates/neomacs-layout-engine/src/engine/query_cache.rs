@@ -252,9 +252,11 @@ impl QueryCache {
                         .is_some_and(|point| point.buffer_pos == target)
             ) || matches!(
                 (entry.scope, scope),
-                (WindowLayoutQueryScope::Pixels { start: cached_start, height: cached_height },
-                 WindowLayoutQueryScope::Pixels { start, height })
-                    if cached_start == start && cached_height >= height
+                (
+                    WindowLayoutQueryScope::Pixels { start: cached_start, height: cached_height },
+                    WindowLayoutQueryScope::Pixels { start, height }
+                        | WindowLayoutQueryScope::PixelsUntil { start, height, .. }
+                ) if cached_start == start && cached_height >= height
             ) || matches!(
                 (entry.scope, scope),
                 (WindowLayoutQueryScope::Pixels { start: cached_start, .. },
@@ -323,7 +325,12 @@ impl QueryCache {
                     )
                 };
             }
-            if matches!(scope, WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::Pixels { .. }) {
+            if matches!(
+                scope,
+                WindowLayoutQueryScope::Rows { .. }
+                    | WindowLayoutQueryScope::Pixels { .. }
+                    | WindowLayoutQueryScope::PixelsUntil { .. }
+            ) {
                 let fontification = crate::neovm_bridge::visible_display_value(
                     evaluator,
                     buffer,

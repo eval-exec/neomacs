@@ -68,6 +68,15 @@ pub enum WindowLayoutQueryScope {
         start: LispCharPos1,
         height: std::num::NonZeroUsize,
     },
+    /// Pixel walk from `start` bounded by `height`, stopping immediately after
+    /// completing the row that covers `stop_after`. Used by backward pixel
+    /// scrolling so offscreen measurement never lays out rows past `origin`
+    /// that the retained viewport snapshot already covers.
+    PixelsUntil {
+        start: LispCharPos1,
+        height: std::num::NonZeroUsize,
+        stop_after: LispCharPos1,
+    },
 }
 
 /// Why an installed frontend query could not produce a coherent row walk.

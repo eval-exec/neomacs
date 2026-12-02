@@ -2198,6 +2198,7 @@ impl BufferSourceOutputSetup {
         // display-only EOB decoration tail must not hold its old allocation.
         if params.source_extent != crate::types::WindowSourceExtent::AccessibleEnd
             && !output_emitter.query_target_reached()
+            && !output_emitter.measurement_stop_reached()
         {
             EndOfBufferRowsFillRequest::new(
                 params,

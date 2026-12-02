@@ -119,105 +119,102 @@ impl RowMeasurer {
         Ok(measurement::backtrack(buffer, start, lines))
     }
 
+    /// GNU `move_it_vertically_backward` (`src/xdisp.c:11270-11282`) backs up
+    /// by an estimate of `dy / line_height` lines while bounding the raw
+    /// character distance when wrapping so gigantic wrapped lines do not force
+    /// an oversized forward walk. Invisible/display spans count as one logical
+    /// step rather than consuming the visible-character budget.
+    fn backtrack_bounded(
+        &self,
+        eval: &Context,
+        start: LispCharPos1,
+        lines: usize,
+        visible_char_budget: Option<usize>,
+    ) -> Result<(LispCharPos1, usize), Flow> {
+        let buffer = eval
+            .edit
+            .buffers
+            .get(self.buffer)
+            .ok_or_else(|| failure("Scroll buffer was deleted"))?;
+        let begv = buffer.accessible_emacs_byte_region().start();
+        let mut position =
+            measurement::source_line_start(buffer, buffer.lisp_pos_to_emacs_byte_pos(start));
+        let mut stepped = 0usize;
+        let mut visible_bytes = 0usize;
+        for _ in 0..lines {
+            if position <= begv {
+                break;
+            }
+            let prev_end = position.saturating_sub_len(neovm_edit::buffer::EmacsByteLen::new(1));
+            let next = measurement::source_line_start(buffer, prev_end);
+            let span_bytes = position.get().saturating_sub(next.get());
+            // A span containing internal newlines jumped an invisible or
+            // replacing display region; do not charge its hidden bytes
+            // against the visible wrapped-line character budget.
+            let jumped_hidden =
+                next < prev_end && buffer.prev_newline_emacs_byte(prev_end, next).is_some();
+            if stepped > 0
+                && !jumped_hidden
+                && visible_char_budget
+                    .is_some_and(|budget| visible_bytes.saturating_add(span_bytes) > budget)
+            {
+                break;
+            }
+            position = next;
+            stepped += 1;
+            if !jumped_hidden {
+                visible_bytes = visible_bytes.saturating_add(span_bytes);
+            }
+        }
+        Ok((buffer.emacs_byte_pos_to_lisp_char_pos(position), stepped))
+    }
+
     fn pixels(
         &self,
         eval: &mut Context,
         origin: LispCharPos1,
         delta: i64,
         line_height: i64,
+        reference_rows: &[&DisplayRowSnapshot],
     ) -> Result<ScrollTarget, Flow> {
-        // The goal is in pixels. Measure its extent directly instead of
-        // repeatedly guessing a visual-row count for mixed-height text.
+        if delta < 0 {
+            return self.pixels_backward(eval, origin, delta, line_height, reference_rows);
+        }
+        // Forward pixel walk (when the retained viewport snapshot did not cover
+        // `delta`, e.g. burst scrolling or recenter).
         let mut height = i64::try_from(delta.unsigned_abs())
             .ok()
             .and_then(|pixels| pixels.checked_add(line_height.max(1)))
             .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
-        let origin_line = self.backtrack(eval, origin, 0)?;
-        let mut backtracked_lines = usize::from(delta < 0);
-        let mut start = self.backtrack(eval, origin, backtracked_lines)?;
+        let start = self.backtrack(eval, origin, 0)?;
         loop {
             let snapshot = self
                 .pixel_rows(eval, start, height)?
                 .ok_or_else(|| failure("Scroll row producer disappeared"))?;
             let rows = snapshot_text_rows(&snapshot);
             let accessible = self.accessible(eval)?;
-            // A point past the right margin of a truncated line is on that
-            // line's row, the same rule screen-line motion resolves by
-            // (src/indent.c:2393-2400); without it the origin looks like a
-            // position the rows never covered and the scroll gives up.
             if let Some(index) =
                 snapshot_row_index_for_pos_or_truncated_line(&rows, origin, accessible.end_lisp())
             {
                 let goal = rows[index].y.saturating_add(delta);
-                if delta < 0 && goal < rows[0].y && start > accessible.start_lisp() {
-                    // Physical lines can contain many visual rows. Extend
-                    // by the pixel deficit and the measured source density.
-                    let missing = rows[0].y.saturating_sub(goal).max(1) as u64;
-                    // Estimate from complete preceding physical lines,
-                    // excluding the origin line's partial visual prefix.
-                    // Counting that prefix as one of the backtracked lines
-                    // underestimates how many more source lines we need.
-                    let preceding_end = snapshot_row_index_for_pos_or_truncated_line(
-                        &rows,
-                        origin_line,
-                        accessible.end_lisp(),
-                    )
-                    .map_or(rows[index].y, |line| rows[line].y);
-                    let covered = (preceding_end - rows[0].y).max(line_height).max(1) as u64;
-                    let lines = missing
-                        .saturating_mul(backtracked_lines as u64)
-                        .div_ceil(covered)
-                        .clamp(1, 64) as usize;
-                    start = self.backtrack(eval, start, lines)?;
-                    backtracked_lines = backtracked_lines.saturating_add(lines);
-                    // The newly included source lines can be taller than
-                    // the observed average. Grow geometrically, as when the
-                    // origin lies beyond coverage, to avoid a nearly-complete
-                    // intermediate walk followed by another full restart.
-                    height = height.checked_mul(2).ok_or_else(|| {
-                        failure("Scroll measurement exceeds the pixel address space")
-                    })?;
-                    continue;
-                } else if goal >= rows.last().expect("origin row").y
+                if goal >= rows.last().expect("origin row").y
                     && rows.last().and_then(|row| row.end_buffer_pos) != Some(accessible.end_lisp())
                 {
                     // The requested pixel falls beyond measured coverage.
                 } else {
                     let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
-                    // GNU rounds a backwards page to the nearer boundary if
-                    // it overshot by more than half a default-height row.
-                    if delta < 0
-                        && target + 1 < rows.len()
-                        && goal - rows[target].y > line_height / 2
-                        && rows[target + 1].y - goal < goal - rows[target].y
-                    {
-                        target += 1;
-                    }
                     if delta > 0 {
                         while target + 1 < rows.len()
                             && rows[target].start_buffer_pos <= Some(origin)
                         {
                             target += 1;
                         }
-                        // GNU's iterator moves towards ZV (window.c:6502-6530):
-                        // a goal past the last row, or the "ensure we actually
-                        // do move" step from that row, leaves it at ZV itself.
-                        // Without a final newline no row starts at ZV, so
-                        // report EOF to the caller (:6536-6562) instead of
-                        // pretending the last row's start is a destination.
-                        // The caller retains the final-row geometry to apply
-                        // GNU's partially visible last-line exception before
-                        // reporting end-of-buffer (:6543-6553).
                         let last = rows.last().expect("origin row");
                         if last.end_buffer_pos == Some(accessible.end_lisp())
                             && (goal >= last.y.saturating_add(last.height)
                                 || rows[target].start_buffer_pos <= Some(origin))
                         {
                             return Ok(ScrollTarget::EndOfBuffer);
-                        }
-                    } else if delta < 0 {
-                        while target > 0 && rows[target].start_buffer_pos >= Some(origin) {
-                            target -= 1;
                         }
                     }
                     return rows[target]
@@ -232,6 +229,183 @@ impl RowMeasurer {
                 return Err(failure("Scroll origin is outside measured source coverage"));
             }
             height = height
+                .checked_mul(2)
+                .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
+        }
+    }
+
+    /// GNU `move_it_vertically_backward` (`src/xdisp.c:11255-11430`) estimate-
+    /// and-walk: back up by `delta / typical_row_height` lines, lay out forward
+    /// stopping immediately at `stop_pos` (never laying out rows past `origin`
+    /// that the retained snapshot already has), and on an under-estimate extend
+    /// backward by only the remaining pixel deficit.
+    fn pixels_backward(
+        &self,
+        eval: &mut Context,
+        origin: LispCharPos1,
+        delta: i64,
+        line_height: i64,
+        reference_rows: &[&DisplayRowSnapshot],
+    ) -> Result<ScrollTarget, Flow> {
+        let line_h = line_height.max(1);
+        let initial_lines = if let (Some(first), Some(last), Some(buffer)) = (
+            reference_rows.first(),
+            reference_rows.last(),
+            eval.edit.buffers.get(self.buffer),
+        ) {
+            let ref_height = last
+                .y
+                .saturating_add(last.height)
+                .saturating_sub(first.y)
+                .max(line_h) as u64;
+            let accessible = buffer.accessible_emacs_byte_region();
+            let ref_phys_lines = reference_rows
+                .iter()
+                .filter(|row| {
+                    row.start_buffer_pos.is_some_and(|pos| {
+                        let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
+                        byte <= accessible.start()
+                            || buffer.char_before_emacs_byte_pos(byte) == Some('\n')
+                    })
+                })
+                .count()
+                .max(1) as u64;
+            delta
+                .unsigned_abs()
+                .saturating_mul(ref_phys_lines)
+                .div_ceil(ref_height)
+                .clamp(1, 256) as usize
+        } else {
+            (delta.unsigned_abs() / line_h as u64).clamp(1, 256) as usize
+        };
+        let wrap = crate::emacs_core::window_cmds::window_line_wrap(
+            eval,
+            Some(Value::make_window(self.window.0)),
+            self.buffer,
+            MotionEngine::DisplayIterator,
+        );
+        let cols = if matches!(wrap, LineWrap::Truncate) {
+            None
+        } else {
+            eval.frame_manager().get(self.frame).and_then(|frame| {
+                let char_w = (frame.char_width as i64).max(1);
+                frame
+                    .find_window(self.window)
+                    .map(|w| ((w.bounds().width as i64) / char_w).max(1) as usize)
+            })
+        };
+
+        let mut remaining_delta = delta; // negative
+        let mut stop_pos = origin;
+        let mut stop_line = self.backtrack(eval, origin, 0)?;
+        let char_budget = cols.map(|c| {
+            let visual_rows = (remaining_delta.unsigned_abs() / line_h as u64).max(1) as usize;
+            visual_rows.saturating_mul(c).max(c)
+        });
+        let (mut start, mut backtracked_lines) =
+            self.backtrack_bounded(eval, stop_pos, initial_lines, char_budget)?;
+        let min_walk_budget = i64::try_from(
+            delta
+                .unsigned_abs()
+                .saturating_mul(2)
+                .saturating_add(line_h as u64),
+        )
+        .ok()
+        .map(|h| h.max(line_h.saturating_mul(4)))
+        .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
+        let mut budget_height = min_walk_budget;
+
+        loop {
+            let snapshot = self
+                .pixel_rows_until(eval, start, budget_height, stop_pos)?
+                .ok_or_else(|| failure("Scroll row producer disappeared"))?;
+            let rows = snapshot_text_rows(&snapshot);
+            let accessible = self.accessible(eval)?;
+            if let Some(index) =
+                snapshot_row_index_for_pos_or_truncated_line(&rows, stop_pos, accessible.end_lisp())
+            {
+                let goal = rows[index].y.saturating_add(remaining_delta);
+                if goal < rows[0].y && start > accessible.start_lisp() {
+                    let missing = rows[0].y.saturating_sub(goal).max(1) as u64;
+                    let preceding_end = snapshot_row_index_for_pos_or_truncated_line(
+                        &rows,
+                        stop_line,
+                        accessible.end_lisp(),
+                    )
+                    .map_or(rows[index].y, |line| rows[line].y);
+                    let covered = (preceding_end - rows[0].y).max(line_h).max(1) as u64;
+                    let lines = missing
+                        .saturating_mul(backtracked_lines.max(1) as u64)
+                        .div_ceil(covered)
+                        .clamp(1, 512) as usize;
+                    let can_chain = rows[0].start_buffer_pos == Some(start)
+                        && eval.edit.buffers.get(self.buffer).is_some_and(|buffer| {
+                            is_clean_line_boundary(buffer, start, accessible)
+                        });
+                    let extra_budget = cols.map(|c| lines.saturating_mul(c).max(c));
+                    if can_chain {
+                        // Advance the stop boundary to `start` so the
+                        // corrective extension measures ONLY the remaining
+                        // pixel deficit without re-laying out `[start..stop_pos]`.
+                        stop_pos = start;
+                        stop_line = start;
+                        remaining_delta = -(missing as i64);
+                        let (next_start, stepped) =
+                            self.backtrack_bounded(eval, stop_pos, lines, extra_budget)?;
+                        start = next_start;
+                        backtracked_lines = stepped.max(1);
+                        budget_height =
+                            i64::try_from(missing.saturating_mul(2).saturating_add(line_h as u64))
+                                .ok()
+                                .map(|h| h.max(min_walk_budget))
+                                .ok_or_else(|| {
+                                    failure("Scroll measurement exceeds the pixel address space")
+                                })?;
+                    } else {
+                        let (next_start, stepped) =
+                            self.backtrack_bounded(eval, start, lines, extra_budget)?;
+                        start = next_start;
+                        backtracked_lines = backtracked_lines.saturating_add(stepped);
+                        budget_height = budget_height.checked_mul(2).ok_or_else(|| {
+                            failure("Scroll measurement exceeds the pixel address space")
+                        })?;
+                    }
+                    continue;
+                }
+                let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
+                // GNU rounds a backwards page to the nearer boundary if
+                // it overshot by more than half a default-height row.
+                if target + 1 < rows.len()
+                    && goal - rows[target].y > line_height / 2
+                    && rows[target + 1].y - goal < goal - rows[target].y
+                {
+                    target += 1;
+                }
+                while target > 0 && rows[target].start_buffer_pos >= Some(origin) {
+                    target -= 1;
+                }
+                return rows[target]
+                    .start_buffer_pos
+                    .map(|position| ScrollTarget::from_position(position, accessible.end_lisp()))
+                    .ok_or_else(|| failure("Scroll row has no source position"));
+            } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
+            {
+                return Err(failure("Scroll origin is outside measured source coverage"));
+            }
+            // The backtracked region exceeded `budget_height` (e.g. heavily
+            // wrapped lines or tall images). If we backed up multiple lines,
+            // halve the backtrack distance first so we measure close to one
+            // page rather than doubling into a giant multi-page walk.
+            if backtracked_lines > 1 {
+                let half = (backtracked_lines / 2).max(1);
+                let (closer, stepped) = self.backtrack_bounded(eval, stop_pos, half, None)?;
+                if closer > start {
+                    start = closer;
+                    backtracked_lines = stepped.max(1);
+                    continue;
+                }
+            }
+            budget_height = budget_height
                 .checked_mul(2)
                 .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         }
@@ -253,6 +427,30 @@ impl RowMeasurer {
             self.window,
             self.buffer,
             crate::window::WindowLayoutQueryScope::Pixels { start, height },
+        )
+    }
+
+    fn pixel_rows_until(
+        &self,
+        eval: &mut Context,
+        start: LispCharPos1,
+        height: i64,
+        stop_after: LispCharPos1,
+    ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+        let height = usize::try_from(height.max(1))
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| failure("Scroll pixel extent exceeds the address space"))?;
+        measurement::query_scope(
+            eval,
+            self.frame,
+            self.window,
+            self.buffer,
+            crate::window::WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            },
         )
     }
 }
@@ -535,7 +733,7 @@ fn plan_scroll(
         }));
     }
     if point_geometry.is_none_or(|(_, top, bottom)| top >= height || bottom <= 0) {
-        start = match measurer.pixels(eval, point, -(height / 2), line_height)? {
+        start = match measurer.pixels(eval, point, -(height / 2), line_height, &rows)? {
             ScrollTarget::Row(position) => position,
             ScrollTarget::EndOfBuffer => accessible.end_lisp(),
         };
@@ -561,7 +759,7 @@ fn plan_scroll(
                 });
             match covered {
                 Some(target) => ScrollTarget::from_position(target, accessible.end_lisp()),
-                None => measurer.pixels(eval, start, delta, line_height)?,
+                None => measurer.pixels(eval, start, delta, line_height, &rows)?,
             }
         }
         ScrollAmount::Rows(row_delta) => {

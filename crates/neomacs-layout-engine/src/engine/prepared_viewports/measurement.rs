@@ -24,7 +24,8 @@ impl PreparedViewports {
             entries = self.entries.len(), "prepared row candidates");
         let start = match scope {
             WindowLayoutQueryScope::Rows { start, .. }
-            | WindowLayoutQueryScope::Pixels { start, .. } => start,
+            | WindowLayoutQueryScope::Pixels { start, .. }
+            | WindowLayoutQueryScope::PixelsUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
             | WindowLayoutQueryScope::Position { .. }
             | WindowLayoutQueryScope::TextExtent { .. } => {
@@ -89,7 +90,8 @@ impl PreparedViewports {
                 .position(|row| row.start_buffer_pos == Some(start))?;
             let available = original.rows.get(first..)?;
             let pixel_bottom = match scope {
-                WindowLayoutQueryScope::Pixels { height, .. } => Some(
+                WindowLayoutQueryScope::Pixels { height, .. }
+                | WindowLayoutQueryScope::PixelsUntil { height, .. } => Some(
                     available
                         .first()?
                         .y
@@ -102,6 +104,13 @@ impl PreparedViewports {
                 WindowLayoutQueryScope::Pixels { .. } => available
                     .iter()
                     .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
+                    .count(),
+                WindowLayoutQueryScope::PixelsUntil { stop_after, .. } => available
+                    .iter()
+                    .take_while(|row| {
+                        row.y < pixel_bottom.expect("pixel extent")
+                            && row.start_buffer_pos.is_none_or(|pos| pos <= stop_after)
+                    })
                     .count(),
                 WindowLayoutQueryScope::Viewport
                 | WindowLayoutQueryScope::Position { .. }

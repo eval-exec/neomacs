@@ -632,6 +632,7 @@ impl BufferSourceWalkSetup {
             output_emitter.arm_edit_sync(preparation);
         }
         output_emitter.set_query_target(params.query_target);
+        output_emitter.set_measurement_stop_after_charpos(params.measurement_stop_after_charpos);
         output_emitter.set_collect_query_restarts(
             params.measurement_pixels.is_some(),
             self.row_geometry_defaults,

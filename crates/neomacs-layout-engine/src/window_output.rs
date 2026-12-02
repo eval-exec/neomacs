@@ -533,16 +533,25 @@ pub(crate) fn transition_text_window_row_with_limit(
     transition: DisplayTextRowGeometryTransition,
     max_rows: usize,
 ) -> DisplayTextRowTransition {
+    let stop_after_reached = output_emitter
+        .measurement_stop_after_charpos
+        .is_some_and(|stop| transition.begin_row.start_charpos > stop);
     if transition.begin_row.row >= max_rows
         // Equality can be a continuation marker followed by the target's
         // real glyph, or another inserted-string row at the same anchor.
-        || output_emitter.query_target.is_some_and(|target| transition.begin_row.start_charpos > target)
+        || output_emitter
+            .query_target
+            .is_some_and(|target| transition.begin_row.start_charpos > target)
+        || stop_after_reached
         || output.builder().edit_sync_stops_before(
             transition.begin_row.start_charpos,
             transition.begin_row.y,
             transition.begin_row.display_row_index,
         )
     {
+        if stop_after_reached {
+            output_emitter.mark_measurement_stop_reached();
+        }
         finish_and_end_text_window_row(output.reborrow(), output_emitter, transition.finished_row);
         return DisplayTextRowTransition::ExhaustedRows;
     }
@@ -1649,6 +1658,8 @@ pub(crate) struct WindowOutputEmitter {
     // A stable buffer glyph completed a position query inside this row.
     // This is a prefix observation, never proof of a complete final row.
     query_target_reached: bool,
+    measurement_stop_after_charpos: Option<LayoutCharPos0>,
+    measurement_stop_reached: bool,
     collect_query_restarts: bool,
     query_restart_rows: Vec<(LispCharPos1, i64)>,
     /// Whether output-cursor updates are mirrored into the live evaluator
@@ -1777,6 +1788,8 @@ impl WindowOutputEmitter {
             publish_live,
             query_target: None,
             query_target_reached: false,
+            measurement_stop_after_charpos: None,
+            measurement_stop_reached: false,
             collect_query_restarts: false,
             query_restart_rows: Vec::new(),
             frame_id,
@@ -1804,6 +1817,18 @@ impl WindowOutputEmitter {
 
     pub(crate) fn query_target_reached(&self) -> bool {
         self.query_target_reached
+    }
+
+    pub(crate) fn set_measurement_stop_after_charpos(&mut self, stop: Option<LayoutCharPos0>) {
+        self.measurement_stop_after_charpos = stop;
+    }
+
+    pub(crate) fn mark_measurement_stop_reached(&mut self) {
+        self.measurement_stop_reached = true;
+    }
+
+    pub(crate) fn measurement_stop_reached(&self) -> bool {
+        self.measurement_stop_reached
     }
 
     pub(crate) fn set_collect_query_restarts(

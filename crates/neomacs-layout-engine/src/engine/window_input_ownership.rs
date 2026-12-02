@@ -105,6 +105,17 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 params.measurement_pixels = Some(height);
                 Some(start)
             }
+            WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            } => {
+                params.measurement_pixels = Some(height);
+                params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(
+                    stop_after.as_i64().saturating_sub(1),
+                ));
+                Some(start)
+            }
             WindowLayoutQueryScope::Position { target } => {
                 // A viewport can reach sparse fontification sites after a
                 // fold beyond the target. Preserve that callback extent.
@@ -243,6 +254,17 @@ pub(super) fn resolve_window_display_source_params(
             }
             WindowLayoutQueryScope::Pixels { start, height } => {
                 params.measurement_pixels = Some(height);
+                Some(start)
+            }
+            WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            } => {
+                params.measurement_pixels = Some(height);
+                params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(
+                    stop_after.as_i64().saturating_sub(1),
+                ));
                 Some(start)
             }
             WindowLayoutQueryScope::Position { target } => {

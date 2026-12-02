@@ -4472,7 +4472,9 @@ impl LayoutEngine {
                 // geometry rather than inventing a second approximation.
                 let mut geometry = query_snapshot.cloned();
                 if let LayoutPurpose::SynchronousQuery {
-                    scope: neovm_core::window::WindowLayoutQueryScope::Pixels { height, .. },
+                    scope:
+                        neovm_core::window::WindowLayoutQueryScope::Pixels { height, .. }
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { height, .. },
                     ..
                 } = purpose
                     && let Some(snapshot) = &mut geometry

@@ -103,6 +103,15 @@ fn graphical_recenter_context(
             WindowLayoutQueryScope::Pixels { start, height } => {
                 (start, height.get().div_ceil(row_height as usize))
             }
+            WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            } => {
+                let by_height = height.get().div_ceil(row_height as usize);
+                let by_stop = ((stop_after.as_i64() - start.as_i64()).max(0) / 5 + 1) as usize;
+                (start, by_height.min(by_stop))
+            }
             WindowLayoutQueryScope::Viewport => (viewport_start, viewport_count),
             WindowLayoutQueryScope::Position { target } => {
                 let through_target =

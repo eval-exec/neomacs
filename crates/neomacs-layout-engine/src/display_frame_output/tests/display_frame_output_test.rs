@@ -55,6 +55,7 @@ fn window_params() -> WindowParams {
         measurement_width: None,
         source_extent: crate::types::WindowSourceExtent::Viewport,
         measurement_pixels: None,
+        measurement_stop_after_charpos: None,
         query_target: None,
         force_start: false,
         previous_visible_end: None,

@@ -234,8 +234,14 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // `glyph_matrix_row_scale` or fail an artificial sync horizon check.
         if self
             .source_render
-            .output_render()
-            .with_output_target_parts(|mut output, _, _| output.builder().has_edit_sync_reached())
+            .output_emitter()
+            .measurement_stop_reached()
+            || self
+                .source_render
+                .output_render()
+                .with_output_target_parts(|mut output, _, _| {
+                    output.builder().has_edit_sync_reached()
+                })
         {
             return BufferSourceVisibleLoopOutcome::Complete;
         }

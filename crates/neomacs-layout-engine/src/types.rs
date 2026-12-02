@@ -267,6 +267,9 @@ pub struct WindowParams {
     pub source_extent: WindowSourceExtent,
     /// Explicit pixel extent for a synchronous query, independent of the viewport.
     pub measurement_pixels: Option<std::num::NonZeroUsize>,
+    /// Stop an offscreen pixel query immediately after completing the row
+    /// covering this 0-based character position.
+    pub measurement_stop_after_charpos: Option<LayoutCharPos0>,
     /// Complete a live viewport query once its target row has been emitted.
     pub query_target: Option<LayoutCharPos0>,
     /// GNU `w->force_start`: `window_start` was set explicitly (scroll /

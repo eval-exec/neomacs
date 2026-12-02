@@ -4804,3 +4804,239 @@ fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
         }
     }
 }
+
+#[test]
+fn scroll_down_gui_uses_single_backward_measurement_walk_on_magit_diff() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil)
+             (let ((file 0))
+               (while (< file 12)
+                 (let ((fstart (point)))
+                   (insert (format "modified   crates/mod_%02d/file.rs\n" file))
+                   (put-text-property fstart (point) 'face '(:weight bold))
+                   (let ((hunk 0))
+                     (while (< hunk 2)
+                       (let ((hstart (point)))
+                         (insert (format "@@ -%d,18 +%d,20 @@ fn work_%02d_%d()\n"
+                                         (* file 20) (* file 20) file hunk))
+                         (let ((i 0))
+                           (while (< i 18)
+                             (let ((ls (point)))
+                               (insert (format "%s    let row_%02d = snapshot.row_geometry(%d, %d);\n"
+                                               (if (= (% i 3) 0) "+" (if (= (% i 3) 1) "-" " "))
+                                               i file i))
+                               (if (< (% i 3) 2)
+                                   (let ((ov (make-overlay (+ ls 9) (+ ls 16))))
+                                     (overlay-put ov 'face '(:weight bold)))))
+                             (setq i (+ i 1))))
+                         (let ((hov (make-overlay hstart (point))))
+                           (overlay-put hov 'magit-hunk t)))
+                       (setq hunk (+ hunk 1))))
+                   (let ((fov (make-overlay fstart (point))))
+                     (overlay-put fov 'magit-file file)))
+                 (setq file (+ file 1))))
+             (goto-char (point-min))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup synthetic magit buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let body_rows = eval
+        .eval_str("(window-body-height)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap() as usize;
+    assert!(body_rows >= 30, "expected >=30 body rows, got {body_rows}");
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, usize)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                let rows = query.geometry().map_or(0, |g| g.rows.len());
+                sink.borrow_mut().push((scope, rows));
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for _ in 0..8 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..8 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        // Commit 1 scopes backward measurement (`PixelsUntil`); candidate-point
+        // snapshot reuse (`Pixels`) is Commit 2.
+        let backward_calls: Vec<_> = calls
+            .iter()
+            .filter(|(s, _)| matches!(s, WindowLayoutQueryScope::PixelsUntil { .. }))
+            .collect();
+        let backward_queries = backward_calls.len();
+        let backward_rows: usize = backward_calls.iter().map(|(_, r)| *r).sum();
+        assert!(
+            backward_queries == 1,
+            "scroll-down step {step} should need 1 backward measurement walk, got {backward_queries}: {calls:?}"
+        );
+        assert!(
+            backward_rows <= body_rows + 4,
+            "scroll-down step {step} laid out {backward_rows} backward rows (budget <= {} = body_rows({body_rows}) + 4): {calls:?}",
+            body_rows + 4
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "8 scroll-up + 8 scroll-down should return to point-min"
+    );
+}
+
+#[test]
+fn scroll_down_gui_collapsed_invisible_section_bounds_backward_queries_and_rows() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil)
+             (set (make-local-variable 'buffer-invisibility-spec) '((magit-section . t) t))
+             (let ((file 0))
+               (while (< file 16)
+                 (let ((collapsed (= (% file 3) 1)))
+                   (insert (format "modified   crates/mod_%02d/collapsed_%s.rs\n"
+                                   file (if collapsed "yes" "no")))
+                   (let ((body-start (point))
+                         (i 0))
+                     (while (< i 24)
+                       (insert (format "     line %02d of file %02d payload\n" i file))
+                       (setq i (+ i 1)))
+                     (if collapsed
+                         (let ((iov (make-overlay (- body-start 1) (point))))
+                           (overlay-put iov 'invisible 'magit-section)))))
+                 (setq file (+ file 1))))
+             (goto-char (point-min))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup collapsed buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let body_rows = eval
+        .eval_str("(window-body-height)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap() as usize;
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, usize)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                let rows = query.geometry().map_or(0, |g| g.rows.len());
+                sink.borrow_mut().push((scope, rows));
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        let backward_calls: Vec<_> = calls
+            .iter()
+            .filter(|(s, _)| matches!(s, WindowLayoutQueryScope::PixelsUntil { .. }))
+            .collect();
+        let backward_queries = backward_calls.len();
+        let backward_rows: usize = backward_calls.iter().map(|(_, r)| *r).sum();
+        assert!(
+            (1..=2).contains(&backward_queries),
+            "collapsed scroll-down step {step} should need 1..=2 backward walks (1 walk + at most 1 correction), got {backward_queries}: {calls:?}"
+        );
+        assert!(
+            backward_rows <= body_rows + 8,
+            "collapsed scroll-down step {step} laid out {backward_rows} backward rows (budget <= {} = body_rows({body_rows}) + 8): {calls:?}",
+            body_rows + 8
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 scroll-down across collapsed sections should return to point-min"
+    );
+}
