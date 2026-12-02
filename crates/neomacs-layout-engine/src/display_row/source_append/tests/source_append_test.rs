@@ -14147,3 +14147,41 @@ fn independent_width_probe_matches_full_row_with_modifiers_and_context() {
         );
     }
 }
+
+#[test]
+fn fractional_image_box_inset_preserves_the_realized_image_extent() {
+    for scale in [1.5, 2.5] {
+        let media = DisplayMediaReplacement::image(DisplayImageItem {
+            image_id: 42,
+            source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
+            width: 67.0,
+            height: 19.0,
+            ascent: 14.0,
+            horizontal_margin: 0.0,
+            vertical_margin: 0.0,
+            opaque_background: None,
+            presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+        })
+        .with_positive_box_line_width(1.0 / scale)
+        .apply_positive_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
+        let DisplayMediaReplacementKind::Image {
+            margin_left,
+            margin_right,
+            margin_top,
+            margin_bottom,
+            ..
+        } = media.kind
+        else {
+            panic!("image");
+        };
+        let stored = neomacs_display_protocol::ImageMargins::asymmetric(
+            margin_left,
+            margin_right,
+            margin_top,
+            margin_bottom,
+        );
+        assert_eq!(media.width - stored.left() - stored.right(), 67.0);
+        assert_eq!(media.height - stored.top() - stored.bottom(), 19.0);
+        assert_eq!(media.ascent - stored.top(), 14.0);
+    }
+}
