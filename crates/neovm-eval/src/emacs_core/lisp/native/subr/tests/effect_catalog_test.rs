@@ -66,24 +66,6 @@ fn pentry_catalog_covers_every_installed_subr_opcode_leaf_and_alias() {
             .expect("opcode inventory row");
         assert_eq!(*class, row.class, "opcode class {name}");
     }
-    let tier_i_names = TIER_I_OPCODES
-        .iter()
-        .map(|(name, class)| {
-            assert_eq!(*class, ParallelClass::World);
-            *name
-        })
-        .collect::<HashSet<_>>();
-    assert!(!tier_i_names.is_empty());
-    assert_eq!(tier_i_names.len(), TIER_I_OPCODES.len());
-    let tier_i_rows = INVENTORY
-        .iter()
-        .filter(|row| row.kind == CatalogKind::Opcode && row.name.starts_with("TierI::"))
-        .map(|row| {
-            assert_eq!(row.authority, Authority::World);
-            row.name
-        })
-        .collect::<HashSet<_>>();
-    assert_eq!(tier_i_names, tier_i_rows);
     assert_eq!(LEAVES.len(), leaf::LEAVES.len());
     let leaf_names = LEAVES.iter().map(|(name, _)| *name).collect::<HashSet<_>>();
     assert_eq!(leaf_names.len(), leaf::LeafId::COUNT);
@@ -158,11 +140,10 @@ fn pentry_catalog_covers_every_installed_subr_opcode_leaf_and_alias() {
             .all(|entry| entry.authority == Authority::World)
     );
     eprintln!(
-        "pentry inventory: installed_subrs={} source_primitives={} bytecode_opcodes={} tier_i_opcodes={} leaves={} aliases={}",
+        "pentry inventory: installed_subrs={} source_primitives={} bytecode_opcodes={} leaves={} aliases={}",
         installed.len(),
         primitive_names.len(),
         OPCODES.len(),
-        TIER_I_OPCODES.len(),
         LEAVES.len(),
         INVENTORY
             .iter()
@@ -308,7 +289,7 @@ fn pentry_catalog_parallel_tables_are_dense_and_canonical() {
             ParallelClass::Scalar => scalar += 1,
         }
     }
-    assert_eq!((world, sealed, scalar), (1_673, 41, 34));
+    assert_eq!((world, sealed, scalar), (1_655, 41, 34));
     eprintln!(
         "parallel catalog: entries={} world={} sealed={} scalar={} typed_variants={} declarations={}",
         INVENTORY.len(),

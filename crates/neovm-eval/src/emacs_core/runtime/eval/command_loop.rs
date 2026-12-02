@@ -448,7 +448,6 @@ impl Context {
         self.run_shut_down_emacs_core(ShutdownFlowPolicy::Propagate, |_| {})?;
         self.unlink_auto_save_list_for_deliberate_exit()?;
         self.log_cconv_memo_report();
-        self.log_tier_i_report();
         self.shutdown_request = Some(request);
         self.command_loop.running = false;
         Err(Flow::shutdown(request))

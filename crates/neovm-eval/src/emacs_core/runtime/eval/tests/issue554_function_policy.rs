@@ -1,18 +1,18 @@
 //! GNU SYMBOLP gates function designators and handler heads before evaluation.
-use crate::emacs_core::eval::{Context, TierIMode};
+use crate::emacs_core::eval::{Context, ItuMode, ItuTrigger};
 use crate::emacs_core::print::print_value;
 use neovm_value::error::{FlowRef, FlowResultExt};
 use neovm_value::value::Value;
 
 fn check(source: &str, expected: &str) {
-    for mode in [TierIMode::Off, TierIMode::On, TierIMode::Verify] {
+    for mode in [ItuMode::Off, ItuMode::On, ItuMode::Verify] {
         let mut context = Context::new(crate::test_utils::unit_runtime());
-        context.tier_i.set_mode(mode);
-        context.tier_i.set_threshold(1);
+        context.set_itu_mode_for_test(Some(mode));
+        context.set_itu_trigger_for_test(Some(ItuTrigger::Call1));
         let result = context
             .eval_str(source)
             .expect("positioned function policy");
-        assert_eq!(print_value(&result), expected, "tier {mode:?}");
+        assert_eq!(print_value(&result), expected, "itu {mode:?}");
     }
 }
 

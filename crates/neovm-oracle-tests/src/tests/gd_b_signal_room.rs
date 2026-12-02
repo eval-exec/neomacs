@@ -5,7 +5,7 @@ fn check(form: &str, expected: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(
         form,
         &[
-            &[("NEOVM_JIT", "0"), ("NEOVM_TIER_I", "off")],
+            &[("NEOVM_JIT", "0"), ("NEOVM_ITU", "off")],
             &[("NEOVM_JIT", "1")],
             &[
                 ("NEOVM_JIT", "1"),

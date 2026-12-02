@@ -299,8 +299,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<(dyn std::any::Any + 'static)>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `Rc<eval::tier_i::compile::TierCode>: std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `*const (): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<neovm_core::emacs_core::eval::data::face::FaceStorage>: std::marker::Sync`

@@ -29,7 +29,6 @@ impl Fixture {
         let output = directory.path().join("out");
         for path in [
             manifest.join("src/emacs_core/runtime/eval"),
-            manifest.join("src/emacs_core/runtime/eval/tier_i"),
             manifest.join("src/emacs_core/runtime/bytecode"),
             manifest.join("src/emacs_core/lisp/native/subr"),
             project.join("lisp"),
@@ -44,11 +43,6 @@ impl Fixture {
              fn callable(name: &str) { WorldSubr::new(SubrSpec::evaluator(name, arity, dispatch)); }\n",
         )
         .expect("write explicit evaluator-template declarations");
-        fs::write(
-            manifest.join("src/emacs_core/runtime/eval/tier_i/compile.rs"),
-            "pub(super) enum Op { FixtureCall, FixtureBranch { target: usize } }\nworld_registry!(Op);\n",
-        )
-        .expect("write explicit private Tier-I opcode registry");
         fs::write(
             manifest.join("src/emacs_core/lisp/native/subr/leaf.rs"),
             "pub enum LeafId { Fixture }\nworld_registry!(LeafId);\n",
@@ -234,30 +228,6 @@ fn pentry_inventory_generator_rejects_marker_mentioned_outside_macro_constructor
         .generate()
         .expect_err("a mentioned marker cannot classify another expression");
     assert!(error.contains("register_pure_subr template lacks an explicitly World-classified name-parameter constructor"));
-}
-
-#[test]
-fn pentry_inventory_generator_covers_private_tier_i_enum_without_exposing_it() {
-    let fixture = Fixture::new("");
-    fixture
-        .generate()
-        .expect("explicit Tier-I registry must generate successfully");
-    let inventory: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.output.join("pentry-inventory.json")).expect("read generated inventory"),
-    )
-    .expect("parse generated inventory");
-    let names = inventory["entries"]
-        .as_array()
-        .expect("inventory entries")
-        .iter()
-        .filter(|entry| entry["source"] == "src/emacs_core/runtime/eval/tier_i/compile.rs")
-        .map(|entry| entry["name"].as_str().expect("opcode name"))
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["TierI::FixtureCall", "TierI::FixtureBranch"]);
-    let generated = fs::read_to_string(fixture.output.join("pentry_inventory.rs"))
-        .expect("read generated Rust sidecar");
-    assert!(generated.contains("static TIER_I_OPCODES"));
-    assert!(!generated.contains("tier_i::compile::Op"));
 }
 
 #[test]

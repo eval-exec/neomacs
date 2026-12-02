@@ -4725,16 +4725,12 @@ impl Context {
                 Ok(new_env) => new_env,
                 Err(flow) => return self.unwind_call_root(root, root_count, Err(flow)),
             };
-            let result = if self.tier_i.engaged() {
-                self.tier_i_run_lexical_body(arglist, new_env, body)
-            } else {
-                self.run_lexical_closure_body(new_env, body)
-            };
-            // `run_lexical_closure_body` / `tier_i_run_lexical_body` retire
-            // their LexicalEnv entry and restore the specpdl to their entry
-            // length on every result. When the callable was witnessed that
-            // length is ROOT_COUNT, so this second truncate is a no-op; the
-            // specpdl variant still has its own GcRoot entry to pop.
+            let result = self.run_lexical_closure_body(new_env, body);
+            // `run_lexical_closure_body` retires its LexicalEnv entry and
+            // restores the specpdl to its entry length on every result. When
+            // the callable was witnessed that length is ROOT_COUNT, so this
+            // second truncate is a no-op; the specpdl variant still has its
+            // own GcRoot entry to pop.
             return self.unwind_call_root(root, root_count, result);
         }
         if raw_cons_lambda {
@@ -4748,11 +4744,7 @@ impl Context {
                 return self.unbind_to_with_result(root_count, Err(err));
             }
         };
-        let result = if self.tier_i.engaged() && !raw_cons_lambda {
-            self.tier_i_run_dynamic_body(arglist, body)
-        } else {
-            self.eval_lambda_body_value(body)
-        };
+        let result = self.eval_lambda_body_value(body);
         let result = self.rewrap_thread_blocked_in_lexenv(result);
         let result = self.finish_lambda_call(call_state, result);
         self.unbind_to_with_result(root_count, result)
@@ -4808,9 +4800,6 @@ impl Context {
             &self.bc_buf[first_arg..first_arg + nargs],
             self,
         )?;
-        if self.tier_i.engaged() {
-            return self.tier_i_run_lexical_body(arglist, new_env, body);
-        }
         self.run_lexical_closure_body(new_env, body)
     }
 

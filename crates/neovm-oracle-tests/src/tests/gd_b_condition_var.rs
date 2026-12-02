@@ -5,7 +5,7 @@
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 const ENGINE_ENVS: &[&[(&str, &str)]] = &[
-    &[("NEOVM_JIT", "0"), ("NEOVM_TIER_I", "off")],
+    &[("NEOVM_JIT", "0"), ("NEOVM_ITU", "off")],
     &[],
     &[
         ("NEOVM_JIT", "1"),

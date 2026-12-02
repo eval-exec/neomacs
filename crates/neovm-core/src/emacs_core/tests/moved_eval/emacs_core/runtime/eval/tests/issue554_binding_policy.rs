@@ -1,13 +1,17 @@
 //! GNU binding checks observe policy after Lisp initializers, not at entry.
-use crate::emacs_core::eval::{Context, TierIMode};
+use crate::emacs_core::eval::{Context, ItuMode, ItuTrigger};
 use crate::emacs_core::print::print_value;
 
 fn check(source: &str, expected: &str) {
-    for mode in [TierIMode::Off, TierIMode::On, TierIMode::Verify] {
+    for mode in [ItuMode::Off, ItuMode::On, ItuMode::Verify] {
         let mut context = crate::test_utils::new_context();
-        neovm_eval::test_support::authority::configure_tier_i_for_test(&mut context, mode, 1);
+        neovm_eval::test_support::authority::configure_itu_for_test(
+            &mut context,
+            mode,
+            ItuTrigger::Call1,
+        );
         let result = context.eval_str(source).expect("GNU binding policy form");
-        assert_eq!(print_value(&result), expected, "tier {mode:?}");
+        assert_eq!(print_value(&result), expected, "itu {mode:?}");
     }
 }
 

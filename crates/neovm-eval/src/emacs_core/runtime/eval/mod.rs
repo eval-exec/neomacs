@@ -3570,9 +3570,6 @@ pub struct Context {
     /// `cconv-make-interpreted-closure` statistics and effect counters
     /// (`NEOVM_CCONV_MEMO`, P4.1 Stage 0).
     pub(crate) cconv_memo: cconv_memo::CconvMemo,
-    /// Tier-I fallback B: compiled hot interpreted closures (`NEOVM_TIER_I`,
-    /// P4.2 Part A).
-    pub(crate) tier_i: tier_i::TierI,
     /// Compact render of the live Lisp backtrace captured when the most recent
     /// *uncaught* signal was dispatched (specpdl still intact), for the command
     /// loop's error log.  Only populated when debug-level tracing is active, so
@@ -7765,7 +7762,6 @@ mod cconv_trust;
 pub(crate) use apply::{CallableRoot, RootedCallable};
 pub(crate) use cconv_memo::note_function_epoch_move;
 mod itu;
-mod tier_i;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use cconv_memo::{CconvMemoEvent, CconvMemoMode, EffectSnapshot, HeadVerdict};
@@ -7792,17 +7788,6 @@ pub use cconv_trust::{
     EXCLUDED_CALLEES, ExclusionReason, TRUSTED_LISP, TRUSTED_VARIABLES, TrustRefusal,
     TrustedVariableRole,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use tier_i::TierIMode;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use tier_i::{TierIEvent, TierIStats, parse_tier_i_knob};
-#[cfg(all(test, not(feature = "test-support")))]
-pub(crate) use tier_i::{
-    TierIEvent, TierIStats, parse_tier_i_knob, parse_tier_i_lazy_frames, parse_tier_i_threshold,
-};
-#[cfg(all(test, feature = "test-support"))]
-pub(crate) use tier_i::{parse_tier_i_lazy_frames, parse_tier_i_threshold};
 #[cfg(test)]
 pub(crate) use var_fast::{
     VarCacheEvent, VarCacheTier, parse_var_cache_knob, reset_var_cache_events,

@@ -163,27 +163,9 @@ mod emacs_core_runtime_eval_tests_idle_redisplay_test_rs;
 #[path = "emacs_core/runtime/eval/tests/redisplay_retry_test.rs"]
 mod emacs_core_runtime_eval_tests_redisplay_retry_test_rs;
 
-// Tier-I Context suites re-homed byte-identically except API drift (the
-// private tier_i state is reached through the signed eval test-support
-// fences; the context-free parser tests stay in eval).
 #[cfg(test)]
 #[path = "emacs_core/lisp/native/builtins/tests/gd_e_sort.rs"]
 mod emacs_core_lisp_native_builtins_tests_gd_e_sort_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/analyzer_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_analyzer_test_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/census_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_census_test_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/differential_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_differential_test_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/knob_fresh_context_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_knob_fresh_context_test_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/soak_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_soak_test_rs;
 
 #[cfg(test)]
 #[path = "emacs_core/lisp/native/builtins/tests/gd_e_sort_stack_temporary.rs"]
@@ -580,9 +562,6 @@ mod emacs_core_runtime_eval_tests_green_p15_condition_wait_test_rs;
 #[cfg(test)]
 #[path = "emacs_core/runtime/eval/tests/green_face_display_test.rs"]
 mod emacs_core_runtime_eval_tests_green_face_display_test_rs;
-#[cfg(test)]
-#[path = "emacs_core/runtime/eval/tier_i/tests/list_bindings_test.rs"]
-mod emacs_core_runtime_eval_tier_i_tests_list_bindings_test_rs;
 #[cfg(all(test, feature = "jit"))]
 #[path = "emacs_core/runtime/jit/compile/call_census/tests/call_census_test.rs"]
 mod emacs_core_runtime_jit_compile_call_census_tests_call_census_test_rs;

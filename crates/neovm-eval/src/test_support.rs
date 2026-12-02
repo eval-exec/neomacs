@@ -1170,51 +1170,14 @@ pub mod authority {
         crate::emacs_core::eval::UnwindCleanupGuard::enter(ctx)
     }
 
-    /// FENCE delegate: Tier-I test policy writes (N2).
-    pub fn configure_tier_i_for_test(
+    /// FENCE delegate: ITU test policy writes.
+    pub fn configure_itu_for_test(
         ctx: &mut crate::emacs_core::eval::Context,
-        mode: crate::emacs_core::eval::TierIMode,
-        threshold: u32,
+        mode: crate::emacs_core::eval::ItuMode,
+        trigger: crate::emacs_core::eval::ItuTrigger,
     ) {
-        ctx.tier_i.set_mode(mode);
-        ctx.tier_i.set_threshold(threshold);
-    }
-
-    /// FENCE delegate: Tier-I mode write that keeps the ambient threshold
-    /// (N2; the field stays private).
-    pub fn set_tier_i_mode_for_test(
-        ctx: &mut crate::emacs_core::eval::Context,
-        mode: crate::emacs_core::eval::TierIMode,
-    ) {
-        ctx.tier_i.set_mode(mode);
-    }
-
-    /// FENCE delegate: zero the Tier-I counters between relocated tests (N2
-    /// reset; the TierI state and its maps stay private).
-    pub fn clear_tier_i_for_test(ctx: &mut crate::emacs_core::eval::Context) {
-        ctx.tier_i.clear_for_test();
-    }
-
-    /// FENCE delegate: Tier-I lazy-frame policy write (N2; the field stays
-    /// private).
-    pub fn set_tier_i_lazy_frames_for_test(ctx: &mut crate::emacs_core::eval::Context, on: bool) {
-        ctx.tier_i.set_lazy_frames(on);
-    }
-
-    /// FENCE delegate: copied Tier-I counter snapshot for the relocated
-    /// assertions (C4 read; no borrow of the private TierI state escapes).
-    pub fn tier_i_stats_for_test(
-        ctx: &crate::emacs_core::eval::Context,
-    ) -> crate::emacs_core::eval::TierIStats {
-        ctx.tier_i.stats().clone()
-    }
-
-    /// FENCE delegate: copied Tier-I mode for the relocated knob test (C4
-    /// read).
-    pub fn tier_i_mode_for_test(
-        ctx: &crate::emacs_core::eval::Context,
-    ) -> crate::emacs_core::eval::TierIMode {
-        ctx.tier_i.mode()
+        ctx.set_itu_mode_for_test(Some(mode));
+        ctx.set_itu_trigger_for_test(Some(trigger));
     }
 
     /// FENCE delegate: plant a stale named-call cache entry (dispatch-cache
@@ -2447,12 +2410,6 @@ pub mod authority {
         parked: crate::emacs_core::eval::ParkedOwner,
     ) {
         context.resume_owner(parked);
-    }
-
-    /// FENCE: copied count of warm Tier-I bodies whose first node is an
-    /// already-lowered `let` or `let*`. The registry stays private.
-    pub fn tier_i_lowered_binding_body_count_for_test(ctx: &Context) -> usize {
-        ctx.tier_i.lowered_binding_body_count_for_test()
     }
 
     /// FENCE: drop a Green World's thread state. `green_teardown` stays

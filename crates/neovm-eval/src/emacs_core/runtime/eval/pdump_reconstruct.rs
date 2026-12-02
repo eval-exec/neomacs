@@ -356,7 +356,6 @@ impl Context {
             macro_perf_stats: world.macro_perf_stats,
             interpreted_closure_filter_fn: None,
             cconv_memo: cconv_memo::CconvMemo::from_env(),
-            tier_i: tier_i::TierI::from_env(),
             fringe_bitmaps: world.global.fringe_bitmaps,
             ccl_registry: neovm_text::emacs_core::ccl::current_ccl_registry_handle(),
             charset_registry: neovm_text::emacs_core::charset::current_charset_registry_handle(),

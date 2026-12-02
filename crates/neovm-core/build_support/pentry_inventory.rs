@@ -576,7 +576,6 @@ impl RegistrySite {
 #[derive(Clone, Copy)]
 pub struct RegistrySites {
     pub opcode: RegistrySite,
-    pub tier_i: RegistrySite,
     pub leaf: RegistrySite,
 }
 
@@ -594,7 +593,6 @@ pub const REGISTRY_SITES: RegistrySites = RegistrySites {
         },
         registry: "src/emacs_core/runtime/bytecode/opcode.rs",
     },
-    tier_i: RegistrySite::Colocated("src/emacs_core/runtime/eval/tier_i/compile.rs"),
     leaf: RegistrySite::Colocated("src/emacs_core/lisp/native/subr/leaf.rs"),
 };
 
@@ -1137,8 +1135,6 @@ fn generate_inner(
         }
     }
     let (opcodes, opcode_mark) = registry_variants(manifest, project_root, sites.opcode, "Op")?;
-    let (tier_i_opcodes, tier_i_mark) =
-        registry_variants(manifest, project_root, sites.tier_i, "Op")?;
     let (leaves, leaf_mark) = registry_variants(manifest, project_root, sites.leaf, "LeafId")?;
     for (kind, site, variants, mark) in [
         (CatalogKind::Opcode, sites.opcode, &opcodes, opcode_mark),
@@ -1161,22 +1157,6 @@ fn generate_inner(
                 target: None,
             });
         }
-    }
-    let tier_i_classification = match tier_i_mark {
-        DeclarationMark::Unmarked => Classification::Unclassified,
-        DeclarationMark::World => Classification::Classified(Authority::World),
-    };
-    for variant in &tier_i_opcodes {
-        records.push(Record {
-            kind: CatalogKind::Opcode,
-            name: format!("TierI::{}", variant.name),
-            source: sites.tier_i.definition().name(),
-            classification: tier_i_classification,
-            class: ParallelClass::World,
-            variant: None,
-            reentry: FastPathReentry::MayReenter,
-            target: None,
-        });
     }
     let aliases_path = project_root.join("lisp/subr.el");
     let aliases_source = fs::read_to_string(&aliases_path)
@@ -1396,21 +1376,6 @@ fn generate_inner(
         }
         generated.push_str("    }\n}\n");
     }
-    // Tier-I's implementation enum remains private. Its complete source enum
-    // contributes cold labels, never an exposed type or execution entrypoint.
-    generated
-        .push_str("#[allow(dead_code)] // E1 cold Tier-I registry has no production consumer.\n");
-    generated.push_str("pub(super) static TIER_I_OPCODES: &[(&str, ParallelClass)] = &[\n");
-    for variant in &tier_i_opcodes {
-        let name = format!("TierI::{}", variant.name);
-        let class = records
-            .iter()
-            .find(|record| record.kind == CatalogKind::Opcode && record.name == name)
-            .map(|record| record.class)
-            .unwrap_or(ParallelClass::World);
-        generated.push_str(&format!("    ({name:?}, {}),\n", class_expr(class)));
-    }
-    generated.push_str("];\n");
     let json = serde_json::json!({
         "schema_version": 1,
         "scope": "all source configurations; installed coverage is checked separately",
