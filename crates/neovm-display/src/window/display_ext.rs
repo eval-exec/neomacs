@@ -1005,6 +1005,7 @@ impl DisplayFrameExt for Frame {
             .collect();
         self.redisplay_cache
             .retain(|window_id, _| geometry_only_windows.contains(window_id));
+        self.scroll_carried_cache.clear();
         self.redisplay_cache.extend(
             prepared
                 .publications
@@ -1199,6 +1200,7 @@ impl DisplayFrameExt for Frame {
 
     fn remove_redisplay_snapshot(&mut self, id: WindowId) {
         self.redisplay_cache.remove(&id);
+        self.scroll_carried_cache.remove(&id);
     }
 
     /// Resize the frame and window tree to new pixel dimensions.
@@ -3866,6 +3868,7 @@ pub(crate) fn replace_redisplay_cache_for_test(
         .filter(|snapshot| frame.find_window(snapshot.window_id).is_some())
         .map(|snapshot| (snapshot.window_id, std::sync::Arc::new(snapshot)))
         .collect();
+    frame.scroll_carried_cache.clear();
 }
 
 /// Crate-private test convenience: keeps display's own test call sites on

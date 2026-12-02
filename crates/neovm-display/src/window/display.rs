@@ -385,6 +385,13 @@ pub trait WindowDisplayContextExt {
         buffer_id: BufferId,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
+    fn fresh_viewport_or_scroll_carried_snapshot(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn gnu_window_accuracy(
         &self,
         frame_id: FrameId,
@@ -1097,6 +1104,25 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             return None;
         }
         Some(snapshot)
+    }
+
+    fn fresh_viewport_or_scroll_carried_snapshot(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        if let Some(snapshot) = self.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)
+        {
+            return Some(snapshot);
+        }
+        let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
+        let snapshot = self
+            .frame_manager()
+            .get(frame_id)?
+            .shared_scroll_carried_snapshot(window_id)?;
+        let recorded = snapshot.layout_freshness.as_ref()?;
+        recorded.same_viewport_rows(&current).then_some(snapshot)
     }
 }
 

@@ -3729,6 +3729,12 @@ pub struct Frame {
     /// Latest completed layout output used for incremental redisplay and GNU
     /// output bookkeeping. This cache is not renderer-active geometry.
     pub redisplay_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
+    /// Measured viewport snapshot carried forward across consecutive scrolls
+    /// when no redisplay has run between them (burst / key-repeat scrolling).
+    /// Never substitutes for `redisplay_cache` (retained presentation / matrix);
+    /// invalidated automatically by `WindowDisplaySnapshotFreshness` and cleared
+    /// whenever `redisplay_cache` is replaced or removed.
+    pub scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
     /// Exact accepted TTY frame-pool numeric cells, independent of a leaf's
     /// surviving redisplay cache. One frame mutator replaces a fully initialized
     /// Arc only at validated presentation prepare; concurrent readers retain
@@ -6220,6 +6226,30 @@ impl Frame {
         self.redisplay_cache.get(&id).cloned()
     }
 
+    /// Shared handle to the latest scroll-carried viewport snapshot for WINDOW-ID.
+    pub fn shared_scroll_carried_snapshot(
+        &self,
+        id: WindowId,
+    ) -> Option<Arc<WindowDisplaySnapshot>> {
+        self.scroll_carried_cache.get(&id).cloned()
+    }
+
+    /// Update or clear the scroll-carried viewport snapshot for WINDOW-ID.
+    pub fn set_scroll_carried_snapshot(
+        &mut self,
+        id: WindowId,
+        snapshot: Option<Arc<WindowDisplaySnapshot>>,
+    ) {
+        match snapshot {
+            Some(snapshot) => {
+                self.scroll_carried_cache.insert(id, snapshot);
+            }
+            None => {
+                self.scroll_carried_cache.remove(&id);
+            }
+        }
+    }
+
     /// GNU `window_from_coordinates` (src/window.c:1686-1750): the first window
     /// of this frame whose `coordinates_in_window` is not `ON_NOTHING`, with
     /// the part it landed on.
@@ -7573,6 +7603,7 @@ impl Frame {
             last_gui_resize_request_id: None,
             presentation_state: FramePresentationState::default(),
             redisplay_cache: HashMap::default(),
+            scroll_carried_cache: HashMap::default(),
             tty_posn_pool: None,
             tty_posn_pool_can_repartition: false,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
@@ -7734,6 +7765,7 @@ impl Frame {
 
         self.tree.invalidate_display_state();
         self.redisplay_cache.clear();
+        self.scroll_carried_cache.clear();
     }
 
     pub fn live_window_ids_with_minibuffer(&self) -> Vec<WindowId> {

@@ -7347,6 +7347,7 @@ fn screen_line_viewport(
 
 fn scroll_origin(
     eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
     buffer_id: BufferId,
     window_id: WindowId,
     window_start: EmacsBytePos,
@@ -7362,10 +7363,45 @@ fn scroll_origin(
     // `pos-visible-in-window-p` keeps the two in lock-step (it answers nil
     // when noninteractive, matrix-exact or geometric from the CURRENT start
     // otherwise — so queued interactive scrolls still stay monotonic).
-    let point_lisp = match eval.edit.buffers.get(buffer_id) {
-        Some(buf) => buf.emacs_byte_pos_to_lisp_char_pos(point),
+    let (window_start_lisp, point_lisp) = match eval.edit.buffers.get(buffer_id) {
+        Some(buf) => (
+            buf.emacs_byte_pos_to_lisp_char_pos(window_start),
+            buf.emacs_byte_pos_to_lisp_char_pos(point),
+        ),
         None => return Ok(ScrollOrigin::WindowStart(window_start)),
     };
+    if !eval.noninteractive()
+        && point == window_start
+        && body_height > 0
+        && eval
+            .window_display_snapshot_freshness(frame_id, window_id, buffer_id)
+            .is_some_and(|current| {
+                eval.frame_manager().get(frame_id).is_some_and(|frame| {
+                    matches!(
+                        frame.find_window(window_id),
+                        Some(Window::Leaf { vscroll, .. }) if *vscroll == 0
+                    ) && frame
+                        .shared_redisplay_snapshot(window_id)
+                        .and_then(|snap| snap.layout_freshness.clone())
+                        .is_some_and(|recorded| recorded.same_scroll_content(&current))
+                })
+            })
+    {
+        return Ok(ScrollOrigin::WindowStart(window_start));
+    }
+    if !eval.noninteractive()
+        && crate::emacs_core::xdisp::motion::point_visible_in_fresh_or_carried_viewport(
+            eval,
+            frame_id,
+            window_id,
+            buffer_id,
+            window_start_lisp,
+            point_lisp,
+            body_height,
+        )
+    {
+        return Ok(ScrollOrigin::WindowStart(window_start));
+    }
     let visible = crate::emacs_core::xdisp::builtin_pos_visible_in_window_p_ctx(
         eval,
         vec![
@@ -7598,6 +7634,7 @@ fn plan_scroll_by_screen_lines(
 
     let start = scroll_origin(
         eval,
+        fid,
         buffer_id,
         wid,
         window_start,
@@ -7609,6 +7646,7 @@ fn plan_scroll_by_screen_lines(
 
     let pos;
     let mut backward_snapshot: Option<crate::window::WindowDisplaySnapshot> = None;
+    let mut carried_viewport: Option<crate::window::WindowDisplaySnapshot> = None;
     let mut next_point = pt;
     if lines > 0 {
         pos = neovm_edit::emacs_core::indent::screen_line_motion_target(
@@ -7731,7 +7769,7 @@ fn plan_scroll_by_screen_lines(
                 let buf = eval.edit.buffers.get(buffer_id)?;
                 let viewport_start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(window_start);
                 let new_start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos));
-                let (end_lisp, last_vis_lisp) =
+                let (end_lisp, last_vis_lisp, carried_snap) =
                     crate::emacs_core::xdisp::motion::resolve_backward_screen_line_viewport_from_snapshot(
                         eval,
                         fid,
@@ -7741,6 +7779,7 @@ fn plan_scroll_by_screen_lines(
                         viewport_start_lisp,
                         new_start_lisp,
                         visible_height,
+                        body_height,
                     )?;
                 let exclusive_end = buf.lisp_pos_to_emacs_byte_pos(end_lisp);
                 let last_visible = last_vis_lisp.map(|p| buf.lisp_pos_to_emacs_byte_pos(p));
@@ -7751,10 +7790,14 @@ fn plan_scroll_by_screen_lines(
                         buffer_end: EmacsBytePos::new(zv),
                     },
                     last_visible,
+                    carried_snap,
                 ))
             });
         let (viewport, cached_last_visible) = match spliced_viewport {
-            Some((vp, last_vis)) => (vp, last_vis),
+            Some((vp, last_vis, carried_snap)) => {
+                carried_viewport = carried_snap;
+                (vp, last_vis)
+            }
             None => (
                 screen_line_viewport(
                     eval,
@@ -7806,7 +7849,7 @@ fn plan_scroll_by_screen_lines(
     };
     let start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos));
     let point_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(next_point));
-    Ok(Some(ScrollPlan::with_goal(
+    Ok(Some(ScrollPlan::with_goal_and_carried(
         crate::window::WindowScrollUpdate {
             frame: fid,
             window: wid,
@@ -7816,6 +7859,7 @@ fn plan_scroll_by_screen_lines(
             hidden_top_pixels: 0,
         },
         preserved_goal,
+        carried_viewport,
     )))
 }
 

@@ -5405,3 +5405,302 @@ fn offscreen_gui_walk_resolves_face_metrics_handle_once_per_face_run() {
         "offscreen GUI walk rebuilt MetricsCacheKey {key_builds} times across 20 walks (expected <= 200)"
     );
 }
+
+#[test]
+fn scroll_down_gui_burst_carries_spliced_viewport_in_one_walk_per_scroll() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 400)
+                 (insert (format "line %04d: gui burst scroll-down carry-forward payload text\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup gui burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    // Advance 6 pages with redisplay so we start deep in the buffer with a
+    // fresh presentation, then run 6 consecutive scroll-downs with NO redisplay
+    // between them (key-repeat / burst).
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        assert_eq!(
+            calls.len(),
+            1,
+            "GUI burst scroll-down step {step} must perform 1 walk by carrying forward the spliced viewport, got {}: {calls:?}",
+            calls.len()
+        );
+    }
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 burst scroll-down on GUI must return to point-min"
+    );
+}
+
+#[test]
+fn scroll_up_gui_burst_preserve_carries_candidate_viewport_in_one_walk_per_scroll() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position t)
+             (let ((i 1))
+               (while (<= i 400)
+                 (insert (format "line %04d: gui burst scroll-up preserve payload text\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (forward-line 12)
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup gui preserve burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    // 6 consecutive scroll-ups with scroll-preserve-screen-position=t and NO
+    // redisplay between them. Each scroll lays out the new candidate viewport
+    // once and carries it forward so the next scroll avoids re-measuring it.
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil) (last-command 'scroll-up)) (scroll-up nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "GUI burst scroll-up (preserve=t) step {step} must perform <= 1 walk by carrying forward the candidate viewport, got {}: {calls:?}",
+            calls.len()
+        );
+    }
+}
+
+#[test]
+fn scroll_down_tty_burst_carries_spliced_viewport_in_one_walk_per_scroll() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-burst", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 400)
+                 (insert (format "line %04d: tty burst scroll-down carry-forward payload\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup tty burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        assert_eq!(
+            calls.len(),
+            1,
+            "TTY burst scroll-down step {step} must perform 1 walk by carrying forward the spliced viewport, got {}: {calls:?}",
+            calls.len()
+        );
+    }
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 burst scroll-down on tty must return to point-min"
+    );
+}
+
+#[test]
+fn scroll_up_tty_burst_runs_one_walk_per_scroll() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-up-burst", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 400)
+                 (insert (format "line %04d: tty burst scroll-up single-walk payload\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup tty up burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "TTY burst scroll-up step {step} must perform <= 1 walk (no Position query when point == window-start), got {}: {calls:?}",
+            calls.len()
+        );
+    }
+}

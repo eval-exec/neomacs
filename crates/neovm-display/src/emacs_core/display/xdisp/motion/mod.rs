@@ -358,11 +358,17 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
     viewport_start: LispCharPos1,
     new_start: LispCharPos1,
     visible_height: i64,
-) -> Option<(LispCharPos1, Option<LispCharPos1>)> {
+    body_height: i64,
+) -> Option<(
+    LispCharPos1,
+    Option<LispCharPos1>,
+    Option<WindowDisplaySnapshot>,
+)> {
     use crate::window::display::WindowDisplayContextExt;
     use neovm_edit::emacs_core::edit_host::EditHost;
 
     let visible_rows = usize::try_from(visible_height.max(1)).ok()?;
+    let carry_rows = usize::try_from(body_height.max(visible_height).max(1)).ok()?;
     let buffer = eval.edit.buffers.get(buffer_id)?;
     let accessible = buffer.accessible_char_region();
     if eval
@@ -377,7 +383,8 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
     let p0 = back_rows
         .iter()
         .position(|row| row.start_buffer_pos == Some(new_start))?;
-    let mut spliced: Vec<&DisplayRowSnapshot> = Vec::with_capacity(visible_rows + 1);
+    let mut spliced: Vec<(&WindowDisplaySnapshot, &DisplayRowSnapshot)> =
+        Vec::with_capacity(carry_rows + 1);
 
     // First check if the backward snapshot itself already covers `visible_rows + 1`
     // rows from `new_start` (or reaches EOB), which needs no retained splice.
@@ -385,16 +392,41 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
     if self_tail.len() > visible_rows {
         let exclusive_end = self_tail[visible_rows].start_buffer_pos?;
         let last_visible = self_tail[visible_rows - 1].start_buffer_pos;
-        return Some((exclusive_end, last_visible));
+        let carried = (self_tail.len() >= carry_rows
+            || self_tail.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()))
+        .then(|| {
+            let mut y = 0i64;
+            paging::build_spliced_carried_snapshot(
+                window_id,
+                backward_snapshot,
+                self_tail.iter().take(carry_rows).map(|row| {
+                    let top = y;
+                    y = y.saturating_add(row.height.max(1));
+                    (backward_snapshot, *row, top)
+                }),
+            )
+        });
+        return Some((exclusive_end, last_visible, carried));
     }
     if self_tail.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
         let last_visible = self_tail.last().and_then(|row| row.start_buffer_pos);
-        return Some((accessible.end_lisp(), last_visible));
+        let mut y = 0i64;
+        let carried = paging::build_spliced_carried_snapshot(
+            window_id,
+            backward_snapshot,
+            self_tail.iter().take(carry_rows).map(|row| {
+                let top = y;
+                y = y.saturating_add(row.height.max(1));
+                (backward_snapshot, *row, top)
+            }),
+        );
+        return Some((accessible.end_lisp(), last_visible, Some(carried)));
     }
 
     // Otherwise splice `backward_snapshot[new_start .. viewport_start]` with
-    // the fresh retained viewport snapshot at `viewport_start`.
-    let retained = eval.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)?;
+    // the fresh retained or scroll-carried viewport snapshot at `viewport_start`.
+    let retained =
+        eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, buffer_id)?;
     let retained_rows = snapshot_text_rows(&retained);
     let retained_first = *retained_rows.first()?;
     if retained_first.start_buffer_pos != Some(viewport_start) {
@@ -430,19 +462,76 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
         return None;
     }
 
-    spliced.extend_from_slice(&back_rows[p0..p1]);
-    spliced.extend_from_slice(&retained_rows);
+    spliced.extend(
+        back_rows[p0..p1]
+            .iter()
+            .map(|row| (backward_snapshot, *row)),
+    );
+    spliced.extend(retained_rows.iter().map(|row| (&*retained, *row)));
+
+    let make_carried = |items: &[(&WindowDisplaySnapshot, &DisplayRowSnapshot)]| {
+        let mut y = 0i64;
+        paging::build_spliced_carried_snapshot(
+            window_id,
+            &retained,
+            items.iter().take(carry_rows).map(|(snap, row)| {
+                let top = y;
+                y = y.saturating_add(row.height.max(1));
+                (*snap, *row, top)
+            }),
+        )
+    };
 
     if spliced.len() > visible_rows {
-        let exclusive_end = spliced[visible_rows].start_buffer_pos?;
-        let last_visible = spliced[visible_rows - 1].start_buffer_pos;
-        Some((exclusive_end, last_visible))
-    } else if spliced.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
-        let last_visible = spliced.last().and_then(|row| row.start_buffer_pos);
-        Some((accessible.end_lisp(), last_visible))
+        let exclusive_end = spliced[visible_rows].1.start_buffer_pos?;
+        let last_visible = spliced[visible_rows - 1].1.start_buffer_pos;
+        let carried = (spliced.len() >= carry_rows
+            || spliced.last().and_then(|(_, row)| row.end_buffer_pos)
+                == Some(accessible.end_lisp()))
+        .then(|| make_carried(&spliced));
+        Some((exclusive_end, last_visible, carried))
+    } else if spliced.last().and_then(|(_, row)| row.end_buffer_pos) == Some(accessible.end_lisp())
+    {
+        let last_visible = spliced.last().and_then(|(_, row)| row.start_buffer_pos);
+        Some((
+            accessible.end_lisp(),
+            last_visible,
+            Some(make_carried(&spliced)),
+        ))
     } else {
         None
     }
+}
+
+/// Check whether `point` lies inside the first `body_height` rows of a fresh
+/// retained or scroll-carried viewport snapshot starting at `window_start`.
+pub(crate) fn point_visible_in_fresh_or_carried_viewport(
+    eval: &Context,
+    frame_id: FrameId,
+    window_id: WindowId,
+    buffer_id: BufferId,
+    window_start: LispCharPos1,
+    point: LispCharPos1,
+    body_height: i64,
+) -> bool {
+    let Some(snapshot) =
+        eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, buffer_id)
+    else {
+        return false;
+    };
+    let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
+        return false;
+    };
+    let accessible = buffer.accessible_char_region();
+    let max_rows = usize::try_from(body_height.max(1)).unwrap_or(1);
+    let rows: Vec<&DisplayRowSnapshot> = snapshot_text_rows(&snapshot)
+        .into_iter()
+        .take(max_rows)
+        .collect();
+    if rows.first().and_then(|r| r.start_buffer_pos) != Some(window_start) {
+        return false;
+    }
+    snapshot_row_index_for_pos_or_truncated_line(&rows, point, accessible.end_lisp()).is_some()
 }
 
 fn motion_parameters(

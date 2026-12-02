@@ -16,6 +16,10 @@ pub(crate) struct ScrollPlan {
     goal: Option<ScrollGoal>,
     // GNU's partially visible final-row branch adjusts even for contraction.
     adjust_glyph_matrices: bool,
+    /// Complete viewport snapshot starting at `viewport.start` produced while
+    /// planning this scroll, carried forward for burst / key-repeat scrolls
+    /// that arrive before redisplay runs.
+    carried_viewport: Option<WindowDisplaySnapshot>,
 }
 
 impl ScrollPlan {
@@ -24,6 +28,20 @@ impl ScrollPlan {
             viewport,
             goal,
             adjust_glyph_matrices: false,
+            carried_viewport: None,
+        }
+    }
+
+    pub(crate) fn with_goal_and_carried(
+        viewport: WindowScrollUpdate,
+        goal: Option<ScrollGoal>,
+        carried_viewport: Option<WindowDisplaySnapshot>,
+    ) -> Self {
+        Self {
+            viewport,
+            goal,
+            adjust_glyph_matrices: false,
+            carried_viewport,
         }
     }
 }
@@ -34,6 +52,7 @@ impl From<WindowScrollUpdate> for ScrollPlan {
             viewport,
             goal: None,
             adjust_glyph_matrices: false,
+            carried_viewport: None,
         }
     }
 }
@@ -581,8 +600,22 @@ pub(crate) fn commit_scroll_plan<Plan: Into<ScrollPlan>>(
         return Ok(false);
     };
     let plan = plan.into();
+    let frame_id = plan.viewport.frame;
+    let window_id = plan.viewport.window;
+    let buffer_id = plan.viewport.buffer;
     plan.viewport
         .commit_with_matrix_adjustment(eval, plan.adjust_glyph_matrices)?;
+    let carried = plan.carried_viewport.and_then(|mut snapshot| {
+        snapshot.layout_freshness =
+            eval.window_display_snapshot_freshness(frame_id, window_id, buffer_id);
+        snapshot
+            .layout_freshness
+            .is_some()
+            .then(|| Arc::new(snapshot))
+    });
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.set_scroll_carried_snapshot(window_id, carried);
+    }
     eval.scroll_goal = plan.goal;
     Ok(true)
 }
@@ -726,6 +759,7 @@ fn plan_scroll(
         return Ok(Some(ScrollPlan {
             goal: eval.scroll_goal,
             adjust_glyph_matrices: false,
+            carried_viewport: None,
             viewport: WindowScrollUpdate {
                 frame: frame_id,
                 window: window_id,
@@ -749,6 +783,7 @@ fn plan_scroll(
         return Ok(Some(ScrollPlan {
             goal: eval.scroll_goal,
             adjust_glyph_matrices: false,
+            carried_viewport: None,
             viewport: WindowScrollUpdate {
                 frame: frame_id,
                 window: window_id,
@@ -895,7 +930,7 @@ fn plan_scroll(
                 ),
             })
     });
-    let next_point = match resolve_candidate_point_from_spliced_snapshots(
+    let (next_point, carried_viewport) = match resolve_candidate_point_from_spliced_snapshots(
         eval,
         frame_id,
         window_id,
@@ -914,7 +949,7 @@ fn plan_scroll(
         policy.preserve,
         goal,
     ) {
-        Some(next_point) => next_point,
+        Some((next_point, carried)) => (next_point, carried),
         None => {
             let candidate = measurer
                 .pixel_rows(eval, new_start, height)?
@@ -929,7 +964,7 @@ fn plan_scroll(
                     snapshot: &candidate,
                 })
                 .collect();
-            select_candidate_point(
+            let next_point = select_candidate_point(
                 &entries,
                 new_start,
                 height,
@@ -939,12 +974,14 @@ fn plan_scroll(
                 accessible.end_lisp(),
                 policy.preserve,
                 goal,
-            )
+            );
+            (next_point, Some(candidate))
         }
     };
     Ok(Some(ScrollPlan {
         goal,
         adjust_glyph_matrices: false,
+        carried_viewport,
         viewport: WindowScrollUpdate {
             frame: frame_id,
             window: window_id,
@@ -976,6 +1013,7 @@ fn finish_eob_scroll_check(
             return Ok(Some(ScrollPlan {
                 goal: eval.scroll_goal,
                 adjust_glyph_matrices: true,
+                carried_viewport: None,
                 viewport: WindowScrollUpdate {
                     frame: frame_id,
                     window: window_id,
@@ -1007,7 +1045,8 @@ fn fresh_current_viewport_snapshot(
     required_height: i64,
     accessible_end: LispCharPos1,
 ) -> Option<Arc<WindowDisplaySnapshot>> {
-    let snapshot = eval.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)?;
+    let snapshot =
+        eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, buffer_id)?;
     let rows = snapshot_text_rows(&snapshot);
     let first = *rows.first()?;
     let last = *rows.last()?;
@@ -1217,6 +1256,42 @@ fn can_reuse_snapshot_rows_across_start(
             .all(|pair| pair[0].y + pair[0].height == pair[1].y)
 }
 
+pub(super) fn build_spliced_carried_snapshot<'a>(
+    window_id: WindowId,
+    base: &WindowDisplaySnapshot,
+    rows: impl IntoIterator<Item = (&'a WindowDisplaySnapshot, &'a DisplayRowSnapshot, i64)>,
+) -> WindowDisplaySnapshot {
+    let mut spliced_rows = Vec::new();
+    let mut spliced_points = Vec::new();
+    let mut last_eob_motion = base.eob_overlay_motion;
+    for (idx, (source_snap, row, top)) in rows.into_iter().enumerate() {
+        let new_row_idx = idx as i64;
+        let dy = top.saturating_sub(row.y);
+        let mut cloned_row = row.clone();
+        cloned_row.row = new_row_idx;
+        cloned_row.y = top;
+        spliced_rows.push(cloned_row);
+        for mut pt in source_snap.iter_row_points(row.row) {
+            pt.row = new_row_idx;
+            pt.y = pt.y.saturating_add(dy);
+            spliced_points.push(pt);
+        }
+        last_eob_motion = source_snap.eob_overlay_motion;
+    }
+    spliced_points.sort_by_key(|pt| pt.buffer_pos);
+    WindowDisplaySnapshot {
+        window_id,
+        text_area_left_offset: base.text_area_left_offset,
+        points: spliced_points,
+        rows: spliced_rows,
+        eob_overlay_motion: last_eob_motion,
+        line_number_cols: base.line_number_cols,
+        line_number_row_capacity: base.line_number_row_capacity,
+        buffer_modiff: base.buffer_modiff,
+        ..WindowDisplaySnapshot::default()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_candidate_point_from_spliced_snapshots(
     eval: &Context,
@@ -1236,7 +1311,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
     accessible: AccessibleCharRange,
     preserve: PreservePoint,
     goal: Option<ScrollGoal>,
-) -> Option<LispCharPos1> {
+) -> Option<(LispCharPos1, Option<WindowDisplaySnapshot>)> {
     let visual_upper_bound = if new_start < viewport_start {
         rows.last().and_then(|r| r.end_buffer_pos)
     } else {
@@ -1275,16 +1350,19 @@ fn resolve_candidate_point_from_spliced_snapshots(
         {
             return None;
         }
-        return Some(select_candidate_point(
-            &entries,
-            new_start,
-            height,
-            margin,
-            delta,
-            point,
-            accessible.end_lisp(),
-            preserve,
-            goal,
+        return Some((
+            select_candidate_point(
+                &entries,
+                new_start,
+                height,
+                margin,
+                delta,
+                point,
+                accessible.end_lisp(),
+                preserve,
+                goal,
+            ),
+            None,
         ));
     }
 
@@ -1316,16 +1394,24 @@ fn resolve_candidate_point_from_spliced_snapshots(
             })
             .collect();
         if complete {
-            return Some(select_candidate_point(
-                &entries,
-                new_start,
-                height,
-                margin,
-                delta,
-                point,
-                accessible.end_lisp(),
-                preserve,
-                goal,
+            let carried = build_spliced_carried_snapshot(
+                window_id,
+                snapshot,
+                entries.iter().map(|e| (e.snapshot, e.row, e.top)),
+            );
+            return Some((
+                select_candidate_point(
+                    &entries,
+                    new_start,
+                    height,
+                    margin,
+                    delta,
+                    point,
+                    accessible.end_lisp(),
+                    preserve,
+                    goal,
+                ),
+                Some(carried),
             ));
         }
 
@@ -1347,7 +1433,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
             entry.top >= margin && entry.top + entry.row.height <= height - margin
         });
         if point_in_known_visible && preserve != PreservePoint::Always {
-            return Some(point);
+            return Some((point, None));
         }
         // Only decide without measuring the newly exposed bottom strip when
         // `point` cannot possibly land inside that unmeasured strip.
@@ -1370,10 +1456,13 @@ fn resolve_candidate_point_from_spliced_snapshots(
                         && entry.top <= goal_y
                 })
                 .unwrap_or(first);
-            return Some(pick_stop_for_goal_x(target.snapshot, target.row, goal.x));
+            return Some((
+                pick_stop_for_goal_x(target.snapshot, target.row, goal.x),
+                None,
+            ));
         }
         if point < new_start || delta >= 0 {
-            return first.row.start_buffer_pos;
+            return first.row.start_buffer_pos.map(|pos| (pos, None));
         }
         return None;
     }
@@ -1478,16 +1567,24 @@ fn resolve_candidate_point_from_spliced_snapshots(
     {
         return None;
     }
-    Some(select_candidate_point(
-        &entries,
-        new_start,
-        height,
-        margin,
-        delta,
-        point,
-        accessible.end_lisp(),
-        preserve,
-        goal,
+    let carried = build_spliced_carried_snapshot(
+        window_id,
+        snapshot,
+        entries.iter().map(|e| (e.snapshot, e.row, e.top)),
+    );
+    Some((
+        select_candidate_point(
+            &entries,
+            new_start,
+            height,
+            margin,
+            delta,
+            point,
+            accessible.end_lisp(),
+            preserve,
+            goal,
+        ),
+        Some(carried),
     ))
 }
 
