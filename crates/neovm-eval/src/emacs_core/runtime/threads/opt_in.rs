@@ -153,6 +153,52 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
     Ok(Value::bool_val(eval.is_thread_parallel_admitted(id)))
 }
 
+/// `(neomacs-parallel-stats)`: the open parallel era's serial-turn counters
+/// as a plist, or nil when no parallel era is open in this World.
+///
+/// The headline metric of PARALLEL-DEFAULT §3.2. Keys: `:tickets-granted`,
+/// `:ticket-hold-ns-total`, `:ticket-hold-ns-max`, `:ticket-hold-buckets`
+/// (a 7-vector: `<= 10us, <= 100us, <= 1ms, <= 10ms, <= 100ms, <= 1s, > 1s`),
+/// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`, and
+/// `:turn-free-share` (a float, or nil when nothing was dispatched).
+/// Neomacs-only; GNU has no parallel era.
+#[doc(hidden)]
+pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_args("neomacs-parallel-stats", &args, 0)?;
+    let Some(stats) = eval.parallel_turn_stats_snapshot() else {
+        return Ok(Value::NIL);
+    };
+    let count = |n: u64| Value::fixnum(i64::try_from(n).unwrap_or(i64::MAX));
+    let buckets = Value::vector(
+        stats
+            .ticket_hold_buckets
+            .iter()
+            .map(|n| count(*n))
+            .collect(),
+    );
+    let share = stats
+        .turn_free_share()
+        .map_or(Value::NIL, Value::make_float);
+    Ok(Value::list(vec![
+        Value::keyword_by_name(":tickets-granted"),
+        count(stats.tickets_granted),
+        Value::keyword_by_name(":ticket-hold-ns-total"),
+        count(stats.ticket_hold_ns_total),
+        Value::keyword_by_name(":ticket-hold-ns-max"),
+        count(stats.ticket_hold_ns_max),
+        Value::keyword_by_name(":ticket-hold-buckets"),
+        buckets,
+        Value::keyword_by_name(":world-turns-lent"),
+        count(stats.world_turns_lent),
+        Value::keyword_by_name(":owner-local-dispatches"),
+        count(stats.owner_local_dispatches),
+        Value::keyword_by_name(":escapes"),
+        count(stats.escapes),
+        Value::keyword_by_name(":turn-free-share"),
+        share,
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{NMutatorEntryError, admit_parallel};

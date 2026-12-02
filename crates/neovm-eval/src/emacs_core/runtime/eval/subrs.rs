@@ -923,6 +923,11 @@ crate::emacs_core::subr::define_subrs! {
         SubrArity::new(1, Some(1)),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "neomacs-parallel-stats",
+        NativeFn::ContextVec(crate::emacs_core::threads::builtin_neomacs_parallel_stats),
+        SubrArity::new(0, Some(0)),
+    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "thread-join",
         NativeFn::ContextVec(crate::emacs_core::threads::builtin_thread_join),
         SubrArity::new(1, Some(1)),

@@ -274,7 +274,10 @@ pub(crate) use completion::{CompletingThread, CompletionExit, RetiredCompletion}
 // carry `test-support` with `cfg(test)` off, and `test_support::authority`
 // re-exports the OFF direction to them.
 #[doc(hidden)]
-pub use opt_in::{builtin_neomacs_make_parallel_thread, builtin_neomacs_thread_parallel_p};
+pub use opt_in::{
+    builtin_neomacs_make_parallel_thread, builtin_neomacs_parallel_stats,
+    builtin_neomacs_thread_parallel_p,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use opt_in::{
     with_parallel_admission_disabled_for_test, with_parallel_admission_enabled_for_test,

@@ -30,6 +30,7 @@ use super::super::world::{
     Baton, EraWorldHandle, TurnRight, freeze_live_legacy_roots, prepare_reference_free_transfer,
     recover_transferred_source,
 };
+use super::driver_core::{TurnStats, TurnStatsSnapshot};
 use super::keeper_driver::{ChannelPort, Driver, DriverEnd, GroupPort, KeeperMsg};
 use super::owned_source::{
     EraGraceStats, EraGraceStatsSnapshot, KeeperEra, KeeperStartNotice, PreparedEraStart,
@@ -168,6 +169,7 @@ struct SpawnedIdleKeeper {
     ready_rx: mpsc::Receiver<Result<KeeperReadyPayload, KeeperStartNotice>>,
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
+    turn_stats: Arc<TurnStats>,
     pending_spawns: Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
 }
 
@@ -186,6 +188,7 @@ pub(crate) struct LiveEraRuntime {
     saved_observation_placeholder: Option<Box<dyn std::any::Any>>,
     keeper_join: Option<KeeperJoinHandle>,
     driver_drained: Arc<AtomicBool>,
+    turn_stats: Arc<TurnStats>,
     inbox: Option<mpsc::Sender<KeeperMsg>>,
     pending_spawns: Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
     next_owner_id: AtomicU64,
@@ -425,6 +428,7 @@ struct KeeperStarting {
     saved_observation_placeholder: Box<dyn std::any::Any>,
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
+    turn_stats: Arc<TurnStats>,
     world_handle: EraWorldHandle,
 }
 
@@ -435,6 +439,7 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarting {
             saved_observation_placeholder,
             keeper_join,
             driver_drained: _,
+            turn_stats: _,
             world_handle,
         } = self;
         drop(world_handle);
@@ -475,6 +480,7 @@ struct KeeperStarted {
     saved_observation_placeholder: Box<dyn std::any::Any>,
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
+    turn_stats: Arc<TurnStats>,
     inbox: mpsc::Sender<KeeperMsg>,
     nmjit_registry: Arc<NmjitCodeRegistry>,
     grace_stats: Arc<EraGraceStats>,
@@ -489,6 +495,7 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarted {
             saved_observation_placeholder,
             keeper_join,
             driver_drained: _,
+            turn_stats: _,
             inbox,
             nmjit_registry: _,
             grace_stats: _,
@@ -531,6 +538,7 @@ struct EraOpened {
     saved_observation_placeholder: Box<dyn std::any::Any>,
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
+    turn_stats: Arc<TurnStats>,
     inbox: mpsc::Sender<KeeperMsg>,
     nmjit_registry: Arc<NmjitCodeRegistry>,
     grace_stats: Arc<EraGraceStats>,
@@ -543,6 +551,7 @@ impl<'a> OpenPhaseRollback<'a> for EraOpened {
             saved_observation_placeholder,
             keeper_join,
             driver_drained: _,
+            turn_stats: _,
             inbox,
             nmjit_registry: _,
             grace_stats: _,
@@ -595,6 +604,8 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
         let keeper_spawns = Arc::clone(&pending_spawns);
         let driver_drained = Arc::new(AtomicBool::new(false));
         let keeper_drained = Arc::clone(&driver_drained);
+        let turn_stats = Arc::new(TurnStats::default());
+        let keeper_stats = Arc::clone(&turn_stats);
         let (start_tx, start_rx) = mpsc::sync_channel::<PreparedEraStart>(1);
         let (ready_tx, ready_rx) =
             mpsc::sync_channel::<Result<KeeperReadyPayload, KeeperStartNotice>>(1);
@@ -610,7 +621,8 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
                 let outcome = keeper_serve(prepared, |era| {
                     std::thread::scope(|scope| {
                         let (inbox_tx, inbox_rx) = mpsc::channel::<KeeperMsg>();
-                        let mut driver = Driver::new(era, inbox_rx);
+                        let mut driver =
+                            Driver::new(era, inbox_rx).with_turn_stats(Arc::clone(&keeper_stats));
                         #[cfg(test)]
                         {
                             // E7-P D3: test suites use 100ms overdue bound so
@@ -664,6 +676,7 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
             ready_rx,
             keeper_join,
             driver_drained,
+            turn_stats,
             pending_spawns,
         };
         let (open, SoloSurrendered { baton }) = self.into_parts();
@@ -761,6 +774,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
             ready_rx,
             keeper_join,
             driver_drained,
+            turn_stats,
             pending_spawns,
         } = idle_keeper;
         let prepared = PreparedEraStart::from_heap_transfer(transfer);
@@ -788,6 +802,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
                 saved_observation_placeholder,
                 keeper_join,
                 driver_drained,
+                turn_stats,
                 world_handle,
             },
         );
@@ -822,6 +837,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
                 saved_observation_placeholder,
                 keeper_join,
                 driver_drained,
+                turn_stats,
                 world_handle,
             },
         ) = self.into_parts();
@@ -832,6 +848,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
                 saved_observation_placeholder,
                 keeper_join,
                 driver_drained,
+                turn_stats,
                 inbox,
                 nmjit_registry,
                 grace_stats,
@@ -852,6 +869,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                 saved_observation_placeholder,
                 keeper_join,
                 driver_drained,
+                turn_stats,
                 inbox,
                 nmjit_registry,
                 grace_stats,
@@ -869,6 +887,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                         saved_observation_placeholder,
                         keeper_join,
                         driver_drained,
+                        turn_stats,
                         inbox,
                         nmjit_registry,
                         grace_stats,
@@ -885,6 +904,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                         saved_observation_placeholder,
                         keeper_join,
                         driver_drained,
+                        turn_stats,
                         inbox,
                         nmjit_registry,
                         grace_stats,
@@ -1005,6 +1025,7 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
                 saved_observation_placeholder,
                 keeper_join,
                 driver_drained,
+                turn_stats,
                 inbox,
                 nmjit_registry,
                 grace_stats,
@@ -1018,6 +1039,7 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
             saved_observation_placeholder: Some(saved_observation_placeholder),
             keeper_join: Some(keeper_join),
             driver_drained,
+            turn_stats,
             inbox: Some(inbox),
             pending_spawns,
             next_owner_id: AtomicU64::new(1),
@@ -1902,6 +1924,17 @@ impl Context {
 
     /// Whether `thread_id` was admitted to parallel execution via
     /// `neomacs-make-parallel-thread` (readable live and after `thread-join`).
+    /// The open era's serial-turn counters (PARALLEL-DEFAULT §3.2), or
+    /// `None` when no parallel era is open in this World.
+    pub(crate) fn parallel_turn_stats_snapshot(&self) -> Option<TurnStatsSnapshot> {
+        self.green_runtime_ref().as_ref().and_then(|rt| {
+            rt.live_era
+                .borrow()
+                .as_ref()
+                .map(|era| era.turn_stats.snapshot())
+        })
+    }
+
     pub(crate) fn is_thread_parallel_admitted(&self, thread_id: u64) -> bool {
         self.green_runtime_ref()
             .as_ref()

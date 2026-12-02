@@ -80,6 +80,49 @@ fn e6p4_row1_production_admission_on_by_default_admits() {
 /// The fallback arm of the same primitive, kept covered now that production
 /// admission is on: forcing admission off must reproduce the Baton thread and
 /// leave the era closed.
+/// PARALLEL-DEFAULT phase 4 slice 1a: the serial-turn counters. Before any
+/// parallel era `neomacs-parallel-stats` is nil. After one opt-in thread the
+/// era's keeper has granted at least the tickets that thread's body took
+/// (today the whole body runs under ONE ticket, so exactly one grant per
+/// owner body plus any it re-requested across parks), every grant has a
+/// recorded hold, and the owner-side dispatch counters are both 0 with the
+/// share nil: the headline metric's baseline, 0% turn-free.
+#[test]
+fn p4s1a_parallel_stats_report_tickets_and_a_zero_turn_free_baseline() {
+    let mut ctx = green_context(true);
+    assert_eq!(eval_printed(&mut ctx, "(neomacs-parallel-stats)"), "nil");
+    assert_eq!(eval_printed(&mut ctx, ROW1_FORM), "(42 t)");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.tickets_granted >= 1, "{stats:?}");
+    assert_eq!(
+        stats.ticket_hold_buckets.iter().sum::<u64>(),
+        stats.tickets_granted,
+        "every grant lands in one hold bucket: {stats:?}"
+    );
+    assert!(
+        stats.ticket_hold_ns_max <= stats.ticket_hold_ns_total,
+        "{stats:?}"
+    );
+    assert!(
+        stats.world_turns_lent >= 1,
+        "main's turns are lent by the keeper: {stats:?}"
+    );
+    assert_eq!((stats.owner_local_dispatches, stats.escapes), (0, 0));
+    assert_eq!(stats.turn_free_share(), None);
+    let plist = eval_printed(
+        &mut ctx,
+        "(let ((s (neomacs-parallel-stats)))
+           (list (>= (plist-get s :tickets-granted) 1)
+                 (length (plist-get s :ticket-hold-buckets))
+                 (plist-get s :owner-local-dispatches)
+                 (plist-get s :escapes)
+                 (plist-get s :turn-free-share)))",
+    );
+    assert_eq!(plist, "(t 7 0 0 nil)");
+}
+
 #[test]
 fn e6p4_row1b_forced_off_production_falls_back_to_baton() {
     with_parallel_admission_disabled_for_test(|| {

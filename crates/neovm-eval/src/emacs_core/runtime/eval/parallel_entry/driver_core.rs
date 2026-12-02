@@ -525,6 +525,106 @@ pub(crate) struct Driver<'o, O: KeeperOps> {
     /// Test-visible count of `tracing::warn!` stop-overdue emissions (E7-P D3).
     #[cfg(test)]
     overdue_warnings: sync::Arc<sync::atomic::AtomicUsize>,
+    /// The serial-turn counters this driver reports into (PARALLEL-DEFAULT
+    /// §3.2). `None` only in models that do not read them.
+    turn_stats: Option<sync::Arc<TurnStats>>,
+}
+
+/// The serial-turn counters of one era (PARALLEL-DEFAULT r0 §3.2, the
+/// headline metric). Every field is a cold `Relaxed` increment on a path
+/// that already takes a lock or sends a ring message; nothing here is on an
+/// owner-local fast path. The keeper writes the ticket half; owners write
+/// the dispatch half; `neomacs-parallel-stats` reads a snapshot.
+#[derive(Default, Debug)]
+pub(crate) struct TurnStats {
+    /// Serial tickets granted to parallel owners (`serve_owner`).
+    pub(crate) tickets_granted: sync::atomic::AtomicU64,
+    /// Sum of ticket hold times, grant to return, in nanoseconds.
+    pub(crate) ticket_hold_ns_total: sync::atomic::AtomicU64,
+    /// The longest ticket hold, in nanoseconds.
+    pub(crate) ticket_hold_ns_max: sync::atomic::AtomicU64,
+    /// Ticket hold histogram: `<= 10us, <= 100us, <= 1ms, <= 10ms, <= 100ms,
+    /// <= 1s, > 1s`.
+    pub(crate) ticket_hold_buckets: [sync::atomic::AtomicU64; 7],
+    /// World turns lent to the Baton group (`serve_group`).
+    pub(crate) world_turns_lent: sync::atomic::AtomicU64,
+    /// Opcodes and primitive calls an owner ran owner-locally, without a ticket.
+    pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
+    /// Opcodes and primitive calls an owner escaped to a ticket for.
+    pub(crate) escapes: sync::atomic::AtomicU64,
+}
+
+/// One read of [`TurnStats`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(crate) struct TurnStatsSnapshot {
+    pub(crate) tickets_granted: u64,
+    pub(crate) ticket_hold_ns_total: u64,
+    pub(crate) ticket_hold_ns_max: u64,
+    pub(crate) ticket_hold_buckets: [u64; 7],
+    pub(crate) world_turns_lent: u64,
+    pub(crate) owner_local_dispatches: u64,
+    pub(crate) escapes: u64,
+}
+
+impl TurnStats {
+    const BUCKET_UPPER_NS: [u64; 6] = [
+        10_000,
+        100_000,
+        1_000_000,
+        10_000_000,
+        100_000_000,
+        1_000_000_000,
+    ];
+
+    /// Record one ticket held for `hold` (grant to return).
+    pub(crate) fn record_ticket_hold(&self, hold: Duration) {
+        use sync::atomic::Ordering::Relaxed;
+        let ns = u64::try_from(hold.as_nanos()).unwrap_or(u64::MAX);
+        self.tickets_granted.fetch_add(1, Relaxed);
+        self.ticket_hold_ns_total.fetch_add(ns, Relaxed);
+        self.ticket_hold_ns_max.fetch_max(ns, Relaxed);
+        let bucket = Self::BUCKET_UPPER_NS
+            .iter()
+            .position(|upper| ns <= *upper)
+            .unwrap_or(Self::BUCKET_UPPER_NS.len());
+        self.ticket_hold_buckets[bucket].fetch_add(1, Relaxed);
+    }
+
+    /// Record one World turn lent to the Baton group.
+    pub(crate) fn record_world_turn(&self) {
+        self.world_turns_lent
+            .fetch_add(1, sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn snapshot(&self) -> TurnStatsSnapshot {
+        use sync::atomic::Ordering::Relaxed;
+        TurnStatsSnapshot {
+            tickets_granted: self.tickets_granted.load(Relaxed),
+            ticket_hold_ns_total: self.ticket_hold_ns_total.load(Relaxed),
+            ticket_hold_ns_max: self.ticket_hold_ns_max.load(Relaxed),
+            ticket_hold_buckets: [
+                self.ticket_hold_buckets[0].load(Relaxed),
+                self.ticket_hold_buckets[1].load(Relaxed),
+                self.ticket_hold_buckets[2].load(Relaxed),
+                self.ticket_hold_buckets[3].load(Relaxed),
+                self.ticket_hold_buckets[4].load(Relaxed),
+                self.ticket_hold_buckets[5].load(Relaxed),
+                self.ticket_hold_buckets[6].load(Relaxed),
+            ],
+            world_turns_lent: self.world_turns_lent.load(Relaxed),
+            owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
+            escapes: self.escapes.load(Relaxed),
+        }
+    }
+}
+
+impl TurnStatsSnapshot {
+    /// The headline metric: the share of an owner's dispatches that ran
+    /// without a ticket. `None` when nothing was dispatched.
+    pub(crate) fn turn_free_share(&self) -> Option<f64> {
+        let total = self.owner_local_dispatches + self.escapes;
+        (total != 0).then(|| self.owner_local_dispatches as f64 / total as f64)
+    }
 }
 
 impl<'o, O: KeeperOps> Driver<'o, O> {
@@ -546,7 +646,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             publishing_owners: sync::Arc::new(sync::atomic::AtomicUsize::new(0)),
             #[cfg(test)]
             overdue_warnings: sync::Arc::new(sync::atomic::AtomicUsize::new(0)),
+            turn_stats: None,
         }
+    }
+
+    /// Report the serial-turn counters into `stats`.
+    pub(crate) fn with_turn_stats(mut self, stats: sync::Arc<TurnStats>) -> Self {
+        self.turn_stats = Some(stats);
+        self
     }
 
     #[cfg(test)]
@@ -1041,12 +1148,16 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         let (ticket, held) = batch
             .lend(ready)
             .map_err(|CustodyRefused| Breach::Custody)?;
+        let lent_at = sync::Instant::now();
         if self.send(owner, GrantMsg::Grant { ticket, epoch }).is_err() {
             // The bounced message drops the ticket, and `held` drops the
             // stop with the breach.
             return Err(Breach::Unreachable { owner });
         }
         let (returned, end) = self.await_return(owner)?;
+        if let Some(stats) = &self.turn_stats {
+            stats.record_ticket_hold(lent_at.elapsed());
+        }
         let batch = match B::settle(held, returned, grant) {
             Ok(batch) => batch,
             Err(settle) => {
@@ -1107,6 +1218,9 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         let (turn, held) = batch
             .lend_world()
             .map_err(|CustodyRefused| Breach::Custody)?;
+        if let Some(stats) = &self.turn_stats {
+            stats.record_world_turn();
+        }
         // A client already waiting behind the group's grant (or an owner
         // currently publishing in `ChannelPort`) ends the interval at its
         // first switch point (QB2 / E6-P.4 Dekker pair).
