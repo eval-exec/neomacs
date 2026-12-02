@@ -5102,11 +5102,52 @@ fn modify_frame_parameters_width_height_resizes_live_gui_frame() {
             .gui_geometry_hints()
     );
 
+    // GNU Emacs 31.1 (`src/frame.c:929-999, 4135-4148`, `src/xterm.c:28565-28593`,
+    // `src/gtkutil.c:1262-1275`; attested on linux-gtk3 X11 with
+    // `x-wait-for-event-timeout = nil`): sending a resize to a live GUI host
+    // preserves the committed geometry until ConfigureNotify arrives.
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!(frame.width, 800);
+        assert_eq!(frame.height, 600);
+        assert!(frame.pending_gui_resize.is_some());
+    }
+    let pending_params = ev.eval_str_each(
+        "(list (frame-native-width) (frame-native-height) (frame-parameter nil 'width) (frame-parameter nil 'height))",
+    );
+    assert_eq!(
+        pending_params[0].as_ref().expect("pending frame params"),
+        &Value::list(vec![
+            Value::fixnum(800),
+            Value::fixnum(600),
+            Value::fixnum(96),
+            Value::fixnum(37),
+        ])
+    );
+
+    // Once the native host acknowledges with ConfigureNotify (`Resize`), the
+    // requested geometry commits and `pending_gui_resize` clears.
+    ev.apply_resize_input_event(672, 400, 1.0, fid.0, false)
+        .expect("apply ConfigureNotify resize");
+
     let frame = ev.frame_manager().get(fid).expect("frame should exist");
     assert_eq!(frame.width, 672);
     assert_eq!(frame.height, 400);
+    assert!(frame.pending_gui_resize.is_none());
     assert_eq!(frame.parameter("width"), Some(Value::fixnum(80)));
     assert_eq!(frame.parameter("height"), Some(Value::fixnum(25)));
+    let settled_params = ev.eval_str_each(
+        "(list (frame-native-width) (frame-native-height) (frame-parameter nil 'width) (frame-parameter nil 'height))",
+    );
+    assert_eq!(
+        settled_params[0].as_ref().expect("settled frame params"),
+        &Value::list(vec![
+            Value::fixnum(672),
+            Value::fixnum(400),
+            Value::fixnum(80),
+            Value::fixnum(25),
+        ])
+    );
 }
 
 #[test]

@@ -7504,6 +7504,13 @@ fn run_gnu_startup_inner(eval: &mut Context) {
     eval.init_input_system();
 
     let result = neovm_core::emacs_core::keyboard::recursive_edit(eval);
+    // Retract the temporary test host-input receiver before `_input` drops so
+    // post-startup calls that wait on host input (such as synchronous GUI
+    // resize settlement) do not observe a disconnected channel and run
+    // `handle_display_terminal_disconnect()` -> `delete_input_terminal_noelisp`.
+    eval.attach_input_receiver(
+        neovm_core::emacs_core::eval::host_input::HostInputReceiver::default(),
+    );
 
     if let Err(other) = result {
         let last_phase = eval
