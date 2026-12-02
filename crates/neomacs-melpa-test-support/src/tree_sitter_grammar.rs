@@ -1,13 +1,18 @@
-//! Pinned Tree-sitter grammars: explicit prefetch, cache-only test reads.
+//! Pinned Tree-sitter grammars: hash-verified cache with local auto-prefetch.
 //!
 //! A grammar fixture is pinned by repository, full revision, and the SHA-256
 //! of the generated `parser.c` that revision must contain. [`TreeSitterGrammarCase::prefetch`]
-//! (driven by `cargo xtask treesit-grammars`) fetches, hash-verifies, and
-//! builds the grammar through GNU Emacs's native installer; tests then read
-//! the cache through [`TreeSitterGrammarCase::prepare`], which verifies the
-//! marker, the library, and the hash on every use and never touches the
-//! network -- a cold cache is a loud error naming the prefetch command, not a
-//! clone attempt that can flake on a TLS hiccup.
+//! (driven by `cargo xtask treesit-grammars [LANGUAGE...]`) fetches,
+//! hash-verifies, and builds the grammar through GNU Emacs's native installer.
+//! Tests read the cache through [`TreeSitterGrammarCase::prepare`], which
+//! verifies the marker, the library, and the hash on every use:
+//! - In CI (`CI`, `GITHUB_ACTIONS`, or `NEOMACS_TREESIT_CACHE_ONLY`), `prepare`
+//!   is strictly cache-only so shards never touch the network and a cold or
+//!   stale packaged cache fails loudly naming `cargo xtask treesit-grammars`.
+//! - Locally, a missing or stale entry is prefetched automatically through the
+//!   exact same pinned, SHA-256-verified, flock-serialized `prefetch` path so
+//!   developer and lane runs work out of the box without a manual pre-step.
+//!   Tampered bytes always fail loudly.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -287,6 +292,82 @@ fn attempt_pin_prefetch(
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GrammarCachePolicy {
+    CacheOnly,
+    AutoPrefetchMissing,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CachedReadError {
+    MissingOrStale(String),
+    TamperedBytes(String),
+}
+
+impl CachedReadError {
+    fn into_message(self) -> String {
+        match self {
+            Self::MissingOrStale(message) | Self::TamperedBytes(message) => message,
+        }
+    }
+}
+
+fn cache_policy_from_env(
+    ci: Option<&std::ffi::OsStr>,
+    github_actions: Option<&std::ffi::OsStr>,
+    cache_only: Option<&std::ffi::OsStr>,
+) -> GrammarCachePolicy {
+    let is_enabled = |value: Option<&std::ffi::OsStr>| {
+        value.is_some_and(|value| !value.is_empty() && value != "0" && value != "false")
+    };
+    if is_enabled(ci) || is_enabled(github_actions) || is_enabled(cache_only) {
+        GrammarCachePolicy::CacheOnly
+    } else {
+        GrammarCachePolicy::AutoPrefetchMissing
+    }
+}
+
+fn current_cache_policy() -> GrammarCachePolicy {
+    cache_policy_from_env(
+        std::env::var_os("CI").as_deref(),
+        std::env::var_os("GITHUB_ACTIONS").as_deref(),
+        std::env::var_os("NEOMACS_TREESIT_CACHE_ONLY").as_deref(),
+    )
+}
+
+fn prepare_pinned_tree_sitter_grammar(source: GrammarSourceSpec<'_>) -> Result<PathBuf, String> {
+    let cache_root = neomacs_infra::melpa_cache_root();
+    prepare_pinned_tree_sitter_grammar_with(&cache_root, source, current_cache_policy(), |source| {
+        let gnu = EmacsRuntime::try_gnu_emacs()?;
+        prefetch_cached_tree_sitter_grammar_with_source_directory(
+            &gnu,
+            source.language,
+            source.repository,
+            source.revision,
+            source.source_directory,
+            source.source_sha256,
+        )
+    })
+}
+
+fn prepare_pinned_tree_sitter_grammar_with(
+    cache_root: &Path,
+    source: GrammarSourceSpec<'_>,
+    policy: GrammarCachePolicy,
+    prefetch: impl FnOnce(GrammarSourceSpec<'_>) -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    match read_cached_tree_sitter_grammar_in(cache_root, source) {
+        Ok(directory) => Ok(directory),
+        Err(CachedReadError::TamperedBytes(message)) => Err(message),
+        Err(CachedReadError::MissingOrStale(missing_message)) => match policy {
+            GrammarCachePolicy::CacheOnly => Err(missing_message),
+            GrammarCachePolicy::AutoPrefetchMissing => prefetch(source).map_err(|prefetch_error| {
+                format!("{missing_message}\nlocal auto-prefetch failed: {prefetch_error}")
+            }),
+        },
+    }
+}
+
 /// Read an already-prefetched grammar and verify its pin.
 ///
 /// This cache-only path checks the ready marker, the built library, and the
@@ -324,21 +405,31 @@ pub(crate) fn cached_tree_sitter_grammar_in(
         source_directory,
         source_sha256,
     };
+    read_cached_tree_sitter_grammar_in(cache_root, source).map_err(CachedReadError::into_message)
+}
+
+fn read_cached_tree_sitter_grammar_in(
+    cache_root: &Path,
+    source: GrammarSourceSpec<'_>,
+) -> Result<PathBuf, CachedReadError> {
     let paths = GrammarCachePaths::below(cache_root, source);
     let entry_present = grammar_library_exists(&paths.grammar_directory, source.language)
         && marker_names_this_pin(&paths, source);
     if !entry_present {
-        return Err(format!(
-            "pinned Tree-sitter grammar cache entry for `{language}` at revision {revision} is \
-             missing or stale below {}; run `cargo xtask treesit-grammars` to prefetch it",
-            neomacs_infra::melpa_cache_root().display()
-        ));
+        return Err(CachedReadError::MissingOrStale(format!(
+            "pinned Tree-sitter grammar cache entry for `{}` at revision {} is \
+             missing or stale below {}; run `cargo xtask treesit-grammars {}` (or `cargo xtask treesit-grammars`) to prefetch it",
+            source.language,
+            source.revision,
+            cache_root.display(),
+            source.language,
+        )));
     }
     // The entry claims to be this pin; hold it to the pin's bytes. A hash
     // mismatch means the cache holds different content than the pin
     // describes -- a louder diagnosis than "missing", and one a bare
     // re-prefetch will heal by removing the stale entry first.
-    verify_parser_source_hash(source, &paths)?;
+    verify_parser_source_hash(source, &paths).map_err(CachedReadError::TamperedBytes)?;
     Ok(paths.grammar_directory)
 }
 

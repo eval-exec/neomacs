@@ -1,5 +1,6 @@
 use crate::tree_sitter_grammar::{
-    GrammarCachePaths, GrammarSourceSpec, cached_tree_sitter_grammar_in,
+    GrammarCachePaths, GrammarCachePolicy, GrammarSourceSpec, cache_policy_from_env,
+    cached_tree_sitter_grammar_in, prepare_pinned_tree_sitter_grammar_with,
 };
 use crate::{EmacsRuntime, prefetch_cached_tree_sitter_grammar};
 use std::fs;
@@ -169,4 +170,98 @@ fn cached_read_rejects_a_marker_from_another_revision() {
     .expect_err("a marker naming another revision does not satisfy this pin");
 
     assert!(error.contains("cargo xtask treesit-grammars"));
+}
+
+#[test]
+fn cache_policy_is_cache_only_in_ci_and_auto_prefetch_locally() {
+    use std::ffi::OsStr;
+
+    assert_eq!(
+        cache_policy_from_env(None, None, None),
+        GrammarCachePolicy::AutoPrefetchMissing
+    );
+    assert_eq!(
+        cache_policy_from_env(
+            Some(OsStr::new("0")),
+            Some(OsStr::new("false")),
+            Some(OsStr::new("")),
+        ),
+        GrammarCachePolicy::AutoPrefetchMissing
+    );
+    assert_eq!(
+        cache_policy_from_env(Some(OsStr::new("true")), None, None),
+        GrammarCachePolicy::CacheOnly
+    );
+    assert_eq!(
+        cache_policy_from_env(None, Some(OsStr::new("true")), None),
+        GrammarCachePolicy::CacheOnly
+    );
+    assert_eq!(
+        cache_policy_from_env(None, None, Some(OsStr::new("1"))),
+        GrammarCachePolicy::CacheOnly
+    );
+}
+
+#[test]
+fn prepare_auto_prefetches_only_when_local_and_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let pinned = "int main(void) { return 0; }\n";
+    let sha = neomacs_infra::inventory::sha256_hex(pinned.as_bytes());
+    let source = spec(
+        "fixture",
+        "12fe553fdaaa7449f764bc876fd777704d4fb752",
+        None,
+        &sha,
+    );
+
+    // Cache-only mode refuses a cold cache without invoking prefetch.
+    let mut called = false;
+    let err = prepare_pinned_tree_sitter_grammar_with(
+        root.path(),
+        source,
+        GrammarCachePolicy::CacheOnly,
+        |_| {
+            called = true;
+            unreachable!("cache-only mode must not call prefetch")
+        },
+    )
+    .expect_err("cache-only mode must fail on a cold cache");
+    assert!(!called);
+    assert!(err.contains("cargo xtask treesit-grammars fixture"));
+
+    // Local mode invokes prefetch on a miss and populates the verified cache.
+    let directory = prepare_pinned_tree_sitter_grammar_with(
+        root.path(),
+        source,
+        GrammarCachePolicy::AutoPrefetchMissing,
+        |missing| {
+            called = true;
+            prime_cache_entry(root.path(), missing, pinned);
+            Ok(GrammarCachePaths::below(root.path(), missing).grammar_directory)
+        },
+    )
+    .expect("local mode should auto-prefetch missing entry");
+    assert!(called);
+    assert!(directory.ends_with(".emacs.d/tree-sitter"));
+
+    // Once primed, local mode reads the verified cache without calling prefetch.
+    let cached = prepare_pinned_tree_sitter_grammar_with(
+        root.path(),
+        source,
+        GrammarCachePolicy::AutoPrefetchMissing,
+        |_| unreachable!("warm cache must not invoke prefetch"),
+    )
+    .expect("warm cache hit");
+    assert_eq!(cached, directory);
+
+    // Tampered bytes always fail loudly even in local auto-prefetch mode.
+    prime_cache_entry(root.path(), source, "int main(void) { return 1; }\n");
+    let tampered = prepare_pinned_tree_sitter_grammar_with(
+        root.path(),
+        source,
+        GrammarCachePolicy::AutoPrefetchMissing,
+        |_| unreachable!("tampered bytes must fail loudly instead of auto-prefetching"),
+    )
+    .expect_err("tampered bytes must fail");
+    assert!(tampered.contains("SHA-256"));
 }

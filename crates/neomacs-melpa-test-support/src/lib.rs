@@ -483,6 +483,14 @@ impl EmacsRuntime {
         runtime
     }
 
+    /// Fallible version of [`Self::gnu_emacs`].
+    pub fn try_gnu_emacs() -> Result<Self, String> {
+        let oracle = neomacs_test_oracle::gnu::try_gnu_oracle().map_err(str::to_owned)?;
+        let mut runtime = Self::new("gnu-emacs", oracle.executable_path());
+        runtime.reference = Some(oracle.reference().clone());
+        Ok(runtime)
+    }
+
     /// What this runtime was attested to be, when it is GNU and was checked.
     ///
     /// This is what a published melpa or TUI number carries, the way ledger 210

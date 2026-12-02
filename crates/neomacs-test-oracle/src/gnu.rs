@@ -78,14 +78,23 @@ impl GnuOracle {
     }
 }
 
+/// Fallible version of [`gnu_oracle`]: resolves the pinned GNU Emacs once per
+/// process and returns the diagnostic error instead of panicking.
+pub fn try_gnu_oracle() -> Result<&'static GnuOracle, &'static str> {
+    static ORACLE: OnceLock<Result<GnuOracle, String>> = OnceLock::new();
+    ORACLE
+        .get_or_init(GnuOracle::try_resolve)
+        .as_ref()
+        .map_err(String::as_str)
+}
+
 /// Resolve the pinned GNU Emacs once per process, failing loudly.
 ///
 /// Attestation runs the candidate once (`--batch --quick`) and reads the dump
 /// header, so the result is cached.  Nextest gives each test its own process;
 /// a libtest process reuses one attestation for its whole test set.
 pub fn gnu_oracle() -> &'static GnuOracle {
-    static ORACLE: OnceLock<Result<GnuOracle, String>> = OnceLock::new();
-    match ORACLE.get_or_init(GnuOracle::try_resolve) {
+    match try_gnu_oracle() {
         Ok(oracle) => oracle,
         // Panic on every call, not just the first: a test runner that catches
         // one test's panic must still fail the next test that needs GNU.

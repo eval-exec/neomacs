@@ -40,17 +40,12 @@ impl TreeSitterGrammarCase {
 
     /// Read this grammar from the shared cache, verifying the pin.
     ///
-    /// Cache-only: no network, no git, no editor subprocess. A cold or stale
-    /// cache is an error naming `cargo xtask treesit-grammars`, which
-    /// prefetches through [`TreeSitterGrammarCase::prefetch`].
+    /// In CI (`CI`, `GITHUB_ACTIONS`, or `NEOMACS_TREESIT_CACHE_ONLY`), this is
+    /// strictly cache-only and fails loudly naming `cargo xtask treesit-grammars`.
+    /// Locally, a missing or stale entry is prefetched automatically through
+    /// [`TreeSitterGrammarCase::prefetch`].
     pub fn prepare(self) -> Result<PathBuf, String> {
-        let source = self.source();
-        super::cached_tree_sitter_grammar(
-            source.language,
-            source.revision,
-            source.source_directory,
-            source.source_sha256,
-        )
+        super::prepare_pinned_tree_sitter_grammar(self.source())
     }
 
     /// Fetch, hash-verify, and build this grammar into the shared cache.
@@ -97,13 +92,17 @@ pub struct ExtraTreeSitterGrammarPin {
 
 impl ExtraTreeSitterGrammarPin {
     /// Read this grammar from the shared cache, verifying the pin.
+    ///
+    /// Cache-only in CI; locally auto-prefetches a missing or stale entry
+    /// through [`ExtraTreeSitterGrammarPin::prefetch`].
     pub fn prepare(&self) -> Result<PathBuf, String> {
-        super::cached_tree_sitter_grammar(
-            self.language,
-            self.revision,
-            self.source_directory,
-            self.source_sha256,
-        )
+        super::prepare_pinned_tree_sitter_grammar(super::GrammarSourceSpec {
+            language: self.language,
+            repository: self.repository,
+            revision: self.revision,
+            source_directory: self.source_directory,
+            source_sha256: self.source_sha256,
+        })
     }
 
     /// Fetch, hash-verify, and build this grammar into the shared cache.
