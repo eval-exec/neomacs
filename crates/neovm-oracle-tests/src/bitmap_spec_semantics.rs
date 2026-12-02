@@ -32,6 +32,21 @@ fn oracle_prop_bitmap_spec_p_checks_file_names_and_bitmap_sizes() {
 }
 
 #[test]
+fn oracle_prop_bitmap_spec_p_pins_the_int_max_bound_on_width() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // `RANGED_FIXNUMP (1, width, INT_MAX)`: a 2^28-byte DATA holds one row of
+    // INT_MAX columns ((2^31 - 1 + 7) / 8 bytes) and of 2^31 columns (2^28
+    // bytes), so only the range check rejects a fixnum just above INT_MAX.
+    let form = r#"(let ((data (make-string (ash 1 28) ?a)))
+      (list (bitmap-spec-p (list #x7fffffff 1 data))
+            (bitmap-spec-p (list #x80000000 1 data))
+            (bitmap-spec-p (list #xffffffff 1 data))))"#;
+    let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_set_face_attribute_rejects_invalid_stipple() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
