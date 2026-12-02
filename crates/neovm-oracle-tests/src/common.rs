@@ -891,12 +891,11 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                             (when (file-directory-p dir)
                               (push dir extra-load-path))))
                         (setq load-path (append (nreverse extra-load-path) load-path))))
-                    (dolist (file load-files)
-                      (load file nil t nil t))
                     ;; A pre-warmed Org zygote inherits preloaded Org state from
                     ;; its parent. Refresh per-child paths derived from `TMPDIR`
                     ;; and `HOME` (`org-persist-directory`, `org-id-locations-file`)
-                    ;; inside this child's own sandbox before evaluating the form.
+                    ;; before any `load-files` run so explicit load files keep
+                    ;; whatever values they configure.
                     (when (featurep 'org)
                       (let ((sandbox-tmpdir (getenv "TMPDIR")))
                         (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
@@ -913,6 +912,8 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                                  (boundp 'org-id-locations-file))
                         (setq org-id-locations-file
                               (locate-user-emacs-file ".org-id-locations"))))
+                    (dolist (file load-files)
+                      (load file nil t nil t))
                     (with-current-buffer source-buf
                       (insert-file-contents form-file)
                       (goto-char (point-min)))
@@ -970,8 +971,6 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                               (when (file-directory-p dir)
                                 (push dir extra-load-path))))
                           (setq load-path (append (nreverse extra-load-path) load-path))))
-                      (dolist (file load-files)
-                        (load file nil t nil t))
                       (when (featurep 'org)
                         (let ((sandbox-tmpdir (getenv "TMPDIR")))
                           (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
@@ -988,6 +987,8 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                                    (boundp 'org-id-locations-file))
                           (setq org-id-locations-file
                                 (locate-user-emacs-file ".org-id-locations"))))
+                      (dolist (file load-files)
+                        (load file nil t nil t))
                       (with-current-buffer source-buf
                         (insert-file-contents form-file)
                         (goto-char (point-min)))

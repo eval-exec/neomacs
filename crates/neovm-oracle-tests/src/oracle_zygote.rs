@@ -624,9 +624,16 @@ mod unix_impl {
         endpoint.managed_dir && failure_marker_path_for(&endpoint.path).exists()
     }
 
+    fn has_nextest_run_id() -> bool {
+        std::env::var_os("NEXTEST_RUN_ID").is_some_and(|v| !v.is_empty())
+    }
+
     fn record_profile_startup_failure(endpoint: &ZygoteEndpoint, profile: ZygoteProfile) {
         mark_profile_unavailable(profile);
-        if endpoint.managed_dir {
+        // Only persist cross-process markers when scoped to a unique
+        // `NEXTEST_RUN_ID` so ad-hoc manual runs (`run_id == "manual"`) do not
+        // poison subsequent manual invocations.
+        if endpoint.managed_dir && has_nextest_run_id() {
             let _ = fs::write(failure_marker_path_for(&endpoint.path), b"");
         }
     }
@@ -860,7 +867,9 @@ mod unix_impl {
 
         let _ = child.kill();
         let _ = child.wait();
-        record_profile_startup_failure(endpoint, profile);
+        // A startup timeout can be transient under heavy host load; latch only
+        // in this process instead of writing a cross-process failure marker.
+        mark_profile_unavailable(profile);
         Err(format!(
             "timed out waiting for neomacs zygote ({}) socket {}",
             profile.socket_tag(),
