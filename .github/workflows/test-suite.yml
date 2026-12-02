@@ -38,9 +38,17 @@ on:
   schedule:
     - cron: "17 5 * * 0"
 
+# A run on main is never cancelled and never queued behind another run: every
+# push, schedule and dispatch there gets a group of its own (run_id). With one
+# group per ref the next push cancelled the run in progress, so the slow macOS
+# jobs almost never finished on main and a regression there went unseen.
+# cancel-in-progress: false on that shared group would not fix it: GitHub
+# keeps one pending run per group and drops the ones in between.
+# Every other ref (a pull request's merge ref, a dispatched branch) keeps one
+# group per ref, and a newer run cancels the superseded one.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -1289,6 +1297,22 @@ jobs:
       # primary font's .notdef advance (8.428711 px for every CJK scalar).
       - name: Install display test fonts
         run: scripts/ci/setup-linux.sh fonts
+      # monitor_mm_tests::x11_monitor_mm_query_reads_real_xvfb_physical_dimensions
+      # owns a private X server through neomacs_infra::display::
+      # start_xvfb_with_dpi, which spawns three programs: xauth writes the
+      # session cookie, Xvfb is the server, and xdpyinfo is the readiness
+      # probe. The build and fonts profiles install none of them (only the
+      # ecosystem profile does). The runner image happens to carry xvfb and
+      # xauth but not x11-utils, so the row died spawning xdpyinfo with
+      # ENOENT. All three are named so the job does not depend on what the
+      # image preinstalls; xauth is only a Recommends of xvfb.
+      - name: Install the private X server for the monitor geometry test
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils
+          for program in Xvfb xauth xdpyinfo; do
+            command -v "$program"
+          done
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:

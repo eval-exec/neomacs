@@ -17,6 +17,9 @@ on:
       - .github/workflows/labels.yml
   workflow_dispatch:
 
+# Unlike the test workflows, a superseded sync on main IS cancelled: the
+# newest labels.yml is the only one worth applying, and two syncs running
+# side by side could finish out of order and leave the older taxonomy.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

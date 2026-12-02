@@ -6,9 +6,12 @@ on:
 permissions:
   contents: read
 
+# A run on main is never cancelled and never queued behind another run (a
+# group of its own per run); on any other ref a newer run cancels the
+# superseded one. test-suite.yml's concurrency note has the reasons.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build-and-test:

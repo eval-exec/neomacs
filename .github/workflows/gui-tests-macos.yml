@@ -41,9 +41,12 @@ on:
 permissions:
   contents: read
 
+# A run on main is never cancelled and never queued behind another run (a
+# group of its own per run); on any other ref a newer run cancels the
+# superseded one. test-suite.yml's concurrency note has the reasons.
 concurrency:
-  group: gui-tests-macos-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: gui-tests-macos-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   neomacs-gui-tests-macos:
