@@ -1012,7 +1012,7 @@ pub(super) const ROUTE_HAZARD_TEXT_PROPS: [WellKnown; 2] =
 /// parses to display text composes — the row refuses; a prop the predicate
 /// rejects renders its chars literally through the ordinary text run and
 /// stays routable. Refusal here is deliberately extent-agnostic (the
-/// pipeline additionally requires the composition to fit inside the run and
+/// pipeline additionally checks the composition's own property extent and
 /// walk bounds); refusing the superset is always safe.
 pub(super) fn routed_composition_prop_replaces<B: LayoutBufferView>(
     buffer: &B,

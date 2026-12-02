@@ -968,6 +968,20 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         );
     }
 
+    /// A composition follows its own property range across ordinary face
+    /// changes. Check that range so an interior or truncated property cannot
+    /// consume neighboring source characters.
+    fn composition_covers(&self, start: CharPos0, end: CharPos0, context_end: CharPos0) -> bool {
+        let span = EmacsByteRange::new(self.byte_pos(start), self.byte_pos(end));
+        let bounds = EmacsByteRange::new(
+            self.buffer.layout_point_min_emacs_byte_pos(),
+            self.byte_pos(context_end),
+        );
+        self.composition_property
+            .effective_text_extent_at(self.buffer, span.start(), bounds)
+            == Some(span)
+    }
+
     fn next_text_item_with_layout(
         &mut self,
         start: CharPos0,
@@ -985,13 +999,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 .and_then(composition_display_text_for_property)
         {
             let end = start.add_len(CharLen::new(composition.char_len()));
-            if end
-                <= self
-                    .buffer
-                    .layout_measurement_context_end()
-                    .unwrap_or(self.end)
-                && (end <= property_end || property_end == self.end)
-            {
+            let context_end = self
+                .buffer
+                .layout_measurement_context_end()
+                .unwrap_or(self.end);
+            if end <= context_end && self.composition_covers(start, end, context_end) {
                 self.char_pos = end;
                 return Some(
                     self.bind_box_run_topology(

@@ -4414,3 +4414,64 @@ fn rooted_lisp_string_frame_keeps_detached_face_operands_through_callback_gc() {
     // Only counts are queried after release; never inspect the reclaimed
     // source, old plist heads, face vectors, or payload strings.
 }
+
+#[test]
+fn explicit_composition_crosses_inner_fontification_boundaries() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let id = eval.buffer_manager().current_buffer().unwrap().id();
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+        buffer.insert("\\mathbb{E} tail");
+        buffer.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(10)),
+            Value::symbol("composition"),
+            Value::list(vec![
+                Value::fixnum(0),
+                Value::fixnum(10),
+                Value::vector(vec![Value::fixnum('𝔼' as i64)]),
+            ]),
+        );
+        buffer.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(7), EmacsBytePos::new(8)),
+            Value::symbol("face"),
+            Value::symbol("bold"),
+        );
+    }
+    let collect_from = |eval: &neovm_core::emacs_core::eval::Context, start| {
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
+        let mut source = BufferTextSourceCursor::new(
+            id,
+            &snapshot,
+            start,
+            buffer.total_char_end_pos(),
+            RenderFaceRef::FaceId(FaceId::new(3)),
+        );
+        collect_items(&mut source)
+    };
+    let items = collect_from(&eval, CharPos0::ZERO);
+    assert_eq!(item_texts(&items), ["𝔼", " tail"]);
+    assert_eq!(
+        items[0].span.end,
+        DisplaySourcePosition::buffer(id, CharPos0::new(10), EmacsBytePos::new(10))
+    );
+    assert_eq!(
+        item_texts(&collect_from(&eval, CharPos0::new(1))).concat(),
+        "mathbb{E} tail",
+    );
+
+    // A property that stops before the declared composition length is not
+    // permission to substitute or consume the rest of the source.
+    eval.buffer_manager_mut()
+        .get_mut(id)
+        .unwrap()
+        .text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(9), EmacsBytePos::new(10)),
+            Value::symbol("composition"),
+            Value::NIL,
+        );
+    assert_eq!(
+        item_texts(&collect_from(&eval, CharPos0::ZERO)).concat(),
+        "\\mathbb{E} tail",
+    );
+}
