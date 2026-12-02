@@ -32,7 +32,7 @@ pub(crate) mod effective;
 pub(crate) mod engine;
 #[doc(hidden)]
 pub mod frames;
-#[allow(dead_code)] // Harness-only until E6-P wires the executor.
+pub(crate) mod owner_ports;
 pub(crate) mod vm;
 
 #[cfg(test)]

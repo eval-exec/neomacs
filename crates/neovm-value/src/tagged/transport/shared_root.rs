@@ -111,6 +111,16 @@ impl SharedRoot {
         Self::in_heap(heap.heap_identity(), value)
     }
 
+    /// [`Self::new`] for a caller that holds the heap's identity but not a
+    /// reference to the heap: an owner publishing its `FrameArena` between
+    /// serial tickets, whose Context (and heap view) is detached.
+    ///
+    /// # Safety
+    /// Exactly [`Self::new`]'s requirements, stated for `heap`'s identity.
+    pub unsafe fn in_heap_identity(heap: HeapIdentity, value: TaggedValue) -> Self {
+        Self::in_heap(heap, value)
+    }
+
     /// Share `value` from the heap installed on this thread, for callers
     /// that reach their heap only through the thread's installed view.
     ///

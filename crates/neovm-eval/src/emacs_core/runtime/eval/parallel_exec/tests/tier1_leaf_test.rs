@@ -65,6 +65,7 @@ struct NoEscape;
 impl VmEscape for NoEscape {
     fn escape(
         &mut self,
+        _ctx: &mut Context,
         request: VmEscapeRequest,
         _arena: &FrameArena,
         _plain: &mut dyn PlainAccess,
@@ -74,6 +75,7 @@ impl VmEscape for NoEscape {
 
     fn unwind(
         &mut self,
+        _ctx: &mut Context,
         _request: VmEscapeRequest,
         _arena: &FrameArena,
         _plain: &mut dyn PlainAccess,

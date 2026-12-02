@@ -14,6 +14,7 @@
 
 use super::super::owner_bindings::OwnerRecordId;
 use neovm_value::intern::SymId;
+use neovm_value::tagged::gc::HeapIdentity;
 use neovm_value::tagged::gc::{
     OwnerAllocRegion, OwnerEraReserve, OwnerRegionRefund, RendezvousError, ReserveError, TaggedHeap,
 };
@@ -1911,13 +1912,14 @@ impl ArenaScan {
     }
 }
 
-fn admit_shared(heap: &TaggedHeap, values: &[Value], out: &mut Vec<SharedRoot>) {
+fn admit_shared(heap: HeapIdentity, values: &[Value], out: &mut Vec<SharedRoot>) {
     for value in values {
-        // SAFETY: `SharedRoot::new` requires a mutator of `heap`, a live
-        // value whose traced objects belong to that heap, and reachability
-        // until registration completes. The caller is that mutator, and the
-        // arena still holds `value` until this function returns.
-        out.push(unsafe { SharedRoot::new(heap, *value) });
+        // SAFETY: `SharedRoot::in_heap_identity` requires a mutator of `heap`,
+        // a live value whose traced objects belong to that heap, and
+        // reachability until registration completes. The caller is that
+        // mutator, and the arena still holds `value` until this function
+        // returns.
+        out.push(unsafe { SharedRoot::in_heap_identity(heap, *value) });
     }
 }
 
@@ -1925,6 +1927,19 @@ impl OwnerScanJoin for FrameArena {
     fn publish_scan(
         &self,
         heap: &TaggedHeap,
+        out: &mut Vec<SharedRoot>,
+    ) -> Result<(), RendezvousError> {
+        self.publish_scan_in(heap.heap_identity(), out)
+    }
+}
+
+impl FrameArena {
+    /// [`OwnerScanJoin::publish_scan`] for a caller that holds the heap's
+    /// identity but no reference to the heap: a parallel owner between serial
+    /// tickets, whose Context is detached. The scan is the same.
+    pub(crate) fn publish_scan_in(
+        &self,
+        heap: HeapIdentity,
         out: &mut Vec<SharedRoot>,
     ) -> Result<(), RendezvousError> {
         // An open book is not a stop publication. Closing happens only in

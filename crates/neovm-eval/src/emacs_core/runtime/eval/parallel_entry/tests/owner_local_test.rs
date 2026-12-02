@@ -1,0 +1,422 @@
+//! PARALLEL-DEFAULT phase 4 slice 1b: an admitted byte-code thread function
+//! runs owner-locally between serial tickets (`owner_local.rs`,
+//! `owner_ports.rs`).
+//!
+//! The byte strings are GNU-shaped bytecode as `byte-compile` emits it at
+//! `lexical-binding: t` (dumped from the Neomacs binary; the opcodes are
+//! GNU's, bytecode.c), hand-assembled here through `make-byte-code` so the
+//! rows do not depend on `bytecomp` being loaded in the unit runtime.
+
+use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+use crate::emacs_core::eval::{Context, ThreadingMode};
+use crate::emacs_core::print::print_value;
+
+fn green_context() -> Context {
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    // SAFETY: fresh serial test fixture before any concurrent activity.
+    unsafe {
+        neovm_value::test_support::authority::set_generational_enabled_for_test(
+            &mut ctx.tagged_heap,
+            true,
+        );
+    }
+    ctx.setup_thread_locals();
+    ctx.start_green_threads()
+        .expect("start Green threads on Main");
+    ctx
+}
+
+fn eval_printed(ctx: &mut Context, src: &str) -> String {
+    let val = ctx
+        .eval_str(src)
+        .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
+    print_value(&val)
+}
+
+/// `(p4-bc ARGLIST BYTES CONSTS DEPTH)` and the byte-compiled bodies the
+/// rows share. Every function below is Scalar/Arith/Call/Return only, so the
+/// admission takes it, except `p4-loop-logand` whose `logand` is a subr call
+/// that escapes once per iteration.
+const PRELUDE: &str = r#"(progn
+  (fset 'p4-bc (lambda (arglist bytes consts depth)
+                 (make-byte-code arglist (apply #'unibyte-string bytes) consts depth)))
+  ;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (% i 256))) (setq i (1+ i))) acc))
+  (fset 'p4-loop-rem (p4-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6))
+  ;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (logand i 255))) (setq i (1+ i))) acc))
+  (fset 'p4-loop-logand (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 logand 255] 7))
+  ;; (lambda (n) (if (= n 0) 0 (1+ (p4-rec (1- n)))))
+  (fset 'p4-rec (p4-bc 257 '(137 192 85 131 8 0 192 135 193 1 83 33 84 135) [0 p4-rec] 3))
+  ;; (lambda () (let ((i 0)) (while t (setq i (1+ i)))))
+  (fset 'p4-spin (p4-bc 0 '(192 84 130 1 0) [0] 2))
+  ;; (lambda (n) (let ((i 0)) (while (< i n) (setq i (1+ i))) "p4-kept"))
+  (fset 'p4-const-string (p4-bc 257 '(192 137 2 87 131 11 0 84 130 1 0 193 135) [0 "p4-kept"] 4))
+  (fset 'p4-add (p4-bc 514 '(1 1 92 135) [] 4))
+  (fset 'p4-sub (p4-bc 514 '(1 1 90 135) [] 4))
+  (fset 'p4-mul (p4-bc 514 '(1 1 95 135) [] 4))
+  (fset 'p4-div (p4-bc 514 '(1 1 165 135) [] 4))
+  (fset 'p4-rem (p4-bc 514 '(1 1 166 135) [] 4))
+  (fset 'p4-neg (p4-bc 257 '(91 135) [] 2))
+  (fset 'p4-max (p4-bc 514 '(1 1 93 135) [] 4))
+  (fset 'p4-min (p4-bc 514 '(1 1 94 135) [] 4))
+  (fset 'p4-lt (p4-bc 514 '(1 1 87 135) [] 4))
+  (fset 'p4-numeq (p4-bc 514 '(1 1 85 135) [] 4))
+  (fset 'p4-add1 (p4-bc 257 '(84 135) [] 2))
+  (fset 'p4-sub1 (p4-bc 257 '(83 135) [] 2))
+  ;; (lambda () (FN . ARGS)) as a 0-arg byte-code thread function: the
+  ;; constants are the callee symbol and its arguments, one `Call(n)`.
+  (fset 'p4-thunk
+        (lambda (fn &rest args)
+          (let* ((n (length args)) (k n) (bytes nil))
+            (while (>= k 0) (setq bytes (cons (+ 192 k) bytes)) (setq k (1- k)))
+            (p4-bc 0 (append bytes (list (+ 32 n) 135)) (vconcat (cons fn args)) (+ n 2)))))
+  (fset 'p4-run
+        (lambda (fn &rest args)
+          (let ((th (neomacs-make-parallel-thread (apply #'p4-thunk fn args) "p4s1b")))
+            (list (condition-case e (thread-join th) (error (list 'join-error e)))
+                  (neomacs-thread-parallel-p th)))))
+  ;; Warm every callee once on Main: a callee whose lazy admission cell is
+  ;; cold escapes (`CallEscape::ColdAdmission`) and runs serially once; the
+  ;; serial run initializes the cell. `byte-compile`d code in a session is
+  ;; warm the same way.
+  (p4-loop-rem 1) (p4-loop-logand 1) (p4-rec 1) (p4-const-string 1)
+  (p4-add 1 1) (p4-sub 1 1) (p4-mul 1 1) (p4-div 1 1) (p4-rem 1 1) (p4-neg 1)
+  (p4-max 1 1) (p4-min 1 1) (p4-lt 1 1) (p4-numeq 1 1) (p4-add1 1) (p4-sub1 1)
+  t)"#;
+
+fn with_prelude() -> Context {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, PRELUDE), "t");
+    ctx
+}
+
+/// The admission takes the hand-assembled thunk and the loop it calls.
+#[test]
+fn p4s1b_admission_takes_the_thunk_and_the_loop() {
+    let mut ctx = with_prelude();
+    for form in ["(p4-thunk 'p4-loop-rem 10)", "(symbol-function 'p4-spin)"] {
+        let value = ctx.eval_str(form).expect("byte-code value");
+        assert_eq!(
+            super::owner_local::entry_refusal_for_test(value),
+            None,
+            "{form}"
+        );
+    }
+    // A one-argument function is not a thread function; a subr call in the
+    // body is outside the set.
+    let value = ctx
+        .eval_str("(symbol-function 'p4-loop-rem)")
+        .expect("byte-code value");
+    assert_eq!(
+        super::owner_local::entry_refusal_for_test(value),
+        Some("the iterative frame admission refused")
+    );
+    let value = ctx
+        .eval_str("(p4-bc 0 '(192 32 135) [current-buffer] 1)")
+        .expect("thunk");
+    assert_eq!(super::owner_local::entry_refusal_for_test(value), None);
+    let value = ctx
+        .eval_str("(p4-bc 0 '(112 135) [] 1)")
+        .expect("current-buffer opcode");
+    assert_eq!(
+        super::owner_local::entry_refusal_for_test(value),
+        Some("an opcode or the environment is outside the owner-local set")
+    );
+    ctx.green_teardown();
+}
+
+/// Row (a): the Scalar/Arith loop runs owner-locally. The whole loop body is
+/// dispatched without a ticket; the only escapes are none (the `Call` of the
+/// admitted callee pushes an owner-local frame), so the turn-free share is
+/// 1 and the counters prove where the opcodes ran.
+#[test]
+fn p4s1b_row_a_scalar_loop_runs_owner_locally_with_full_turn_free_share() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-rem 200000) (p4-loop-rem 200000))",
+    );
+    assert_eq!(out, "((25493856 t) 25493856)");
+    // The callee's lazy admission cell is cold on the first `Call` (Main's
+    // interpreted call did not initialize it): ONE escape warms it under a
+    // ticket and asks for a re-dispatch (`EscapeCompletion::Retry`); the
+    // re-dispatch pushes the owner-local frame and the loop runs there.
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        call_escapes.is_empty() || call_escapes == [CallEscape::ColdAdmission],
+        "{call_escapes:?}"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    // Nine opcodes per iteration (stack-ref x3, lss, goto-if-nil, constant,
+    // rem, plus, stack-set, add1, goto): well over a million dispatches.
+    assert!(
+        stats.owner_local_dispatches >= 9 * 200_000,
+        "owner-local dispatches: {stats:?}"
+    );
+    assert!(stats.escapes <= 1, "{stats:?}");
+    assert!(
+        stats.turn_free_share().is_some_and(|share| share > 0.9999),
+        "{stats:?}"
+    );
+    // The entry ticket, the warming escape's ticket, the final ticket.
+    assert!(stats.tickets_granted <= 3, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Row (b): N owners run the loop concurrently; every result is the serial
+/// result and every owner was admitted.
+#[test]
+fn p4s1b_row_b_four_owners_run_owner_locally_and_agree() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 100000) \"p4s1b-b\"))
+                           '(1 2 3 4)))
+                (vals (mapcar #'thread-join ths)))
+           (list (mapcar #'neomacs-thread-parallel-p ths)
+                 (mapcar (lambda (v) (= v (p4-loop-rem 100000))) vals)))",
+    );
+    assert_eq!(out, "((t t t t) (t t t t))");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.owner_local_dispatches >= 4 * 9 * 100_000, "{stats:?}");
+    // At most one cold-admission warming escape per owner.
+    assert!(stats.escapes <= 4, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Row (c): a subr call inside the loop (`logand` has no opcode) is one
+/// escape per iteration; the result is the serial result and the share is
+/// strictly between 0 and 1.
+#[test]
+fn p4s1b_row_c_subr_call_in_the_loop_escapes_per_iteration() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-logand 2000) (p4-loop-logand 2000))",
+    );
+    assert_eq!(out, "((250008 t) 250008)");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.escapes >= 2000, "{stats:?}");
+    assert!(stats.owner_local_dispatches >= 8 * 2000, "{stats:?}");
+    let share = stats.turn_free_share().expect("dispatches happened");
+    assert!(share > 0.5 && share < 1.0, "{stats:?}");
+    // One ticket per escape, plus the entry ticket and the final one.
+    assert!(stats.tickets_granted >= 2000, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Row (h): arithmetic edges, the same answer or the same error data on an
+/// owner as on Main: fixnum overflow into a bignum, a float operand, `/` and
+/// `%` by zero, most-negative-fixnum, a non-number. The differential runs
+/// every (function, operands) pair on Main and on an owner and compares.
+#[test]
+fn p4s1b_row_h_arithmetic_edges_match_main_on_an_owner() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((cases (list (list 'p4-add 1 2) (list 'p4-add most-positive-fixnum 1)
+                          (list 'p4-add most-negative-fixnum -1) (list 'p4-add 1.5 2)
+                          (list 'p4-add 'a 1) (list 'p4-add 1 "s")
+                          (list 'p4-sub most-negative-fixnum 1) (list 'p4-sub 3 1.0)
+                          (list 'p4-mul most-positive-fixnum 2) (list 'p4-mul 6 7) (list 'p4-mul 2.0 3)
+                          (list 'p4-div 7 2) (list 'p4-div -7 2) (list 'p4-div 7 0) (list 'p4-div 7.0 0)
+                          (list 'p4-div most-negative-fixnum -1) (list 'p4-div 1 'x)
+                          (list 'p4-rem 7 2) (list 'p4-rem -7 2) (list 'p4-rem 7 0) (list 'p4-rem 7.5 2)
+                          (list 'p4-rem most-negative-fixnum -1)
+                          (list 'p4-neg most-negative-fixnum) (list 'p4-neg 5) (list 'p4-neg 2.5) (list 'p4-neg 'z)
+                          (list 'p4-max 1 2) (list 'p4-max 2 1) (list 'p4-max 1 1.0) (list 'p4-max 1.0 1)
+                          (list 'p4-max 1 'q)
+                          (list 'p4-min 1 2) (list 'p4-min 2 1) (list 'p4-min 1 1.0)
+                          (list 'p4-lt 1 2) (list 'p4-lt 2 1) (list 'p4-lt 1 1.5) (list 'p4-lt 'a 1)
+                          (list 'p4-numeq 1 1) (list 'p4-numeq 1 1.0) (list 'p4-numeq 1 2)
+                          (list 'p4-add1 most-positive-fixnum) (list 'p4-add1 1.5) (list 'p4-add1 'a)
+                          (list 'p4-sub1 most-negative-fixnum) (list 'p4-sub1 0)))
+              (bad nil) (cs nil))
+          (setq cs cases)
+          (while cs
+            (let* ((c (car cs))
+                   (on-main (condition-case e (apply (car c) (cdr c)) (error (list 'err e))))
+                   (_ (thread-last-error t))
+                   (joined (car (apply #'p4-run c)))
+                   (owner-err (thread-last-error t))
+                   (on-owner (if owner-err (list 'err owner-err) joined)))
+              (if (equal on-main on-owner)
+                  nil
+                (setq bad (cons (list c on-main on-owner) bad))))
+            (setq cs (cdr cs)))
+          (list (length cases) bad))"#,
+    );
+    assert_eq!(out, "(46 nil)");
+    ctx.green_teardown();
+}
+
+/// Row (k): an error the owner-local code raises through its escape reaches
+/// `thread-last-error` and `thread-join` as on the ticket path. The World
+/// write (`finish_make_thread_result`) happens under the ticket the section's
+/// `leave` takes after the run ends; the signal itself was raised under the
+/// escape's ticket.
+#[test]
+fn p4s1b_row_k_error_from_owner_local_code_reaches_thread_last_error_and_join() {
+    let mut ctx = with_prelude();
+    // The ticket path: an interpreted thread function is never admitted.
+    let on_ticket = eval_printed(
+        &mut ctx,
+        "(progn
+           (thread-last-error t)
+           (let ((th (neomacs-make-parallel-thread (lambda () (p4-div 1 0)) \"p4s1b-k\")))
+             (list (condition-case e (thread-join th) (error (list 'join-error e)))
+                   (neomacs-thread-parallel-p th) (thread-last-error t))))",
+    );
+    let owner_local = eval_printed(
+        &mut ctx,
+        "(progn
+           (thread-last-error t)
+           (append (p4-run 'p4-div 1 0) (list (thread-last-error t))))",
+    );
+    assert_eq!(owner_local, on_ticket);
+    assert_eq!(owner_local, "(nil t (arith-error))");
+    let owner_local = eval_printed(
+        &mut ctx,
+        "(progn
+           (thread-last-error t)
+           (append (p4-run 'p4-add 'a 1) (list (thread-last-error t))))",
+    );
+    assert_eq!(
+        owner_local,
+        "(nil t (wrong-type-argument number-or-marker-p a))"
+    );
+    ctx.green_teardown();
+}
+
+/// Row (h'): the arena's roots are published at every stop: Main collects
+/// while owners loop, and the owners' frames (the code object, its constant
+/// vector, the loop's fixnums) survive; a constant string the function
+/// returns after the loop is intact.
+#[test]
+fn p4s1b_row_gc_during_owner_local_loop_keeps_the_arena_rooted() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-const-string 300000) \"p4s1b-gc\"))
+                           '(1 2)))
+                (collected 0))
+           (while (< collected 5) (garbage-collect) (setq collected (1+ collected)))
+           (list collected (mapcar #'thread-join ths)))",
+    );
+    assert_eq!(out, "(5 (\"p4-kept\" \"p4-kept\"))");
+    ctx.green_teardown();
+}
+
+/// Row (i): an admitted recursion past `max-lisp-eval-depth` signals the
+/// same `excessive-lisp-nesting` with the same datum as on Main; a deep but
+/// legal recursion returns (the arena's frame budget is a cap, not a fault).
+#[test]
+fn p4s1b_row_i_depth_limit_matches_main_and_deep_legal_recursion_returns() {
+    let mut ctx = with_prelude();
+    // A `let` of `max-lisp-eval-depth` is thread-local (GNU specbinds per
+    // thread), so the limit the owner sees is the global value: set it.
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth) out)
+           (setq max-lisp-eval-depth 200)
+           (setq out (list (p4-run 'p4-rec 100)
+                           (condition-case e (p4-rec 1000) (error e))
+                           (progn (thread-last-error t) (p4-run 'p4-rec 1000))
+                           (thread-last-error t)))
+           (setq max-lisp-eval-depth saved)
+           (append out (list (p4-run 'p4-rec 1000))))",
+    );
+    // The owner's error equals Main's (symbol and data). The serial byte-code
+    // VM's nesting error is what both print; whether it is GNU 31.1's
+    // `(excessive-lisp-nesting DEPTH)` is the serial VM's row, not this one.
+    let main_depth = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth) out)
+           (setq max-lisp-eval-depth 200)
+           (setq out (condition-case e (p4-rec 1000) (error e)))
+           (setq max-lisp-eval-depth saved)
+           out)",
+    );
+    assert!(main_depth.contains("nesting"), "{main_depth}");
+    assert_eq!(
+        out,
+        format!("((100 t) {main_depth} (nil t) {main_depth} (1000 t))")
+    );
+    ctx.green_teardown();
+}
+
+/// Row (g): an owner in a turn-free `(while t)` loop is interrupted at its
+/// next poll by `thread-signal` from Main; the join reports the error.
+#[test]
+fn p4s1b_row_g_thread_signal_lands_in_a_turn_free_loop() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p4s1b-spin\")))
+           (thread-last-error t)
+           (thread-yield)
+           (thread-signal th 'error '(\"stop-spinning\"))
+           (list (condition-case e (thread-join th) (error (list 'join-error e)))
+                 (neomacs-thread-parallel-p th)
+                 (thread-last-error t)))",
+    );
+    // As on the ticket path (row 9 of `live_admission_test.rs`): a
+    // `thread-signal`ed error is re-signaled by `thread-join` AND recorded.
+    assert_eq!(
+        out,
+        "((join-error (error \"stop-spinning\")) t (error \"stop-spinning\"))"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.owner_local_dispatches >= 3, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Row (g'): a quit aimed at the owner (`thread-signal` with `quit`, the
+/// way one thread quits another) lands the same way.
+#[test]
+fn p4s1b_row_g_quit_signal_lands_in_a_turn_free_loop() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p4s1b-quit\")))
+           (thread-last-error t)
+           (thread-yield)
+           (thread-signal th 'quit nil)
+           (list (condition-case e (thread-join th) (quit (list 'join-quit e)))
+                 (neomacs-thread-parallel-p th) (thread-last-error t)))",
+    );
+    assert_eq!(out, "((join-quit (quit)) t (quit))");
+    ctx.green_teardown();
+}
+
+/// Row (g''): session exit with an owner spinning in a turn-free loop
+/// terminates: `kill-emacs` on Main closes the runtime, the owner sees
+/// `Lifecycle::Closing` at a poll edge and exits, and teardown does not wait
+/// out the owner-exit bound (audit B23).
+#[test]
+fn p4s1b_row_g_kill_emacs_terminates_a_turn_free_loop() {
+    let mut ctx = with_prelude();
+    let started = eval_printed(
+        &mut ctx,
+        "(progn (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p4s1b-exit\")
+                (thread-yield) t)",
+    );
+    assert_eq!(started, "t");
+    let begin = std::time::Instant::now();
+    let exit = ctx.eval_str("(kill-emacs 7)");
+    assert!(exit.is_err(), "kill-emacs unwinds Main: {exit:?}");
+    ctx.green_teardown();
+    assert!(
+        begin.elapsed() < std::time::Duration::from_secs(10),
+        "teardown waited {:?} for a spinning owner",
+        begin.elapsed()
+    );
+}

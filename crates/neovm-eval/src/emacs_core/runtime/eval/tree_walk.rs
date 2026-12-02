@@ -291,6 +291,49 @@ impl Context {
         }
     }
 
+    /// Frames GNU's `lisp_eval_depth` has left before `max-lisp-eval-depth`
+    /// (the current binding, floor 100 as `signal_or_quit`'s raise would make
+    /// it): the owner-local VM's frame budget (phase 4). Its frames stand
+    /// where a `Bcall` would have incremented the counter, so the VM caps
+    /// its arena depth here and escapes at the limit, and the serial side
+    /// signals `excessive-lisp-nesting` with GNU's datum.
+    #[doc(hidden)]
+    pub fn lisp_eval_depth_room(&mut self) -> usize {
+        let limit = match self.current_max_lisp_eval_depth() {
+            Some(raw) => raw.max(100),
+            None => match self
+                .builtin_var_value(max_lisp_eval_depth_symbol())
+                .and_then(|value| value.as_fixnum())
+            {
+                Some(n) => {
+                    let n = n.max(100);
+                    self.max_depth = n as usize;
+                    n
+                }
+                None => self.max_depth as i64,
+            },
+        };
+        usize::try_from(limit)
+            .unwrap_or(0)
+            .saturating_sub(self.depth)
+    }
+
+    /// Run `f` with `lisp_eval_depth` raised by `extra`: the owner-local VM
+    /// frames below an escape (phase 4), which the serial side's `funcall`
+    /// then counts from, so a nested `excessive-lisp-nesting` carries the
+    /// depth GNU's `Bcall` chain would have reached.
+    #[doc(hidden)]
+    pub fn with_lisp_eval_depth_offset<R>(
+        &mut self,
+        extra: usize,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.depth += extra;
+        let result = f(self);
+        self.depth -= extra;
+        result
+    }
+
     /// GNU `eval_sub`'s cons path in one frame: quit/GC, the backtrace frame,
     /// the debug-on-next-call arm, one head classification and one match.
     ///

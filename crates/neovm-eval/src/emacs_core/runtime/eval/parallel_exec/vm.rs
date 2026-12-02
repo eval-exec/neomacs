@@ -274,6 +274,14 @@ pub(crate) enum ArithRefusal {
     /// `VmOutcome::Fault(EngineFault::Poll(RendezvousError::Registration(..)))` —
     /// never as a Lisp signal.
     Fault(RegistrationError),
+    /// The port computes only part of the kind's domain (phase 4 slice 1b:
+    /// fixnum operands with a fixnum result) and this operand run is outside
+    /// it: a float, a bignum, a non-number, a zero divisor, or a result that
+    /// overflows the fixnum range. Nothing was consumed; the opcode takes the
+    /// ONE escape as `Arith(Numeric)` and the serial side runs the builtin,
+    /// so the error data and the allocation are GNU's (`Fplus`, `Fquo`,
+    /// `arith_driver`).
+    Escape,
 }
 
 /// The owner-local arithmetic port (E4-DESIGN R6; the approved `ArithOps`
@@ -357,6 +365,11 @@ pub(crate) struct VmEscapeRequest {
     pub pc: Pc,
     pub frame: FrameId,
     pub operands: OperandCursor,
+    /// For an `Op::Call(n)` that `VmCode::classify_call` refused: the
+    /// refusal, so the serial side can tell a cold admission cell (which it
+    /// may warm and ask for a re-dispatch, [`EscapeCompletion::Retry`]) from
+    /// a refusal a re-dispatch would repeat. `None` on every other escape.
+    pub call_escape: Option<CallEscape>,
 }
 
 /// The serial binding records one escape removed and added. `popped` is
@@ -419,6 +432,14 @@ pub(crate) enum EscapeCompletion {
     /// The serial side signaled or threw past every owner handler (V8 L7).
     /// Structurally carries no record or handler deltas.
     Flow(Flow),
+    /// The serial side changed only shared read-only state the owner's
+    /// classification depends on (phase 4: it initialized a callee's lazy
+    /// admission cell on a `CallEscape::ColdAdmission`) and asks the VM to
+    /// dispatch the same opcode again: nothing was consumed or produced, the
+    /// pc and both LIFOs are as they were. The re-dispatch classifies afresh;
+    /// a second cold answer escapes again and the serial side then runs the
+    /// call, so the pair cannot loop.
+    Retry,
 }
 
 impl EscapeCompletion {
@@ -478,6 +499,7 @@ pub(crate) trait VmEscape {
     /// `VmEscape` removes this parameter.
     fn escape(
         &mut self,
+        ctx: &mut Context,
         request: VmEscapeRequest,
         arena: &FrameArena,
         plain: &mut dyn PlainAccess,
@@ -488,6 +510,7 @@ pub(crate) trait VmEscape {
     /// `unwind_to_handler`.
     fn unwind(
         &mut self,
+        ctx: &mut Context,
         request: VmEscapeRequest,
         arena: &FrameArena,
         plain: &mut dyn PlainAccess,
@@ -505,6 +528,18 @@ pub(crate) trait VmEscape {
     /// after every checked escape completion (V7 §4). `None` keeps the
     /// executor's current [`CallEnv`].
     fn refresh_call_env(&mut self) -> Option<CallEnv> {
+        None
+    }
+
+    /// The owner's interrupt check at the two edges GNU polls at: after the
+    /// back-edge poll (`Bgoto` family, `op_branch`'s `maybe_quit`,
+    /// bytecode.c:1123-1149) and after the call poll (`Bcall`, :781). A
+    /// turn-free loop never reaches the ticket path's delivery points
+    /// (`post_acquire_global_lock`, thread.c:146-154), so the port delivers
+    /// here: a pending `thread-signal`, a quit aimed at this owner, or the
+    /// runtime closing. `Some(flow)` ends the run as that signal. The
+    /// default is the harness's: nothing is pending.
+    fn interrupt(&mut self, _ctx: &mut Context, _arena: &FrameArena) -> Option<Flow> {
         None
     }
 }
@@ -920,6 +955,14 @@ pub(crate) struct VmExec<'era, E, S, A, V, P> {
     /// Count of calls served directly by Tier-1 bounded leaf `nmjit` entries
     /// during the most recent run (E7-P.1).
     tier1_leaf_hits: u64,
+    /// Opcodes stepped owner-locally since the last [`Self::take_run_counters`]:
+    /// every `step` that did not end in an escape. The owner's half of
+    /// `TurnStats::owner_local_dispatches` (phase 4 slice 1b).
+    dispatches: u64,
+    /// Escapes requested since the last [`Self::take_run_counters`]: ordinary
+    /// opcode escapes and both unwind escapes. The owner's half of
+    /// `TurnStats::escapes`.
+    escapes: u64,
     /// The Plain keys this stepper admitted, one per symbol (V2; N1 picks
     /// the production structure). A key survives runs; its validity is
     /// checked at use against the port's generation.
@@ -989,9 +1032,27 @@ where
             call_escapes: Vec::new(),
             max_depth: 0,
             tier1_leaf_hits: 0,
+            dispatches: 0,
+            escapes: 0,
             keys: Vec::new(),
             era,
         }
+    }
+
+    /// `(dispatches, escapes)` since the previous call, then zero. An
+    /// escaping opcode counts once, as an escape.
+    pub(crate) fn take_run_counters(&mut self) -> (u64, u64) {
+        (
+            std::mem::take(&mut self.dispatches),
+            std::mem::take(&mut self.escapes),
+        )
+    }
+
+    /// Count one escape: the op was counted as a dispatch when `step`
+    /// dispatched it, and it is an escape instead.
+    fn count_escape(&mut self) {
+        self.dispatches = self.dispatches.saturating_sub(1);
+        self.escapes += 1;
     }
 
     pub(crate) fn set_call_env(&mut self, env: CallEnv) {
@@ -1317,24 +1378,26 @@ where
         };
         let op = op.clone();
         let slot = opcode_slot(&op);
+        self.dispatches += 1;
         match slot.arm {
-            ParallelArm::Scalar => self.step_scalar(op, frame, operands, branch_pc, program),
+            ParallelArm::Scalar => self.step_scalar(ctx, op, frame, operands, branch_pc, program),
             ParallelArm::Sealed(authority) => {
                 self.step_sealed(op, authority, ctx, frame, operands, branch_pc)
             }
             ParallelArm::World(WorldSplit::Arith(_)) => {
-                self.step_arith(op, frame, operands, branch_pc, program)
+                self.step_arith(ctx, op, frame, operands, branch_pc, program)
             }
             ParallelArm::World(WorldSplit::PlainVar(access)) => {
-                self.step_plain(access, op, frame, operands, branch_pc, program)
+                self.step_plain(ctx, access, op, frame, operands, branch_pc, program)
             }
             ParallelArm::World(WorldSplit::Return(_)) => {
-                self.step_return(op, frame, operands, branch_pc, program)
+                self.step_return(ctx, op, frame, operands, branch_pc, program)
             }
             ParallelArm::World(WorldSplit::Escape) if matches!(op, Op::Call(_)) => {
-                self.step_call(op, code, frame, operands, branch_pc, program)
+                self.step_call(ctx, op, code, frame, operands, branch_pc, program)
             }
             ParallelArm::World(split) => self.escape(
+                ctx,
                 op,
                 EscapeWhy::World(split),
                 frame,
@@ -1395,7 +1458,14 @@ where
     /// A branch to TARGET. The back-edge poll runs once when the target is
     /// at or before the branch: `branch_to!` compares against the pc after
     /// the branch, so `target < pc + 1` is `target <= pc`.
-    fn jump(&mut self, frame: FrameId, branch_pc: usize, target: u32, ops_len: usize) -> Step {
+    fn jump(
+        &mut self,
+        ctx: &mut Context,
+        frame: FrameId,
+        branch_pc: usize,
+        target: u32,
+        ops_len: usize,
+    ) -> Step {
         let Ok(target) = usize::try_from(target) else {
             return invalid();
         };
@@ -1410,6 +1480,9 @@ where
             let poll = self.poll.vm_back_edge(&self.arena);
             if let Err(error) = poll {
                 return Step::Stop(VmOutcome::Fault(EngineFault::Poll(error)));
+            }
+            if let Some(flow) = self.escape.interrupt(ctx, &self.arena) {
+                return Step::Stop(VmOutcome::Signaled(flow));
             }
             self.stop_state = OwnerStopState::Running;
         }
@@ -1440,6 +1513,7 @@ where
     /// malformed code is its `Invalid byte-code` signal here, never a panic.
     fn step_scalar(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         frame: FrameId,
         operands: OperandCursor,
@@ -1520,7 +1594,7 @@ where
                     Self::stop(self.store(frame, branch_pc, keep, &[]))
                 }
             }
-            Op::Goto(target) => self.jump(frame, branch_pc, target, ops_len),
+            Op::Goto(target) => self.jump(ctx, frame, branch_pc, target, ops_len),
             Op::GotoIfNil(target) | Op::GotoIfNotNil(target) => {
                 let Some(top) = segment.last().copied() else {
                     return invalid();
@@ -1534,7 +1608,7 @@ where
                     return Step::Stop(VmOutcome::Fault(fault));
                 }
                 if taken {
-                    return self.jump(frame, branch_pc, target, ops_len);
+                    return self.jump(ctx, frame, branch_pc, target, ops_len);
                 }
                 Step::Continue
             }
@@ -1548,7 +1622,7 @@ where
                 };
                 if taken {
                     // The taken edge keeps TOS.
-                    return self.jump(frame, branch_pc, target, ops_len);
+                    return self.jump(ctx, frame, branch_pc, target, ops_len);
                 }
                 Self::stop(self.store(frame, branch_pc, len - 1, &[]))
             }
@@ -1607,6 +1681,7 @@ where
     /// the opcode's class; the operands decide.
     fn step_arith(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         frame: FrameId,
         operands: OperandCursor,
@@ -1632,8 +1707,18 @@ where
             }
             Err(ArithRefusal::Flow(flow)) => Step::Stop(VmOutcome::Signaled(flow)),
             Err(ArithRefusal::MarkerInvolved) => self.escape(
+                ctx,
                 op,
                 EscapeWhy::World(WorldSplit::Arith(ArithOperands::MarkerInvolved)),
+                frame,
+                operands,
+                branch_pc,
+                program,
+            ),
+            Err(ArithRefusal::Escape) => self.escape(
+                ctx,
+                op,
+                EscapeWhy::World(WorldSplit::Arith(ArithOperands::Numeric)),
                 frame,
                 operands,
                 branch_pc,
@@ -1652,6 +1737,7 @@ where
     /// `Unbind n` walks the frame's own records (R1b).
     fn step_plain(
         &mut self,
+        ctx: &mut Context,
         access: PlainVarAccess,
         op: Op,
         frame: FrameId,
@@ -1660,11 +1746,13 @@ where
         program: VmProgram<'_>,
     ) -> Step {
         match op {
-            Op::VarRef(_) => self.step_var_ref(access, op, frame, operands, branch_pc, program),
-            Op::VarSet(_) | Op::VarBind(_) => {
-                self.step_var_write(access, op, frame, operands, branch_pc, program)
+            Op::VarRef(_) => {
+                self.step_var_ref(ctx, access, op, frame, operands, branch_pc, program)
             }
-            Op::Unbind(_) => self.step_unbind(op, frame, branch_pc),
+            Op::VarSet(_) | Op::VarBind(_) => {
+                self.step_var_write(ctx, access, op, frame, operands, branch_pc, program)
+            }
+            Op::Unbind(_) => self.step_unbind(ctx, op, frame, branch_pc),
             _ => Step::Stop(VmOutcome::Fault(EngineFault::DispatchContract(op))),
         }
     }
@@ -1723,6 +1811,7 @@ where
     /// bytecode/vm.rs:5665-5675.
     fn step_var_ref(
         &mut self,
+        ctx: &mut Context,
         access: PlainVarAccess,
         op: Op,
         frame: FrameId,
@@ -1735,6 +1824,7 @@ where
             Ok(key) => key,
             Err(refusal) => {
                 return self.escape(
+                    ctx,
                     op,
                     EscapeWhy::PlainRefused { access, refusal },
                     frame,
@@ -1775,6 +1865,7 @@ where
     /// (bytecode/vm.rs:5722-5734) are the same two facts.
     fn step_var_write(
         &mut self,
+        ctx: &mut Context,
         access: PlainVarAccess,
         op: Op,
         frame: FrameId,
@@ -1791,6 +1882,7 @@ where
             Ok(key) => key,
             Err(refusal) => {
                 return self.escape(
+                    ctx,
                     op,
                     EscapeWhy::PlainRefused { access, refusal },
                     frame,
@@ -1833,7 +1925,7 @@ where
     /// that none of the named tokens is left above the frame's base. A
     /// record a completion pushes lands above the walk and is walked next,
     /// in addition to n, as GNU's loop to a fixed depth.
-    fn step_unbind(&mut self, op: Op, frame: FrameId, branch_pc: usize) -> Step {
+    fn step_unbind(&mut self, ctx: &mut Context, op: Op, frame: FrameId, branch_pc: usize) -> Step {
         let Op::Unbind(count) = op else {
             return Step::Stop(VmOutcome::Fault(EngineFault::DispatchContract(op)));
         };
@@ -1887,10 +1979,17 @@ where
                             // in a watcher never unbinds the entry twice.
                             self.arena.bindings_mut().pop();
                             let len_before = self.arena.bindings().above(bind_base).count();
-                            match self.unwind_plain_escape(symbol, record.record, &op, branch_pc) {
+                            match self.unwind_plain_escape(
+                                ctx,
+                                symbol,
+                                record.record,
+                                &op,
+                                branch_pc,
+                            ) {
                                 Ok(UnwindEscapeOutcome::Done) => {}
                                 Ok(UnwindEscapeOutcome::Restart { target, value }) => {
-                                    return self.unwind_to_handler(target, value, op, branch_pc);
+                                    return self
+                                        .unwind_to_handler(ctx, target, value, op, branch_pc);
                                 }
                                 Ok(UnwindEscapeOutcome::Flow(flow)) => {
                                     return Step::Stop(VmOutcome::Signaled(flow));
@@ -1940,15 +2039,21 @@ where
                         pop_handlers: Vec::new(),
                         unbind: records,
                     };
-                    match self.unwind_serial_escape(unwind, bind_base, handler_base, &op, branch_pc)
-                    {
+                    match self.unwind_serial_escape(
+                        ctx,
+                        unwind,
+                        bind_base,
+                        handler_base,
+                        &op,
+                        branch_pc,
+                    ) {
                         Ok(UnwindEscapeOutcome::Done) => {}
                         Ok(UnwindEscapeOutcome::Restart { target, value }) => {
                             // HIGH-1: `unwind_serial_escape` already popped
                             // the non-empty prefix of `unwind.unbind` removed
                             // before the cleanup signaled (GNU `eval.c:3955`),
                             // so `unwind_to_handler` never unbinds it twice.
-                            return self.unwind_to_handler(target, value, op, branch_pc);
+                            return self.unwind_to_handler(ctx, target, value, op, branch_pc);
                         }
                         Ok(UnwindEscapeOutcome::Flow(flow)) => {
                             return Step::Stop(VmOutcome::Signaled(flow));
@@ -1998,6 +2103,7 @@ where
     ///    optionals, charge `bc_position`, and return `Step::Frame`.
     fn step_call<C: VmCode>(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         code: &C,
         frame: FrameId,
@@ -2018,6 +2124,9 @@ where
         if let Err(error) = call_poll {
             return Step::Stop(VmOutcome::Fault(EngineFault::Poll(error)));
         }
+        if let Some(flow) = self.escape.interrupt(ctx, &self.arena) {
+            return Step::Stop(VmOutcome::Signaled(flow));
+        }
         self.stop_state = OwnerStopState::Running;
 
         let segment = self.arena.operand_segment(operands);
@@ -2033,6 +2142,7 @@ where
                 CallClass::Escape(reason) => {
                     self.call_escapes.push(reason);
                     return self.escape_inner(
+                        ctx,
                         op,
                         EscapeWhy::World(WorldSplit::Escape),
                         frame,
@@ -2040,6 +2150,7 @@ where
                         branch_pc,
                         program,
                         true,
+                        Some(reason),
                     );
                 }
             };
@@ -2108,6 +2219,7 @@ where
     /// operands, R1 (both LIFOs), then the store.
     fn escape(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         why: EscapeWhy,
         frame: FrameId,
@@ -2115,12 +2227,15 @@ where
         branch_pc: usize,
         program: VmProgram<'_>,
     ) -> Step {
-        self.escape_inner(op, why, frame, operands, branch_pc, program, false)
+        self.escape_inner(
+            ctx, op, why, frame, operands, branch_pc, program, false, None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn escape_inner(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         why: EscapeWhy,
         frame: FrameId,
@@ -2128,6 +2243,7 @@ where
         branch_pc: usize,
         program: VmProgram<'_>,
         call_already_polled: bool,
+        call_escape: Option<CallEscape>,
     ) -> Step {
         let effect = static_stack_effect(&op);
         // Malformed code: an opcode reached without the operands its static
@@ -2137,6 +2253,7 @@ where
         if operands.len() < usize::from(effect.consumed) {
             return invalid();
         }
+        self.count_escape();
         // The owner is now stopped across the call/serial-request polls and
         // the escape park until checked deltas/debug-on-exit updates apply.
         self.stop_state = OwnerStopState::Stopped;
@@ -2163,11 +2280,27 @@ where
             pc: Pc::new(branch_pc),
             frame,
             operands,
+            call_escape,
         };
-        let completion = self.escape.escape(request, &self.arena, &mut self.plain);
+        let completion = self
+            .escape
+            .escape(ctx, request, &self.arena, &mut self.plain);
         let debug_updates = self.escape.take_debug_on_exit_updates();
         let (consumed, produced, jump, records, handlers) = match completion {
             EscapeCompletion::Flow(flow) => return Step::Stop(VmOutcome::Signaled(flow)),
+            EscapeCompletion::Retry => {
+                if !debug_updates.is_empty() {
+                    let mut stopped = StoppedOwnerBacktrace::from_escape_park(&mut self.arena);
+                    for update in debug_updates {
+                        let _ = stopped.set_debug_on_exit(update.frame, update.debug_on_exit);
+                    }
+                }
+                if let Some(env) = self.escape.refresh_call_env() {
+                    self.set_call_env(env);
+                }
+                self.stop_state = OwnerStopState::Running;
+                return Step::Continue;
+            }
             EscapeCompletion::Caught { handler, value } => {
                 // V8 L2: `EscapeCompletion::Caught` structurally carries zero
                 // record or handler deltas.
@@ -2181,7 +2314,7 @@ where
                     self.set_call_env(env);
                 }
                 self.stop_state = OwnerStopState::Running;
-                return self.unwind_to_handler(handler, value, op, branch_pc);
+                return self.unwind_to_handler(ctx, handler, value, op, branch_pc);
             }
             EscapeCompletion::CleanupCaught {
                 handler,
@@ -2287,7 +2420,7 @@ where
                     self.set_call_env(env);
                 }
                 self.stop_state = OwnerStopState::Running;
-                return self.unwind_to_handler(handler, value, op, branch_pc);
+                return self.unwind_to_handler(ctx, handler, value, op, branch_pc);
             }
             EscapeCompletion::Completed {
                 consumed,
@@ -2499,7 +2632,7 @@ where
             return Step::Stop(VmOutcome::Fault(fault));
         }
         match jump {
-            Some(target) => self.jump(frame, branch_pc, target, program.ops.len()),
+            Some(target) => self.jump(ctx, frame, branch_pc, target, program.ops.len()),
             None => Step::Continue,
         }
     }
@@ -2534,6 +2667,7 @@ where
     /// decides the arm.
     fn step_return(
         &mut self,
+        ctx: &mut Context,
         op: Op,
         frame: FrameId,
         operands: OperandCursor,
@@ -2567,6 +2701,7 @@ where
                     )));
                 }
                 self.escape(
+                    ctx,
                     op,
                     EscapeWhy::World(WorldSplit::Return(ReturnDisposition::NeedsSerialCleanup)),
                     frame,
@@ -2751,6 +2886,7 @@ where
     /// no poll at landing.
     fn unwind_to_handler(
         &mut self,
+        ctx: &mut Context,
         mut target: SerialHandlerToken,
         initial_value: Value,
         origin_op: Op,
@@ -2829,6 +2965,7 @@ where
                                             unbind: Vec::new(),
                                         };
                                         match self.unwind_serial_escape(
+                                            ctx,
                                             flush,
                                             OwnerRecordMark::EMPTY,
                                             HandlerMark::EMPTY,
@@ -2852,6 +2989,7 @@ where
                                     // signaling watcher never unbinds it twice.
                                     self.arena.bindings_mut().pop();
                                     match self.unwind_plain_escape(
+                                        ctx,
                                         symbol,
                                         record.record,
                                         &origin_op,
@@ -2927,6 +3065,7 @@ where
                                 unbind: run,
                             };
                             match self.unwind_serial_escape(
+                                ctx,
                                 unwind,
                                 OwnerRecordMark::EMPTY,
                                 HandlerMark::EMPTY,
@@ -3001,6 +3140,7 @@ where
                 unbind: Vec::new(),
             };
             match self.unwind_serial_escape(
+                ctx,
                 final_unwind,
                 OwnerRecordMark::EMPTY,
                 HandlerMark::EMPTY,
@@ -3076,6 +3216,7 @@ where
     /// `bind_floor`/`handler_floor` before mutating LIFOs.
     fn unwind_serial_escape(
         &mut self,
+        ctx: &mut Context,
         unwind: SerialUnwind,
         bind_floor: OwnerRecordMark,
         handler_floor: HandlerMark,
@@ -3090,6 +3231,7 @@ where
             .map(|vm| vm.operands)
             .ok_or(EngineFault::StaleFrame)?;
         self.stop_state = OwnerStopState::Stopped;
+        self.escapes += 1;
         if let Err(error) = self.poll.serial_request(&self.arena) {
             return Err(EngineFault::Poll(error));
         }
@@ -3099,8 +3241,11 @@ where
             pc: Pc::new(origin_pc),
             frame: top,
             operands,
+            call_escape: None,
         };
-        let completion = self.escape.unwind(request, &self.arena, &mut self.plain);
+        let completion = self
+            .escape
+            .unwind(ctx, request, &self.arena, &mut self.plain);
         let debug_updates = self.escape.take_debug_on_exit_updates();
         match completion {
             UnwindCompletion::Flow(flow) => {
@@ -3232,6 +3377,7 @@ where
     /// and `Caught` so a signaling watcher cannot orphan the slab record.
     fn unwind_plain_escape(
         &mut self,
+        ctx: &mut Context,
         symbol: SymId,
         record: OwnerRecordId,
         origin_op: &Op,
@@ -3244,6 +3390,7 @@ where
             .map(|vm| vm.operands)
             .ok_or(EngineFault::StaleFrame)?;
         self.stop_state = OwnerStopState::Stopped;
+        self.escapes += 1;
         if let Err(error) = self.poll.serial_request(&self.arena) {
             return Err(EngineFault::Poll(error));
         }
@@ -3253,8 +3400,11 @@ where
             pc: Pc::new(origin_pc),
             frame: top,
             operands,
+            call_escape: None,
         };
-        let completion = self.escape.unwind(request, &self.arena, &mut self.plain);
+        let completion = self
+            .escape
+            .unwind(ctx, request, &self.arena, &mut self.plain);
         let debug_updates = self.escape.take_debug_on_exit_updates();
         match completion {
             UnwindCompletion::Flow(flow) => {

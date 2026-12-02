@@ -112,7 +112,7 @@ pub(crate) enum SerialParkFailure {
 }
 
 impl PreDetachParkError {
-    fn into_flow(self) -> Flow {
+    pub(super) fn into_flow(self) -> Flow {
         signal(
             LispCondition::Error,
             vec![Value::string(format!(
@@ -973,7 +973,7 @@ impl Context {
     /// loops terminate cleanly instead of spinning.
     #[cold]
     #[inline(never)]
-    fn check_parallel_shutdown(&mut self, key: ThreadKey) -> Result<(), Flow> {
+    pub(super) fn check_parallel_shutdown(&mut self, key: ThreadKey) -> Result<(), Flow> {
         if self.green_runtime_started() {
             let control = self.green_control();
             let exit = self.with_green_runtime(|runtime| runtime.exit_for(key, &control));

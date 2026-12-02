@@ -459,6 +459,7 @@ impl RecordingEscape {
 impl VmEscape for RecordingEscape {
     fn escape(
         &mut self,
+        _ctx: &mut Context,
         request: VmEscapeRequest,
         arena: &FrameArena,
         plain: &mut dyn PlainAccess,
@@ -532,6 +533,7 @@ impl VmEscape for RecordingEscape {
 
     fn unwind(
         &mut self,
+        _ctx: &mut Context,
         request: VmEscapeRequest,
         arena: &FrameArena,
         plain: &mut dyn PlainAccess,
@@ -571,6 +573,7 @@ impl VmEscape for RecordingEscape {
                     popped_records,
                 },
                 EscapeCompletion::Flow(flow) => UnwindCompletion::Flow(flow),
+                EscapeCompletion::Retry => unreachable!("the harness scripts no Retry unwind"),
             },
             None => UnwindCompletion::Completed {
                 popped_handlers: Vec::new(),
@@ -8319,6 +8322,7 @@ impl BacktraceAdapterEscape {
 impl VmEscape for BacktraceAdapterEscape {
     fn escape(
         &mut self,
+        _ctx: &mut Context,
         request: VmEscapeRequest,
         arena: &FrameArena,
         _plain: &mut dyn PlainAccess,
@@ -8357,6 +8361,7 @@ impl VmEscape for BacktraceAdapterEscape {
 
     fn unwind(
         &mut self,
+        _ctx: &mut Context,
         _request: VmEscapeRequest,
         _arena: &FrameArena,
         _plain: &mut dyn PlainAccess,

@@ -40,13 +40,8 @@ pub(crate) fn poll_interp_back_edge(
     owner.poll(roots)
 }
 
-/// Called by the E4 VM executor (V5) at every taken backward branch. The
-/// executor is harness-only until E6-P wires it, so the compiler still sees
-/// this as dead; the attribute retires with that production caller.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the harness-only E4 VM executor calls this")
-)]
+/// Called by the VM executor at every taken backward branch (`VmExec::jump`
+/// through `OwnerPoll`, the production caller since phase 4 slice 1b).
 pub(crate) fn poll_vm_back_edge(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
@@ -54,14 +49,9 @@ pub(crate) fn poll_vm_back_edge(
     owner.poll(roots)
 }
 
-/// Called by the E4 VM executor (V5) before `Call`, `Apply`, `CallBuiltin`
-/// and `CallBuiltinSym` (GNU `Bcall`'s `maybe_quit`, bytecode.c:781). The
-/// executor is harness-only until E6-P wires it, so the compiler still
-/// sees this as dead; the attribute retires with that production caller.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the harness-only E4 VM executor calls this")
-)]
+/// Called by the VM executor before `Call`, `Apply`, `CallBuiltin` and
+/// `CallBuiltinSym` (GNU `Bcall`'s `maybe_quit`, bytecode.c:781); the
+/// production caller is `VmExec::step_call` through `OwnerPoll`.
 pub(crate) fn poll_vm_call(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
@@ -71,12 +61,8 @@ pub(crate) fn poll_vm_call(
 
 /// Does not release the witness. The E2 stop protocol does that.
 ///
-/// Called before every serial escape in the E4 engine, which is test-only
-/// until the executor lands, so the compiler still sees this as dead.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the test-only E4 engine calls this")
-)]
+/// Called before every serial escape: the VM executor's `escape_inner` and
+/// unwind escapes through `OwnerPoll` in production, the E4 engine in tests.
 pub(crate) fn poll_serial_request(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,

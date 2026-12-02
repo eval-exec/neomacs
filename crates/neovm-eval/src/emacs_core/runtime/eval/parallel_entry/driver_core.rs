@@ -656,6 +656,12 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         self
     }
 
+    /// The counters this driver reports into, for the owners it spawns to
+    /// add their owner-local dispatch and escape counts.
+    pub(crate) fn turn_stats(&self) -> Option<sync::Arc<TurnStats>> {
+        self.turn_stats.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn stop_bound_for_test(&self) -> Duration {
         self.stop_bound

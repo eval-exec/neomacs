@@ -4022,7 +4022,15 @@ impl Control {
         Self::runnable_excluding(&self.state(), me) > 0
     }
 
-    /// The first `Wait::Runnable` thread other than ME, in key order.
+    /// The first thread other than ME that is running Lisp or about to, in
+    /// key order: a `Wait::Runnable` Baton thread, or a parallel owner in
+    /// `Wait::ParallelActive`. The owner counts since phase 4 slice 1b: an
+    /// admitted owner runs its thread function between tickets and polls
+    /// `maybe_quit` at every back edge and call (`VmEscape::interrupt`), so
+    /// it is a reader exactly as a runnable Baton peer is (GNU: the lock
+    /// holder's `maybe_quit` drains the press, keyboard.c:3836). A parked
+    /// owner (`Mutex`, `Condition`, `Join`, `ParallelSelect`, `Native`,
+    /// `HostRequest`) is not: it polls nothing until woken.
     pub(crate) fn first_runnable_excluding(
         state: &ControlState,
         me: ThreadKey,
@@ -4030,7 +4038,9 @@ impl Control {
         state
             .waits
             .iter()
-            .find(|(key, wait)| **key != me && **wait == Wait::Runnable)
+            .find(|(key, wait)| {
+                **key != me && matches!(**wait, Wait::Runnable | Wait::ParallelActive)
+            })
             .map(|(key, _)| *key)
     }
 
@@ -6511,6 +6521,33 @@ mod tests {
             control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
             QuitClaim::MainOwns { presses: 2 }
         );
+    }
+
+    /// Phase 4 slice 1b: a parallel owner between tickets runs Lisp and polls
+    /// `maybe_quit`, so an idle reader offers it the press as it would a
+    /// runnable Baton peer; a parked owner is not a reader.
+    #[test]
+    fn quit_claim_offers_an_active_parallel_owner_but_not_a_parked_one() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        park_in_select(&control, worker);
+        let parallel = ThreadKey::Worker(NonZeroU64::new(9).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        assert_eq!(control.wait_of(parallel), Some(Wait::ParallelActive));
+        let request = neovm_value::quit::QuitRequest::new();
+        request.request();
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(parallel)
+        );
+        assert!(request.is_requested(), "the owner's poll takes it");
+        // The owner parks on a mutex: Main is the only reader left.
+        request.request();
+        control.begin_parallel_wait(parallel, Wait::Mutex(MutexId::new(1)));
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::MainOwns { presses: 2 }
+        );
+        assert!(!request.is_requested());
     }
 
     #[test]

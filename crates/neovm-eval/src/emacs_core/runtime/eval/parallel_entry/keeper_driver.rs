@@ -24,6 +24,7 @@ use neovm_value::tagged::gc::{
     AllStopped, CollectionReport, Mutator, MutatorKey, RendezvousError, RingClient, SerialGrant,
     StopAttempt, StopPending,
 };
+use neovm_value::tagged::transport::SharedRoot;
 use std::num::NonZeroU64;
 use std::time::Duration;
 
@@ -401,10 +402,10 @@ impl<'era> ChannelPort<'era> {
     /// Publish and stay NativeStopped without asking for a turn, so a stop
     /// does not wait on this owner while it waits for something else.
     ///
-    /// Runs under [`PublishingGuard`] via [`Self::with_published_receipt`] so
-    /// `publish_idle()` can never bypass the Dekker guard (`E6-P.4-FU1`).
+    /// Runs under [`PublishingGuard`] via [`Self::with_published_receipt_roots`]
+    /// so `publish_idle()` can never bypass the Dekker guard (`E6-P.4-FU1`).
     pub(crate) fn publish_idle(&mut self) -> Result<(), PortRefusal> {
-        self.with_published_receipt(|_, _| ())
+        self.with_published_receipt_roots(&[], |_, _| ())
     }
 
     /// Test-only helper: publish and stay `NativeStopped` while returning the
@@ -413,7 +414,7 @@ impl<'era> ChannelPort<'era> {
     /// `RingWaiter` raise during an active Baton-group interval).
     #[cfg(test)]
     pub(crate) fn publish_idle_receipt_for_test(&mut self) -> Result<PublishedOwner, PortRefusal> {
-        self.with_published_receipt(|_, receipt| receipt)
+        self.with_published_receipt_roots(&[], |_, receipt| receipt)
     }
 
     /// Test-only helper: send `KeeperMsg::Request` using a pre-published
@@ -438,7 +439,7 @@ impl<'era> ChannelPort<'era> {
                         .is_ok();
                     (generation, sent)
                 }
-                None => self.with_published_receipt(|this, receipt| {
+                None => self.with_published_receipt_roots(&[], |this, receipt| {
                     let (_, generation, _) = receipt.serial_facts();
                     let sent = this
                         .inbox
@@ -495,8 +496,15 @@ impl<'era> ChannelPort<'era> {
     /// and `Driver::serve_owner`) across `leave_native()`,
     /// `publish_native_owner()`, and `after(self, receipt)` so no entry point
     /// (`publish_idle`, `request_turn`, or test helpers) can bypass the guard.
-    fn with_published_receipt<R>(
+    ///
+    /// `roots` is the owner's native-stopped root set. An owner that runs
+    /// owner-local code between tickets (phase 4) keeps its live Values in its
+    /// `FrameArena`; it passes that arena's scan here so a stop that lends a
+    /// ticket traces them. The slice is reused by the Republish retry; the
+    /// ticket path publishes an empty set.
+    fn with_published_receipt_roots<R>(
         &mut self,
+        roots: &[SharedRoot],
         after: impl FnOnce(&mut Self, PublishedOwner) -> R,
     ) -> Result<R, PortRefusal> {
         let counter = std::sync::Arc::clone(&self.publishing_owners);
@@ -526,7 +534,7 @@ impl<'era> ChannelPort<'era> {
                 self.native = false;
             }
             match driver_core::retry_contended(busy, || {
-                let res = mutator.publish_native_owner(&[]);
+                let res = mutator.publish_native_owner(roots);
                 if matches!(res, Err(RendezvousError::Busy)) {
                     let _ = inbox.send(KeeperMsg::Wake);
                 }
@@ -541,44 +549,62 @@ impl<'era> ChannelPort<'era> {
         };
         Ok(after(self, receipt))
     }
-}
 
-impl KeeperPort for ChannelPort<'_> {
-    type LendGuard = ChannelLend;
-    type CollectReply = CollectReply;
-
-    fn give_back(&mut self, returned: ReturnedSerialTicket) {
-        let _ = self.inbox.send(KeeperMsg::GiveBack {
-            owner: self.owner,
-            returned,
-            end: driver_core::IntervalEnd::Done,
-        });
+    /// Leave the native-stopped state and lend the Mutator in `Mode::Running`
+    /// for owner-local execution between tickets (phase 4). From here the
+    /// owner must poll at its safepoints and must never block: a wait goes
+    /// through [`Self::request_turn_with_roots`] (or back to native) first.
+    /// Holds [`PublishingGuard`] around `leave_native`, as the publish path
+    /// does, because `leave_native` blocks while a Baton-group `WorldTurn`
+    /// stop is open.
+    pub(crate) fn enter_running(&mut self) -> Result<&mut Mutator<'era>, PortRefusal> {
+        if self.native {
+            let counter = std::sync::Arc::clone(&self.publishing_owners);
+            let _publishing = PublishingGuard::enter(&counter);
+            let mutator = &mut self.mutator;
+            let inbox = &self.inbox;
+            let _ = inbox.send(KeeperMsg::Wake);
+            match driver_core::retry_contended(busy, || {
+                let res = mutator.leave_native().map(|_| ());
+                if matches!(res, Err(RendezvousError::Busy)) {
+                    let _ = inbox.send(KeeperMsg::Wake);
+                }
+                res
+            }) {
+                Ok(()) => {}
+                Err(err) => return Err(Self::map_publish_error(err)),
+            }
+            self.native = false;
+        }
+        Ok(&mut self.mutator)
     }
 
-    fn give_back_to_collect(&mut self, returned: ReturnedSerialTicket, reply: CollectReply) {
-        let _ = self.inbox.send(KeeperMsg::GiveBack {
-            owner: self.owner,
-            returned,
-            end: driver_core::IntervalEnd::Collect { reply },
-        });
+    /// The Mutator for owner-local polls while the owner is `Mode::Running`
+    /// (after [`Self::enter_running`]). `None` while native-stopped.
+    pub(crate) fn running_mutator(&mut self) -> Option<&mut Mutator<'era>> {
+        (!self.native).then_some(&mut self.mutator)
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+    /// [`KeeperPort::request_turn`] publishing `roots` (the owner's
+    /// `FrameArena` scan) as the native-stopped root set for the stop that
+    /// lends the ticket.
+    pub(crate) fn request_turn_with_roots(
+        &mut self,
+        roots: &[SharedRoot],
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
         for _ in 0..=REPUBLISH_LIMIT {
-            // `with_published_receipt` holds `PublishingGuard` across
-            // `leave_native()`, `publish_native_owner()`, and enqueuing
-            // `KeeperMsg::Request` in `inbox`.
-            let (generation, sent) = self.with_published_receipt(|this, receipt| {
-                let (_, generation, _) = receipt.serial_facts();
-                let sent = this
-                    .inbox
-                    .send(KeeperMsg::Request {
-                        owner: this.owner,
-                        receipt,
-                    })
-                    .is_ok();
-                (generation, sent)
-            })?;
+            let (generation, sent) =
+                self.with_published_receipt_roots(roots, |this, receipt| {
+                    let (_, generation, _) = receipt.serial_facts();
+                    let sent = this
+                        .inbox
+                        .send(KeeperMsg::Request {
+                            owner: this.owner,
+                            receipt,
+                        })
+                        .is_ok();
+                    (generation, sent)
+                })?;
             if !sent {
                 return Err(PortRefusal::Poisoned);
             }
@@ -604,6 +630,36 @@ impl KeeperPort for ChannelPort<'_> {
             }
         }
         Err(PortRefusal::Retry)
+    }
+}
+
+impl KeeperPort for ChannelPort<'_> {
+    type LendGuard = ChannelLend;
+    type CollectReply = CollectReply;
+
+    fn give_back(&mut self, returned: ReturnedSerialTicket) {
+        let _ = self.inbox.send(KeeperMsg::GiveBack {
+            owner: self.owner,
+            returned,
+            end: driver_core::IntervalEnd::Done,
+        });
+    }
+
+    fn give_back_to_collect(&mut self, returned: ReturnedSerialTicket, reply: CollectReply) {
+        let _ = self.inbox.send(KeeperMsg::GiveBack {
+            owner: self.owner,
+            returned,
+            end: driver_core::IntervalEnd::Collect { reply },
+        });
+    }
+
+    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+        // `with_published_receipt_roots` holds `PublishingGuard` across
+        // `leave_native()`, `publish_native_owner()`, and enqueuing
+        // `KeeperMsg::Request` in `inbox`. A ticket requested from a serial
+        // park publishes no owner-local roots: the parked Context's private
+        // roots are already in the `TransportRootTable`.
+        self.request_turn_with_roots(&[])
     }
 
     fn refuse(&mut self, ticket: StoppedSerialTicket, reason: ReceiveReason) {

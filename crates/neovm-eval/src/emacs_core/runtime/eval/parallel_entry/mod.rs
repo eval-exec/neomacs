@@ -6,6 +6,7 @@ pub(crate) mod keeper_custody;
 pub(crate) mod keeper_driver;
 pub(crate) mod live_admission;
 pub(crate) mod owned_source;
+pub(crate) mod owner_local;
 mod quit_requester;
 pub(crate) mod serial_detach;
 pub(crate) mod serial_park;
@@ -42,6 +43,9 @@ mod green_era_switch_tests;
 #[cfg(test)]
 #[path = "tests/legacy_jit_withdrawal_test.rs"]
 mod legacy_jit_withdrawal_tests;
+#[cfg(test)]
+#[path = "tests/owner_local_test.rs"]
+mod owner_local_tests;
 #[cfg(test)]
 #[path = "../tests/owner_slab_lease_test.rs"]
 mod owner_slab_lease_tests;

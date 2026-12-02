@@ -23,7 +23,7 @@
 
 use super::super::Context;
 use super::super::green::{
-    Control, Lifecycle, ThreadKey, clear_current_thread_observations,
+    Control, Lifecycle, SignalHint, ThreadKey, clear_current_thread_observations,
     restore_current_thread_observations, stash_current_thread_observations,
 };
 use super::super::world::{
@@ -31,7 +31,7 @@ use super::super::world::{
     recover_transferred_source,
 };
 use super::driver_core::{TurnStats, TurnStatsSnapshot};
-use super::keeper_driver::{ChannelPort, Driver, DriverEnd, GroupPort, KeeperMsg};
+use super::keeper_driver::{ChannelLend, ChannelPort, Driver, DriverEnd, GroupPort, KeeperMsg};
 use super::owned_source::{
     EraGraceStats, EraGraceStatsSnapshot, KeeperEra, KeeperStartNotice, PreparedEraStart,
     ReturnedEraEnd, keeper_serve,
@@ -1106,6 +1106,7 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
         let (grants_tx, grants_rx) = mpsc::sync_channel(1);
         driver.enroll(req.owner_id, key, grants_tx);
         let publishing_owners = driver.publishing_owners_counter();
+        let turn_stats = driver.turn_stats();
         let thread_name = format!("neomacs-par-{}", req.owner_id);
         let exit_inbox = req.owner_inbox.clone();
         let spawn_result =
@@ -1120,6 +1121,7 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
                         publishing_owners,
                         req.world_handle,
                         req.registered,
+                        turn_stats,
                     );
                 });
         match spawn_result {
@@ -1214,10 +1216,12 @@ fn run_parallel_opt_in_owner<'era>(
     publishing_owners: Arc<std::sync::atomic::AtomicUsize>,
     world_handle: EraWorldHandle,
     registered: RegisteredParallelOwner,
+    turn_stats: Option<Arc<TurnStats>>,
 ) {
     let mut owner = ParallelOwnerControl::from_registered(registered);
     let thread_key = owner.key();
     let control = Arc::clone(owner.control());
+    let signal_hint = owner.signal_hint().clone();
     let wake_inbox = inbox.clone();
     let mutator = activate_owner_permit(permit, home, &wake_inbox);
     let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners);
@@ -1284,7 +1288,14 @@ fn run_parallel_opt_in_owner<'era>(
                 live.with_rebind_frame(&mut port, standalone_serial_activate, |ev, frame| {
                     frame.with_collect_scope(ev, |ev| {
                         with_park_scope_on_frame(frame, ev, &mut owner, |ev| {
-                            run_opt_in_owner_lisp_body(ev, &control, thread_key)
+                            run_opt_in_owner_lisp_body(
+                                ev,
+                                frame,
+                                &control,
+                                thread_key,
+                                &signal_hint,
+                                turn_stats.as_deref(),
+                            )
                         })
                     })
                 });
@@ -1328,10 +1339,13 @@ fn run_parallel_opt_in_owner<'era>(
 /// turn is still active so zero unrooted `Value` crosses a turn boundary.
 /// Returns the [`CompletionExit`](crate::emacs_core::threads::CompletionExit)
 /// for [`finish_live_turn_for_retire`].
-fn run_opt_in_owner_lisp_body(
+fn run_opt_in_owner_lisp_body<A>(
     ev: &mut Context,
-    control: &Control,
+    frame: &super::serial_park::SerialRebindFrame<'_, '_, ChannelLend, ChannelPort<'_>, A>,
+    control: &Arc<Control>,
     key: ThreadKey,
+    signal_hint: &SignalHint,
+    turn_stats: Option<&TurnStats>,
 ) -> crate::emacs_core::threads::CompletionExit {
     let thread_id = key.id();
     let function =
@@ -1354,7 +1368,17 @@ fn run_opt_in_owner_lisp_body(
     ev.threads.mark_handlerlist_installed(thread_id);
 
     let specpdl_base = ev.specpdl.len();
-    let result = ev.apply(function, vec![]);
+    // Phase 4: an admitted byte-code thread function runs owner-locally
+    // between tickets; anything else runs under this ticket as before.
+    let result = super::owner_local::run_owner_thread_function(
+        ev,
+        frame,
+        function,
+        key,
+        control,
+        signal_hint,
+        turn_stats,
+    );
     // Unwind any dynamic bindings introduced by `function` before recording
     // its outcome; `finish_live_turn_for_retire` independently asserts
     // `ev.unbind_to(0)` / `ev.specpdl.is_empty()` for G5 Step 2.

@@ -105,6 +105,28 @@ const ALLOWED_POLL_METHOD_SITES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// Enumerated production call sites of the `world/poll.rs` wrappers: the
+/// owner-local VM's poll capability (phase 4 slice 1b). Each entry is
+/// `(file, enclosing_fn, wrapper_name)`; every other production call is a
+/// C2 ratchet breach.
+const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
+    (
+        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+        "vm_back_edge",
+        "poll_vm_back_edge",
+    ),
+    (
+        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+        "vm_call",
+        "poll_vm_call",
+    ),
+    (
+        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+        "serial_request",
+        "poll_serial_request",
+    ),
+];
+
 fn cfg_is_test(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
@@ -289,6 +311,7 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
     let mut mutator_poll_offenders = Vec::new();
     let mut method_offenders = Vec::new();
     let mut observed_method_sites = BTreeSet::new();
+    let mut observed_wrapper_sites = BTreeSet::new();
 
     for file in production_source_files() {
         if file.relative.split('/').any(|part| part == "tests") {
@@ -297,12 +320,21 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
         let scan = scan_file(&file.path);
 
         for hit in scan.wrapper_calls {
+            let enclosing = hit.enclosing.as_deref().unwrap_or("<top level>");
+            let allowed = ALLOWED_WRAPPER_SITES.iter().any(|&(f, func, wrapper)| {
+                f == file.relative && func == enclosing && wrapper == hit.name
+            });
+            if allowed {
+                observed_wrapper_sites.insert((
+                    file.relative.clone(),
+                    enclosing.to_owned(),
+                    hit.name,
+                ));
+                continue;
+            }
             wrapper_offenders.push(format!(
                 "{}:{}: {} called from {}",
-                file.relative,
-                hit.line,
-                hit.name,
-                hit.enclosing.as_deref().unwrap_or("<top level>"),
+                file.relative, hit.line, hit.name, enclosing,
             ));
         }
 
@@ -363,6 +395,12 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
     for &(file, func, method) in ALLOWED_POLL_METHOD_SITES {
         if !observed_method_sites.contains(&(file.to_owned(), func.to_owned(), method.to_owned())) {
             stale.push(format!("{file}::{func}::{method}"));
+        }
+    }
+    for &(file, func, wrapper) in ALLOWED_WRAPPER_SITES {
+        if !observed_wrapper_sites.contains(&(file.to_owned(), func.to_owned(), wrapper.to_owned()))
+        {
+            stale.push(format!("{file}::{func}::{wrapper}"));
         }
     }
     assert!(
