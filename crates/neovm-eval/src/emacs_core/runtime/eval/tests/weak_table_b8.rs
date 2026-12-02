@@ -74,6 +74,12 @@ impl WeakTableHost for UnitHost {
     where
         Self: Sized,
     {
+        // Sweep any unreachable weak tables left by prior rounds (e.g. the
+        // `for n in 2..=4` loop in `four_weaknesses_body`); `tables` are
+        // rooted in `SharedRoot`s by `session()`, so only dead tables from
+        // earlier rounds are reclaimed before `WeakSweepPermit` checks its
+        // closed inventory.
+        self.0.gc_collect_exact();
         self.0
             .admit_owned_parallel_with_weak_tables_for_test(tables, |projection| {
                 WeakAdmit::call(body, projection)
@@ -82,7 +88,14 @@ impl WeakTableHost for UnitHost {
 }
 
 fn unit_host() -> UnitHost {
-    UnitHost(Context::new(crate::test_utils::unit_runtime()))
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // These B8 fixtures mint a test-only `WeakSweepPermit` over an exact
+    // closed inventory of their own weak tables; clear GNU's boot
+    // `window-dead-windows-table` in fixture setup rather than relying on
+    // production admission to destroy it.
+    ctx.set_variable("window-dead-windows-table", Value::NIL);
+    ctx.gc_collect_exact();
+    UnitHost(ctx)
 }
 
 #[test]

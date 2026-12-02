@@ -20,7 +20,6 @@ use finish_source::{CensusOnly, FinishSource, WithdrawObservations};
 #[derive(Debug)]
 pub(crate) enum SerialRecovery {
     Unchanged,
-    RecreateDeadWindows,
 }
 
 /// Borrows the actual source Context exclusively for the collector lifetime.

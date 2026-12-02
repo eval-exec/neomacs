@@ -493,3 +493,63 @@ fn e7p0_symbol_table_reclaim_refuses_busy_while_table_view_or_prepare_is_live() 
     assert_eq!(report.reclaimed.get(), 1);
     assert_eq!(tables.stats().unwrap().retired.get(), 0);
 }
+
+/// B18 exit-gate bound: >1,500 consecutive symbol-table growth publications
+/// past the real `TableLimits::DEFAULT_RETIRED` (1,024) production cap complete
+/// with zero `NeedGrace` errors and strictly bounded retained bytes when grace
+/// reclamation drains retired predecessors.
+#[test]
+fn b18_1600_growth_publications_past_1024_production_cap_bounded_by_grace() {
+    const TOTAL_GROWTHS: usize = 1600;
+    const RECLAIM_STRIDE: usize = 64;
+    assert!(
+        TOTAL_GROWTHS > TableLimits::DEFAULT_RETIRED.get(),
+        "test must exceed production retired-table cap ({})",
+        TableLimits::DEFAULT_RETIRED.get()
+    );
+    let backing = Backing {
+        chunks: (0..=(TOTAL_GROWTHS))
+            .map(|i| Box::new((i & 0xff) as u8))
+            .collect(),
+    };
+    let tables = PublishedSymbolTables::new(backing.initial(), TableLimits::default()).unwrap();
+
+    let mut total_reclaimed = 0usize;
+    let mut total_freed_bytes = 0usize;
+    for growth in 1..=TOTAL_GROWTHS {
+        let chunks = growth + 1;
+        let prepared = tables
+            .try_prepare(shape(chunks))
+            .result
+            .unwrap_or_else(|err| panic!("growth {growth} must not hit NeedGrace: {err:?}"));
+        let published = prepared
+            .publish(backing.addresses(chunks))
+            .expect("publish growth");
+        assert!(matches!(published, PublicationChange::Published { .. }));
+
+        if growth % RECLAIM_STRIDE == 0 {
+            // SAFETY: unit test owns `tables` exclusively with zero live views.
+            let report =
+                unsafe { tables.reclaim_retired_after_grace() }.expect("grace reclaim succeeds");
+            assert_eq!(report.reclaimed.get(), RECLAIM_STRIDE);
+            assert!(report.freed_bytes.get() > 0);
+            total_reclaimed += report.reclaimed.get();
+            total_freed_bytes += report.freed_bytes.get();
+            assert_eq!(tables.stats().unwrap().retired.get(), 0);
+            assert_eq!(
+                tables.retained_bytes().unwrap().get(),
+                table_bytes(shape(chunks)).unwrap(),
+                "retained bytes must stay bounded to the single active table after grace"
+            );
+        }
+    }
+
+    assert_eq!(total_reclaimed, TOTAL_GROWTHS);
+    assert!(total_freed_bytes > 0);
+    assert_eq!(tables.stats().unwrap().retired.get(), 0);
+    assert_eq!(tables.view().table().chunk_count().get(), TOTAL_GROWTHS + 1);
+    assert_eq!(
+        tables.retained_bytes().unwrap().get(),
+        table_bytes(shape(TOTAL_GROWTHS + 1)).unwrap()
+    );
+}

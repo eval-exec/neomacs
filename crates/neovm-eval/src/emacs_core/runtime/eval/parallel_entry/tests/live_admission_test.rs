@@ -845,7 +845,6 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
 
     let mut ctx = green_context(true);
     let control = ctx.green_control();
-    let _recovery = ctx.retire_empty_dead_windows_table();
     ctx.tagged_heap.close_alloc_regions();
     ctx.prepare_parked_root_retirement()
         .expect("prepare parked root retirement");
@@ -1010,7 +1009,6 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
 
     let mut ctx = green_context(true);
     let control = ctx.green_control();
-    let _recovery = ctx.retire_empty_dead_windows_table();
     ctx.tagged_heap.close_alloc_regions();
     ctx.prepare_parked_root_retirement()
         .expect("prepare parked root retirement");
@@ -1358,7 +1356,6 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
 
     let mut ctx = green_context(true);
     let control = ctx.green_control();
-    let _recovery = ctx.retire_empty_dead_windows_table();
     ctx.tagged_heap.close_alloc_regions();
     ctx.prepare_parked_root_retirement()
         .expect("prepare parked root retirement");

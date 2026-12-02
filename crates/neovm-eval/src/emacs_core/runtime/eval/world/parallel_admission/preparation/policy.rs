@@ -42,11 +42,11 @@ impl sealed::Sealed for RecoverSerial {}
 impl PreparationPolicy for RecoverSerial {
     type Failure<'source, K> = OwnedParallelError;
 
-    fn begin(source: &mut Context) -> SerialRecovery {
-        // This may run finalizers and post-gc-hook. It belongs exclusively to
-        // the ordinary active serial continuation, before any closed source
-        // effects or source-admission preflight are relied upon.
-        source.retire_empty_dead_windows_table()
+    fn begin(_source: &mut Context) -> SerialRecovery {
+        // B14a: weak hash tables (including GNU's `window-dead-windows-table`)
+        // are admitted directly in the era without running a serial GC or
+        // mutating `window-dead-windows-table`.
+        SerialRecovery::Unchanged
     }
 
     fn fail<'source, K>(

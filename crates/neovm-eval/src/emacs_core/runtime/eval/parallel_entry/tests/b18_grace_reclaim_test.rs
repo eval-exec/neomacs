@@ -534,3 +534,224 @@ fn b18_row6_poisoned_era_retains_retired_nmjit_mappings() {
     // Poisoned era finishes with Err(Scoped(Poisoned)) cleanly (no panic/abort).
     assert!(outcome);
 }
+
+/// Row 7: Production `KeeperEra` + `Driver::run` sustains 10 consecutive
+/// symbol-table chunk-growth rounds under one fixed tight `TableLimitProbe::Bytes`
+/// cap (never relaxed after proving `NeedGrace` refusal before grace),
+/// proving `0` unrecovered `NeedGrace` errors, `retired == 0` after every stop,
+/// and `retained_bytes` staying bounded to the single active table.
+#[test]
+fn b18_row7_multi_round_symbol_table_growth_bounded_on_production_driver() {
+    static NEXT_SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+    const ROUNDS: usize = 10;
+
+    let mut source = era_fixture::ready();
+    let names: Vec<String> = (0..(ROUNDS + 6))
+        .map(|i| format!("b18-driver-bounded-{seq}-{i}"))
+        .collect();
+    let sym_ids: Vec<_> = (0..names.len())
+        .map(|i| {
+            let holder = intern(&format!("b18-driver-bounded-holder-{seq}-{i}"));
+            source
+                .obarray
+                .set_symbol_value_id(holder, Value::string(names[i].as_str()));
+            holder
+        })
+        .collect();
+    let private = Value::string("b18-r7-private-root");
+    source.lexenv = private;
+    // SAFETY: sole mutator on `source.tagged_heap` before transfer; immediates
+    // require no heap backing and `inputs` drops before era finish.
+    let inputs = unsafe {
+        [
+            SharedRoot::new(&source.tagged_heap, Value::NIL),
+            SharedRoot::new(&source.tagged_heap, Value::fixnum(23)),
+        ]
+    };
+    let closed = era_fixture::close(source);
+    let (shell, start) = closed.prepare_era().expect("prepare era start");
+
+    let (summary_tx, summary_rx) = mpsc::channel();
+    let service = std::thread::spawn(move || {
+        let (returned_end, ()) = keeper_serve(start, |keeper| {
+            let _panic_guard = era_fixture::KeeperPanicGuard { keeper };
+            let inner_era = keeper.inner_era_for_test();
+            let handles: Vec<_> = sym_ids
+                .iter()
+                .map(|&id| {
+                    inner_era
+                        .admit_plain_symbol(id)
+                        .expect("admit holder symbol")
+                })
+                .collect();
+
+            let heap = keeper.heap_identity();
+            let permit = keeper.register(1, 4).expect("register owner");
+            let (inbox_tx, inbox_rx) = mpsc::channel::<KeeperMsg>();
+            let mut driver =
+                Driver::new(keeper, inbox_rx).with_stop_bound(Duration::from_millis(100));
+            let (grants_tx, _grants_rx) = mpsc::sync_channel(1);
+            driver.enroll(1, permit.key(), grants_tx);
+
+            let inputs_ref = &inputs;
+            let handles_ref = &handles;
+            let owner_inbox = inbox_tx.clone();
+
+            let max_retired_after_stop = std::thread::scope(|scope| {
+                let worker = scope.spawn(move || {
+                    let mut owner = era_fixture::activate(permit, heap, 1);
+
+                    // Seed 4 retired predecessors, arm `TableLimitProbe::Bytes`
+                    // ONCE (fixed cap = 5 tables worth of bytes, never relaxed),
+                    // and confirm a 5th growth refuses `NeedGrace` before grace.
+                    {
+                        let mut run = owner.run_access().expect("initial run_access");
+                        let mut name = run.root_slot(&inputs_ref[0]).expect("name slot");
+                        let mut dst = run.root_slot(&inputs_ref[1]).expect("dst slot");
+                        for seed in 0..4 {
+                            advance_next_symbol_chunk_gap();
+                            run.sym_value_into(&handles_ref[seed], &mut name)
+                                .expect("load seed name");
+                            run.initial_intern_into(&name, &mut dst)
+                                .expect("seed growth");
+                        }
+                        run.override_symbol_table_limits_for_test(TableLimitProbe::Bytes)
+                            .expect("arm tight byte cap");
+                        advance_next_symbol_chunk_gap();
+                        run.sym_value_into(&handles_ref[4], &mut name)
+                            .expect("load blocked name");
+                        assert_eq!(
+                            run.initial_intern_into(&name, &mut dst),
+                            Err(InitialInternError::Authority(RegistrationError::Capacity)),
+                            "without grace reclamation, tight byte cap must refuse NeedGrace"
+                        );
+                        drop(name);
+                        drop(dst);
+                        run.clear_root_slots().expect("clear slots");
+                    }
+
+                    // Drive ROUNDS consecutive growth+grace cycles: after each
+                    // production `Driver` stop, `retired` drops to 0, freeing
+                    // headroom so the next growth succeeds with zero unrecovered
+                    // `NeedGrace` errors.
+                    let mut max_after_stop = 0usize;
+                    for round in 0..ROUNDS {
+                        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+                        owner_inbox
+                            .send(KeeperMsg::Collect {
+                                reply: Some(reply_tx),
+                            })
+                            .expect("send Collect");
+                        loop {
+                            match owner.poll(|| Ok(Vec::new())).expect("poll") {
+                                PollOutcome::Continue => std::thread::yield_now(),
+                                PollOutcome::Resumed { .. } => break,
+                            }
+                        }
+                        reply_rx
+                            .recv()
+                            .expect("collect reply channel")
+                            .expect("collect stop succeeded");
+
+                        let mut run = loop {
+                            match owner.run_access() {
+                                Ok(run) => break run,
+                                Err(RegistrationError::Busy) => std::thread::yield_now(),
+                                Err(err) => panic!("round {round} run_access: {err:?}"),
+                            }
+                        };
+                        let census_after_stop =
+                            run.symbol_table_census_for_test().expect("census");
+                        max_after_stop = max_after_stop.max(census_after_stop.retired());
+                        assert_eq!(
+                            census_after_stop.retired(),
+                            0,
+                            "round {round} stop must reclaim retired symbol tables before next growth"
+                        );
+
+                        let mut name = run.root_slot(&inputs_ref[0]).expect("name slot");
+                        let mut dst = run.root_slot(&inputs_ref[1]).expect("dst slot");
+                        advance_next_symbol_chunk_gap();
+                        run.sym_value_into(&handles_ref[round + 4], &mut name)
+                            .expect("load round name");
+                        run.initial_intern_into(&name, &mut dst).unwrap_or_else(|e| {
+                            panic!("round {round} growth must succeed after grace: {e:?}")
+                        });
+                        drop(name);
+                        drop(dst);
+                        run.clear_root_slots().expect("clear slots");
+                    }
+
+                    // Final stop drains the last retired table and restores limits.
+                    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+                    owner_inbox
+                        .send(KeeperMsg::Collect {
+                            reply: Some(reply_tx),
+                        })
+                        .expect("send final Collect");
+                    loop {
+                        match owner.poll(|| Ok(Vec::new())).expect("poll") {
+                            PollOutcome::Continue => std::thread::yield_now(),
+                            PollOutcome::Resumed { .. } => break,
+                        }
+                    }
+                    reply_rx
+                        .recv()
+                        .expect("final reply channel")
+                        .expect("final stop succeeded");
+
+                    {
+                        let mut run = loop {
+                            match owner.run_access() {
+                                Ok(run) => break run,
+                                Err(RegistrationError::Busy) => std::thread::yield_now(),
+                                Err(err) => panic!("final run_access: {err:?}"),
+                            }
+                        };
+                        assert_eq!(run.symbol_table_census_for_test().expect("final").retired(), 0);
+                        run.override_symbol_table_limits_for_test(TableLimitProbe::Production)
+                            .expect("restore production limits");
+                    }
+
+                    owner.retire_rooted(&[]).expect("retire owner");
+                    let _ = owner_inbox.send(KeeperMsg::Exit { owner: 1 });
+                    max_after_stop
+                });
+
+                drop(inbox_tx);
+                assert_eq!(driver.run(), DriverEnd::Drained);
+                worker.join().expect("worker joined cleanly")
+            });
+
+            drop(inputs);
+            summary_tx
+                .send((max_retired_after_stop, keeper.grace_stats().snapshot()))
+                .expect("send summary");
+        })
+        .expect("keeper_serve succeeded");
+        returned_end
+    });
+
+    let returned_end = service.join().expect("keeper service joined");
+    let returned = shell
+        .accept_return(returned_end)
+        .expect("accept returned era");
+    era_fixture::finish_fixture(returned, private);
+
+    let (max_after_stop, grace) = summary_rx.recv().expect("receive summary");
+    assert_eq!(max_after_stop, 0);
+    assert!(
+        grace.receipts_minted >= (ROUNDS + 1) as u64,
+        "expected >= {} receipts, got {}",
+        ROUNDS + 1,
+        grace.receipts_minted
+    );
+    assert!(
+        grace.symbol_tables_reclaimed >= (ROUNDS + 4) as u64,
+        "expected >= {} reclaimed symbol tables, got {}",
+        ROUNDS + 4,
+        grace.symbol_tables_reclaimed
+    );
+    assert!(grace.symbol_table_bytes_freed > 0);
+}

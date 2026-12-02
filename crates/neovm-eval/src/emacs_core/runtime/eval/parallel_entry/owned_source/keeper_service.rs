@@ -138,7 +138,17 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                 return;
             }
             Err(RendezvousError::Poisoned) => return,
-            Err(err) => {
+            Err(
+                err @ (RendezvousError::Identity
+                | RendezvousError::Loan
+                | RendezvousError::Publication
+                | RendezvousError::Generation
+                | RendezvousError::Readers
+                | RendezvousError::Capacity
+                | RendezvousError::Root
+                | RendezvousError::Registration(_)
+                | RendezvousError::TelemetryStoppedGcUnavailable),
+            ) => {
                 tracing::warn!(?err, "B18 keeper grace receipt mint refused");
                 return;
             }
@@ -166,7 +176,22 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                     .fetch_add(1, Ordering::Relaxed);
             }
             Err(RegistrationError::Poisoned) => {}
-            Err(err) => {
+            Err(
+                err @ (RegistrationError::WrongHeap
+                | RegistrationError::WrongOwner
+                | RegistrationError::StaleRegistration
+                | RegistrationError::DuplicateOwner
+                | RegistrationError::WrongThread
+                | RegistrationError::OwnerReserveHeld
+                | RegistrationError::Exhausted
+                | RegistrationError::Capacity
+                | RegistrationError::OutstandingLoan
+                | RegistrationError::OpenRegion
+                | RegistrationError::ResidualSatb
+                | RegistrationError::Publication
+                | RegistrationError::PendingRoots
+                | RegistrationError::PendingYoung),
+            ) => {
                 tracing::warn!(?err, "B18 symbol-table grace reclamation refused");
             }
         }
@@ -185,7 +210,13 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                     .fetch_add(1, Ordering::Relaxed);
             }
             Err(NmjitRegistryError::Poisoned) => {}
-            Err(err) => {
+            Err(
+                err @ (NmjitRegistryError::Compile(_)
+                | NmjitRegistryError::Entry(_)
+                | NmjitRegistryError::WrongHeap
+                | NmjitRegistryError::RetiredOrMissing
+                | NmjitRegistryError::Exhausted),
+            ) => {
                 tracing::warn!(?err, "B18 nmjit grace reclamation refused");
             }
         }

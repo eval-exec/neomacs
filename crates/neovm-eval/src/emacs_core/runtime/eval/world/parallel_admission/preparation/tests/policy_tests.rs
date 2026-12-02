@@ -1,6 +1,6 @@
 use super::super::super::super::Baton;
+use super::super::super::OwnedParallelError;
 use super::super::super::factory::{AdmissionFailure, AdmissionPlan, ProductionPlan};
-use super::super::super::{OwnedParallelError, is_empty_weak_value_eql};
 use super::super::PreparedAdmission;
 use super::super::SerialRecovery;
 use super::{
@@ -19,10 +19,25 @@ fn source() -> Context {
     source
 }
 
+fn install_weak_dead_windows_table(source: &mut Context) -> TaggedValue {
+    let table =
+        source
+            .tagged_heap
+            .alloc_hash_table(neovm_value::value::LispHashTable::new_with_options(
+                neovm_value::value::HashTableTest::Eql,
+                0,
+                Some(neovm_value::value::HashTableWeakness::Value),
+                1.5,
+                0.8125,
+            ));
+    source.set_variable("window-dead-windows-table", table);
+    table
+}
+
 #[test]
 fn pentry_e2b_closed_preparation_admits_the_preserved_weak_table_without_reclamation_gc() {
     let mut source = source();
-    source.install_empty_dead_windows_table();
+    install_weak_dead_windows_table(&mut source);
     source.gc_collect_exact();
     let table = source
         .builtin_var_value_by_name("window-dead-windows-table")
@@ -160,9 +175,10 @@ fn pentry_e2b_recovering_preparation_failure_still_installs_tls() {
 }
 
 #[test]
-fn pentry_e2b_recovering_preparation_still_reclaims_empty_weak_table() {
+fn pentry_e2b_recovering_preparation_preserves_weak_table_without_gc() {
     let mut source = source();
-    source.install_empty_dead_windows_table();
+    let saved = install_weak_dead_windows_table(&mut source);
+    assert!(saved.is_hash_table());
     let before = source.tagged_heap.gc_collections();
     // SAFETY: `source` is not re-entered until `recover_serial_context` below.
     let PreparedAdmission {
@@ -171,17 +187,21 @@ fn pentry_e2b_recovering_preparation_still_reclaims_empty_weak_table() {
         frozen,
         recovery,
     } = unsafe { source.prepare_owned_admission() }.expect("ordinary serial preparation");
-    assert!(matches!(recovery, SerialRecovery::RecreateDeadWindows));
+    assert!(matches!(recovery, SerialRecovery::Unchanged));
     drop(frozen);
     drop(collector);
     drop(keeper);
     source.recover_serial_context(recovery);
-    assert!(source.tagged_heap.gc_collections() > before);
-    assert!(is_empty_weak_value_eql(
-        source
-            .builtin_var_value_by_name("window-dead-windows-table")
-            .unwrap()
-    ));
+    assert_eq!(
+        source.tagged_heap.gc_collections(),
+        before,
+        "preparation must not run a spurious serial GC to retire window-dead-windows-table"
+    );
+    assert_eq!(
+        source.builtin_var_value_by_name("window-dead-windows-table"),
+        Some(saved),
+        "window-dead-windows-table eq identity must survive preparation and recovery"
+    );
 }
 
 fn abandoned_failure(action: impl FnOnce(ClosedPreparationFailure<'_>)) {

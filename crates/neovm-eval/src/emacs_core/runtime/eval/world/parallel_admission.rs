@@ -1,7 +1,7 @@
 //! Serial owned-Context admission. The body receives a projection of the
 //! frozen shell census and the era. It has no Context receiver, no World
-//! view, and no legacy heap TLS facade. The GNU default weak window table is
-//! retired here, before `supported` runs; that fence stays strict.
+//! view, and no legacy heap TLS facade. Weak hash tables (including GNU's
+//! `window-dead-windows-table`) are admitted directly without retirement.
 
 use super::Context;
 
@@ -17,7 +17,6 @@ use factory::WeakProofPlan;
 use factory::{AdmissionPlan, ProductionPlan};
 use neovm_value::tagged::gc::{QuiescentCollector, RegistrationError, RendezvousError};
 use neovm_value::tagged::value::TaggedValue;
-use neovm_value::value::{HashTableTest, HashTableWeakness, LispHashTable};
 pub(crate) use preparation::SerialRecovery;
 
 /// Why owned admission refused before any owner ran.
@@ -174,66 +173,13 @@ impl Context {
         result
     }
 
-    /// Reclaim GNU's empty `window-dead-windows-table` so the strict admission
-    /// fence can run. A non-empty or differently shaped table is left in place
-    /// and admission refuses it. Returns whether the original object was
-    /// actually reclaimed; only then does serial recovery install a fresh
-    /// empty weak-value table.
-    pub(crate) fn retire_empty_dead_windows_table(&mut self) -> preparation::SerialRecovery {
-        // The canonical variable read, not the evaluator: admission must not
-        // run Lisp, and GNU stores this DEFVAR_LISP as one global value.
-        let Some(value) = self.builtin_var_value_by_name("window-dead-windows-table") else {
-            return preparation::SerialRecovery::Unchanged;
-        };
-        if !is_empty_weak_value_eql(value) {
-            return preparation::SerialRecovery::Unchanged;
-        }
-        let saved = value;
-        self.set_variable("window-dead-windows-table", TaggedValue::NIL);
-        self.gc_collect_exact();
-        if self.tagged_heap.retains_veclike(saved) {
-            self.set_variable("window-dead-windows-table", saved);
-            return preparation::SerialRecovery::Unchanged;
-        }
-        preparation::SerialRecovery::RecreateDeadWindows
-    }
-
-    pub(crate) fn recover_serial_context(&mut self, recovery: preparation::SerialRecovery) {
+    pub(crate) fn recover_serial_context(&mut self, _recovery: preparation::SerialRecovery) {
         // The original returning continuation owns the current receiver.
         // Retire parallel function publication before any serial allocation
         // or entry; never retain or refresh a parked admission-header pointer.
         self.obarray.refresh_admission();
         self.tagged_heap.install_tagged_heap();
-        if matches!(recovery, preparation::SerialRecovery::RecreateDeadWindows) {
-            self.install_empty_dead_windows_table();
-        }
     }
-
-    pub(crate) fn install_empty_dead_windows_table(&mut self) {
-        let table = self
-            .tagged_heap
-            .alloc_hash_table(LispHashTable::new_with_options(
-                HashTableTest::Eql,
-                0,
-                Some(HashTableWeakness::Value),
-                1.5,
-                0.8125,
-            ));
-        self.set_variable("window-dead-windows-table", table);
-    }
-}
-
-fn is_empty_weak_value_eql(value: TaggedValue) -> bool {
-    let Some(table) = value.as_hash_table() else {
-        return false;
-    };
-    table.test == HashTableTest::Eql
-        && table.weakness == Some(HashTableWeakness::Value)
-        && table.data.len() == 0
-        && table
-            .data
-            .pending_entries()
-            .is_none_or(|entries| entries.is_empty())
 }
 
 fn map_registration(error: RegistrationError) -> OwnedParallelError {
@@ -290,14 +236,12 @@ mod heapborrow_tests {
         let mut context = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
         // Exercise the production installer and the immediate view-derived
         // allocation that used to invalidate its borrow-derived TLS pointer.
-        context.recover_serial_context(super::preparation::SerialRecovery::RecreateDeadWindows);
+        context.recover_serial_context(super::preparation::SerialRecovery::Unchanged);
+        assert!(neovm_value::tagged::gc::tagged_heap_is_current(
+            &context.tagged_heap
+        ));
         let value = TaggedValue::cons(TaggedValue::fixnum(41), TaggedValue::NIL);
         assert_eq!(value.cons_car(), TaggedValue::fixnum(41));
-        assert!(
-            context
-                .builtin_var_value_by_name("window-dead-windows-table")
-                .is_some()
-        );
     }
 }
 

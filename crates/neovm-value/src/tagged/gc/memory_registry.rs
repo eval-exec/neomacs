@@ -420,6 +420,22 @@ impl TaggedHeap {
         // SAFETY: this loader registration proves the complete mapped header
         // remains live until heap teardown.
         unsafe { self.register_image_hash_table(header) };
+        // B14a: if a mapped weak hash table is registered after the dump is
+        // already blackened (`dump_blackened`), register it unconditionally in
+        // `always_swept_weak_tables_set` so `supported()` and
+        // `mark_and_sweep_weak_tables()` never miss it.
+        if self.dump_blackened && unsafe { (*header).type_tag } == VecLikeType::HashTable {
+            let ht_ptr = header as *mut HashTableObj;
+            // SAFETY: sole serial loader owns the heap here and `header` is a
+            // complete live `HashTableObj` for the dump's lifetime.
+            let is_weak = unsafe {
+                self.collector_tables()
+                    .inspect(ht_ptr, |ht| ht.weakness.is_some())
+            };
+            if is_weak && self.always_swept_weak_tables_set.insert(ht_ptr) {
+                self.always_swept_weak_tables.push(ht_ptr);
+            }
+        }
         let state = self.current_mutator_gc_mut();
         state.allocated_count = state.allocated_count.saturating_add(1);
     }

@@ -196,7 +196,6 @@ pub(crate) struct LiveEraRuntime {
     inbox: Option<mpsc::Sender<KeeperMsg>>,
     pending_spawns: Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
     next_owner_id: AtomicU64,
-    dead_windows_recovery: super::super::world::SerialRecovery,
     /// Era-scoped `nmjit` executable code registry shared between Main,
     /// admitted owners, and the keeper's stop-bound grace reclamation (`B18`).
     nmjit_registry: Arc<NmjitCodeRegistry>,
@@ -256,7 +255,6 @@ struct OpenContext<'a> {
     ctx: &'a mut Context,
     control: Arc<Control>,
     parked: ParkedWorldSeat,
-    dead_windows_recovery: super::super::world::SerialRecovery,
 }
 
 impl<'a> OpenContext<'a> {
@@ -268,12 +266,6 @@ impl<'a> OpenContext<'a> {
             .restore_surrendered_solo(baton)
             .expect("E6-P4-I1 rollback: Control must be in SoloSurrendered");
         self.parked.resume_with_turn_right(self.ctx, solo_right);
-        if matches!(
-            self.dead_windows_recovery,
-            super::super::world::SerialRecovery::RecreateDeadWindows
-        ) {
-            self.ctx.install_empty_dead_windows_table();
-        }
     }
 
     /// Unified rollback restore from a joined `ReturnedEraEnd` back to
@@ -330,12 +322,6 @@ impl<'a> OpenContext<'a> {
         };
         self.parked.resume_with_turn_right(self.ctx, solo_right);
         let _ = super::super::green::retire_transfer_publication_on_main(self.ctx, transfer_pub);
-        if matches!(
-            self.dead_windows_recovery,
-            super::super::world::SerialRecovery::RecreateDeadWindows
-        ) {
-            self.ctx.install_empty_dead_windows_table();
-        }
     }
 }
 
@@ -1047,7 +1033,6 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
             inbox: Some(inbox),
             pending_spawns,
             next_owner_id: AtomicU64::new(1),
-            dead_windows_recovery: open.dead_windows_recovery,
             nmjit_registry,
             grace_stats,
             _withdrawn_legacy_jit: Some(Box::new(withdrawn_legacy_jit) as Box<dyn std::any::Any>),
@@ -1477,17 +1462,11 @@ impl Context {
             crate::emacs_core::jit::cache::drain_ready_pending(Some(self));
         }
 
-        // Pre-clean GNU's empty `window-dead-windows-table` so the weak-table
-        // fence admits a fresh Context / pdump session cleanly.
-        let dead_windows_recovery = self.retire_empty_dead_windows_table();
+        // B14a: weak hash tables (including GNU's `window-dead-windows-table`,
+        // empty or populated) are admitted directly in the era without retiring
+        // them or running a spurious serial GC on era open.
         self.tagged_heap.close_alloc_regions();
         if self.prepare_parked_root_retirement().is_err() {
-            if matches!(
-                dead_windows_recovery,
-                super::super::world::SerialRecovery::RecreateDeadWindows
-            ) {
-                self.install_empty_dead_windows_table();
-            }
             return Err(LiveEraOpenError::DrainFailed);
         }
 
@@ -1496,12 +1475,6 @@ impl Context {
         let parked = match unsafe { ParkedWorldSeat::park_seated(self) } {
             Ok(parked) => parked,
             Err(_) => {
-                if matches!(
-                    dead_windows_recovery,
-                    super::super::world::SerialRecovery::RecreateDeadWindows
-                ) {
-                    self.install_empty_dead_windows_table();
-                }
                 return Err(LiveEraOpenError::SeatPark);
             }
         };
@@ -1515,12 +1488,6 @@ impl Context {
             Ok(baton) => baton,
             Err((right, _err)) => {
                 parked.resume_with_turn_right(self, right);
-                if matches!(
-                    dead_windows_recovery,
-                    super::super::world::SerialRecovery::RecreateDeadWindows
-                ) {
-                    self.install_empty_dead_windows_table();
-                }
                 return Err(LiveEraOpenError::NotSolo);
             }
         };
@@ -1531,7 +1498,6 @@ impl Context {
                 ctx: self,
                 control: Arc::clone(&control),
                 parked,
-                dead_windows_recovery,
             },
             SoloSurrendered { baton },
         );
@@ -1772,12 +1738,6 @@ impl Context {
         // and fast flag while leaving `legacy_jit_withdrawn` monotonic.
         self.reset_parallel_activation_on_teardown();
         let _ = super::super::green::retire_transfer_publication_on_main(self, transfer_pub);
-        if matches!(
-            live_era.dead_windows_recovery,
-            super::super::world::SerialRecovery::RecreateDeadWindows
-        ) {
-            self.install_empty_dead_windows_table();
-        }
     }
 
     /// Era-scoped `nmjit` executable code registry for the currently open
