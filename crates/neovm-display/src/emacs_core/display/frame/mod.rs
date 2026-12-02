@@ -3316,19 +3316,25 @@ pub(crate) fn live_frame_buffer_parameter_ids(
     ids
 }
 
-/// Read GNU `x-wait-for-event-timeout` (`src/xterm.c:28434-28450`, `:32785-32794`).
+/// Read GNU `x-wait-for-event-timeout` (`src/xterm.c:28434-28450`, `:32785-32794`;
+/// `src/w32term.c:8270`).
 ///
 /// - When bound to a float `<= 0` or non-finite, returns `Some(Duration::ZERO)`
 ///   (non-blocking check only).
 /// - When bound to a positive float, returns `Some(Duration::from_secs_f64(..))`.
 /// - When bound to any non-float (including `nil`), returns `None`: do not wait
 ///   at all, matching `if (!FLOATP (Vx_wait_for_event_timeout)) return;`.
-/// - When unbound (e.g. platforms whose GNU build omits the X11 variable),
-///   falls back to GNU's 0.1s default so live GUI resizes still settle.
+/// - When unbound (macOS NS: `provide_coupled_vars/mod.rs` marks the variable
+///   `.ns_absent()`, while X11 and W32 both define it to `0.1`), GNU's
+///   `ns_set_window_size` / `ns_set_window_size_and_position`
+///   (`src/nsterm.m:1877-1958`, comment `:1909-1912`) is synchronous with no
+///   timeout. Because Neomacs dispatches native window resizes to its render
+///   thread, wait for the ack with a 1.0s safety bound (preventing a lost ack
+///   from hanging the editor) rather than X11's 0.1s timeout.
 fn x_wait_for_event_timeout(
     eval: &neovm_eval::emacs_core::eval::Context,
 ) -> Option<std::time::Duration> {
-    const DEFAULT_WAIT_SECS: f64 = 0.1;
+    const UNBOUND_SAFETY_BOUND_SECS: f64 = 1.0;
     const MAX_WAIT_SECS: f64 = 86_400.0;
     match eval.builtin_var_value_by_name("x-wait-for-event-timeout") {
         Some(value) => value.as_float().map(|secs| {
@@ -3338,7 +3344,9 @@ fn x_wait_for_event_timeout(
                 std::time::Duration::from_secs_f64(secs.min(MAX_WAIT_SECS))
             }
         }),
-        None => Some(std::time::Duration::from_secs_f64(DEFAULT_WAIT_SECS)),
+        None => Some(std::time::Duration::from_secs_f64(
+            UNBOUND_SAFETY_BOUND_SECS,
+        )),
     }
 }
 

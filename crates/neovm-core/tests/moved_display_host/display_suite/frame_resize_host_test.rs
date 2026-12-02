@@ -2458,3 +2458,72 @@ fn scroll_bar_fringe_and_tab_bar_implied_resize_preserve_text_grid_and_respect_i
         );
     }
 }
+
+#[test]
+fn set_frame_size_uses_safety_bound_when_x_wait_for_event_timeout_is_unbound() {
+    use neovm_eval::emacs_core::eval::keyboard::InputEvent;
+    use std::time::{Duration, Instant};
+
+    let mut fixture = None;
+    neovm_eval::test_support::authority::with_platform_surface_for_test("ns", &mut || {
+        fixture = Some(ChromeResizeFixture::new());
+    });
+    let mut fixture = fixture.expect("NS-surface fixture");
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+    assert!(
+        fixture
+            .eval
+            .builtin_var_value_by_name("x-wait-for-event-timeout")
+            .is_none(),
+        "x-wait-for-event-timeout must be unbound on the NS platform surface"
+    );
+
+    // Deliver the resize ack after 150ms — strictly past X11's 0.1s default
+    // timeout, well within the 1.0s safety bound used where the variable is
+    // unbound (macOS NS, where GNU `ns_set_window_size` at nsterm.m:1877-1958
+    // is synchronous with no timeout).
+    let frame_id_raw = fixture.frame_id.0;
+    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let sender_tx = tx.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        sender_tx
+            .send(InputEvent::Resize {
+                width: 88 * 8,
+                height: target_height,
+                scale_factor: 1.0,
+                emacs_frame_id: frame_id_raw,
+            })
+            .unwrap();
+    });
+
+    let started = Instant::now();
+    let immediate = fixture
+        .eval
+        .eval_str(
+            "(progn
+               (set-frame-size nil 88 24)
+               (list (window-total-width) (frame-text-cols) (frame-text-lines)))",
+        )
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(120) && elapsed < Duration::from_millis(800),
+        "unbound x-wait-for-event-timeout must wait past X11's 0.1s bound and wake on ack ({elapsed:?})"
+    );
+    assert_eq!(
+        list_to_vec(&immediate).unwrap(),
+        vec![Value::fixnum(88), Value::fixnum(88), Value::fixnum(24)]
+    );
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .is_none()
+    );
+    handle.join().unwrap();
+}
