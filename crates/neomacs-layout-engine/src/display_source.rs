@@ -516,10 +516,29 @@ impl SyntheticTextItemSource {
         face: RenderFaceRef,
         start_offset: usize,
     ) -> Self {
+        Self::new_at_buffer_charpos(source_id, text, face, start_offset, None)
+    }
+
+    pub(crate) fn new_at_buffer_charpos(
+        source_id: u64,
+        text: impl Into<Box<str>>,
+        face: RenderFaceRef,
+        start_offset: usize,
+        buffer_charpos: Option<CharPos0>,
+    ) -> Self {
         let text = text.into();
         let end_offset = start_offset.saturating_add(text.chars().count());
+        let span = match buffer_charpos {
+            Some(charpos) => SourceSpan::synthetic_at_buffer_charpos(
+                source_id,
+                start_offset,
+                end_offset,
+                charpos,
+            ),
+            None => SourceSpan::synthetic(source_id, start_offset, end_offset),
+        };
         let item = DisplayItem::new(
-            SourceSpan::synthetic(source_id, start_offset, end_offset),
+            span,
             face,
             DisplayItemKind::TextRun(DisplayTextRun::new(text)),
         );

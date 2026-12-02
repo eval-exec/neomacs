@@ -432,12 +432,19 @@ pub(crate) struct DisplayRowSourceStart {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredInvisibleEllipsis {
+    pub(crate) char_offset: usize,
+    pub(crate) last_invisible_charpos: neovm_core::buffer::CharPos0,
+    pub(crate) deferred_cursor_start_byte_idx: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InvisibleTextScanCheckpoint {
     invisible_next: i64,
-    /// Character offset into the ellipsis display vector (GNU `dpvec_index`,
-    /// src/xdisp.c:4115-4121) for an already-consumed hidden span whose
-    /// ellipsis clipped on the previous wrapping row. `None` when settled.
-    deferred_ellipsis: Option<usize>,
+    /// Pending continuation of an already-consumed hidden span's ellipsis
+    /// display vector (GNU `dpvec_index`, src/xdisp.c:4115-4121). `None` when
+    /// settled.
+    deferred_ellipsis: Option<DeferredInvisibleEllipsis>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1337,12 +1344,12 @@ impl InvisibleTextScanCheckpoint {
         self.invisible_next = charpos;
     }
 
-    pub(crate) fn defer_ellipsis_from(&mut self, char_offset: usize) {
-        self.deferred_ellipsis = Some(char_offset);
+    pub(crate) fn defer_ellipsis(&mut self, deferred: DeferredInvisibleEllipsis) {
+        self.deferred_ellipsis = Some(deferred);
     }
 
-    /// Takes the pending ellipsis resume offset (GNU `dpvec_index`).
-    pub(crate) fn take_deferred_ellipsis(&mut self) -> Option<usize> {
+    /// Takes the pending ellipsis continuation (GNU `dpvec_index`).
+    pub(crate) fn take_deferred_ellipsis(&mut self) -> Option<DeferredInvisibleEllipsis> {
         self.deferred_ellipsis.take()
     }
 

@@ -51,6 +51,12 @@ pub(crate) enum DisplaySourcePosition {
     Synthetic {
         source_id: DisplaySourceId,
         offset: usize,
+        /// Optional buffer position stamped onto every glyph emitted from this
+        /// synthetic source (GNU `handle_invisible_prop`, `src/xdisp.c:5585-5604`,
+        /// stamps invisible-ellipsis display-vector glyphs with `BUFFERP(object)`
+        /// and `charpos = newpos - 1` while `dpvec_index` advances `offset`).
+        /// `None` yields `GlyphProvenance::Mark`.
+        buffer_charpos: Option<CharPos0>,
     },
 }
 
@@ -79,6 +85,19 @@ impl DisplaySourcePosition {
         Self::Synthetic {
             source_id: DisplaySourceId::new(source_id),
             offset,
+            buffer_charpos: None,
+        }
+    }
+
+    pub(crate) const fn synthetic_at_buffer_charpos(
+        source_id: u64,
+        offset: usize,
+        buffer_charpos: CharPos0,
+    ) -> Self {
+        Self::Synthetic {
+            source_id: DisplaySourceId::new(source_id),
+            offset,
+            buffer_charpos: Some(buffer_charpos),
         }
     }
 
@@ -114,9 +133,15 @@ impl DisplaySourcePosition {
                 char_index.saturating_add(char_offset),
                 byte_index.saturating_add(byte_offset),
             ),
-            Self::Synthetic { source_id, offset } => {
-                Self::synthetic(source_id.get(), offset.saturating_add(char_offset))
-            }
+            Self::Synthetic {
+                source_id,
+                offset,
+                buffer_charpos,
+            } => Self::Synthetic {
+                source_id: *source_id,
+                offset: offset.saturating_add(char_offset),
+                buffer_charpos: *buffer_charpos,
+            },
         }
     }
 }
@@ -170,6 +195,26 @@ impl SourceSpan {
         Self::new(
             DisplaySourcePosition::synthetic(source_id, start_offset),
             DisplaySourcePosition::synthetic(source_id, end_offset),
+        )
+    }
+
+    pub(crate) const fn synthetic_at_buffer_charpos(
+        source_id: u64,
+        start_offset: usize,
+        end_offset: usize,
+        buffer_charpos: CharPos0,
+    ) -> Self {
+        Self::new(
+            DisplaySourcePosition::synthetic_at_buffer_charpos(
+                source_id,
+                start_offset,
+                buffer_charpos,
+            ),
+            DisplaySourcePosition::synthetic_at_buffer_charpos(
+                source_id,
+                end_offset,
+                buffer_charpos,
+            ),
         )
     }
 }

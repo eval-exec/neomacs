@@ -93,6 +93,8 @@ mod cursor_geometry_telemetry;
 mod ctl_char_posn_gui_oracle;
 #[path = "cursor_row_walk_gui_oracle.rs"]
 mod cursor_row_walk_gui_oracle;
+#[path = "issue_913_invisible_ellipsis_cursor_gui_oracle.rs"]
+mod issue_913_invisible_ellipsis_cursor_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 

@@ -116,6 +116,8 @@ mod issue_660_mouse_position_in_root_frame;
 mod issue_898_scroll_margin_eob;
 #[path = "issue_909_scroll_line_parity.rs"]
 mod issue_909_scroll_line_parity;
+#[path = "issue_913_invisible_ellipsis_cursor_parity.rs"]
+mod issue_913_invisible_ellipsis_cursor_parity;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]

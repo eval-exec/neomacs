@@ -40937,3 +40937,265 @@ fn display_property_strings_emit_per_glyph_points_and_rooted_string_map() {
         .expect("replayed snapshot");
     assert_eq!(replayed.display_strings, snapshot.display_strings);
 }
+
+/// Issue #913 & the full "point with no exact glyph on a row" class:
+/// GNU `handle_invisible_prop` (`src/xdisp.c:5585-5604`) stamps every
+/// invisible-ellipsis glyph with `BUFFERP(object)` and `charpos = newpos - 1`
+/// (the last invisible character position), so `set_cursor_from_row` always
+/// places the cursor on the first dot of the ellipsis — at wrapped row end,
+/// mid-row, short EOL, split wrap, word-wrap break, full-row wrap, and
+/// truncated rows — while invisible text without ellipsis defers to the
+/// following visible glyph (even across a full-row wrap), and display-string
+/// replacements follow `xdisp.c:18999-19056`.
+#[test]
+fn issue_913_invisible_ellipsis_and_hidden_point_cursor_class() {
+    fn run_case(
+        setup: impl FnOnce(&mut neovm_core::emacs_core::Context, BufferId),
+    ) -> (usize, u16, f32, i64, i64) {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        // 80 columns x 24 rows at 8x16 cells -> 640px text body.
+        let frame = eval
+            .frame_manager_mut()
+            .create_frame("issue-913", 640, 384, buf);
+        let win = eval.frame_manager().get(frame).unwrap().selected_window;
+        {
+            let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+            f.char_width = 8.0;
+            f.char_height = 16.0;
+        }
+        setup(&mut eval, buf);
+
+        let mut engine = LayoutEngine::new();
+        engine.layout_frame_rust(&mut eval, frame);
+        let state = engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("display state");
+        let phys = state.phys_cursor.as_ref().expect("phys cursor");
+        let snap = eval
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .redisplay_snapshot(win)
+            .expect("redisplay snapshot");
+        let logical = snap.logical_cursor.expect("logical cursor");
+        (phys.row, phys.col, phys.x, logical.row, logical.x)
+    }
+
+    // 1. Issue #913 exact: wrapped row + display-line-numbers + invisible 'outline.
+    //    4-col line-number gutter + 72 'a' (cols 4..75) + "..." (cols 76..78) + 'T' (col 79).
+    for (label, pt_1based) in [("start", 73usize), ("mid", 78), ("last", 92)] {
+        let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+            eval.eval_str(&format!(
+                r#"(progn
+                     (setq display-line-numbers t)
+                     (setq word-wrap t)
+                     (setq buffer-invisibility-spec '((outline . t) t))
+                     (insert (make-string 72 ?a) (make-string 20 ?x) "TAIL\n")
+                     (put-text-property 73 93 'invisible 'outline)
+                     (goto-char {pt_1based}))"#
+            ))
+            .expect("setup 913 lnum");
+        });
+        assert_eq!(
+            (row, col, x.round() as i64, lrow, lx),
+            (0, 76, 608, 0, 608),
+            "issue-913 lnum ({label}, pt={pt_1based}) must place cursor on first ellipsis dot"
+        );
+    }
+
+    // 2. Without display-line-numbers: 76 'a' (cols 0..75) + "..." (cols 76..78).
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq word-wrap t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 76 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 77 97 'invisible 'outline)
+                 (goto-char 82))"#,
+        )
+        .expect("setup 913 no lnum");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (0, 76, 608, 0, 608),
+        "issue-913 without line numbers must place cursor on first ellipsis dot"
+    );
+
+    // 3. Mid-row ellipsis: 10 'a' (cols 0..9) + "..." (cols 10..12) + "TAIL".
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 10 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 11 31 'invisible 'outline)
+                 (goto-char 16))"#,
+        )
+        .expect("setup mid-row ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (0, 10, 80, 0, 80),
+        "mid-row ellipsis must place cursor on first dot, not on 'T'"
+    );
+
+    // 4. Short-line ellipsis before newline.
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 10 ?a) (make-string 20 ?x) "\nnext\n")
+                 (put-text-property 11 31 'invisible 'outline)
+                 (goto-char 16))"#,
+        )
+        .expect("setup short eol ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (0, 10, 80, 0, 80),
+        "short EOL ellipsis must place cursor on first dot"
+    );
+
+    // 5. Split ellipsis across wrap boundary: 4 lnum + 74 'a' + 2 dots on row 0, 1 dot on row 1.
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq display-line-numbers t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 74 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 75 95 'invisible 'outline)
+                 (goto-char 80))"#,
+        )
+        .expect("setup split ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (0, 78, 624, 0, 624),
+        "split ellipsis must place cursor on first dot on row 0, not off the right edge"
+    );
+
+    // 6. Word-wrap break directly before ellipsis: all 3 dots move to row 1 (col 4 = x 32).
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq display-line-numbers t)
+                 (setq word-wrap t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 73 ?a) " " (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 75 95 'invisible 'outline)
+                 (goto-char 80))"#,
+        )
+        .expect("setup word-wrap before ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (1, 4, 32, 1, 32),
+        "word-wrap break before ellipsis must place cursor on row 1 first dot"
+    );
+
+    // 7. Full-row wrap before ellipsis: on a TTY 80-col frame, col 79 holds
+    //    the continuation `\`, so 4 lnum + 75 'a' fills row 0 and all 3 dots
+    //    wrap onto row 1 at col 4 (x = 32).
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq display-line-numbers t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 75 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 76 96 'invisible 'outline)
+                 (goto-char 81))"#,
+        )
+        .expect("setup fullrow ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (1, 4, 32, 1, 32),
+        "full-row wrap before ellipsis must place cursor on row 1 first dot"
+    );
+
+    // 8. Invisible without ellipsis (spec t) at full-row wrap: cursor lands on row 1 'T' (col 4).
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq display-line-numbers t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 75 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 76 96 'invisible t)
+                 (goto-char 81))"#,
+        )
+        .expect("setup fullrow no-ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (1, 4, 32, 1, 32),
+        "full-row wrap before invisible-without-ellipsis must place cursor on row 1 'T'"
+    );
+
+    // 9. Truncated row with ellipsis (short): cursor lands on first dot (col 10 = x 80).
+    let (row, col, x, lrow, lx) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq truncate-lines t)
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 10 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 11 31 'invisible 'outline)
+                 (goto-char 16))"#,
+        )
+        .expect("setup truncated ellipsis");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64, lrow, lx),
+        (0, 10, 80, 0, 80),
+        "truncated row ellipsis must place cursor on first dot"
+    );
+
+    // 10. Display-string covering point: start -> 'R' (col 10), interior -> 'T' (col 14),
+    //     hidden text before display string -> 'R' (col 10).
+    let (row, col, x, _, _) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (insert (make-string 10 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 11 31 'display "REPL")
+                 (goto-char 11))"#,
+        )
+        .expect("setup dispstr start");
+    });
+    assert_eq!((row, col, x.round() as i64), (0, 10, 80));
+
+    let (row, col, x, _, _) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (insert (make-string 10 ?a) (make-string 20 ?x) "TAIL\n")
+                 (put-text-property 11 31 'display "REPL")
+                 (goto-char 16))"#,
+        )
+        .expect("setup dispstr mid");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64),
+        (0, 14, 112),
+        "point strictly inside a display string must land on following 'T' (GNU xdisp.c:18999)"
+    );
+
+    let (row, col, x, _, _) = run_case(|eval, _buf| {
+        eval.eval_str(
+            r#"(progn
+                 (setq buffer-invisibility-spec '((outline . t) t))
+                 (insert (make-string 10 ?a) (make-string 5 ?y) (make-string 10 ?x) "TAIL\n")
+                 (put-text-property 11 16 'invisible t)
+                 (put-text-property 16 26 'display "REPL")
+                 (goto-char 13))"#,
+        )
+        .expect("setup hidden before dispstr");
+    });
+    assert_eq!(
+        (row, col, x.round() as i64),
+        (0, 10, 80),
+        "hidden point preceding a display string must land on the display string"
+    );
+}

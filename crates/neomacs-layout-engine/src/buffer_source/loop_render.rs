@@ -68,7 +68,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 return BufferSourceVisibleLoopOutcome::GlyphMatrixCapacityExhausted;
             }
             self.render_row_prelude(row_prelude_context, params, active_face_state, buffer);
-            if let Some(resume_offset) = self.invisible_text_checkpoint.take_deferred_ellipsis() {
+            if let Some(deferred) = self.invisible_text_checkpoint.take_deferred_ellipsis() {
                 if let BufferSourceInvisibleTextRenderOutcome::EllipsisContinuesOnNextRow(
                     wrap_break,
                 ) = loop_context
@@ -78,7 +78,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         active_face_state,
                         0.0,
                     )
-                    .place_deferred_ellipsis(buffer, resume_offset, self.reborrow())
+                    .place_deferred_ellipsis(buffer, deferred, self.reborrow())
                 {
                     self.row_carryover.line_numbers.mark_continuation_row();
                     if emit_nested_source_visual_wrap_with_break(

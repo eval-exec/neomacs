@@ -238,6 +238,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // bulk measurement here changes grapheme advances mid-row.
         if source_walk.produces_single_chars_at(self.progress.charpos())
             || route_refusals.covers(self.progress.charpos())
+            || self.cursor_info.has_deferred_zero_width()
         {
             note_route_skipped();
             return PlainRowRouteOutcome::NotRouted;

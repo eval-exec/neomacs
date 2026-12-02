@@ -635,7 +635,29 @@ impl CursorVisualColumnResolutionRequest {
             text_end -= 1;
         }
 
-        let mut nearest_after: Option<(usize, u16)> = None;
+        enum NearestAfterCandidate {
+            Buffer {
+                charpos: usize,
+                col: u16,
+            },
+            ReplacementString {
+                start_charpos: usize,
+                source: neomacs_display_protocol::glyph_matrix::GlyphStringSourceId,
+                string_index: usize,
+                col: u16,
+                text_glyph: usize,
+            },
+        }
+        impl NearestAfterCandidate {
+            const fn charpos(&self) -> usize {
+                match *self {
+                    Self::Buffer { charpos, .. } => charpos,
+                    Self::ReplacementString { start_charpos, .. } => start_charpos,
+                }
+            }
+        }
+
+        let mut nearest_after: Option<NearestAfterCandidate> = None;
         let mut replacement_candidate: Option<(usize, u16, usize)> = None;
         let text_start_col = col_acc;
         let mut has_buffer_before_point = false;
@@ -652,26 +674,63 @@ impl CursorVisualColumnResolutionRequest {
                             text_glyph,
                         });
                     }
-                    if charpos > point && nearest_after.is_none_or(|(after, _)| charpos < after) {
-                        nearest_after = Some((charpos, col_acc));
-                    }
-                }
-                GlyphProvenance::Str { index, .. }
-                    if row.glyph_covers_buffer_charpos(glyph, point) =>
-                {
-                    // GNU set_cursor_from_row Step 2 chooses the smallest
-                    // string index, not the first glyph in visual order (bidi
-                    // can reorder the string).  The exact covered range is
-                    // carried once by the row's source occurrence instead of
-                    // recovered heuristically or duplicated on every glyph.
-                    if replacement_candidate
-                        .is_none_or(|(candidate_index, _, _)| index < candidate_index)
+                    if charpos > point
+                        && nearest_after
+                            .as_ref()
+                            .is_none_or(|after| charpos < after.charpos())
                     {
-                        replacement_candidate = Some((index, col_acc, text_glyph));
+                        nearest_after = Some(NearestAfterCandidate::Buffer {
+                            charpos,
+                            col: col_acc,
+                        });
                     }
                 }
-                GlyphProvenance::Str { .. }
-                | GlyphProvenance::LineEnd
+                GlyphProvenance::Str { source, index } => {
+                    if let Some(covered) = row
+                        .string_source(source)
+                        .and_then(|entry| entry.covered_buffer_range())
+                    {
+                        let start = covered.start();
+                        has_buffer_before_point |= start < point;
+                        // GNU `set_cursor_from_row` Step 2 (`src/xdisp.c:18999-19056`):
+                        // `tem = string_buffer_position_lim(...)` is the start of
+                        // the `display` property. The string captures the cursor
+                        // when `tem == pt` (exact start) or `pt < tem < pos_after`
+                        // (invisible/zero-width text preceding the string), picking
+                        // the glyph with the smallest string index (for bidi
+                        // reordering). When `tem < pt < covered.end` (point is
+                        // strictly inside the replaced span), GNU skips the string
+                        // and falls through to `glyph_after` / row end.
+                        if start == point {
+                            if replacement_candidate
+                                .is_none_or(|(candidate_index, _, _)| index < candidate_index)
+                            {
+                                replacement_candidate = Some((index, col_acc, text_glyph));
+                            }
+                        } else if start > point {
+                            let replace_nearest = match nearest_after {
+                                None => true,
+                                Some(ref after) if start < after.charpos() => true,
+                                Some(NearestAfterCandidate::ReplacementString {
+                                    source: prev_source,
+                                    string_index: prev_index,
+                                    ..
+                                }) if prev_source == source && index < prev_index => true,
+                                _ => false,
+                            };
+                            if replace_nearest {
+                                nearest_after = Some(NearestAfterCandidate::ReplacementString {
+                                    start_charpos: start,
+                                    source,
+                                    string_index: index,
+                                    col: col_acc,
+                                    text_glyph,
+                                });
+                            }
+                        }
+                    }
+                }
+                GlyphProvenance::LineEnd
                 | GlyphProvenance::Mark
                 | GlyphProvenance::LeftTruncation
                 | GlyphProvenance::EmptyLineNewline { .. } => {}
@@ -688,11 +747,18 @@ impl CursorVisualColumnResolutionRequest {
         // set_cursor_from_row placing the cursor in the empty area after a row.
         Some(if let Some((_, col, text_glyph)) = replacement_candidate {
             ResolvedCursorSlot::ReplacementString { col, text_glyph }
-        } else if let Some((_, col)) = nearest_after {
+        } else if let Some(after) = nearest_after {
             if row.truncated_left && !has_buffer_before_point {
                 ResolvedCursorSlot::HorizontallyClipped(text_start_col)
             } else {
-                ResolvedCursorSlot::FollowingVisibleGlyph(col)
+                match after {
+                    NearestAfterCandidate::Buffer { col, .. } => {
+                        ResolvedCursorSlot::FollowingVisibleGlyph(col)
+                    }
+                    NearestAfterCandidate::ReplacementString {
+                        col, text_glyph, ..
+                    } => ResolvedCursorSlot::ReplacementString { col, text_glyph },
+                }
             }
         } else {
             ResolvedCursorSlot::RowEnd(col_acc)
@@ -1109,6 +1175,10 @@ impl CursorCaptureState {
 
     pub(crate) fn is_missing(&self) -> bool {
         self.captured.is_none()
+    }
+
+    pub(crate) fn has_deferred_zero_width(&self) -> bool {
+        self.captured.is_none() && self.deferred_zero_width.is_some()
     }
 
     pub(crate) fn capture_once(&mut self, info: CapturedCursorInfo) {

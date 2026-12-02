@@ -1580,6 +1580,62 @@ fn resolve_empty_line_cursor_preserves_gutter_before_line_end_fill() {
 }
 
 #[test]
+fn cursor_on_display_replacement_follows_gnu_start_not_interior_and_captures_after_hidden_text() {
+    use neomacs_display_protocol::glyph_matrix::{
+        GlyphStringBufferRange, GlyphStringId, GlyphStringSource,
+    };
+
+    // Buffer: 2 'a' (0..2), 3 hidden 'y' (2..5), display "RP" covering 5..10, 'T' (10).
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
+    builder.begin_row(0, GlyphRowRole::Text);
+    write_char_to_current_row(&mut builder, 'a', FaceId::new(0), 0);
+    write_char_to_current_row(&mut builder, 'a', FaceId::new(0), 1);
+    write_char_to_current_row(&mut builder, 'R', FaceId::new(0), 0);
+    write_char_to_current_row(&mut builder, 'P', FaceId::new(0), 0);
+    write_char_to_current_row(&mut builder, 'T', FaceId::new(0), 10);
+    builder
+        .edit_current_row_for_test(|row| {
+            let source = row
+                .push_string_source(GlyphStringSource::replacement(
+                    GlyphStringId::new(12),
+                    GlyphStringBufferRange::new(5, 10),
+                ))
+                .expect("row-local replacement source");
+            let glyphs = &mut row.glyphs[GlyphArea::Text.index()];
+            glyphs[2].provenance = GlyphProvenance::string(source, 0);
+            glyphs[3].provenance = GlyphProvenance::string(source, 1);
+        })
+        .expect("current row");
+    builder.end_row();
+
+    // GNU `set_cursor_from_row` (xdisp.c:18999-19056):
+    // - point == covered.start (5): lands on 'R' (col 2).
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 5)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(2),
+        "point at display-string start must land on the first string glyph"
+    );
+    // - hidden point before display-string start (3 < 5 < 10): lands on 'R' (col 2).
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 3)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(2),
+        "hidden point preceding a display string must land on the display string"
+    );
+    // - point strictly inside display-string span (7 in 6..10): skips "RP" and
+    //   falls through to the following visible glyph 'T' (col 4).
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 7)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(4),
+        "point strictly inside a display string must advance to glyph_after"
+    );
+    builder.end_window();
+}
+
+#[test]
 fn builder_reorders_status_line_rtl_row() {
     let mut builder = DisplayOutputBuilder::new();
     builder.begin_window(1, 2, 10, Rect::new(0.0, 0.0, 80.0, 32.0), true);

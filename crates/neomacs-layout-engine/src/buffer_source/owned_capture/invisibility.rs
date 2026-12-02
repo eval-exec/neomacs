@@ -83,12 +83,21 @@ pub(super) fn capture_skip<B: LayoutBufferView>(
     ));
     if status.ellipsis() {
         let marker = SyntheticTextMarker::InvisibleEllipsis;
+        let last_invisible = CharPos0::new(end.get().saturating_sub(1).max(begin.get()));
         // Display tables are excluded by the page policy, so this is the
-        // same default synthetic source used by the canonical invisible walk.
+        // same default synthetic source used by the canonical invisible walk,
+        // stamped with the last invisible charpos (GNU `handle_invisible_prop`,
+        // `src/xdisp.c:5585-5604`).
         items.push(
-            SyntheticTextItemSource::new(marker.source_id(), marker.text(), face, 0)
-                .into_item()
-                .ok_or(RowProgramError::Unsupported)?,
+            SyntheticTextItemSource::new_at_buffer_charpos(
+                marker.source_id(),
+                marker.text(),
+                face,
+                0,
+                Some(last_invisible),
+            )
+            .into_item()
+            .ok_or(RowProgramError::Unsupported)?,
         );
     }
     *position = DisplaySourceTextPosition::new(end_byte.get() - start_byte.get(), end.get() as i64);

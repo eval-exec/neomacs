@@ -1766,6 +1766,17 @@ impl BufferSourceInvisibleTextSkip {
         }
     }
 
+    /// GNU `handle_invisible_prop` (`src/xdisp.c:5316-5323`, `5585-5604`):
+    /// every glyph of an invisible-text ellipsis is stamped with `BUFFERP`
+    /// provenance at `newpos - 1` (the last invisible character position), so
+    /// `set_cursor_from_row` lands on the first dot whenever point lies inside
+    /// the hidden span.
+    pub(crate) fn last_invisible_charpos(self) -> neovm_core::buffer::CharPos0 {
+        let start = self.start_charpos.max(0) as usize;
+        let last = (self.skip_to.max(0) as usize).saturating_sub(1).max(start);
+        neovm_core::buffer::CharPos0::new(last)
+    }
+
     pub(crate) fn capture_cursor_if_point(
         self,
         target: &mut CursorCaptureState,
@@ -1801,6 +1812,7 @@ impl BufferSourceInvisibleTextSkip {
                 SyntheticTextMarker::InvisibleEllipsis,
                 ellipsis_text,
             )
+            .with_buffer_charpos(self.last_invisible_charpos())
         })
     }
 
@@ -1815,16 +1827,32 @@ impl BufferSourceInvisibleTextSkip {
         break_at_ellipsis_start: bool,
     ) -> InvisibleEllipsisRowPlacement {
         let position = row_progress.row_position();
-        self.capture_cursor_if_point(
-            cursor_info,
-            render_context.active_face(),
-            row_geometry,
-            position.x_px(),
-            position.col(),
-        );
-
         let skip_end = self.skip_to.max(0) as usize;
         let Some(request) = self.ellipsis_append_request(position, ellipsis_text) else {
+            if self.point_in_hidden_region {
+                let candidate = CapturedCursorInfo::from_active_face_state(
+                    render_context.active_face(),
+                    CapturedCursorPlacement::from_row_text_position(
+                        row_geometry.text_position(
+                            position.x_px(),
+                            self.start_byte_idx,
+                            position.col(),
+                        ),
+                        CapturedCursorSlotWidth::FaceChar,
+                        false,
+                    ),
+                );
+                if render_context.wraps() {
+                    // Without an ellipsis, a hidden span at a full row's right
+                    // edge produces no glyphs on this row; defer point to the
+                    // next visible glyph (or newline) just like an empty
+                    // display vector so cursor follows wrapped text onto the
+                    // continuation row (GNU `display_line` / `set_cursor_from_row`).
+                    cursor_info.defer_zero_width_to_next_glyph(candidate);
+                } else {
+                    capture_cursor_approximation(cursor_info, candidate);
+                }
+            }
             source_render.advance_current_row_source_end(skip_end);
             return InvisibleEllipsisRowPlacement::Settled;
         };
@@ -1838,8 +1866,8 @@ impl BufferSourceInvisibleTextSkip {
         // GNU moves all dots onto the next row while keeping `row->end` at the
         // post-skip position). Under `LineWrapMode::Truncate`, keep the partial
         // dots and stay on this row so truncation handles the rest of the line.
-        place_invisible_ellipsis(
-            render_context,
+        let placement = place_invisible_ellipsis(
+            render_context.clone(),
             row_geometry,
             source_render,
             row_progress,
@@ -1848,7 +1876,22 @@ impl BufferSourceInvisibleTextSkip {
             total_chars,
             Some(skip_end),
             break_at_ellipsis_start,
-        )
+        );
+        // When zero ellipsis glyphs fit on this row (`ContinueOnNextRow(0)` —
+        // either full-row overflow or a word-wrap break right before the
+        // ellipsis), the entire ellipsis moves to the continuation row, so
+        // defer cursor capture there as well instead of leaving it stranded on
+        // this row.
+        if placement != InvisibleEllipsisRowPlacement::ContinueOnNextRow(0) {
+            self.capture_cursor_if_point(
+                cursor_info,
+                render_context.active_face(),
+                row_geometry,
+                position.x_px(),
+                position.col(),
+            );
+        }
+        placement
     }
 }
 
@@ -2032,7 +2075,15 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
                     .row_geometry
                     .replace_current_row_metrics(row_height, row_ascent);
             }
-            invisible_text_checkpoint.defer_ellipsis_from(resume_offset);
+            invisible_text_checkpoint.defer_ellipsis(
+                crate::display_row::walk_state::DeferredInvisibleEllipsis {
+                    char_offset: resume_offset,
+                    last_invisible_charpos: hidden_text.last_invisible_charpos(),
+                    deferred_cursor_start_byte_idx: (resume_offset == 0
+                        && hidden_text.point_in_hidden_region)
+                        .then_some(hidden_text.start_byte_idx),
+                },
+            );
             let wrap_break = if break_at_ellipsis_start && resume_offset == 0 {
                 crate::display_row::transition::VisualWrapBreak::AtWordBoundary
             } else {
@@ -2053,7 +2104,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
         BufferSourceInvisibleTextRenderOutcome::HiddenSpanApplied
     }
 
-    /// Draw the remaining invisible-ellipsis glyphs from `resume_offset`
+    /// Draw the remaining invisible-ellipsis glyphs from `deferred.char_offset`
     /// (GNU `dpvec_index`, src/xdisp.c:4115-4121) on a continuation row.
     pub(crate) fn place_deferred_ellipsis<
         B: LayoutBufferView,
@@ -2061,7 +2112,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
     >(
         self,
         buffer: &B,
-        resume_offset: usize,
+        deferred: crate::display_row::walk_state::DeferredInvisibleEllipsis,
         state: BufferSourceLoopMutableState<'_, '_, '_, FS>,
     ) -> BufferSourceInvisibleTextRenderOutcome {
         let BufferSourceLoopMutableState {
@@ -2069,6 +2120,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
             mut progress,
             source_render,
             row_build,
+            cursor_info,
             face_ids,
             ..
         } = state;
@@ -2081,29 +2133,58 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
             position,
             SyntheticTextMarker::InvisibleEllipsis,
             ellipsis_text.as_deref(),
-            resume_offset,
-        ) else {
+            deferred.char_offset,
+        )
+        .map(|req| req.with_buffer_charpos(deferred.last_invisible_charpos)) else {
             return BufferSourceInvisibleTextRenderOutcome::HiddenSpanApplied;
         };
+        let render_context = BufferSyntheticTextRenderContext::with_face_attempt(
+            self.append_surface,
+            self.active_face_state,
+            self.glyph_y_offset,
+            self.metrics,
+            face_ids.clone(),
+        );
         let placement = place_invisible_ellipsis(
-            BufferSyntheticTextRenderContext::with_face_attempt(
-                self.append_surface,
-                self.active_face_state,
-                self.glyph_y_offset,
-                self.metrics,
-                face_ids.clone(),
-            ),
+            render_context.clone(),
             row_build.row_geometry,
             &mut source_render,
             &mut row_progress,
             request,
-            resume_offset,
+            deferred.char_offset,
             total_chars,
             None,
             false,
         );
+        let mut remaining_deferred_cursor = deferred.deferred_cursor_start_byte_idx;
+        if let Some(start_byte_idx) = remaining_deferred_cursor
+            && placement != InvisibleEllipsisRowPlacement::ContinueOnNextRow(0)
+        {
+            capture_cursor_approximation(
+                cursor_info,
+                CapturedCursorInfo::from_active_face_state(
+                    render_context.active_face(),
+                    CapturedCursorPlacement::from_row_text_position(
+                        row_build.row_geometry.text_position(
+                            position.x_px(),
+                            start_byte_idx,
+                            position.col(),
+                        ),
+                        CapturedCursorSlotWidth::FaceChar,
+                        false,
+                    ),
+                ),
+            );
+            remaining_deferred_cursor = None;
+        }
         if let InvisibleEllipsisRowPlacement::ContinueOnNextRow(next_offset) = placement {
-            invisible_text_checkpoint.defer_ellipsis_from(next_offset);
+            invisible_text_checkpoint.defer_ellipsis(
+                crate::display_row::walk_state::DeferredInvisibleEllipsis {
+                    char_offset: next_offset,
+                    last_invisible_charpos: deferred.last_invisible_charpos,
+                    deferred_cursor_start_byte_idx: remaining_deferred_cursor,
+                },
+            );
             return BufferSourceInvisibleTextRenderOutcome::EllipsisContinuesOnNextRow(
                 crate::display_row::transition::VisualWrapBreak::MidElement,
             );

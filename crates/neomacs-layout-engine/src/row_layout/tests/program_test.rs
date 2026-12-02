@@ -1185,3 +1185,87 @@ fn clipped_invisible_ellipsis_under_word_wrap_rewinds_to_word_boundary() {
     assert_eq!(chars(&rows[1]), "...TAIL");
     assert_eq!(rows[1].source.start, buf_pos(15));
 }
+
+#[test]
+fn row_program_invisible_ellipsis_stamps_last_invisible_charpos_across_split_wrap() {
+    use crate::display_row::source_append::SyntheticTextMarker;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphProvenance, GlyphType};
+
+    let face = FaceId::new(1);
+    let faces = vec![DisplayRowFace::from_resolved(
+        face,
+        &ResolvedFace::default(),
+    )];
+    let buf_id = neovm_core::buffer::BufferId(1);
+    let buf_pos = |pos: usize| {
+        DisplaySourcePosition::buffer(
+            buf_id,
+            neovm_core::buffer::CharPos0::new(pos),
+            neovm_core::buffer::EmacsBytePos::new(pos),
+        )
+    };
+    let ellipsis = SyntheticTextMarker::InvisibleEllipsis;
+    let last_invisible = neovm_core::buffer::CharPos0::new(14);
+    let mut wrap_geometry = geometry(80.0);
+    wrap_geometry.character_wrap = true;
+    let mut measurer = DisplayRowGlyphMeasurer::new(&faces, None, 8.0);
+    // 8 'a' (cols 0..7) + hidden [8, 15) with ellipsis (2 dots row 0, 1 dot row 1) + "T\n".
+    let program = RowProgram::capture(
+        wrap_geometry,
+        [
+            DisplayItem::new(
+                SourceSpan::new(buf_pos(0), buf_pos(8)),
+                RenderFaceRef::FaceId(face),
+                DisplayItemKind::TextRun(DisplayTextRun::independent("aaaaaaaa")),
+            ),
+            DisplayItem::new(
+                SourceSpan::new(buf_pos(8), buf_pos(15)),
+                RenderFaceRef::FaceId(face),
+                DisplayItemKind::TextRun(DisplayTextRun::independent("")),
+            ),
+            DisplayItem::new(
+                SourceSpan::synthetic_at_buffer_charpos(ellipsis.source_id(), 0, 3, last_invisible),
+                RenderFaceRef::FaceId(face),
+                DisplayItemKind::TextRun(DisplayTextRun::independent(ellipsis.text())),
+            ),
+            DisplayItem::new(
+                SourceSpan::new(buf_pos(15), buf_pos(16)),
+                RenderFaceRef::FaceId(face),
+                DisplayItemKind::TextRun(DisplayTextRun::independent("T")),
+            ),
+            DisplayItem::new(
+                SourceSpan::new(buf_pos(16), buf_pos(17)),
+                RenderFaceRef::FaceId(face),
+                DisplayItemKind::RowBreak(DisplayRowBreak {
+                    line_height: DisplayLineHeightPolicy::Default,
+                    line_spacing: DisplayLineSpacingPolicy::Inherit,
+                }),
+            ),
+        ],
+        faces.clone(),
+        &mut measurer,
+        limits(),
+    )
+    .expect("capture split-ellipsis program");
+    let rows = program
+        .compute_visual_rows(4, || false)
+        .expect("compute split-ellipsis rows");
+    assert_eq!(rows.len(), 2);
+    let dot_provenances = |row: &ComputedRow| -> Vec<GlyphProvenance> {
+        row.row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .filter(|g| matches!(g.glyph_type, GlyphType::Char { ch: '.' }))
+            .map(|g| g.provenance)
+            .collect()
+    };
+    assert_eq!(
+        dot_provenances(&rows[0]),
+        vec![GlyphProvenance::buffer(14), GlyphProvenance::buffer(14)],
+        "row 0 dots must share last_invisible charpos without advancing"
+    );
+    assert_eq!(
+        dot_provenances(&rows[1]),
+        vec![GlyphProvenance::buffer(14)],
+        "continuation row dot must keep the same last_invisible charpos"
+    );
+}

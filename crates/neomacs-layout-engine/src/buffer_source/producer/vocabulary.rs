@@ -163,7 +163,14 @@ pub(crate) fn provenance_from_source_position(
             char_index,
             ..
         } => ProducedGlyphProvenance::string(ProducedStringId::new(source_id.get()), *char_index),
-        DisplaySourcePosition::Synthetic { .. } => ProducedGlyphProvenance::mark(),
+        DisplaySourcePosition::Synthetic {
+            buffer_charpos: Some(char_pos),
+            ..
+        } => ProducedGlyphProvenance::buffer(char_pos.get()),
+        DisplaySourcePosition::Synthetic {
+            buffer_charpos: None,
+            ..
+        } => ProducedGlyphProvenance::mark(),
     }
 }
 
@@ -171,7 +178,13 @@ pub(crate) fn natural_text_glyph(
     span_start: &DisplaySourcePosition,
     char_offset: usize,
 ) -> ProducedGlyphProvenance {
-    provenance_from_source_position(span_start).advanced_by(char_offset)
+    match span_start {
+        // GNU `next_element_from_display_vector` (`src/xdisp.c:9341-9343`)
+        // keeps `it->position` fixed across every glyph of the display vector
+        // (e.g. every dot of an invisible ellipsis shares `newpos - 1`).
+        DisplaySourcePosition::Synthetic { .. } => provenance_from_source_position(span_start),
+        _ => provenance_from_source_position(span_start).advanced_by(char_offset),
+    }
 }
 
 pub(crate) fn covered_text_glyph(span_start: &DisplaySourcePosition) -> ProducedGlyphProvenance {

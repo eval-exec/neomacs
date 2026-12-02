@@ -33,6 +33,7 @@ pub(crate) struct SyntheticTextSource {
     source_id: u64,
     text: Box<str>,
     start_offset: usize,
+    buffer_charpos: Option<neovm_core::buffer::CharPos0>,
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +116,7 @@ impl SyntheticTextSource {
             source_id,
             text: text.into(),
             start_offset: 0,
+            buffer_charpos: None,
         }
     }
 
@@ -133,6 +135,7 @@ impl SyntheticTextSource {
             source_id: marker.source_id(),
             text: marker.text().into(),
             start_offset: 0,
+            buffer_charpos: None,
         }
     }
 
@@ -145,6 +148,7 @@ impl SyntheticTextSource {
                 source_id: marker.source_id(),
                 text: text.into(),
                 start_offset: 0,
+                buffer_charpos: None,
             },
             _ => Self::marker(marker),
         }
@@ -167,15 +171,22 @@ impl SyntheticTextSource {
             source_id: marker.source_id(),
             text: full[byte_offset..].into(),
             start_offset,
+            buffer_charpos: None,
         })
     }
 
+    fn with_buffer_charpos(mut self, charpos: neovm_core::buffer::CharPos0) -> Self {
+        self.buffer_charpos = Some(charpos);
+        self
+    }
+
     fn into_item_source(self, face_id: FaceId) -> SyntheticTextItemSource {
-        SyntheticTextItemSource::new(
+        SyntheticTextItemSource::new_at_buffer_charpos(
             self.source_id,
             self.text,
             RenderFaceRef::FaceId(face_id),
             self.start_offset,
+            self.buffer_charpos,
         )
     }
 }
@@ -227,6 +238,11 @@ impl SyntheticTextAppendRequest {
             source: SyntheticTextSource::marker_with_text_from_offset(marker, text, start_offset)?,
             face: SyntheticTextAppendFace::ActiveFace,
         })
+    }
+
+    pub(crate) fn with_buffer_charpos(mut self, charpos: neovm_core::buffer::CharPos0) -> Self {
+        self.source = self.source.with_buffer_charpos(charpos);
+        self
     }
 
     #[cfg(test)]

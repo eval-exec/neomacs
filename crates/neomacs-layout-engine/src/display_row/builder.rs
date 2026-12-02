@@ -1671,7 +1671,7 @@ impl DisplayTextSourceMapping<'_> {
             }
         };
         let advances = match self {
-            Self::NaturalText => true,
+            Self::NaturalText => !matches!(span.start, DisplaySourcePosition::Synthetic { .. }),
             Self::SourceMapped { glyph_string_start } => glyph_string_start.is_some(),
         };
         let start = match provenance {
@@ -3973,10 +3973,17 @@ fn source_span_start_char(span: &SourceSpan) -> usize {
     match &span.start {
         DisplaySourcePosition::Buffer { char_pos, .. } => char_pos.get(),
         DisplaySourcePosition::LispString { char_index, .. } => *char_index,
+        DisplaySourcePosition::Synthetic {
+            buffer_charpos: Some(char_pos),
+            ..
+        } => char_pos.get(),
         // Redisplay-owned glyphs have no buffer object/position.  GNU stamps
         // line-number glyphs with position -1 before copying them into
         // TEXT_AREA; the protocol sentinel is the typed Rust equivalent.
-        DisplaySourcePosition::Synthetic { .. } => NO_BUFFER_POSITION_CHARPOS,
+        DisplaySourcePosition::Synthetic {
+            buffer_charpos: None,
+            ..
+        } => NO_BUFFER_POSITION_CHARPOS,
     }
 }
 
