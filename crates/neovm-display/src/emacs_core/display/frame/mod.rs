@@ -2445,7 +2445,6 @@ pub fn builtin_modify_frame_parameters(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
     expect_min_args("modify-frame-parameters", &args, 2)?;
     expect_max_args("modify-frame-parameters", &args, 2)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
@@ -2455,11 +2454,29 @@ pub fn builtin_modify_frame_parameters(
         Some(&args[0]),
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    let alist = args[1];
+    // Root `alist` on specpdl for the entire call so internal Rust callers
+    // (such as `publish_face_attribute_to_frame_parameter`) and Green worker
+    // host hops keep `items`, every `pair_cdr`, `requested_width`, and
+    // `requested_height` live across face callbacks, hooks, and GC.
+    let root_scope = eval.save_specpdl_roots();
+    eval.push_specpdl_root(alist);
+    let result = modify_frame_parameters_rooted(eval, fid, alist);
+    eval.restore_specpdl_roots(root_scope);
+    result
+}
+
+fn modify_frame_parameters_rooted(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    alist: Value,
+) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
     let old_root_bounds = eval
         .frame_manager_mut()
         .get(fid)
         .map(|frame| *frame.root_window().bounds());
-    let items = neovm_value::value::list_to_vec(&args[1]).unwrap_or_default();
+    let items = neovm_value::value::list_to_vec(&alist).unwrap_or_default();
 
     if eval.frame_manager().get(fid).is_none() {
         return Err(signal("error", vec![Value::string("Frame not found")]));
@@ -2570,12 +2587,24 @@ pub fn builtin_modify_frame_parameters(
                     }
                     _ => {
                         let param_key = FrameParamKey::from_symbol_id(key);
-                        let old_value = if let FrameParamKey::Known(param) = param_key {
-                            eval.frame_manager()
+                        // Compute the redisplay effect BEFORE mutating the frame
+                        // or running callbacks/hops: `frame.set_known_parameter`
+                        // drops the frame's reference to `old_value`, and
+                        // callbacks such as `frame-set-background-mode` can run
+                        // GC and reclaim it.
+                        let param_redisplay_effect = if let FrameParamKey::Known(param) = param_key
+                        {
+                            let old_value = eval
+                                .frame_manager()
                                 .get(fid)
-                                .and_then(|frame| frame.known_parameter(param))
+                                .and_then(|frame| frame.known_parameter(param));
+                            frame_param_redisplay_effect(
+                                param,
+                                old_value != Some(pair_cdr),
+                                pair_cdr,
+                            )
                         } else {
-                            None
+                            FrameParamRedisplayEffect::None
                         };
                         match param_key {
                             FrameParamKey::Known(
@@ -2649,6 +2678,7 @@ pub fn builtin_modify_frame_parameters(
                                     let resolution = super::font::resolve_live_frame_font_request(
                                         eval, fid, &pair_cdr,
                                     )?;
+                                    eval.push_specpdl_root(resolution.font_value);
                                     if pair_cdr.is_string()
                                         && resolution.font_value == pair_cdr
                                         && !super::font::is_font_object(&resolution.font_value)
@@ -2721,13 +2751,11 @@ pub fn builtin_modify_frame_parameters(
                                             );
                                         }
                                         if let Some(title) = host_title {
-                                            eval.with_host_hop_roots(&[args[1]], |eval| {
-                                                eval.frame_host(
-                                                    neovm_eval::emacs_core::eval::frame_host::set_title_request(
-                                                        fid, title,
-                                                    ),
-                                                )
-                                            })?;
+                                            eval.frame_host(
+                                                neovm_eval::emacs_core::eval::frame_host::set_title_request(
+                                                    fid, title,
+                                                ),
+                                            )?;
                                         }
                                     }
                                 }
@@ -2761,13 +2789,11 @@ pub fn builtin_modify_frame_parameters(
                                         );
                                     }
                                     if let Some(title) = host_title {
-                                        eval.with_host_hop_roots(&[args[1]], |eval| {
-                                            eval.frame_host(
-                                                neovm_eval::emacs_core::eval::frame_host::set_title_request(
-                                                    fid, title,
-                                                ),
-                                            )
-                                        })?;
+                                        eval.frame_host(
+                                            neovm_eval::emacs_core::eval::frame_host::set_title_request(
+                                                fid, title,
+                                            ),
+                                        )?;
                                     }
                                 }
                             }
@@ -2924,14 +2950,8 @@ pub fn builtin_modify_frame_parameters(
                                 }
                             }
                         }
-                        if let FrameParamKey::Known(param) = param_key {
-                            pending_redisplay_effect =
-                                pending_redisplay_effect.merge(frame_param_redisplay_effect(
-                                    param,
-                                    old_value != Some(pair_cdr),
-                                    pair_cdr,
-                                ));
-                        }
+                        pending_redisplay_effect =
+                            pending_redisplay_effect.merge(param_redisplay_effect);
                     }
                 }
                 if let Some(change) = chrome_change {

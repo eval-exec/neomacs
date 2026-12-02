@@ -323,3 +323,80 @@ fn cursor_border_mouse_color_parameters_update_faces_and_face_change_count() {
         );
     }
 }
+
+/// Regression for the 77de UAF in `builtin_modify_frame_parameters`:
+/// `update_face_from_frame_parameter` invokes Lisp `frame-set-background-mode`
+/// after `frame.set_known_parameter(BackgroundColor, new_value)` has dropped
+/// the frame's reference to the old color string. If GC runs inside
+/// `frame-set-background-mode` (both for direct `modify-frame-parameters` and
+/// for the internal Rust caller `internal-merge-in-global-face` ->
+/// `publish_default_face_colors` -> `publish_face_attribute_to_frame_parameter`),
+/// neither the overwritten old parameter value nor the Rust-constructed alist
+/// / remaining alist entries may be reclaimed while still in use.
+#[test]
+fn modify_frame_parameters_survives_gc_inside_frame_set_background_mode() {
+    use crate::window::DisplayFrameExt;
+    use neovm_value::value::Value;
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager()
+        .current_buffer_id()
+        .expect("current buffer");
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("bg-mode-gc-uaf", 640, 384, buffer);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("x")));
+
+    eval.eval_str(
+        "(progn
+           (internal-make-lisp-face 'default nil)
+           (internal-make-lisp-face 'default (selected-frame))
+           (internal-make-lisp-face 'cursor (selected-frame))
+           (defvar bg-gc-calls 0)
+           (fset 'frame-set-background-mode
+                 (lambda (_frame)
+                   (setq bg-gc-calls (1+ bg-gc-calls))
+                   (garbage-collect)))
+           ;; Seed a fresh heap string as the initial background-color so the
+           ;; only root is the frame parameter table.
+           (modify-frame-parameters
+            (selected-frame)
+            (list (cons 'background-color (concat \"#\" \"ffffff\"))))
+           ;; 1. Direct modify-frame-parameters with a fresh multi-entry alist:
+           ;;    background-color runs first (reversed alist), overwrites the
+           ;;    frame slot, and triggers GC inside frame-set-background-mode.
+           (modify-frame-parameters
+            (selected-frame)
+            (list (cons 'cursor-color (concat \"#\" \"ff0000\"))
+                  (cons 'background-color (concat \"#\" \"102030\"))))
+           ;; 2. Internal Rust caller path (face_background_mode_gui_oracle):
+           ;;    internal-merge-in-global-face -> publish_default_face_colors ->
+           ;;    publish_face_attribute_to_frame_parameter ->
+           ;;    builtin_modify_frame_parameters with a Rust-allocated alist.
+           (internal-set-lisp-face-attribute
+            'default :background (concat \"#\" \"080808\") 0)
+           (internal-merge-in-global-face 'default (selected-frame)))",
+    )
+    .expect("modify-frame-parameters and internal-merge-in-global-face must survive GC");
+
+    let bg = eval
+        .eval_str("(frame-parameter (selected-frame) 'background-color)")
+        .expect("read background-color");
+    assert_eq!(bg.as_utf8_str(), Some("#080808"));
+    let cursor = eval
+        .eval_str("(frame-parameter (selected-frame) 'cursor-color)")
+        .expect("read cursor-color");
+    assert_eq!(cursor.as_utf8_str(), Some("#ff0000"));
+    let calls = eval
+        .eval_str("bg-gc-calls")
+        .expect("read bg-gc-calls")
+        .as_int();
+    assert!(
+        calls.unwrap_or(0) >= 3,
+        "expected frame-set-background-mode GC hook to run on every background-color update, got {calls:?}"
+    );
+}
