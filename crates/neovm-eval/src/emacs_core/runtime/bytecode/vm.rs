@@ -10033,6 +10033,29 @@ impl<'a> Vm<'a> {
         unsafe { Self::call_arith_builtin_slow_on_context(ctx, kind, args_start, nargs) }
     }
 
+    /// `func` on `args`, through the same dispatcher `Bcall` uses for a subr
+    /// (missing optionals padded with nil, `&rest` as a slice): the
+    /// arguments are staged in `bc_buf` for the call and removed after it.
+    /// For a caller that holds its arguments elsewhere (the owner-local VM's
+    /// arena, phase 4 slice 2) and whose Context is not running the serial
+    /// VM, so `bc_buf` is idle.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn call_builtin_subr_on_context(
+        ctx: &mut crate::emacs_core::eval::Context,
+        func: SubrFn,
+        args: &[Value],
+    ) -> EvalResult {
+        let start = ctx.bc_buf.len();
+        ctx.bc_buf.extend_from_slice(args);
+        // SAFETY: `bc_buf[start..start + args.len()]` is the span just staged.
+        let result = unsafe {
+            Self::dispatch_builtin_subr_from_stack_args_unchecked(ctx, func, start, args.len())
+        };
+        ctx.bc_buf.truncate(start);
+        result
+    }
+
     /// The full builtin for `kind` on the `nargs` operands at
     /// `ctx.bc_buf[args_start..]`: the static subr, no backtrace frame, then
     /// the debugger check on a signal. `None` only if the subr does not

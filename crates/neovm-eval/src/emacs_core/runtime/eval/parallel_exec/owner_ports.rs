@@ -30,7 +30,7 @@
 use super::super::owner_bindings::{
     Channel, OwnerBindingRecord, OwnerRecordId, SlotState, UndoTarget,
 };
-use super::dispatch::opcode_slot;
+use super::dispatch::{opcode_slot, primitive_slot_by_name};
 use super::effective::{
     EraId, OwnerSlots, OwnerSlotsMut, PlainAccess, PlainAccessError, PlainAdmission, PlainRefusal,
     ShapeGeneration,
@@ -45,13 +45,16 @@ use super::vm::{
 };
 use crate::emacs_core::bytecode::arith_kind::ArithGenericKind;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+use crate::emacs_core::bytecode::vm::ResolvedBuiltinCallee;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op, Vm};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::world::poll::{
     PollOutcome, poll_serial_request, poll_vm_back_edge, poll_vm_call,
 };
-use crate::emacs_core::subr::effect_schema::{ParallelArm, WorldSplit};
-use neovm_value::error::{Flow, signal};
+use crate::emacs_core::subr::effect_schema::{
+    DispatchSlot, ParallelArm, SealedAuthority, WorldSplit,
+};
+use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::forward::TlsIndex;
 use neovm_value::intern::SymId;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
@@ -59,6 +62,7 @@ use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::value::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// What the ports need from the owner's ticket protocol. One implementation:
@@ -538,18 +542,108 @@ pub(crate) trait FunctionCellRead {
     fn function_cell(&self, sym: SymId) -> Option<Value>;
 }
 
+/// Whether the catalog arm of a primitive may run on a detached owner in
+/// this cut (phase 4 slice 2 item 2): a Scalar arm, or a Sealed read of one
+/// immutable header word or one cons field. Excluded: `ConsAllocation`
+/// (an owner between tickets has no allocation region), `ConsFieldWrite`
+/// (the generational barrier from a detached owner is its own proof),
+/// `HashRead` and `CanonicalSymbol` (no primitive carries them today; the
+/// day one does, its proof is read here).
+pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
+    match slot.arm {
+        ParallelArm::Scalar => true,
+        ParallelArm::Sealed(SealedAuthority::HeaderWord | SealedAuthority::ConsFieldRead) => true,
+        ParallelArm::Sealed(
+            SealedAuthority::ConsFieldWrite
+            | SealedAuthority::ConsAllocation
+            | SealedAuthority::HashRead
+            | SealedAuthority::CanonicalSymbol,
+        ) => false,
+        ParallelArm::World(_) => false,
+    }
+}
+
 /// Programs and call classification for the owner (the production
 /// `EntryCode`): a frame's code is its materialized bytecode; `Call(n)` is
 /// classified by the production classifier and, when owner-local, the
 /// callee is scanned by [`admits_owner_local`] so a callee outside the cut
-/// escapes to the serial `funcall` instead of pushing a frame.
+/// escapes to the serial `funcall` instead of pushing a frame. A callee that
+/// is a subr whose catalog arm [`admits_owner_primitive`] runs owner-locally
+/// through its production `SubrFn` ([`CallClass::Primitive`]).
 pub(crate) struct OwnerCode<F> {
     cells: F,
+    /// The catalog row of each subr this owner has called, by symbol: the
+    /// inventory lookup is a name scan, done once per callee per run.
+    primitive_slots: RefCell<HashMap<SymId, Option<DispatchSlot>>>,
 }
 
 impl<F: FunctionCellRead> OwnerCode<F> {
     pub(crate) fn new(cells: F) -> Self {
-        Self { cells }
+        Self {
+            cells,
+            primitive_slots: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// The admitted catalog row of the subr named by `sym`, if any.
+    fn admitted_primitive_slot(&self, sym: SymId) -> Option<DispatchSlot> {
+        *self
+            .primitive_slots
+            .borrow_mut()
+            .entry(sym)
+            .or_insert_with(|| {
+                let name =
+                    neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
+                primitive_slot_by_name(name).filter(|slot| admits_owner_primitive(*slot))
+            })
+    }
+
+    /// The subr a `Call` designator names: a subr object, or a symbol whose
+    /// function cell holds one, or a bare static builtin symbol with no cell
+    /// (the serial `funcall` resolves the same way through
+    /// `ResolvedBuiltinCallee`).
+    fn resolve_subr(&self, designator: Value) -> Option<(Value, ResolvedBuiltinCallee)> {
+        if let Some(callee) = ResolvedBuiltinCallee::from_subr_value(designator) {
+            return Some((designator, callee));
+        }
+        let sym = designator.as_bare_symbol_id()?;
+        match self.cells.function_cell(sym) {
+            Some(cell) => ResolvedBuiltinCallee::from_subr_value(cell).map(|callee| (cell, callee)),
+            None => {
+                ResolvedBuiltinCallee::from_static_symbol(sym).map(|callee| (designator, callee))
+            }
+        }
+    }
+
+    /// [`CallClass::Primitive`] when the designator's subr has an admitted
+    /// arm, the arity fits, and the depth room holds; otherwise the escape
+    /// the production classifier chose. GNU `Ffuncall` counts a subr call
+    /// in `lisp_eval_depth` and signals past the limit (eval.c:3196-3202),
+    /// so the depth refusal escapes to the serial side as for a byte-code
+    /// callee. A wrong arity escapes too: the serial side signals with the
+    /// exact backtrace.
+    fn classify_primitive(
+        &self,
+        designator: Value,
+        nargs: u16,
+        env: &CallEnv,
+        arena: &FrameArena,
+        escape: CallClass,
+    ) -> CallClass {
+        let Some((subr, callee)) = self.resolve_subr(designator) else {
+            return escape;
+        };
+        let (sym, function, min_args, max_args) = callee.dispatch_parts();
+        if function.is_none() || self.admitted_primitive_slot(sym).is_none() {
+            return escape;
+        }
+        if nargs < min_args || max_args.is_some_and(|max| nargs > max) {
+            return CallClass::Escape(CallEscape::WrongNargs);
+        }
+        if arena.depth().saturating_add(1) > env.depth_limit {
+            return CallClass::Escape(CallEscape::Depth);
+        }
+        CallClass::Primitive { subr }
     }
 }
 
@@ -579,7 +673,31 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
             {
                 CallClass::Escape(CallEscape::Ineligible)
             }
+            // `debug-on-next-call` and compiler overrides were refused
+            // above, before resolution, as GNU checks them (eval.c §4 item 7).
+            escape @ CallClass::Escape(CallEscape::NotByteCode) => {
+                self.classify_primitive(designator, nargs, env, arena, escape)
+            }
             class => class,
         }
+    }
+
+    /// GNU `funcall_subr`: the subr's Rust entry on the staged arguments,
+    /// missing optionals padded with nil, the same dispatcher the serial
+    /// `Bcall` uses. The owner's Context is detached; the admitted arms are
+    /// the catalog's evidence that the body touches no World, allocates
+    /// nothing, polls nowhere and runs no Lisp, so the call is a pure
+    /// function of its arguments (or a single-object read) and a `Flow` from
+    /// it may be re-run under a ticket.
+    fn call_primitive(&self, ctx: &mut Context, subr: Value, args: &[Value]) -> Option<EvalResult> {
+        let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
+            subr.as_bare_symbol_id()
+                .and_then(ResolvedBuiltinCallee::from_static_symbol)
+        })?;
+        let (_sym, function, _min, _max) = callee.dispatch_parts();
+        let function = function?;
+        // The owner's serial VM is not running (the owner is between
+        // tickets), so its `bc_buf` is idle for the staging.
+        Some(Vm::call_builtin_subr_on_context(ctx, function, args))
     }
 }

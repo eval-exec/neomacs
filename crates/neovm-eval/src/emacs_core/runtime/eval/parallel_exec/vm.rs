@@ -56,7 +56,7 @@ use crate::emacs_core::eval::world::poll::PollOutcome;
 use crate::emacs_core::subr::effect_schema::{
     ArithOperands, ParallelArm, PlainVarAccess, ReturnDisposition, SealedAuthority, WorldSplit,
 };
-use neovm_value::error::{Flow, signal};
+use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::intern::{NIL_SYM_ID, SymId};
 use neovm_value::tagged::gc::{RegistrationError, RendezvousError};
 use neovm_value::value::Value;
@@ -598,6 +598,12 @@ pub(crate) enum CallEscape {
     CompilerOverrides,
     /// Function epoch moved since last `CallEnv` refresh (symbol callees only).
     FunctionEpoch,
+    /// An admitted primitive ran owner-locally and signaled (phase 4 slice 2
+    /// item 2): the serial `funcall` re-runs it under the ticket so the
+    /// signal takes GNU's path (`signal_or_quit`, the debugger). Every
+    /// admitted arm is pure or a single-object read, so the re-run is
+    /// unobservable.
+    PrimitiveSignaled,
 }
 
 /// Typed classification of an `Op::Call(n)` (V7 §4, C1/C4).
@@ -612,6 +618,11 @@ pub(crate) enum CallClass {
     },
     /// Take today's `Call` escape stub with the caller untouched.
     Escape(CallEscape),
+    /// Call the subr `subr` owner-locally (phase 4 slice 2 item 2): the
+    /// catalog admits its arm (Scalar, or a Sealed read), the arity fits,
+    /// and the depth room holds. The port's [`VmCode::call_primitive`] runs
+    /// it; a `Flow` escapes as [`CallEscape::PrimitiveSignaled`].
+    Primitive { subr: Value },
 }
 
 /// Owner-private snapshot of call-admission environment (V7 §4).
@@ -679,6 +690,19 @@ pub(crate) trait VmCode {
         _code: Value,
         _args: &[Value],
     ) -> Option<neovm_value::tagged::gc::ImmediateResult> {
+        None
+    }
+
+    /// Run the subr that [`Self::classify_call`] returned as
+    /// [`CallClass::Primitive`] on `args`, owner-locally (phase 4 slice 2
+    /// item 2). `None` when this port has no primitive dispatch: the call
+    /// escapes as `CallEscape::NotByteCode`.
+    fn call_primitive(
+        &self,
+        _ctx: &mut Context,
+        _subr: Value,
+        _args: &[Value],
+    ) -> Option<EvalResult> {
         None
     }
 }
@@ -2139,6 +2163,49 @@ where
                     nonrest,
                     frame_bytes,
                 } => (code, usize::from(nonrest), frame_bytes),
+                CallClass::Primitive { subr } => {
+                    // GNU `Bcall` -> `Ffuncall` -> `funcall_subr`: the subr
+                    // runs on the operands in place. The arena keeps the
+                    // arguments rooted across the call; the admitted arms
+                    // never poll, allocate, or run Lisp.
+                    let outcome = {
+                        let segment = self.arena.operand_segment(operands);
+                        code.call_primitive(ctx, subr, &segment[func_slot + 1..])
+                    };
+                    return match outcome {
+                        Some(Ok(value)) => {
+                            Self::stop(self.store(frame, branch_pc, func_slot, &[value]))
+                        }
+                        Some(Err(_flow)) => {
+                            self.call_escapes.push(CallEscape::PrimitiveSignaled);
+                            self.escape_inner(
+                                ctx,
+                                op,
+                                EscapeWhy::World(WorldSplit::Escape),
+                                frame,
+                                operands,
+                                branch_pc,
+                                program,
+                                true,
+                                Some(CallEscape::PrimitiveSignaled),
+                            )
+                        }
+                        None => {
+                            self.call_escapes.push(CallEscape::NotByteCode);
+                            self.escape_inner(
+                                ctx,
+                                op,
+                                EscapeWhy::World(WorldSplit::Escape),
+                                frame,
+                                operands,
+                                branch_pc,
+                                program,
+                                true,
+                                Some(CallEscape::NotByteCode),
+                            )
+                        }
+                    };
+                }
                 CallClass::Escape(reason) => {
                     self.call_escapes.push(reason);
                     return self.escape_inner(

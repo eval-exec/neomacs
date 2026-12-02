@@ -63,6 +63,17 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-numeq (p4-bc 514 '(1 1 85 135) [] 4))
   (fset 'p4-add1 (p4-bc 257 '(84 135) [] 2))
   (fset 'p4-sub1 (p4-bc 257 '(83 135) [] 2))
+  ;; (lambda (n x) (let ((acc 0) (i 0)) (while (< i n) (if (floatp x) (setq acc (1+ acc))) (setq i (1+ i))) acc))
+  ;; `floatp` has no opcode: one Call(1) of a Scalar subr per iteration.
+  (fset 'p4-loop-floatp (p4-bc 514 '(192 137 137 4 87 131 22 0 193 3 33 131 18 0 1 84 178 2 84 130 2 0 1 135) [0 floatp] 6))
+  ;; same loop with `markerp` (Sealed HeaderWord)
+  (fset 'p4-loop-markerp (p4-bc 514 '(192 137 137 4 87 131 22 0 193 3 33 131 18 0 1 84 178 2 84 130 2 0 1 135) [0 markerp] 6))
+  ;; (lambda (f x) (funcall f x)): a Call(1) whose designator is whatever F is at run time
+  (fset 'p4-call1 (p4-bc 514 '(1 1 33 135) [] 4))
+  ;; (lambda () (p4-prim)) / (lambda (x) (p4-prim x)) / (lambda (x y) (p4-prim x y))
+  (fset 'p4-call-sym0 (p4-bc 0 '(192 32 135) [p4-prim] 1))
+  (fset 'p4-call-sym1 (p4-bc 257 '(192 1 33 135) [p4-prim] 3))
+  (fset 'p4-call-sym2 (p4-bc 514 '(192 2 2 34 135) [p4-prim] 5))
   ;; (lambda () (FN . ARGS)) as a 0-arg byte-code thread function: the
   ;; constants are the callee symbol and its arguments, one `Call(n)`.
   (fset 'p4-thunk
@@ -80,6 +91,9 @@ const PRELUDE: &str = r#"(progn
   ;; serial run initializes the cell. `byte-compile`d code in a session is
   ;; warm the same way.
   (p4-loop-rem 1) (p4-loop-logand 1) (p4-rec 1) (p4-const-string 1)
+  (p4-loop-floatp 1 1) (p4-loop-markerp 1 1) (p4-call1 #'car '(1)) (fset 'p4-prim #'car)
+  (p4-call-sym1 '(1)) (fset 'p4-prim #'cons) (p4-call-sym2 1 2) (fset 'p4-prim #'identity) (p4-call-sym1 1)
+  (fset 'p4-prim #'byteorder) (p4-call-sym0)
   (p4-add 1 1) (p4-sub 1 1) (p4-mul 1 1) (p4-div 1 1) (p4-rem 1 1) (p4-neg 1)
   (p4-max 1 1) (p4-min 1 1) (p4-lt 1 1) (p4-numeq 1 1) (p4-add1 1) (p4-sub1 1)
   t)"#;
@@ -248,6 +262,142 @@ fn p4s2_1a_retained_root_batches_stay_bounded_across_ten_and_ten_thousand_ticket
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
     assert!(stats.escapes >= 10_010, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Slice 2 item 2, headline: a Scalar subr called as a function once per
+/// iteration (`floatp`, no opcode) dispatches owner-locally through its
+/// production `SubrFn`: no ticket, share ~1.0, and no escape at all (a subr
+/// has no lazy admission cell to warm).
+#[test]
+fn p4s2_2_scalar_subr_call_in_the_loop_runs_owner_locally() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-floatp 100000 1.5) (p4-loop-floatp 100000 1.5)
+               (p4-run 'p4-loop-floatp 1000 1) (p4-run 'p4-loop-markerp 1000 (make-marker)))",
+    );
+    assert_eq!(out, "((100000 t) 100000 (0 t) (1000 t))");
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        call_escapes.iter().all(|e| *e == CallEscape::ColdAdmission),
+        "only the thunk's cold callee warms: {call_escapes:?}"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.owner_local_dispatches >= 10 * 100_000, "{stats:?}");
+    assert!(stats.escapes <= 3, "{stats:?}");
+    assert!(
+        stats.turn_free_share().is_some_and(|share| share > 0.9999),
+        "{stats:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// Slice 2 item 2: a subr OBJECT as the designator (`(funcall f x)` with
+/// `f` = `#'car`) runs owner-locally too; an arity mismatch or a signal
+/// escapes and the serial side produces GNU's error through the normal
+/// `funcall`, equal to Main's.
+#[test]
+fn p4s2_2_subr_object_designator_and_its_errors_match_main() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-call1 #'car '(1 . 2))
+               (p4-run 'p4-call1 #'floatp 1.5)
+               (progn (thread-last-error t) (p4-run 'p4-call1 #'car 7) (thread-last-error t))
+               (condition-case e (p4-call1 #'car 7) (error e))
+               (progn (thread-last-error t) (p4-run 'p4-call1 #'byteorder 1) (thread-last-error t))
+               (condition-case e (p4-call1 #'byteorder 1) (error e)))",
+    );
+    assert_eq!(
+        out,
+        "((1 t) (t t) (wrong-type-argument listp 7) (wrong-type-argument listp 7) \
+         (wrong-number-of-arguments #<subr byteorder> 1) (wrong-number-of-arguments #<subr byteorder> 1))"
+    );
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        call_escapes.contains(&CallEscape::PrimitiveSignaled),
+        "the signaling call re-ran under a ticket: {call_escapes:?}"
+    );
+    assert!(
+        call_escapes.contains(&CallEscape::WrongNargs),
+        "the arity mismatch escaped before the call: {call_escapes:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// Slice 2 item 2, generated differential: EVERY primitive the inventory
+/// admits (the production predicate `admits_owner_primitive` over the
+/// catalog, not a hand list, so a newly declared arm is tested the day it is
+/// declared) is called on Main and on an owner with the same argument sets,
+/// 0 to 2 arguments of mixed classes, and the value or the error data must
+/// be equal. The excluded Sealed arms (cons, list, setcar, setcdr) ride the
+/// same form through their escape and must be equal too.
+#[test]
+fn p4s2_2_every_admitted_primitive_matches_main_on_an_owner() {
+    use crate::emacs_core::eval::parallel_exec::dispatch::primitive_slot_by_name;
+    use crate::emacs_core::eval::parallel_exec::owner_ports::admits_owner_primitive;
+    use crate::emacs_core::subr::effect_catalog::inventory;
+    use crate::emacs_core::subr::effect_schema::{CatalogKind, ParallelClass};
+    let mut admitted = Vec::new();
+    let mut sealed_excluded = Vec::new();
+    for entry in inventory() {
+        if entry.kind != CatalogKind::Primitive {
+            continue;
+        }
+        let Some(slot) = primitive_slot_by_name(entry.name) else {
+            continue;
+        };
+        if admits_owner_primitive(slot) {
+            admitted.push(entry.name);
+        } else if matches!(entry.class, ParallelClass::Sealed(_)) {
+            sealed_excluded.push(entry.name);
+        }
+    }
+    assert!(admitted.len() >= 30, "admitted primitives: {admitted:?}");
+    assert!(
+        admitted.contains(&"floatp") && admitted.contains(&"car") && admitted.contains(&"markerp"),
+        "{admitted:?}"
+    );
+    assert!(sealed_excluded.contains(&"cons"), "{sealed_excluded:?}");
+    let names: Vec<String> = admitted
+        .iter()
+        .chain(sealed_excluded.iter())
+        .map(|name| format!("{name}"))
+        .collect();
+    let mut ctx = with_prelude();
+    let form = format!(
+        r#"(let ((names '({names}))
+              (samples (list nil 1 1.5 "s" (cons 1 2) (vector 1 2) 'sym))
+              (bad nil) (count 0))
+          (while names
+            (let ((name (car names)) (argsets nil))
+              (fset 'p4-prim (symbol-function name))
+              (setq argsets (list nil))
+              (let ((ss samples)) (while ss (setq argsets (cons (list (car ss)) argsets)) (setq ss (cdr ss))))
+              (setq argsets (append argsets (list (list 1 2) (list (cons 1 2) 'sym) (list nil nil))))
+              (while argsets
+                (let* ((args (car argsets))
+                       (n (length args))
+                       (caller (cond ((= n 0) 'p4-call-sym0) ((= n 1) 'p4-call-sym1) (t 'p4-call-sym2)))
+                       (on-main (condition-case e (apply caller args) (error (list 'err e))))
+                       (_ (thread-last-error t))
+                       (joined (car (apply #'p4-run caller args)))
+                       (owner-err (thread-last-error t))
+                       (on-owner (if owner-err (list 'err owner-err) joined)))
+                  (setq count (1+ count))
+                  (if (equal on-main on-owner) nil
+                    (setq bad (cons (list name args on-main on-owner) bad))))
+                (setq argsets (cdr argsets))))
+            (setq names (cdr names)))
+          (list count bad))"#,
+        names = names.join(" ")
+    );
+    let out = eval_printed(&mut ctx, &form);
+    let expected_count = names.len() * 11;
+    assert_eq!(out, format!("({expected_count} nil)"));
     ctx.green_teardown();
 }
 
