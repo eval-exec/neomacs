@@ -378,6 +378,7 @@ const CASES: &[RetryOracleCase] = &[
     RetryOracleCase {
         name: "warm-frame-title-call-sites-and-order",
         form: r#"(progn
+  (ignore-errors (x-synchronize t))
   (tool-bar-mode -1)
   (scroll-bar-mode -1)
   (menu-bar-mode -1)
@@ -390,6 +391,20 @@ const CASES: &[RetryOracleCase] = &[
   (goto-char 5)
   (set-buffer-modified-p nil)
   (redisplay t)
+  ;; Deterministically drain the async X11 Expose(0, 584, 656, 28) emitted by
+  ;; GTK3 when (menu-bar-mode -1) removes the 28px menu bar widget:
+  ;; (x-synchronize t) forces XSync after each X11 request, (frame-geometry)
+  ;; performs a synchronous XGetGeometry round-trip (X11 FIFO guarantees all
+  ;; prior ConfigureNotify/Expose events are queued on the socket before the
+  ;; reply returns), and (sit-for 0) pumps XTread_socket -> gtk_main_iteration
+  ;; with zero wall-clock sleep. Without this drain, the Expose can land
+  ;; mid-edit inside jit-lock -> maybe_quit -> expose_window (src/xdisp.c:37863
+  ;; while w->must_be_updated_p is true), setting FRAME_GARBAGED and forcing a
+  ;; spurious GNU retry (ml ft ft ml ft).
+  (dotimes (_ 3)
+    (frame-geometry)
+    (sit-for 0))
+  (ignore-errors (x-synchronize nil))
   (redisplay t)
   (let ((out nil)
         (count-sym (lambda (sym lst)
@@ -447,10 +462,15 @@ const CASES: &[RetryOracleCase] = &[
 
     ;; 7. Two visible GUI frames + (force-mode-line-update t): ft=4 (2 per frame).
     (delete-other-windows)
+    (ignore-errors (x-synchronize t))
     (let ((f2 (make-frame '((tool-bar-lines . 0)
                             (menu-bar-lines . 0)
                             (vertical-scroll-bars . nil)))))
       (redisplay t)
+      (dotimes (_ 3)
+        (frame-geometry f2)
+        (sit-for 0))
+      (ignore-errors (x-synchronize nil))
       (redisplay t)
       (setq f1-ev nil)
       (force-mode-line-update t)
