@@ -538,26 +538,28 @@ fn two_busy_green_workers_plus_main_single_cg_interrupts_exactly_one_20x() {
 fn green_yielding_worker_receives_cg_instead_of_idle_main_read_char() {
     let (mut main, publisher) = green_with_host_input();
 
-    // 1. Deterministic worst-case race window: worker has already started and
-    //    yielded back to main (worker is `Wait::Runnable`), and `C-g` is raised
-    //    right as main enters idle `read_char` (`inhibit-quit nil`).
+    // 1. Deterministic worst-case race window: worker has already started,
+    //    installed its `condition-case` handler, and yielded back to main
+    //    (worker is `Wait::Runnable`), and `C-g` is raised right as main
+    //    enters idle `read_char` (`inhibit-quit nil`).
     main.eval_str(
         "(progn \
-           (setq w7b-stop nil) \
+           (setq w7b-stop nil w7b-ready nil) \
            (setq w7b-worker \
              (make-thread \
                (lambda () \
                  (condition-case e \
                      (let ((n 0)) \
+                       (setq w7b-ready t) \
                        (while (and (not w7b-stop) (< n 200000)) \
                          (setq n (1+ n)) \
                          (thread-yield)) \
                        'completed) \
                    (quit (list 'worker-quit e)))) \
                \"yielding-w\")) \
-           (thread-yield))",
+           (while (not w7b-ready) (thread-yield)))",
     )
-    .expect("spawn yielding worker and park it runnable");
+    .expect("spawn yielding worker and wait for condition-case entry");
 
     main.quit_requested.request();
     publisher.notify_wake().expect("wake for quit");
@@ -591,27 +593,33 @@ fn green_yielding_worker_receives_cg_instead_of_idle_main_read_char() {
 
     // 2. 20x async cross-thread C-g while worker yields every 4096 iterations
     //    (matching `s3b_7b_cg_interrupts_busy_green_worker_yielding`).
+    //    Synchronize on `w7b-ready` set inside `condition-case` before
+    //    spawning the sender so `C-g` never races thread startup (a quit
+    //    delivered before the worker installs its handler terminates the
+    //    worker via `record_thread_error`, leaving `thread-join` = nil per
+    //    GNU `src/thread.c:747-758,818,1134-1143`).
     for run in 0..20 {
         let quit = main.quit_requested.clone();
         let publisher = publisher.clone();
         main.eval_str(
             "(progn \
-               (setq w7b-stop nil) \
+               (setq w7b-stop nil w7b-ready nil) \
                (setq w7b-worker \
                  (make-thread \
                    (lambda () \
                      (condition-case e \
                          (let ((n 0) (wt0 (float-time))) \
+                           (setq w7b-ready t) \
                            (while (and (not w7b-stop) (< (- (float-time) wt0) 2.0)) \
                              (setq n (1+ n)) \
                              (when (= (logand n 4095) 0) (thread-yield))) \
                            'completed) \
                        (quit (list 'worker-quit e)))) \
-                   \"yielding-w-4096\")))",
+                   \"yielding-w-4096\")) \
+               (while (not w7b-ready) (thread-yield)))",
         )
-        .expect("spawn 4096-yielding worker");
+        .expect("spawn 4096-yielding worker and wait for condition-case entry");
         let sender = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(25));
             quit.request();
             publisher.notify_wake().expect("wake evaluator for quit");
         });
