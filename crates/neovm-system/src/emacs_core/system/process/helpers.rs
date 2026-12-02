@@ -158,30 +158,16 @@ pub(crate) fn signal_process_io(action: &str, target: Option<&str>, err: std::io
 /// subprocess file-open/IO failure: signal a file-error-family condition whose
 /// DATA is `(STRING STRERROR FILENAME)`, deriving the error SYMBOL and the bare
 /// `strerror` string (no Rust "(os error N)" suffix) from the underlying
-/// `errno`.  Use this instead of `signal_process_io` whenever the failing
-/// operation has a Lisp filename to report — GNU always includes it.
-#[cfg(unix)]
+/// POSIX `errno` (translating Win32 codes on Windows through `Errno::from_io`).
+/// Use this instead of `signal_process_io` whenever the failing operation has a
+/// Lisp filename to report — GNU always includes it.
 pub(crate) fn signal_process_file_error(
     action: &str,
     filename: Value,
     err: std::io::Error,
 ) -> Flow {
-    let errno = err.raw_os_error().unwrap_or(libc::EIO);
+    let errno = crate::emacs_core::errno::Errno::from_io(&err).get();
     signal_file_errno(action, filename, errno)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn signal_process_file_error(
-    action: &str,
-    filename: Value,
-    err: std::io::Error,
-) -> Flow {
-    let mut data = vec![
-        Value::string(action),
-        Value::string(err.to_string()),
-        filename,
-    ];
-    signal(file_error_symbol(err.kind()), data)
 }
 
 /// GNU's `emacs_strerror`, now defined once in `emacs_core::errno`.

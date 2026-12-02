@@ -3627,7 +3627,7 @@ pub(super) fn network_socket_io_error_with_name(
     name: Value,
     err: std::io::Error,
 ) -> Flow {
-    let errno = err.raw_os_error().unwrap_or(libc::EIO);
+    let errno = crate::emacs_core::errno::Errno::from_io(&err).get();
     signal_file_errno(message, name, errno)
 }
 
@@ -3671,7 +3671,7 @@ pub(super) fn connect_tcp_stream_socket(
 }
 
 pub(super) fn io_error_status_code(err: &std::io::Error) -> i32 {
-    err.raw_os_error().unwrap_or(1)
+    crate::emacs_core::errno::Errno::from_io(err).get()
 }
 
 pub(super) fn start_nonblocking_tcp_stream_socket(

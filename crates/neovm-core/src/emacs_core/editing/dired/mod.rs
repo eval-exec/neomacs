@@ -15,6 +15,7 @@ use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::expect_args_range;
 use crate::heap_types::LispString;
 use neovm_edit::emacs_core::edit_host::EditHost;
+use neovm_value::system_vocab::errno::Errno;
 use std::collections::VecDeque;
 use std::fs;
 
@@ -186,7 +187,12 @@ fn build_file_attributes_with_metadata(
         Ok(metadata) => metadata,
         // GNU fileio.c:325-335 ignores only absent or inaccessible-by-type
         // metadata; permission, I/O, and symlink-loop failures signal.
-        Err(error) if matches!(error.raw_os_error(), Some(0 | libc::ENOENT | libc::ENOTDIR)) => {
+        Err(error)
+            if matches!(
+                Errno::from_io(&error).get(),
+                0 | libc::ENOENT | libc::ENOTDIR
+            ) =>
+        {
             return Ok(None);
         }
         Err(error) => {
@@ -205,8 +211,8 @@ fn build_file_attributes_with_metadata(
             Ok(target) => Value::heap_string(super::fileio::path_to_lisp_file_name(&target)),
             Err(error)
                 if matches!(
-                    error.raw_os_error(),
-                    Some(0 | libc::ENOENT | libc::ENOTDIR | libc::EINVAL)
+                    Errno::from_io(&error).get(),
+                    0 | libc::ENOENT | libc::ENOTDIR | libc::EINVAL
                 ) =>
             {
                 return Ok(None);

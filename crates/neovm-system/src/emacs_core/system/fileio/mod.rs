@@ -889,15 +889,7 @@ pub fn rename_file(from: &str, to: &str) -> std::io::Result<()> {
 }
 
 fn is_cross_device_rename_error(err: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        err.raw_os_error() == Some(libc::EXDEV)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = err;
-        false
-    }
+    crate::emacs_core::errno::Errno::from_io(err).get() == libc::EXDEV
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -2303,27 +2295,6 @@ fn file_error_symbol(kind: ErrorKind) -> &'static str {
     }
 }
 
-/// GNU's `emacs_strerror`, now defined once in `emacs_core::errno`.
-///
-/// This module used to carry its own copy -- as did `system/process`,
-/// `lisp/native/fns` and the file-notify adapters, four copies of the same
-/// eight lines. The one below is a thin alias so this file's errno-keyed
-/// branches read the way they did.
-fn errno_strerror(errno: i32) -> String {
-    crate::emacs_core::errno::emacs_strerror(errno)
-}
-
-/// Best-effort errno for a `std::io::Error` lacking a raw OS code, used so the
-/// errno-keyed branches of [`get_file_errno_data`] still classify correctly.
-fn errno_for_kind(kind: ErrorKind) -> i32 {
-    match kind {
-        ErrorKind::NotFound => libc::ENOENT,
-        ErrorKind::AlreadyExists => libc::EEXIST,
-        ErrorKind::PermissionDenied => libc::EACCES,
-        _ => libc::EIO,
-    }
-}
-
 /// Faithful port of GNU `get_file_errno_data` + `report_file_errno`
 /// (`src/fileio.c`).  Signals a `file-error`-family condition whose DATA
 /// matches GNU exactly:
@@ -2336,18 +2307,19 @@ fn errno_for_kind(kind: ErrorKind) -> i32 {
 ///
 /// `name_items` holds the flat NAME tail GNU would carry: one filename, or the
 /// two-element `(file newname)` list.  Each element is appended verbatim.
-fn get_file_errno_data(err: &std::io::Error, action: &str, name_items: Vec<Value>) -> Flow {
-    let errno = err
-        .raw_os_error()
-        .unwrap_or_else(|| errno_for_kind(err.kind()));
-    let strerror = errno_strerror(errno);
-    if errno == libc::EEXIST {
+fn get_file_errno_data_from_errno(
+    errno: crate::emacs_core::errno::Errno,
+    action: &str,
+    name_items: Vec<Value>,
+) -> Flow {
+    let strerror = errno.message();
+    if errno.get() == libc::EEXIST {
         // `(file-already-exists STRERROR . NAME)` — no ACTION prefix.
         let mut data = vec![Value::string(strerror)];
         data.extend(name_items);
         signal(LispCondition::FileAlreadyExists, data)
     } else {
-        let symbol = match errno {
+        let symbol = match errno.get() {
             libc::ENOENT => "file-missing",
             libc::EACCES => "permission-denied",
             _ => "file-error",
@@ -2356,6 +2328,14 @@ fn get_file_errno_data(err: &std::io::Error, action: &str, name_items: Vec<Value
         data.extend(name_items);
         signal(symbol, data)
     }
+}
+
+fn get_file_errno_data(err: &std::io::Error, action: &str, name_items: Vec<Value>) -> Flow {
+    get_file_errno_data_from_errno(
+        crate::emacs_core::errno::Errno::from_io(err),
+        action,
+        name_items,
+    )
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -4266,8 +4246,8 @@ pub(crate) fn builtin_copy_file(eval: &mut Context, args: Vec<Value>) -> EvalRes
             && from_meta.dev() == to_meta.dev()
             && from_meta.ino() == to_meta.ino()
         {
-            return Err(get_file_errno_data(
-                &std::io::Error::from_raw_os_error(0),
+            return Err(get_file_errno_data_from_errno(
+                crate::emacs_core::errno::Errno::new(0),
                 "Input and output files are the same",
                 vec![
                     Value::heap_string(from.clone()),
@@ -6426,10 +6406,10 @@ pub(crate) fn builtin_insert_file_contents(
             )
         })?;
         if metadata.is_dir() {
-            return Err(signal_file_action_error_value(
-                std::io::Error::from_raw_os_error(libc::EISDIR),
+            return Err(get_file_errno_data_from_errno(
+                crate::emacs_core::errno::Errno::new(libc::EISDIR),
                 "Read error",
-                Value::heap_string(resolved.clone()),
+                vec![Value::heap_string(resolved.clone())],
             ));
         }
         let mut contents = Vec::new();
@@ -7512,7 +7492,12 @@ fn auto_save_file_modes(
     }
     match stat_file_modes(&lisp_file_name_to_path_buf(&absname), false) {
         Ok(modes) => Ok(Some(i64::from(modes))),
-        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+        Err(err)
+            if matches!(
+                crate::emacs_core::errno::Errno::from_io(&err).get(),
+                0 | libc::ENOENT | libc::ENOTDIR
+            ) =>
+        {
             Ok(None)
         }
         Err(err) => Err(signal_file_action_error_value(

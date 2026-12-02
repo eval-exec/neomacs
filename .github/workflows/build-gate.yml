@@ -122,6 +122,20 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-serial.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-serial.txt
 
+      # GitHub #915: Win32 ERROR_PATH_NOT_FOUND (3) on a missing parent
+      # directory must translate to POSIX ENOENT (file-attributes -> nil,
+      # insert-file-contents/directory-files -> file-missing), never ESRCH (3).
+      - name: Test Windows missing-parent file errno rows
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
+          grep -E 'Summary \[.*\] 2 tests run:' nextest-w32-missing-parent.txt
+
       - name: Test CoreText Thin-only font matching
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: >-

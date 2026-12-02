@@ -174,8 +174,10 @@ enum LockOwner {
 /// USER@HOST.PID:BOOT.  `lock_file` deliberately ignores that errno (no
 /// prompt), while file-locked-p and unlock-file report it as a file-error.
 fn invalid_lock_contents_error() -> io::Error {
-    // Carry the real EINVAL so report_file_errno's strerror text matches GNU.
-    io::Error::from_raw_os_error(libc::EINVAL)
+    // Carry ErrorKind::InvalidInput so `Errno::from_io` maps it to POSIX
+    // EINVAL on every platform (on Windows `from_raw_os_error(libc::EINVAL)`
+    // would inject Win32 code 22 = ERROR_BAD_COMMAND instead of EINVAL).
+    io::Error::new(io::ErrorKind::InvalidInput, "invalid lock file contents")
 }
 
 /// GNU's `make-lock-file-name` (files.el) prepends ".#" to the non-directory
