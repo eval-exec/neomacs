@@ -1457,25 +1457,43 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
   (switch-to-buffer "*scratch*")
   (defvar r8-w 'unset)
   (defvar r8-pmax nil)
-  (setq r8-pmax (with-current-buffer "*scratch*" (point-max)))
-  (make-thread (lambda ()
-                 (setq r8-w (while-no-input (sleep-for 2) 'done)))
-               "wni-w")
-  (run-at-time 0.4 nil
-               (lambda ()
-                 (switch-to-buffer "*scratch*")
-                 (goto-char (point-max))
-                 (setq r8-pmax (with-current-buffer "*scratch*" (point-max)))
-                 (with-temp-file (getenv "R6_READY") (insert "ready"))))
-  (run-at-time 3.2 nil
-               (lambda ()
-                 (with-temp-file (getenv "R5_RESULT")
-                   (insert
-                    (json-serialize
-                     `((worker . ,(format "%S" r8-w))
-                       (main_inserted . ,(with-current-buffer "*scratch*"
-                                           (buffer-substring-no-properties r8-pmax (point-max))))))))
-                 (kill-emacs 0))))
+  (defvar r8-started nil)
+  (defvar r8-focus-timer nil)
+  (setq r8-focus-timer
+        (run-with-timer
+         0.05 0.05
+         (lambda ()
+           (when (and (not r8-started) (frame-focus-state))
+             (setq r8-started t)
+             (cancel-timer r8-focus-timer)
+             (switch-to-buffer "*scratch*")
+             (goto-char (point-max))
+             (setq r8-pmax (point-max))
+             (when (getenv "R6_KEY_SEEN")
+               (add-hook 'after-change-functions
+                         (lambda (&rest _)
+                           (when (and (> (point-max) r8-pmax)
+                                      (not (file-exists-p (getenv "R6_KEY_SEEN"))))
+                             (with-temp-file (getenv "R6_KEY_SEEN")
+                               (insert "seen"))))
+                         nil t))
+             (make-thread (lambda ()
+                            (setq r8-w (while-no-input (sleep-for 2) 'done)))
+                          "wni-w")
+             (run-at-time
+              0.2 nil
+              (lambda ()
+                (with-temp-file (getenv "R6_READY") (insert "ready"))))
+             (run-at-time
+              2.8 nil
+              (lambda ()
+                (with-temp-file (getenv "R5_RESULT")
+                  (insert
+                   (json-serialize
+                    `((worker . ,(format "%S" r8-w))
+                      (main_inserted . ,(with-current-buffer "*scratch*"
+                                          (buffer-substring-no-properties r8-pmax (point-max))))))))
+                (kill-emacs 0))))))))
 "#;
 
     fn run_wni(
@@ -1484,35 +1502,71 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
         binary: &Path,
         extra_env: &[(&str, &str)],
         form: &str,
+        retry_gnu_delivery: bool,
     ) -> JsonValue {
         let artifacts = scenario_dir(root, label);
         let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&artifacts.join("session"))
             .expect("start Xvfb");
         let ready_path = artifacts.join("ready");
+        let key_seen_path = artifacts.join("key-seen");
         let result_path = artifacts.join("result.json");
         let script_path = artifacts.join("wni.el");
         fs::write(&script_path, form).unwrap();
 
         let mut env: Vec<(&str, &str)> = extra_env.to_vec();
         env.push(("R6_READY", ready_path.to_str().unwrap()));
+        env.push(("R6_KEY_SEEN", key_seen_path.to_str().unwrap()));
         env.push(("R5_RESULT", result_path.to_str().unwrap()));
 
         let cap = HangCap::from_secs(45);
         let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
-        let _wid = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
-        wait_until(&cap, "7(c) ready", &artifacts, || {
+        // Keep asserting X11 focus while waiting for the editor's own
+        // `(frame-focus-state)` to flip to `t` and publish `R6_READY`.
+        wait_until(&cap, "7(c) focused and ready", &artifacts, || {
+            let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
             ready_path.exists().then_some(())
         });
         let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
-        // Omit `--window` so xdotool uses XTest instead of synthetic XSendEvent
-        // (GTK3 in the GNU oracle ignores synthetic XSendEvent keystrokes).
-        assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
+        if retry_gnu_delivery {
+            // On bare Xvfb, GTK3 in the GNU oracle can occasionally drop an
+            // XTest keystroke despite IsViewable + FocusIn. Verify delivery
+            // via `R6_KEY_SEEN` and retry every ~20 poll ticks under HangCap
+            // on the GNU twin only.
+            let mut poll_ticks: u32 = 0;
+            wait_until(&cap, "7(c) GNU oracle received key 'x'", &artifacts, || {
+                if key_seen_path.exists() {
+                    return Some(());
+                }
+                assert!(
+                    editor.0.try_wait().unwrap().is_none(),
+                    "GNU oracle exited before receiving key 'x'; artifacts: {}",
+                    artifacts.display()
+                );
+                if poll_ticks.is_multiple_of(20) {
+                    let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
+                    assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
+                }
+                poll_ticks += 1;
+                None
+            });
+        } else {
+            // Omit `--window` so xdotool uses XTest instead of synthetic
+            // XSendEvent. Never retry Neomacs: a swallowed key must fail.
+            assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
+        }
         wait_for_exit(&cap, label, &artifacts, &mut editor);
         read_json_file(&result_path)
     }
 
-    let gnu = run_wni(&root, "7c-gnu", &oracle.executable_path(), &[], wni_form);
+    let gnu = run_wni(
+        &root,
+        "7c-gnu",
+        &oracle.executable_path(),
+        &[],
+        wni_form,
+        true,
+    );
     assert_eq!(gnu["main_inserted"], JsonValue::from("x"), "GNU: {gnu}");
     assert!(
         matches!(gnu["worker"].as_str(), Some("t" | "done")),
@@ -1525,6 +1579,7 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
         &neomacs_binary(&root),
         &[("NEOVM_THREADS", "green")],
         wni_form,
+        false,
     );
     assert_eq!(neo["main_inserted"], JsonValue::from("x"), "Neo: {neo}");
     assert!(
