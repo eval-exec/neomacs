@@ -362,6 +362,51 @@ fn wait_request_exposes_scheduler_queries() {
 }
 
 #[test]
+fn wait_request_quit_policy_matches_gnu_read_kbd_sign() {
+    let now = Instant::now();
+    // GNU `read_kbd < 0` (`read_char` / `kbd_buffer_get_event`): preserves
+    // `quit_requested` for `read_char`'s atomic `QuitClaim`.
+    assert!(WaitRequest::read_command_input_forever().preserves_quit_for_read_char());
+    assert!(
+        WaitRequest::read_command_input_until(now + Duration::from_secs(1))
+            .preserves_quit_for_read_char()
+    );
+
+    // GNU `read_kbd >= 0` (`accept-process-output`, `sleep-for`, `input-pending-p`,
+    // external timer pump, generic poll, resize handshake): checks `maybe_quit()`.
+    assert!(
+        !WaitRequest::accept_any_process_output_with_timers(ProcessOutputWaitTiming::Poll)
+            .preserves_quit_for_read_char()
+    );
+    assert!(
+        !WaitRequest::accept_any_process_output_without_timers(ProcessOutputWaitTiming::Poll)
+            .preserves_quit_for_read_char()
+    );
+    assert!(
+        !WaitRequest::accept_target_process_output_with_timers(
+            ProcessOutputWaitTiming::Poll,
+            1,
+            false
+        )
+        .preserves_quit_for_read_char()
+    );
+    assert!(
+        !WaitRequest::accept_target_process_output_without_timers(
+            ProcessOutputWaitTiming::Poll,
+            1,
+            true
+        )
+        .preserves_quit_for_read_char()
+    );
+    assert!(!WaitRequest::sleep_until(now + Duration::from_secs(1)).preserves_quit_for_read_char());
+    assert!(!WaitRequest::service_once(false).preserves_quit_for_read_char());
+    assert!(!WaitRequest::input_pending_without_timers().preserves_quit_for_read_char());
+    assert!(!WaitRequest::input_pending_with_timers().preserves_quit_for_read_char());
+    assert!(!WaitRequest::timer_service(true).preserves_quit_for_read_char());
+    assert!(!WaitRequest::resize_ack(now).preserves_quit_for_read_char());
+}
+
+#[test]
 fn wait_request_redisplay_query_tracks_request_and_activity() {
     let redisplay = WaitRequest::service_once(true);
     let quiet = WaitRequest::service_once(false);

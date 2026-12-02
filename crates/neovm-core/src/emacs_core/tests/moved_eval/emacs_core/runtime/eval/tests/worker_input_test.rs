@@ -631,3 +631,365 @@ fn green_yielding_worker_receives_cg_instead_of_idle_main_read_char() {
         );
     }
 }
+
+/// Direct repro of the traced 7(b) yielding failure backtrace (`wait/mod.rs:1467`):
+/// when `command_loop_1` binds `inhibit-quit = t` around `read_key_sequence`
+/// and Main enters `wait_for_command_input` (GNU `read_kbd < 0`,
+/// `src/process.c:5396-5402`), `wait_reading_process_output` must NOT call
+/// `maybe_quit()` and drain `quit_requested` into `Vquit_flag` — it must
+/// preserve `quit_requested` for `try_synthesize_quit_char_for_read_char`'s
+/// atomic `QuitClaim`.
+#[test]
+fn green_wait_for_command_input_read_kbd_neg_does_not_drain_quit_requested() {
+    use neovm_eval::emacs_core::eval::input_hooks::CommandInputWaitOutcome;
+    use neovm_system::emacs_core::wait::WaitContextExt;
+
+    let (mut main, publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq w5-stop nil) \
+           (setq w5-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case e \
+                     (let ((n 0)) \
+                       (while (and (not w5-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'worker-quit e)))) \
+               \"w5-wait-preserve\")) \
+           (thread-yield))",
+    )
+    .expect("spawn yielding worker and park it runnable");
+
+    // Mirror `command_loop_1` (`command_loop.rs:636`): bind `inhibit-quit` to t
+    // around the command-loop input wait.
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit");
+
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit");
+    let outcome = main
+        .wait_for_command_input(Some(Instant::now() + Duration::from_millis(80)))
+        .expect("wait_for_command_input must return InputPending, not signal");
+    let still_requested = main.quit_requested.is_requested();
+    let quit_flag_still_nil = main.quit_flag_value().is_nil();
+
+    main.unbind_to(specpdl_count);
+    main.quit_requested.clear();
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-stop t)").expect("stop worker");
+    let _ = eval_printed(&mut main, "(thread-join w5-worker)");
+
+    assert_eq!(outcome, CommandInputWaitOutcome::InputPending);
+    assert!(
+        still_requested,
+        "read_kbd < 0 wait must preserve quit_requested for read_char's QuitClaim instead of draining it in maybe_quit_slow"
+    );
+    assert!(
+        quit_flag_still_nil,
+        "read_kbd < 0 wait must not promote quit_requested into Vquit_flag before QuitClaim runs"
+    );
+}
+
+/// Companion to `green_wait_for_command_input_read_kbd_neg_does_not_drain_quit_requested`:
+/// `read_char`'s preliminary redisplay/service pass (`service_read_char_preliminary_redisplay`,
+/// GNU `keyboard.c:2693-2721`) must likewise preserve `quit_requested` under
+/// `command_loop_1`'s `inhibit-quit = t` binding instead of draining it into `Vquit_flag`.
+#[test]
+fn green_read_char_preliminary_redisplay_does_not_drain_quit_requested() {
+    use neovm_eval::emacs_core::eval::keyboard::{IdleTransitionPolicy, ReadCharRedisplayPhase};
+    use neovm_system::emacs_core::wait::WaitContextExt;
+
+    let (mut main, _publisher) = green_with_host_input();
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    main.quit_requested.request();
+    main.service_read_char_preliminary_redisplay(
+        IdleTransitionPolicy::Manage,
+        ReadCharRedisplayPhase::Preliminary,
+    )
+    .expect("preliminary redisplay must not signal");
+    let still_requested = main.quit_requested.is_requested();
+    let quit_flag_still_nil = main.quit_flag_value().is_nil();
+
+    main.unbind_to(specpdl_count);
+    main.quit_requested.clear();
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+
+    assert!(
+        still_requested,
+        "read_char preliminary service must preserve quit_requested for QuitClaim"
+    );
+    assert!(
+        quit_flag_still_nil,
+        "read_char preliminary service must not drain quit_requested into Vquit_flag"
+    );
+}
+
+/// Direct repro of `command_loop_1`'s `inhibit-quit = t` binding around
+/// `read_char`: even with `inhibit-quit = t` on Main (as `command_loop_1`
+/// binds at `command_loop.rs:636`), an idle Main in `read_char` must still
+/// offer a pending `C-g` to a `Wait::Runnable` yielding worker via `QuitClaim`.
+#[test]
+fn green_command_loop_inhibit_quit_read_char_offers_cg_to_runnable_peer() {
+    let (mut main, publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq w5-inh-stop nil) \
+           (setq w5-inh-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case e \
+                     (let ((n 0)) \
+                       (while (and (not w5-inh-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'worker-quit e)))) \
+               \"w5-inhibit-quit-main\")) \
+           (thread-yield))",
+    )
+    .expect("spawn yielding worker and park it runnable");
+
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit");
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(120)))
+        .expect("idle read_char under command_loop inhibit-quit must not error");
+    let saved_quit_flag = main.quit_flag_value();
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-inh-stop t)")
+        .expect("stop fallback");
+    let worker_val = eval_printed(&mut main, "(thread-join w5-inh-worker)");
+
+    assert_eq!(
+        read_res, None,
+        "command_loop inhibit-quit read_char must offer C-g to runnable peer instead of synthesizing 7 (worker={worker_val})"
+    );
+    assert_eq!(
+        worker_val, "(worker-quit (quit))",
+        "yielding worker must catch (quit)"
+    );
+    assert!(!main.quit_requested.is_requested());
+    assert!(saved_quit_flag.is_nil());
+}
+
+/// Seam row (i): `before_quit_claim` raises `request()` at the exact point of
+/// r4's gate/take window while a peer is `Wait::Runnable`. On r4, the gate read
+/// saw `false`, the hook raised, and `take_count()` synthesized 7 on Main (RED).
+/// On r5, `Control::claim_quit_for_idle_reader` atomically observes the raise
+/// and runnable peer together (`PeerOwns`) and yields so the peer catches `(quit)`.
+#[test]
+fn green_before_quit_claim_seam_raises_cg_while_peer_runnable_offers_to_peer() {
+    let (mut main, _publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq w5-seam-stop nil) \
+           (setq w5-seam-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case e \
+                     (let ((n 0)) \
+                       (while (and (not w5-seam-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'worker-quit e)))) \
+               \"w5-seam-peer\")) \
+           (thread-yield))",
+    )
+    .expect("spawn yielding worker and park it runnable");
+
+    let producer = main.quit_requested.clone();
+    let mut fired = false;
+    main.set_before_quit_claim_for_test(Some(Box::new(move || {
+        if !fired {
+            fired = true;
+            producer.request();
+        }
+    })));
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(120)))
+        .expect("idle read_char must not error");
+    main.set_before_quit_claim_for_test(None);
+
+    let saved_quit_flag = main.quit_flag_value();
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-seam-stop t)")
+        .expect("stop fallback");
+    let worker_val = eval_printed(&mut main, "(thread-join w5-seam-worker)");
+
+    assert_eq!(
+        read_res, None,
+        "C-g raised at before_quit_claim seam while peer is runnable must be offered to peer, not synthesized on Main (worker={worker_val})"
+    );
+    assert_eq!(
+        worker_val, "(worker-quit (quit))",
+        "yielding worker must catch (quit)"
+    );
+    assert!(!main.quit_requested.is_requested());
+    assert!(saved_quit_flag.is_nil());
+}
+
+/// Seam row (ii): `before_quit_claim` raises `request()` with NO runnable peer;
+/// Main owns the press (`MainOwns { presses: 1 }`) and synthesizes `quit-char` (7).
+#[test]
+fn green_before_quit_claim_seam_raises_cg_with_no_runnable_peer_main_synthesizes() {
+    let (mut main, _publisher) = green_with_host_input();
+    let producer = main.quit_requested.clone();
+    let mut fired = false;
+    main.set_before_quit_claim_for_test(Some(Box::new(move || {
+        if !fired {
+            fired = true;
+            producer.request();
+        }
+    })));
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(120)))
+        .expect("idle read_char must not error");
+    main.set_before_quit_claim_for_test(None);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+
+    assert_eq!(
+        read_res,
+        Some(neovm_value::value::Value::fixnum(7)),
+        "with no runnable peer, Main must claim and synthesize quit-char (7)"
+    );
+    assert!(!main.quit_requested.is_requested());
+}
+
+/// Seam row (iii): `PeerOwns` yields to a runnable peer that inhibits quit
+/// (`inhibit-quit t`); Main re-enters and terminates cleanly by synthesizing
+/// `quit-char` (7) without livelock.
+#[test]
+fn green_quit_claim_peer_inhibiting_quit_terminates_main_synthesizes() {
+    let (mut main, publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq w5-inhibit-stop nil) \
+           (setq w5-inhibit-worker \
+             (make-thread \
+               (lambda () \
+                 (let ((inhibit-quit t) (n 0)) \
+                   (while (and (not w5-inhibit-stop) (< n 200000)) \
+                     (setq n (1+ n)) \
+                     (thread-yield)) \
+                   'inhibited-done)) \
+               \"w5-inhibit-peer\")) \
+           (thread-yield))",
+    )
+    .expect("spawn inhibit-quit yielding worker");
+
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit");
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(200)))
+        .expect("read_char must terminate without livelock");
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-inhibit-stop t)")
+        .expect("stop peer");
+    let worker_val = eval_printed(&mut main, "(thread-join w5-inhibit-worker)");
+
+    assert_eq!(
+        read_res,
+        Some(neovm_value::value::Value::fixnum(7)),
+        "when runnable peer inhibits quit, Main must synthesize 7 without livelock"
+    );
+    assert_eq!(worker_val, "inhibited-done");
+}
+
+/// Seam row (iv): per-epoch offer, not once-ever. Peer catches quit #1 (epoch E)
+/// and resumes yielding; a second `C-g` press (epoch E+1) while Main is idle in
+/// `read_char` (with `command_loop_1`'s `inhibit-quit = t`) earns a fresh
+/// `PeerOwns` offer and interrupts the peer a second time.
+#[test]
+fn green_quit_claim_new_press_earns_fresh_offer_to_runnable_peer() {
+    let (mut main, publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq w5-epoch-stop nil) \
+           (setq w5-epoch-quits 0) \
+           (setq w5-epoch-worker \
+             (make-thread \
+               (lambda () \
+                 (while (and (not w5-epoch-stop) (< w5-epoch-quits 2)) \
+                   (condition-case _ \
+                       (let ((n 0)) \
+                         (while (and (not w5-epoch-stop) (< n 200000)) \
+                           (setq n (1+ n)) \
+                           (thread-yield))) \
+                     (quit (setq w5-epoch-quits (1+ w5-epoch-quits)) \
+                           (thread-yield)))) \
+                 w5-epoch-quits) \
+               \"w5-epoch-peer\")) \
+           (thread-yield))",
+    )
+    .expect("spawn two-quit yielding worker");
+
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    // Epoch E: first C-g press -> offered to peer.
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit 1");
+    let read_1 = main
+        .read_char_with_timeout(Some(Duration::from_millis(100)))
+        .expect("read_char 1");
+    let quits_after_1 = eval_printed(&mut main, "w5-epoch-quits");
+
+    // Epoch E+1: second C-g press -> fresh offer to peer.
+    main.quit_requested.request();
+    publisher.notify_wake().expect("wake for quit 2");
+    let read_2 = main
+        .read_char_with_timeout(Some(Duration::from_millis(100)))
+        .expect("read_char 2");
+
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-epoch-stop t)").expect("stop peer");
+    let worker_val = eval_printed(&mut main, "(thread-join w5-epoch-worker)");
+
+    assert_eq!(read_1, None, "press 1 must go to runnable peer, not Main");
+    assert_eq!(quits_after_1, "1", "peer must have caught press 1");
+    assert_eq!(
+        read_2, None,
+        "press 2 (epoch+1) must earn a fresh PeerOwns offer, not be taken by Main"
+    );
+    assert_eq!(worker_val, "2", "peer must have caught both quit epochs");
+}

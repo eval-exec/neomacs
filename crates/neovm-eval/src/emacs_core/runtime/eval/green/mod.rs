@@ -44,7 +44,7 @@ pub(crate) use host_service::HostRequestKey;
 pub(crate) use root_registry::retire_transfer_publication_on_main;
 pub(crate) use scheduler::{
     ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
-    SchedulerIndexInconsistency, SignalHint, ThreadKey, Wait,
+    QuitClaim, SchedulerIndexInconsistency, SignalHint, ThreadKey, Wait,
 };
 #[doc(hidden)]
 pub use switch::{GreenSeat, SelectTurn};
@@ -141,6 +141,13 @@ pub(crate) struct GreenRuntime {
     /// cleanly by `green_teardown`.
     pub(crate) live_era:
         std::cell::RefCell<Option<super::parallel_entry::live_admission::LiveEraRuntime>>,
+    /// Test-only observation hook invoked in `try_synthesize_quit_char_for_read_char`
+    /// right before the idle-reader quit claim (on r4: between the gate read and
+    /// the take). Absent from production layouts. The hook is `Send` so this
+    /// test-support field adds no non-`Send` leaf to `Context`'s auto-trait
+    /// contract goldens.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) before_quit_claim: std::cell::RefCell<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl std::fmt::Debug for GreenRuntime {
@@ -283,6 +290,8 @@ impl Context {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            before_quit_claim: Default::default(),
         }));
         Ok(baton)
     }
@@ -780,11 +789,43 @@ impl GreenRuntime {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            before_quit_claim: Default::default(),
         })
     }
 
     pub(crate) fn parked_is_empty_for_test(&self) -> bool {
         self.parked.borrow().is_empty()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Context {
+    /// Test-only: install a hook invoked in `try_synthesize_quit_char_for_read_char`
+    /// right before the idle-reader quit claim.
+    #[doc(hidden)]
+    pub fn set_before_quit_claim_for_test(&mut self, hook: Option<Box<dyn FnMut() + Send>>) {
+        if self.green_runtime_started() {
+            self.with_green_runtime(|runtime| {
+                *runtime.before_quit_claim.borrow_mut() = hook;
+            });
+        }
+    }
+
+    pub(crate) fn run_before_quit_claim_for_test(&mut self) {
+        if !self.green_runtime_started() {
+            return;
+        }
+        let hook = self.with_green_runtime(|runtime| runtime.before_quit_claim.borrow_mut().take());
+        if let Some(mut hook) = hook {
+            hook();
+            self.with_green_runtime(|runtime| {
+                let mut slot = runtime.before_quit_claim.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(hook);
+                }
+            });
+        }
     }
 }
 

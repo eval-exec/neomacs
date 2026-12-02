@@ -3334,6 +3334,59 @@ impl Context {
         self.maybe_quit_slow()
     }
 
+    /// GNU `wait_reading_process_output` (`src/process.c:5396-5402`) when
+    /// `read_kbd < 0`:
+    ///
+    /// ```c
+    ///   if (read_kbd >= 0)
+    ///     maybe_quit ();
+    ///   else if (pending_signals)
+    ///     process_pending_signals ();
+    /// ```
+    ///
+    /// Services fatal termination signals, profiler ticks, and handled OS
+    /// signals without touching `quit_requested` or signalling `Vquit_flag`.
+    /// Unlike GNU (where `process_pending_signals` calls `handle_async_input`
+    /// to read the socket and discover `C-g`), Neomacs's input-bridge thread
+    /// already raises `QuitRequest` asynchronously; leaving `quit_requested`
+    /// untouched here ensures `read_char`'s atomic
+    /// `Control::claim_quit_for_idle_reader` decides quit ownership once
+    /// against the scheduler's runnable set.
+    #[inline]
+    #[doc(hidden)]
+    pub fn service_pending_non_quit_signals(&mut self) -> Result<(), Flow> {
+        const NON_QUIT_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
+            | (neovm_value::quit::AsyncSource::OsSignal as u32);
+        if neovm_value::quit::ASYNC_ATTENTION.load() & NON_QUIT_MASK == 0 {
+            return Ok(());
+        }
+        self.service_pending_non_quit_signals_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn service_pending_non_quit_signals_slow(&mut self) -> Result<(), Flow> {
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a non-quit signal poll");
+        if let Some(sig) = crate::emacs_core::eval::input_hooks::take_termination_signal()
+            && self.shutdown_request.is_none()
+            && matches!(
+                self.shutdown_phase,
+                ShutdownPhase::Running | ShutdownPhase::InProgress | ShutdownPhase::Dying
+            )
+        {
+            return super::super::builtins::symbols::builtin_kill_emacs(
+                self,
+                vec![Value::fixnum(i64::from(sig))],
+            )
+            .map(|_| ());
+        }
+        self.profiler_sample_tick();
+        if crate::emacs_core::eval::input_hooks::os_signal_pending() {
+            crate::emacs_core::eval::input_hooks::drain_pending_os_signals(self)?;
+        }
+        Ok(())
+    }
+
     #[cold]
     #[inline(never)]
     #[doc(hidden)]

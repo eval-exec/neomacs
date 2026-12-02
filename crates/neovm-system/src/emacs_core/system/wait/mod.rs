@@ -352,6 +352,42 @@ impl SpecialInputWaitPolicy {
     }
 }
 
+/// How a wait services quit requests relative to GNU `wait_reading_process_output`
+/// (`src/process.c:5396-5402`):
+///
+/// ```c
+///   if (read_kbd >= 0)
+///     maybe_quit ();
+///   else if (pending_signals)
+///     process_pending_signals ();
+/// ```
+///
+/// Intentionally has no `Default`: every `WaitRequest` constructor must declare
+/// its policy explicitly against its GNU caller's `read_kbd` sign.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitQuitPolicy {
+    /// GNU `read_kbd >= 0` (`accept-process-output`, `sleep-for`, `sit-for`,
+    /// `input-pending-p`, external timer pumps, resize ack): poll `maybe_quit()`
+    /// so pending quits interrupt the wait.
+    CheckQuit,
+    /// GNU `read_kbd < 0` (`read_char` / `kbd_buffer_get_event` waits and
+    /// `read_char`'s preliminary timer/service passes): do NOT poll
+    /// `maybe_quit()`, so a pending cross-thread `QuitRequest` is never
+    /// drained into `Vquit_flag` under `command_loop_1`'s `inhibit-quit = t`
+    /// binding before `try_synthesize_quit_char_for_read_char` runs its atomic
+    /// `Control::claim_quit_for_idle_reader`. Only non-quit async signals run.
+    PreserveForReadChar,
+}
+
+impl WaitQuitPolicy {
+    fn service(self, context: &mut neovm_eval::emacs_core::eval::Context) -> Result<(), Flow> {
+        match self {
+            Self::CheckQuit => context.maybe_quit(),
+            Self::PreserveForReadChar => context.service_pending_non_quit_signals(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 struct WaitRequest {
@@ -359,6 +395,7 @@ struct WaitRequest {
     keyboard: KeyboardWaitPolicy,
     processes: ProcessWaitPolicy,
     timers: TimerWaitPolicy,
+    quit: WaitQuitPolicy,
     redisplay: bool,
     special_input: SpecialInputWaitPolicy,
     idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy,
@@ -409,6 +446,8 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ServiceSpecialOnly,
             processes,
             timers,
+            // GNU `Faccept_process_output` (`src/process.c:4957-4959`): read_kbd = 0 (>= 0).
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -475,6 +514,9 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ReadCommandInput,
             processes: ProcessWaitPolicy::ServiceAny,
             timers: TimerWaitPolicy::Run,
+            // GNU `read_char` -> `kbd_buffer_get_event` (`src/process.c:5396-5402,5517`):
+            // read_kbd = -1 (< 0).
+            quit: WaitQuitPolicy::PreserveForReadChar,
             redisplay: true,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -498,6 +540,9 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ServiceSpecialOnly,
             processes: ProcessWaitPolicy::ServiceAny,
             timers: TimerWaitPolicy::Run,
+            // Generic non-read_char poll (read_kbd = 0); `read_char`'s
+            // preliminary service overrides this to `PreserveForReadChar`.
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -510,6 +555,9 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::YieldOnCommandInput,
             processes: ProcessWaitPolicy::None,
             timers,
+            // GNU `Finput_pending_p` / `detect_input_pending_run_timers`
+            // (`src/keyboard.c:12042-12091`): Lisp-level poll, not read_kbd < 0.
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -534,6 +582,11 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ServiceSpecialOnly,
             processes: ProcessWaitPolicy::None,
             timers: TimerWaitPolicy::Run,
+            // External timer service (`service_timers_with_redisplay`);
+            // `read_char`'s preliminary/idle timer passes override this to
+            // `PreserveForReadChar` (GNU `read_char` -> `timer_check`,
+            // `src/keyboard.c:2693-2721`).
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay,
             special_input: SpecialInputWaitPolicy::Suppress,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -548,6 +601,8 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ServiceSpecialOnly,
             processes: ProcessWaitPolicy::ServiceAny,
             timers: TimerWaitPolicy::Run,
+            // GNU `Fsleep_for` / `Fsit_for` (`src/process.c:5399`): read_kbd >= 0.
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -563,6 +618,8 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::ServiceSpecialOnly,
             processes: ProcessWaitPolicy::ServiceAny,
             timers: TimerWaitPolicy::Run,
+            // GNU `Fsleep_for` (`src/process.c:5399`): read_kbd >= 0.
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -576,6 +633,9 @@ impl WaitRequest {
             keyboard: KeyboardWaitPolicy::WaitForSpecialInput,
             processes: ProcessWaitPolicy::None,
             timers: TimerWaitPolicy::Suppress,
+            // Neomacs renderer resize handshake (Lisp-level frame resize wait,
+            // interruptible like read_kbd >= 0).
+            quit: WaitQuitPolicy::CheckQuit,
             redisplay: false,
             special_input: SpecialInputWaitPolicy::CompleteOnResize,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
@@ -666,6 +726,11 @@ impl WaitRequest {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn sets_waiting_for_user_input(self) -> bool {
         self.keyboard.sets_waiting_for_user_input()
+    }
+
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    fn preserves_quit_for_read_char(self) -> bool {
+        matches!(self.quit, WaitQuitPolicy::PreserveForReadChar)
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1302,7 +1367,12 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // GNU's initial-frame and inhibit guards are inside redisplay, not
         // around timer-aware detection (xdisp.c:17369-17387). Neither guard
         // suppresses this timer-only pass; it preserves the current idle epoch.
-        let timers = self.service_wait_request_once_outcome(&WaitRequest::timer_service(false))?;
+        // GNU `read_char` -> `timer_check` (`src/keyboard.c:2693-2721`) does not
+        // poll `maybe_quit`; keep any pending `QuitRequest` intact for
+        // `read_char`'s atomic `QuitClaim`.
+        let mut timer_request = WaitRequest::timer_service(false);
+        timer_request.quit = WaitQuitPolicy::PreserveForReadChar;
+        let timers = self.service_wait_request_once_outcome(&timer_request)?;
         // A native maintenance deadline resumes this read; it is not GNU's
         // next read_char entry. Actual timer callbacks still own a redisplay.
         // The caller retains the preliminary phase for deferred safe Lisp.
@@ -1320,6 +1390,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // and deadline checks. A timer created by the batch above belongs to
         // a later wait pass (GNU keyboard.c:4911-4943, 2992-3010, 3061-3064).
         request.timers = TimerWaitPolicy::Suppress;
+        request.quit = WaitQuitPolicy::PreserveForReadChar;
         request.idle_policy = idle_policy;
         self.service_wait_request_once(&request)
     }
@@ -1330,7 +1401,9 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
     }
 
     fn service_timers_without_redisplay(&mut self) -> Result<(), Flow> {
-        self.service_wait_request_once(&WaitRequest::timer_service(false))
+        let mut request = WaitRequest::timer_service(false);
+        request.quit = WaitQuitPolicy::PreserveForReadChar;
+        self.service_wait_request_once(&request)
     }
 
     fn service_wait_request_once_outcome(
@@ -1388,7 +1461,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         requeued
             .record_command_input_pending(self.requeued_command_input_for_wait_request(request));
         if requeued.has_command_input_pending() {
-            self.maybe_quit()?;
+            request.quit.service(self)?;
             return Ok(requeued);
         }
         let handshake_ready = match (request.processes, &activity.process_service) {
@@ -1462,9 +1535,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         }
 
         // A timer may request quit while inhibit-quit is temporarily bound.
-        // Honor it before invoking display hooks or more process callbacks;
-        // the caller's binding still determines whether quitting is allowed.
-        self.maybe_quit()?;
+        // Honor it before invoking display hooks or more process callbacks on
+        // `read_kbd >= 0` waits; `read_kbd < 0` (`PreserveForReadChar`) skips
+        // `maybe_quit()` per GNU `src/process.c:5396-5402` so `read_char`'s
+        // atomic `QuitClaim` owns pending cross-thread quit requests.
+        request.quit.service(self)?;
 
         // GNU process.c:5501-5504 returns after timer_check when a callback
         // queues unread-command-events. Preserve quit priority and leave the
@@ -1800,17 +1875,22 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             if request.sets_waiting_for_user_input() && self.has_pending_quit_char_for_read_char() {
                 return Ok(WaitCompletion::CommandInputPending);
             }
-            // GNU `wait_reading_process_output` runs `maybe_quit` at the top of
-            // every `while(1)` iteration when `read_kbd >= 0` (process.c:5399-5400),
-            // and `Fsleep_for`/`Faccept_process_output` pass `read_kbd >= 0`.  We
-            // have no internal-no-quit (`read_kbd < 0`) wait policy, so this applies
-            // to all of our waits.  Placing it first means a quit pending before the
-            // first block is caught on iteration 1 (before blocking) and every
-            // iteration thereafter, so C-g interrupts `sleep-for` / poll loops
-            // within one iteration instead of running for the full deadline.  It is
-            // inhibit-quit-safe: `maybe_quit` returns `Ok` when `inhibit-quit` is
-            // non-nil, so `accept-process-output` keeps blocking with quit inhibited.
-            self.maybe_quit()?;
+            // GNU `wait_reading_process_output` (`src/process.c:5396-5402`):
+            //
+            //     if (read_kbd >= 0)
+            //       maybe_quit ();
+            //     else if (pending_signals)
+            //       process_pending_signals ();
+            //
+            // `CheckQuit` (`read_kbd >= 0`: `sleep-for`, `accept-process-output`,
+            // etc.) calls `maybe_quit()` every iteration so C-g interrupts the
+            // wait promptly (and returns Ok under `inhibit-quit`).
+            // `PreserveForReadChar` (`read_kbd < 0`: `read_char` /
+            // `kbd_buffer_get_event`) only services non-quit async signals so a
+            // pending cross-thread `QuitRequest` is never drained into
+            // `Vquit_flag` before `try_synthesize_quit_char_for_read_char`'s
+            // atomic `Control::claim_quit_for_idle_reader`.
+            request.quit.service(self)?;
 
             let now = Instant::now();
             if request.deadline_elapsed(now) {

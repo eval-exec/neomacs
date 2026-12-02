@@ -6056,18 +6056,33 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         idle_policy: IdleTransitionPolicy,
     ) -> Result<Option<ReadCharEvent>, neovm_value::error::Flow> {
-        if self.quit_requested.is_requested() && self.inhibit_quit.is_nil() {
-            // If a busy/yielding Green peer is `Wait::Runnable`, yield once so
-            // its `maybe_quit()` handles the interrupt first (matching GNU on
-            // X11 where SIGIO sets `pending_signals`, serviced in the running
-            // worker's `maybe_quit()` at `src/eval.c:1892` with per-thread
-            // `waiting_for_input` at `src/thread.h:184-185`). If the peer
-            // inhibits quit (draining `quit_requested` into `Vquit_flag`
-            // without signalling), `read_char` synthesizes `quit_char` below
-            // without livelock.
-            self.green_yield_to_runnable_peer_if_any()?;
-        }
-        if self.quit_requested.is_requested() {
+        #[cfg(any(test, feature = "test-support"))]
+        self.run_before_quit_claim_for_test();
+        // GNU decides C-g ownership by who reads it: `kbd_buffer_store_event_hold`
+        // calls `handle_interrupt` (`src/keyboard.c:3836`), which throws into
+        // `read_char` only when that thread's per-thread `waiting_for_input` is
+        // set (`src/thread.h:184-185`, `src/keyboard.c:12747`), and an idle Main
+        // waking from select must reacquire the global lock behind any runnable
+        // peer (`src/thread.c` `really_call_select`). Decide ownership ONCE under
+        // `Control.state` with an epoch-tied take, unconditionally on
+        // `inhibit-quit` (since `command_loop_1` binds `inhibit-quit = t` around
+        // `read_key_sequence`).
+        if let Some(seat) = self.green_seat() {
+            let key = seat.key;
+            let control = std::sync::Arc::clone(seat.control());
+            loop {
+                match control.claim_quit_for_idle_reader(key, &self.quit_requested) {
+                    crate::emacs_core::eval::green::QuitClaim::Nothing => break,
+                    crate::emacs_core::eval::green::QuitClaim::PeerOwns(_) => {
+                        self.green_yield_to_runnable_peer_if_any()?;
+                    }
+                    crate::emacs_core::eval::green::QuitClaim::MainOwns { presses } => {
+                        self.record_quit_interrupts(presses);
+                        break;
+                    }
+                }
+            }
+        } else {
             let presses = self.quit_requested.take_count();
             if presses != 0 {
                 self.record_quit_interrupts(presses);
