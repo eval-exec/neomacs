@@ -81,6 +81,10 @@ impl BufferSourceRowPreludeRequestContext {
         }
     }
 
+    pub(crate) fn line_number_field(&self) -> LineNumberFieldLayout {
+        self.line_number_field
+    }
+
     pub(crate) fn line_number_prefix_request(self) -> BufferLineNumberTextPrefixRenderRequest {
         BufferLineNumberTextPrefixRenderRequest::new(
             self.line_number_mode,

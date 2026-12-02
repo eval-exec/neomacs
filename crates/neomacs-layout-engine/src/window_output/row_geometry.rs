@@ -67,6 +67,7 @@ pub(super) struct WindowRowGeometry {
     last_newline_ascent: Option<i64>,
     current_row_line_number_cols: usize,
     line_number_cols: i64,
+    line_number_row_capacity: i64,
 }
 
 impl WindowRowGeometry {
@@ -95,6 +96,7 @@ impl WindowRowGeometry {
             last_newline_ascent: None,
             current_row_line_number_cols: 0,
             line_number_cols: 0,
+            line_number_row_capacity: 0,
         }
     }
 
@@ -164,6 +166,7 @@ impl WindowRowGeometry {
         );
         prepared.trailing_newline_ascent = self.last_newline_ascent;
         prepared.line_number_cols = self.line_number_cols;
+        prepared.line_number_row_capacity = self.line_number_row_capacity;
         prepared
     }
 
@@ -459,6 +462,10 @@ impl WindowRowGeometry {
 
     pub(super) fn note_window_line_number_cols(&mut self, cols: i64) {
         self.line_number_cols = self.line_number_cols.max(cols.max(0));
+    }
+
+    pub(super) fn note_window_line_number_row_capacity(&mut self, rows: i64) {
+        self.line_number_row_capacity = self.line_number_row_capacity.max(rows.max(0));
     }
 
     /// Record the glyph column count of the line-number prefix rendered in

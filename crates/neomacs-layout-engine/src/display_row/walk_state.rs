@@ -307,21 +307,31 @@ pub(crate) struct LineNumberFieldLayout {
     columns: i32,
     cell_width_px: f32,
     extent_px: f32,
+    row_capacity: usize,
 }
 
 impl LineNumberFieldLayout {
     pub(crate) fn new(columns: i32, cell_width_px: f32) -> Self {
+        Self::with_row_capacity(columns, cell_width_px, 0)
+    }
+
+    pub(crate) fn with_row_capacity(columns: i32, cell_width_px: f32, row_capacity: usize) -> Self {
         let columns = columns.max(0);
         let cell_width_px = cell_width_px.max(1.0);
         Self {
             columns,
             cell_width_px,
             extent_px: columns as f32 * cell_width_px,
+            row_capacity,
         }
     }
 
     pub(crate) fn columns(self) -> i32 {
         self.columns
+    }
+
+    pub(crate) fn row_capacity(self) -> usize {
+        self.row_capacity
     }
 
     pub(crate) fn cell_width_px(self) -> f32 {

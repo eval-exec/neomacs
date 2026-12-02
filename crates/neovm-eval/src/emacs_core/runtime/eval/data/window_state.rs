@@ -3184,6 +3184,7 @@ pub struct WindowDisplaySnapshot {
     /// GNU `it.hpos`, while body-relative queries (`vertical-motion`,
     /// display-vector rewalk) subtract it.
     pub line_number_cols: i64,
+    pub line_number_row_capacity: i64,
     /// The displayed buffer's `modified_tick` when this snapshot was produced.
     /// The snapshot is a redisplay cache; a display primitive that reads it
     /// (e.g. `vertical-motion` with a column target) must treat it as valid
@@ -4986,6 +4987,7 @@ impl Default for WindowDisplaySnapshot {
             eob_overlay_motion: EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_row_capacity: 0,
             buffer_modiff: None,
             layout_freshness: None,
             posn_matrix: None,

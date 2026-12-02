@@ -1180,6 +1180,8 @@ impl BufferSourceOutputSetup {
             // Seed the emitter's point-independent body half, then publish the
             // (unchanged) redisplay positions for the mode-line chrome.
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            output_emitter
+                .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.seed_cursor_only_body(
                 replay.body_row_snapshots,
                 replay.points,
@@ -1791,6 +1793,8 @@ impl BufferSourceOutputSetup {
                 }
             }
             output_emitter.note_window_line_number_cols(i64::from(line_number_field.columns()));
+            output_emitter
+                .note_window_line_number_row_capacity(line_number_field.row_capacity() as i64);
             output_emitter.push_reused_body(
                 scroll.reused_row_snapshots,
                 scroll.reused_points,

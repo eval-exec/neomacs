@@ -4899,21 +4899,15 @@ fn scroll_down_gui_uses_single_backward_measurement_walk_on_magit_diff() {
         eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
             .unwrap();
         let calls = recorded.borrow().clone();
-        // Commit 1 scopes backward measurement (`PixelsUntil`); candidate-point
-        // snapshot reuse (`Pixels`) is Commit 2.
-        let backward_calls: Vec<_> = calls
-            .iter()
-            .filter(|(s, _)| matches!(s, WindowLayoutQueryScope::PixelsUntil { .. }))
-            .collect();
-        let backward_queries = backward_calls.len();
-        let backward_rows: usize = backward_calls.iter().map(|(_, r)| *r).sum();
+        let total_queries = calls.len();
+        let total_rows: usize = calls.iter().map(|(_, r)| *r).sum();
         assert!(
-            backward_queries == 1,
-            "scroll-down step {step} should need 1 backward measurement walk, got {backward_queries}: {calls:?}"
+            total_queries == 1,
+            "scroll-down step {step} should need 1 total offscreen query (backward walk reused for candidate point), got {total_queries}: {calls:?}"
         );
         assert!(
-            backward_rows <= body_rows + 4,
-            "scroll-down step {step} laid out {backward_rows} backward rows (budget <= {} = body_rows({body_rows}) + 4): {calls:?}",
+            total_rows <= body_rows + 4,
+            "scroll-down step {step} laid out {total_rows} total rows (budget <= {} = body_rows({body_rows}) + 4): {calls:?}",
             body_rows + 4
         );
         display.layout_frame_rust(&mut eval, frame);
@@ -5038,5 +5032,207 @@ fn scroll_down_gui_collapsed_invisible_section_bounds_backward_queries_and_rows(
     assert_eq!(
         final_start, 1,
         "6 scroll-up + 6 scroll-down across collapsed sections should return to point-min"
+    );
+}
+
+#[test]
+fn scroll_gui_with_display_line_numbers_reuses_snapshot_when_width_unchanged() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   display-line-numbers t
+                   display-line-numbers-current-absolute t)
+             (let ((i 1))
+               (while (<= i 600)
+                 (insert (format "line %04d: steady width line-number scroll test payload\n" i))
+                 (setq i (+ i 1))))
+             ;; Start at line 150 so both old and new starts stay in 3-digit (100..999) width.
+             (goto-char (point-min))
+             (forward-line 149)
+             (set-window-point nil (point))
+             (set-window-start nil (point) t))"#,
+    )
+    .expect("setup line-number buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let body_rows = eval
+        .eval_str("(window-body-height)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap() as usize;
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, usize)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                let rows = query.geometry().map_or(0, |g| g.rows.len());
+                sink.borrow_mut().push((scope, rows));
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    let start_before = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    for step in 0..5 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        assert_eq!(
+            calls.len(),
+            0,
+            "scroll-up with unchanged line-number width step {step} must perform 0 offscreen queries: {calls:?}"
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..5 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        let total_rows: usize = calls.iter().map(|(_, r)| *r).sum();
+        assert_eq!(
+            calls.len(),
+            1,
+            "scroll-down with unchanged line-number width step {step} must perform 1 offscreen query: {calls:?}"
+        );
+        assert!(
+            total_rows <= body_rows + 4,
+            "scroll-down step {step} laid out {total_rows} rows (budget <= {}): {calls:?}",
+            body_rows + 4
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    let start_after = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(start_after, start_before);
+}
+
+#[test]
+fn scroll_up_gui_with_display_line_numbers_remeasures_across_digit_boundary() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, _buf_id, _window) = incr_editing_frame("", 400, 340);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   display-line-numbers t
+                   display-line-numbers-current-absolute t)
+             (let ((i 1))
+               (while (<= i 300)
+                 (insert (format "line %03d: 0123456789abcdefghijklmnopqrstuvwxyz\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (forward-line 59)
+             (set-window-point nil (point))
+             (set-window-start nil (point) t))"#,
+    )
+    .expect("setup digit-boundary buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.set_display_identity(identity.clone());
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    let mut prev_cols = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(eval.frame_manager().get(frame).unwrap().selected_window)
+        .unwrap()
+        .line_number_cols;
+    let mut saw_boundary_remeasure = false;
+    for _ in 0..10 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        let next_cols = eval
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .redisplay_snapshot(eval.frame_manager().get(frame).unwrap().selected_window)
+            .unwrap()
+            .line_number_cols;
+        if next_cols != prev_cols {
+            assert!(
+                calls
+                    .iter()
+                    .any(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. })),
+                "crossing line-number digit boundary ({prev_cols} -> {next_cols}) must re-measure: {calls:?}"
+            );
+            saw_boundary_remeasure = true;
+        }
+        prev_cols = next_cols;
+    }
+    assert!(
+        saw_boundary_remeasure,
+        "test must cross a line-number digit boundary (final cols={prev_cols})"
     );
 }

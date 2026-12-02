@@ -178,7 +178,9 @@ impl RowMeasurer {
         reference_rows: &[&DisplayRowSnapshot],
     ) -> Result<ScrollTarget, Flow> {
         if delta < 0 {
-            return self.pixels_backward(eval, origin, delta, line_height, reference_rows);
+            return Ok(self
+                .pixels_backward(eval, origin, delta, line_height, reference_rows)?
+                .0);
         }
         // Forward pixel walk (when the retained viewport snapshot did not cover
         // `delta`, e.g. burst scrolling or recenter).
@@ -246,7 +248,7 @@ impl RowMeasurer {
         delta: i64,
         line_height: i64,
         reference_rows: &[&DisplayRowSnapshot],
-    ) -> Result<ScrollTarget, Flow> {
+    ) -> Result<(ScrollTarget, Vec<WindowDisplaySnapshot>), Flow> {
         let line_h = line_height.max(1);
         let initial_lines = if let (Some(first), Some(last), Some(buffer)) = (
             reference_rows.first(),
@@ -314,39 +316,81 @@ impl RowMeasurer {
         .map(|h| h.max(line_h.saturating_mul(4)))
         .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         let mut budget_height = min_walk_budget;
+        let mut chunks_rev: Vec<WindowDisplaySnapshot> = Vec::new();
 
         loop {
             let snapshot = self
                 .pixel_rows_until(eval, start, budget_height, stop_pos)?
                 .ok_or_else(|| failure("Scroll row producer disappeared"))?;
-            let rows = snapshot_text_rows(&snapshot);
             let accessible = self.accessible(eval)?;
-            if let Some(index) =
-                snapshot_row_index_for_pos_or_truncated_line(&rows, stop_pos, accessible.end_lisp())
-            {
-                let goal = rows[index].y.saturating_add(remaining_delta);
-                if goal < rows[0].y && start > accessible.start_lisp() {
-                    let missing = rows[0].y.saturating_sub(goal).max(1) as u64;
-                    let preceding_end = snapshot_row_index_for_pos_or_truncated_line(
-                        &rows,
-                        stop_line,
-                        accessible.end_lisp(),
-                    )
-                    .map_or(rows[index].y, |line| rows[line].y);
-                    let covered = (preceding_end - rows[0].y).max(line_h).max(1) as u64;
-                    let lines = missing
-                        .saturating_mul(backtracked_lines.max(1) as u64)
-                        .div_ceil(covered)
-                        .clamp(1, 512) as usize;
-                    let can_chain = rows[0].start_buffer_pos == Some(start)
-                        && eval.edit.buffers.get(self.buffer).is_some_and(|buffer| {
-                            is_clean_line_boundary(buffer, start, accessible)
-                        });
+            let outcome = {
+                let rows = snapshot_text_rows(&snapshot);
+                if let Some(index) = snapshot_row_index_for_pos_or_truncated_line(
+                    &rows,
+                    stop_pos,
+                    accessible.end_lisp(),
+                ) {
+                    let goal = rows[index].y.saturating_add(remaining_delta);
+                    if goal < rows[0].y && start > accessible.start_lisp() {
+                        let missing = rows[0].y.saturating_sub(goal).max(1) as u64;
+                        let preceding_end = snapshot_row_index_for_pos_or_truncated_line(
+                            &rows,
+                            stop_line,
+                            accessible.end_lisp(),
+                        )
+                        .map_or(rows[index].y, |line| rows[line].y);
+                        let covered = (preceding_end - rows[0].y).max(line_h).max(1) as u64;
+                        let lines = missing
+                            .saturating_mul(backtracked_lines.max(1) as u64)
+                            .div_ceil(covered)
+                            .clamp(1, 512) as usize;
+                        let can_chain = rows[0].start_buffer_pos == Some(start)
+                            && eval.edit.buffers.get(self.buffer).is_some_and(|buffer| {
+                                is_clean_line_boundary(buffer, start, accessible)
+                            });
+                        Err(Some((missing, lines, can_chain)))
+                    } else {
+                        let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
+                        // GNU rounds a backwards page to the nearer boundary if
+                        // it overshot by more than half a default-height row.
+                        if target + 1 < rows.len()
+                            && goal - rows[target].y > line_height / 2
+                            && rows[target + 1].y - goal < goal - rows[target].y
+                        {
+                            target += 1;
+                        }
+                        while target > 0 && rows[target].start_buffer_pos >= Some(origin) {
+                            target -= 1;
+                        }
+                        let scroll_target = rows[target]
+                            .start_buffer_pos
+                            .map(|position| {
+                                ScrollTarget::from_position(position, accessible.end_lisp())
+                            })
+                            .ok_or_else(|| failure("Scroll row has no source position"))?;
+                        Ok(scroll_target)
+                    }
+                } else if rows.last().and_then(|row| row.end_buffer_pos)
+                    == Some(accessible.end_lisp())
+                {
+                    return Err(failure("Scroll origin is outside measured source coverage"));
+                } else {
+                    Err(None)
+                }
+            };
+            match outcome {
+                Ok(scroll_target) => {
+                    chunks_rev.push(snapshot);
+                    chunks_rev.reverse();
+                    return Ok((scroll_target, chunks_rev));
+                }
+                Err(Some((missing, lines, can_chain))) => {
                     let extra_budget = cols.map(|c| lines.saturating_mul(c).max(c));
                     if can_chain {
-                        // Advance the stop boundary to `start` so the
-                        // corrective extension measures ONLY the remaining
-                        // pixel deficit without re-laying out `[start..stop_pos]`.
+                        // Keep this measured chunk and advance `stop_pos` to
+                        // `start` so the corrective extension measures ONLY the
+                        // remaining pixel deficit without re-laying out rows.
+                        chunks_rev.push(snapshot);
                         stop_pos = start;
                         stop_line = start;
                         remaining_delta = -(missing as i64);
@@ -362,6 +406,7 @@ impl RowMeasurer {
                                     failure("Scroll measurement exceeds the pixel address space")
                                 })?;
                     } else {
+                        chunks_rev.clear();
                         let (next_start, stepped) =
                             self.backtrack_bounded(eval, start, lines, extra_budget)?;
                         start = next_start;
@@ -372,25 +417,7 @@ impl RowMeasurer {
                     }
                     continue;
                 }
-                let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
-                // GNU rounds a backwards page to the nearer boundary if
-                // it overshot by more than half a default-height row.
-                if target + 1 < rows.len()
-                    && goal - rows[target].y > line_height / 2
-                    && rows[target + 1].y - goal < goal - rows[target].y
-                {
-                    target += 1;
-                }
-                while target > 0 && rows[target].start_buffer_pos >= Some(origin) {
-                    target -= 1;
-                }
-                return rows[target]
-                    .start_buffer_pos
-                    .map(|position| ScrollTarget::from_position(position, accessible.end_lisp()))
-                    .ok_or_else(|| failure("Scroll row has no source position"));
-            } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
-            {
-                return Err(failure("Scroll origin is outside measured source coverage"));
+                Err(None) => {}
             }
             // The backtracked region exceeded `budget_height` (e.g. heavily
             // wrapped lines or tall images). If we backed up multiple lines,
@@ -738,7 +765,7 @@ fn plan_scroll(
             ScrollTarget::EndOfBuffer => accessible.end_lisp(),
         };
     }
-    let mut backward_prefix_snapshot: Option<WindowDisplaySnapshot> = None;
+    let mut backward_prefix_snapshots: Vec<WindowDisplaySnapshot> = Vec::new();
     let new_start = match amount {
         ScrollAmount::Page(_) => {
             // A forward page normally fits inside the current measured body.
@@ -759,6 +786,14 @@ fn plan_scroll(
                 });
             match covered {
                 Some(target) => ScrollTarget::from_position(target, accessible.end_lisp()),
+                None if delta < 0 => {
+                    let (target, prefix_chunks) =
+                        measurer.pixels_backward(eval, start, delta, line_height, &rows)?;
+                    if start == viewport_start {
+                        backward_prefix_snapshots = prefix_chunks;
+                    }
+                    target
+                }
                 None => measurer.pixels(eval, start, delta, line_height, &rows)?,
             }
         }
@@ -784,7 +819,7 @@ fn plan_scroll(
                         measurement::resolve_with_snapshot(eval, frame_id, window_id, request)?
                             .ok_or_else(|| failure("Scroll row producer disappeared"))?;
                     if row_delta < 0 {
-                        backward_prefix_snapshot = Some(prefix);
+                        backward_prefix_snapshots.push(prefix);
                     }
                     motion.target
                 }
@@ -862,10 +897,12 @@ fn plan_scroll(
     });
     let next_point = match resolve_candidate_point_from_spliced_snapshots(
         eval,
+        frame_id,
+        window_id,
         buffer_id,
         &snapshot,
         &rows,
-        backward_prefix_snapshot.as_ref(),
+        &backward_prefix_snapshots,
         viewport_start,
         new_start,
         hidden_top,
@@ -1026,25 +1063,141 @@ fn is_clean_line_boundary(
     true
 }
 
+fn decimal_digit_count(n: i64) -> i64 {
+    let mut v = n.max(1);
+    let mut digits = 1i64;
+    while v >= 10 {
+        v /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+/// GNU `maybe_produce_line_number` (`src/xdisp.c:25476-25606`):
+/// line-number row wrapping and horizontal offsets depend ONLY on the gutter
+/// column width (`it->lnum_width + 2`). Reuse retained rows across a scroll
+/// iff the computed column width at `new_start` equals `snapshot.line_number_cols`:
+/// - `display-line-numbers` nil: width is 0.
+/// - `relative` or `visual` with `display-line-numbers-current-absolute` nil:
+///   `max_lnum = nrows - 2`, independent of `window_start` and `point`.
+/// - `visual` with `display-line-numbers-current-absolute` non-nil:
+///   `max_lnum = pt_lnum + nrows - 1`; reuse only if the column width is
+///   identical across the entire candidate range `[new_start .. visual_upper]`.
+/// - `t` / `absolute` / `relative` with `display-line-numbers-current-absolute`
+///   non-nil: `max_lnum = line_index(start) + nrows - 1`, where `line_index`
+///   counts from `BEG` iff `display-line-numbers-widen` or (`absolute` and
+///   `display-line-numbers-offset != 0`), else `BEGV`.
+#[allow(clippy::too_many_arguments)]
+fn line_number_column_width_unchanged(
+    eval: &Context,
+    frame_id: FrameId,
+    window_id: WindowId,
+    buffer: &neovm_edit::buffer::Buffer,
+    snapshot: &WindowDisplaySnapshot,
+    viewport_start: LispCharPos1,
+    new_start: LispCharPos1,
+    visual_upper_bound: Option<LispCharPos1>,
+) -> bool {
+    use neovm_edit::emacs_core::edit_host::EditHost;
+    let mode_val = eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "display-line-numbers");
+    let Some(mode_val) = mode_val.filter(|v| !v.is_nil()) else {
+        return snapshot.line_number_cols == 0;
+    };
+    if snapshot.line_number_cols <= 0 || snapshot.line_number_row_capacity <= 0 {
+        return false;
+    }
+    let is_relative = mode_val == Value::symbol("relative");
+    let is_visual = mode_val == Value::symbol("visual");
+    let is_absolute = !is_relative && !is_visual;
+    let current_absolute = eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "display-line-numbers-current-absolute")
+        .is_none_or(|v| !v.is_nil());
+    if (is_relative || is_visual) && !current_absolute {
+        return true;
+    }
+    let widen = eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "display-line-numbers-widen")
+        .is_some_and(|v| !v.is_nil());
+    let offset = eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "display-line-numbers-offset")
+        .and_then(|v| v.as_fixnum())
+        .unwrap_or(0);
+    let min_width = eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "display-line-numbers-width")
+        .and_then(|v| v.as_fixnum())
+        .filter(|w| *w >= 0);
+    let canonical_columns = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| {
+            let char_w = frame.char_width.max(1.0);
+            frame
+                .find_window(window_id)
+                .map(|w| (w.bounds().width / char_w).floor().max(0.0) as i64)
+        })
+        .unwrap_or(80);
+    let minimum = min_width
+        .map(|w| w.clamp(1, canonical_columns.saturating_sub(7).max(1)))
+        .unwrap_or(0);
+    let count_begin = if widen || (is_absolute && offset != 0) {
+        neovm_edit::buffer::EmacsBytePos::ZERO
+    } else {
+        buffer.accessible_emacs_byte_region().start()
+    };
+    let nrows = snapshot.line_number_row_capacity.max(1);
+    let cols_at = |pos: LispCharPos1| -> i64 {
+        let byte = buffer.lisp_pos_to_emacs_byte_pos(pos);
+        let index = if byte > count_begin {
+            buffer.count_newlines_emacs_byte(count_begin, byte) as i64
+        } else {
+            0
+        };
+        let max_num = index.saturating_add(nrows).saturating_sub(1).max(1);
+        decimal_digit_count(max_num).max(minimum).saturating_add(2)
+    };
+    if is_visual {
+        let Some(upper) = visual_upper_bound else {
+            return false;
+        };
+        return cols_at(new_start) == snapshot.line_number_cols
+            && cols_at(upper) == snapshot.line_number_cols;
+    }
+    cols_at(viewport_start) == snapshot.line_number_cols
+        && cols_at(new_start) == snapshot.line_number_cols
+}
+
+#[allow(clippy::too_many_arguments)]
 fn can_reuse_snapshot_rows_across_start(
     eval: &Context,
+    frame_id: FrameId,
+    window_id: WindowId,
     buffer_id: BufferId,
     snapshot: &WindowDisplaySnapshot,
     rows: &[&DisplayRowSnapshot],
     viewport_start: LispCharPos1,
+    new_start: LispCharPos1,
+    visual_upper_bound: Option<LispCharPos1>,
 ) -> bool {
     use neovm_edit::emacs_core::edit_host::EditHost;
     let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
         return false;
     };
-    if snapshot.line_number_cols != 0 {
-        return false;
-    }
-    if eval
-        .variables()
-        .value_in_buffer_by_name(Some(buffer), "display-line-numbers")
-        .is_some_and(|value| !value.is_nil())
-    {
+    if !line_number_column_width_unchanged(
+        eval,
+        frame_id,
+        window_id,
+        buffer,
+        snapshot,
+        viewport_start,
+        new_start,
+        visual_upper_bound,
+    ) {
         return false;
     }
     if eval
@@ -1067,10 +1220,12 @@ fn can_reuse_snapshot_rows_across_start(
 #[allow(clippy::too_many_arguments)]
 fn resolve_candidate_point_from_spliced_snapshots(
     eval: &Context,
+    frame_id: FrameId,
+    window_id: WindowId,
     buffer_id: BufferId,
     snapshot: &WindowDisplaySnapshot,
     rows: &[&DisplayRowSnapshot],
-    backward_prefix: Option<&WindowDisplaySnapshot>,
+    backward_prefix: &[WindowDisplaySnapshot],
     viewport_start: LispCharPos1,
     new_start: LispCharPos1,
     hidden_top: i64,
@@ -1082,7 +1237,24 @@ fn resolve_candidate_point_from_spliced_snapshots(
     preserve: PreservePoint,
     goal: Option<ScrollGoal>,
 ) -> Option<LispCharPos1> {
-    if !can_reuse_snapshot_rows_across_start(eval, buffer_id, snapshot, rows, viewport_start) {
+    let visual_upper_bound = if new_start < viewport_start {
+        rows.last().and_then(|r| r.end_buffer_pos)
+    } else {
+        rows.last()
+            .and_then(|r| r.end_buffer_pos)
+            .filter(|end| *end == accessible.end_lisp())
+    };
+    if !can_reuse_snapshot_rows_across_start(
+        eval,
+        frame_id,
+        window_id,
+        buffer_id,
+        snapshot,
+        rows,
+        viewport_start,
+        new_start,
+        visual_upper_bound,
+    ) {
         return None;
     }
     let buffer = eval.edit.buffers.get(buffer_id)?;
@@ -1206,53 +1378,94 @@ fn resolve_candidate_point_from_spliced_snapshots(
         return None;
     }
 
-    // Case 2: backward scroll with a measured prefix snapshot covering
+    // Case 2: backward scroll with measured prefix snapshot chunk(s) covering
     // `[new_start .. viewport_start]`. Splice the newly exposed top rows with
     // the shifted current-viewport rows.
-    let prefix = backward_prefix?;
+    if backward_prefix.is_empty() {
+        return None;
+    }
     if !is_clean_line_boundary(buffer, viewport_start, accessible) {
         return None;
     }
-    let prefix_rows = snapshot_text_rows(prefix);
-    let p0 = prefix_rows
+    let chunk_rows_list: Vec<Vec<&DisplayRowSnapshot>> =
+        backward_prefix.iter().map(snapshot_text_rows).collect();
+    if backward_prefix
         .iter()
-        .position(|row| row.start_buffer_pos == Some(new_start))?;
-    let p1 = prefix_rows[p0 + 1..]
-        .iter()
-        .position(|row| row.start_buffer_pos == Some(viewport_start))
-        .map(|offset| p0 + 1 + offset)?;
-    let prefix_slice = &prefix_rows[p0..=p1];
-    if prefix_slice.iter().any(|row| row.height <= 0)
-        || prefix_slice
-            .windows(2)
-            .any(|pair| pair[0].y + pair[0].height != pair[1].y)
+        .any(|chunk| chunk.line_number_cols != snapshot.line_number_cols)
     {
         return None;
     }
-    // Verify the synchronization row at `viewport_start` matches row 0 of the
-    // retained snapshot structurally before reusing the suffix.
-    let sync_row = prefix_rows[p1];
-    if sync_row.end_buffer_pos != rows[0].end_buffer_pos
-        || sync_row.height != rows[0].height
-        || sync_row.end_source != rows[0].end_source
+    let mut entries =
+        Vec::with_capacity(chunk_rows_list.iter().map(Vec::len).sum::<usize>() + rows.len());
+    let mut exposed_height: i64 = 0;
+    let mut found_new_start = false;
+    for (ci, (chunk, prefix_rows)) in backward_prefix
+        .iter()
+        .zip(chunk_rows_list.iter())
+        .enumerate()
     {
-        return None;
-    }
-    let prefix_base_y = prefix_rows[p0].y;
-    let exposed_height = sync_row.y.saturating_sub(prefix_base_y);
-    let current_base_y = rows[0].y;
-    let mut entries = Vec::with_capacity((p1 - p0) + rows.len());
-    for row in &prefix_rows[p0..p1] {
-        let top = row.y - prefix_base_y;
-        if top >= height {
-            break;
+        let next_sync_row = if let Some(next_rows) = chunk_rows_list.get(ci + 1) {
+            *next_rows.first()?
+        } else {
+            rows[0]
+        };
+        let sync_start = next_sync_row.start_buffer_pos?;
+        let p0 = if !found_new_start {
+            // If `new_start` rounded up to `sync_start` (row 0 of the next
+            // chunk), skip this prefix chunk and start splicing at the next.
+            if sync_start == new_start {
+                continue;
+            }
+            let Some(pos) = prefix_rows
+                .iter()
+                .position(|row| row.start_buffer_pos == Some(new_start))
+            else {
+                continue;
+            };
+            found_new_start = true;
+            pos
+        } else {
+            0
+        };
+        let p1 = prefix_rows[p0 + 1..]
+            .iter()
+            .position(|row| row.start_buffer_pos == Some(sync_start))
+            .map(|offset| p0 + 1 + offset)?;
+        let prefix_slice = &prefix_rows[p0..=p1];
+        if prefix_slice.iter().any(|row| row.height <= 0)
+            || prefix_slice
+                .windows(2)
+                .any(|pair| pair[0].y + pair[0].height != pair[1].y)
+        {
+            return None;
         }
-        entries.push(CandidateRow {
-            row,
-            top,
-            snapshot: prefix,
-        });
+        // Verify the synchronization row matches row 0 of the following chunk
+        // (or the retained viewport snapshot) structurally before splicing.
+        let sync_row = prefix_rows[p1];
+        if sync_row.end_buffer_pos != next_sync_row.end_buffer_pos
+            || sync_row.height != next_sync_row.height
+            || sync_row.end_source != next_sync_row.end_source
+        {
+            return None;
+        }
+        let chunk_base_y = prefix_rows[p0].y;
+        for row in &prefix_rows[p0..p1] {
+            let top = exposed_height.saturating_add(row.y - chunk_base_y);
+            if top >= height {
+                break;
+            }
+            entries.push(CandidateRow {
+                row,
+                top,
+                snapshot: chunk,
+            });
+        }
+        exposed_height = exposed_height.saturating_add(sync_row.y.saturating_sub(chunk_base_y));
     }
+    if !found_new_start {
+        return None;
+    }
+    let current_base_y = rows[0].y;
     for row in rows {
         let top = exposed_height.saturating_add(row.y - current_base_y);
         if top >= height {

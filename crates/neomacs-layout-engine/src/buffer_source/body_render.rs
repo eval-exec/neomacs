@@ -633,6 +633,9 @@ impl BufferSourceWalkSetup {
         }
         output_emitter.set_query_target(params.query_target);
         output_emitter.set_measurement_stop_after_charpos(params.measurement_stop_after_charpos);
+        output_emitter.note_window_line_number_row_capacity(
+            row_prelude_context.line_number_field().row_capacity() as i64,
+        );
         output_emitter.set_collect_query_restarts(
             params.measurement_pixels.is_some(),
             self.row_geometry_defaults,

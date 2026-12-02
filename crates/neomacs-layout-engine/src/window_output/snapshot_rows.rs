@@ -14,6 +14,7 @@ pub(crate) struct PreparedWindowRows {
     pub(crate) body_rows: Vec<PresentedBodyRowSnapshot>,
     pub(crate) trailing_newline_ascent: Option<i64>,
     pub(crate) line_number_cols: i64,
+    pub(crate) line_number_row_capacity: i64,
 }
 
 impl PreparedWindowRows {
@@ -84,6 +85,7 @@ impl PreparedWindowRows {
             body_rows,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_row_capacity: 0,
         }
     }
 }

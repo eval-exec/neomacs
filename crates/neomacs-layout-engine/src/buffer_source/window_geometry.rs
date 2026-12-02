@@ -466,17 +466,21 @@ impl BufferWindowGeometryRequest {
         point_charpos: i64,
         line_number_cell_width_px: f32,
     ) -> BufferWindowGeometryPlan {
+        let row_capacity = self.line_number_row_capacity();
         let line_number_columns = local_display_policy.line_number_columns(
             buffer_access,
-            self.line_number_row_capacity(),
+            row_capacity,
             window_start,
             point_charpos,
             (self.text_width / self.char_width.max(1.0))
                 .floor()
                 .max(0.0) as i64,
         );
-        let line_number_field =
-            LineNumberFieldLayout::new(line_number_columns, line_number_cell_width_px);
+        let line_number_field = LineNumberFieldLayout::with_row_capacity(
+            line_number_columns,
+            line_number_cell_width_px,
+            row_capacity,
+        );
         let geometry = self.into_geometry(line_number_field);
         BufferWindowGeometryPlan {
             geometry,
