@@ -231,8 +231,15 @@ pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), Collecti
                             .contains(&object.cast_mut());
                     let admitted = eligible && registered_if_permanent;
                     if weakness.is_some() && !admitted {
-                        #[cfg(any(test, feature = "test-support"))]
-                        eprintln!("A5 unsupported weak hash payload: {:?}", weakness);
+                        tracing::error!(
+                            ?weakness,
+                            pending_clear,
+                            depth,
+                            authority,
+                            permanently_black,
+                            registered_if_permanent,
+                            "A5 unsupported weak hash payload"
+                        );
                         Err(RendezvousError::Publication)
                     } else {
                         Ok(())

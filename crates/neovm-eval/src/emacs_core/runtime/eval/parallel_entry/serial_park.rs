@@ -845,12 +845,10 @@ impl super::super::Context {
         if self.in_active_serial_turn() {
             // Unbridged SerialTurn (`LiveSerial::with_world` / raw
             // `SerialTurn::with_world`): stay unconditionally inhibited
-            // regardless of `NEOVM_HASH_TEST_PARITY` (L6.7c (a) + F3).
+            // (L6.7c (a) + F3).
             return true;
         }
         self.gc_inhibit_depth > 0
-            && (neovm_value::hashtab::hash_test_parity_enabled()
-                || self.green_seat_holds_era_turn())
     }
 
     /// Route an explicit Lisp `(garbage-collect)` or firing

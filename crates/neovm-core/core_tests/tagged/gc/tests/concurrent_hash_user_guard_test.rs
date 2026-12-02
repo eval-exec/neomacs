@@ -62,7 +62,6 @@ fn assert_user_guard_did_not_enter_tier_h(context: &Context, table: TaggedValue,
 #[test]
 fn tier_h_user_test_guards_inhibit_gc_without_cow_and_restore_after_all_exits() {
     crate::test_utils::init_test_tracing();
-    assert!(neovm_value::hashtab::hash_test_parity_enabled());
     for generational in [false, true] {
         // Freeze the policy before Context bootstrap allocates any tables, so
         // the real table enters the chosen Tier-H ownership inventory.

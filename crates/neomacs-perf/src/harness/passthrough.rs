@@ -166,7 +166,6 @@ const BENCHMARK_PASSTHROUGH_ENVIRONMENT: &[&str] = &[
     "NEOVM_GC_TRACE",
     // Callback and interpreter-pool experiments use the same editor binary.
     "NEOVM_ASSOC_RESOLVED",
-    "NEOVM_HASH_TEST_PARITY",
     "NEOVM_COMPARE_STRINGS_PARITY",
     "NEOVM_MODE_LINE_FLOW",
     "NEOVM_MAPHASH_BYTECODE",

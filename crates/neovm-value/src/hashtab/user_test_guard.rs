@@ -53,11 +53,7 @@ pub unsafe fn inhibited_user_test_since_gc(
 #[inline(never)]
 #[doc(hidden)]
 pub fn gc_threshold_integer_fallback(value: Value) -> Option<i64> {
-    if super::hash_test_parity_enabled() {
-        value
-            .as_bignum()
-            .and_then(|number| i64::try_from(number).ok())
-    } else {
-        None
-    }
+    value
+        .as_bignum()
+        .and_then(|number| i64::try_from(number).ok())
 }

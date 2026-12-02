@@ -23,6 +23,9 @@ pub(crate) mod world_seat;
 pub(crate) mod world_turn;
 
 #[cfg(test)]
+#[path = "tests/b14a2_weak_test_guard_test.rs"]
+mod b14a2_weak_test_guard_tests;
+#[cfg(test)]
 #[path = "tests/b14a_weak_hashtab_era_test.rs"]
 mod b14a_weak_hashtab_era_tests;
 #[cfg(test)]

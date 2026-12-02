@@ -730,15 +730,13 @@ impl Context {
         // marking the four canonical cells on this rare path keeps their
         // dynamic bindings on the publishing path without another check in
         // ordinary cached bindings. Redirect changes preserve this flag.
-        if neovm_value::hashtab::hash_test_parity_enabled() {
-            for id in syms.all() {
-                if !self
-                    .obarray
-                    .get_by_id(id)
-                    .is_some_and(|symbol| symbol.flags().runtime_projected())
-                {
-                    self.obarray.mark_runtime_projected_id(id);
-                }
+        for id in syms.all() {
+            if !self
+                .obarray
+                .get_by_id(id)
+                .is_some_and(|symbol| symbol.flags().runtime_projected())
+            {
+                self.obarray.mark_runtime_projected_id(id);
             }
         }
         // Buffer switches and writes through an alias target can bypass the

@@ -833,13 +833,12 @@ fn define_hash_table_test_with_symbols(args: Vec<Value>, mode: SymbolMode) -> Ev
     // A custom NAME always retains both callbacks, even when its comparison
     // designator is eq, eql, or equal. Keep the storage-test classification;
     // user callbacks select the Lisp path independently of that classification.
-    let user_test = neovm_value::hashtab::hash_test_parity_enabled() || standard_test.is_none();
     register_hash_table_test_alias(
         alias_name,
         HashTableTestAlias {
             standard_test,
-            user_cmp_function: user_test.then_some(args[1]),
-            user_hash_function: user_test.then_some(args[2]),
+            user_cmp_function: Some(args[1]),
+            user_hash_function: Some(args[2]),
         },
     );
     Ok(Value::list(vec![args[1], args[2]]))
@@ -903,12 +902,7 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
                 ));
             };
             let test = match HashTableTest::from_symbol_name(name) {
-                Some(test)
-                    if !neovm_value::hashtab::hash_test_parity_enabled()
-                        || test_arg.as_symbol_id(mode) == Some(intern(test.name())) =>
-                {
-                    test
-                }
+                Some(test) if test_arg.as_symbol_id(mode) == Some(intern(test.name())) => test,
                 _ => {
                     if let Some(alias) = lookup_hash_table_test_alias(name) {
                         alias.standard_test.unwrap_or(HashTableTest::Equal)
@@ -920,11 +914,7 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
                     }
                 }
             };
-            let test_name = if neovm_value::hashtab::hash_test_parity_enabled() {
-                test_arg.as_symbol_id(mode)
-            } else {
-                Some(intern(name))
-            };
+            let test_name = test_arg.as_symbol_id(mode);
             (test, test_name)
         }
     };
@@ -959,9 +949,8 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
         let _ = table.with_hash_table_mut(|ht| {
             ht.test_name = test_name;
             if let Some(name_id) = test_name
-                && !(neovm_value::hashtab::hash_test_parity_enabled()
-                    && HashTableTest::from_symbol_name(resolve_sym(name_id))
-                        .is_some_and(|test| name_id == intern(test.name())))
+                && !HashTableTest::from_symbol_name(resolve_sym(name_id))
+                    .is_some_and(|test| name_id == intern(test.name()))
                 && let Some(alias) = lookup_hash_table_test_alias(resolve_sym(name_id))
             {
                 ht.user_cmp_function = alias.user_cmp_function;
@@ -1025,23 +1014,6 @@ fn user_test_depth(table: Value) -> Option<u8> {
     Some(unsafe { (*object).test_depth.load(Ordering::Acquire) })
 }
 
-/// Direct store of the object byte. The non-parity path must not go through
-/// `with_hash_table_mut`: that choke point bumps `switch_epoch`.
-fn set_user_test_depth(table: Value, depth: u8) {
-    if !table.is_hash_table() {
-        return;
-    }
-    let Some(header) = table.as_veclike_ptr() else {
-        return;
-    };
-    // SAFETY: same tag check as `user_test_depth`.
-    unsafe {
-        (*(header as *mut HashTableObj))
-            .test_depth
-            .store(depth, Ordering::Release)
-    };
-}
-
 fn check_mutable_hash_table(table: Value) -> Result<(), Flow> {
     // Rev R2: the nesting count replaces the bool; GNU's table-level rule
     // carries over — any owner's mutation signals while any owner is inside
@@ -1061,19 +1033,7 @@ fn hash_table_user_defined_call(
     function: Value,
     args: impl Into<LispArgVec>,
 ) -> EvalResult {
-    if neovm_value::hashtab::hash_test_parity_enabled() {
-        return super::hash_user_callback::with_user_test_guard(eval, table, |eval| {
-            eval.apply(function, args)
-        });
-    }
-    if user_test_depth(table).is_some_and(|depth| depth != 0) {
-        return eval.apply(function, args);
-    }
-
-    set_user_test_depth(table, 1);
-    let result = eval.apply(function, args);
-    set_user_test_depth(table, 0);
-    result
+    super::hash_user_callback::with_user_test_guard(eval, table, |eval| eval.apply(function, args))
 }
 
 fn hash_table_user_hash(

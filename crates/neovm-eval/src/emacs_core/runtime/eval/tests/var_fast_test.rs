@@ -975,7 +975,7 @@ fn jit_reads_take_the_read_tier() {
 #[test]
 fn set_tier_stores_cached_shapes_and_refuses_the_rest() {
     let mut ev = fixture();
-    let gc_refusal_is_early = neovm_value::hashtab::hash_test_parity_enabled();
+    let gc_refusal_is_early = true;
     set_var_cache_tiers_for_test(&VarCacheTier::ALL);
     for &var in FIXTURE_VARS {
         let _ = run(&mut ev, Engine::Interpreter, &Prog::read(), var, &[]);
@@ -1146,7 +1146,7 @@ fn bind_tier_pushes_the_general_paths_entry() {
     for &(var, value) in taken {
         let cached = bind_once(var, value, true);
         let general = bind_once(var, value, false);
-        if var == "gc-cons-threshold" && neovm_value::hashtab::hash_test_parity_enabled() {
+        if var == "gc-cons-threshold" {
             assert!(
                 !cached.0,
                 "GC bindings must publish their parity projection"

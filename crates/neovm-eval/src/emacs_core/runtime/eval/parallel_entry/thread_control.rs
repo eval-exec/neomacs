@@ -785,6 +785,12 @@ impl ConditionSeat for ParallelConditionSeat {
         if !ctx.in_active_serial_turn() || !ctx.green_runtime_started() {
             return Err(invalid_wait_state());
         }
+        // B14a-2: refuse thread switches while GC is inhibited (e.g. inside a
+        // hash-table custom `:test` guard with `test_depth > 0`) strictly
+        // BEFORE `ValidatedWait::unlock` releases the mutex.
+        if let Some(refusal) = super::super::green::switch::switch_refusal(ctx) {
+            return Err(signal(LispCondition::Error, vec![Value::string(refusal)]));
+        }
         // Validate the park bridge BEFORE `ValidatedWait::unlock` runs (Nit 3)
         // and return `scope.key` so `ConditionSeat` cannot disagree with
         // `parallel_park_in_turn`.
@@ -1006,6 +1012,14 @@ impl Context {
         wait: ParkWait,
         native_body: Option<Box<dyn FnOnce()>>,
     ) -> Result<(ThreadKey, ParallelWaitOutcome), Flow> {
+        // B14a-2: enforce the same `switch_refusal` contract as Baton
+        // (`green/switch.rs:463-473,1073,1787`) strictly before detaching so a
+        // parallel owner can never park and release its serial ticket while
+        // `gc_inhibit_depth > 0` (which would leave a weak hash table's
+        // `test_depth > 0` across a stopped collection).
+        if let Some(refusal) = super::super::green::switch::switch_refusal(self) {
+            return Err(signal(LispCondition::Error, vec![Value::string(refusal)]));
+        }
         let actual = ActiveSerialTurn::for_context(self);
         let taken = SERIAL_TURN_PARK_SCOPE.with(Cell::take);
         let Some(scope) = taken else {

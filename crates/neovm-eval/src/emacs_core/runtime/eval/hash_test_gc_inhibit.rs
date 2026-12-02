@@ -54,9 +54,7 @@ impl Context {
     #[inline]
     #[doc(hidden)]
     pub fn sync_user_test_gc_binding_by_id(&mut self, sym_id: SymId) {
-        if self.is_gc_runtime_setting_symbol(sym_id)
-            && neovm_value::hashtab::hash_test_parity_enabled()
-        {
+        if self.is_gc_runtime_setting_symbol(sym_id) {
             self.sync_user_test_gc_binding();
         }
     }
