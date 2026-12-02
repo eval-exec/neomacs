@@ -89,3 +89,39 @@ fn video_quad_uses_the_native_sampling_transform_instead_of_full_uvs() {
     );
     assert!(vertices.iter().all(|vertex| vertex.color[3] == 0.5));
 }
+
+#[test]
+fn native_inline_image_draw_uses_one_device_pixel_per_texel() {
+    use neomacs_display_protocol::{
+        DeviceScale, ImageLayoutExtent, ImageRasterExtent, ImageSourceRect, Rect,
+    };
+
+    let rect = Rect::new(21.0, 33.0, 58.0, 19.0);
+    let layout = Some(ImageLayoutExtent::new(58, 19));
+    let raster = ImageRasterExtent::new(87, 29);
+    let scale = DeviceScale::new(1.5).unwrap();
+    let draw = super::inline_image_rect(rect, ImageSourceRect::FULL, layout, raster, scale);
+    assert_eq!(
+        [draw.x, draw.y, draw.width, draw.height].map(|value| value * scale.get()),
+        [32.0, 50.0, 87.0, 29.0],
+    );
+
+    let cropped = ImageSourceRect::new(0.0, 0.0, 0.5, 1.0).unwrap();
+    let scaled = Rect::new(21.0, 33.0, 116.0, 38.0);
+    for (rect, source, layout, raster) in [
+        (rect, cropped, layout, raster),
+        (scaled, ImageSourceRect::FULL, layout, raster),
+        (rect, ImageSourceRect::FULL, None, raster),
+        (
+            rect,
+            ImageSourceRect::FULL,
+            layout,
+            ImageRasterExtent::new(58, 19),
+        ),
+    ] {
+        assert_eq!(
+            super::inline_image_rect(rect, source, layout, raster, scale),
+            rect
+        );
+    }
+}

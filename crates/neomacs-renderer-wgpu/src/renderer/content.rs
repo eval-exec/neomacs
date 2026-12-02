@@ -24,7 +24,9 @@ use super::glyphs::{
 };
 #[cfg(all(feature = "webview", target_os = "linux"))]
 use super::layer_media::inline_webview_quad;
-use super::layer_media::{MediaQuad, clipped_media_rect, textured_quad_vertices_uv};
+use super::layer_media::{
+    MediaQuad, clipped_media_rect, inline_image_rect, textured_quad_vertices_uv,
+};
 use cosmic_text::SubpixelBin;
 use neomacs_display_protocol::DeviceScale;
 use neomacs_display_protocol::face::{Face, FaceAttributes, UnderlineStyle};
@@ -1669,14 +1671,28 @@ impl WgpuRenderer {
                     let Some(cached) = self.caches.image.get(*image_id) else {
                         continue;
                     };
-                    let effective_clip = *clip_rect;
+                    let translated = Rect::new(*x + offset_x, *y + offset_y, *width, *height);
+                    let draw = if content_scale == 1.0 {
+                        inline_image_rect(
+                            translated,
+                            *source_rect,
+                            cached.metadata.as_ref().map(|metadata| metadata.layout),
+                            cached.raster,
+                            device_scale,
+                        )
+                    } else {
+                        translated
+                    };
+                    let clip = clip_rect.map(|clip| Rect {
+                        x: clip.x + offset_x,
+                        y: clip.y + offset_y,
+                        ..clip
+                    });
                     let Some(clipped) =
-                        clipped_media_rect(*x, *y, *width, *height, effective_clip.as_ref())
+                        clipped_media_rect(draw.x, draw.y, draw.width, draw.height, clip.as_ref())
                     else {
                         continue;
                     };
-                    let ix = clipped.draw_x + offset_x;
-                    let iy = clipped.draw_y + offset_y;
                     let (u_min, v_min) = source_rect.map_uv(clipped.u_min, clipped.v_min);
                     let (u_max, v_max) = source_rect.map_uv(clipped.u_max, clipped.v_max);
                     // A decode that is still arriving has only part of its
@@ -1689,16 +1705,16 @@ impl WgpuRenderer {
                     tracing::debug!(
                         "render_frame_content: image {} at ({:.1},{:.1}) size {:.1}x{:.1}",
                         image_id,
-                        ix,
-                        iy,
-                        width,
-                        height,
+                        clipped.draw_x,
+                        clipped.draw_y,
+                        clipped.draw_width,
+                        draw_height,
                     );
                     image_quads.push(MediaQuad {
                         id: *image_id,
                         vertices: textured_quad_vertices_uv(
-                            ix,
-                            iy,
+                            clipped.draw_x,
+                            clipped.draw_y,
                             clipped.draw_width,
                             draw_height,
                             u_min,

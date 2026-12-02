@@ -3292,3 +3292,108 @@ fn flushing_one_image_frees_its_texture_immediately() {
         "flushing one image must not disturb another"
     );
 }
+
+#[test]
+fn fractional_scale_inline_svg_keeps_its_device_pixel_stripes() {
+    use neomacs_display_protocol::image::AxisSize::Exact;
+
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let scale = 1.5;
+    h.renderer.set_scale_factor(scale);
+    h.renderer.resize(W, H);
+    // A 6x5 logical slot has a 9x8 texture. The draw starts at a half
+    // device pixel on both axes, and 5 logical pixels end half a pixel
+    // short of the texture height. Either mismatch blurs the stripe edges.
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="8"
+        viewBox="0 0 9 8"><path fill="white" d="M0 0h9v8H0z"/>
+        <path fill="black" d="M0 0h9v1H0z M0 2h9v1H0z M0 4h9v1H0z M0 6h9v1H0z"/>
+        <path fill="black" d="M0 0h1v8H0z M2 0h1v8H2z M4 0h1v8H4z M6 0h1v8H6z M8 0h1v8H8z"/></svg>"#;
+    let image = ImageId::new(301);
+    h.renderer.load_image_data_with_id(
+        test_image_load(image.get()),
+        EncodedBytes::copy_of(svg),
+        ImageSizeSpec::new(Exact(6), Exact(5)),
+        ImageRotation::None,
+        ImageRealization::with_device_scale(1.0, scale),
+        ImageColorContext::default(),
+        neomacs_display_protocol::ImageColorSymbols::empty(),
+        ImageMaskPolicy::Preserve,
+        neomacs_display_protocol::ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        ImageSequenceId::new(u64::from(image.get())).unwrap(),
+        neomacs_renderer_wgpu::SvgResourceContext::Isolated,
+        neomacs_display_protocol::image_diagnostic::ImageLoadIdentity::unspecified(),
+        neomacs_display_protocol::ImageSizeLimit::UNLIMITED,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !h.renderer.is_image_ready(image) && std::time::Instant::now() < deadline {
+        h.renderer.process_pending_images();
+        std::thread::yield_now();
+    }
+    let cached = h
+        .renderer
+        .image_cache()
+        .get(image)
+        .expect("stripe SVG is ready");
+    assert_eq!(cached.raster.dimensions(), (9, 8));
+    assert_eq!(
+        cached.metadata.as_ref().unwrap().layout.dimensions(),
+        (6, 5)
+    );
+
+    let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
+    frame.background = Color::BLUE;
+    frame.add_image(image, 5.0, 7.0, 6.0, 5.0);
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for_scale(&frame, W, H, scale),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let check_stripes = |h: &Harness, left, top| {
+        let pixels = read_back(h);
+        for y in 0..8 {
+            for x in 0..9 {
+                let intensity = if x % 2 == 0 || y % 2 == 0 { 0 } else { 255 };
+                assert_eq!(
+                    px(&pixels, left + x, top + y),
+                    [intensity, intensity, intensity, 255],
+                    "SVG texel at ({x}, {y})",
+                );
+            }
+        }
+        assert_eq!(px(&pixels, left - 1, top), [0, 0, 255, 255]);
+        assert_eq!(px(&pixels, left, top + 8), [0, 0, 255, 255]);
+    };
+    check_stripes(&h, 8, 11);
+
+    // A translated child frame must align at its final surface position.
+    h.renderer.render_frame_content(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        W,
+        H,
+        10.0,
+        8.0,
+        false,
+        None,
+        0.0,
+        None,
+        None,
+        1.0,
+        1.0,
+        [0.0; 2],
+    );
+    check_stripes(&h, 23, 23);
+    eprintln!("verified all 72 stripe texels at 150% scale in root and child frames");
+}
