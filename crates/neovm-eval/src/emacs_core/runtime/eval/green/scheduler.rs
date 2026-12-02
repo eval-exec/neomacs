@@ -1329,6 +1329,14 @@ struct ControlState {
     /// runs first while the requester is parked at its call's return.
     #[cfg(any(test, feature = "test-support"))]
     hold_next_served_requester: bool,
+    /// The request epoch (see `QuitRequest::observe`) whose pending presses
+    /// were last offered to a runnable peer by an idle reader's
+    /// [`Control::claim_quit_for_idle_reader`]. One offer per epoch: once the
+    /// peer has had its turn, the next claim for the same epoch is Main's,
+    /// so a peer that never consumes (inhibit-quit, or it never polls)
+    /// cannot keep Main from reading its C-g. A later press moves the epoch
+    /// and earns a fresh offer.
+    quit_offered_epoch: Option<u32>,
     /// Test-only targeted quit requests aimed at a specific owner from a
     /// scheduler callback that only holds `Arc<Control>` (no `Context`). The
     /// target owner transfers its entry into `ThreadManager`'s existing
@@ -1499,6 +1507,19 @@ pub(crate) enum MainNativeWaitEvent {
     Reacquired,
 }
 
+/// The outcome of an idle reader's one decision about the pending C-g
+/// presses ([`Control::claim_quit_for_idle_reader`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum QuitClaim {
+    /// No press was pending at the observation.
+    Nothing,
+    /// A peer is runnable: it is the reader. The caller takes nothing and
+    /// yields once so the peer consumes the presses at its next QUIT check.
+    PeerOwns(ThreadKey),
+    /// The caller is the reader. The presses were taken inside the decision.
+    MainOwns { presses: u32 },
+}
+
 /// The scheduler, shared by every thread's seat.
 #[derive(Default)]
 pub(crate) struct Control {
@@ -1513,6 +1534,10 @@ pub(crate) struct Control {
     /// Lock-free mirror of `ControlState::parallel_participant_count()` for
     /// `BetweenCommands` Q-B fairness checks (0 when no parallel owner is live).
     parallel_count: Arc<std::sync::atomic::AtomicUsize>,
+    /// Test-only: runs between a quit claim's observation and its take, so a
+    /// row can land a press in that window and prove the claim re-decides.
+    #[cfg(any(test, feature = "test-support"))]
+    between_quit_observe_and_take: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// Lock-free handle to the open era's `RingWaiter` for the active Q-A
     /// `BetweenCommands` fast path (zero mutex locks when `count == 0`).
     /// `era_waiter_reused` falls back to locking `state` only if a test harness
@@ -3997,6 +4022,86 @@ impl Control {
         Self::runnable_excluding(&self.state(), me) > 0
     }
 
+    /// The first `Wait::Runnable` thread other than ME, in key order.
+    pub(crate) fn first_runnable_excluding(
+        state: &ControlState,
+        me: ThreadKey,
+    ) -> Option<ThreadKey> {
+        state
+            .waits
+            .iter()
+            .find(|(key, wait)| **key != me && **wait == Wait::Runnable)
+            .map(|(key, _)| *key)
+    }
+
+    /// Who owns the pending C-g presses, decided once by an idle reader.
+    ///
+    /// GNU: the thread that reads the quit decides (keyboard.c:3836
+    /// `kbd_buffer_store_event_hold` -> `handle_interrupt`, which throws into
+    /// `read_char` only when that thread's own `waiting_for_input` is set,
+    /// thread.h:184-185, keyboard.c:12747). The reader is the lock holder: a
+    /// main thread woken from its wait must reacquire the global lock after a
+    /// runnable peer (thread.c `really_call_select`: release, select,
+    /// reacquire), and that peer drains the input at its next QUIT check. So
+    /// an idle `read_char` reader with a runnable peer offers the peer the
+    /// turn instead of reading; a reader with no runnable peer owns the
+    /// presses itself.
+    ///
+    /// The decision is one critical section of `Control.state`: the runnable
+    /// set changes only under this lock (`set_wait`, `wake_locked`), the
+    /// presses are observed together with it, and they are taken under the
+    /// observed epoch (`QuitRequest::take_if_epoch`). A press landing after
+    /// the observation misses the take and the claim decides again, so Main
+    /// never consumes presses it did not decide on.
+    pub(crate) fn claim_quit_for_idle_reader(
+        &self,
+        me: ThreadKey,
+        request: &neovm_value::quit::QuitRequest,
+    ) -> QuitClaim {
+        let mut state = self.state();
+        loop {
+            let seen = request.observe();
+            if seen.pending == 0 {
+                return QuitClaim::Nothing;
+            }
+            if let Some(peer) = Self::first_runnable_excluding(&state, me)
+                && state.quit_offered_epoch != Some(seen.epoch)
+            {
+                state.quit_offered_epoch = Some(seen.epoch);
+                return QuitClaim::PeerOwns(peer);
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(hook) = self
+                .between_quit_observe_and_take
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_mut()
+            {
+                hook();
+            }
+            match request.take_if_epoch(seen.epoch) {
+                Some(0) => return QuitClaim::Nothing,
+                Some(presses) => return QuitClaim::MainOwns { presses },
+                // A press landed after the observation: decide again against
+                // the new epoch, under the same lock.
+                None => continue,
+            }
+        }
+    }
+
+    /// Install the test-only hook that runs between a quit claim's
+    /// observation and its take.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_between_quit_observe_and_take_for_test(
+        &self,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) {
+        *self
+            .between_quit_observe_and_take
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = hook;
+    }
+
     /// What the threads other than ME are doing at NOW.
     pub(crate) fn peers(&self, me: ThreadKey, now: Instant) -> Peers {
         let state = self.state();
@@ -6257,6 +6362,155 @@ mod tests {
             requester,
             _confined: PhantomData,
         }
+    }
+
+    /// A Green Control with Main seated and one registered worker, for the
+    /// quit-claim rows. The receiver keeps the worker's participant alive.
+    fn control_with_worker() -> (
+        crate::emacs_core::eval::Context,
+        std::sync::Arc<Control>,
+        ThreadKey,
+        mpsc::Receiver<Wake>,
+    ) {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let _baton = TurnRight::from(owner.start_green_runtime().unwrap());
+        let control = owner.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+        let worker = ThreadKey::Worker(NonZeroU64::new(7).unwrap());
+        let receiver = control.register_worker(worker);
+        (owner, control, worker, receiver)
+    }
+
+    fn make_runnable(control: &Control, key: ThreadKey) {
+        let mut state = control.state();
+        Control::set_wait(&mut state, key, Wait::Runnable);
+        Control::enqueue_ready(&mut state, key);
+    }
+
+    fn park_in_select(control: &Control, key: ThreadKey) {
+        let mut state = control.state();
+        Control::set_wait(
+            &mut state,
+            key,
+            Wait::Select {
+                wait_end: Instant::now() + Duration::from_secs(60),
+            },
+        );
+    }
+
+    #[test]
+    fn quit_claim_is_nothing_without_a_pending_press() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        let request = neovm_value::quit::QuitRequest::new();
+        make_runnable(&control, worker);
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::Nothing
+        );
+        assert_eq!(control.state().quit_offered_epoch, None);
+    }
+
+    #[test]
+    fn quit_claim_with_no_runnable_peer_is_mains_and_takes_the_presses() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        let request = neovm_value::quit::QuitRequest::new();
+        park_in_select(&control, worker);
+        request.request_n(2);
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::MainOwns { presses: 2 }
+        );
+        assert!(!request.is_requested(), "taken inside the decision");
+        assert_eq!(control.state().quit_offered_epoch, None);
+    }
+
+    #[test]
+    fn quit_claim_offers_a_runnable_peer_once_per_epoch_then_main_owns() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        let request = neovm_value::quit::QuitRequest::new();
+        make_runnable(&control, worker);
+        request.request();
+        let epoch = request.observe().epoch;
+        // The peer is the reader: nothing is taken, the offer is recorded.
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(worker)
+        );
+        assert!(request.is_requested(), "the peer's maybe_quit takes it");
+        assert_eq!(control.state().quit_offered_epoch, Some(epoch));
+        // The peer had its turn and did not consume (inhibit-quit, or it never
+        // polls): the same epoch is now Main's. No livelock.
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::MainOwns { presses: 1 }
+        );
+        assert!(!request.is_requested());
+    }
+
+    #[test]
+    fn quit_claim_a_new_press_earns_a_fresh_offer() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        let request = neovm_value::quit::QuitRequest::new();
+        make_runnable(&control, worker);
+        request.request();
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(worker)
+        );
+        // The peer consumes, as its maybe_quit would.
+        assert_eq!(request.take_count(), 1);
+        // A later press is a new epoch: the peer is offered again, not Main.
+        request.request();
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(worker)
+        );
+    }
+
+    /// The window the lead named (#17797): epoch E already offered, the
+    /// peer still runnable, and a second press lands between the claim's
+    /// observation and its take. Under a plain `take_count` Main would take
+    /// both presses without an offer for the new one. The take is tied to the
+    /// observed epoch, so it misses and the claim decides again: the new
+    /// epoch is offered to the peer.
+    #[test]
+    fn quit_claim_a_press_between_observe_and_take_is_offered_not_taken() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        let request = neovm_value::quit::QuitRequest::new();
+        make_runnable(&control, worker);
+        request.request();
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(worker)
+        );
+        let offered = request.observe().epoch;
+        let producer = request.clone();
+        let mut fired = false;
+        control.set_between_quit_observe_and_take_for_test(Some(Box::new(move || {
+            if !fired {
+                fired = true;
+                producer.request();
+            }
+        })));
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::PeerOwns(worker)
+        );
+        control.set_between_quit_observe_and_take_for_test(None);
+        let after = request.observe();
+        assert_eq!(
+            after.pending, 2,
+            "nothing was taken under the stale decision"
+        );
+        assert_eq!(after.epoch, offered.wrapping_add(1));
+        assert_eq!(control.state().quit_offered_epoch, Some(after.epoch));
+        // With the peer parked, the same presses are Main's.
+        park_in_select(&control, worker);
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::MainOwns { presses: 2 }
+        );
     }
 
     #[test]

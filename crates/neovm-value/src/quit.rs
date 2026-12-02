@@ -16,7 +16,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
 /// (src/keyboard.c:105) generalized to the things that arrive from other
@@ -119,10 +119,16 @@ pub struct QuitRequest(Arc<QuitRequestCell>);
 
 #[derive(Debug)]
 struct QuitRequestCell {
-    /// Count of unread cross-thread quit-char interrupts since the evaluator
-    /// last drained them. Nonzero iff this cell holds one `QUIT_REQUEST_UNIT`
-    /// in [`ASYNC_ATTENTION`].
-    pending_count: AtomicU32,
+    /// One word: the request epoch in the high half and the count of unread
+    /// cross-thread quit-char interrupts since the evaluator last drained them
+    /// in the low half. The count is nonzero iff this cell holds one
+    /// `QUIT_REQUEST_UNIT` in [`ASYNC_ATTENTION`]. The epoch moves on every
+    /// raise, so a reader that decided who owns the pending presses against
+    /// one [`QuitObservation`] can take them only if no press landed since
+    /// ([`QuitRequest::take_if_epoch`]). GNU has one global `Vquit_flag`; the
+    /// epoch is what lets several threads share it without a window between
+    /// observing it and consuming it.
+    pending: AtomicU64,
     /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
     /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
     /// `inhibit-quit`.
@@ -137,7 +143,7 @@ impl QuitRequest {
     /// A lowered request with GNU's default quit character (`C-g` = 7).
     pub fn new() -> Self {
         Self(Arc::new(QuitRequestCell {
-            pending_count: AtomicU32::new(0),
+            pending: AtomicU64::new(0),
             force_quit_count: AtomicU32::new(0),
             quit_char: AtomicI64::new(7),
         }))
@@ -171,12 +177,15 @@ impl QuitRequest {
         }
         let prev = self
             .0
-            .pending_count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                Some(n.saturating_add(count))
+            .pending
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                Some(pack(
+                    epoch_of(word).wrapping_add(1),
+                    count_of(word).saturating_add(count),
+                ))
             })
-            .unwrap_or_else(|n| n);
-        if prev == 0 {
+            .unwrap_or_else(|word| word);
+        if count_of(prev) == 0 {
             ASYNC_ATTENTION
                 .word
                 .fetch_add(QUIT_REQUEST_UNIT, Ordering::Release);
@@ -195,7 +204,46 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline(always)]
     pub fn is_requested(&self) -> bool {
-        self.0.pending_count.load(Ordering::Relaxed) != 0
+        count_of(self.0.pending.load(Ordering::Relaxed)) != 0
+    }
+
+    /// One load of the epoch and the pending count together.
+    ///
+    /// A reader that must decide who owns the pending presses (the idle
+    /// `read_char` reader against the scheduler's runnable set) decides on
+    /// this observation and then consumes with [`Self::take_if_epoch`], so a
+    /// press that lands after the decision is never taken under it.
+    #[doc(hidden)]
+    #[inline]
+    pub fn observe(&self) -> QuitObservation {
+        let word = self.0.pending.load(Ordering::Acquire);
+        QuitObservation {
+            epoch: epoch_of(word),
+            pending: count_of(word),
+        }
+    }
+
+    /// Consume every pending press, but only if no raise happened since
+    /// `epoch` was observed. `None` means the epoch moved: nothing was taken
+    /// and the caller must observe and decide again. `Some(n)` is the number
+    /// taken (possibly 0).
+    #[doc(hidden)]
+    #[inline]
+    pub fn take_if_epoch(&self, epoch: u32) -> Option<u32> {
+        let prev = self
+            .0
+            .pending
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                (epoch_of(word) == epoch).then_some(pack(epoch, 0))
+            })
+            .ok()?;
+        let count = count_of(prev);
+        if count != 0 {
+            ASYNC_ATTENTION
+                .word
+                .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
+        }
+        Some(count)
     }
 
     /// Consume one pending cross-thread quit press when `read_char` reads the
@@ -209,10 +257,13 @@ impl QuitRequest {
     pub fn consume_one(&self) -> bool {
         match self
             .0
-            .pending_count
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
-        {
-            Ok(1) => {
+            .pending
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                count_of(word)
+                    .checked_sub(1)
+                    .map(|count| pack(epoch_of(word), count))
+            }) {
+            Ok(prev) if count_of(prev) == 1 => {
                 ASYNC_ATTENTION
                     .word
                     .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
@@ -237,7 +288,14 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn take_count(&self) -> u32 {
-        let count = self.0.pending_count.swap(0, Ordering::AcqRel);
+        let prev = self
+            .0
+            .pending
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
+                Some(pack(epoch_of(word), 0))
+            })
+            .unwrap_or_else(|word| word);
+        let count = count_of(prev);
         if count != 0 {
             ASYNC_ATTENTION
                 .word
@@ -284,6 +342,31 @@ impl QuitRequest {
     }
 }
 
+/// One observation of a [`QuitRequest`]: the raise epoch and the pending
+/// count, read together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuitObservation {
+    /// Moves on every raise. Equal epochs mean no press landed in between.
+    pub epoch: u32,
+    /// Unread presses at the observation.
+    pub pending: u32,
+}
+
+#[inline(always)]
+fn epoch_of(word: u64) -> u32 {
+    (word >> 32) as u32
+}
+
+#[inline(always)]
+fn count_of(word: u64) -> u32 {
+    word as u32
+}
+
+#[inline(always)]
+fn pack(epoch: u32, count: u32) -> u64 {
+    (u64::from(epoch) << 32) | u64::from(count)
+}
+
 impl Default for QuitRequest {
     fn default() -> Self {
         Self::new()
@@ -294,7 +377,7 @@ impl Drop for QuitRequestCell {
     /// The last handle is gone while the request is raised: nobody can take
     /// it any more, so release its unit of [`ASYNC_ATTENTION`].
     fn drop(&mut self) {
-        if *self.pending_count.get_mut() != 0 {
+        if count_of(*self.pending.get_mut()) != 0 {
             ASYNC_ATTENTION
                 .word
                 .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
@@ -395,3 +478,64 @@ pub fn with_quit_requested_slot_borrowed_for_test<R>(body: impl FnOnce() -> R) -
 
 #[doc(hidden)]
 pub mod quit_detach;
+
+#[cfg(test)]
+mod epoch_tests {
+    use super::*;
+
+    #[test]
+    fn every_raise_moves_the_epoch_and_the_count_travels_with_it() {
+        let request = QuitRequest::new();
+        let start = request.observe();
+        assert_eq!(start.pending, 0);
+        request.request_n(2);
+        let raised = request.observe();
+        assert_eq!(raised.epoch, start.epoch.wrapping_add(1));
+        assert_eq!(raised.pending, 2);
+        request.request();
+        let again = request.observe();
+        assert_eq!(again.epoch, raised.epoch.wrapping_add(1));
+        assert_eq!(again.pending, 3);
+        // Consuming never moves the epoch: only a raise does.
+        assert!(request.consume_one());
+        assert_eq!(request.observe().epoch, again.epoch);
+        assert_eq!(request.take_count(), 2);
+        assert_eq!(
+            request.observe(),
+            QuitObservation {
+                epoch: again.epoch,
+                pending: 0
+            }
+        );
+    }
+
+    #[test]
+    fn take_if_epoch_takes_everything_under_the_observed_epoch() {
+        let request = QuitRequest::new();
+        request.request_n(3);
+        let seen = request.observe();
+        assert!(request.is_requested());
+        assert_eq!(request.take_if_epoch(seen.epoch), Some(3));
+        assert!(!request.is_requested());
+        // The same epoch with nothing pending is a take of zero, not a miss.
+        assert_eq!(request.take_if_epoch(seen.epoch), Some(0));
+    }
+
+    #[test]
+    fn a_press_after_the_observation_makes_take_if_epoch_miss_and_leaves_everything() {
+        let request = QuitRequest::new();
+        request.request();
+        let seen = request.observe();
+        // The window: another producer press lands between the decision and
+        // the take. Nothing may be taken under the stale decision.
+        request.request();
+        assert_eq!(request.take_if_epoch(seen.epoch), None);
+        let after = request.observe();
+        assert_eq!(after.pending, 2);
+        assert_eq!(after.epoch, seen.epoch.wrapping_add(1));
+        assert!(request.is_requested());
+        // A fresh observation takes.
+        assert_eq!(request.take_if_epoch(after.epoch), Some(2));
+        assert!(!request.is_requested());
+    }
+}
