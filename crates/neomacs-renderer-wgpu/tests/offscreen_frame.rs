@@ -3397,3 +3397,135 @@ fn fractional_scale_inline_svg_keeps_its_device_pixel_stripes() {
     check_stripes(&h, 23, 23);
     eprintln!("verified all 72 stripe texels at 150% scale in root and child frames");
 }
+
+#[test]
+fn bordered_inline_svg_at_fractional_scale_keeps_exact_border_and_stripes() {
+    use neomacs_display_protocol::image::AxisSize::Exact;
+
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let scale = 1.5_f32;
+    let per_edge = 1.0 / scale;
+    h.renderer.set_scale_factor(scale);
+    h.renderer.resize(W, H);
+
+    // 6x6 logical SVG -> 9x9 device-pixel checkerboard stripes at 1.5x scale.
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"
+        viewBox="0 0 9 9"><path fill="white" d="M0 0h9v9H0z"/>
+        <path fill="black" d="M0 0h9v1H0z M0 2h9v1H0z M0 4h9v1H0z M0 6h9v1H0z M0 8h9v1H0z"/>
+        <path fill="black" d="M0 0h1v9H0z M2 0h1v9H2z M4 0h1v9H4z M6 0h1v9H6z M8 0h1v9H8z"/></svg>"#;
+    let image = ImageId::new(302);
+    h.renderer.load_image_data_with_id(
+        test_image_load(image.get()),
+        EncodedBytes::copy_of(svg),
+        ImageSizeSpec::new(Exact(6), Exact(6)),
+        ImageRotation::None,
+        ImageRealization::with_device_scale(1.0, scale),
+        ImageColorContext::default(),
+        neomacs_display_protocol::ImageColorSymbols::empty(),
+        ImageMaskPolicy::Preserve,
+        neomacs_display_protocol::ImageAnimationPolicy::disabled(),
+        ImageFrameIndex::default(),
+        ImageSequenceId::new(u64::from(image.get())).unwrap(),
+        neomacs_renderer_wgpu::SvgResourceContext::Isolated,
+        neomacs_display_protocol::image_diagnostic::ImageLoadIdentity::unspecified(),
+        neomacs_display_protocol::ImageSizeLimit::UNLIMITED,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !h.renderer.is_image_ready(image) && std::time::Instant::now() < deadline {
+        h.renderer.process_pending_images();
+        std::thread::yield_now();
+    }
+    let cached = h
+        .renderer
+        .image_cache()
+        .get(image)
+        .expect("bordered stripe SVG is ready");
+    assert_eq!(cached.raster.dimensions(), (9, 9));
+
+    let margins =
+        neomacs_display_protocol::ImageMargins::asymmetric(per_edge, per_edge, per_edge, per_edge);
+    let slot_w = (6.0 + per_edge) + per_edge;
+    let slot_h = (6.0 + per_edge) + per_edge;
+
+    let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
+    frame.background = Color::BLUE;
+    let face_id = FaceId::new(42);
+    let mut face = Face::new(face_id);
+    face.background = Color::GREEN;
+    face.box_type = BoxType::Line;
+    face.box_color = Some(Color::RED);
+    face.box_line_width = 1.into();
+    frame.faces.insert(face_id, face);
+
+    // Place slot at (10.0, 10.0) logical = (15, 15) device pixels.
+    // Slot is 7.3333335 x 7.3333335 logical = 11 x 11 device pixels:
+    // 1 px red border on x=15, x=25, y=15, y=25 enclosing the exact 9x9
+    // stripe image at x=16..25, y=16..25 with zero green margin gap.
+    let slot_rect = neomacs_display_protocol::Rect::new(10.0, 10.0, slot_w, slot_h);
+    frame.glyphs.push(FrameGlyph::Image {
+        window_id: DisplayWindowId::new(1),
+        row_role: GlyphRowRole::Text,
+        clip_rect: None,
+        slot_id: None,
+        image_id: image,
+        source_rect: ImageSourceRect::FULL,
+        slot_rect,
+        box_rect: slot_rect,
+        x: slot_rect.x + margins.left(),
+        y: slot_rect.y + margins.top(),
+        width: slot_rect.width - margins.left() - margins.right(),
+        height: slot_rect.height - margins.top() - margins.bottom(),
+        face_id,
+        box_vertical_edges: BoxVerticalEdges::Both,
+        presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
+    });
+    h.renderer.render_frame_glyphs(
+        &h.view,
+        &frame,
+        &mut h.atlas,
+        mapping_for_scale(&frame, W, H, scale),
+        false,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let pixels = read_back(&h);
+    // Exact 1-device-pixel red border on all four edges (x=15..=25, y=15..=25).
+    for x in 15..=25 {
+        assert_eq!(px(&pixels, x, 15), [255, 0, 0, 255], "top border at x={x}");
+        assert_eq!(
+            px(&pixels, x, 25),
+            [255, 0, 0, 255],
+            "bottom border at x={x}"
+        );
+    }
+    for y in 15..=25 {
+        assert_eq!(px(&pixels, 15, y), [255, 0, 0, 255], "left border at y={y}");
+        assert_eq!(
+            px(&pixels, 25, y),
+            [255, 0, 0, 255],
+            "right border at y={y}"
+        );
+    }
+    // Exact 9x9 stripe texels immediately inside the 1-device-pixel border.
+    for y in 0..9 {
+        for x in 0..9 {
+            let intensity = if x % 2 == 0 || y % 2 == 0 { 0 } else { 255 };
+            assert_eq!(
+                px(&pixels, 16 + x, 16 + y),
+                [intensity, intensity, intensity, 255],
+                "bordered SVG texel at ({x}, {y})"
+            );
+        }
+    }
+    // Outside the box is untouched blue frame background.
+    assert_eq!(px(&pixels, 14, 15), [0, 0, 255, 255]);
+    assert_eq!(px(&pixels, 26, 15), [0, 0, 255, 255]);
+    assert_eq!(px(&pixels, 15, 14), [0, 0, 255, 255]);
+    assert_eq!(px(&pixels, 15, 26), [0, 0, 255, 255]);
+}

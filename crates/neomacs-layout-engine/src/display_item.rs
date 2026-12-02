@@ -1517,10 +1517,7 @@ impl DisplayMediaReplacement {
         if !per_edge.is_finite() || per_edge <= 0.0 {
             return self;
         }
-        // Image margins in the glyph row are whole logical pixels. Reserve
-        // enough of those pixels for the stroke and subtract the same inset
-        // when materializing the image.
-        self.positive_box_line_width = per_edge.ceil();
+        self.positive_box_line_width = per_edge;
         self
     }
 

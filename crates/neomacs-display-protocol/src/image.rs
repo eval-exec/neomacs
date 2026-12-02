@@ -260,20 +260,35 @@ impl ImageLayoutAdvance {
     }
 }
 
-/// GNU image margins are non-negative integer pixels. Store them in that
-/// domain instead of two `f32`s so adding crop state does not enlarge every
-/// glyph in every text row.
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
-)]
+/// Non-negative finite logical-pixel margins for an inline image glyph.
+///
+/// Stored out-of-line in `GlyphRow`'s interned side table (referenced from
+/// `GlyphType::Image` by a 2-byte `GlyphImageMarginsId`), so preserving exact
+/// fractional logical pixels (such as `1.0 / device_scale` positive box-stroke
+/// insets at fractional scales) adds zero bytes to `Glyph`.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImageMargins {
-    left: u16,
-    right: u16,
-    top: u16,
-    bottom: u16,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
 }
 
 impl ImageMargins {
+    #[inline]
+    const fn canonical_px(value: f32) -> f32 {
+        if value.is_finite() && value > 0.0 {
+            value
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    const fn canonical_bits(value: f32) -> u32 {
+        Self::canonical_px(value).to_bits()
+    }
+
     #[must_use]
     pub fn new(horizontal: f32, vertical: f32) -> Self {
         Self::asymmetric(horizontal, horizontal, vertical, vertical)
@@ -281,47 +296,61 @@ impl ImageMargins {
 
     #[must_use]
     pub fn asymmetric(left: f32, right: f32, top: f32, bottom: f32) -> Self {
-        let encode = |value: f32| {
-            if value.is_finite() {
-                value.round().clamp(0.0, f32::from(u16::MAX)) as u16
-            } else {
-                0
-            }
-        };
         Self {
-            left: encode(left),
-            right: encode(right),
-            top: encode(top),
-            bottom: encode(bottom),
+            left: Self::canonical_px(left),
+            right: Self::canonical_px(right),
+            top: Self::canonical_px(top),
+            bottom: Self::canonical_px(bottom),
         }
     }
 
     #[must_use]
     pub const fn left(self) -> f32 {
-        self.left as f32
+        Self::canonical_px(self.left)
     }
 
     #[must_use]
     pub const fn right(self) -> f32 {
-        self.right as f32
+        Self::canonical_px(self.right)
     }
 
     #[must_use]
     pub const fn top(self) -> f32 {
-        self.top as f32
+        Self::canonical_px(self.top)
     }
 
     #[must_use]
     pub const fn bottom(self) -> f32 {
-        self.bottom as f32
+        Self::canonical_px(self.bottom)
     }
 
     #[must_use]
     pub const fn packed(self) -> u64 {
-        (self.left as u64)
-            | ((self.right as u64) << 16)
-            | ((self.top as u64) << 32)
-            | ((self.bottom as u64) << 48)
+        let lo = (Self::canonical_bits(self.left) as u64)
+            | ((Self::canonical_bits(self.right) as u64) << 32);
+        let hi = (Self::canonical_bits(self.top) as u64)
+            | ((Self::canonical_bits(self.bottom) as u64) << 32);
+        lo ^ hi.rotate_left(17)
+    }
+}
+
+impl PartialEq for ImageMargins {
+    fn eq(&self, other: &Self) -> bool {
+        Self::canonical_bits(self.left) == Self::canonical_bits(other.left)
+            && Self::canonical_bits(self.right) == Self::canonical_bits(other.right)
+            && Self::canonical_bits(self.top) == Self::canonical_bits(other.top)
+            && Self::canonical_bits(self.bottom) == Self::canonical_bits(other.bottom)
+    }
+}
+
+impl Eq for ImageMargins {}
+
+impl std::hash::Hash for ImageMargins {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Self::canonical_bits(self.left).hash(state);
+        Self::canonical_bits(self.right).hash(state);
+        Self::canonical_bits(self.top).hash(state);
+        Self::canonical_bits(self.bottom).hash(state);
     }
 }
 

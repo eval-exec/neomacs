@@ -125,3 +125,45 @@ fn native_inline_image_draw_uses_one_device_pixel_per_texel() {
         );
     }
 }
+
+#[test]
+fn bordered_fractional_image_replay_snaps_to_device_texels_across_scales() {
+    use neomacs_display_protocol::{
+        DeviceScale, ImageLayoutExtent, ImageMargins, ImageRealization, ImageSourceRect, Rect,
+    };
+
+    for scale_f in [1.0_f32, 1.25, 1.5, 2.0, 2.5] {
+        let scale = DeviceScale::new(scale_f).unwrap();
+        let per_edge = 1.0 / scale_f;
+        let margins = ImageMargins::asymmetric(per_edge, per_edge, per_edge, per_edge);
+        // Include power-of-2 16x16 where ((16.0 + per_edge) + per_edge) - per_edge - per_edge
+        // drifts by 1 ULP in f32 at 1.25x and 1.5x scales.
+        for (w, h) in [(67u32, 19u32), (16, 16)] {
+            let layout = ImageLayoutExtent::new(w, h);
+            let raster = ImageRealization::with_device_scale(1.0, scale_f).raster_extent(layout);
+            let slot_w = (w as f32 + per_edge) + per_edge;
+            let slot_h = (h as f32 + per_edge) + per_edge;
+            let replayed = Rect::new(
+                10.0 + margins.left(),
+                12.0 + margins.top(),
+                slot_w - margins.left() - margins.right(),
+                slot_h - margins.top() - margins.bottom(),
+            );
+            let draw = super::inline_image_rect(
+                replayed,
+                ImageSourceRect::FULL,
+                Some(layout),
+                raster,
+                scale,
+            );
+            assert!(
+                (draw.width * scale_f - raster.width() as f32).abs() < 1.0e-4,
+                "scale={scale_f} size={w}x{h} draw={draw:?} raster={raster:?}"
+            );
+            assert!(
+                (draw.height * scale_f - raster.height() as f32).abs() < 1.0e-4,
+                "scale={scale_f} size={w}x{h} draw={draw:?} raster={raster:?}"
+            );
+        }
+    }
+}

@@ -175,9 +175,16 @@ pub(super) fn inline_image_rect(
         return rect;
     };
     let scale = scale.get();
+    // Fractional box-stroke insets (`1.0 / scale`) are added in layout and
+    // subtracted back during `GlyphMatrix` materialization, which can drift
+    // from an exact integer `layout` extent by 1 ULP at power-of-2 sizes
+    // (e.g. `16.0 + 0.8 + 0.8 - 0.8 - 0.8 == 15.999999`). Tolerate sub-ULP
+    // floating-point round-trip noise while still rejecting any genuine crop
+    // or rescaled destination.
+    const EXTENT_EPSILON: f32 = 1.0e-3;
     if source != ImageSourceRect::FULL
-        || rect.width != layout.width() as f32
-        || rect.height != layout.height() as f32
+        || (rect.width - layout.width() as f32).abs() > EXTENT_EPSILON
+        || (rect.height - layout.height() as f32).abs() > EXTENT_EPSILON
         || neomacs_display_protocol::ImageRealization::with_device_scale(1.0, scale)
             .raster_extent(layout)
             != raster

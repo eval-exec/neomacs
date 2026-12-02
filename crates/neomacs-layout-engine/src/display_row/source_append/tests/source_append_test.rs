@@ -14150,38 +14150,159 @@ fn independent_width_probe_matches_full_row_with_modifiers_and_context() {
 
 #[test]
 fn fractional_image_box_inset_preserves_the_realized_image_extent() {
-    for scale in [1.5, 2.5] {
-        let media = DisplayMediaReplacement::image(DisplayImageItem {
-            image_id: 42,
-            source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
-            width: 67.0,
-            height: 19.0,
-            ascent: 14.0,
-            horizontal_margin: 0.0,
-            vertical_margin: 0.0,
-            opaque_background: None,
-            presentation: neomacs_display_protocol::ImageGlyphPresentation::Texture,
-        })
-        .with_positive_box_line_width(1.0 / scale)
-        .apply_positive_box_expansion(neomacs_display_protocol::face::BoxVerticalEdges::Both);
-        let DisplayMediaReplacementKind::Image {
-            margin_left,
-            margin_right,
-            margin_top,
-            margin_bottom,
-            ..
-        } = media.kind
-        else {
-            panic!("image");
-        };
-        let stored = neomacs_display_protocol::ImageMargins::asymmetric(
-            margin_left,
-            margin_right,
-            margin_top,
-            margin_bottom,
-        );
-        assert_eq!(media.width - stored.left() - stored.right(), 67.0);
-        assert_eq!(media.height - stored.top() - stored.bottom(), 19.0);
-        assert_eq!(media.ascent - stored.top(), 14.0);
+    use neomacs_display_protocol::face::BoxVerticalEdges;
+    use neomacs_display_protocol::frame_glyphs::FrameGlyph;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, GlyphType, MatrixRow, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::{
+        DisplayWindowId, FaceId, ImageGlyphPresentation, ImageMargins, ImageOpaqueBackground,
+        ImageSourceRect, Rect,
+    };
+
+    for scale in [1.0_f32, 1.25, 1.5, 2.0, 2.5] {
+        let per_edge = 1.0 / scale;
+        for (image_w, image_h, image_ascent) in [(67.0_f32, 19.0_f32, 14.0_f32), (16.0, 16.0, 12.0)]
+        {
+            let media = DisplayMediaReplacement::image(DisplayImageItem {
+                image_id: 42,
+                source_rect: ImageSourceRect::FULL,
+                width: image_w,
+                height: image_h,
+                ascent: image_ascent,
+                horizontal_margin: 0.0,
+                vertical_margin: 0.0,
+                opaque_background: None,
+                presentation: ImageGlyphPresentation::Texture,
+            })
+            .with_positive_box_line_width(per_edge)
+            .apply_positive_box_expansion(BoxVerticalEdges::Both);
+            let DisplayMediaReplacementKind::Image {
+                margin_left,
+                margin_right,
+                margin_top,
+                margin_bottom,
+                ..
+            } = media.kind
+            else {
+                panic!("image");
+            };
+            // Exact fractional inset per edge (1 device pixel in logical coords,
+            // never rounded up to a whole logical pixel).
+            assert_eq!(
+                margin_left, per_edge,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                margin_right, per_edge,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                margin_top, per_edge,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                margin_bottom, per_edge,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+
+            // Exact slot dimensions reserved for layout advance and row height.
+            let expected_slot_w = (image_w + per_edge) + per_edge;
+            let expected_slot_h = (image_h + per_edge) + per_edge;
+            let expected_ascent = image_ascent + per_edge;
+            assert_eq!(
+                media.width, expected_slot_w,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                media.height, expected_slot_h,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                media.ascent, expected_ascent,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+
+            let stored =
+                ImageMargins::asymmetric(margin_left, margin_right, margin_top, margin_bottom);
+            assert_eq!(stored.left(), per_edge, "scale={scale}");
+            assert_eq!(stored.right(), per_edge, "scale={scale}");
+            assert_eq!(stored.top(), per_edge, "scale={scale}");
+            assert_eq!(stored.bottom(), per_edge, "scale={scale}");
+
+            // Replay through GlyphRow -> GlyphMatrix -> FrameGlyphBuffer and
+            // verify the materialized slot and inner image extent.
+            let mut state = FrameDisplayState::new(40, 4, 8.0, expected_slot_h);
+            let mut matrix = GlyphMatrix::new(1, 40);
+            let row = MatrixRow::make_mut(&mut matrix.rows[0]);
+            row.enabled = true;
+            row.height_px = expected_slot_h;
+            row.ascent_px = expected_ascent;
+            let margins_id = row
+                .intern_image_margins(stored)
+                .expect("intern fractional image margins");
+            let mut glyph = Glyph::stretch(1, FaceId::new(0));
+            glyph.glyph_type = GlyphType::Image {
+                image_id: 42,
+                width_cols: 1,
+                source_rect: ImageSourceRect::FULL,
+                margins: margins_id,
+                opaque_background: ImageOpaqueBackground::default(),
+                presentation: ImageGlyphPresentation::Texture,
+            };
+            glyph.pixel_width = media.width;
+            glyph.pixel_height = media.height;
+            glyph.pixel_ascent = media.ascent;
+            glyph.box_vertical_edges = BoxVerticalEdges::Both;
+            row.glyphs[GlyphArea::Text.index()].push(glyph);
+            state.window_matrices.push(WindowMatrixEntry {
+                window_id: DisplayWindowId::new(1),
+                matrix,
+                pixel_bounds: Rect::new(10.0, 20.0, 320.0, expected_slot_h),
+                text_pixel_bounds: Rect::new(10.0, 20.0, 320.0, expected_slot_h),
+                text_clip_bounds: None,
+                selected: true,
+            });
+            let frame_buf = state.materialize();
+            let Some(FrameGlyph::Image {
+                slot_rect,
+                x,
+                y,
+                width,
+                height,
+                ..
+            }) = frame_buf
+                .glyphs
+                .iter()
+                .find(|g| matches!(g, FrameGlyph::Image { image_id, .. } if image_id.get() == 42))
+            else {
+                panic!("expected materialized FrameGlyph::Image");
+            };
+            assert_eq!(
+                slot_rect.width, expected_slot_w,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                slot_rect.height, expected_slot_h,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert_eq!(
+                *x,
+                10.0 + per_edge,
+                "scale={scale} size={image_w}x{image_h}"
+            );
+            assert!(
+                (*y - (20.0 + per_edge)).abs() <= 1.0e-4,
+                "scale={scale} size={image_w}x{image_h} y={y}"
+            );
+            assert!(
+                (*width - image_w).abs() <= 1.0e-4,
+                "scale={scale} size={image_w}x{image_h} width={width}"
+            );
+            assert!(
+                (*height - image_h).abs() <= 1.0e-4,
+                "scale={scale} size={image_w}x{image_h} height={height}"
+            );
+        }
     }
 }

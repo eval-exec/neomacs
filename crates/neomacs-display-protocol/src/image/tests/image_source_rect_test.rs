@@ -26,7 +26,8 @@ fn window_clip_coordinates_are_mapped_inside_the_image_slice() {
 #[test]
 fn image_geometry_and_optional_background_remain_compact_and_unambiguous() {
     assert_eq!(std::mem::size_of::<ImageSourceRect>(), 8);
-    assert_eq!(std::mem::size_of::<ImageMargins>(), 8);
+    assert_eq!(std::mem::size_of::<ImageMargins>(), 16);
+    assert_eq!(std::mem::size_of::<crate::GlyphImageMarginsId>(), 2);
     assert_eq!(std::mem::size_of::<ImageOpaqueBackground>(), 4);
     assert_eq!(ImageOpaqueBackground::new(None).get(), None);
     assert_eq!(ImageOpaqueBackground::new(Some(0)).get(), Some(0));
@@ -92,4 +93,40 @@ fn a_cropped_layout_advance_must_be_positive_and_finite() {
     assert_eq!(ImageLayoutAdvance::new(Px(-1.0)), None);
     assert_eq!(ImageLayoutAdvance::new(Px(f32::INFINITY)), None);
     assert_eq!(std::mem::size_of::<ImageLayoutAdvance>(), 4);
+}
+
+#[test]
+fn fractional_image_margins_preserve_exact_insets_and_canonicalize_non_positive() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_of = |margins: ImageMargins| {
+        let mut hasher = DefaultHasher::new();
+        margins.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    let mut seen_packed = std::collections::BTreeSet::new();
+    for scale in [1.0_f32, 1.25, 1.5, 2.0, 2.5] {
+        let inset = 1.0 / scale;
+        let margins = ImageMargins::asymmetric(inset, inset, inset, inset);
+        assert_eq!(margins.left(), inset, "scale={scale}");
+        assert_eq!(margins.right(), inset, "scale={scale}");
+        assert_eq!(margins.top(), inset, "scale={scale}");
+        assert_eq!(margins.bottom(), inset, "scale={scale}");
+        assert!(
+            seen_packed.insert(margins.packed()),
+            "distinct fractional scale {scale} must produce distinct packed hashes"
+        );
+        let wire = serde_json::to_string(&margins).unwrap();
+        let round_trip: ImageMargins = serde_json::from_str(&wire).unwrap();
+        assert_eq!(round_trip, margins, "scale={scale}");
+        assert_eq!(hash_of(round_trip), hash_of(margins), "scale={scale}");
+    }
+
+    let zero = ImageMargins::default();
+    let canonical = ImageMargins::asymmetric(-0.0, -2.5, f32::NAN, f32::INFINITY);
+    assert_eq!(canonical, zero);
+    assert_eq!(hash_of(canonical), hash_of(zero));
+    assert_eq!(canonical.packed(), zero.packed());
 }
