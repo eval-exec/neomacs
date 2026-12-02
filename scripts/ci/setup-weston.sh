@@ -22,10 +22,22 @@
 #    weston_coord_global_to_surface when a parent relayouts during the popup
 #    sequence; 16 fixes the dirty parent transform).
 #
-# Only the headless and X11 backends and the pixman renderer are built: every
-# scenario pins pixman, the suite needs no DRM device, and the runner has no
-# EGL screen.  The X11 backend presents through MIT-SHM, so the harness starts
-# that Xvfb on its local Unix socket (start_local_xvfb_with_size).
+# Backends: headless and X11 only; the suite needs no DRM device.  The X11
+# backend presents through MIT-SHM, so the harness starts that Xvfb on its
+# local Unix socket (start_local_xvfb_with_size).
+#
+# Renderers: pixman AND GL.  Most scenarios pin pixman, but the harness's
+# WestonBenchSession launches `weston --renderer=gl` (frame_resize_oracle's
+# native_rejection rows, disabled_effects_idle, presentation_pacing_receipts,
+# real_gui_smoke's line navigation).  A build without gl-renderer.so made
+# those sessions die at startup ("Failed to load module: gl-renderer.so"), so
+# the two native_rejection rows were red on every main run.  The headless
+# backend needs no EGL screen: gl-renderer uses Mesa's surfaceless platform,
+# which llvmpipe provides on the runner.
+#
+# Xwayland: built in.  The GNU control of the native_rejection rows is an X11
+# client of the owned compositor (`--xwayland`), as is every session started
+# by start_weston_pixman_xwayland.
 #
 # Ubuntu 24.04 (noble) satisfies weston 16's wayland >= 1.22 and meson
 # requirements, but not three of its build inputs; each is resolved here:
@@ -61,7 +73,10 @@ sudo apt-get install -y --no-install-recommends \
     libpixman-1-dev libinput-dev libevdev-dev libdrm-dev \
     libcairo2-dev libxcb-shm0-dev libx11-xcb-dev \
     libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
-    libx11-dev libxcb1-dev hwdata
+    libx11-dev libxcb1-dev hwdata \
+    libegl-dev libgles-dev libgbm-dev libegl-mesa0 libgl1-mesa-dri \
+    xwayland libxcb-xfixes0-dev libxcb-composite0-dev libxcb-shape0-dev \
+    libxcb-cursor-dev libxcursor-dev
 
 # wayland-protocols 1.46, installed ahead of the distribution's 1.34 in
 # /usr/local (pkg-config searches it first).
@@ -112,9 +127,10 @@ meson setup "$work/build" "$source" \
     -Dbackend-x11=true \
     -Dbackend-headless=true \
     -Dbackend-default=headless \
-    -Drenderer-gl=false \
+    -Drenderer-gl=true \
     -Drenderer-vulkan=false \
-    -Dxwayland=false \
+    -Dxwayland=true \
+    -Dxwayland-path=/usr/bin/Xwayland \
     -Dsystemd=false \
     -Ddeprecated-remoting=false \
     -Ddeprecated-pipewire=false \
@@ -144,3 +160,8 @@ sudo ldconfig
 installed="$(command -v weston)"
 test "$installed" = /usr/local/bin/weston
 test "$(weston --version | awk '{print $2}')" = "$version"
+# The two capabilities the suite's owned sessions ask for by name.
+for module in gl-renderer.so xwayland.so; do
+    test -n "$(find /usr/local/lib -path '*/libweston-16/*' -name "$module" -print -quit)"
+done
+test -x /usr/bin/Xwayland
