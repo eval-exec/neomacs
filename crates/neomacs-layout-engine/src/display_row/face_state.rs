@@ -630,12 +630,21 @@ fn realized_selection<'face>(
         .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
+#[derive(Clone, Copy)]
+struct CachedFaceRunMetrics {
+    face_id: FaceId,
+    face_char_width: f32,
+    ascii_widths: [f32; 128],
+    ascii_vertical: Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>>,
+}
+
 pub(crate) struct DisplayRowGlyphMeasurer<'a> {
     faces: &'a [DisplayRowFace],
     font_metrics: Option<&'a mut FontMetricsService>,
     fallback_char_width: f32,
     quantization: GlyphAdvanceQuantization,
     mode: DisplayRowMeasurementMode,
+    cached_face_run: Option<CachedFaceRunMetrics>,
 }
 
 struct DisplayRowTextRunAdvancePolicy<'measurer, 'fonts> {
@@ -693,6 +702,7 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
             fallback_char_width,
             quantization,
             mode,
+            cached_face_run: None,
         }
     }
 
@@ -716,6 +726,41 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         self.faces.iter().find(|face| face.face_id == face_id)
     }
 
+    fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<CachedFaceRunMetrics> {
+        if let Some(cached) = self.cached_face_run
+            && cached.face_id == face.face_id
+        {
+            return Some(cached);
+        }
+        let service = self.font_metrics.as_mut()?;
+        let selection = realized_selection(Some(&*service), face);
+        let device_scale = service.device_scale();
+        let resolved = service.resolved_face_ascii_metrics(selection);
+        let ascii_vertical = if self.mode.uses_concrete_font_geometry() {
+            resolved.ascii_vertical.map(|opt| {
+                opt.and_then(|metrics| {
+                    (metrics.line_height > 0.0).then(|| {
+                        let box_edge = positive_box_edge_px(face, device_scale);
+                        crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                            metrics.line_height + 2.0 * box_edge,
+                            metrics.ascent + box_edge,
+                        )
+                    })
+                })
+            })
+        } else {
+            Some(None)
+        };
+        let cached = CachedFaceRunMetrics {
+            face_id: face.face_id,
+            face_char_width: face.char_width_px(self.fallback_char_width),
+            ascii_widths: resolved.ascii_widths,
+            ascii_vertical,
+        };
+        self.cached_face_run = Some(cached);
+        Some(cached)
+    }
+
     fn glyph_advance_for_face(
         &mut self,
         face: &DisplayRowFace,
@@ -725,6 +770,18 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     ) -> f32 {
         #[cfg(test)]
         GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+        if (ch as u32) < 128
+            && let Some(cached) = self.face_run_metrics(face)
+        {
+            let measured = Some(cached.ascii_widths[ch as usize]);
+            let column_advance = f32::from(columns) * cached.face_char_width;
+            let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
+            return self.quantization.resolve(
+                measured,
+                fallback_advance_px.max(column_advance),
+                minimum,
+            );
+        }
         let face_char_width = face.char_width_px(self.fallback_char_width);
         let column_advance = f32::from(columns) * face_char_width;
         let selection = realized_selection(self.font_metrics.as_deref(), face);
@@ -780,6 +837,45 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
     ) -> Option<crate::display_row::builder::DisplayRowVerticalMetrics> {
         if !self.mode.uses_concrete_font_geometry() {
             return None;
+        }
+        if ch.is_ascii() {
+            if let Some(cached) = self.cached_face_run
+                && cached.face_id == face_id
+                && let Some(vertical) = cached.ascii_vertical
+            {
+                return vertical;
+            }
+            let face = self.face(face_id)?;
+            if let Some(cached) = self.face_run_metrics(face)
+                && let Some(vertical) = cached.ascii_vertical
+            {
+                return vertical;
+            }
+            let device_scale = self
+                .font_metrics
+                .as_deref()
+                .map(FontMetricsService::device_scale)
+                .unwrap_or(DeviceScale::ONE);
+            let selection = realized_selection(self.font_metrics.as_deref(), face);
+            let vertical = self
+                .font_metrics
+                .as_mut()?
+                .vertical_metrics_for_realized_face_char(ch, selection)
+                .and_then(|metrics| {
+                    (metrics.line_height > 0.0).then(|| {
+                        let box_edge = positive_box_edge_px(face, device_scale);
+                        crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                            metrics.line_height + 2.0 * box_edge,
+                            metrics.ascent + box_edge,
+                        )
+                    })
+                });
+            if let Some(cached) = &mut self.cached_face_run
+                && cached.face_id == face_id
+            {
+                cached.ascii_vertical = Some(vertical);
+            }
+            return vertical;
         }
         let face = self.face(face_id)?;
         let device_scale = self

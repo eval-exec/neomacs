@@ -645,6 +645,21 @@ impl LayoutFontSource {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static METRICS_CACHE_KEY_STYLE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_metrics_cache_key_style_builds() {
+    METRICS_CACHE_KEY_STYLE_BUILDS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn metrics_cache_key_style_builds() -> usize {
+    METRICS_CACHE_KEY_STYLE_BUILDS.with(std::cell::Cell::get)
+}
+
 impl MetricsCacheKey {
     fn new(
         family: &str,
@@ -696,13 +711,56 @@ impl MetricsCacheKey {
         slant: FontSlant,
         width: FontWidth,
     ) -> Self {
+        #[cfg(test)]
+        METRICS_CACHE_KEY_STYLE_BUILDS.with(|c| c.set(c.get() + 1));
         self.foundry = foundry.filter(|value| !value.is_empty()).map(str::to_owned);
         self.italic = slant.is_italic();
         self.slant = slant.gnu_numeric();
         self.width = width.gnu_numeric();
         self
     }
+
+    #[inline]
+    fn matches_realized_selection(
+        &self,
+        selection: RealizedFaceFontSelection<'_>,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        fontset_generation: u64,
+    ) -> bool {
+        let foundry = selection.foundry.filter(|value| !value.is_empty());
+        self.weight == selection.weight
+            && self.slant == selection.slant.gnu_numeric()
+            && self.font_size_centipx == (selection.font_size * 100.0) as i32
+            && self.width == selection.width.gnu_numeric()
+            && self.italic == selection.slant.is_italic()
+            && self.device_scale_bits == device_scale.get().to_bits()
+            && self.fontset_generation == fontset_generation
+            && self.fontset == crate::font::fallback_order::FaceFontsetId::default()
+            && self.foundry.as_deref() == foundry
+            && self.family == selection.family
+    }
 }
+
+/// Pre-resolved ASCII glyph advance and vertical metrics for one realized face.
+/// Resolved once per face run instead of rebuilding and hashing
+/// `MetricsCacheKey` on every character in an offscreen or redisplay walk.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RealizedFaceAsciiMetrics {
+    pub(crate) ascii_widths: [f32; 128],
+    /// Cached projection of `resolved_face_font_cache.get(&key)`. `None` means
+    /// the key is not yet in `resolved_face_font_cache`; `Some(v)` is the
+    /// exact cached `Option<FontVerticalMetrics>`.
+    pub(crate) ascii_vertical: Option<Option<FontVerticalMetrics>>,
+}
+
+struct CachedFaceMetricsSlot {
+    key: MetricsCacheKey,
+    ascii_widths: Option<[f32; 128]>,
+    ascii_vertical: Option<Option<FontVerticalMetrics>>,
+    observation: Option<FontMetricObservation>,
+}
+
+const FACE_METRICS_MRU_CAP: usize = 8;
 
 /// Effective face attributes after inheritance, inline faces, and buffer remapping.
 ///
@@ -962,6 +1020,11 @@ pub struct FontMetricsService {
     device_scale: neomacs_display_protocol::geometry::DeviceScale,
     /// Cache: face attrs → ASCII advance widths (chars 0-127)
     ascii_cache: HashMap<MetricsCacheKey, [f32; 128]>,
+    /// Small inline MRU of recently resolved face-run metrics keyed by
+    /// `MetricsCacheKey` so steady-state walks resolve a face's ASCII widths,
+    /// vertical metrics, and aggregate observation without heap-allocating or
+    /// hashing a `MetricsCacheKey` per item/char.
+    face_metrics_mru: Vec<CachedFaceMetricsSlot>,
     /// Cache: complete realized face/fontset selection → single-char width.
     /// GNU's `use-default-font-for-symbols` branch can select the ASCII
     /// primary before fontset fallback, so both families belong in this key.
@@ -1322,6 +1385,7 @@ impl FontMetricsService {
             device_scale: neomacs_display_protocol::geometry::DeviceScale::new(1.0)
                 .expect("one is a valid device scale"),
             ascii_cache: HashMap::default(),
+            face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: HashMap::default(),
             metrics_cache: HashMap::default(),
             font_file_cache: FontFileCache::new(),
@@ -3160,6 +3224,30 @@ impl FontMetricsService {
             .as_ref()
             .map(|(_, generation)| *generation)
             .unwrap_or_else(|| self.font_resolver.active_fontset_generation());
+        let style_selection = RealizedFaceFontSelection {
+            family,
+            foundry,
+            weight,
+            italic: slant.is_italic(),
+            slant,
+            width,
+            font_size,
+            fontset: crate::font::fallback_order::FaceFontsetId::default(),
+        };
+        if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
+            slot.key
+                .matches_realized_selection(style_selection, self.device_scale, generation)
+        }) {
+            if idx > 0 {
+                self.face_metrics_mru[..=idx].rotate_right(1);
+            }
+            if let Some(cached) = self
+                .resolved_face_font_cache
+                .get(&self.face_metrics_mru[0].key)
+            {
+                return cached.clone();
+            }
+        }
         let key = MetricsCacheKey::new_at_fontset_generation(
             family,
             weight,
@@ -3170,7 +3258,19 @@ impl FontMetricsService {
         )
         .with_face_style(foundry, slant, width);
         if let Some(cached) = self.resolved_face_font_cache.get(&key) {
-            return cached.clone();
+            let result = cached.clone();
+            let vertical = result
+                .as_ref()
+                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+            let widths = self.ascii_cache.get(&key).copied();
+            let observation = self.metrics_cache.get(&key).copied();
+            self.insert_face_metrics_mru(CachedFaceMetricsSlot {
+                key,
+                ascii_widths: widths,
+                ascii_vertical: Some(vertical),
+                observation,
+            });
+            return result;
         }
         let materialized = self.materialize_face_font_style(
             family,
@@ -3182,7 +3282,17 @@ impl FontMetricsService {
             captured.as_ref().map(|(policy, _)| (policy, generation)),
         );
         self.resolved_face_font_cache
-            .insert(key, materialized.clone());
+            .insert(key.clone(), materialized.clone());
+        let vertical = materialized
+            .as_ref()
+            .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+        if let Some(slot) = self
+            .face_metrics_mru
+            .iter_mut()
+            .find(|slot| slot.key == key)
+        {
+            slot.ascii_vertical = Some(vertical);
+        }
         materialized
     }
 
@@ -3517,6 +3627,128 @@ impl FontMetricsService {
     /// caller. A second ordinary call site makes LLVM outline this body, and
     /// that outline is paid on every glyph. The face probe must call
     /// [`Self::vertical_metrics_for_face_probe`] instead.
+    #[inline]
+    fn find_face_metrics_mru(&mut self, selection: RealizedFaceFontSelection<'_>) -> Option<usize> {
+        let generation = self.font_resolver.active_fontset_generation();
+        let device_scale = self.device_scale;
+        let idx = self.face_metrics_mru.iter().position(|slot| {
+            slot.key
+                .matches_realized_selection(selection, device_scale, generation)
+        })?;
+        if idx > 0 {
+            self.face_metrics_mru[..=idx].rotate_right(1);
+        }
+        Some(0)
+    }
+
+    fn insert_face_metrics_mru(&mut self, slot: CachedFaceMetricsSlot) -> usize {
+        if let Some(idx) = self
+            .face_metrics_mru
+            .iter()
+            .position(|existing| existing.key == slot.key)
+        {
+            let existing = &mut self.face_metrics_mru[idx];
+            if slot.ascii_widths.is_some() {
+                existing.ascii_widths = slot.ascii_widths;
+            }
+            if slot.ascii_vertical.is_some() {
+                existing.ascii_vertical = slot.ascii_vertical;
+            }
+            if slot.observation.is_some() {
+                existing.observation = slot.observation;
+            }
+            if idx > 0 {
+                self.face_metrics_mru[..=idx].rotate_right(1);
+            }
+            return 0;
+        }
+        if self.face_metrics_mru.len() >= FACE_METRICS_MRU_CAP {
+            self.face_metrics_mru.pop();
+        }
+        self.face_metrics_mru.insert(0, slot);
+        0
+    }
+
+    /// Resolve a `Copy` handle of ASCII advance widths and cached vertical
+    /// metrics for `selection` once per face run. Steady-state hits avoid
+    /// allocating or hashing `MetricsCacheKey`.
+    pub(crate) fn resolved_face_ascii_metrics(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> RealizedFaceAsciiMetrics {
+        if let Some(idx) = self.find_face_metrics_mru(selection) {
+            let widths = if let Some(widths) = self.face_metrics_mru[idx].ascii_widths {
+                widths
+            } else {
+                let cached = self
+                    .ascii_cache
+                    .get(&self.face_metrics_mru[idx].key)
+                    .copied();
+                let widths = match cached {
+                    Some(widths) => widths,
+                    None => {
+                        let widths = self.fill_ascii_widths_for_selection(selection);
+                        let key = self.face_metrics_mru[idx].key.clone();
+                        self.ascii_cache.insert(key, widths);
+                        widths
+                    }
+                };
+                self.face_metrics_mru[idx].ascii_widths = Some(widths);
+                widths
+            };
+            let vertical = if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
+                Some(vertical)
+            } else if let Some(cached) = self
+                .resolved_face_font_cache
+                .get(&self.face_metrics_mru[idx].key)
+            {
+                let vertical = cached
+                    .as_ref()
+                    .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
+                Some(vertical)
+            } else {
+                None
+            };
+            return RealizedFaceAsciiMetrics {
+                ascii_widths: widths,
+                ascii_vertical: vertical,
+            };
+        }
+
+        let key = self
+            .cache_key(
+                selection.family,
+                selection.weight,
+                selection.italic,
+                selection.font_size,
+            )
+            .with_face_style(selection.foundry, selection.slant, selection.width);
+        let widths = if let Some(widths) = self.ascii_cache.get(&key) {
+            *widths
+        } else {
+            let widths = self.fill_ascii_widths_for_selection(selection);
+            self.ascii_cache.insert(key.clone(), widths);
+            widths
+        };
+        let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
+            cached
+                .as_ref()
+                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+        });
+        let observation = self.metrics_cache.get(&key).copied();
+        self.insert_face_metrics_mru(CachedFaceMetricsSlot {
+            key,
+            ascii_widths: Some(widths),
+            ascii_vertical: vertical,
+            observation,
+        });
+        RealizedFaceAsciiMetrics {
+            ascii_widths: widths,
+            ascii_vertical: vertical,
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn vertical_metrics_for_realized_face_char(
         &mut self,
@@ -3524,18 +3756,43 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
     ) -> Option<FontVerticalMetrics> {
         if ch.is_ascii() {
-            let key = self
-                .cache_key(
-                    selection.family,
-                    selection.weight,
-                    selection.italic,
-                    selection.font_size,
-                )
-                .with_face_style(selection.foundry, selection.slant, selection.width);
-            if let Some(cached) = self.resolved_face_font_cache.get(&key) {
-                return cached
-                    .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+            if let Some(idx) = self.find_face_metrics_mru(selection) {
+                if let Some(vertical) = self.face_metrics_mru[idx].ascii_vertical {
+                    return vertical;
+                }
+                if let Some(cached) = self
+                    .resolved_face_font_cache
+                    .get(&self.face_metrics_mru[idx].key)
+                {
+                    let vertical = cached
+                        .as_ref()
+                        .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                    self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
+                    return vertical;
+                }
+            } else {
+                let key = self
+                    .cache_key(
+                        selection.family,
+                        selection.weight,
+                        selection.italic,
+                        selection.font_size,
+                    )
+                    .with_face_style(selection.foundry, selection.slant, selection.width);
+                if let Some(cached) = self.resolved_face_font_cache.get(&key) {
+                    let vertical = cached
+                        .as_ref()
+                        .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                    let widths = self.ascii_cache.get(&key).copied();
+                    let observation = self.metrics_cache.get(&key).copied();
+                    self.insert_face_metrics_mru(CachedFaceMetricsSlot {
+                        key,
+                        ascii_widths: widths,
+                        ascii_vertical: Some(vertical),
+                        observation,
+                    });
+                    return vertical;
+                }
             }
         }
         self.materialized_font_for_realized_face_char(ch, selection)
@@ -4380,26 +4637,11 @@ impl FontMetricsService {
         ch: char,
         selection: RealizedFaceFontSelection<'_>,
     ) -> f32 {
-        let key = self
-            .cache_key(
-                selection.family,
-                selection.weight,
-                selection.italic,
-                selection.font_size,
-            )
-            .with_face_style(selection.foundry, selection.slant, selection.width);
-
-        // For ASCII, check the ASCII cache first
+        // For ASCII, resolve via the face-run MRU / ASCII cache without
+        // rebuilding a heap-allocated `MetricsCacheKey` on every character.
         let cp = ch as u32;
         if cp < 128 {
-            if let Some(widths) = self.ascii_cache.get(&key) {
-                return widths[cp as usize];
-            }
-            // Fill the whole ASCII cache on miss
-            let widths = self.fill_ascii_widths_for_selection(selection);
-            let w = widths[cp as usize];
-            self.ascii_cache.insert(key, widths);
-            return w;
+            return self.resolved_face_ascii_metrics(selection).ascii_widths[cp as usize];
         }
 
         // Non-ASCII: resolve the actual covering font for this character.
@@ -4671,6 +4913,19 @@ impl FontMetricsService {
         &mut self,
         selection: RealizedFaceFontSelection<'_>,
     ) -> FontMetricObservation {
+        if let Some(idx) = self.find_face_metrics_mru(selection) {
+            if let Some(observation) = self.face_metrics_mru[idx].observation {
+                return observation;
+            }
+            if let Some(observation) = self
+                .metrics_cache
+                .get(&self.face_metrics_mru[idx].key)
+                .copied()
+            {
+                self.face_metrics_mru[idx].observation = Some(observation);
+                return observation;
+            }
+        }
         let family = selection.family;
         let weight = selection.weight;
         let italic = selection.italic;
@@ -4678,8 +4933,20 @@ impl FontMetricsService {
         let key = self
             .cache_key(family, weight, italic, font_size)
             .with_face_style(selection.foundry, selection.slant, selection.width);
-        if let Some(observation) = self.metrics_cache.get(&key) {
-            return *observation;
+        if let Some(observation) = self.metrics_cache.get(&key).copied() {
+            let widths = self.ascii_cache.get(&key).copied();
+            let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
+                cached
+                    .as_ref()
+                    .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+            });
+            self.insert_face_metrics_mru(CachedFaceMetricsSlot {
+                key,
+                ascii_widths: widths,
+                ascii_vertical: vertical,
+                observation: Some(observation),
+            });
+            return observation;
         }
 
         let primary_override = self
@@ -4756,7 +5023,19 @@ impl FontMetricsService {
         };
 
         tracing::trace!(?source, family, font_size, "observed font metrics");
-        self.metrics_cache.insert(key, observation);
+        self.metrics_cache.insert(key.clone(), observation);
+        let widths = self.ascii_cache.get(&key).copied();
+        let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
+            cached
+                .as_ref()
+                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+        });
+        self.insert_face_metrics_mru(CachedFaceMetricsSlot {
+            key,
+            ascii_widths: widths,
+            ascii_vertical: vertical,
+            observation: Some(observation),
+        });
         observation
     }
 
@@ -4910,6 +5189,7 @@ impl FontMetricsService {
     fn clear_measurement_caches(&mut self) {
         self.coverage_bitmap_fonts.clear();
         self.ascii_cache.clear();
+        self.face_metrics_mru.clear();
         self.char_cache.clear();
         self.metrics_cache.clear();
         self.shaped_run_cache.clear();

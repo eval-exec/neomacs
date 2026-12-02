@@ -5322,3 +5322,86 @@ fn scroll_down_tty_reuses_backward_walk_for_screen_line_viewport() {
         "6 scroll-up + 6 scroll-down on tty must return to point-min"
     );
 }
+
+#[test]
+fn offscreen_gui_walk_resolves_face_metrics_handle_once_per_face_run() {
+    use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+    use neovm_core::window::{FrameDisplayIdentity, WindowLayoutQueryScope};
+    use std::num::NonZeroUsize;
+
+    let (mut eval, frame, _buf_id, window) = incr_editing_frame("", 800, 680);
+    realize_test_gui_frame(&mut eval, frame);
+    let identity = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::X11);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_display_identity(FrameDisplayIdentity::Graphical(identity.clone()));
+
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil)
+             (let ((i 0))
+               (while (< i 120)
+                 (let ((ls (point)))
+                   (insert (format "%s    let metric_%03d = snapshot.row_geometry_at(frame_id, window_id, %d, 100);\n"
+                                   (if (= (% i 3) 0) "+" (if (= (% i 3) 1) "-" " "))
+                                   i i))
+                   (if (= (% i 3) 0)
+                       (put-text-property ls (point) 'face '(:weight bold)))
+                   (if (= (% i 3) 1)
+                       (let ((ov (make-overlay (+ ls 9) (+ ls 19))))
+                         (overlay-put ov 'face '(:weight bold)))))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup offscreen walk buffer");
+
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    query_engine.set_display_identity(identity);
+
+    let mut line_starts: Vec<i64> = Vec::new();
+    for line in 0..25 {
+        let pos = eval
+            .eval_str(&format!(
+                "(save-excursion (goto-char (point-min)) (forward-line {line}) (point))"
+            ))
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        line_starts.push(pos);
+    }
+
+    let make_scope = |start_pos: i64| WindowLayoutQueryScope::PixelsUntil {
+        start: neovm_core::buffer::LispCharPos1::new(start_pos),
+        height: NonZeroUsize::new(1280).unwrap(),
+        stop_after: neovm_core::buffer::LispCharPos1::new(start_pos + 3200),
+    };
+
+    // Warm caches once so we measure steady-state offscreen walk key builds.
+    let _ = query_engine
+        .query_window_layout(&mut eval, frame, window, make_scope(line_starts[0]))
+        .expect("warmup query");
+
+    crate::font::metrics::reset_metrics_cache_key_style_builds();
+    for &start_pos in &line_starts[1..21] {
+        let query = query_engine
+            .query_window_layout(&mut eval, frame, window, make_scope(start_pos))
+            .expect("offscreen walk");
+        assert!(query.geometry().unwrap().rows.len() >= 30);
+    }
+    let key_builds = crate::font::metrics::metrics_cache_key_style_builds();
+    // 20 walks * ~35 rows * ~75 chars = ~52,500 chars; previously ~105,000+
+    // MetricsCacheKey::with_face_style rebuilds. With per-face-run handle
+    // caching + inline MRU, steady-state offscreen walks must do zero
+    // per-character key rebuilds (only face-realization / non-ASCII queries).
+    assert!(
+        key_builds <= 200,
+        "offscreen GUI walk rebuilt MetricsCacheKey {key_builds} times across 20 walks (expected <= 200)"
+    );
+}
