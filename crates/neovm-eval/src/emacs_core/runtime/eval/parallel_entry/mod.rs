@@ -22,6 +22,9 @@ pub(crate) mod world_seat;
 pub(crate) mod world_turn;
 
 #[cfg(test)]
+#[path = "tests/b18_grace_reclaim_test.rs"]
+mod b18_grace_reclaim_tests;
+#[cfg(test)]
 #[path = "../tests/e53a_thread_control_test.rs"]
 mod e53a_thread_control_tests;
 #[cfg(test)]

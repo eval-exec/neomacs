@@ -748,6 +748,19 @@ impl<'heap, K: EraKeeper> ParallelHeapEra<'heap, K> {
         ))
     }
 
+    /// Whether any retired predecessor symbol table is awaiting stop-bound
+    /// grace reclamation (B18). Non-blocking: returns `false` on contention or
+    /// poison so callers never spin or unwrap.
+    #[doc(hidden)]
+    pub fn has_retired_symbol_tables(&self) -> bool {
+        self.core
+            .registry()
+            .symbols
+            .tables
+            .stats()
+            .is_ok_and(|stats| stats.retired.get() > 0)
+    }
+
     /// Park poison, the same word a dropped stop proof publishes. The
     /// live-lend keeper calls this from a panic drop guard so a parked
     /// owner returns `Poisoned` and the scoped join finishes.

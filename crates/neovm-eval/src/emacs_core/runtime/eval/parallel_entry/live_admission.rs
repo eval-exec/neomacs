@@ -32,7 +32,8 @@ use super::super::world::{
 };
 use super::keeper_driver::{ChannelPort, Driver, DriverEnd, GroupPort, KeeperMsg};
 use super::owned_source::{
-    KeeperEra, KeeperStartNotice, PreparedEraStart, ReturnedEraEnd, keeper_serve,
+    EraGraceStats, EraGraceStatsSnapshot, KeeperEra, KeeperStartNotice, PreparedEraStart,
+    ReturnedEraEnd, keeper_serve,
 };
 use super::serial_park::{KeeperPort, LiveSerial, PortRefusal, SerialHome, receive_initial_seat};
 use super::serial_ticket::LocalSerialOwner;
@@ -45,6 +46,7 @@ use super::thread_control::{
     finish_live_turn_for_retire, with_park_scope_on_frame,
 };
 use super::world_seat::{ParkedWorldSeat, prove_stowed_for_era_switch};
+use crate::emacs_core::jit::parallel::NmjitCodeRegistry;
 use neovm_value::error::Flow;
 use neovm_value::tagged::gc::heap_transfer::PendingHeapReturn;
 use neovm_value::tagged::gc::{
@@ -154,9 +156,16 @@ type KeeperJoinHandle = std::thread::JoinHandle<Result<Option<ReturnedEraEnd>, K
 /// `LiveEraOpenGuard<SoloSurrendered>` ensures OS thread creation failure
 /// (`EAGAIN` / `ENOMEM` / injected `FailKeeperSpawn`) happens while `Baton` is
 /// still owned non-optionally by the guard and rolls back cleanly.
+type KeeperReadyPayload = (
+    GroupPort,
+    mpsc::Sender<KeeperMsg>,
+    Arc<NmjitCodeRegistry>,
+    Arc<EraGraceStats>,
+);
+
 struct SpawnedIdleKeeper {
     start_tx: mpsc::SyncSender<PreparedEraStart>,
-    ready_rx: mpsc::Receiver<Result<(GroupPort, mpsc::Sender<KeeperMsg>), KeeperStartNotice>>,
+    ready_rx: mpsc::Receiver<Result<KeeperReadyPayload, KeeperStartNotice>>,
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
     pending_spawns: Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
@@ -181,6 +190,11 @@ pub(crate) struct LiveEraRuntime {
     pending_spawns: Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
     next_owner_id: AtomicU64,
     dead_windows_recovery: super::super::world::SerialRecovery,
+    /// Era-scoped `nmjit` executable code registry shared between Main,
+    /// admitted owners, and the keeper's stop-bound grace reclamation (`B18`).
+    nmjit_registry: Arc<NmjitCodeRegistry>,
+    /// Production counters for keeper `EraGraceReceipt` reclamation (`B18`).
+    grace_stats: Arc<EraGraceStats>,
     /// Type-erased `WithdrawnLegacyJit` receipts retained for the open parallel
     /// era. Erased to `Box<dyn Any>` (matching `saved_observation_placeholder`)
     /// so `LiveEraRuntime`'s auto-trait graph stays unchanged.
@@ -462,6 +476,8 @@ struct KeeperStarted {
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
     inbox: mpsc::Sender<KeeperMsg>,
+    nmjit_registry: Arc<NmjitCodeRegistry>,
+    grace_stats: Arc<EraGraceStats>,
     world_handle: EraWorldHandle,
     group_port: GroupPort,
 }
@@ -474,6 +490,8 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarted {
             keeper_join,
             driver_drained: _,
             inbox,
+            nmjit_registry: _,
+            grace_stats: _,
             world_handle,
             group_port,
         } = self;
@@ -514,6 +532,8 @@ struct EraOpened {
     keeper_join: KeeperJoinHandle,
     driver_drained: Arc<AtomicBool>,
     inbox: mpsc::Sender<KeeperMsg>,
+    nmjit_registry: Arc<NmjitCodeRegistry>,
+    grace_stats: Arc<EraGraceStats>,
 }
 
 impl<'a> OpenPhaseRollback<'a> for EraOpened {
@@ -524,6 +544,8 @@ impl<'a> OpenPhaseRollback<'a> for EraOpened {
             keeper_join,
             driver_drained: _,
             inbox,
+            nmjit_registry: _,
+            grace_stats: _,
         } = self;
         if let Some(gp) = open.control.take_era_port_for_exit() {
             gp.exit();
@@ -574,9 +596,8 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
         let driver_drained = Arc::new(AtomicBool::new(false));
         let keeper_drained = Arc::clone(&driver_drained);
         let (start_tx, start_rx) = mpsc::sync_channel::<PreparedEraStart>(1);
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<
-            Result<(GroupPort, mpsc::Sender<KeeperMsg>), KeeperStartNotice>,
-        >(1);
+        let (ready_tx, ready_rx) =
+            mpsc::sync_channel::<Result<KeeperReadyPayload, KeeperStartNotice>>(1);
 
         let keeper_join = std::thread::Builder::new()
             .name("neomacs-keeper".to_string())
@@ -598,7 +619,15 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
                         }
                         let group_link = driver.enroll_group();
                         let group_port = GroupPort::new(inbox_tx.clone(), group_link);
-                        if ready_tx.send(Ok((group_port, inbox_tx))).is_err() {
+                        if ready_tx
+                            .send(Ok((
+                                group_port,
+                                inbox_tx,
+                                Arc::clone(era.nmjit_registry()),
+                                Arc::clone(era.grace_stats()),
+                            )))
+                            .is_err()
+                        {
                             return;
                         }
                         let spawns_ref = &keeper_spawns;
@@ -683,7 +712,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
     ) -> Result<
         (
             LiveEraOpenGuard<'a, KeeperStarting>,
-            mpsc::Receiver<Result<(GroupPort, mpsc::Sender<KeeperMsg>), KeeperStartNotice>>,
+            mpsc::Receiver<Result<KeeperReadyPayload, KeeperStartNotice>>,
             Arc<Mutex<VecDeque<PendingOwnerSpawn>>>,
         ),
         LiveEraOpenError,
@@ -772,10 +801,10 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
     /// armed, advancing to `LiveEraOpenGuard<KeeperStarted>` only on success.
     fn await_ready(
         self,
-        ready_rx: mpsc::Receiver<Result<(GroupPort, mpsc::Sender<KeeperMsg>), KeeperStartNotice>>,
+        ready_rx: mpsc::Receiver<Result<KeeperReadyPayload, KeeperStartNotice>>,
     ) -> Result<LiveEraOpenGuard<'a, KeeperStarted>, LiveEraOpenError> {
-        let (group_port, inbox) = match ready_rx.recv() {
-            Ok(Ok(pair)) => pair,
+        let (group_port, inbox, nmjit_registry, grace_stats) = match ready_rx.recv() {
+            Ok(Ok(payload)) => payload,
             Ok(Err(notice)) => {
                 tracing::warn!(?notice, "E6-P.4 keeper thread refused era admission");
                 return Err(LiveEraOpenError::KeeperStartFailed);
@@ -804,6 +833,8 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
                 keeper_join,
                 driver_drained,
                 inbox,
+                nmjit_registry,
+                grace_stats,
                 world_handle,
                 group_port,
             },
@@ -822,6 +853,8 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                 keeper_join,
                 driver_drained,
                 inbox,
+                nmjit_registry,
+                grace_stats,
                 world_handle,
                 group_port,
             },
@@ -837,6 +870,8 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                         keeper_join,
                         driver_drained,
                         inbox,
+                        nmjit_registry,
+                        grace_stats,
                     },
                 );
                 abort_guard.disarm();
@@ -851,6 +886,8 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
                         keeper_join,
                         driver_drained,
                         inbox,
+                        nmjit_registry,
+                        grace_stats,
                         world_handle,
                         group_port,
                     },
@@ -969,6 +1006,8 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
                 keeper_join,
                 driver_drained,
                 inbox,
+                nmjit_registry,
+                grace_stats,
             },
         ) = self.into_parts();
         open.parked.resume_with_turn_right(open.ctx, era_right);
@@ -983,6 +1022,8 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
             pending_spawns,
             next_owner_id: AtomicU64::new(1),
             dead_windows_recovery: open.dead_windows_recovery,
+            nmjit_registry,
+            grace_stats,
             _withdrawn_legacy_jit: Some(Box::new(withdrawn_legacy_jit) as Box<dyn std::any::Any>),
         })
     }
@@ -1707,6 +1748,30 @@ impl Context {
         ) {
             self.install_empty_dead_windows_table();
         }
+    }
+
+    /// Era-scoped `nmjit` executable code registry for the currently open
+    /// parallel era (`B18`), or `None` outside an open era.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn live_era_nmjit_registry(&self) -> Option<Arc<NmjitCodeRegistry>> {
+        self.with_green_runtime(|rt| {
+            rt.live_era
+                .borrow()
+                .as_ref()
+                .map(|era| Arc::clone(&era.nmjit_registry))
+        })
+    }
+
+    /// Snapshot of production keeper `EraGraceReceipt` reclamation counters
+    /// for the currently open parallel era (`B18`), or `None` outside an era.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn live_era_grace_stats(&self) -> Option<EraGraceStatsSnapshot> {
+        self.with_green_runtime(|rt| {
+            rt.live_era
+                .borrow()
+                .as_ref()
+                .map(|era| era.grace_stats.snapshot())
+        })
     }
 
     /// Spawn one admitted opt-in parallel owner (`E6-P.4` Seam 3).

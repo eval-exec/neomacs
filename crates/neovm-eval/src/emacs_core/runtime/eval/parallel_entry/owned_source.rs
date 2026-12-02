@@ -743,7 +743,7 @@ mod keeper_service;
 /// The keeper era and service entry points shared by the L6.7 driver and E6-P.4.
 pub(in crate::emacs_core::eval::parallel_entry) use bootstrap::{PreparedEraStart, ReturnedEraEnd};
 pub(in crate::emacs_core::eval::parallel_entry) use keeper_service::{
-    KeeperEra, KeeperStartNotice, keeper_serve,
+    EraGraceStats, EraGraceStatsSnapshot, KeeperEra, KeeperStartNotice, keeper_serve,
 };
 
 /// The live-era fixture the bootstrap rows and the E5.2 rows share.

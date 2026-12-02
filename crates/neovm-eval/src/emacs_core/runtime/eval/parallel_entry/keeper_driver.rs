@@ -147,7 +147,9 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
         self,
         stopped: &mut AllStopped<'k>,
     ) -> Result<CollectionReport, RendezvousError> {
-        self.collect_requested(stopped)
+        let report = self.collect_requested(stopped)?;
+        self.reclaim_grace_stopped(stopped);
+        Ok(report)
     }
 
     fn complete_empty(stopped: AllStopped<'k>) -> Result<(), RendezvousError> {
@@ -160,9 +162,12 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
 
     fn with_batch<V: BatchVisitor<Self>>(
         self,
-        stopped: AllStopped<'k>,
+        mut stopped: AllStopped<'k>,
         visitor: V,
     ) -> Result<V::Output, Breach> {
+        if self.has_pending_grace_work() {
+            self.reclaim_grace_stopped(&mut stopped);
+        }
         with_stop_scope(|scope| {
             let keeper = StoppedKeeper::from_scope(scope, stopped)
                 .map_err(|(_scope, _stopped, reason)| Breach::Rendezvous(reason))?;

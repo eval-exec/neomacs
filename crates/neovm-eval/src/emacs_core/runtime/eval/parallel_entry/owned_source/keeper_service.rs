@@ -14,14 +14,53 @@ use neovm_value::tagged::gc::heap_transfer::{
 };
 use std::num::NonZeroU64;
 
+use crate::emacs_core::jit::parallel::{NmjitCodeRegistry, NmjitRegistryError};
 use neovm_value::tagged::gc::{
     AllStopped, CollectionError, CollectionReport, HeapIdentity, MutatorKey, MutatorPermit,
     ParallelHeapEra, RegistrationError, RendezvousError, StopAttempt,
 };
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::ThreadId;
 use std::time::Duration;
+
+/// Point-in-time snapshot of production stop-bound grace reclamation (`B18`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EraGraceStatsSnapshot {
+    pub(crate) receipts_minted: u64,
+    pub(crate) symbol_tables_reclaimed: u64,
+    pub(crate) symbol_table_bytes_freed: u64,
+    pub(crate) nmjit_leaves_reclaimed: u64,
+    pub(crate) busy_deferrals: u64,
+}
+
+/// Era-scoped production counters for `EraGraceReceipt` reclamation (`B18`).
+/// Updated strictly on the keeper thread during `AllStopped` with cold
+/// `Relaxed` atomics; read from Main/diagnostics without locking.
+#[derive(Debug, Default)]
+pub(crate) struct EraGraceStats {
+    pub(crate) receipts_minted: AtomicU64,
+    pub(crate) symbol_tables_reclaimed: AtomicU64,
+    pub(crate) symbol_table_bytes_freed: AtomicU64,
+    pub(crate) nmjit_leaves_reclaimed: AtomicU64,
+    pub(crate) busy_deferrals: AtomicU64,
+}
+
+impl EraGraceStats {
+    pub(crate) fn snapshot(&self) -> EraGraceStatsSnapshot {
+        EraGraceStatsSnapshot {
+            receipts_minted: self.receipts_minted.load(Ordering::Relaxed),
+            symbol_tables_reclaimed: self.symbol_tables_reclaimed.load(Ordering::Relaxed),
+            symbol_table_bytes_freed: self.symbol_table_bytes_freed.load(Ordering::Relaxed),
+            nmjit_leaves_reclaimed: self.nmjit_leaves_reclaimed.load(Ordering::Relaxed),
+            busy_deferrals: self.busy_deferrals.load(Ordering::Relaxed),
+        }
+    }
+}
+
+static_assertions::assert_impl_all!(EraGraceStats: Send, Sync);
 
 /// Private proof that the current thread is the keeper's service thread.
 #[must_use]
@@ -52,6 +91,8 @@ pub(crate) struct KeeperEra<'service, 'heap> {
     // unfulfilled. The expectation stays on `stop`, which the empty body
     // does not call.
     era: &'service ParallelHeapEra<'heap, Baton>,
+    nmjit_registry: Arc<NmjitCodeRegistry>,
+    grace_stats: Arc<EraGraceStats>,
 }
 
 impl<'service, 'heap> KeeperEra<'service, 'heap> {
@@ -59,6 +100,94 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
         Self {
             _token: KeeperThreadToken::mint(),
             era,
+            nmjit_registry: Arc::new(NmjitCodeRegistry::for_era_heap(era.heap_identity())),
+            grace_stats: Arc::new(EraGraceStats::default()),
+        }
+    }
+
+    pub(crate) fn nmjit_registry(&self) -> &Arc<NmjitCodeRegistry> {
+        &self.nmjit_registry
+    }
+
+    pub(crate) fn grace_stats(&self) -> &Arc<EraGraceStats> {
+        &self.grace_stats
+    }
+
+    /// Whether retired symbol tables or retired `nmjit` leaves await a
+    /// stop-bound `EraGraceReceipt` pass (`B18`).
+    pub(crate) fn has_pending_grace_work(&self) -> bool {
+        self.era.has_retired_symbol_tables() || self.nmjit_registry.has_retired()
+    }
+
+    /// Mint one stop-bound [`neovm_value::tagged::gc::EraGraceReceipt`] on the
+    /// keeper thread and reclaim retired `PublishedSymbolTables` predecessors
+    /// and retired `NmjitCodeRegistry` executable mappings (`B18`).
+    ///
+    /// Never fails the surrounding stop or poisons the era:
+    /// - `Busy` (e.g. `nmjit` `active_calls > 0` or contended metadata)
+    ///   records a deferral in `grace_stats` and leaves retired entries
+    ///   retained for a later stop;
+    /// - `Poisoned` fails closed and retains all retired tables and mappings.
+    pub(crate) fn reclaim_grace_stopped(&self, stopped: &mut AllStopped<'_>) {
+        let mut receipt = match stopped.mint_grace_receipt() {
+            Ok(receipt) => receipt,
+            Err(RendezvousError::Busy) => {
+                self.grace_stats
+                    .busy_deferrals
+                    .fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            Err(RendezvousError::Poisoned) => return,
+            Err(err) => {
+                tracing::warn!(?err, "B18 keeper grace receipt mint refused");
+                return;
+            }
+        };
+        self.grace_stats
+            .receipts_minted
+            .fetch_add(1, Ordering::Relaxed);
+
+        match receipt.reclaim_symbol_tables() {
+            Ok(sym) => {
+                if sym.reclaimed > 0 {
+                    self.grace_stats
+                        .symbol_tables_reclaimed
+                        .fetch_add(sym.reclaimed as u64, Ordering::Relaxed);
+                }
+                if sym.freed_bytes > 0 {
+                    self.grace_stats
+                        .symbol_table_bytes_freed
+                        .fetch_add(sym.freed_bytes as u64, Ordering::Relaxed);
+                }
+            }
+            Err(RegistrationError::Busy) => {
+                self.grace_stats
+                    .busy_deferrals
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            Err(RegistrationError::Poisoned) => {}
+            Err(err) => {
+                tracing::warn!(?err, "B18 symbol-table grace reclamation refused");
+            }
+        }
+
+        match self.nmjit_registry.reclaim_with_grace(&mut receipt) {
+            Ok(jit) => {
+                if jit.reclaimed > 0 {
+                    self.grace_stats
+                        .nmjit_leaves_reclaimed
+                        .fetch_add(jit.reclaimed as u64, Ordering::Relaxed);
+                }
+            }
+            Err(NmjitRegistryError::Busy) => {
+                self.grace_stats
+                    .busy_deferrals
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            Err(NmjitRegistryError::Poisoned) => {}
+            Err(err) => {
+                tracing::warn!(?err, "B18 nmjit grace reclamation refused");
+            }
         }
     }
 
@@ -193,6 +322,11 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
         stopped: &AllStopped<'_>,
     ) -> Result<usize, CollectionError> {
         self.era.gc_collections_for_test(stopped)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inner_era_for_test(&self) -> &'service ParallelHeapEra<'heap, Baton> {
+        self.era
     }
 
     #[cfg(test)]

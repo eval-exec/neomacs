@@ -118,6 +118,7 @@ pub(crate) struct NmjitCodeRegistry {
     heap: HeapIdentity,
     state: Mutex<RegistryState>,
     active_calls: AtomicUsize,
+    retired_count: AtomicUsize,
 }
 
 static_assertions::assert_impl_all!(NmjitCodeRegistry: Send, Sync);
@@ -126,15 +127,29 @@ static_assertions::assert_not_impl_any!(NmjitCodeRegistry: Clone, Copy);
 impl NmjitCodeRegistry {
     /// Create a fresh registry bound to the GEN1 heap proved by `quiescent`.
     pub(crate) fn new(quiescent: &Gen1Admission<'_>) -> Self {
+        Self::for_era_heap(quiescent.heap_identity())
+    }
+
+    /// Create a fresh era-scoped registry bound to an admitted era's GEN1 heap
+    /// (called by `KeeperEra::new`, which holds a real `&ParallelHeapEra`).
+    pub(crate) fn for_era_heap(heap: HeapIdentity) -> Self {
         Self {
-            heap: quiescent.heap_identity(),
+            heap,
             state: Mutex::new(RegistryState {
                 next_id: 1,
                 active: HashMap::new(),
                 retired: Vec::new(),
             }),
             active_calls: AtomicUsize::new(0),
+            retired_count: AtomicUsize::new(0),
         }
+    }
+
+    /// Lock-free check for whether any retired `nmjit` leaf awaits stop-bound
+    /// grace reclamation (`B18`).
+    #[inline]
+    pub(crate) fn has_retired(&self) -> bool {
+        self.retired_count.load(Ordering::Acquire) > 0
     }
 
     #[inline]
@@ -198,6 +213,27 @@ impl NmjitCodeRegistry {
         }
         let compiled = ParallelCompiledCellCode::compile(quiescent, read)?;
         self.insert_leaf(RegisteredLeaf::Cell(compiled))
+    }
+
+    /// Test-only: compile and register a scalar leaf inside an already-open
+    /// live era without constructing a separate pre-era `Gen1Admission`.
+    #[cfg(test)]
+    pub(crate) fn compile_scalar_for_era_test(
+        &self,
+        program: ScalarProgram,
+    ) -> Result<NmjitLeafId, NmjitRegistryError> {
+        #[cfg(feature = "jit")]
+        {
+            let native = native::NativeCompiledCode::compile(EntryPlan::Scalar(program))?;
+            self.insert_leaf(RegisteredLeaf::Scalar(ParallelCompiledCode { native }))
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = program;
+            Err(NmjitRegistryError::Compile(
+                ParallelCompileError::BackendUnavailable,
+            ))
+        }
     }
 
     /// Execute a registered Tier-1 scalar leaf kernel inside an admitted
@@ -360,6 +396,8 @@ impl NmjitCodeRegistry {
             .remove(&id)
             .ok_or(NmjitRegistryError::RetiredOrMissing)?;
         state.retired.push(leaf);
+        self.retired_count
+            .store(state.retired.len(), Ordering::Release);
         Ok(())
     }
 
@@ -388,6 +426,7 @@ impl NmjitCodeRegistry {
         // exclusively on retired entries while leaving `state.active` intact.
         state.retired.clear();
         state.retired.shrink_to_fit();
+        self.retired_count.store(0, Ordering::Release);
         let remaining_active = state.active.len();
         Ok(NmjitGraceReclaim {
             reclaimed,
