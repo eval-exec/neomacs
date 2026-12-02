@@ -16,6 +16,13 @@ command = 'env NODEVICE_SELECT=1 prlimit --as=8589934592 --'
 [scripts.wrapper.compiler-memory-limit]
 command = 'env -u RUST_MIN_STACK prlimit --as=8589934592 --'
 
+# ThreadSanitizer maps multi-terabyte virtual shadow memory, so `prlimit --as`
+# aborts before main() with `ThreadSanitizer setrlimit() failed 22`. The `tsan`
+# profile replaces `memory-limit` with a pass-through wrapper while keeping
+# `NODEVICE_SELECT=1` and leaving `profile.default` unchanged.
+[scripts.wrapper.tsan-no-rlimit]
+command = 'env NODEVICE_SELECT=1'
+
 [scripts.setup.melpa-infra-preflight]
 command = { command-line = "scripts/melpa-infra-preflight.sh", relative-to = "workspace-root" }
 slow-timeout = { period = "60s", terminate-after = 1 }
@@ -229,3 +236,15 @@ slow-timeout = { period = "240s", terminate-after = 1, grace-period = "0s" }
 [[profile.oracle-slow.overrides]]
 filter = 'package(neovm-oracle-tests) and (test(inlined_call_semantics::) or test(backtrace_frame_semantics::oracle_inline_) or test(debug_on_next_call::oracle_inline_))'
 slow-timeout = { period = "240s", terminate-after = 1 }
+
+# ThreadSanitizer profile used by `scripts/ci/run-tsan-parallel-rows.sh`:
+# overrides `profile.default`'s 8GB RLIMIT_AS wrapper because TSan requires
+# unrestricted virtual address space for shadow memory.
+[profile.tsan]
+test-threads = 8
+slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
+
+[[profile.tsan.scripts]]
+filter = 'all()'
+platform = { host = "cfg(target_os = \"linux\")" }
+run-wrapper = 'tsan-no-rlimit'

@@ -1,0 +1,56 @@
+name: tsan parallel rows
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_entry/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_exec/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/green/**'
+      - 'crates/neovm-value/src/tagged/gc/**'
+      - 'crates/neovm-value/src/tagged/gc.rs'
+      - 'crates/neovm-value/src/tagged/collection_reads/**'
+      - 'crates/neovm-value/src/tagged/collection_reads.rs'
+      - 'scripts/ci/run-tsan-parallel-rows.sh'
+      - '.github/workflows/tsan-parallel.yml'
+  workflow_dispatch:
+
+# A run on main is never cancelled and never queued behind another run (a
+# group of its own per run); on any other ref a newer run cancels the
+# superseded one. test-suite.yml's concurrency note has the reasons.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tsan-parallel:
+    name: TSan parallel rows (linux-x86_64)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Install Rust nightly with rust-src
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2
+        with:
+          tool: cargo-nextest
+
+      - name: Run TSan over parallel-owner, retirement, and join rows
+        run: bash scripts/ci/run-tsan-parallel-rows.sh
