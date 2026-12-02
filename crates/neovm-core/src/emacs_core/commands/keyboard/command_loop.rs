@@ -335,7 +335,34 @@ impl CommandLoopHost for Context {
 
         tracing::debug!("command_loop_top_level_1: evaluating top-level form");
         self.log_startup_state("top-level-before");
-        match self.eval_value(&top_level).kinded() {
+        // GNU `top_level_2` (src/keyboard.c:1169-1184):
+        //   bool setup_handler = noninteractive;
+        //   if (setup_handler)
+        //     push_handler_bind (list1 (Qerror), Qdebug_early__handler, 0);
+        //   Lisp_Object res = Feval (Vtop_level, Qt);
+        //   if (setup_handler)
+        //     pop_handler ();
+        // Guard on `fboundp` so bare unit-test evaluators that set `top-level`
+        // without loading `debug-early.el` do not turn an error into
+        // `void-function debug-early--handler`.
+        let debug_early_handler = crate::emacs_core::intern::intern("debug-early--handler");
+        let setup_handler = self.command_loop_noninteractive()
+            && self
+                .obarray()
+                .symbol_function_id(debug_early_handler)
+                .is_some();
+        if setup_handler {
+            self.push_condition_frame(ConditionFrame::HandlerBind {
+                conditions: Value::list(vec![Value::symbol("error")]),
+                handler: Value::from_sym_id(debug_early_handler),
+                mute_span: 0,
+            });
+        }
+        let eval_res = self.eval_value(&top_level);
+        if setup_handler {
+            self.pop_condition_frame();
+        }
+        match eval_res.kinded() {
             Ok(_) => {
                 tracing::debug!("command_loop_top_level_1: top-level completed OK");
                 self.log_startup_state("top-level-after");

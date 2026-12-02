@@ -275,6 +275,14 @@ impl Context {
 
         let mut idx = self.condition_stack.len();
         let mut seen_condition_entries = 0usize;
+        // GNU `signal_or_quit` (`src/eval.c:1949-1952`) builds one error cons
+        // object shared by every `HANDLER_BIND` callback and
+        // `maybe_call_debugger`, so `debug-early--handler` recording
+        // `debugger--last-error` suppresses duplicate backtraces in `debug`
+        // (`lisp/emacs-lisp/debug.el:156-158`). Allocate lazily on first use
+        // and root it across the dispatch walk.
+        let dispatch_error_root_scope = self.save_specpdl_roots();
+        let mut cached_error_object: Option<Value> = None;
 
         while let Some(next_idx) = idx.checked_sub(1) {
             idx = next_idx;
@@ -303,7 +311,14 @@ impl Context {
                         &pattern,
                         self.symbol_mode(),
                     ) {
-                        self.maybe_call_debugger_for_signal(&sig, Some(&pattern), &conditions)?;
+                        let dbg = self.maybe_call_debugger_for_signal_with_error(
+                            &sig,
+                            Some(&pattern),
+                            &conditions,
+                            cached_error_object,
+                        );
+                        self.restore_specpdl_roots(dispatch_error_root_scope);
+                        dbg?;
                         *sig.selected_resume_mut() = Some(resume);
                         *sig.search_complete_mut() = true;
                         return Ok(sig);
@@ -323,6 +338,16 @@ impl Context {
                         continue;
                     }
 
+                    let error_obj = match cached_error_object {
+                        Some(obj) => obj,
+                        None => {
+                            let obj = make_signal_binding_value(&sig);
+                            self.push_specpdl_root(obj);
+                            cached_error_object = Some(obj);
+                            obj
+                        }
+                    };
+
                     let specpdl_root_scope = self.save_specpdl_roots();
                     for value in &sig.data {
                         self.push_specpdl_root(*value);
@@ -339,7 +364,7 @@ impl Context {
                         remaining: seen_condition_entries + mute_span,
                     });
 
-                    let handler_result = self.apply(handler, vec![make_signal_binding_value(&sig)]);
+                    let handler_result = self.apply(handler, vec![error_obj]);
                     let handler_result = self.dispatch_signal_result_if_needed(handler_result);
                     let handler_result = self.unbind_to_with_result(count, handler_result);
 
@@ -354,16 +379,19 @@ impl Context {
                                 self.dispatch_signal_if_needed(next_sig).map(|sig| *sig);
                             self.pop_condition_frame();
                             self.restore_specpdl_roots(specpdl_root_scope);
+                            self.restore_specpdl_roots(dispatch_error_root_scope);
                             return dispatched;
                         }
                         Err(flow @ FlowKind::Throw(_)) => {
                             self.pop_condition_frame();
                             self.restore_specpdl_roots(specpdl_root_scope);
+                            self.restore_specpdl_roots(dispatch_error_root_scope);
                             return Err(Flow::from_kind(flow));
                         }
                         Err(flow @ (FlowKind::ThreadBlocked(_) | FlowKind::Shutdown(_))) => {
                             self.pop_condition_frame();
                             self.restore_specpdl_roots(specpdl_root_scope);
+                            self.restore_specpdl_roots(dispatch_error_root_scope);
                             return Err(Flow::from_kind(flow));
                         }
                     }
@@ -371,7 +399,14 @@ impl Context {
             }
         }
 
-        self.maybe_call_debugger_for_signal(&sig, None, &conditions)?;
+        let dbg = self.maybe_call_debugger_for_signal_with_error(
+            &sig,
+            None,
+            &conditions,
+            cached_error_object,
+        );
+        self.restore_specpdl_roots(dispatch_error_root_scope);
+        dbg?;
         // No handler matched: this signal will propagate to the command loop.
         // Capture the live Lisp backtrace NOW, while the specpdl is still intact
         // (unwinding happens as `Ok(sig)` propagates up), so the command loop's
@@ -511,6 +546,16 @@ impl Context {
         matched_clause: Option<&Value>,
         conditions: &Value,
     ) -> Result<(), Flow> {
+        self.maybe_call_debugger_for_signal_with_error(sig, matched_clause, conditions, None)
+    }
+
+    fn maybe_call_debugger_for_signal_with_error(
+        &mut self,
+        sig: &SignalData,
+        matched_clause: Option<&Value>,
+        conditions: &Value,
+        error_object: Option<Value>,
+    ) -> Result<(), Flow> {
         // GNU eval.c:2041-2044 never enters the debugger for an OOM error,
         // even when debug-on-signal and a matched debug clause request it.
         match sig.delivery() {
@@ -557,7 +602,7 @@ impl Context {
             return Ok(());
         }
 
-        self.call_debugger_for_signal(sig)
+        self.call_debugger_for_signal_with_error(sig, error_object)
     }
 
     #[doc(hidden)]
@@ -688,6 +733,14 @@ impl Context {
 
     #[doc(hidden)]
     pub fn call_debugger_for_signal(&mut self, sig: &SignalData) -> Result<(), Flow> {
+        self.call_debugger_for_signal_with_error(sig, None)
+    }
+
+    fn call_debugger_for_signal_with_error(
+        &mut self,
+        sig: &SignalData,
+        error_object: Option<Value>,
+    ) -> Result<(), Flow> {
         // Render only when this diagnostic is enabled. GNU's debugger entry
         // does not print the signal before invoking the callback (eval.c:2229).
         tracing::error!(
@@ -700,7 +753,8 @@ impl Context {
         // `debug-on-exit` sites, so the bindings it installs -- and the
         // `debug_on_next_call = 0` at `src/eval.c:298` -- cannot be one thing
         // for a signal and another thing for a call.
-        self.call_debugger(vec![Value::symbol("error"), make_signal_binding_value(sig)])
+        let error_value = error_object.unwrap_or_else(|| make_signal_binding_value(sig));
+        self.call_debugger(vec![Value::symbol("error"), error_value])
             .map(|_| ())
     }
 }

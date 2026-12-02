@@ -36,8 +36,24 @@ fn batch_error_exits_nonzero_and_reports_only_to_stderr() {
     assert!(
         stderr
             .lines()
+            .any(|line| line == "debug-early-backtrace...done"),
+        "expected GNU debug-early completion line on stderr: {stderr}"
+    );
+    assert!(
+        stderr
+            .lines()
             .any(|line| line == "batch-startup-probe-error"),
         "{stderr}"
     );
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "error-not-logged");
+    // GNU `top_level_2` (src/keyboard.c:1174-1177) runs `debug-early--handler`
+    // in batch mode when `backtrace-on-error-noninteractive` is t (the default),
+    // writing the backtrace to `standard-output` (stdout) before `kill-emacs-hook`
+    // runs; the error itself still must not be logged to `*Messages*`.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("Error: error (\"batch-startup-probe-error\")")
+            && stdout.contains("normal-top-level()")
+            && stdout.ends_with("error-not-logged"),
+        "expected debug-early backtrace followed by error-not-logged on stdout: {stdout:?}"
+    );
 }

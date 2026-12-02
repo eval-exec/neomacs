@@ -407,3 +407,154 @@ fn batch_startup_hook_signal_cannot_reach_a_completed_session() {
         n.stderr
     );
 }
+
+/// Strip the un-dumped `loadup.el` progress banner that a debug `neomacs`
+/// binary prints to stderr before `"Back to top level\n"` when no matching
+/// debug `.pdmp` is present.  Dumped release binaries emit none of this.
+fn strip_debug_loadup_stderr(stderr: &str) -> &str {
+    const MARKER: &str = "Back to top level\n";
+    if stderr.contains("Finding pointers to doc strings...") {
+        if let Some(pos) = stderr.rfind(MARKER) {
+            return &stderr[pos + MARKER.len()..];
+        }
+    }
+    stderr
+}
+
+/// Normalize blank-line differences on stderr (`noninteractive_need_newline` in
+/// GNU `src/xdisp.c:12593` prepends a leading blank line before the first batch
+/// `message` after `princ`, which is a separate `print.c`/`xdisp.c` seam).
+fn assert_stderr_parity(neomacs: &ProbeResult, emacs: &ProbeResult, label: &str) {
+    assert_eq!(
+        strip_debug_loadup_stderr(&neomacs.stderr).trim(),
+        emacs.stderr.trim(),
+        "{label}: stderr differs.\nneomacs stdout: {:?}\nneomacs stderr: {:?}\nemacs stdout: {:?}\nemacs stderr: {:?}",
+        neomacs.stdout,
+        neomacs.stderr,
+        emacs.stdout,
+        emacs.stderr,
+    );
+}
+
+/// GNU `top_level_2` (src/keyboard.c:1170-1184) installs
+/// `push_handler_bind (list1 (Qerror), Qdebug_early__handler, 0)` around
+/// `Feval (Vtop_level, Qt)` when `noninteractive` is true.  An uncaught batch
+/// error therefore prints the `debug-early` header and Lisp backtrace frames
+/// (`lisp/emacs-lisp/debug-early.el:88-123`) before `cmd_error` reports the
+/// error message and exits with 255.
+#[test]
+fn batch_uncaught_error_prints_debug_early_backtrace_like_gnu() {
+    let probe = "(progn \
+                   (defun bt-inner (x) (plist-put x :a 1)) \
+                   (defun bt-outer (y) (bt-inner y)) \
+                   (bt-outer (list 4)))";
+    let argv = ["--batch", "-Q", "--eval", probe];
+    let n = run_neomacs(&argv);
+    let e = run_oracle_emacs(&argv);
+
+    assert_eq!(e.status, 255, "GNU batch uncaught error exits 255: {e:?}");
+    assert_status_eq(&n, &e, "batch uncaught --eval exit");
+    assert_stdout_parity(&n, &e, "batch uncaught --eval backtrace stdout");
+    assert_stderr_parity(&n, &e, "batch uncaught --eval stderr");
+    assert!(
+        n.stdout.contains("Error: wrong-type-argument (plistp (4))")
+            && n.stdout.contains("plist-put((4) :a 1)")
+            && n.stdout.contains("bt-inner((4))")
+            && n.stdout.contains("bt-outer((4))"),
+        "expected debug-early backtrace on stdout: {n:?}"
+    );
+    assert!(
+        n.stderr.contains("debug-early-backtrace...done")
+            && n.stderr.contains("Wrong type argument: plistp, (4)"),
+        "expected debug-early completion and error message on stderr: {n:?}"
+    );
+
+    // Same contract through `-l FILE` (package CI failure shape).
+    let dir = tempfile::tempdir().expect("create temp dir for -l backtrace probe");
+    let script = dir.path().join("batch-bt-probe.el");
+    std::fs::write(
+        &script,
+        ";;; -*- lexical-binding: t -*-\n\
+         (defun bt-file-inner (x) (plist-put x :a 1))\n\
+         (defun bt-file-outer (y) (bt-file-inner y))\n\
+         (bt-file-outer (list 4))\n",
+    )
+    .expect("write probe script");
+    let script_str = script.to_str().expect("utf-8 script path");
+    let argv_file = ["--batch", "-Q", "-l", script_str];
+    let nf = run_neomacs(&argv_file);
+    let ef = run_oracle_emacs(&argv_file);
+    assert_status_eq(&nf, &ef, "batch uncaught -l exit");
+    assert_stdout_parity(&nf, &ef, "batch uncaught -l backtrace stdout");
+    assert_stderr_parity(&nf, &ef, "batch uncaught -l stderr");
+}
+
+/// Setting `backtrace-on-error-noninteractive` to nil suppresses
+/// `debug-early--handler` (`lisp/emacs-lisp/debug-early.el:120-123`).
+#[test]
+fn batch_uncaught_error_respects_backtrace_on_error_noninteractive_nil() {
+    let probe = "(progn \
+                   (setq backtrace-on-error-noninteractive nil) \
+                   (defun bt-inner (x) (plist-put x :a 1)) \
+                   (bt-inner (list 4)))";
+    let argv = ["--batch", "-Q", "--eval", probe];
+    let n = run_neomacs(&argv);
+    let e = run_oracle_emacs(&argv);
+
+    assert_status_eq(&n, &e, "batch backtrace-on-error-noninteractive=nil exit");
+    assert_stdout_parity(&n, &e, "batch backtrace-on-error-noninteractive=nil stdout");
+    assert_stderr_parity(&n, &e, "batch backtrace-on-error-noninteractive=nil stderr");
+    assert!(
+        n.stdout.is_empty(),
+        "expected no backtrace on stdout: {n:?}"
+    );
+    assert_eq!(
+        strip_debug_loadup_stderr(&n.stderr).trim(),
+        "Wrong type argument: plistp, (4)",
+        "{n:?}"
+    );
+}
+
+/// GNU `signal_or_quit` (`src/eval.c:1949-1952`) builds one error cons object
+/// shared by `HANDLER_BIND` and `maybe_call_debugger`, so `debug-early--handler`
+/// recording `debugger--last-error` suppresses a duplicate backtrace in `debug`
+/// (`lisp/emacs-lisp/debug.el:156-158`) when `debug-on-error` is also `t`.
+#[test]
+fn batch_uncaught_error_with_debug_on_error_does_not_duplicate_backtrace() {
+    let probe = "(progn \
+                   (setq debug-on-error t) \
+                   (defun bt-inner (x) (plist-put x :a 1)) \
+                   (bt-inner (list 4)))";
+    let argv = ["--batch", "-Q", "--eval", probe];
+    let n = run_neomacs(&argv);
+    let e = run_oracle_emacs(&argv);
+
+    assert_status_eq(&n, &e, "batch debug-on-error=t exit");
+    assert_stdout_parity(&n, &e, "batch debug-on-error=t stdout");
+    assert_stderr_parity(&n, &e, "batch debug-on-error=t stderr");
+    assert!(
+        !n.stderr.contains("Debugger entered--Lisp error"),
+        "must not print duplicate debugger backtrace when debug-early already ran: {n:?}"
+    );
+}
+
+/// Errors caught by an inner `condition-case` never reach `top_level_2`'s outer
+/// `handler-bind`, and `quit` does not match `(error)` (`src/eval.c:1996-2039`).
+#[test]
+fn batch_caught_error_and_quit_do_not_trigger_debug_early_handler() {
+    let caught =
+        "(condition-case e (plist-put (list 4) :a 1) (error (princ (format \"CAUGHT:%S\" e))))";
+    let argv_caught = ["--batch", "-Q", "--eval", caught];
+    let nc = run_neomacs(&argv_caught);
+    let ec = run_oracle_emacs(&argv_caught);
+    assert_status_eq(&nc, &ec, "batch caught error exit");
+    assert_stdout_parity(&nc, &ec, "batch caught error stdout");
+    assert_stderr_parity(&nc, &ec, "batch caught error stderr");
+
+    let argv_quit = ["--batch", "-Q", "--eval", "(signal 'quit nil)"];
+    let nq = run_neomacs(&argv_quit);
+    let eq = run_oracle_emacs(&argv_quit);
+    assert_status_eq(&nq, &eq, "batch quit exit");
+    assert_stdout_parity(&nq, &eq, "batch quit stdout");
+    assert_stderr_parity(&nq, &eq, "batch quit stderr");
+}
