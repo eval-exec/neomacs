@@ -169,16 +169,19 @@ fn every_context_offset_is_mains() {
         16,
         "HostInputReceiver size removed from Context"
     );
+    // ITU-2 appends `itu: Box<itu::ItuState>` (8 bytes) as the trailing field
+    // after `no_safe_handled_frame`. Zero earlier offsets move; both totals
+    // grow by 8 (debug 40552 -> 40560, release 40544 -> 40552).
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40552 + TEST_EXTRA,
+        40560 + TEST_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40544 + TEST_EXTRA,
+        40552 + TEST_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[

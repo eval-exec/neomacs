@@ -2512,13 +2512,26 @@ enum BytecodeDepthOverflow {
 impl BytecodeDepthOverflow {
     #[inline(always)]
     #[doc(hidden)]
-    pub fn into_flow(self) -> Flow {
+    pub fn into_flow_for_context(self, ctx: &crate::emacs_core::eval::Context) -> Flow {
         match self {
-            Self::Confirmed => signal(
-                LispCondition::Error,
-                vec![Value::string("Lisp nesting exceeds ‘max-lisp-eval-depth’")],
-            ),
+            Self::Confirmed => bytecode_depth_overflow_flow(ctx),
         }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn bytecode_depth_overflow_flow(ctx: &crate::emacs_core::eval::Context) -> Flow {
+    if !ctx.itu.active_frames_is_empty() && ctx.itu.is_current_frame_itu(&ctx.bc_frames) {
+        signal(
+            "excessive-lisp-nesting",
+            vec![Value::fixnum(ctx.depth as i64)],
+        )
+    } else {
+        signal(
+            LispCondition::Error,
+            vec![Value::string("Lisp nesting exceeds ‘max-lisp-eval-depth’")],
+        )
     }
 }
 
@@ -3086,7 +3099,10 @@ impl<'a> Vm<'a> {
     pub fn bytecode_depth_exceeded_published(&mut self) -> Result<(), Flow> {
         match self.check_bytecode_call_depth() {
             Ok(()) => Ok(()),
-            Err(overflow) => Err(self.ctx.finish_lisp_depth_overflow(overflow.into_flow())),
+            Err(overflow) => {
+                let flow = overflow.into_flow_for_context(self.ctx);
+                Err(self.ctx.finish_lisp_depth_overflow(flow))
+            }
         }
     }
 
@@ -3104,7 +3120,8 @@ impl<'a> Vm<'a> {
     ) -> (Flow, PublishedSolePhase) {
         // SAFETY: `cursor` was acquired from `self` and `self.ctx.bc_buf` was not reallocated.
         let published = unsafe { cursor.publish(self) };
-        let flow = self.ctx.finish_lisp_depth_overflow(overflow.into_flow());
+        let flow = overflow.into_flow_for_context(self.ctx);
+        let flow = self.ctx.finish_lisp_depth_overflow(flow);
         (flow, published)
     }
 
@@ -3136,7 +3153,7 @@ impl<'a> Vm<'a> {
     #[doc(hidden)]
     pub fn bytecode_depth_exceeded(&mut self) -> Result<(), Flow> {
         self.check_bytecode_call_depth()
-            .map_err(BytecodeDepthOverflow::into_flow)
+            .map_err(|overflow| overflow.into_flow_for_context(self.ctx))
     }
 
     /// The cached driver keeps its cursor live through this scalar check.
@@ -3705,6 +3722,9 @@ impl<'a> Vm<'a> {
             base: frame_base,
             fun: func_value,
         });
+        if !self.ctx.itu.active_frames_is_empty() {
+            self.ctx.itu.vm_enter_frame(func_value, frame_base);
+        }
         if start_pc >= func.executable_ops().len() || stack.len() > func.max_stack().get() {
             return self.cleanup_bytecode_frame(
                 Err(invalid_bytecode_flow()),
@@ -3797,6 +3817,9 @@ impl<'a> Vm<'a> {
             base: frame_base,
             fun: func_value,
         });
+        if !self.ctx.itu.active_frames_is_empty() {
+            self.ctx.itu.vm_enter_frame(func_value, frame_base);
+        }
         let mut pc: usize = 0;
         let mut handlers = HandlerStack::new();
         let specpdl_base = self.ctx.specpdl.len();
@@ -6228,6 +6251,9 @@ impl<'a> Vm<'a> {
                         // sets `quit-flag` immediately before a call: the callee
                         // must not run.
                         poll_quit!(bc_position);
+                        if !self.ctx.itu.active_frames_is_empty() {
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                        }
                         // GNU `bytecode.c:795-799`: Bcall records its frame and
                         // then tests `debug_on_next_call`.  Only `Bcall` does --
                         // the inline opcodes (`Op::CallBuiltin`/
@@ -7683,6 +7709,9 @@ impl<'a> Vm<'a> {
                         // straight off the stack) and leaves the rest to the
                         // generic by-symbol dispatch.
                         use crate::emacs_core::eval::InlineSubrKind;
+                        if !self.ctx.itu.active_frames_is_empty() {
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                        }
                         let inline = crate::emacs_core::eval::inline_subr(*sym);
                         let result = match inline.kind {
                             // The four read-only fast paths cannot run Lisp.
@@ -9306,10 +9335,7 @@ impl<'a> Vm<'a> {
                 let flow = ctx
                     .pop_bytecode_backtrace_frame_with_result(
                         bt_count,
-                        Err(signal(
-                            "error",
-                            vec![Value::string("Lisp nesting exceeds ‘max-lisp-eval-depth’")],
-                        )),
+                        Err(bytecode_depth_overflow_flow(ctx)),
                     )
                     .expect_err("a rejected callee has no cleanup or result");
                 let flow = ctx.finish_lisp_depth_overflow(flow);
@@ -9784,10 +9810,8 @@ impl<'a> Vm<'a> {
             // cell, so the raised value stays visible through the binding.
             ctx.raise_lisp_eval_depth_floor();
             if ctx.depth > ctx.max_depth {
-                return Err(ctx.finish_lisp_depth_overflow(signal(
-                    "error",
-                    vec![Value::string("Lisp nesting exceeds ‘max-lisp-eval-depth’")],
-                )));
+                let flow = bytecode_depth_overflow_flow(ctx);
+                return Err(ctx.finish_lisp_depth_overflow(flow));
             }
         }
         let result = /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe {
@@ -9919,7 +9943,23 @@ impl<'a> Vm<'a> {
         // Value first: rebuilding `Ok(v)` from the value moves one word, where
         // passing the whole result through moved 16 bytes over the callee's
         // narrow tag and value stores.
-        match Self::call_arith_builtin_on_context(self.ctx, kind, args_start, nargs) {
+        let itu_frame_base = if !self.ctx.itu.active_frames_is_empty() {
+            let fb = self.ctx.bc_frames.last().map(|f| f.base);
+            if let Some(frame_base) = fb {
+                self.ctx.itu.vm_note_arith_slow_site(
+                    &self.ctx.bc_buf,
+                    frame_base,
+                    pc,
+                    args_start,
+                    nargs,
+                );
+            }
+            fb
+        } else {
+            None
+        };
+        let arith_res = match Self::call_arith_builtin_on_context(self.ctx, kind, args_start, nargs)
+        {
             Some(Ok(value)) => Ok(value),
             Some(Err(flow)) => Err(flow),
             // These are static subrs, so this is unreachable in practice; take
@@ -9934,7 +9974,13 @@ impl<'a> Vm<'a> {
                     true,
                 )
             },
+        };
+        if arith_res.is_ok()
+            && let Some(frame_base) = itu_frame_base
+        {
+            self.ctx.itu.vm_clear_inlined_fault(frame_base);
         }
+        arith_res
     }
 
     /// The all-integer answer of an arithmetic opcode's slow arm, if it has
@@ -10730,13 +10776,26 @@ impl<'a> Vm<'a> {
             }
             _ => flow,
         };
+        let itu_frame_base = callers.active().frame_base;
+        if !self.ctx.itu.active_frames_is_empty() {
+            self.ctx.itu.vm_note_cold_fault(
+                &self.ctx.bc_buf,
+                itu_frame_base,
+                pc_local.saturating_sub(1),
+            );
+        }
         let resume = {
             let func = callers.active().function.code();
             let aux = aux_stack.current_mut();
             self.resume_nonlocal(func, pc_local, &mut aux.handlers, &mut aux.bind_stack, flow)
         };
         match resume {
-            Ok(()) => ResumeFlowOutcome::ResumeOp,
+            Ok(()) => {
+                if !self.ctx.itu.active_frames_is_empty() {
+                    self.ctx.itu.vm_clear_inlined_fault(itu_frame_base);
+                }
+                ResumeFlowOutcome::ResumeOp
+            }
             Err(flow) => {
                 callers
                     .active_mut()

@@ -2385,6 +2385,7 @@ impl Context {
             redisplay_prepare_fn: None,
             font_driver: None,
             no_safe_handled_frame: None,
+            itu: Box::new(super::itu::ItuState::new()),
             gstring_shape_cache: world.global.gstring_shape_cache,
             display_idle_maintenance_fn: None,
             scroll_preview_fn: None,

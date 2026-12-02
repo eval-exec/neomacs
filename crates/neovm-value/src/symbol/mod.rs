@@ -511,6 +511,26 @@ impl LispBufferLocalValue {
 /// the OLD epoch and rescans.
 static BLV_ALIST_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Monotonic epoch bumped whenever any symbol flips `declared_special`
+/// (`defvar`, `make-variable-buffer-local`, `make_special`, `make_non_special`).
+/// Used by ITU (`NEOVM_ITU`) to invalidate compiled lexical bodies whose
+/// previously-lexical variables become dynamically scoped.
+static SPECIAL_VAR_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Current special-variable declaration epoch (see [`SPECIAL_VAR_EPOCH`]).
+#[inline]
+#[doc(hidden)]
+pub fn special_var_epoch() -> u64 {
+    SPECIAL_VAR_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Record a change in a symbol's `declared_special` flag.
+#[inline]
+#[doc(hidden)]
+pub(crate) fn note_special_var_epoch_mutation() {
+    SPECIAL_VAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Current structural epoch (see [`BLV_ALIST_EPOCH`]).
 #[inline]
 #[doc(hidden)]

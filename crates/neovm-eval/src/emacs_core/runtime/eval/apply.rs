@@ -4711,6 +4711,11 @@ impl Context {
             }
             CallableRoot::Witnessed(_) => {}
         }
+        if self.itu.engaged()
+            && let Some(result) = self.itu_try_call_lambda(func_value, arglist, body, env, &args)
+        {
+            return self.unwind_call_root(root, root_count, result);
+        }
         // A lexical closure, in GNU `funcall_lambda`'s shape: the formals
         // are consed onto the captured environment in a local, which is then
         // installed with one `LexicalEnv` entry (GNU's one `specbind` of
@@ -4790,6 +4795,12 @@ impl Context {
                 CallableRoot::Witnessed(RootedCallable::from_bc_span(self, first_arg - 1, func));
             return self.apply_lambda(root, func, args);
         };
+        if self.itu.engaged()
+            && let Some(result) =
+                self.itu_try_call_from_bc_stack(func, arglist, body, env, first_arg, nargs)
+        {
+            return result;
+        }
         let new_env = bind_lexical_formals(
             env,
             func,

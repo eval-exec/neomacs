@@ -260,11 +260,15 @@ fn cdr_safe_value(val: &Value) -> Value {
 #[inline(always)]
 #[doc(hidden)]
 pub fn builtin_setcar_2(
-    _eval: &mut super::eval::Context,
+    eval: &mut super::eval::Context,
     cons: Value,
     new_car: Value,
 ) -> EvalResult {
-    builtin_setcar_values(cons, new_car)
+    let res = builtin_setcar_values(cons, new_car);
+    if res.is_ok() {
+        eval.itu_on_cons_mutated(cons);
+    }
+    res
 }
 
 #[inline(never)]
@@ -283,11 +287,15 @@ pub(crate) fn builtin_setcar_values(cons: Value, new_car: Value) -> EvalResult {
 #[inline(always)]
 #[doc(hidden)]
 pub fn builtin_setcdr_2(
-    _eval: &mut super::eval::Context,
+    eval: &mut super::eval::Context,
     cons: Value,
     new_cdr: Value,
 ) -> EvalResult {
-    builtin_setcdr_values(cons, new_cdr)
+    let res = builtin_setcdr_values(cons, new_cdr);
+    if res.is_ok() {
+        eval.itu_on_cons_mutated(cons);
+    }
+    res
 }
 
 #[inline(never)]

@@ -4,6 +4,7 @@ mod advanced;
 mod basic;
 mod capture_patterns;
 mod cconv_memo;
+mod itu;
 mod lexical_comprehensive;
 mod make_closure_instance;
 mod slot_identity;

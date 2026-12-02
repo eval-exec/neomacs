@@ -902,7 +902,10 @@ impl LispSymbol {
     #[inline]
     #[doc(hidden)]
     pub fn set_declared_special(&mut self, v: bool) {
-        self.flags.set_declared_special(v);
+        if self.flags.declared_special() != v {
+            self.flags.set_declared_special(v);
+            super::note_special_var_epoch_mutation();
+        }
     }
 
     /// See `SymbolFlags::RUNTIME_PROJECTED_BIT`.

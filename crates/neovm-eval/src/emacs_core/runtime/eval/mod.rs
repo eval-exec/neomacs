@@ -4095,6 +4095,10 @@ pub struct Context {
     /// callback. This does not advance `accepted_serial` and does not publish
     /// glyphs. Appended last so every earlier offset stays put.
     no_safe_handled_frame: Option<neovm_value::display_vocab::FrameId>,
+    /// Interpreted-Function Tier-Up (`NEOVM_ITU`, ITU-2): hidden-bytecode
+    /// side-table cache, live mutation guard, and lazy backtrace reconstruction
+    /// state. Boxed (8 bytes) and appended last so every earlier offset stays put.
+    pub(crate) itu: Box<itu::ItuState>,
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.
@@ -7760,6 +7764,7 @@ mod cconv_shape;
 mod cconv_trust;
 pub(crate) use apply::{CallableRoot, RootedCallable};
 pub(crate) use cconv_memo::note_function_epoch_move;
+mod itu;
 mod tier_i;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -7770,6 +7775,8 @@ pub(crate) use cconv_memo::{
 };
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use cconv_memo::{parse_cconv_fast_knob, parse_cconv_memo_knob};
+#[cfg(any(test, feature = "test-support"))]
+pub use itu::{ItuMode, ItuStats, ItuTrigger, parse_itu_knob, parse_itu_trigger_knob};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
