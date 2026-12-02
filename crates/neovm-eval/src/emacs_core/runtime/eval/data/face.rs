@@ -1251,11 +1251,18 @@ impl Face {
                     // cons, a bitmap file name, or a symbol. Realized to a
                     // `StipplePattern` in the layout bridge, mirroring GNU's
                     // `LFACE_STIPPLE_INDEX`.
-                    face.stipple = if val.is_nil() || val.is_bare_symbol_named("nil") {
-                        None
-                    } else {
-                        Some(*val)
-                    };
+                    //
+                    // GNU `merge_face_ref`, QCstipple arm (src/xfaces.c:2934-2941),
+                    // stores the value only when it is nil or `bitmap-spec-p`.
+                    // Anything else sets `err`, which logs "Invalid face
+                    // attribute" and leaves the attribute unspecified: an inline
+                    // plist ignores a bad `:stipple`, and `signal_error` is
+                    // reserved for `internal-set-lisp-face-attribute`.
+                    if val.is_nil() || val.is_bare_symbol_named("nil") {
+                        face.stipple = None;
+                    } else if crate::emacs_core::builtins::bitmap_spec_p(*val) {
+                        face.stipple = Some(*val);
+                    }
                 }
                 _ => {}
             }

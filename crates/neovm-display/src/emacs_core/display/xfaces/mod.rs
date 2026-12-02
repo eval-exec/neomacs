@@ -177,7 +177,15 @@ pub fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
         match attr {
             LFaceAttr::Foreground | LFaceAttr::Background | LFaceAttr::DistantForeground
                 if value.is_nil() => {}
-            LFaceAttr::Stipple | LFaceAttr::Font | LFaceAttr::Inherit | LFaceAttr::Fontset => {}
+            // GNU `merge_face_ref`, QCstipple arm (src/xfaces.c:2934-2941):
+            // nil or a `bitmap-spec-p` value is stored, anything else is
+            // ignored (the attribute stays `unspecified`).
+            LFaceAttr::Stipple => {
+                if value.is_nil() || neovm_eval::emacs_core::builtins::bitmap_spec_p(value) {
+                    attrs[slot] = value;
+                }
+            }
+            LFaceAttr::Font | LFaceAttr::Inherit | LFaceAttr::Fontset => {}
             LFaceAttr::Box if value.is_t() => attrs[slot] = Value::fixnum(1),
             _ => attrs[slot] = value,
         }
@@ -3948,6 +3956,20 @@ fn normalize_face_attr_for_set_with_eval(
                 return Err(signal(
                     "error",
                     vec![Value::string("Invalid face box"), normalized],
+                ));
+            }
+        }
+        ":stipple" => {
+            // GNU `internal-set-lisp-face-attribute`, QCstipple arm
+            // (src/xfaces.c:3612-3624): nil or a `bitmap-spec-p` value.
+            // `signal_error` spreads a proper-list value into the data.
+            if !is_reset_like
+                && !normalized.is_nil()
+                && !neovm_eval::emacs_core::builtins::bitmap_spec_p(normalized)
+            {
+                return Err(neovm_value::error::signal_error_with_arg(
+                    "Invalid stipple attribute",
+                    normalized,
                 ));
             }
         }

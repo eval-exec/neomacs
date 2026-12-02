@@ -8392,21 +8392,24 @@ impl FaceResolver {
     fn realize_stipple(&self, face: &NeoFace) -> Option<neomacs_display_protocol::StipplePattern> {
         let spec = face.stipple.as_ref()?;
         // Inline `(WIDTH HEIGHT DATA)` bitmap spec (what `indent-bars` emits).
-        if let Some(items) = list_to_vec(spec) {
-            if items.len() == 3
-                && let Some(w) = items[0].as_fixnum()
-                && let Some(h) = items[1].as_fixnum()
-                && let Some(data) = items[2].as_lisp_string()
-                && w > 0
-                && h > 0
-            {
-                return Some(neomacs_display_protocol::StipplePattern {
-                    width: w as u32,
-                    height: h as u32,
-                    bits: data.as_bytes().to_vec(),
-                });
+        // GNU `load_pixmap` (src/xfaces.c:872-896) first checks `bitmap-spec-p`
+        // and then reads only the first three elements with `Fcar`/`Fcdr`, so a
+        // spec such as `(8 2 "ab" extra)` or `(8 2 "ab" . 7)` renders its
+        // pattern, and one whose DATA is too short for its size does not.
+        if spec.is_cons() {
+            if !neovm_core::emacs_core::builtins::bitmap_spec_p(*spec) {
+                return None;
             }
-            return None;
+            let width = spec.cons_car().as_fixnum()?;
+            let rest = spec.cons_cdr();
+            let height = rest.cons_car().as_fixnum()?;
+            let data = rest.cons_cdr().cons_car();
+            let data = data.as_lisp_string()?;
+            return Some(neomacs_display_protocol::StipplePattern {
+                width: u32::try_from(width).ok()?,
+                height: u32::try_from(height).ok()?,
+                bits: data.as_bytes().to_vec(),
+            });
         }
         // A named built-in bitmap (`gray`/`gray1`/`gray3`/...) or an XBM file.
         if let Some(name) = spec.as_utf8_str() {

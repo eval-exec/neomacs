@@ -400,6 +400,54 @@ fn face_from_plist_stores_stipple_spec() {
 }
 
 #[test]
+fn face_from_plist_keeps_valid_stipple_and_ignores_invalid_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    // GNU `merge_face_ref`, QCstipple arm (src/xfaces.c:2934-2941): the value
+    // is stored only when it is nil or `bitmap-spec-p`; anything else leaves
+    // the attribute unspecified, without a signal.  `bitmap-spec-p` ignores
+    // the elements after DATA, so those specs are kept whole.
+    let stipple =
+        |spec: Value| Face::from_plist("test", &[Value::keyword("stipple"), spec]).stipple;
+    let bits = |s: &str| Value::string(s);
+    let spec = |w: i64, h: i64, data: &str, tail: Option<Value>| {
+        let mut items = vec![Value::fixnum(w), Value::fixnum(h), bits(data)];
+        if let Some(tail) = tail {
+            items.push(tail);
+        }
+        Value::list(items)
+    };
+
+    assert!(stipple(spec(8, 2, "AB", None)).is_some());
+    let with_tail = stipple(spec(8, 2, "AB", Some(Value::symbol("extra"))))
+        .expect("a spec with a trailing element is a valid bitmap spec");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&with_tail).map(|v| v.len()),
+        Some(4)
+    );
+    let dotted = Value::cons(
+        Value::fixnum(8),
+        Value::cons(Value::fixnum(2), Value::cons(bits("AB"), Value::fixnum(7))),
+    );
+    assert!(
+        stipple(dotted).is_some(),
+        "an improper tail after DATA is ignored"
+    );
+    assert!(
+        stipple(Value::string("gray3")).is_some(),
+        "a string is a file name"
+    );
+
+    assert!(
+        stipple(spec(8, 4, "AB", None)).is_none(),
+        "DATA too short for HEIGHT rows"
+    );
+    assert!(stipple(spec(0, 2, "AB", None)).is_none());
+    assert!(stipple(Value::symbol("qux")).is_none());
+    assert!(stipple(Value::fixnum(5)).is_none());
+    assert!(stipple(Value::cons(Value::fixnum(8), Value::fixnum(2))).is_none());
+}
+
+#[test]
 fn face_from_plist_accepts_source_style_keywords() {
     crate::test_utils::init_test_tracing();
     let plist = vec![

@@ -5120,6 +5120,39 @@ fn byte_position_and_clear_bitmap_semantics() {
     }
 }
 
+#[test]
+fn bitmap_spec_p_accepts_file_names_and_large_enough_bitmaps() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+
+    // GNU `Fbitmap_spec_p` (src/xfaces.c:812-859): any string is a file
+    // name.  A list needs WIDTH and HEIGHT fixnums in 1..INT_MAX and a DATA
+    // string whose SBYTES hold HEIGHT rows of (WIDTH + 7) / 8 bytes; later
+    // elements are ignored.  `(string #xe9)` and a multibyte raw byte are one
+    // character in two bytes.
+    let rendered = format_eval_result(&eval.eval_str(
+        r#"(list (bitmap-spec-p "gray3") (bitmap-spec-p "") (bitmap-spec-p nil)
+                 (bitmap-spec-p 'gray3) (bitmap-spec-p 1)
+                 (bitmap-spec-p '(8 2 "ab")) (bitmap-spec-p '(8 2 "a"))
+                 (bitmap-spec-p '(8 2 "abc")) (bitmap-spec-p '(9 1 "ab"))
+                 (bitmap-spec-p '(9 1 "a")) (bitmap-spec-p '(16 1 "ab"))
+                 (bitmap-spec-p (list 8 2 (string #xe9)))
+                 (bitmap-spec-p (list 8 2 (string-to-multibyte (unibyte-string 255))))
+                 (bitmap-spec-p (list 8 2 (unibyte-string 0 255)))
+                 (bitmap-spec-p '(0 1 "a")) (bitmap-spec-p '(8 0 "a"))
+                 (bitmap-spec-p '(-8 2 "ab")) (bitmap-spec-p '(8.0 2 "ab"))
+                 (bitmap-spec-p (list (expt 2 70) 1 "a"))
+                 (bitmap-spec-p '(8 2 [1 2]))
+                 (bitmap-spec-p (list 8 2 (make-bool-vector 16 t)))
+                 (bitmap-spec-p '(8 2 "ab" extra)) (bitmap-spec-p '(8 2))
+                 (bitmap-spec-p '(8 2 . "ab")) (bitmap-spec-p '(8 . 2)))"#,
+    ));
+    assert_eq!(
+        rendered,
+        "OK (t t nil nil nil t nil t t nil t t t t nil nil nil nil nil nil nil t nil nil nil)"
+    );
+}
+
 /// `buffer-enable-undo' only.  Its partner `buffer-disable-undo' used to be
 /// asserted here too, on the same bare `Context', but GNU has no C version of
 /// it -- `buffer-enable-undo' is `DEFUN ("buffer-enable-undo", ...)' at
