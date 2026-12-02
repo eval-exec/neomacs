@@ -1372,15 +1372,18 @@ pub(super) fn complete_parallel_owner_retirement<'era>(
     };
     drop(retire_world);
 
+    // Deterministically drop this OS thread's TLS `ObservationWorld` clone
+    // UNDER the final ticket (the clone's `Rc` strong count is non-atomic and
+    // the next ticket holder's reattach swaps the same block: ThreadSanitizer
+    // caught the clear after the give-back racing `swap_carried`), and before
+    // publishing exit so `era.finish()` -> `ReturnedEraEnd::from_transfer`
+    // never races OS thread TLS teardown. `local` is the witness.
+    super::serial_park::clear_thread_observations_under_ticket(&local);
+
     // G5 Step 3b: return the final serial ticket so the keeper can leave the
     // stop and process `KeeperMsg::Exit` + `Mutator::retire_rooted`.
     give_back(seat, local, &mut port);
     guard.disarm();
-
-    // Deterministically drop this OS thread's TLS `ObservationWorld` clone
-    // before publishing exit so `era.finish()` -> `ReturnedEraEnd::from_transfer`
-    // never races OS thread TLS teardown.
-    super::super::green::clear_current_thread_observations();
 
     // G5 Step 4: send `KeeperMsg::Exit` (shrinks `Driver::owners`) and retire
     // the `Mutator` from the collector.

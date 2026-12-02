@@ -632,6 +632,87 @@ fn p4s1b_row_i_depth_limit_matches_main_and_deep_legal_recursion_returns() {
     ctx.green_teardown();
 }
 
+/// Retirement interleaved with another owner's tickets (gcfix's
+/// ThreadSanitizer find, 2026-12-02: `complete_parallel_owner_retirement`
+/// cleared this thread's `ObservationWorld` clone AFTER giving its final
+/// ticket back, racing the next ticket holder's reattach). Three owners
+/// finish and retire while a fourth takes a ticket per iteration (`expt`
+/// escapes), so every retirement overlaps a reattach; the values are Main's.
+/// Under ThreadSanitizer this row is the stimulus; without it, it is the
+/// ordering row (the fix makes the misorder a compile error).
+#[test]
+fn p4s2_race_owner_retirement_overlaps_another_owners_tickets() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ticketing (neomacs-make-parallel-thread (p4-thunk 'p4-loop-expt 3000) \"p4s2-race-t\"))
+                (retiring (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 2000) \"p4s2-race-r\"))
+                                  '(1 2 3))))
+           (list (mapcar #'thread-join retiring) (thread-join ticketing)))",
+    );
+    assert_eq!(out, "((250008 250008 250008) 3000)");
+    ctx.green_teardown();
+}
+
+/// The two bootstrap refusals of `run_parallel_opt_in_owner`
+/// (`OwnerSerialState::new`, then `begin`), reached through the test-only
+/// fault: the refused Context (or state) and the thread's observations clone
+/// die under the ticket, inside the releasing give-back, while another owner
+/// takes a ticket per iteration. The faulted owner exits (its thread is no
+/// longer live), the fault is consumed exactly once, and the era is healthy
+/// afterwards: a normal owner runs and equals Main. The ordering itself is a
+/// compile-time property of `give_back_initial_seat_releasing`; under
+/// ThreadSanitizer this row is its stimulus.
+#[test]
+fn p4s2_race_bootstrap_refusals_release_the_context_under_the_ticket() {
+    use crate::emacs_core::eval::parallel_entry::live_admission::{
+        OwnerBootstrapFault, arm_owner_bootstrap_fault_for_test,
+        owner_bootstrap_fault_armed_for_test,
+    };
+    let mut ctx = with_prelude();
+    // The fault is taken by the next owner THREAD to start; owner threads
+    // are spawned by the keeper after `neomacs-make-parallel-thread`
+    // returns (FIFO), so a full owner round trip after creating the
+    // ticketing owner guarantees its thread has started before the fault is
+    // armed (the first draft of this row faulted the ticketing owner).
+    let started = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-ticketing (neomacs-make-parallel-thread (p4-thunk 'p4-loop-expt 4000) \"p4s2-race-t\"))
+                (p4-run 'p4-loop-rem 1))",
+    );
+    assert_eq!(started, "(0 t)");
+    for fault in [
+        OwnerBootstrapFault::RefuseState,
+        OwnerBootstrapFault::RefuseBegin,
+    ] {
+        arm_owner_bootstrap_fault_for_test(fault);
+        // The faulted owner unregisters (`Wait::Exited`, joiners woken), so
+        // the join returns. Neither refusal arm completes the Lisp thread
+        // object (`finish_make_thread_result` never runs on a bootstrap
+        // refusal: the owner has no result to record), so `thread-live-p`
+        // is not asserted here; it is reported in the READY as a gap of
+        // these arms, which no production input reaches.
+        let out = eval_printed(
+            &mut ctx,
+            "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 10) \"p4s2-race-f\")))
+               (list (condition-case e (thread-join th) (error (list 'join-error e)))
+                     (thread-live-p th)))",
+        );
+        assert!(out.starts_with('('), "{fault:?}: the join returned: {out}");
+        assert!(
+            !owner_bootstrap_fault_armed_for_test(),
+            "{fault:?}: the faulted owner took the fault"
+        );
+        eprintln!("{fault:?}: (join-result live-p) = {out}");
+    }
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-rem 2000) (thread-join p4-ticketing))",
+    );
+    assert_eq!(out, "((250008 t) 4000)");
+    ctx.green_teardown();
+}
+
 /// Row (g): an owner in a turn-free `(while t)` loop is interrupted at its
 /// next poll by `thread-signal` from Main; the join reports the error.
 #[test]

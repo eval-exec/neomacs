@@ -896,7 +896,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                     retire_mutator_rooted(mutator).expect("retire mutator");
                     drop(state);
                     drop(owner_wh);
-                    crate::emacs_core::eval::green::clear_current_thread_observations();
+                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     owner_ctl.unregister();
                 });
 
@@ -914,7 +914,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
         .expect("open_era");
     assert!(control.wait_all_parallel_participants_exited(Duration::from_secs(5)));
     ctx.with_green_runtime(|rt| rt.carried.borrow_mut().reset_observations_to_placeholder());
-    crate::emacs_core::eval::green::clear_current_thread_observations();
+    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
     if let Some(gp) = control.take_era_port_for_exit() {
         gp.exit();
     }
@@ -1063,7 +1063,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                     retire_mutator_rooted(mutator).expect("retire mutator");
                     drop(state);
                     drop(owner_wh);
-                    crate::emacs_core::eval::green::clear_current_thread_observations();
+                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     let _ = owner_done_tx.send(());
                 });
 
@@ -1083,7 +1083,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
         .recv_timeout(Duration::from_secs(5))
         .expect("owner finished collect-only assertions");
     ctx.with_green_runtime(|rt| rt.carried.borrow_mut().reset_observations_to_placeholder());
-    crate::emacs_core::eval::green::clear_current_thread_observations();
+    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
     if let Some(gp) = control.take_era_port_for_exit() {
         gp.exit();
     }

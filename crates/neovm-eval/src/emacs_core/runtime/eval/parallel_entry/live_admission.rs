@@ -23,7 +23,7 @@
 
 use super::super::Context;
 use super::super::green::{
-    Control, Lifecycle, SignalHint, ThreadKey, clear_current_thread_observations,
+    Control, Lifecycle, SignalHint, ThreadKey, clear_current_thread_observations_without_ticket,
     restore_current_thread_observations, stash_current_thread_observations,
 };
 use super::super::world::{
@@ -36,7 +36,10 @@ use super::owned_source::{
     EraGraceStats, EraGraceStatsSnapshot, KeeperEra, KeeperStartNotice, PreparedEraStart,
     ReturnedEraEnd, keeper_serve,
 };
-use super::serial_park::{KeeperPort, LiveSerial, PortRefusal, SerialHome, receive_initial_seat};
+use super::serial_park::{
+    KeeperPort, LiveSerial, PortRefusal, SerialHome, give_back_initial_seat_releasing,
+    receive_initial_seat,
+};
 use super::serial_ticket::LocalSerialOwner;
 use super::serial_turn::OwnerSerialState;
 use super::source_jit_backend::{self, SourceJitBackend};
@@ -1197,6 +1200,49 @@ fn standalone_serial_activate(
     Ok(())
 }
 
+/// Test-only stimulus for the two bootstrap refusals of
+/// [`run_parallel_opt_in_owner`] (`OwnerSerialState::new`, `begin`), which
+/// no production input reaches: the NEXT owner thread to start takes the
+/// armed fault once and runs the refusal arm with a refusal of the real
+/// type. The rows drive another owner's tickets through that exit, under
+/// ThreadSanitizer, so the arm's release order is exercised, not read.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerBootstrapFault {
+    None,
+    /// `OwnerSerialState::new` refuses (the initial detach): the Context
+    /// spawned under the seat must die under the ticket.
+    RefuseState,
+    /// `state.begin(local)` refuses: the state (its detached Context) must
+    /// die under the ticket.
+    RefuseBegin,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static OWNER_BOOTSTRAP_FAULT_FOR_TEST: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+/// Arm `fault` for the next owner thread that starts.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn arm_owner_bootstrap_fault_for_test(fault: OwnerBootstrapFault) {
+    OWNER_BOOTSTRAP_FAULT_FOR_TEST.store(fault as u8, Ordering::SeqCst);
+}
+
+/// Whether a fault is still armed (none was taken).
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn owner_bootstrap_fault_armed_for_test() -> bool {
+    OWNER_BOOTSTRAP_FAULT_FOR_TEST.load(Ordering::SeqCst) != 0
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn take_owner_bootstrap_fault_for_test() -> OwnerBootstrapFault {
+    match OWNER_BOOTSTRAP_FAULT_FOR_TEST.swap(0, Ordering::SeqCst) {
+        1 => OwnerBootstrapFault::RefuseState,
+        2 => OwnerBootstrapFault::RefuseBegin,
+        _ => OwnerBootstrapFault::None,
+    }
+}
+
 /// Opt-in parallel owner OS-thread entry point (`E6-P.4` Seam 3).
 ///
 /// Runs inside the keeper's `std::thread::scope` so `MutatorPermit<'era>` and
@@ -1221,6 +1267,8 @@ fn run_parallel_opt_in_owner<'era>(
     let thread_key = owner.key();
     let control = Arc::clone(owner.control());
     let signal_hint = owner.signal_hint().clone();
+    #[cfg(any(test, feature = "test-support"))]
+    let bootstrap_fault = take_owner_bootstrap_fault_for_test();
     let wake_inbox = inbox.clone();
     let mutator = activate_owner_permit(permit, home, &wake_inbox);
     let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners);
@@ -1234,7 +1282,9 @@ fn run_parallel_opt_in_owner<'era>(
                 let mutator = port.exit();
                 let _ = retire_owner_mutator(mutator, &wake_inbox);
                 drop(wake_inbox);
-                clear_current_thread_observations();
+                // No Context was created on this OS thread: the carrier is
+                // the fresh placeholder, nothing World-shared is dropped.
+                clear_current_thread_observations_without_ticket();
                 owner.unregister();
                 return;
             }
@@ -1247,7 +1297,8 @@ fn run_parallel_opt_in_owner<'era>(
                 let mutator = port.exit();
                 let _ = retire_owner_mutator(mutator, &wake_inbox);
                 drop(wake_inbox);
-                clear_current_thread_observations();
+                // As above: no Context yet, the carrier is the placeholder.
+                clear_current_thread_observations_without_ticket();
                 owner.unregister();
                 return;
             }
@@ -1266,22 +1317,61 @@ fn run_parallel_opt_in_owner<'era>(
     {
         let _ = ctx.edit.buffers.switch_current_unrecorded(buf);
     }
-    let mut state = match OwnerSerialState::new(home.owner, Box::new(ctx)) {
+    #[cfg(any(test, feature = "test-support"))]
+    let constructed = if bootstrap_fault == OwnerBootstrapFault::RefuseState {
+        Err((
+            Box::new(ctx),
+            super::serial_detach::HostRefusal::NotInstalled,
+        ))
+    } else {
+        OwnerSerialState::new(home.owner, Box::new(ctx))
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    let constructed = OwnerSerialState::new(home.owner, Box::new(ctx));
+    let mut state = match constructed {
         Ok(state) => state,
-        Err((_ctx, _refusal)) => {
-            // Fall back to clean port exit without leaking the ticket.
-            super::serial_park::give_back_initial_seat(seat, local, guard, &mut port);
+        Err((mut ctx, _refusal)) => {
+            // Fall back to a clean port exit without leaking the ticket. A
+            // refused initial detach returned before `stow_serial_world_state`
+            // ran, so this thread still holds the World carriers: put them
+            // back (the keeper's A-1 proof at its next lend requires them
+            // Stowed; the fault-injected row found this arm dropping them
+            // with the Context). Then the Context, which owns an
+            // `ObservationWorld` clone, dies and the thread's carrier is
+            // cleared UNDER the ticket, inside the give-back (a named `_ctx`
+            // that dropped at the end of this block, after the give-back,
+            // was the race).
+            ctx.stow_serial_world_state();
+            give_back_initial_seat_releasing(seat, local, guard, &mut port, ctx);
             let mutator = port.exit();
             let _ = retire_owner_mutator(mutator, &wake_inbox);
             drop(wake_inbox);
-            clear_current_thread_observations();
             owner.unregister();
             return;
         }
     };
 
-    let finished = match state.begin(local) {
+    // The seat and guard are moved into the live turn on success; on a
+    // refused `begin` they are returned with `state` (the Context) and the
+    // thread's carrier under the ticket, after the match has released its
+    // borrow of `state`.
+    let mut seat_guard = Some((seat, guard));
+    let mut refused_local: Option<LocalSerialOwner> = None;
+    #[cfg(any(test, feature = "test-support"))]
+    let refuse_begin = bootstrap_fault == OwnerBootstrapFault::RefuseBegin;
+    #[cfg(not(any(test, feature = "test-support")))]
+    let refuse_begin = false;
+    // The scrutinee is a temporary: its borrow of `state` ends with the
+    // match, so the refused arm below can move `state` into the give-back.
+    let finished = match (if refuse_begin {
+        Err((local, super::serial_turn::TurnRefusal::WrongOwner))
+    } else {
+        state.begin(local)
+    }) {
         Ok(turn) => {
+            let (seat, guard) = seat_guard
+                .take()
+                .expect("the seat and guard are untouched before begin");
             let mut live = LiveSerial::from_parts(turn, seat, guard, home);
             let exit_kind =
                 live.with_rebind_frame(&mut port, standalone_serial_activate, |ev, frame| {
@@ -1311,7 +1401,7 @@ fn run_parallel_opt_in_owner<'era>(
             ))
         }
         Err((local, _refusal)) => {
-            super::serial_park::give_back_initial_seat(seat, local, guard, &mut port);
+            refused_local = Some(local);
             None
         }
     };
@@ -1323,12 +1413,18 @@ fn run_parallel_opt_in_owner<'era>(
         drop(wake_inbox);
         drop(world_handle);
     } else {
+        // `begin` refused: `state` (the Context and its `ObservationWorld`
+        // clone) dies and the thread's carrier is cleared UNDER the ticket,
+        // inside the give-back; only then does the port exit.
+        let (seat, guard) = seat_guard
+            .take()
+            .expect("a refused begin leaves the seat and guard untouched");
+        let local = refused_local.expect("a refused begin hands the ticket owner back");
+        give_back_initial_seat_releasing(seat, local, guard, &mut port, state);
         let mutator = port.exit();
         let _ = retire_owner_mutator(mutator, &wake_inbox);
         drop(wake_inbox);
-        drop(state);
         drop(world_handle);
-        clear_current_thread_observations();
         owner.unregister();
     }
 }
@@ -1693,7 +1789,10 @@ impl Context {
         self.with_green_runtime(|rt| {
             rt.carried.borrow_mut().reset_observations_to_placeholder();
         });
-        clear_current_thread_observations();
+        // Every owner has exited (`wait_all_parallel_participants_exited`
+        // above) and the keeper reads `RefOwners` only after `group_port.exit()`
+        // below: no other thread can touch the clone, so no ticket is needed.
+        clear_current_thread_observations_without_ticket();
 
         if let Some(group_port) = control.take_era_port_for_exit() {
             group_port.exit();

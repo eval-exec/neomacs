@@ -262,10 +262,21 @@ pub(crate) fn restore_current_thread_observations(mut saved: Box<dyn Any>) {
 }
 
 /// Replace the current OS thread's `CarrierId::Observations` state with a fresh
-/// placeholder and drop the displaced value (`E6-P.4`, preserving the N13 seal).
+/// placeholder and drop the displaced value (`E6-P.4`, preserving the N13 seal)
+/// WITHOUT a serial ticket. The displaced value is this thread's clone of the
+/// World's `ObservationWorld(Rc<WorldObservations>)`, whose strong count and
+/// `observe_scopes` are non-atomic: dropping it while another owner holds the
+/// ticket and reattaches (`unstow_serial_world_state -> swap_carried`) is a
+/// data race on that block (found by ThreadSanitizer, 2026-12-02). So this
+/// is for exactly two situations: an OS thread that never created a Context
+/// (its carrier is still the fresh placeholder, nothing World-shared is
+/// dropped) and Main's era teardown after every owner has exited. An owner
+/// that held a ticket clears through
+/// `parallel_entry::serial_park::clear_thread_observations_under_ticket`,
+/// which needs the ticket owner as its witness.
 #[cold]
 #[inline(never)]
-pub(crate) fn clear_current_thread_observations() {
+pub(crate) fn clear_current_thread_observations_without_ticket() {
     drop(stash_current_thread_observations());
 }
 

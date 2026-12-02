@@ -399,14 +399,38 @@ pub(crate) fn receive_initial_seat<P: KeeperPort, A>(
     receive(home, grant, guard, port, activate)
 }
 
+/// Drop this OS thread's clone of the World's observations while the ticket
+/// is still held. `local` is the witness: `give_back` consumes it, so a
+/// clear written after the give-back does not compile. The clone's `Rc`
+/// strong count and `observe_scopes` are non-atomic and shared by every
+/// owner's Context; the next ticket holder's `reattach_serial_owner ->
+/// unstow_serial_world_state -> swap_carried` touches the same block, so the
+/// drop must be inside this owner's exclusive interval (ThreadSanitizer,
+/// 2026-12-02: `complete_parallel_owner_retirement` cleared after its
+/// give-back and raced the next owner's reattach).
+#[cold]
+#[inline(never)]
+pub(crate) fn clear_thread_observations_under_ticket(_held: &LocalSerialOwner) {
+    super::super::green::clear_current_thread_observations_without_ticket();
+}
+
 /// Return an initially received `SerialDestination` cleanly when opt-in owner
-/// bootstrap fails before entering [`LiveSerial`].
-pub(crate) fn give_back_initial_seat<P: KeeperPort>(
+/// bootstrap fails before entering [`LiveSerial`], after everything
+/// World-shared this OS thread still holds has died under the ticket:
+/// `dying` (the `Context` or `OwnerSerialState` the failed step left behind,
+/// which owns an `ObservationWorld` clone) is dropped first, then the
+/// thread's observation carrier is cleared, then the ticket goes back. The
+/// value must be moved in: a binding that outlives the give-back is the shape
+/// the sanitizer caught twice.
+pub(crate) fn give_back_initial_seat_releasing<P: KeeperPort, T>(
     seat: SerialDestination,
     local: LocalSerialOwner,
     guard: P::LendGuard,
     port: &mut P,
+    dying: T,
 ) {
+    drop(dying);
+    clear_thread_observations_under_ticket(&local);
     give_back(seat, local, port);
     guard.disarm();
 }

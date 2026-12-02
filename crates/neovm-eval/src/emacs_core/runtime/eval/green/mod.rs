@@ -37,8 +37,8 @@ pub use api::{green_make_thread, green_world, host_service_turn_active_here};
 pub(crate) use bootstrap::debug_assert_native_tables_open;
 pub(crate) use bootstrap::{GreenBootstrap, SavedNativeTables};
 pub(crate) use carried::{
-    SourceWorldCarriers, clear_current_thread_observations, restore_current_thread_observations,
-    stash_current_thread_observations,
+    SourceWorldCarriers, clear_current_thread_observations_without_ticket,
+    restore_current_thread_observations, stash_current_thread_observations,
 };
 pub(crate) use host_service::HostRequestKey;
 pub(crate) use root_registry::retire_transfer_publication_on_main;
