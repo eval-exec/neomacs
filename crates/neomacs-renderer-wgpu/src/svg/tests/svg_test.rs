@@ -53,11 +53,11 @@ const REPLY_SVG: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?
 /// backgroundless SVG whose path has the default black fill must still
 /// be painted over the face background, like GNU's wrapper rect does
 /// (src/image.c:12344).  `:mask heuristic` samples the four corners as
-/// its background color: without the injected rect the corners are
+/// its background color: without this background the corners are
 /// transparent black, the mask classifies the black path as background,
 /// and the whole icon vanishes.
 #[test]
-fn face_background_rect_keeps_default_black_paths_masked_against_face_bg() {
+fn face_background_keeps_default_black_paths_masked_against_face_bg() {
     let colors = ImageColorContext::from_pixels(0x1885f3, 0x333333);
     let decoded = decode(
         REPLY_SVG.as_bytes(),
@@ -104,4 +104,42 @@ fn face_background_rect_keeps_default_black_paths_masked_against_face_bg() {
         black_opaque > 0,
         "the default-black path must survive as opaque pixels"
     );
+}
+
+#[test]
+fn negative_viewbox_does_not_limit_the_output_background() {
+    use neomacs_display_protocol::ImageBackgroundPolicy;
+
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"
+        viewBox="-10 -5 20 10"><rect x="-2" y="-2" width="4" height="4"
+        fill="currentColor"/></svg>"#;
+    let colors = ImageColorContext::from_pixels(0x242521, 0xfcf7ef);
+    for (policy, background) in [
+        (ImageBackgroundPolicy::FaceColor, [252, 247, 239, 255]),
+        (ImageBackgroundPolicy::Transparent, [0, 0, 0, 0]),
+    ] {
+        let decoded = decode(
+            svg,
+            ImageSizeSpec::default(),
+            ImageRotation::None,
+            ImageRealization::with_device_scale(1.5, 1.5),
+            colors.with_background_policy(policy),
+            SvgResourceContext::Isolated,
+        )
+        .expect("decode SVG with a negative origin");
+        let (width, height) = decoded.geometry.raster().dimensions();
+        let pixel = |x, y| {
+            let offset = ((y * width + x) * 4) as usize;
+            &decoded.rgba[offset..offset + 4]
+        };
+        for (x, y) in [
+            (0, 0),
+            (width - 1, 0),
+            (0, height - 1),
+            (width - 1, height - 1),
+        ] {
+            assert_eq!(pixel(x, y), background, "corner at ({x}, {y})");
+        }
+        assert_eq!(pixel(width / 2, height / 2), [36, 37, 33, 255]);
+    }
 }
