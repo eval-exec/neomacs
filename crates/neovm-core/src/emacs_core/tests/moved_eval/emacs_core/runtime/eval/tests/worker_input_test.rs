@@ -993,3 +993,105 @@ fn green_quit_claim_new_press_earns_fresh_offer_to_runnable_peer() {
     );
     assert_eq!(worker_val, "2", "peer must have caught both quit epochs");
 }
+
+/// Post-lift follow-up (#17846 / #17863): GNU `wait_reading_process_output`
+/// runs `timer_check()` (`src/process.c:5490`) with Main holding the global
+/// lock, `waiting_for_input = false`, and `specbind(Qinhibit_quit, Qt)`
+/// (`src/keyboard.c:4872`). When a `C-g` arrives while Main is actively
+/// executing a timer callback inside `read_char`, Main is the lock holder and
+/// owns the quit: the timer's bytecode `maybe_quit()` drains `quit_requested`
+/// into `Vquit_flag = t` (without signalling, due to `inhibit-quit`),
+/// `read_char` synthesizes `quit-char` (7), and a `Wait::Runnable` yielding
+/// worker never sees `(quit)`.
+#[test]
+fn green_main_timer_callback_owns_cg_instead_of_runnable_peer() {
+    let (mut main, publisher) = green_with_host_input();
+    let dir = tempfile::tempdir().expect("create tempdir for timer synchronization");
+    let entered_path = dir.path().join("timer-entered");
+    let entered_lisp = entered_path
+        .to_str()
+        .expect("utf8 tempdir path")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+
+    main.eval_str(&format!(
+        "(progn \
+           (setq w5-timer-stop nil \
+                 w5-timer-saw-qf nil \
+                 w5-timer-entered-path \"{entered_lisp}\") \
+           (setq w5-timer-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case e \
+                     (let ((n 0)) \
+                       (while (and (not w5-timer-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'worker-quit e)))) \
+               \"w5-timer-peer\")) \
+           (thread-yield) \
+           (run-at-time 0 nil \
+             (lambda () \
+               (write-region \"in\\n\" nil w5-timer-entered-path nil 'silent) \
+               (let ((i 0)) \
+                 (while (and (not quit-flag) (< i 5000000)) \
+                   (setq i (1+ i)))) \
+               (setq w5-timer-saw-qf quit-flag))))"
+    ))
+    .expect("spawn yielding peer and schedule Main timer callback");
+
+    let quit = main.quit_requested.clone();
+    let wake_pub = publisher.clone();
+    let watch_path = entered_path.clone();
+    let producer = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !watch_path.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "Main timer callback never wrote entered marker"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        quit.request();
+        wake_pub.notify_wake().expect("wake evaluator for quit");
+    });
+
+    // Mirror `command_loop_1` (`command_loop.rs:636`): bind `inhibit-quit = t`
+    // around `read_char`.
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_secs(5)))
+        .expect("read_char must return synthesized quit-char (7), not signal");
+    producer.join().expect("join quit producer thread");
+
+    let timer_saw_qf = eval_printed(&mut main, "w5-timer-saw-qf");
+    let still_requested = main.quit_requested.is_requested();
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq w5-timer-stop t)")
+        .expect("stop yielding peer");
+    let worker_val = eval_printed(&mut main, "(thread-join w5-timer-worker)");
+
+    assert_eq!(
+        timer_saw_qf, "t",
+        "Main's running timer callback must drain quit_requested into Vquit_flag = t"
+    );
+    assert_eq!(
+        read_res,
+        Some(neovm_value::value::Value::fixnum(7)),
+        "Main must own the C-g raised during its timer callback and synthesize 7 (worker={worker_val})"
+    );
+    assert!(!still_requested);
+    assert_eq!(
+        worker_val, "completed",
+        "runnable yielding peer must not observe a C-g already owned by Main's timer callback"
+    );
+}
