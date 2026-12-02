@@ -825,6 +825,34 @@ mod unix_impl {
         }
     }
 
+    /// Optional Elisp form evaluated once in the zygote parent after
+    /// `bootstrap_tty_batch_evaluator` and before `fork()`, so specialized
+    /// zygote profiles (e.g. Org-mode) can share preloaded libraries across
+    /// forked children via OS Copy-on-Write while keeping each child isolated.
+    ///
+    /// Wrapped with `(let ((gc-cons-threshold most-positive-fixnum)) ...)` so
+    /// loading large packages never triggers a GC cycle that spawns the
+    /// `neovm-gc` worker thread before `fork()`.
+    fn wrap_preload_eval(preload_eval: &str) -> String {
+        format!("(let ((gc-cons-threshold most-positive-fixnum))\n{preload_eval}\n)")
+    }
+
+    fn run_preload_eval_if_configured(evaluator: &mut neovm_core::emacs_core::Context) {
+        let Ok(preload_eval) = std::env::var("NEOMACS_ZYGOTE_PRELOAD_EVAL") else {
+            return;
+        };
+        let trimmed = preload_eval.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let wrapped = wrap_preload_eval(trimmed);
+        if let Err(err) = evaluator.eval_str(&wrapped) {
+            eprintln!("neomacs zygote: NEOMACS_ZYGOTE_PRELOAD_EVAL failed: {err:?}");
+            std::process::exit(1);
+        }
+        evaluator.clear_top_level_eval_state();
+    }
+
     pub(crate) fn run_batch_zygote(
         socket_path: &Path,
         mode: RuntimeMode,
@@ -879,6 +907,7 @@ mod unix_impl {
             std::process::exit(1);
         }
         bootstrap_tty_batch_evaluator(&mut evaluator);
+        run_preload_eval_if_configured(&mut evaluator);
         assert!(
             !evaluator.has_process_wait_backend(),
             "batch zygote must not materialize ProcessWaitBackend before fork()"
@@ -1325,6 +1354,14 @@ mod unix_impl {
             assert_eq!(lifecycle, ServerLifecycle::ExitingWithoutUnlink);
 
             let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn wrap_preload_eval_defers_gc_around_body() {
+            let wrapped = wrap_preload_eval("(require 'org)");
+            assert!(wrapped.starts_with("(let ((gc-cons-threshold most-positive-fixnum))"));
+            assert!(wrapped.contains("(require 'org)"));
+            assert!(wrapped.ends_with(')'));
         }
     }
 }

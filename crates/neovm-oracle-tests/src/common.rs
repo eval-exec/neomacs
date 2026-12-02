@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 #[path = "oracle_sandbox.rs"]
 pub(crate) mod oracle_sandbox;
 #[path = "oracle_zygote.rs"]
-mod oracle_zygote;
+pub(crate) mod oracle_zygote;
 
 use oracle_sandbox::{OracleSandbox, ResultNormalization};
 
@@ -891,6 +891,27 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                             (when (file-directory-p dir)
                               (push dir extra-load-path))))
                         (setq load-path (append (nreverse extra-load-path) load-path))))
+                    ;; A pre-warmed Org zygote inherits preloaded Org state from
+                    ;; its parent. Refresh per-child paths derived from `TMPDIR`
+                    ;; and `HOME` (`org-persist-directory`, `org-id-locations-file`)
+                    ;; before any `load-files` run so explicit load files keep
+                    ;; whatever values they configure.
+                    (when (featurep 'org)
+                      (let ((sandbox-tmpdir (getenv "TMPDIR")))
+                        (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
+                          (setq temporary-file-directory
+                                (file-name-as-directory sandbox-tmpdir))))
+                      (when (and (featurep 'org-persist)
+                                 (boundp 'org-persist--disable-when-emacs-Q)
+                                 org-persist--disable-when-emacs-Q
+                                 (not user-init-file)
+                                 (or (not (stringp org-persist-directory))
+                                     (not (file-directory-p org-persist-directory))))
+                        (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                      (when (and (featurep 'org-id)
+                                 (boundp 'org-id-locations-file))
+                        (setq org-id-locations-file
+                              (locate-user-emacs-file ".org-id-locations"))))
                     (dolist (file load-files)
                       (load file nil t nil t))
                     (with-current-buffer source-buf
@@ -950,6 +971,22 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                               (when (file-directory-p dir)
                                 (push dir extra-load-path))))
                           (setq load-path (append (nreverse extra-load-path) load-path))))
+                      (when (featurep 'org)
+                        (let ((sandbox-tmpdir (getenv "TMPDIR")))
+                          (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
+                            (setq temporary-file-directory
+                                  (file-name-as-directory sandbox-tmpdir))))
+                        (when (and (featurep 'org-persist)
+                                   (boundp 'org-persist--disable-when-emacs-Q)
+                                   org-persist--disable-when-emacs-Q
+                                   (not user-init-file)
+                                   (or (not (stringp org-persist-directory))
+                                       (not (file-directory-p org-persist-directory))))
+                          (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                        (when (and (featurep 'org-id)
+                                   (boundp 'org-id-locations-file))
+                          (setq org-id-locations-file
+                                (locate-user-emacs-file ".org-id-locations"))))
                       (dolist (file load-files)
                         (load file nil t nil t))
                       (with-current-buffer source-buf
