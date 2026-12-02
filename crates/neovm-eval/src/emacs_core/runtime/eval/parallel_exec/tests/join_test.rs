@@ -356,6 +356,7 @@ fn refreshed_scan_is_acknowledged_after_the_escape_stand_in() {
             let heap = era.heap_identity();
             let rendezvous = era.rendezvous();
             let permit = era.register(OWNER, 0).expect("register the owner");
+            let entry = permit.entry_for_test();
             let (tx, rx) = mpsc::channel();
             let first = std::mem::take(&mut refresh.first);
             let second = std::mem::take(&mut refresh.second);
@@ -413,11 +414,39 @@ fn refreshed_scan_is_acknowledged_after_the_escape_stand_in() {
                     owns(&era, &stopped, old_bits),
                     "the prior batch lease should keep the replaced cons"
                 );
+                assert_eq!(
+                    entry.retained_root_batches_for_test(),
+                    1,
+                    "the superseded batch is retained while its stop is open"
+                );
+                let (retired_before, _, kept_before) =
+                    neovm_value::tagged::gc::retire_outcomes_for_test();
                 stopped.complete().expect("complete the second stop");
+                // Phase 4 slice 2 item 1a: completion proved the retained
+                // batch has no reader and retired it, so an owner that takes
+                // a ticket per escape keeps O(1) batches, not O(tickets).
+                // Observed through the retirement outcomes, not the retained
+                // count: once the stop completes, the owner thread resumes and
+                // its `retire_rooted` publishes once more (pushing the batch
+                // it supersedes onto `retained_roots`), so a count read here
+                // races that publication (77dp gate: 1 != 0 on try 1).
+                let (retired_after, _, kept_after) =
+                    neovm_value::tagged::gc::retire_outcomes_for_test();
+                assert_eq!(
+                    retired_after - retired_before,
+                    1,
+                    "the completed stop retired the one superseded batch"
+                );
+                assert_eq!(kept_after, kept_before, "no batch was kept back");
+                assert!(
+                    entry.retained_root_batches_for_test() <= 1,
+                    "at most the owner's own retirement publication is retained"
+                );
             });
-            // Retirement has returned. `EraCore::finish` drains `retained_roots`
-            // with `try_finish` (mutator_registration.rs). The serial collection
-            // below has no acknowledgement of the prior cons.
+            // Retirement has returned. The owner's final publication (and
+            // anything a completion could not retire) `EraCore::finish`
+            // drains with `try_finish` (mutator_registration.rs). The serial
+            // collection below has no acknowledgement of the prior cons.
             let (collector, keeper) = era.finish().expect("finish the era");
             (collector, keeper, old_bits)
         },

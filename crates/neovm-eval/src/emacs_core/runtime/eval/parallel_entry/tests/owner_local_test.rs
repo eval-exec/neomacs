@@ -211,6 +211,46 @@ fn p4s1b_row_c_subr_call_in_the_loop_escapes_per_iteration() {
     ctx.green_teardown();
 }
 
+/// Slice 2 item 1a: an owner that takes one ticket per escape leaves a
+/// bounded number of superseded root batches behind, at 10 tickets and at
+/// 10,000. Before the fix the count grew by one per ticket for the life of
+/// the era (every stop completion walked them all: 118 us per escape at 20k
+/// tickets, 1.47 ms at 200k), because the only retirement point was the
+/// era's end.
+#[test]
+fn p4s2_1a_retained_root_batches_stay_bounded_across_ten_and_ten_thousand_tickets() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(list (p4-run 'p4-loop-logand 10) (p4-loop-logand 10))"
+        ),
+        "((45 t) 45)"
+    );
+    let after_ten = neovm_value::tagged::gc::max_retained_root_batches_for_test();
+    assert!(
+        after_ten <= 2,
+        "retained batches after 10 tickets: {after_ten}"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(list (p4-run 'p4-loop-logand 10000) (p4-loop-logand 10000))"
+        ),
+        "((1273080 t) 1273080)"
+    );
+    let after_ten_thousand = neovm_value::tagged::gc::max_retained_root_batches_for_test();
+    assert!(
+        after_ten_thousand <= 2,
+        "retained batches after 10,000 tickets: {after_ten_thousand}"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.escapes >= 10_010, "{stats:?}");
+    ctx.green_teardown();
+}
+
 /// Row (h): arithmetic edges, the same answer or the same error data on an
 /// owner as on Main: fixnum overflow into a bignum, a float operand, `/` and
 /// `%` by zero, most-negative-fixnum, a non-number. The differential runs

@@ -1294,7 +1294,7 @@ fn run_parallel_opt_in_owner<'era>(
                                 &control,
                                 thread_key,
                                 &signal_hint,
-                                turn_stats.as_deref(),
+                                turn_stats.as_ref(),
                             )
                         })
                     })
@@ -1345,7 +1345,7 @@ fn run_opt_in_owner_lisp_body<A>(
     control: &Arc<Control>,
     key: ThreadKey,
     signal_hint: &SignalHint,
-    turn_stats: Option<&TurnStats>,
+    turn_stats: Option<&Arc<TurnStats>>,
 ) -> crate::emacs_core::threads::CompletionExit {
     let thread_id = key.id();
     let function =

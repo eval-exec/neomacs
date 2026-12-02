@@ -552,6 +552,45 @@ pub(crate) struct TurnStats {
     pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
     pub(crate) escapes: sync::atomic::AtomicU64,
+    /// Owner-side time in each phase of a ticket taken from owner-local code
+    /// (phase 4 slice 2 item 1a), summed, in nanoseconds, indexed by
+    /// [`EscapePhase`]: request to grant, receive, reattach, detach and give
+    /// back, enter running.
+    pub(crate) escape_phase_ns_total: [sync::atomic::AtomicU64; 5],
+    /// The longest single occurrence of each phase, in nanoseconds.
+    pub(crate) escape_phase_ns_max: [sync::atomic::AtomicU64; 5],
+    /// Keeper stops taken (`take_stop` returned `Stopped`).
+    pub(crate) stops_taken: sync::atomic::AtomicU64,
+    /// Keeper time from the first `stop_within` attempt to `Stopped`, summed.
+    pub(crate) stop_ns_total: sync::atomic::AtomicU64,
+    /// The longest stop attempt, in nanoseconds.
+    pub(crate) stop_ns_max: sync::atomic::AtomicU64,
+}
+
+/// One phase of a ticket taken from owner-local code, as the owner sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscapePhase {
+    /// `request_turn_with_roots`: publish the arena roots, enqueue, wait for
+    /// the keeper's stop and its grant.
+    RequestToGrant = 0,
+    /// `receive`: seat the ticket, activate.
+    Receive = 1,
+    /// `reattach_with` + `enter_thread` + the frame's state put back.
+    Reattach = 2,
+    /// Facade epoch, `detach_serial_owner_for_collect`, `give_back`.
+    DetachGiveBack = 3,
+    /// `ChannelPort::enter_running` (`leave_native` back to `Mode::Running`).
+    EnterRunning = 4,
+}
+
+impl EscapePhase {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::RequestToGrant,
+        Self::Receive,
+        Self::Reattach,
+        Self::DetachGiveBack,
+        Self::EnterRunning,
+    ];
 }
 
 /// One read of [`TurnStats`].
@@ -564,6 +603,11 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) world_turns_lent: u64,
     pub(crate) owner_local_dispatches: u64,
     pub(crate) escapes: u64,
+    pub(crate) escape_phase_ns_total: [u64; 5],
+    pub(crate) escape_phase_ns_max: [u64; 5],
+    pub(crate) stops_taken: u64,
+    pub(crate) stop_ns_total: u64,
+    pub(crate) stop_ns_max: u64,
 }
 
 impl TurnStats {
@@ -596,6 +640,24 @@ impl TurnStats {
             .fetch_add(1, sync::atomic::Ordering::Relaxed);
     }
 
+    /// Record one occurrence of an owner's ticket phase.
+    pub(crate) fn record_escape_phase(&self, phase: EscapePhase, took: Duration) {
+        use sync::atomic::Ordering::Relaxed;
+        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        let index = phase as usize;
+        self.escape_phase_ns_total[index].fetch_add(ns, Relaxed);
+        self.escape_phase_ns_max[index].fetch_max(ns, Relaxed);
+    }
+
+    /// Record one keeper stop attempt that reached `Stopped`.
+    pub(crate) fn record_stop(&self, took: Duration) {
+        use sync::atomic::Ordering::Relaxed;
+        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        self.stops_taken.fetch_add(1, Relaxed);
+        self.stop_ns_total.fetch_add(ns, Relaxed);
+        self.stop_ns_max.fetch_max(ns, Relaxed);
+    }
+
     pub(crate) fn snapshot(&self) -> TurnStatsSnapshot {
         use sync::atomic::Ordering::Relaxed;
         TurnStatsSnapshot {
@@ -614,6 +676,13 @@ impl TurnStats {
             world_turns_lent: self.world_turns_lent.load(Relaxed),
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
             escapes: self.escapes.load(Relaxed),
+            escape_phase_ns_total: EscapePhase::ALL
+                .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),
+            escape_phase_ns_max: EscapePhase::ALL
+                .map(|phase| self.escape_phase_ns_max[phase as usize].load(Relaxed)),
+            stops_taken: self.stops_taken.load(Relaxed),
+            stop_ns_total: self.stop_ns_total.load(Relaxed),
+            stop_ns_max: self.stop_ns_max.load(Relaxed),
         }
     }
 }
@@ -989,9 +1058,15 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
     fn take_stop(&mut self) -> Result<O::Stopped, BreachOf<O>> {
         let mut contended: Option<Backoff> = None;
         let mut overdue_retries: usize = 0;
+        let started = sync::Instant::now();
         loop {
             match self.ops.stop_within(self.stop_bound) {
-                Ok(Attempt::Stopped(stopped)) => return Ok(stopped),
+                Ok(Attempt::Stopped(stopped)) => {
+                    if let Some(stats) = &self.turn_stats {
+                        stats.record_stop(started.elapsed());
+                    }
+                    return Ok(stopped);
+                }
                 Ok(Attempt::Pending(pending)) => {
                     contended = None;
                     overdue_retries = overdue_retries.saturating_add(1);

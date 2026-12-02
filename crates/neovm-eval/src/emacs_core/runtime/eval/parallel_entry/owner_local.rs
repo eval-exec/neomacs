@@ -32,7 +32,7 @@ use super::super::parallel_exec::owner_ports::{
     OwnerSerial, admits_owner_local, call_env_now,
 };
 use super::super::parallel_exec::vm::{CallEnv, VmEntry, VmExec, VmOutcome};
-use super::driver_core::TurnStats;
+use super::driver_core::{EscapePhase, TurnStats};
 use super::keeper_driver::{ChannelLend, ChannelPort};
 use super::serial_park::{
     KeeperPort, LendGuard, PortRefusal, SerialRebindFrame, SerialRebindState, TurnStartRefusal,
@@ -53,6 +53,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 /// How many poll edges pass between two reads of `Control::lifecycle()`,
 /// which takes the scheduler lock. The quit word and the signal hint are
@@ -86,6 +87,8 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// publication obligation.
     obarray: *const Obarray,
     polls_since_lifecycle_check: u32,
+    /// The era's counters, for the per-phase ticket timings (slice 2 item 1a).
+    stats: Option<Arc<TurnStats>>,
 }
 
 fn fail_closed(error: PostDetachParkError) -> ! {
@@ -104,6 +107,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         key: ThreadKey,
         control: Arc<Control>,
         hint: SignalHint,
+        stats: Option<Arc<TurnStats>>,
     ) -> Result<Self, PreDetachParkError> {
         let obarray: *const Obarray = &*ev.obarray;
         let state = frame.take_state().ok_or(PreDetachParkError::RebindBusy)?;
@@ -117,6 +121,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             heap,
             obarray,
             polls_since_lifecycle_check: 0,
+            stats,
         };
         match section.detach_and_give_back(ev, Box::new(state)) {
             Ok(()) => Ok(section),
@@ -134,6 +139,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         ev: &mut Context,
         mut state: Box<State<'g, 'p, 'era, A>>,
     ) -> Result<(), (Box<State<'g, 'p, 'era, A>>, PreDetachParkError)> {
+        let started = Instant::now();
         let Some(epoch) = state.port.collect_root_epoch() else {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
@@ -153,6 +159,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             .expect("live serial turn holds its seat and guard before the owner-local section");
         give_back(seat, local, state.port);
         guard.disarm();
+        self.record(EscapePhase::DetachGiveBack, started.elapsed());
+        let started = Instant::now();
         loop {
             match state.port.enter_running() {
                 Ok(_) => break,
@@ -161,6 +169,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Err(PortRefusal::Failed) => fail_closed(PostDetachParkError::Failed),
             }
         }
+        self.record(EscapePhase::EnterRunning, started.elapsed());
         self.phase = Phase::Local(state);
         Ok(())
     }
@@ -171,6 +180,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let Phase::Local(mut state) = std::mem::replace(&mut self.phase, Phase::Serial) else {
             return;
         };
+        let started = Instant::now();
         let (grant, guard) = loop {
             match state.port.request_turn_with_roots(roots) {
                 Ok(granted) => break granted,
@@ -179,6 +189,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Err(PortRefusal::Failed) => fail_closed(PostDetachParkError::Failed),
             }
         };
+        self.record(EscapePhase::RequestToGrant, started.elapsed());
+        let started = Instant::now();
         let (seat, local, guard) = match receive::<ChannelPort<'era>, std::convert::Infallible, A>(
             state.home,
             grant,
@@ -199,6 +211,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             }
             Err(TurnStartRefusal::Turn(_)) => unreachable!("receive does not call Turn::resume"),
         };
+        self.record(EscapePhase::Receive, started.elapsed());
+        let started = Instant::now();
         *state.local_slot = Some(local);
         *state.active_slot = Some((seat, guard));
         if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach(d, t)) {
@@ -206,6 +220,13 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         }
         ev.threads.enter_thread(self.key.id());
         self.frame.put_state(*state);
+        self.record(EscapePhase::Reattach, started.elapsed());
+    }
+
+    fn record(&self, phase: EscapePhase, took: std::time::Duration) {
+        if let Some(stats) = &self.stats {
+            stats.record_escape_phase(phase, took);
+        }
     }
 
     /// Back to owner-local after a ticket. A pre-detach refusal here leaves
@@ -404,15 +425,21 @@ pub(super) fn run_owner_thread_function<A>(
     key: ThreadKey,
     control: &Arc<Control>,
     hint: &SignalHint,
-    stats: Option<&TurnStats>,
+    stats: Option<&Arc<TurnStats>>,
 ) -> EvalResult {
     let Ok(bc) = admitted_entry(function) else {
         return ev.apply(function, vec![]);
     };
     let env = call_env_now(ev);
     let frame_bytes = bytecode_frame_bytes(bc.max_stack().get());
-    let section = match OwnerLocalSection::enter(frame, ev, key, Arc::clone(control), hint.clone())
-    {
+    let section = match OwnerLocalSection::enter(
+        frame,
+        ev,
+        key,
+        Arc::clone(control),
+        hint.clone(),
+        stats.cloned(),
+    ) {
         Ok(section) => Rc::new(RefCell::new(section)),
         Err(_refusal) => return ev.apply(function, vec![]),
     };

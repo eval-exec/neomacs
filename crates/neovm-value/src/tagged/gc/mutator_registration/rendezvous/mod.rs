@@ -25,7 +25,9 @@ pub use resume::ResumeGcImageFailure;
 use std::num::NonZeroU64;
 
 use super::*;
-use crate::tagged::transport::{ParallelRootBatchError, ParallelRootIdentity, SharedRoot};
+use crate::tagged::transport::{
+    ParallelRootBatchError, ParallelRootIdentity, RootBatchError, SharedRoot,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendezvousError {
@@ -313,6 +315,27 @@ pub(super) fn wait_out_owner_moment<T>(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+static MAX_RETAINED_ROOT_BATCHES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Record the largest retained-batch count any entry showed at the reader
+/// scan (which runs with or without the retirement that follows it), so a
+/// row can prove the count is bounded by a constant across 10 and 10,000
+/// tickets instead of growing with them.
+#[cfg(any(test, feature = "test-support"))]
+fn note_retained_root_batches(len: usize) {
+    MAX_RETAINED_ROOT_BATCHES.fetch_max(len, sync::atomic::Ordering::Relaxed);
+}
+
+/// The largest retained-batch count seen at any reader scan in this process
+/// (test observer; never reset).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn max_retained_root_batches_for_test() -> usize {
+    MAX_RETAINED_ROOT_BATCHES.load(sync::atomic::Ordering::Relaxed)
+}
+
 /// The stopped keeper's hold on one entry across a body it runs.
 pub(super) struct KeeperHold<'entry> {
     entry: &'entry MutatorEntry,
@@ -365,6 +388,8 @@ fn readers_finished(entries: &[Arc<MutatorEntry>]) -> Result<(), RendezvousError
         if let Some(roots) = &state.roots {
             roots.validate_no_readers().map_err(RendezvousError::from)?;
         }
+        #[cfg(any(test, feature = "test-support"))]
+        note_retained_root_batches(state.retained_roots.len());
         for roots in &state.retained_roots {
             roots.validate_no_readers().map_err(RendezvousError::from)?;
         }
@@ -379,6 +404,101 @@ pub(super) fn readers_finished_waiting(
     entries: &[Arc<MutatorEntry>],
 ) -> Result<(), RendezvousError> {
     wait_out_owner_moment(|| readers_finished(entries))
+}
+
+/// Retire every superseded root batch whose readers are proven gone.
+///
+/// A publication replaces the entry's current batch and keeps the old one in
+/// `retained_roots` because a reader may still hold it (owner.rs). Until
+/// phase 4 the only retirement point was the era's end, so an owner that
+/// takes a ticket per escape grew one retained batch per ticket, and every
+/// stop's reader scan and the root table's reservation walked all of them:
+/// the escape cost grew linearly with the escapes made (118 us at 20k, 1.47 ms
+/// at 200k). The keeper's completion runs right after
+/// [`readers_finished_waiting`] proved `readers == 0` on every retained batch,
+/// and a superseded batch can gain no new reader (readers find an entry's
+/// CURRENT batch), so it is retired here, newest first as the era's finish
+/// does. A refusal keeps the batch for the next stop: the table lock is the
+/// only transient refusal and nothing has changed yet.
+pub(super) fn retire_superseded_roots(
+    entries: &[Arc<MutatorEntry>],
+) -> Result<(), RendezvousError> {
+    wait_out_owner_moment(|| {
+        for entry in entries {
+            let mut state = entry_state(entry)?;
+            // Sound here: a superseded batch can gain no reader (readers look
+            // up the entry's CURRENT batch) and `readers == 0` on every
+            // retained batch was proven by the reader scan that precedes this
+            // call in the same completion. Not done at publish time: the
+            // publication commits under the control gate, and root-table
+            // operations never overlap the gate.
+            while let Some(roots) = state.retained_roots.pop() {
+                match roots.try_finish() {
+                    Ok(_retired) => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        note_retirement(RetireOutcome::Retired);
+                    }
+                    Err(failure) => {
+                        let (roots, error) = failure.into_parts();
+                        // Pop kept the capacity, so this push cannot allocate.
+                        state.retained_roots.push(roots);
+                        match error {
+                            // The root table is held for a moment (an owner
+                            // publishing, a reader finishing): the same
+                            // transient as an owner's entry moment, retried
+                            // by the wrapper after this entry lock drops.
+                            ParallelRootBatchError::Transport(RootBatchError::Busy) => {
+                                #[cfg(any(test, feature = "test-support"))]
+                                note_retirement(RetireOutcome::TableBusy);
+                                drop(state);
+                                return Err(RendezvousError::Busy);
+                            }
+                            // A reader opened on the superseded batch after
+                            // the scan, or the lease is not in a retirable
+                            // state: keep it for the next stop (the era's
+                            // finish drains it in any case).
+                            _error => {
+                                #[cfg(any(test, feature = "test-support"))]
+                                note_retirement(RetireOutcome::Kept);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// One attempt to retire a superseded root batch, as the test observer
+/// counts them.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetireOutcome {
+    Retired = 0,
+    TableBusy = 1,
+    Kept = 2,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static RETIRE_OUTCOMES: [std::sync::atomic::AtomicUsize; 3] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
+
+#[cfg(any(test, feature = "test-support"))]
+fn note_retirement(outcome: RetireOutcome) {
+    RETIRE_OUTCOMES[outcome as usize].fetch_add(1, sync::atomic::Ordering::Relaxed);
+}
+
+/// `(retired, table_busy_retried, kept)` since process start (test observer).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn retire_outcomes_for_test() -> (usize, usize, usize) {
+    let load = |i: usize| RETIRE_OUTCOMES[i].load(sync::atomic::Ordering::Relaxed);
+    (load(0), load(1), load(2))
 }
 
 pub(super) fn membership(gate: &RegistryState) -> Result<Vec<(MutatorKey, Mode)>, RendezvousError> {

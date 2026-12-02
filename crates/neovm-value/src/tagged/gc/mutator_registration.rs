@@ -148,6 +148,8 @@ pub use rendezvous::{AllStoppedFailure, ResumeGcImageFailure, RootedRetireFailur
 pub use rendezvous::{EraGraceReceipt, SymbolTableGraceReclaim};
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use rendezvous::{OwnerRootAdmission, StoppedRootAdmission};
+#[cfg(any(test, feature = "test-support"))]
+pub use rendezvous::{RetireOutcome, max_retained_root_batches_for_test, retire_outcomes_for_test};
 pub use rendezvous::{RingClient, SerialClient};
 pub use rendezvous::{StopAttempt, StopPending};
 
@@ -372,6 +374,15 @@ impl MutatorEntry {
     #[doc(hidden)]
     pub fn worker_loan_for_test(&self) -> bool {
         self.state.lock().unwrap().worker_loan
+    }
+
+    /// Copied count of superseded root batches still retained (phase 4 slice
+    /// 2 item 1a): the keeper's stop completion retires them once their
+    /// readers are proven gone, so after a completed stop this is 0.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn retained_root_batches_for_test(&self) -> usize {
+        self.state.lock().unwrap().retained_roots.len()
     }
 }
 

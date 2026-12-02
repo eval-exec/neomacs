@@ -2731,6 +2731,10 @@ pub use mutator_registration::{EraGraceReceipt, SymbolTableGraceReclaim};
 pub use mutator_registration::{
     FunctionStep, GlobalError, InitialInternError, MutatorKey, Rendezvous,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use mutator_registration::{
+    RetireOutcome, max_retained_root_batches_for_test, retire_outcomes_for_test,
+};
 // The extension-trait convenience re-export is `pub(crate)`: it can never name
 // anything for a dependency build, and no consumer in any configuration uses
 // this root path (the A' ledgered paths are the public test-support surface).

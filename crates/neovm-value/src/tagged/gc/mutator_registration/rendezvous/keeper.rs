@@ -939,6 +939,9 @@ impl<'era> AllStopped<'era> {
             entries
         };
         super::readers_finished_waiting(&entries)?;
+        // Every retained batch has no reader left: retire the superseded ones
+        // now, before the gate, where the root-table locks are free to take.
+        super::retire_superseded_roots(&entries)?;
         // With the gate held, no owner holds an entry lock (owners take them
         // only under the gate), so the entry locks below cannot meet `Busy`,
         // the failure that poisons once the control commit has opened.

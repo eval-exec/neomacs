@@ -179,6 +179,20 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
     let share = stats
         .turn_free_share()
         .map_or(Value::NIL, Value::make_float);
+    let phase_total = Value::vector(
+        stats
+            .escape_phase_ns_total
+            .iter()
+            .map(|n| count(*n))
+            .collect(),
+    );
+    let phase_max = Value::vector(
+        stats
+            .escape_phase_ns_max
+            .iter()
+            .map(|n| count(*n))
+            .collect(),
+    );
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -196,6 +210,18 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.escapes),
         Value::keyword_by_name(":turn-free-share"),
         share,
+        // Owner-side ticket phases, in `EscapePhase` order: request-to-grant,
+        // receive, reattach, detach-and-give-back, enter-running.
+        Value::keyword_by_name(":escape-phase-ns-total"),
+        phase_total,
+        Value::keyword_by_name(":escape-phase-ns-max"),
+        phase_max,
+        Value::keyword_by_name(":stops-taken"),
+        count(stats.stops_taken),
+        Value::keyword_by_name(":stop-ns-total"),
+        count(stats.stop_ns_total),
+        Value::keyword_by_name(":stop-ns-max"),
+        count(stats.stop_ns_max),
     ]))
 }
 
