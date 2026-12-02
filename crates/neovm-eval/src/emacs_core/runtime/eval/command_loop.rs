@@ -1454,6 +1454,18 @@ impl Context {
             tracing::debug!("pre-redisplay binding signalled (ignored): {flow:?}");
             return;
         }
+        // GNU `src/xdisp.c:14258` invokes `pre-redisplay-function` via
+        // `dsafe_calln (true, Vpre_redisplay_function, windows)` (`dsafe__call`
+        // at `src/xdisp.c:3124-3126`), binding both `inhibit-redisplay` and
+        // `inhibit-quit` so a pending `C-g` is never consumed and swallowed.
+        if let Err(flow) = self.try_specbind_or_unwind_to(
+            specpdl_count,
+            CommandLoopSymbol::InhibitQuit.id(),
+            Value::T,
+        ) {
+            tracing::debug!("pre-redisplay inhibit-quit binding signalled (ignored): {flow:?}");
+            return;
+        }
         // GNU passes the list of windows being redisplayed: `t` makes
         // `redisplay--pre-redisplay-functions` iterate every live window, nil
         // runs the hooks for the selected window only.

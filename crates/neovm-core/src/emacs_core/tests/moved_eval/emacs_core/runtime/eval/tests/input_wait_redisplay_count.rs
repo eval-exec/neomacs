@@ -774,3 +774,154 @@ fn consumed_event_beside_suppressed_motion_keeps_its_redisplay() {
         );
     }
 }
+
+/// GNU `read_char` (`src/keyboard.c:2694-2721`, `:3424`):
+/// When host input arrives while `input_was_pending` is false, `read_char`
+/// performs ONE feedback redisplay and latches `input_was_pending = true`
+/// while further input remains queued. Subsequent `read_char` calls skip
+/// redisplay completely (`!(input_pending && input_was_pending)`) until the
+/// last queued event clears the latch, after which the next idle read
+/// performs the final redisplay.
+#[test]
+fn queued_host_burst_runs_one_initial_redisplay_then_skips_until_queue_drains() {
+    let _policy = RedisplayHookPolicyGuard::gnu();
+    let mut eval = counted_context();
+    let owner = InputGateOwner::install(&mut eval);
+    owner
+        .publisher()
+        .send_batch(
+            ['a', 'b', 'c', 'd', 'e', 'f']
+                .into_iter()
+                .map(|ch| InputEvent::key_press(KeyEvent::char(ch)))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+
+    // 1st read: `input_was_pending` was false, `input_pending` is true ->
+    // GNU runs ONE feedback redisplay, then pops 'a' and latches
+    // `input_was_pending = true` because 'b'..'f' remain queued.
+    let (keys, _) = eval.read_key_sequence().expect("read 1st burst key");
+    assert_eq!(keys, vec![Value::fixnum('a' as i64)]);
+    assert_pre_count(&mut eval, 1);
+
+    // 2nd..6th reads: `input_pending && input_was_pending` -> 0 redisplays!
+    for expected in ['b', 'c', 'd', 'e', 'f'] {
+        let (keys, _) = eval.read_key_sequence().expect("read queued burst key");
+        assert_eq!(keys, vec![Value::fixnum(expected as i64)]);
+        assert_pre_count(&mut eval, 1);
+    }
+
+    // After 'f' drained the queue, `input_was_pending` cleared to false.
+    // The next timed read with no queued input runs the final redisplay.
+    let next = eval
+        .read_char_with_timeout(Some(Duration::from_millis(10)))
+        .expect("idle post-drain read");
+    assert_eq!(next, None);
+    assert_pre_count(&mut eval, 2);
+}
+
+/// GNU `read_char` (`src/keyboard.c:2700-2721`, `:12042-12053`):
+/// `detect_input_pending_run_timers(0)` runs due timers without forcing
+/// display; while `input_pending && input_was_pending`, redisplay stays
+/// skipped even if a timer is due.
+#[test]
+fn due_timer_under_pending_input_does_not_force_redisplay() {
+    let _policy = RedisplayHookPolicyGuard::gnu();
+    let mut eval = counted_context();
+    eval.eval_str(
+        "(setq burst-timer-runs 0)
+         (fset 'timer-event-handler
+               (lambda (_timer)
+                 (setq timer-list nil
+                       burst-timer-runs (1+ burst-timer-runs))))",
+    )
+    .expect("install timer handler");
+    let owner = InputGateOwner::install(&mut eval);
+    owner
+        .publisher()
+        .send_batch(
+            ['a', 'b', 'c']
+                .into_iter()
+                .map(|ch| InputEvent::key_press(KeyEvent::char(ch)))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let _ = eval.read_key_sequence().expect("1st key latches pending");
+    assert_pre_count(&mut eval, 1);
+
+    // Arm a ripe timer while 'b' and 'c' are still queued.
+    eval.set_variable(
+        "timer-list",
+        Value::list(vec![Value::from(
+            crate::emacs_core::eval::GnuTimerTimestamp::now(),
+        )]),
+    );
+    let (keys, _) = eval.read_key_sequence().expect("2nd queued key");
+    assert_eq!(keys, vec![Value::fixnum('b' as i64)]);
+    assert_pre_count(&mut eval, 1);
+
+    let (keys, _) = eval.read_key_sequence().expect("3rd queued key");
+    assert_eq!(keys, vec![Value::fixnum('c' as i64)]);
+    assert_pre_count(&mut eval, 1);
+}
+
+/// GNU `handle_fontified_prop` (`src/xdisp.c:4682`):
+/// `!(input_was_pending && redisplay_skip_fontification_on_input)`.
+/// During `read_char`'s one-shot feedback redisplay (`src/keyboard.c:2707`),
+/// `input_was_pending` is latched true before redisplay so fontification is
+/// skipped when `redisplay-skip-fontification-on-input` is non-nil.
+#[test]
+fn redisplay_skip_fontification_on_input_honors_input_was_pending_latch() {
+    let mut eval = counted_context();
+    eval.eval_str(
+        "(progn
+           (insert \"hello world\\n\")
+           (goto-char (point-min))
+           (put-text-property (point-min) (point-max) 'fontified nil)
+           (setq fontify-calls 0
+                 redisplay-skip-fontification-on-input t
+                 fontification-functions
+                 (list (lambda (pos)
+                         (setq fontify-calls (1+ fontify-calls))
+                         (put-text-property pos (point-max) 'fontified t)))))",
+    )
+    .expect("setup unfontified buffer");
+    let buf_id = eval.edit.buffers.current_buffer_id().expect("buffer");
+
+    // While `input_was_pending` is true and `redisplay-skip-fontification-on-input`
+    // is t, GNU skips `fontification-functions`.
+    eval.set_input_was_pending(true);
+    let _ = crate::emacs_core::xdisp::ensure_fontified_for_redisplay_for_window_request(
+        &mut eval,
+        buf_id,
+        0,
+        12,
+        crate::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
+        crate::emacs_core::xdisp::ProbeRow::None,
+        1,
+    )
+    .expect("fontify with input_was_pending=true");
+    assert_eq!(
+        eval.eval_symbol("fontify-calls").unwrap(),
+        Value::fixnum(0),
+        "fontification must be skipped when input_was_pending && redisplay-skip-fontification-on-input"
+    );
+
+    // Once `input_was_pending` clears, `fontification-functions` runs normally.
+    eval.set_input_was_pending(false);
+    let _ = crate::emacs_core::xdisp::ensure_fontified_for_redisplay_for_window_request(
+        &mut eval,
+        buf_id,
+        0,
+        12,
+        crate::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
+        crate::emacs_core::xdisp::ProbeRow::None,
+        1,
+    )
+    .expect("fontify with input_was_pending=false");
+    assert_eq!(
+        eval.eval_symbol("fontify-calls").unwrap(),
+        Value::fixnum(1),
+        "fontification must run once input_was_pending clears"
+    );
+}

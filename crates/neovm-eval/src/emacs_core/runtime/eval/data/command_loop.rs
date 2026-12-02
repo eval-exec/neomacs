@@ -1433,14 +1433,39 @@ impl neovm_value::gc_trace::GcTrace for KeyboardRuntime {
     }
 }
 
+/// GNU `input_was_pending` (`src/keyboard.c:280-310`, `:2705-2707`, `:3424`,
+/// `src/xdisp.c:4682`): records whether readable input was still pending when
+/// the previous `read_char` returned or entered preliminary redisplay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadCharInputPendingLatch {
+    #[default]
+    Clear,
+    Pending,
+}
+
+impl ReadCharInputPendingLatch {
+    #[inline]
+    pub const fn is_pending(self) -> bool {
+        matches!(self, Self::Pending)
+    }
+
+    #[inline]
+    pub const fn from_pending(pending: bool) -> Self {
+        if pending { Self::Pending } else { Self::Clear }
+    }
+}
+
 /// State of the command loop.
 pub struct CommandLoop {
     /// Keyboard-local runtime state.
     pub keyboard: KeyboardRuntime,
     /// Lisp meanings paired with immutable displayed frame presentations.
     pub(crate) presented_interactions: PresentedInteractions,
-    /// Next bounded GUI service opportunity while command input stays queued.
+    /// Next bounded native GUI maintenance opportunity while input is queued.
     pub(crate) gui_display_deadline: Option<Instant>,
+    /// GNU `input_was_pending` latch governing preliminary redisplay skipping
+    /// and `redisplay-skip-fontification-on-input`.
+    pub(crate) input_was_pending: ReadCharInputPendingLatch,
     /// Whether we are in a recursive edit.
     pub recursive_depth: usize,
     /// Whether the command loop is running.
@@ -1486,6 +1511,7 @@ impl CommandLoop {
             keyboard: KeyboardRuntime::new(),
             presented_interactions: PresentedInteractions::default(),
             gui_display_deadline: None,
+            input_was_pending: ReadCharInputPendingLatch::Clear,
             recursive_depth: 0,
             running: false,
             quit_flag: false,

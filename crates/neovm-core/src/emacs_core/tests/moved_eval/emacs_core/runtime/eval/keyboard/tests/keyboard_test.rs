@@ -2827,19 +2827,45 @@ fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
 
 #[test]
 fn timed_read_expired_deadline_pending_input_skips_preliminary_redisplay() {
+    // GNU `read_char` (`src/keyboard.c:2705-2711`, `:3424`):
+    // `while (!(input_pending && input_was_pending))` performs one feedback
+    // redisplay on the first read while `input_was_pending` is false, then
+    // skips preliminary redisplay on subsequent reads while input stays
+    // pending (`input_pending && input_was_pending`).
     let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
-        panic!("pending input must preempt redisplay")
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let observed = std::rc::Rc::clone(&calls);
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
+        observed.set(observed.get() + 1);
     }));
     eval.command_loop_mut()
         .keyboard
         .pending_input_events
         .push_back(InputEvent::key_press(KeyEvent::char('x')));
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(InputEvent::key_press(KeyEvent::char('y')));
     assert_eq!(
         eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
             .unwrap(),
         Some(Value::fixnum('x' as i64))
+    );
+    assert_eq!(
+        calls.get(),
+        1,
+        "first pending-input read performs GNU's one feedback redisplay"
+    );
+    assert_eq!(
+        eval.read_char_with_timeout(Some(std::time::Duration::ZERO))
+            .unwrap(),
+        Some(Value::fixnum('y' as i64))
+    );
+    assert_eq!(
+        calls.get(),
+        1,
+        "sustained pending input (`input_was_pending`) must skip preliminary redisplay"
     );
 }
 

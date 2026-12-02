@@ -1373,13 +1373,22 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         let mut timer_request = WaitRequest::timer_service(false);
         timer_request.quit = WaitQuitPolicy::PreserveForReadChar;
         let timers = self.service_wait_request_once_outcome(&timer_request)?;
+        // GNU `read_char` (`src/keyboard.c:2700-2721`, `:12042-12053`):
+        // `detect_input_pending_run_timers(0)` runs due timers without forcing
+        // display; if input became pending while `input_was_pending` is set,
+        // skip redisplay.
+        self.pull_ready_host_events_into_pending_queue()?;
+        let input_pending = self.has_pending_read_char_host_input();
+        let skip_for_pending_input = input_pending && self.input_was_pending();
         // A native maintenance deadline resumes this read; it is not GNU's
-        // next read_char entry. Actual timer callbacks still own a redisplay.
-        // The caller retains the preliminary phase for deferred safe Lisp.
-        if redisplay_phase
-            == neovm_eval::emacs_core::eval::keyboard::ReadCharRedisplayPhase::Preliminary
-            || timers.has_timer_activity()
+        // next read_char entry. Actual timer callbacks still own a redisplay
+        // unless input stays pending under `input_was_pending`.
+        if !skip_for_pending_input
+            && (redisplay_phase
+                == neovm_eval::emacs_core::eval::keyboard::ReadCharRedisplayPhase::Preliminary
+                || timers.has_timer_activity())
         {
+            self.set_input_was_pending(input_pending);
             self.redisplay_for_input_wait()?;
         }
 

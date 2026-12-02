@@ -2078,6 +2078,59 @@ fn apply_window_fullscreen_input_event_in_keyboard_runtime(
     }
 }
 
+/// Stamp a TTY event's terminal target with the terminal's current frame
+/// when moving it from the host channel into `pending_input_events`.
+/// Matches GNU `tty_read_avail_input` (`src/keyboard.c:8310-8323`), which
+/// records `tty->top_frame` (or a selected child frame on that terminal)
+/// into `kbd_buffer` during `gobble_input` before `redisplay` can switch
+/// frames for window-configuration hooks.
+fn stamp_tty_input_target_in_frames(
+    frames: &crate::emacs_core::eval::data::window_state::FrameManager,
+    event: InputEvent,
+) -> InputEvent {
+    match event {
+        InputEvent::Observed { token, event } => InputEvent::Observed {
+            token,
+            event: Box::new(stamp_tty_input_target_in_frames(frames, *event)),
+        },
+        InputEvent::Tracked { receipt, event } => InputEvent::Tracked {
+            receipt,
+            event: Box::new(stamp_tty_input_target_in_frames(frames, *event)),
+        },
+        InputEvent::FrameSwitchDeferred(event) => InputEvent::FrameSwitchDeferred(Box::new(
+            stamp_tty_input_target_in_frames(frames, *event),
+        )),
+        InputEvent::RawTtyBytes {
+            bytes,
+            target: TtyInputTarget::Terminal(terminal_id),
+        } => InputEvent::RawTtyBytes {
+            bytes,
+            target: frames
+                .tty_input_frame_for_terminal(terminal_id)
+                .map_or(TtyInputTarget::Terminal(terminal_id), TtyInputTarget::Frame),
+        },
+        InputEvent::TtyByte {
+            byte,
+            target: TtyInputTarget::Terminal(terminal_id),
+        } => InputEvent::TtyByte {
+            byte,
+            target: frames
+                .tty_input_frame_for_terminal(terminal_id)
+                .map_or(TtyInputTarget::Terminal(terminal_id), TtyInputTarget::Frame),
+        },
+        InputEvent::TtyCharacter {
+            character,
+            target: TtyInputTarget::Terminal(terminal_id),
+        } => InputEvent::TtyCharacter {
+            character,
+            target: frames
+                .tty_input_frame_for_terminal(terminal_id)
+                .map_or(TtyInputTarget::Terminal(terminal_id), TtyInputTarget::Frame),
+        },
+        other => other,
+    }
+}
+
 fn sync_pending_resize_events_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
@@ -2098,47 +2151,49 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         )
     };
 
-    let mut apply_event = |event: InputEvent| match event {
-        InputEvent::ResizeRequestCompleted {
-            request_id,
-            emacs_frame_id,
-        } => {
-            apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
-            applied_resize = true;
-        }
-        InputEvent::WindowFullscreenChanged {
-            fullscreen,
-            emacs_frame_id,
-        } => {
-            apply_window_fullscreen_input_event_in_keyboard_runtime(
-                frames,
+    let mut apply_event =
+        |frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
+         event: InputEvent| match event {
+            InputEvent::ResizeRequestCompleted {
+                request_id,
+                emacs_frame_id,
+            } => {
+                apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
+                applied_resize = true;
+            }
+            InputEvent::WindowFullscreenChanged {
                 fullscreen,
                 emacs_frame_id,
-            );
-        }
-        InputEvent::Resize {
-            width,
-            height,
-            scale_factor,
-            emacs_frame_id,
-        } => {
-            if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
-                frames,
-                buffers,
+            } => {
+                apply_window_fullscreen_input_event_in_keyboard_runtime(
+                    frames,
+                    fullscreen,
+                    emacs_frame_id,
+                );
+            }
+            InputEvent::Resize {
                 width,
                 height,
                 scale_factor,
                 emacs_frame_id,
-            ) {
-                size_changed = true;
-                if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                    publications.push(frame);
+            } => {
+                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+                    frames,
+                    buffers,
+                    width,
+                    height,
+                    scale_factor,
+                    emacs_frame_id,
+                ) {
+                    size_changed = true;
+                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+                        publications.push(frame);
+                    }
                 }
+                applied_resize = true;
             }
-            applied_resize = true;
-        }
-        _ => unreachable!("non-resize event passed to apply_event"),
-    };
+            _ => unreachable!("non-resize event passed to apply_event"),
+        };
 
     // GNU `XTread_socket` / `x_wait_for_event (f, ConfigureNotify)`
     // (`src/xterm.c:28432-28468`) delivers resize observations out-of-band to
@@ -2146,14 +2201,16 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     // or key events head-of-line block them. Extract every queued resize /
     // fullscreen event while keeping all other events in exact FIFO order.
     for event in pending_input_events.extract_matching(is_resize_or_fullscreen) {
-        apply_event(event);
+        apply_event(frames, event);
     }
 
     if let Some(rx) = input_rx {
         loop {
             match rx.try_recv() {
-                Ok(event) if is_resize_or_fullscreen(&event) => apply_event(event),
-                Ok(event) => pending_input_events.push_back(event),
+                Ok(event) if is_resize_or_fullscreen(&event) => apply_event(frames, event),
+                Ok(event) => {
+                    pending_input_events.push_back(stamp_tty_input_target_in_frames(frames, event));
+                }
                 Err(crossbeam_channel::TryRecvError::Empty)
                 | Err(crossbeam_channel::TryRecvError::Disconnected) => break,
             }
@@ -3611,10 +3668,7 @@ impl crate::emacs_core::eval::Context {
         };
         match rx.try_recv() {
             Ok(event) => {
-                self.command_loop
-                    .keyboard
-                    .pending_input_events
-                    .push_back(event);
+                self.push_staged_host_input_event(event);
                 Ok(true)
             }
             Err(crossbeam_channel::TryRecvError::Empty) => Ok(false),
@@ -3683,10 +3737,7 @@ impl crate::emacs_core::eval::Context {
 
         match wait_result {
             Ok(event) => {
-                self.command_loop
-                    .keyboard
-                    .pending_input_events
-                    .push_back(event);
+                self.push_staged_host_input_event(event);
                 Ok(true)
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => Ok(false),
@@ -4940,10 +4991,7 @@ impl crate::emacs_core::eval::Context {
                         event,
                         InputEvent::MouseMove { .. } | InputEvent::PresentedRegion { .. }
                     );
-                    self.command_loop
-                        .keyboard
-                        .pending_input_events
-                        .push_back(event);
+                    self.push_staged_host_input_event(event);
                     if !motion {
                         return;
                     }
@@ -4999,11 +5047,7 @@ impl crate::emacs_core::eval::Context {
                 return Ok(None);
             };
             match rx.try_recv() {
-                Ok(event) => self
-                    .command_loop
-                    .keyboard
-                    .pending_input_events
-                    .push_back(event),
+                Ok(event) => self.push_staged_host_input_event(event),
                 Err(crossbeam_channel::TryRecvError::Empty) => return Ok(None),
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.handle_display_terminal_disconnect();
@@ -6059,8 +6103,92 @@ impl crate::emacs_core::eval::Context {
         )))
     }
 
+    /// Whether GNU's `input_was_pending` latch (`src/keyboard.c:310`, `:2707`,
+    /// `:3424`) is currently set.
+    #[inline]
+    pub fn input_was_pending(&self) -> bool {
+        self.command_loop.input_was_pending.is_pending()
+    }
+
+    /// Update GNU's `input_was_pending` latch (`src/keyboard.c:2707`, `:3424`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_input_was_pending(&mut self, pending: bool) {
+        self.command_loop.input_was_pending =
+            super::data::command_loop::ReadCharInputPendingLatch::from_pending(pending);
+    }
+
+    fn push_staged_host_input_event(&mut self, event: InputEvent) {
+        let event = stamp_tty_input_target_in_frames(&self.frames, event);
+        self.command_loop
+            .keyboard
+            .pending_input_events
+            .push_back(event);
+    }
+
+    /// Move any immediately ready transport events from the host channel into
+    /// `pending_input_events` without servicing leading internal events or
+    /// tearing down the terminal on EOF (EOF is handled only once
+    /// `pending_input_events` has been drained).
+    fn stage_ready_host_input_events_nonblocking(&mut self) {
+        if let Some(rx) = self.host_input_receiver() {
+            while let Ok(event) = rx.try_recv() {
+                self.push_staged_host_input_event(event);
+            }
+        }
+    }
+
+    /// Stage any immediately ready transport events from the host channel into
+    /// `pending_input_events` and swallow leading internal frontend events,
+    /// mirroring GNU `gobble_input` + `swallow_events(false)` before checking
+    /// `input_pending`.
+    #[doc(hidden)]
+    pub fn pull_ready_host_events_into_pending_queue(
+        &mut self,
+    ) -> Result<(), neovm_value::error::Flow> {
+        self.stage_ready_host_input_events_nonblocking();
+        self.try_service_leading_internal_frontend_events()?;
+        self.stage_pending_thread_events()?;
+        Ok(())
+    }
+
+    /// Whether readable host/terminal input is queued for `read_char` (GNU
+    /// `input_pending` after `swallow_events(false)` — buffered terminal
+    /// events only, not `Vquit_flag`).
+    #[doc(hidden)]
+    pub fn has_pending_read_char_host_input(&self) -> bool {
+        self.has_frontend_input(super::frontend_events::FrontendInputQuery::Readable)
+    }
+
+    /// GNU `read_char` exit (`src/keyboard.c:3424`): `input_was_pending = input_pending;`
+    /// Must not consume leading internal frontend events (e.g. a
+    /// `PresentationRetired` following a just-read `PresentedPointer`).
+    fn latch_read_char_input_was_pending(&mut self) {
+        self.stage_ready_host_input_events_nonblocking();
+        let pending = self.has_pending_read_char_host_input()
+            || self.command_loop.keyboard.has_pending_low_level_input();
+        self.set_input_was_pending(pending);
+    }
+
     #[doc(hidden)]
     fn read_char_event_with_timeout_policy(
+        &mut self,
+        timeout: Option<std::time::Duration>,
+        command_input: bool,
+        tty_input_decoding: TtyInputDecoding,
+    ) -> Result<Option<ReadCharEvent>, neovm_value::error::Flow> {
+        let result = self.read_char_event_with_timeout_policy_inner(
+            timeout,
+            command_input,
+            tty_input_decoding,
+        );
+        if result.is_ok() {
+            self.latch_read_char_input_was_pending();
+        }
+        result
+    }
+
+    fn read_char_event_with_timeout_policy_inner(
         &mut self,
         timeout: Option<std::time::Duration>,
         command_input: bool,
@@ -6076,6 +6204,7 @@ impl crate::emacs_core::eval::Context {
         let mut key_echo_deadline = self.delayed_key_echo_deadline(timeout);
         let mut redisplay_phase = ReadCharRedisplayPhase::Preliminary;
         let mut pass_cause = ReadCharPassCause::Other;
+        let mut preliminary_redisplay_done = false;
 
         loop {
             let this_pass = std::mem::replace(&mut pass_cause, ReadCharPassCause::Other);
@@ -6090,6 +6219,7 @@ impl crate::emacs_core::eval::Context {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                 QueuedReadCharEvent::HandledInternally => {
                     redisplay_phase = ReadCharRedisplayPhase::Preliminary;
+                    preliminary_redisplay_done = false;
                     continue;
                 }
                 QueuedReadCharEvent::None => {}
@@ -6097,6 +6227,35 @@ impl crate::emacs_core::eval::Context {
 
             if self.sync_pending_resize_events() {
                 self.redisplay()?;
+            }
+            // GNU `read_char` (`src/keyboard.c:2694-2721`):
+            // Before popping host input on a fresh read (not resuming after a
+            // blocking wait), decide preliminary redisplay with the single
+            // `!(input_pending && input_was_pending)` rule for both GUI & -nw.
+            if !preliminary_redisplay_done && this_pass != ReadCharPassCause::HostInput {
+                self.pull_ready_host_events_into_pending_queue()?;
+                let input_pending = self.has_pending_read_char_host_input();
+                if input_pending {
+                    if !self.input_was_pending() {
+                        // GNU `keyboard.c:2707-2711`: latch `input_was_pending`
+                        // before redisplay so `redisplay-skip-fontification-on-input`
+                        // observes it, then perform one feedback redisplay.
+                        self.set_input_was_pending(true);
+                        self.redisplay_for_input_wait()?;
+                        match self.pop_queued_read_char_event(idle_policy)? {
+                            QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
+                            QueuedReadCharEvent::HandledInternally => {
+                                redisplay_phase = ReadCharRedisplayPhase::Preliminary;
+                                preliminary_redisplay_done = false;
+                                continue;
+                            }
+                            QueuedReadCharEvent::None => {}
+                        }
+                    }
+                    preliminary_redisplay_done = true;
+                } else {
+                    self.set_input_was_pending(false);
+                }
             }
             // GNU `handle_interrupt` -> `quit_throw_to_read_char`
             // (`src/keyboard.c:12747-12748`): when `C-g` arrives while
@@ -6131,6 +6290,7 @@ impl crate::emacs_core::eval::Context {
                     }
                     ReadCharInputOutcome::SuppressedMotion | ReadCharInputOutcome::Consumed => {
                         redisplay_phase = ReadCharRedisplayPhase::Preliminary;
+                        preliminary_redisplay_done = false;
                     }
                 }
                 continue;
@@ -6155,6 +6315,7 @@ impl crate::emacs_core::eval::Context {
             // Preserve ordinary event/callback retry boundaries. Only a pure
             // maintenance timeout below opts into reusing this preparation.
             redisplay_phase = ReadCharRedisplayPhase::Preliminary;
+            preliminary_redisplay_done = true;
 
             // GNU read_char re-checks Vunread_command_events after idle
             // timers/sit-for/read-event can requeue input, before consulting
@@ -6206,7 +6367,9 @@ impl crate::emacs_core::eval::Context {
                         redisplay_phase = ReadCharRedisplayPhase::IdleMaintenance;
                         pass_cause = ReadCharPassCause::HostInput;
                     }
-                    ReadCharInputOutcome::Consumed => {}
+                    ReadCharInputOutcome::Consumed => {
+                        preliminary_redisplay_done = false;
+                    }
                 }
                 continue;
             }
@@ -6341,6 +6504,8 @@ impl crate::emacs_core::eval::Context {
                     }
                     if only_maintenance {
                         redisplay_phase = ReadCharRedisplayPhase::IdleMaintenance;
+                    } else {
+                        preliminary_redisplay_done = false;
                     }
                     continue;
                 }
@@ -6350,6 +6515,7 @@ impl crate::emacs_core::eval::Context {
                     // epoch (and re-arm repeating idle timers) merely because
                     // the unified wait was interrupted.
                     idle_policy.resume_idle(self);
+                    preliminary_redisplay_done = false;
                     continue;
                 }
             }

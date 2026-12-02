@@ -12582,6 +12582,17 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
             return Ok(RedisplayFontificationOutcome::Unchanged);
         }
 
+        // GNU `handle_fontified_prop` (`src/xdisp.c:4682`):
+        // `!(input_was_pending && redisplay_skip_fontification_on_input)`.
+        if ctx.input_was_pending()
+            && ctx
+                .builtin_var_value_by_name("redisplay-skip-fontification-on-input")
+                .is_some_and(|v| v.is_truthy())
+        {
+            observer.unknown();
+            return Ok(RedisplayFontificationOutcome::Unchanged);
+        }
+
         let hook_sym = FONTIFICATION_FUNCTIONS.id();
         let hook_value = hook_runtime::hook_value_by_id(ctx, hook_sym).unwrap_or(Value::NIL);
         if hook_value.is_nil() {

@@ -2045,12 +2045,9 @@ impl Context {
                 .get(frame_id)
                 .map(|frame| frame.id)
                 .or_else(|| self.frames.selected_frame().map(|frame| frame.id)),
-            TtyInputTarget::Terminal(terminal_id) => self
-                .frames
-                .selected_frame()
-                .filter(|frame| frame.terminal_id == terminal_id)
-                .map(|frame| frame.id)
-                .or_else(|| self.frames.top_frame_on_terminal(terminal_id)),
+            TtyInputTarget::Terminal(terminal_id) => {
+                self.frames.tty_input_frame_for_terminal(terminal_id)
+            }
         }
     }
 

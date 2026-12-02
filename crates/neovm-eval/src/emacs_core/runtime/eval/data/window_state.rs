@@ -6806,6 +6806,17 @@ impl FrameManager {
             })
     }
 
+    /// Resolve the frame that owns raw keyboard input arriving from `terminal_id`,
+    /// matching GNU `tty_read_avail_input` (`src/keyboard.c:8317-8323`): if the
+    /// selected frame belongs to `terminal_id`, use it; otherwise use
+    /// `top_frame_on_terminal(terminal_id)`.
+    pub fn tty_input_frame_for_terminal(&self, terminal_id: u64) -> Option<FrameId> {
+        self.selected_frame()
+            .filter(|frame| frame.terminal_id == terminal_id)
+            .map(|frame| frame.id)
+            .or_else(|| self.top_frame_on_terminal(terminal_id))
+    }
+
     /// GNU `frame_redisplay_p` (`src/frame.c:452-491`):
     /// - Non-TTY frames (graphical frames and `output_initial` frames, since
     ///   GNU `is_tty_frame` at `src/dispnew.c:3491-3494` is false for
