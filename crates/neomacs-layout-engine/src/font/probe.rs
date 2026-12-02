@@ -92,10 +92,10 @@ impl DeviceFontPixelSize {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct FreeTypeFaceSelector(u32);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum DeviceFontWeight {
     Default,
     Explicit(f32),
@@ -352,16 +352,86 @@ std::cfg_select! {
 
         /// Measure an ordinary selected character using GNU's native device grid.
         /// A missing Unicode character is distinct from the ASCII glyph-0 fallback.
+        #[cfg(test)]
         pub(crate) fn probe_device_glyph_advance(
             request: &ExactDeviceFontRequest<'_>,
             ch: char,
         ) -> Result<DeviceGlyphProbe, DeviceFontProbeError> {
             with_device_sized_face(request, |face, flags| {
-                let Some(glyph) = face.get_char_index(ch as usize) else {
-                    return Ok(DeviceGlyphProbe::MissingGlyph);
-                };
-                hinted_device_advance(face, glyph, request.size, flags).map(DeviceGlyphProbe::Present)
+                measure_device_glyph(face, request.size, flags, ch)
             })
+        }
+
+        const DEVICE_FACE_CACHE_CAP: usize = 32;
+
+        struct SizedDeviceFace {
+            file: String,
+            selector: FreeTypeFaceSelector,
+            weight: DeviceFontWeight,
+            size: DeviceFontPixelSize,
+            face: freetype::Face,
+        }
+
+        impl SizedDeviceFace {
+            fn matches(&self, request: &ExactDeviceFontRequest<'_>) -> bool {
+                self.file == request.file
+                    && self.selector == request.selector
+                    && self.weight == request.weight
+                    && self.size == request.size
+            }
+        }
+
+        /// Exact sized faces owned by one layout font service.
+        #[derive(Default)]
+        pub(crate) struct DeviceFaceCache {
+            // Keep faces before their library so they are dropped first.
+            faces: std::collections::VecDeque<SizedDeviceFace>,
+            library: Option<Library>,
+        }
+
+        impl DeviceFaceCache {
+            pub(crate) fn clear(&mut self) {
+                self.faces.clear();
+            }
+
+            pub(crate) fn glyph_advance(
+                &mut self,
+                request: &ExactDeviceFontRequest<'_>,
+                ch: char,
+            ) -> Result<DeviceGlyphProbe, DeviceFontProbeError> {
+                let flags = device_load_flags(request)?;
+                if let Some(index) = self.faces.iter().position(|face| face.matches(request)) {
+                    let face = self.faces.remove(index).expect("matched face is present");
+                    self.faces.push_front(face);
+                } else {
+                    if self.library.is_none() {
+                        self.library = Some(Library::init()?);
+                    }
+                    let library = self.library.as_ref().expect("library was initialized");
+                    let face = open_device_face(library, request)?;
+                    if self.faces.len() == DEVICE_FACE_CACHE_CAP {
+                        self.faces.pop_back();
+                    }
+                    self.faces.push_front(SizedDeviceFace {
+                        file: request.file.to_owned(),
+                        selector: request.selector,
+                        weight: request.weight,
+                        size: request.size,
+                        face,
+                    });
+                }
+                measure_device_glyph(&self.faces[0].face, request.size, flags, ch)
+            }
+        }
+
+        #[cfg(test)]
+        thread_local! {
+            static EXACT_FACE_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
+        #[cfg(test)]
+        pub(crate) fn exact_face_opens() -> usize {
+            EXACT_FACE_OPENS.get()
         }
 
         fn with_device_sized_face<T>(
@@ -369,22 +439,48 @@ std::cfg_select! {
             measure: impl FnOnce(&freetype::Face, LoadFlag) -> Result<T, DeviceFontProbeError>,
         ) -> Result<T, DeviceFontProbeError> {
             let library = Library::init()?;
+            let face = open_device_face(&library, request)?;
+            measure(&face, device_load_flags(request)?)
+        }
+
+        fn open_device_face(
+            library: &Library,
+            request: &ExactDeviceFontRequest<'_>,
+        ) -> Result<freetype::Face, DeviceFontProbeError> {
             let selector = isize::try_from(request.selector.0)
                 .map_err(|_| DeviceFontProbeError::InvalidSelector)?;
             let mut face = library.new_face(request.file, selector)?;
+            #[cfg(test)]
+            EXACT_FACE_OPENS.set(EXACT_FACE_OPENS.get() + 1);
             match request.weight {
                 DeviceFontWeight::Default => {}
-                DeviceFontWeight::Explicit(weight) => apply_wght_axis_checked(&library, &mut face, weight)?,
-                DeviceFontWeight::LegacyBestEffort(weight) => apply_wght_axis(&library, &mut face, weight),
+                DeviceFontWeight::Explicit(weight) => apply_wght_axis_checked(library, &mut face, weight)?,
+                DeviceFontWeight::LegacyBestEffort(weight) => apply_wght_axis(library, &mut face, weight),
             }
             face.set_pixel_sizes(request.size.get(), request.size.get())?;
+            Ok(face)
+        }
+
+        fn device_load_flags(request: &ExactDeviceFontRequest<'_>) -> Result<LoadFlag, DeviceFontProbeError> {
             let options = request.options.or_else(|| {
                 FontconfigContext::system()?.options_for_file_with_weight(
                     std::path::Path::new(request.file), request.selector.0, request.size.get() as f32,
                     match request.weight { DeviceFontWeight::Default => None, DeviceFontWeight::Explicit(weight) | DeviceFontWeight::LegacyBestEffort(weight) => Some(weight) },
                 )
             }).ok_or(DeviceFontProbeError::RenderOptionsUnavailable)?;
-            measure(&face, options.metrics_load_flags())
+            Ok(options.metrics_load_flags())
+        }
+
+        fn measure_device_glyph(
+            face: &freetype::Face,
+            size: DeviceFontPixelSize,
+            flags: LoadFlag,
+            ch: char,
+        ) -> Result<DeviceGlyphProbe, DeviceFontProbeError> {
+            let Some(glyph) = face.get_char_index(ch as usize) else {
+                return Ok(DeviceGlyphProbe::MissingGlyph);
+            };
+            hinted_device_advance(face, glyph, size, flags).map(DeviceGlyphProbe::Present)
         }
 
         fn hinted_device_advance(

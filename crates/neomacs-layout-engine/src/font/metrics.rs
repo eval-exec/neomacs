@@ -1001,6 +1001,8 @@ impl FontSelectionUpdate {
 /// [`crate::font_backend::FontBackend`] only for native candidates.
 /// `FontSystem` materializes the selected exact file/index for shaping.
 pub struct FontMetricsService {
+    #[cfg(target_os = "linux")]
+    device_faces: std::cell::RefCell<crate::font::probe::DeviceFaceCache>,
     /// Connection-wide opened-font metrics. Unbound workers and isolated
     /// services measure fonts without changing any graphical display.
     display_identity: Option<GraphicalDisplayIdentity>,
@@ -1385,6 +1387,8 @@ impl FontMetricsService {
             device_scale: neomacs_display_protocol::geometry::DeviceScale::new(1.0)
                 .expect("one is a valid device scale"),
             ascii_cache: HashMap::default(),
+            #[cfg(target_os = "linux")]
+            device_faces: Default::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: HashMap::default(),
             metrics_cache: HashMap::default(),
@@ -2400,7 +2404,7 @@ impl FontMetricsService {
 
     /// GNU ftcrfont_glyph_extents uses the opened device-size metric for
     /// ordinary non-ASCII glyphs too. The existing character/cluster caches
-    /// own the final answer; no native handle or second cache is retained.
+    /// own the final answer. This service retains the sized native faces.
     #[cfg(target_os = "linux")]
     #[cold]
     #[inline(never)]
@@ -2420,10 +2424,9 @@ impl FontMetricsService {
             let options = materialized
                 .render_options
                 .ok_or(crate::font::probe::DeviceFontProbeError::RenderOptionsUnavailable)?;
-            crate::font::probe::probe_device_glyph_advance(
-                &request.with_render_options(options),
-                ch,
-            )
+            self.device_faces
+                .borrow_mut()
+                .glyph_advance(&request.with_render_options(options), ch)
         });
         match measured {
             Ok(DeviceGlyphProbe::Present(advance)) => {
@@ -5187,6 +5190,8 @@ impl FontMetricsService {
     }
 
     fn clear_measurement_caches(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.device_faces.get_mut().clear();
         self.coverage_bitmap_fonts.clear();
         self.ascii_cache.clear();
         self.face_metrics_mru.clear();

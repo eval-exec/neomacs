@@ -79,3 +79,27 @@ fn device_glyph_character_cache_is_partitioned_by_scale_and_cleared_on_font_refr
         scaled
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn distinct_native_glyph_probes_share_one_face_open() {
+    let file = neomacs_test_fonts::noto_sans_variable();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file]).expect("pinned Noto Sans");
+    let mut service = catalog.metrics_service();
+    let selection = RealizedFaceFontSelection::new("Noto Sans", 400, false, 14.0);
+    let font = service
+        .materialized_font_for_realized_face_char('α', selection)
+        .expect("materialized Greek glyph");
+    assert_eq!(font.font.identity.file_path.as_deref(), file.to_str());
+
+    let before = crate::font::probe::exact_face_opens();
+    for ch in ['α', 'β', 'γ'] {
+        assert!(service.device_glyph_advance(&font, ch).is_some());
+    }
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 1);
+
+    let width = service.device_glyph_advance(&font, 'α');
+    service.clear_local_caches();
+    assert_eq!(service.device_glyph_advance(&font, 'α'), width);
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 2);
+}
