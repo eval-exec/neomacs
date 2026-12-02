@@ -2170,7 +2170,16 @@ pub(crate) use super::array_profile::neovm_jit_t2_record_array_use;
 pub(crate) use super::sqrt_binding::neovm_jit_sqrt_binding_valid;
 
 /// Carrier park: drop shim scratch and pending panic state.
+///
+/// Defense-in-depth: never clear `CURRENT_LEAF_BASES` or shim scratch while
+/// a live legacy JIT frame or native extent still sits on this carrier stack.
 pub(crate) fn reset_carrier_tls() {
+    if crate::emacs_core::jit::cache::native_depth() != 0 || is_inside_native_extent() {
+        tracing::error!(
+            "jit::compile::shims::reset_carrier_tls refused reset while inside a native JIT frame/extent"
+        );
+        return;
+    }
     PENDING_FLOW.with(|slot| *slot.borrow_mut() = None);
     PENDING_SHIM_PANIC.with(|slot| *slot.borrow_mut() = None);
     CURRENT_LEAF_BASES.with(|slot| slot.set(NativeExtent::OUTSIDE));

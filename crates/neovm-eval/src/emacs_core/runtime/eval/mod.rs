@@ -8090,7 +8090,18 @@ pub(in crate::emacs_core::eval) fn reset_carrier_tls() {
     cconv_memo::reset_carrier_tls();
     GLOBAL_SUBR_TABLE.with(|table| table.borrow_mut().clear());
     INLINE_SUBR_TABLE.with(|table| table.borrow_mut().clear());
-    SCRATCH_GC_ROOTS.with(|roots| roots.borrow_mut().clear());
+    #[cfg(feature = "jit")]
+    let in_native_jit = crate::emacs_core::jit::cache::native_depth() != 0
+        || crate::emacs_core::jit::compile::is_inside_native_extent();
+    #[cfg(not(feature = "jit"))]
+    let in_native_jit = false;
+    if in_native_jit {
+        tracing::error!(
+            "eval::reset_carrier_tls skipped SCRATCH_GC_ROOTS clear while inside a native JIT frame/extent"
+        );
+    } else {
+        SCRATCH_GC_ROOTS.with(|roots| roots.borrow_mut().clear());
+    }
 }
 
 /// Debug-only carrier TLS fingerprint for this module's classified records.

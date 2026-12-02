@@ -116,7 +116,11 @@ fn interruption_keeps_claimed_owner_roots(origin: InterruptionOrigin) {
             .unwrap()
             .publish_finalized_root_batch()
             .unwrap();
-        roots.insert(ThreadKey::Main, parked);
+        roots.insert(
+            ThreadKey::Main,
+            parked,
+            crate::emacs_core::eval::green::host_service::ParkedNativeJitState::OutsideNative,
+        );
         let registry = roots.hosts();
         let input = Value::list(vec![Value::string("closing-owner-root")]);
         // SAFETY: all values remain live in this original-owner extent under
@@ -409,7 +413,11 @@ fn late_actor_observation_cannot_reopen_a_native_settled_parent() {
             .unwrap()
             .publish_finalized_root_batch()
             .unwrap();
-        roots.insert(ThreadKey::Main, parked);
+        roots.insert(
+            ThreadKey::Main,
+            parked,
+            crate::emacs_core::eval::green::host_service::ParkedNativeJitState::OutsideNative,
+        );
         // SAFETY: the empty host payload is live for the whole no-callback
         // publication extent and uses this same owner/heap's held Baton.
         let call = unsafe {

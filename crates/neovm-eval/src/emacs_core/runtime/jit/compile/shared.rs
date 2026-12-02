@@ -850,7 +850,16 @@ impl WorkerBackend {
 mod collection_journal_tests;
 
 /// Carrier park: drop the shared backend and its code-memory counters.
+///
+/// Defense-in-depth: never drop `SHARED_JIT` while a live legacy JIT frame or
+/// native extent still executes out of its code memory on this carrier stack.
 pub(crate) fn reset_carrier_tls() {
+    if crate::emacs_core::jit::cache::native_depth() != 0 || super::is_inside_native_extent() {
+        tracing::error!(
+            "jit::compile::shared::reset_carrier_tls refused reset while inside a native JIT frame/extent"
+        );
+        return;
+    }
     SHARED_JIT.with(|slot| *slot.borrow_mut() = None);
     STATS.with(|slot| slot.set(CodeMemoryStats::default()));
 }

@@ -42,8 +42,13 @@ impl super::GreenRuntime {
                 // An escaped/abandoned explicit reader is an invariant
                 // violation here: safe readers borrow a live heap/lease.
                 // Preserve registry ownership even during unwinding.
+                // World is terminating after all owners exited/joined, so no live native frame exists.
                 let (publication, error) = failure.into_parts();
-                parked.insert(key, publication);
+                parked.insert(
+                    key,
+                    publication,
+                    super::host_service::ParkedNativeJitState::OutsideNative,
+                );
                 panic!("terminated Green root batch cannot finish: {error}");
             }
         }

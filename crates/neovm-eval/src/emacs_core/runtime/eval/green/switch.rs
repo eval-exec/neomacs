@@ -1185,12 +1185,13 @@ impl Context {
             );
         }
         let parked_era_tls = baton.is_era();
+        let parked_native_jit = Self::current_parked_native_jit_state();
         {
             let _era_stow_guard = parked_era_tls.then_some(EraTransitionAbortOnPanic("era-park"));
             stow_owner_state(self, &baton);
             stow_carried_state(&baton);
             if parked_era_tls {
-                self.publish_parked_roots_retaining(&baton, key, publication);
+                self.publish_parked_roots_retaining(&baton, key, publication, parked_native_jit);
                 // SAFETY: owner state and carried World state are stowed above and no
                 // TLS heap loan is live; the prologue resets carrier TLS before reuse.
                 unsafe { super::carrier_tls::park_carrier_tls() };
@@ -1198,7 +1199,7 @@ impl Context {
                     super::super::parallel_entry::world_seat::prove_stowed_for_era_switch(self);
                 baton.set_stowed_for_return(proof);
             } else {
-                self.publish_parked_roots(&baton, key, publication);
+                self.publish_parked_roots(&baton, key, publication, parked_native_jit);
             }
         }
         // All World/registry borrows have ended before the unique Baton moves.
@@ -1392,6 +1393,9 @@ impl Context {
             },
         };
         self.green_seat().expect("restored owner is seated").baton = Some(baton);
+        self.with_green_runtime(|runtime| {
+            runtime.parked.borrow_mut().clear_owner_native_jit(&key);
+        });
         let retirement = if resumed_era {
             self.try_retire_world_seat_parked_roots(key);
             Ok(())
@@ -1892,6 +1896,23 @@ impl Context {
             .is_some_and(|runtime| runtime.parked.borrow().contains_key(&key))
     }
 
+    fn current_parked_native_jit_state() -> host_service::ParkedNativeJitState {
+        #[cfg(feature = "jit")]
+        {
+            if crate::emacs_core::jit::cache::native_depth() != 0
+                || crate::emacs_core::jit::compile::is_inside_native_extent()
+            {
+                host_service::ParkedNativeJitState::InsideLegacyJit
+            } else {
+                host_service::ParkedNativeJitState::OutsideNative
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            host_service::ParkedNativeJitState::OutsideNative
+        }
+    }
+
     /// Keep ROOTS traced while KEY is parked inside an open era, preserving any
     /// previously deferred lease in `retained` rather than panicking (Q2).
     fn publish_parked_roots_retaining(
@@ -1899,23 +1920,25 @@ impl Context {
         baton: &TurnRight,
         key: ThreadKey,
         publication: neovm_value::tagged::transport::RootBatchLease,
+        native_jit: host_service::ParkedNativeJitState,
     ) {
         let runtime = baton.green_runtime();
         let Some(runtime) = runtime.as_ref() else {
             return;
         };
         let mut parked = runtime.parked.borrow_mut();
-        if let Some(previous) = parked.insert(key, publication) {
+        if let Some(previous) = parked.insert(key, publication, native_jit) {
             parked.push_retained(previous);
         }
     }
 
     /// Keep ROOTS traced while KEY is parked.
-    pub(crate) fn publish_parked_roots(
+    fn publish_parked_roots(
         &self,
         baton: &TurnRight,
         key: ThreadKey,
         publication: neovm_value::tagged::transport::RootBatchLease,
+        native_jit: host_service::ParkedNativeJitState,
     ) {
         let runtime = baton.green_runtime();
         let runtime = runtime.as_ref().expect("a seated owner has a runtime");
@@ -1923,7 +1946,7 @@ impl Context {
             runtime
                 .parked
                 .borrow_mut()
-                .insert(key, publication)
+                .insert(key, publication, native_jit)
                 .is_none(),
             "an owner parks exactly once before resuming"
         );
@@ -1992,8 +2015,13 @@ impl Context {
             Ok(()) => Ok(()),
             Err(failure) => {
                 let (publication, error) = failure.into_parts();
+                // Owner has already resumed; re-inserting only because lease finish failed.
                 self.with_green_runtime(|runtime| {
-                    runtime.parked.borrow_mut().insert(key, publication);
+                    runtime.parked.borrow_mut().insert(
+                        key,
+                        publication,
+                        host_service::ParkedNativeJitState::OutsideNative,
+                    );
                 });
                 Err(signal("error", vec![Value::string(error.to_string())]))
             }
@@ -2086,10 +2114,13 @@ impl Context {
                     let (publication, _) = failure.into_parts();
                     if let Err(failure) = super::root_registry::finish(publication) {
                         let (publication, _) = failure.into_parts();
+                        // Owner has already resumed; re-inserting only because lease finish failed.
                         self.with_green_runtime(|runtime| {
-                            if let Some(existing) =
-                                runtime.parked.borrow_mut().insert(key, publication)
-                            {
+                            if let Some(existing) = runtime.parked.borrow_mut().insert(
+                                key,
+                                publication,
+                                host_service::ParkedNativeJitState::OutsideNative,
+                            ) {
                                 runtime.parked.borrow_mut().push_retained(existing);
                             }
                         });
@@ -2222,9 +2253,10 @@ impl Context {
             }
         };
         self.return_parked_root_buffer(roots);
+        let parked_native_jit = Self::current_parked_native_jit_state();
         self.with_green_runtime(|runtime| {
             let mut parked_map = runtime.parked.borrow_mut();
-            if let Some(previous) = parked_map.insert(key, publication) {
+            if let Some(previous) = parked_map.insert(key, publication, parked_native_jit) {
                 parked_map.push_retained(previous);
             }
         });
@@ -2261,6 +2293,12 @@ impl Context {
             resumed.expect("the original seated owner resumes in its own heap");
         }
         self.resume_owner(parked_roots.parked);
+        self.with_green_runtime(|runtime| {
+            runtime
+                .parked
+                .borrow_mut()
+                .clear_owner_native_jit(&parked_roots.key);
+        });
         self.try_retire_world_seat_parked_roots(parked_roots.key);
     }
 

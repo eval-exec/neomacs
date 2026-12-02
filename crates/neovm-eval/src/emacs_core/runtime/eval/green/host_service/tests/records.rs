@@ -119,7 +119,11 @@ fn terminal_and_owner_acknowledgement_are_distinct_from_root_retirement() {
             ThreadKey::Main,
             &[value],
         );
-        registry.insert(ThreadKey::Main, published(&baton, &owner.tagged_heap, &[]));
+        registry.insert(
+            ThreadKey::Main,
+            published(&baton, &owner.tagged_heap, &[]),
+            ParkedNativeJitState::OutsideNative,
+        );
         let key = registry.publish_host(call).unwrap();
         assert_eq!(registry.hosts().registration(key).unwrap().key(), key);
         assert!(matches!(
@@ -261,7 +265,11 @@ fn terminal_root_case<K: RegisteredRecord>(
         let (_, port) = MessagePlan::from_registered(OwnedNativeData::None, arguments)
             .submit()
             .into_parts();
-        registry.insert(ThreadKey::Main, published(&baton, &owner.tagged_heap, &[]));
+        registry.insert(
+            ThreadKey::Main,
+            published(&baton, &owner.tagged_heap, &[]),
+            ParkedNativeJitState::OutsideNative,
+        );
         registry.publish_host(call).unwrap();
         let response = port.complete(terminal(output)).unwrap();
         drop(response);
@@ -410,7 +418,11 @@ fn retirement_failure_preserves_acknowledgement_and_root_ownership() {
             ThreadKey::Main,
             &[value],
         );
-        registry.insert(ThreadKey::Main, published(&baton, &owner.tagged_heap, &[]));
+        registry.insert(
+            ThreadKey::Main,
+            published(&baton, &owner.tagged_heap, &[]),
+            ParkedNativeJitState::OutsideNative,
+        );
         let key = registry.publish_host(call).unwrap();
         drop(registry.hosts().settle(key).unwrap());
         let restored_owner = restored(&owner, &baton, ThreadKey::Main);

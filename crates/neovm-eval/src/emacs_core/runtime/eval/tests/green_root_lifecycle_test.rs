@@ -347,7 +347,11 @@ fn final_world_drop_explicitly_finishes_residual_registry_entries() {
             runtime
                 .parked
                 .borrow_mut()
-                .insert(super::ThreadKey::from_id(99), publication)
+                .insert(
+                    super::ThreadKey::from_id(99),
+                    publication,
+                    super::host_service::ParkedNativeJitState::OutsideNative,
+                )
                 .is_none()
         );
     });

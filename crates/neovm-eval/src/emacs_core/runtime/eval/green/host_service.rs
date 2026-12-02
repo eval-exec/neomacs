@@ -422,12 +422,31 @@ impl DrainBlocked {
     }
 }
 
+/// Whether a parked Green/Baton owner currently has a live legacy JIT frame
+/// or native extent on its OS thread stack.
+///
+/// While any parked owner is `InsideLegacyJit`, `ensure_live_parallel_era`
+/// refuses to open a parallel era (`LiveEraOpenError::NativeActivation`) so
+/// the parked worker cannot later resume into an open era and run
+/// `carrier_tls::reset_carrier_tls()` underneath its live legacy JIT frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::emacs_core::eval) enum ParkedNativeJitState {
+    OutsideNative,
+    InsideLegacyJit,
+}
+
+#[derive(Debug)]
+struct ParkedOwnerRecord {
+    roots: RootBatchLease,
+    native_jit: ParkedNativeJitState,
+}
+
 /// The existing root-owner field now owns BOTH kinds of World publication.
 /// No Deref: emptiness must include host-only obligations for World Drop's
 /// existing quiescent-drain guard to be complete.
 #[derive(Debug)]
 pub(in crate::emacs_core::eval) struct WorldRootRegistry {
-    owners: FxHashMap<ThreadKey, RootBatchLease>,
+    owners: FxHashMap<ThreadKey, ParkedOwnerRecord>,
     /// Active parked root leases for unseated parallel `SerialTurn` owners
     /// parked across a mid-turn keeper collection (L6.7c (c) F4). Stored in
     /// the World rather than solely on `DetachedOwner` so an abnormal owner
@@ -469,6 +488,7 @@ impl WorldRootRegistry {
     pub fn values(&self) -> impl Iterator<Item = &RootBatchLease> {
         self.owners
             .values()
+            .map(|record| &record.roots)
             .chain(self.serial_parked.values())
             .chain(self.retained.iter())
     }
@@ -510,19 +530,36 @@ impl WorldRootRegistry {
     }
     #[cfg(test)]
     pub(crate) fn owner_lease_for_test(&self, key: &ThreadKey) -> Option<&RootBatchLease> {
-        self.owners.get(key)
+        self.owners.get(key).map(|record| &record.roots)
     }
     #[doc(hidden)]
     pub fn contains_key(&self, key: &ThreadKey) -> bool {
         self.owners.contains_key(key)
     }
-    #[doc(hidden)]
-    pub fn insert(&mut self, key: ThreadKey, roots: RootBatchLease) -> Option<RootBatchLease> {
-        self.owners.insert(key, roots)
+    pub(in crate::emacs_core::eval) fn insert(
+        &mut self,
+        key: ThreadKey,
+        roots: RootBatchLease,
+        native_jit: ParkedNativeJitState,
+    ) -> Option<RootBatchLease> {
+        self.owners
+            .insert(key, ParkedOwnerRecord { roots, native_jit })
+            .map(|previous| previous.roots)
+    }
+    pub(in crate::emacs_core::eval) fn clear_owner_native_jit(&mut self, key: &ThreadKey) {
+        if let Some(record) = self.owners.get_mut(key) {
+            record.native_jit = ParkedNativeJitState::OutsideNative;
+        }
+    }
+    #[cfg(feature = "jit")]
+    pub(in crate::emacs_core::eval) fn has_parked_owner_in_native_jit(&self) -> bool {
+        self.owners
+            .values()
+            .any(|record| record.native_jit == ParkedNativeJitState::InsideLegacyJit)
     }
     #[doc(hidden)]
     pub fn remove(&mut self, key: &ThreadKey) -> Option<RootBatchLease> {
-        self.owners.remove(key)
+        self.owners.remove(key).map(|record| record.roots)
     }
 
     /// Issue Ready only after the ordinary owner census has committed.

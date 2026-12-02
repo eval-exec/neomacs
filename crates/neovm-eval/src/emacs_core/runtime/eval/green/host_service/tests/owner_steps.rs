@@ -50,7 +50,11 @@ pub(in crate::emacs_core::eval::green::host_service) fn step_fixture(
     let input = Value::list(vec![Value::string("step-root-only"), Value::fixnum(73)]);
     let key = owner.with_green_runtime(|runtime| {
         let mut roots = runtime.parked.borrow_mut();
-        roots.insert(ThreadKey::Main, publish(&baton, &owner.tagged_heap));
+        roots.insert(
+            ThreadKey::Main,
+            publish(&baton, &owner.tagged_heap),
+            crate::emacs_core::eval::green::host_service::ParkedNativeJitState::OutsideNative,
+        );
         let registry = roots.hosts();
         // SAFETY: the original owner keeps input live across publication,
         // with no collection, callback or handoff in this extent.

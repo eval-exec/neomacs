@@ -1394,7 +1394,13 @@ impl Context {
         }
         #[cfg(feature = "jit")]
         {
-            if crate::emacs_core::jit::cache::native_depth() != 0 {
+            let parked_worker_in_native = self.with_green_runtime(|runtime| {
+                runtime.parked.borrow().has_parked_owner_in_native_jit()
+            });
+            if crate::emacs_core::jit::cache::native_depth() != 0
+                || crate::emacs_core::jit::compile::is_inside_native_extent()
+                || parked_worker_in_native
+            {
                 return Err(LiveEraOpenError::NativeActivation);
             }
             crate::emacs_core::jit::cache::drain_ready_pending(Some(self));

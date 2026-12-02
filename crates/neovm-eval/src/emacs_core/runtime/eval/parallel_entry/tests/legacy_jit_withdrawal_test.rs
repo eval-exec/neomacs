@@ -21,7 +21,7 @@
 
 #![cfg(feature = "jit")]
 
-use super::live_admission::{LiveEraOpenFault, set_era_open_fault_for_test};
+use super::live_admission::{LiveEraOpenError, LiveEraOpenFault, set_era_open_fault_for_test};
 use crate::emacs_core::bytecode::ByteCodeFunction;
 use crate::emacs_core::bytecode::function_slots::StackDepth;
 use crate::emacs_core::bytecode::opcode::Op;
@@ -835,4 +835,390 @@ fn legacy_jit_withdraw_row5b_monotonic_session_lifetime_stays_withdrawn_after_te
         assert_eq!(jit::cache::osr_entry_count_for_test(), 0);
         assert!(!jit::compile::shared::shared_jit_is_installed_for_test());
     });
+}
+
+/// `(lambda (x) (let ((y (1+ (1+ (1+ (+ x x)))))) (if (< y 0) (progn (hook_sym) (callee_sym 5)) (callee_sym y))))`
+/// Compiles natively with a speculative call to `callee_sym` both on the warm
+/// path and AFTER `hook_sym` returns. Used for #17778: a Baton worker warms up
+/// natively, parks inside `hook_sym` (`native_depth > 0`), and resumes to call
+/// `callee_sym`.
+fn make_bc_native_park_then_spec_call(hook_sym: &'static str, callee_sym: &'static str) -> Value {
+    let mut f = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+    f.set_lexical(true);
+    // Stack on entry: [x]
+    f.set_ops(vec![
+        // 0..=5: y = 1+(1+(1+(x + x))) -> stack: [x, y]
+        Op::StackRef(0),
+        Op::StackRef(1),
+        Op::Add,
+        Op::Add1,
+        Op::Add1,
+        Op::Add1,
+        // 6..=9: if (< y 0) goto 10 else goto 17
+        Op::Dup,
+        Op::Constant(1),
+        Op::Lss,
+        Op::GotoIfNil(17),
+        // 10..=16: (hook_sym); (callee_sym 5) and return
+        Op::Constant(0),
+        Op::Call(0),
+        Op::Pop,
+        Op::Constant(2),
+        Op::Constant(3),
+        Op::Call(1),
+        Op::Return,
+        // 17..=20: (callee_sym y) and return
+        Op::Constant(2),
+        Op::StackRef(1),
+        Op::Call(1),
+        Op::Return,
+    ]);
+    f.set_constants(
+        vec![
+            Value::symbol(hook_sym),
+            Value::fixnum(0),
+            Value::symbol(callee_sym),
+            Value::fixnum(5),
+        ]
+        .into(),
+    );
+    f.set_max_stack(StackDepth::for_test(8));
+    Value::make_bytecode(f)
+}
+
+/// Regression: when a cooperative Baton `make-thread` worker is parked INSIDE
+/// a legacy serial JIT frame (`native_depth > 0` on its carrier OS thread),
+/// opening a parallel era on Main MUST transiently refuse
+/// (`LiveEraOpenError::NativeActivation`) and fall back to Baton rather than
+/// setting `legacy_jit_withdrawn = true` while that worker's native frame is
+/// still live on its stack. Once the Baton worker resumes, completes its
+/// speculative call without panicking, and exits its native frame, opening a
+/// parallel era succeeds cleanly.
+#[test]
+fn legacy_jit_withdraw_row6_baton_worker_parked_in_native_jit_refuses_era_open() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_jit_context();
+        let warm_calls = jit::hot_threshold() as i64 + 200;
+
+        let bc_callee = make_bc_unary_add2();
+        let bc_worker = make_bc_native_park_then_spec_call("ljw-r6-park", "ljw-r6-callee");
+        ctx.obarray.set_symbol_function("ljw-r6-callee", bc_callee);
+        ctx.obarray.set_symbol_function("ljw-r6-worker", bc_worker);
+
+        // Start a Baton `make-thread` worker that warms `ljw-r6-worker` into
+        // legacy native JIT on its carrier thread and then parks INSIDE the
+        // native leaf via `ljw-r6-park`.
+        eval_printed(
+            &mut ctx,
+            &format!(
+                r#"(eval
+                    '(progn
+                       (defvar ljw-r6-m (make-mutex))
+                       (defvar ljw-r6-c (make-condition-variable ljw-r6-m))
+                       (defvar ljw-r6-ready nil)
+                       (defvar ljw-r6-go nil)
+                       (fset 'ljw-r6-park
+                             (lambda ()
+                               (mutex-lock ljw-r6-m)
+                               (unwind-protect
+                                   (progn
+                                     (setq ljw-r6-ready t)
+                                     (while (null ljw-r6-go)
+                                       (condition-wait ljw-r6-c)))
+                                 (mutex-unlock ljw-r6-m))
+                               1))
+                       (defvar ljw-r6-baton
+                         (make-thread
+                          (lambda ()
+                            (let ((k 1))
+                              (while (< k {warm_calls})
+                                (ljw-r6-worker k)
+                                (setq k (1+ k))))
+                            (ljw-r6-worker -10))
+                          "ljw-r6-baton"))
+                       (while (null ljw-r6-ready) (thread-yield))
+                       'parked)
+                    t)"#
+            ),
+        );
+
+        // Direct refusal-predicate check: while `ljw-r6-baton` is parked inside
+        // a legacy JIT frame, `ensure_live_parallel_era()` MUST return
+        // `Err(LiveEraOpenError::NativeActivation)` (transient).
+        let direct_err = ctx.ensure_live_parallel_era();
+        assert_eq!(
+            direct_err,
+            Err(LiveEraOpenError::NativeActivation),
+            "ensure_live_parallel_era must refuse NativeActivation while a parked Baton worker holds a legacy JIT frame"
+        );
+        let control = ctx.green_control();
+        assert!(!control.era_is_open());
+        assert!(!ctx.legacy_jit_withdrawn());
+
+        // Lisp-level opt-in while the Baton worker is parked in native JIT must
+        // fall back cleanly to Baton (`neomacs-thread-parallel-p == nil`) and
+        // NOT open an era or crash the waking Baton worker's speculative call.
+        let out = eval_printed(
+            &mut ctx,
+            r#"(eval
+                '(let ((opener (neomacs-make-parallel-thread (lambda () 42) "ljw-r6-opener")))
+                   (let ((opener-res (thread-join opener))
+                         (opener-par (neomacs-thread-parallel-p opener)))
+                     (mutex-lock ljw-r6-m)
+                     (unwind-protect
+                         (progn
+                           (setq ljw-r6-go t)
+                           (condition-notify ljw-r6-c))
+                       (mutex-unlock ljw-r6-m))
+                     (list opener-res opener-par (thread-join ljw-r6-baton))))
+                t)"#,
+        );
+        // `(ljw-r6-callee 5)` = `(1+ (1+ 5))` = `7`.
+        assert_eq!(
+            out, "(42 nil 7)",
+            "baton worker parked in legacy JIT must survive resume and return 7 without carrier panic"
+        );
+        assert!(!control.era_is_open());
+        assert!(!ctx.legacy_jit_withdrawn());
+
+        // Once `ljw-r6-baton` has unwound out of its native frame and exited,
+        // parallel opt-in opens the era cleanly.
+        let after_out = eval_printed(
+            &mut ctx,
+            r#"(let ((th (neomacs-make-parallel-thread (lambda () 99) "ljw-r6-after")))
+                 (list (thread-join th) (neomacs-thread-parallel-p th)))"#,
+        );
+        assert_eq!(after_out, "(99 t)");
+        assert!(control.era_is_open());
+        assert!(ctx.legacy_jit_withdrawn());
+
+        ctx.green_teardown();
+    });
+}
+
+/// Defense-in-depth regression:
+/// `eval::reset_carrier_tls`, `jit::compile::shims::reset_carrier_tls`, and
+/// `jit::compile::shared::reset_carrier_tls` must NOT wipe `SCRATCH_GC_ROOTS`,
+/// `CURRENT_LEAF_BASES`, or `SHARED_JIT` while a live native extent
+/// (`native_depth() > 0 || is_inside_native_extent()`) is on the thread stack,
+/// and must clear all three normally once back outside native code.
+#[test]
+fn legacy_jit_withdraw_row7_carrier_tls_reset_preserves_state_while_in_native_extent() {
+    std::thread::spawn(|| {
+        let mut ctx = green_jit_context();
+        let warm_calls = jit::hot_threshold() as i64 + 200;
+        let bc = make_bc_unary_add2();
+        ctx.obarray.set_symbol_function("ljw-r7-fn", bc);
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                &format!(
+                    "(let ((i 0) (a 0)) (while (< i {warm_calls}) (setq a (ljw-r7-fn i)) (setq i (1+ i))) a)"
+                )
+            ),
+            format!("{}", warm_calls + 1)
+        );
+        assert!(
+            jit::compile::shared::shared_jit_is_installed_for_test(),
+            "precondition: SHARED_JIT is installed after compiling ljw-r7-fn"
+        );
+
+        let saved_roots = crate::emacs_core::eval::save_scratch_gc_roots();
+        crate::emacs_core::eval::push_scratch_gc_root(Value::fixnum(12345));
+        assert!(
+            crate::emacs_core::eval::save_scratch_gc_roots() > saved_roots,
+            "precondition: SCRATCH_GC_ROOTS holds a pushed root"
+        );
+
+        // Enter a live native extent (both `CURRENT_LEAF_BASES` and `NATIVE_DEPTH`).
+        let armed = jit::compile::enter_armed_live_extent();
+        assert!(jit::compile::is_inside_native_extent());
+
+        // Running carrier TLS resets while inside a native extent MUST preserve
+        // SCRATCH_GC_ROOTS, CURRENT_LEAF_BASES, and SHARED_JIT.
+        crate::emacs_core::eval::reset_carrier_tls();
+        jit::compile::reset_carrier_tls();
+
+        assert!(
+            crate::emacs_core::eval::save_scratch_gc_roots() > saved_roots,
+            "eval::reset_carrier_tls must not wipe SCRATCH_GC_ROOTS while inside a native JIT extent"
+        );
+        assert!(
+            jit::compile::is_inside_native_extent(),
+            "shims::reset_carrier_tls must not reset CURRENT_LEAF_BASES while inside a native JIT extent"
+        );
+        assert!(
+            jit::compile::shared::shared_jit_is_installed_for_test(),
+            "shared::reset_carrier_tls must not drop SHARED_JIT while inside a native JIT extent"
+        );
+
+        // Leave native extent and restore our test scratch root.
+        drop(armed);
+        crate::emacs_core::eval::restore_scratch_gc_roots(saved_roots);
+        assert!(!jit::compile::is_inside_native_extent());
+
+        // Outside native code, carrier TLS resets clear all three normally.
+        crate::emacs_core::eval::push_scratch_gc_root(Value::fixnum(67890));
+        crate::emacs_core::eval::reset_carrier_tls();
+        jit::compile::reset_carrier_tls();
+        assert_eq!(crate::emacs_core::eval::save_scratch_gc_roots(), 0);
+        assert!(!jit::compile::is_inside_native_extent());
+        assert!(!jit::compile::shared::shared_jit_is_installed_for_test());
+
+        ctx.green_teardown();
+    })
+    .join()
+    .expect("row7 carrier TLS guard thread did not panic");
+}
+
+/// Regression: a `native_depth == 0` Baton `make-thread` worker warms up a
+/// compiled function calling callee `ljw-r8-g`, exits its JIT frame
+/// (`native_depth == 0`), and parks on a condition variable. Main opens a
+/// parallel era, runs a parallel owner that redefines `ljw-r8-g` (`fset`) and
+/// triggers `(garbage-collect)`, then wakes the Baton worker; the Baton worker
+/// resumes without UAF, observes the redefined `ljw-r8-g`, and completes
+/// cleanly across `green_teardown()`.
+#[test]
+fn legacy_jit_withdraw_row8_zero_depth_baton_worker_survives_open_redefine_and_teardown() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_jit_context();
+        let warm_calls = jit::hot_threshold() as i64 + 200;
+
+        // `ljw-r8-g` starts as `(lambda (x) (1+ (1+ x)))` (+2), called by
+        // `ljw-r8-f` `(lambda (x) (ljw-r8-g x))`.
+        let bc_g = make_bc_unary_add2();
+        let bc_f = {
+            let mut f = ByteCodeFunction::new(LambdaParams::simple(vec![intern("x")]));
+            f.set_lexical(true);
+            f.set_ops(vec![
+                Op::Constant(0),
+                Op::StackRef(1),
+                Op::Call(1),
+                Op::Return,
+            ]);
+            f.set_constants(vec![Value::symbol("ljw-r8-g")].into());
+            f.set_max_stack(StackDepth::for_test(4));
+            Value::make_bytecode(f)
+        };
+        ctx.obarray.set_symbol_function("ljw-r8-g", bc_g);
+        ctx.obarray.set_symbol_function("ljw-r8-f", bc_f);
+
+        let out = eval_printed(
+            &mut ctx,
+            &format!(
+                r#"(eval
+                    '(progn
+                       (defvar ljw-r8-m (make-mutex))
+                       (defvar ljw-r8-c (make-condition-variable ljw-r8-m))
+                       (defvar ljw-r8-ready nil)
+                       (defvar ljw-r8-go nil)
+                       (let ((baton
+                              (make-thread
+                               (lambda ()
+                                 ;; Warm up legacy JIT on this Baton carrier, then EXIT
+                                 ;; the compiled frame so `native_depth == 0` when parking.
+                                 (let ((k 0) (pre 0))
+                                   (while (< k {warm_calls})
+                                     (setq pre (ljw-r8-f 10))
+                                     (setq k (1+ k)))
+                                   (mutex-lock ljw-r8-m)
+                                   (unwind-protect
+                                       (progn
+                                         (setq ljw-r8-ready t)
+                                         (while (null ljw-r8-go)
+                                           (condition-wait ljw-r8-c)))
+                                     (mutex-unlock ljw-r8-m))
+                                   ;; After era open + redefine + GC: must observe new `ljw-r8-g` (+100).
+                                   (list pre (ljw-r8-f 10))))
+                               "ljw-r8-baton")))
+                         (while (null ljw-r8-ready) (thread-yield))
+                         ;; Open parallel era (succeeds because baton parked at native_depth == 0),
+                         ;; redefine `ljw-r8-g` inside a parallel owner, and run GC.
+                         (let ((par (neomacs-make-parallel-thread
+                                     (lambda ()
+                                       (fset 'ljw-r8-g (lambda (x) (+ x 100)))
+                                       (garbage-collect)
+                                       'redefined)
+                                     "ljw-r8-par")))
+                           (let ((par-ok (neomacs-thread-parallel-p par))
+                                 (par-res (thread-join par)))
+                             (garbage-collect)
+                             (mutex-lock ljw-r8-m)
+                             (unwind-protect
+                                 (progn
+                                   (setq ljw-r8-go t)
+                                   (condition-notify ljw-r8-c))
+                               (mutex-unlock ljw-r8-m))
+                             (list par-ok par-res (thread-join baton))))))
+                    t)"#
+            ),
+        );
+        assert_eq!(out, "(t redefined (12 110))");
+        assert!(ctx.legacy_jit_withdrawn());
+
+        ctx.green_teardown();
+    });
+}
+
+/// Regression: `park_world_seat_with_roots` is a real park path and MUST record
+/// `ParkedNativeJitState::InsideLegacyJit` when called inside a native JIT
+/// extent (never fail-open to `OutsideNative`), and `resume_world_seat_with_roots`
+/// MUST clear that owner's native-JIT parked flag even when lease retirement is
+/// deferred by a held root-batch reader.
+#[test]
+fn legacy_jit_withdraw_row9_world_seat_park_records_and_clears_native_jit_state() {
+    std::thread::spawn(|| {
+        let mut ctx = green_jit_context();
+        assert!(
+            !ctx.with_green_runtime(|runtime| {
+                runtime.parked.borrow().has_parked_owner_in_native_jit()
+            }),
+            "precondition: no owner parked in native JIT"
+        );
+
+        // Park the world seat while outside native code: must record OutsideNative.
+        let (parked_outside, retention_outside) = ctx
+            .park_world_seat_with_roots(None)
+            .expect("park_world_seat_with_roots succeeds outside native extent");
+        assert!(
+            !ctx.with_green_runtime(|runtime| {
+                runtime.parked.borrow().has_parked_owner_in_native_jit()
+            }),
+            "world-seat park outside native extent must record OutsideNative"
+        );
+        ctx.resume_world_seat_with_roots(parked_outside);
+        drop(retention_outside);
+
+        // Park the world seat while inside a native JIT extent: must record
+        // InsideLegacyJit, and resuming must clear the flag even if a held
+        // reader defers removing the lease from `WorldRootRegistry::owners`.
+        let armed = jit::compile::enter_armed_live_extent();
+        let (parked_inside, retention_inside) = ctx
+            .park_world_seat_with_roots(None)
+            .expect("park_world_seat_with_roots succeeds inside native extent");
+        assert!(
+            ctx.with_green_runtime(|runtime| {
+                runtime.parked.borrow().has_parked_owner_in_native_jit()
+            }),
+            "world-seat park inside native JIT extent must record InsideLegacyJit"
+        );
+        let held_reader = ctx
+            .admit_parked_root_reader_for_test()
+            .expect("admit reader on parked world-seat lease");
+        ctx.resume_world_seat_with_roots(parked_inside);
+        assert!(
+            !ctx.with_green_runtime(|runtime| {
+                runtime.parked.borrow().has_parked_owner_in_native_jit()
+            }),
+            "resume_world_seat_with_roots must clear InsideLegacyJit even when lease retirement is deferred"
+        );
+        held_reader.finish().expect("finish held reader");
+        drop(armed);
+        ctx.try_retire_world_seat_parked_roots(crate::emacs_core::eval::green::ThreadKey::Main);
+        drop(retention_inside);
+
+        ctx.green_teardown();
+    })
+    .join()
+    .expect("row9 world-seat park native JIT state thread did not panic");
 }
