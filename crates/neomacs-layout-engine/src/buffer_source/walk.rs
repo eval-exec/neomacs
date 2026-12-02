@@ -11,7 +11,7 @@ use crate::buffer_source::row_lifecycle::{
     BufferSourceHscrollSkipAction, BufferSourceInvisibleTextScanAction,
     BufferSourceInvisibleTextScanContext, BufferSourceSelectiveDisplayContext,
     BufferSourceSelectiveDisplayHiddenLines, BufferSourceSelectiveDisplayLineTailAction,
-    consume_hscroll_skip_from_position, long_line_hscroll_jump,
+    LongLineHscrollJump, consume_hscroll_skip_from_position, long_line_hscroll_jump,
 };
 use crate::display_row::append_context::{
     DisplayRowActiveFaceAppendContext, DisplayRowAppendSurface,
@@ -303,7 +303,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         source_position: DisplaySourceTextPosition,
         hscroll_skip: &mut HorizontalScrollSkipState,
         query_target: Option<i64>,
-    ) -> Option<DisplaySourceTextPosition> {
+    ) -> LongLineHscrollJump {
         long_line_hscroll_jump(
             text,
             source_position,

@@ -1005,19 +1005,33 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     ))
 }
 
+/// Outcome of GNU's long-line hscroll jump (`src/xdisp.c:25906-25922`,
+/// `fast_move_it_horizontally` at `src/xdisp.c:11676-11707`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LongLineHscrollJump {
+    /// The shortcut does not apply on this row (no `long_line_optimizations_p`,
+    /// hscroll at or below `large-hscroll-threshold`, already mid-row or
+    /// mid-display-vector, or a synchronous query targets a hidden position);
+    /// fall back to the element-aware per-character skip.
+    NotApplicable,
+    /// The shortcut applied and landed at the returned position inside the
+    /// current text slice.
+    Jumped(DisplaySourceTextPosition),
+    /// The shortcut applies, but the target position lies past the current
+    /// bounded text slice. Advance directly to the slice end and break out of
+    /// this attempt so the viewport read budget grows without walking the
+    /// skipped prefix character by character.
+    NeedsMoreText(DisplaySourceTextPosition),
+}
+
 /// GNU's long-line hscroll shortcut in `display_line`
-/// (`src/xdisp.c:25896-25920`): a truncated line hscrolled past
+/// (`src/xdisp.c:25896-25922`): a truncated line hscrolled past
 /// `large-hscroll-threshold` in a long-line buffer is not walked character by
-/// character. `fast_move_it_horizontally` (`src/xdisp.c:11676`) first finds the
-/// line's newline, jumps `first_visible_x / column-width` characters, and the
-/// iterator is seated at that boundary — one column per character, ignoring
-/// tabs, wide characters and display specs, exactly as GNU approximates it.
-///
-/// Returns the position the jump landed on, with the skip state advanced past
-/// the boundary. `None` leaves the ordinary per-character walk in charge: the
-/// buffer has no long-line flag, the window is scrolled less than the
-/// threshold, the row already consumed characters, or the jump target lies
-/// outside the walk's text slice (the walk then grows its read window).
+/// character. `fast_move_it_horizontally` (`src/xdisp.c:11676-11707`) finds the
+/// line's newline, jumps `first_visible_x / column-width` characters, and seats
+/// the iterator at that boundary — one column per character, ignoring tabs,
+/// wide characters, compositions, display tables and display specs, exactly as
+/// GNU approximates it.
 pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
     text: &[u8],
     position: DisplaySourceTextPosition,
@@ -1025,15 +1039,17 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     text_start_byte: usize,
     query_target: Option<i64>,
-) -> Option<DisplaySourceTextPosition> {
+) -> LongLineHscrollJump {
     if hscroll_skip.consumed_columns() != 0 || !buffer.layout_long_line_optimizations_p() {
-        return None;
+        return LongLineHscrollJump::NotApplicable;
     }
-    // When resuming mid-display-vector or when display tables, compositions, or
-    // display/invisible properties can split or collapse newlines, fall back to
-    // the element-aware hscroll walk instead of jumping to raw `b'\n'`.
-    if position.dpvec_index() > 0 || crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
-        return None;
+    // Mid-display-vector resumption is already inside a display element rather
+    // than at the raw line start. Note: GNU `display_line` (`src/xdisp.c:25906`)
+    // does NOT disable `fast_move_it_horizontally` for `auto-composition-mode`,
+    // display tables, or text properties — gating on `buffer_may_collapse_newlines`
+    // disabled the jump on every long buffer with default `auto-composition-mode`.
+    if position.dpvec_index() > 0 {
+        return LongLineHscrollJump::NotApplicable;
     }
     let configured_columns = hscroll_skip.configured_columns();
     let threshold = buffer
@@ -1041,57 +1057,82 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
         .and_then(|value| value.as_fixnum())
         .unwrap_or(10_000);
     if i64::from(configured_columns) <= threshold {
-        return None;
+        return LongLineHscrollJump::NotApplicable;
     }
     // GNU `find_newline_no_quit` starts after an already-consumed newline.
     if text.get(position.byte_idx()) == Some(&b'\n') {
-        return None;
+        return LongLineHscrollJump::NotApplicable;
     }
-    // The line end must be provable inside this walk's slice; otherwise the
-    // ordinary walk reaches the slice edge and the caller reads more text.
     let slice_end_byte = text_start_byte.saturating_add(text.len());
-    let slice_limit =
-        EmacsBytePos::new(slice_end_byte).min(buffer.layout_point_max_emacs_byte_pos());
+    let point_max_byte = buffer.layout_point_max_emacs_byte_pos();
+    let slice_limit = EmacsBytePos::new(slice_end_byte).min(point_max_byte);
     let (past_newline, crossed) = buffer.layout_nth_newline_emacs_byte(
         EmacsBytePos::new(text_start_byte + position.byte_idx()),
         slice_limit,
         1,
     );
-    // No newline: the line ends at the accessible end, which is usable only
-    // when the slice reaches it (otherwise the walk must read more text).
-    let newline_byte = if crossed == 0 {
-        if slice_limit < buffer.layout_point_max_emacs_byte_pos() {
-            return None;
+    let from_char = position.charpos();
+    let chars_to_skip = i64::from(configured_columns);
+
+    if crossed == 0 && slice_limit < point_max_byte {
+        let slice_end_char = buffer.layout_emacs_byte_pos_to_char_pos(slice_limit).get() as i64;
+        let hidden_end_char = from_char.saturating_add(chars_to_skip);
+        if query_target.is_some_and(|target| target >= from_char && target < hidden_end_char) {
+            return LongLineHscrollJump::NotApplicable;
         }
+        // No newline appeared before `slice_limit`. If `from_char + chars_to_skip`
+        // is already strictly inside this slice, GNU's `nl_pos - IT_CHARPOS > nchars`
+        // branch (`src/xdisp.c:11684`) is already proven without reading further.
+        if slice_end_char.saturating_sub(from_char) > chars_to_skip {
+            let target_char = from_char + chars_to_skip;
+            let target_byte =
+                buffer.layout_char_pos_to_emacs_byte_pos(CharPos0::new(target_char as usize));
+            if target_byte.get() <= slice_end_byte {
+                hscroll_skip.complete_at_visible_boundary();
+                return LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
+                    target_byte.get() - text_start_byte,
+                    target_char,
+                ));
+            }
+        }
+        return LongLineHscrollJump::NeedsMoreText(DisplaySourceTextPosition::new(
+            text.len(),
+            slice_end_char,
+        ));
+    }
+
+    let newline_byte = if crossed == 0 {
         slice_limit
     } else {
         past_newline.saturating_sub_len(EmacsByteLen::new(1))
     };
-    let from_char = position.charpos();
     let newline_char = buffer.layout_emacs_byte_pos_to_char_pos(newline_byte).get() as i64;
     let chars_before_newline = newline_char.saturating_sub(from_char);
-    let chars_to_skip = i64::from(configured_columns);
     // A synchronous query for a position inside the skipped span publishes
     // its off-screen point (GNU `pos_visible_p`), so it keeps the walk.
     let hidden_end_char = from_char.saturating_add(chars_to_skip.min(chars_before_newline));
     if query_target.is_some_and(|target| target >= from_char && target < hidden_end_char) {
-        return None;
+        return LongLineHscrollJump::NotApplicable;
     }
     if chars_to_skip < chars_before_newline {
         let target_char = from_char + chars_to_skip;
         let target_byte =
             buffer.layout_char_pos_to_emacs_byte_pos(CharPos0::new(target_char as usize));
         if target_byte.get() > slice_end_byte {
-            return None;
+            let slice_end_char = buffer.layout_emacs_byte_pos_to_char_pos(slice_limit).get() as i64;
+            return LongLineHscrollJump::NeedsMoreText(DisplaySourceTextPosition::new(
+                text.len(),
+                slice_end_char,
+            ));
         }
         hscroll_skip.complete_at_visible_boundary();
-        Some(DisplaySourceTextPosition::new(
+        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
             target_byte.get() - text_start_byte,
             target_char,
         ))
     } else {
         hscroll_skip.complete_hidden_line();
-        Some(DisplaySourceTextPosition::new(
+        LongLineHscrollJump::Jumped(DisplaySourceTextPosition::new(
             newline_byte.get() - text_start_byte,
             newline_char,
         ))
@@ -1199,20 +1240,27 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
         // the per-character skip; the next call renders the boundary glyph
         // and installs the left-truncation marker.
         let hscroll_start = progress.source_position();
-        if let Some(jumped) = source_walk.try_long_line_hscroll_jump(
+        match source_walk.try_long_line_hscroll_jump(
             context.text,
             hscroll_start,
             row_carryover.hscroll_skip,
             context.query_target,
         ) {
-            // The row starts at its first hidden position even though the
-            // walk never produced it (GNU records `row->start` before the
-            // skip, src/xdisp.c:25857).
-            source_render
-                .output_emitter()
-                .note_row_walk_start(LispCharPos1::new(hscroll_start.charpos() + 1));
-            progress.apply_source_position(jumped);
-            return DisplayRowTransitionContinuation::Continue;
+            LongLineHscrollJump::Jumped(jumped) => {
+                // The row starts at its first hidden position even though the
+                // walk never produced it (GNU records `row->start` before the
+                // skip, src/xdisp.c:25857).
+                source_render
+                    .output_emitter()
+                    .note_row_walk_start(LispCharPos1::new(hscroll_start.charpos() + 1));
+                progress.apply_source_position(jumped);
+                return DisplayRowTransitionContinuation::Continue;
+            }
+            LongLineHscrollJump::NeedsMoreText(slice_end) => {
+                progress.apply_source_position(slice_end);
+                return DisplayRowTransitionContinuation::Exhausted;
+            }
+            LongLineHscrollJump::NotApplicable => {}
         }
 
         let columns_before = row_carryover.hscroll_skip.consumed_columns();
