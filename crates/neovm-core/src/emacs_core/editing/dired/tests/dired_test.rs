@@ -1434,7 +1434,7 @@ mod streaming_quit;
 #[cfg(all(test, unix))]
 mod attribute_failures;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod attribute_failure_seams;
 
 #[cfg(all(test, unix))]

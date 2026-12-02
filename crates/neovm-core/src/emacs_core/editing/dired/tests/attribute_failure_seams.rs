@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 #[test]
 fn vanished_entries_do_not_consume_count_and_the_scan_stops_after_the_next_accepted_entry() {
     crate::test_utils::init_test_tracing();

@@ -110,3 +110,98 @@ fn windows_copy_file_without_keep_time_refreshes_timestamps() {
          source={old:?}, destination={destination_modified:?}"
     );
 }
+
+/// Regression for GitHub #917: Win32 `ERROR_NOT_SAME_DEVICE` (17) collides with
+/// UCRT POSIX `EEXIST` (17).  `is_cross_device_rename_error` must translate it
+/// via `Errno::from_io` to `EXDEV` and run GNU `Frename_file`'s copy-then-delete
+/// fallback (`src/fileio.c:2813-2849`, `src/w32.c:4873-4885`) for both regular
+/// files and directories, while still refusing to overwrite an existing
+/// destination with `file-already-exists` when `ok_if_exists` is false.
+#[test]
+fn windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback() {
+    const ERROR_NOT_SAME_DEVICE: i32 = 17;
+
+    crate::test_utils::init_test_tracing();
+    let directory = workspace_temp_dir();
+
+    // 1. Regular file across drives: copy fallback writes destination and deletes source.
+    let src = directory.path().join("cross-drive-src.txt");
+    let dst = directory.path().join("cross-drive-dst.txt");
+    fs::write(&src, b"cross-drive payload").expect("write regular source");
+    rename_path_with_cross_device_fallback(&src, &dst, false, |from, to| {
+        assert_eq!(from, src.as_path());
+        assert_eq!(to, dst.as_path());
+        Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE))
+    })
+    .expect("ERROR_NOT_SAME_DEVICE must trigger copy-then-delete fallback");
+    assert!(!src.exists(), "source must be removed after fallback copy");
+    assert_eq!(
+        fs::read(&dst).expect("read copied destination"),
+        b"cross-drive payload"
+    );
+
+    // 2. Existing destination with ok_if_exists = true overwrites destination and removes source.
+    let src_overwrite = directory.path().join("overwrite-src.txt");
+    fs::write(&src_overwrite, b"updated payload").expect("write overwrite source");
+    rename_path_with_cross_device_fallback(&src_overwrite, &dst, true, |_, _| {
+        Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE))
+    })
+    .expect("ok_if_exists=true must overwrite existing destination on EXDEV fallback");
+    assert!(!src_overwrite.exists());
+    assert_eq!(
+        fs::read(&dst).expect("read overwritten destination"),
+        b"updated payload"
+    );
+
+    // 3. Existing destination with ok_if_exists = false refuses with file-already-exists.
+    let src_blocked = directory.path().join("blocked-src.txt");
+    fs::write(&src_blocked, b"do not overwrite").expect("write blocked source");
+    let err = rename_path_with_cross_device_fallback(&src_blocked, &dst, false, |_, _| {
+        Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE))
+    })
+    .expect_err("ok_if_exists=false must reject existing destination");
+    assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+    assert!(src_blocked.exists(), "blocked source must remain intact");
+    assert_eq!(
+        fs::read(&dst).expect("destination must remain untouched"),
+        b"updated payload"
+    );
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let flow =
+        signal_file_action_error_value(err, "Renaming", Value::string(dst.display().to_string()));
+    match flow.into_kind() {
+        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "file-already-exists"),
+        other => panic!("expected file-already-exists signal, got {other:?}"),
+    }
+    let builtin_err = builtin_rename_file(
+        &mut eval,
+        vec![
+            Value::string(src_blocked.display().to_string()),
+            Value::string(dst.display().to_string()),
+        ],
+    )
+    .expect_err("builtin rename-file with nil ok-if-already-exists must signal");
+    match builtin_err.into_kind() {
+        FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "file-already-exists"),
+        other => panic!("expected file-already-exists signal from builtin, got {other:?}"),
+    }
+
+    // 4. Directory source across drives: recursive copy-directory then delete-directory
+    // (GNU src/fileio.c:2826-2827, 2844-2845; src/w32.c:4873-4885).
+    let src_dir = directory.path().join("src-dir");
+    let nested_dir = src_dir.join("nested");
+    let dst_dir = directory.path().join("dst-dir");
+    fs::create_dir_all(&nested_dir).expect("create source directory tree");
+    fs::write(nested_dir.join("leaf.txt"), b"dir payload").expect("write nested file");
+    rename_path_with_cross_device_fallback(&src_dir, &dst_dir, false, |_, _| {
+        Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE))
+    })
+    .expect("cross-device directory rename must recursively copy then delete source");
+    assert!(!src_dir.exists(), "source directory must be removed");
+    assert!(dst_dir.is_dir(), "destination directory must exist");
+    assert_eq!(
+        fs::read(dst_dir.join("nested").join("leaf.txt")).expect("read copied nested file"),
+        b"dir payload"
+    );
+}
