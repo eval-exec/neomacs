@@ -1028,7 +1028,7 @@ fn fresh_current_viewport_snapshot(
     Some(snapshot)
 }
 
-fn is_clean_line_boundary(
+pub(super) fn is_clean_line_boundary(
     buffer: &neovm_edit::buffer::Buffer,
     pos: LispCharPos1,
     accessible: AccessibleCharRange,
@@ -1088,7 +1088,7 @@ fn decimal_digit_count(n: i64) -> i64 {
 ///   counts from `BEG` iff `display-line-numbers-widen` or (`absolute` and
 ///   `display-line-numbers-offset != 0`), else `BEGV`.
 #[allow(clippy::too_many_arguments)]
-fn line_number_column_width_unchanged(
+pub(super) fn line_number_column_width_unchanged(
     eval: &Context,
     frame_id: FrameId,
     window_id: WindowId,

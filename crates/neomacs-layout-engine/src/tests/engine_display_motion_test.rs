@@ -5236,3 +5236,89 @@ fn scroll_up_gui_with_display_line_numbers_remeasures_across_digit_boundary() {
         "test must cross a line-number digit boundary (final cols={prev_cols})"
     );
 }
+
+#[test]
+fn scroll_down_tty_reuses_backward_walk_for_screen_line_viewport() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-scroll", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 400)
+                 (insert (format "line %04d: tty scroll-down single-walk test payload\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup tty buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        let rows_queries = calls
+            .iter()
+            .filter(|s| matches!(s, WindowLayoutQueryScope::Rows { .. }))
+            .count();
+        assert_eq!(
+            rows_queries, 1,
+            "tty scroll-down step {step} must perform exactly 1 Rows query (reusing backward walk for viewport check), got {rows_queries}: {calls:?}"
+        );
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 scroll-down on tty must return to point-min"
+    );
+}

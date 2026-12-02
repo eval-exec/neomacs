@@ -7608,6 +7608,7 @@ fn plan_scroll_by_screen_lines(
     .get();
 
     let pos;
+    let mut backward_snapshot: Option<crate::window::WindowDisplaySnapshot> = None;
     let mut next_point = pt;
     if lines > 0 {
         pos = neovm_edit::emacs_core::indent::screen_line_motion_target(
@@ -7626,15 +7627,45 @@ fn plan_scroll_by_screen_lines(
         if start <= begv {
             return Err(scroll_down_batch_error());
         }
-        pos = neovm_edit::emacs_core::indent::screen_line_motion_target(
-            eval,
-            buffer_id,
-            EmacsBytePos::new(start),
-            Some(Value::make_window(wid.0)),
-            lines,
-        )?
-        .0
-        .get();
+        let origin_lisp = eval.edit.buffers.get(buffer_id).map(|buf| {
+            let clamped = buf
+                .accessible_emacs_byte_region()
+                .clamp(EmacsBytePos::new(start));
+            buf.emacs_byte_pos_to_lisp_char_pos(clamped)
+        });
+        let display_resolved = if let Some(origin_lisp) = origin_lisp {
+            crate::emacs_core::xdisp::motion::resolve_with_snapshot(
+                eval,
+                neovm_edit::emacs_core::display_metrics::MotionRequest {
+                    buffer: buffer_id,
+                    window: Some(wid),
+                    origin: origin_lisp,
+                    rows: lines,
+                    goal_column: None,
+                },
+            )?
+        } else {
+            None
+        };
+        if let Some((motion, snap)) = display_resolved {
+            backward_snapshot = snap;
+            pos = eval
+                .edit
+                .buffers
+                .get(buffer_id)
+                .map(|buf| buf.lisp_pos_to_emacs_byte_pos(motion.target).get())
+                .unwrap_or(start);
+        } else {
+            pos = neovm_edit::emacs_core::indent::screen_line_motion_target(
+                eval,
+                buffer_id,
+                EmacsBytePos::new(start),
+                Some(Value::make_window(wid.0)),
+                lines,
+            )?
+            .0
+            .get();
+        }
     } else {
         pos = start;
     }
@@ -7693,14 +7724,49 @@ fn plan_scroll_by_screen_lines(
         // up; a point still visible stays put. When the window reaches ZV,
         // `bottom` clamps to ZV so point-max stays visible.
         let visible_height = (body_height - this_scroll_margin).max(1);
-        let viewport = screen_line_viewport(
-            eval,
-            buffer_id,
-            wid,
-            EmacsBytePos::new(pos),
-            visible_height,
-            EmacsBytePos::new(zv),
-        )?;
+        let spliced_viewport = backward_snapshot
+            .as_ref()
+            .filter(|_| start == window_start.get())
+            .and_then(|snap| {
+                let buf = eval.edit.buffers.get(buffer_id)?;
+                let viewport_start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(window_start);
+                let new_start_lisp = buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos));
+                let (end_lisp, last_vis_lisp) =
+                    crate::emacs_core::xdisp::motion::resolve_backward_screen_line_viewport_from_snapshot(
+                        eval,
+                        fid,
+                        wid,
+                        buffer_id,
+                        snap,
+                        viewport_start_lisp,
+                        new_start_lisp,
+                        visible_height,
+                    )?;
+                let exclusive_end = buf.lisp_pos_to_emacs_byte_pos(end_lisp);
+                let last_visible = last_vis_lisp.map(|p| buf.lisp_pos_to_emacs_byte_pos(p));
+                Some((
+                    ScreenLineViewport {
+                        start: EmacsBytePos::new(pos),
+                        exclusive_end,
+                        buffer_end: EmacsBytePos::new(zv),
+                    },
+                    last_visible,
+                ))
+            });
+        let (viewport, cached_last_visible) = match spliced_viewport {
+            Some((vp, last_vis)) => (vp, last_vis),
+            None => (
+                screen_line_viewport(
+                    eval,
+                    buffer_id,
+                    wid,
+                    EmacsBytePos::new(pos),
+                    visible_height,
+                    EmacsBytePos::new(zv),
+                )?,
+                None,
+            ),
+        };
         match viewport.locate(EmacsBytePos::new(pt)) {
             PointViewportLocation::After => {
                 if let Some(goal) = preserved_goal {
@@ -7717,6 +7783,8 @@ fn plan_scroll_by_screen_lines(
                         nlines,
                     )?
                     .get();
+                } else if let Some(last_vis) = cached_last_visible {
+                    next_point = last_vis.get();
                 } else {
                     next_point = neovm_edit::emacs_core::indent::screen_line_motion_target(
                         eval,

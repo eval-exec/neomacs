@@ -306,6 +306,16 @@ pub(crate) fn resolve(
     eval: &mut Context,
     request: MotionRequest,
 ) -> Result<Option<MeasuredMotion>, Flow> {
+    Ok(resolve_with_snapshot(eval, request)?.map(|(motion, _)| motion))
+}
+
+/// Resolve motion and return the offscreen measurement snapshot when the
+/// canonical row producer ran (returns `None` for the snapshot when settled
+/// from the already-retained viewport snapshot).
+pub(crate) fn resolve_with_snapshot(
+    eval: &mut Context,
+    request: MotionRequest,
+) -> Result<Option<(MeasuredMotion, Option<WindowDisplaySnapshot>)>, Flow> {
     if !engine_for_context(eval).uses_display_rows() {
         return Ok(None);
     }
@@ -322,13 +332,117 @@ pub(crate) fn resolve(
     if let Some(snapshot) = eval.fresh_window_display_snapshot(frame_id, window_id, request.buffer)
         && let Some(motion) = vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
     {
-        return Ok(Some(motion));
+        return Ok(Some((motion, None)));
     }
 
     // GNU reruns the display iterator when redisplay's rows are unavailable.
     // The column scanner cannot substitute for that walk: display strings,
     // proportional faces and replacements can change the row boundaries.
-    measurement::resolve(eval, frame_id, window_id, request)
+    Ok(
+        measurement::resolve_with_snapshot(eval, frame_id, window_id, request)?
+            .map(|(motion, snapshot)| (motion, Some(snapshot))),
+    )
+}
+
+/// Answer `window_scroll_line_based`'s backward viewport end (`visible_height`
+/// rows from `new_start`) and last visible row start (`visible_height - 1`)
+/// directly from the backward walk's snapshot spliced with the retained
+/// viewport snapshot, avoiding a second offscreen `Rows` walk per scroll-down.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
+    eval: &Context,
+    frame_id: FrameId,
+    window_id: WindowId,
+    buffer_id: BufferId,
+    backward_snapshot: &WindowDisplaySnapshot,
+    viewport_start: LispCharPos1,
+    new_start: LispCharPos1,
+    visible_height: i64,
+) -> Option<(LispCharPos1, Option<LispCharPos1>)> {
+    use crate::window::display::WindowDisplayContextExt;
+    use neovm_edit::emacs_core::edit_host::EditHost;
+
+    let visible_rows = usize::try_from(visible_height.max(1)).ok()?;
+    let buffer = eval.edit.buffers.get(buffer_id)?;
+    let accessible = buffer.accessible_char_region();
+    if eval
+        .variables()
+        .value_in_buffer_by_name(Some(buffer), "selective-display")
+        .is_some_and(|value| !value.is_nil() && value.as_fixnum() != Some(0))
+    {
+        return None;
+    }
+
+    let back_rows = snapshot_text_rows(backward_snapshot);
+    let p0 = back_rows
+        .iter()
+        .position(|row| row.start_buffer_pos == Some(new_start))?;
+    let mut spliced: Vec<&DisplayRowSnapshot> = Vec::with_capacity(visible_rows + 1);
+
+    // First check if the backward snapshot itself already covers `visible_rows + 1`
+    // rows from `new_start` (or reaches EOB), which needs no retained splice.
+    let self_tail = &back_rows[p0..];
+    if self_tail.len() > visible_rows {
+        let exclusive_end = self_tail[visible_rows].start_buffer_pos?;
+        let last_visible = self_tail[visible_rows - 1].start_buffer_pos;
+        return Some((exclusive_end, last_visible));
+    }
+    if self_tail.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
+        let last_visible = self_tail.last().and_then(|row| row.start_buffer_pos);
+        return Some((accessible.end_lisp(), last_visible));
+    }
+
+    // Otherwise splice `backward_snapshot[new_start .. viewport_start]` with
+    // the fresh retained viewport snapshot at `viewport_start`.
+    let retained = eval.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)?;
+    let retained_rows = snapshot_text_rows(&retained);
+    let retained_first = *retained_rows.first()?;
+    if retained_first.start_buffer_pos != Some(viewport_start) {
+        return None;
+    }
+    if backward_snapshot.line_number_cols != retained.line_number_cols {
+        return None;
+    }
+    if !paging::line_number_column_width_unchanged(
+        eval,
+        frame_id,
+        window_id,
+        buffer,
+        &retained,
+        viewport_start,
+        new_start,
+        retained_rows.last().and_then(|r| r.end_buffer_pos),
+    ) {
+        return None;
+    }
+    if !paging::is_clean_line_boundary(buffer, viewport_start, accessible) {
+        return None;
+    }
+    let p1 = back_rows[p0 + 1..]
+        .iter()
+        .position(|row| row.start_buffer_pos == Some(viewport_start))
+        .map(|offset| p0 + 1 + offset)?;
+    let sync_row = back_rows[p1];
+    if sync_row.end_buffer_pos != retained_first.end_buffer_pos
+        || sync_row.height != retained_first.height
+        || sync_row.end_source != retained_first.end_source
+    {
+        return None;
+    }
+
+    spliced.extend_from_slice(&back_rows[p0..p1]);
+    spliced.extend_from_slice(&retained_rows);
+
+    if spliced.len() > visible_rows {
+        let exclusive_end = spliced[visible_rows].start_buffer_pos?;
+        let last_visible = spliced[visible_rows - 1].start_buffer_pos;
+        Some((exclusive_end, last_visible))
+    } else if spliced.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp()) {
+        let last_visible = spliced.last().and_then(|row| row.start_buffer_pos);
+        Some((accessible.end_lisp(), last_visible))
+    } else {
+        None
+    }
 }
 
 fn motion_parameters(
