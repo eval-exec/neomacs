@@ -2833,6 +2833,76 @@ fn frame_resize_pixelwise_updates_window_tree_and_invalidates_display_state() {
 }
 
 #[test]
+fn frame_resize_pixelwise_noop_preserves_display_state_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = FrameManager::new();
+    let fid = mgr.create_frame("F1", 640, 459, BufferId(1));
+    let w1 = mgr.get(fid).unwrap().window_list()[0];
+
+    let frame = mgr.get_mut(fid).unwrap();
+    frame.set_window_system(Some(Value::symbol("neo")));
+    frame.char_width = 8.0;
+    frame.char_height = 17.0;
+    frame.resize_pixelwise(640, 459);
+    // Mirror `resize_live_gui_frame(..., include_tool_bar = true)` setting
+    // `neovm--frame-text-lines` to the frame text-line count (including
+    // minibuffer): a subsequent echoed no-op `SurfaceResized` of the same
+    // dimensions must still take the GNU `adjust_frame_size` no-change early
+    // return without wiping display state.
+    frame.set_parameter(Value::symbol("neovm--frame-text-lines"), Value::fixnum(27));
+
+    frame.commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+        point_rows: None,
+        window_id: w1,
+        phys_cursor: Some(WindowCursorSnapshot {
+            kind: WindowCursorKind::FilledBox,
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 17,
+            ascent: 13,
+            row: 0,
+            col: 0,
+        }),
+        ..WindowDisplaySnapshot::default()
+    }]);
+    frame
+        .find_window_mut(w1)
+        .unwrap()
+        .set_window_end_from_positions(
+            LispCharPos1::from_one_based_usize(16),
+            EmacsBytePos::new(16),
+            LispCharPos1::from_one_based_usize(16),
+            EmacsBytePos::new(16),
+            2,
+        );
+
+    // GNU `adjust_frame_size` (`src/frame.c:1014-1026`) returns early without
+    // resizing windows or invalidating display matrices when native, inner,
+    // text, and top-margin geometry are unchanged (e.g. an echoed
+    // SurfaceResized matching the frame's already-committed size).
+    frame.resize_pixelwise(640, 459);
+
+    assert!(
+        frame.redisplay_snapshot(w1).is_some(),
+        "no-op resize_pixelwise must preserve redisplay_snapshot"
+    );
+    assert_eq!(
+        frame.find_window(w1).unwrap().window_end_valid(),
+        Some(true),
+        "no-op resize_pixelwise must preserve window_end_valid"
+    );
+    assert!(
+        frame
+            .find_window(w1)
+            .and_then(|window| window.display())
+            .and_then(|display| display.phys_cursor.as_ref())
+            .is_some(),
+        "no-op resize_pixelwise must preserve phys_cursor"
+    );
+}
+
+#[test]
 fn resize_pixelwise_minibuffer_only_does_not_add_minibuffer_line() {
     crate::test_utils::init_test_tracing();
     let mut mgr = FrameManager::new();

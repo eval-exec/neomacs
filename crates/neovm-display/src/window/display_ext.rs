@@ -1261,6 +1261,70 @@ impl DisplayFrameExt for Frame {
 
     /// Resize the frame and window tree to new pixel dimensions.
     fn resize_pixelwise(&mut self, width: u32, height: u32) {
+        // GNU `adjust_frame_size` (`src/frame.c:1014-1026`) returns early
+        // without resizing windows or invalidating glyph matrices when native,
+        // inner, text, and top-margin geometry are unchanged (e.g. an echoed
+        // native `SurfaceResized` notification matching the frame's already-
+        // committed size).
+        if self.width == width && self.height == height {
+            let root_bounds = self.window_text_area_bounds();
+            let char_h = self.char_height.max(1.0);
+            let root_left_col = self.root_window().left_col();
+            let mini_top_line = ((root_bounds.y + root_bounds.height) / char_h).round() as i64;
+            let minibuffer_unchanged = self.minibuffer_leaf.as_ref().is_none_or(|mini| {
+                let mini_h = mini.bounds().height.max(0.0);
+                *mini.bounds()
+                    == Rect::new(
+                        root_bounds.x,
+                        root_bounds.y + root_bounds.height,
+                        root_bounds.width,
+                        mini_h,
+                    )
+                    && mini.top_line() == mini_top_line
+                    && mini.left_col() == root_left_col
+            });
+            let char_width = self.char_width.max(1.0).round();
+            let char_height = self.char_height.max(1.0).round();
+            let text_width = (i64::from(width) - self.horizontal_non_text_width()).max(1) as f32;
+            let cols = (text_width / char_width).floor().max(1.0) as i64;
+            let params_unchanged = if self.effective_window_system().is_none()
+                && self.parent_frame.as_frame_id().is_none()
+            {
+                let total_terminal_lines = (height as f32 / char_height).floor().max(1.0) as i64;
+                let top_margin = if self.displays_chrome {
+                    self.frame_top_margin()
+                } else {
+                    0
+                };
+                let frame_lines = (total_terminal_lines - top_margin).max(1);
+                let minibuffer_lines = i64::from(self.minibuffer_leaf.is_some());
+                let text_lines = (frame_lines - minibuffer_lines).max(1);
+                self.parameter("width") == Some(Value::fixnum(cols))
+                    && self.parameter("height") == Some(Value::fixnum(frame_lines))
+                    && self.parameter("neovm--frame-total-cols") == Some(Value::fixnum(cols))
+                    && self.parameter("neovm--frame-total-lines")
+                        == Some(Value::fixnum(total_terminal_lines))
+                    && self.parameter("neovm--frame-text-lines") == Some(Value::fixnum(text_lines))
+            } else {
+                let root_height = root_bounds.height;
+                let mini_height = self
+                    .minibuffer_leaf
+                    .as_ref()
+                    .map_or(0.0, |mini| mini.bounds().height);
+                let total_lines =
+                    ((root_height + mini_height) / char_height).floor().max(1.0) as i64;
+                self.parameter("width") == Some(Value::fixnum(cols))
+                    && self.parameter("height") == Some(Value::fixnum(total_lines))
+            };
+            if root_bounds == *self.root_window().bounds()
+                && minibuffer_unchanged
+                && params_unchanged
+            {
+                self.clear_pending_gui_resize();
+                self.tty_device_size = None;
+                return;
+            }
+        }
         if self.posn_object_extent_mode().enabled()
             && (self.width != width || self.height != height)
         {

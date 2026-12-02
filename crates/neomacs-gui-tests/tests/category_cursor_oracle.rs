@@ -41,12 +41,13 @@ fn n832_category_face_put_then_cursor_move_keeps_the_row() {
         .start_session(&artifacts)
         .unwrap();
     let gnu = observe(
+        "gnu",
         &root,
         &artifacts.join("gnu"),
         oracle.executable_path(),
         &session.env(),
     );
-    let actual = observe(&root, &artifacts.join("neo"), neo, &session.env());
+    let actual = observe("neo", &root, &artifacts.join("neo"), neo, &session.env());
     assert_eq!(
         gnu.after_move, gnu.attach,
         "GNU rebuilt the category row on a cursor move: {gnu:?}"
@@ -58,6 +59,7 @@ fn n832_category_face_put_then_cursor_move_keeps_the_row() {
 }
 
 fn observe(
+    label: &str,
     root: &std::path::Path,
     artifacts: &std::path::Path,
     binary: PathBuf,
@@ -88,29 +90,29 @@ fn observe(
             GuiRunOptions::with_timeout(Duration::from_secs(25)),
         )
         .unwrap();
-    assert!(!result.timed_out, "{result:#?}");
-    assert_eq!(result.exit_code, Some(0), "{result:#?}");
+    assert!(!result.timed_out, "{label}: {result:#?}");
+    assert_eq!(result.exit_code, Some(0), "{label}: {result:#?}");
     let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap();
-    parse_category_row(&stderr)
+    parse_category_row(label, &stderr)
 }
 
-fn parse_category_row(stderr: &str) -> CategoryRow {
+fn parse_category_row(label: &str, stderr: &str) -> CategoryRow {
     let line = stderr
         .lines()
         .find(|line| line.contains("CATEGORY-ROW"))
-        .unwrap_or_else(|| panic!("missing CATEGORY-ROW line: {stderr}"));
+        .unwrap_or_else(|| panic!("{label}: missing CATEGORY-ROW line: {stderr}"));
     CategoryRow {
-        attach: first_height(line, "attach"),
-        after_put: first_height(line, "put"),
-        after_move: first_height(line, "move"),
-        after_force: first_height(line, "force"),
+        attach: first_height(label, line, "attach"),
+        after_put: first_height(label, line, "put"),
+        after_move: first_height(label, line, "move"),
+        after_force: first_height(label, line, "force"),
     }
 }
 
-fn first_height(line: &str, key: &str) -> i64 {
+fn first_height(label: &str, line: &str, key: &str) -> i64 {
     let rest = line
         .split_once(&format!("{key}="))
-        .unwrap_or_else(|| panic!("missing {key} in {line}"))
+        .unwrap_or_else(|| panic!("{label}: missing {key} in {line}"))
         .1;
     let token = rest.split_whitespace().next().unwrap_or("");
     let digits: String = token
@@ -120,5 +122,5 @@ fn first_height(line: &str, key: &str) -> i64 {
         .collect();
     digits
         .parse()
-        .unwrap_or_else(|_| panic!("no height in {key}={token} from {line}"))
+        .unwrap_or_else(|_| panic!("{label}: no height in {key}={token} from {line}"))
 }
