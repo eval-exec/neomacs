@@ -2864,7 +2864,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
             .with_weight(requested_weight)
             .with_slant(requested_slant)
-            .with_width(requested_width);
+            .with_width(requested_width)
+            .with_selection_size(metrics.selection_size(font_size.get()));
             metrics
                 .resolve_font_entity(&entity_query)
                 .and_then(|entity| metrics.open_platform_match_font(&entity.matched, pixel_size))

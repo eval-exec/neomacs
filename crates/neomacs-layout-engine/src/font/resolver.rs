@@ -19,7 +19,7 @@ use crate::font::policy::{
 use crate::font::probe::OtfCapability;
 use crate::font::selection::{
     CandidateSelectionScore, candidate_selection_score, candidate_style_selection_score,
-    width_distance,
+    size_distance, weight_distance, width_distance,
 };
 use crate::font_backend::{
     FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontFamilyName,
@@ -49,6 +49,8 @@ pub struct FontEntityQuery {
     weight: Option<u16>,
     slant: Option<FontSlant>,
     width: Option<FontWidth>,
+    /// Requested pixel size for `OpenBySpec` / `DriverMatch` strike scoring.
+    selection_size: Option<FontSelectionSize>,
     /// GNU `:otf`: enumerated entities must satisfy this OpenType requirement.
     otf: Option<StoredOtfSpec>,
 }
@@ -98,6 +100,11 @@ impl FontEntityQuery {
 
     pub fn with_width(mut self, width: FontWidth) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    pub fn with_selection_size(mut self, selection_size: FontSelectionSize) -> Self {
+        self.selection_size = Some(selection_size);
         self
     }
 }
@@ -693,8 +700,10 @@ impl FontResolver {
         if let Some((prefer, constraints)) = prefer {
             let mut accepted = Vec::new();
             for candidate in candidates {
-                if let Some(listed) = admit(candidate)? {
-                    accepted.push(listed);
+                for classified in self.classify_unknown_candidate_sizes(vec![candidate]) {
+                    if let Some(listed) = admit(classified)? {
+                        accepted.push(listed);
+                    }
                 }
             }
             accepted.sort_by_key(|listed| {
@@ -735,11 +744,13 @@ impl FontResolver {
                 }
             }
         } else {
-            for candidate in candidates {
-                if let Some(listed) = admit(candidate)?
-                    && emit(listed).is_break()
-                {
-                    break;
+            'outer: for candidate in candidates {
+                for classified in self.classify_unknown_candidate_sizes(vec![candidate]) {
+                    if let Some(listed) = admit(classified)?
+                        && emit(listed).is_break()
+                    {
+                        break 'outer;
+                    }
                 }
             }
         }
@@ -804,7 +815,24 @@ impl FontResolver {
     ) -> Option<PlatformFontMatch> {
         match self.backend.match_font_spec(preferences) {
             crate::font_backend::FontDriverMatch::Native(candidate) => {
-                self.backend.finalize_match(candidate?.matched)
+                let classified = self.classify_unknown_candidate_sizes(vec![candidate?]);
+                let selected = if let Some(size) = query.selection_size {
+                    classified
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(ordinal, candidate)| {
+                            let distance = size_distance(
+                                size.device_px_26_6(),
+                                candidate.matched.metadata.size,
+                            )?;
+                            Some((distance, ordinal, candidate))
+                        })
+                        .min_by_key(|(distance, ordinal, _)| (*distance, *ordinal))
+                        .map(|(_, _, candidate)| candidate)?
+                } else {
+                    classified.into_iter().next()?
+                };
+                self.backend.finalize_match(selected.matched)
             }
             crate::font_backend::FontDriverMatch::Enumerated(candidates) => self
                 .select_entity_candidates(
@@ -823,10 +851,9 @@ impl FontResolver {
         preferences: &FontCandidateQuery,
         selection: FontSpecSelection,
     ) -> Option<PlatformFontMatch> {
-        candidates
+        let filtered: Vec<FontCandidate> = candidates
             .into_iter()
-            .enumerate()
-            .filter(|(_, candidate)| match selection {
+            .filter(|candidate| match selection {
                 FontSpecSelection::Enumerate | FontSpecSelection::OpenBySpec => {
                     entity_matches_query(
                         candidate,
@@ -836,25 +863,53 @@ impl FontResolver {
                 }
                 FontSpecSelection::DriverMatch => entity_matches_identity(candidate, query),
             })
-            .min_by_key(|(ordinal, candidate)| {
+            .collect();
+        self.classify_unknown_candidate_sizes(filtered)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(ordinal, candidate)| {
                 let score = match selection {
-                    FontSpecSelection::Enumerate => EntityCandidateScore::Enumeration(
-                        width_distance(query.width, candidate.matched.metadata.width),
-                    ),
+                    FontSpecSelection::Enumerate => EntityCandidateScore::Enumeration {
+                        width: width_distance(query.width, candidate.matched.metadata.width),
+                        weight: weight_distance(
+                            query.weight.map(FontWeight::from_css_weight),
+                            candidate.matched.weight().map(FontWeight::from_css_weight),
+                        ),
+                    },
                     FontSpecSelection::OpenBySpec | FontSpecSelection::DriverMatch => {
-                        EntityCandidateScore::Preferred(candidate_style_selection_score(
-                            FontWeight::from_css_weight(preferences.requested_weight),
-                            preferences.requested_slant,
-                            Some(preferences.requested_width),
-                            FontWeight::from_css_weight(candidate.matched.weight().unwrap_or(400)),
-                            candidate.matched.slant(),
-                            candidate.matched.metadata.width,
-                        ))
+                        let requested_weight =
+                            FontWeight::from_css_weight(preferences.requested_weight);
+                        let candidate_weight =
+                            FontWeight::from_css_weight(candidate.matched.weight().unwrap_or(400));
+                        let preferred = if let Some(size) = query.selection_size {
+                            candidate_selection_score(
+                                0,
+                                size.device_px_26_6(),
+                                requested_weight,
+                                preferences.requested_slant,
+                                Some(preferences.requested_width),
+                                candidate_weight,
+                                candidate.matched.slant(),
+                                candidate.matched.metadata.width,
+                                candidate.matched.metadata.size,
+                            )?
+                        } else {
+                            candidate_style_selection_score(
+                                requested_weight,
+                                preferences.requested_slant,
+                                Some(preferences.requested_width),
+                                candidate_weight,
+                                candidate.matched.slant(),
+                                candidate.matched.metadata.width,
+                            )
+                        };
+                        EntityCandidateScore::Preferred(preferred)
                     }
                 };
-                (score, *ordinal)
+                Some((score, ordinal, candidate))
             })
-            .and_then(|(_, candidate)| self.backend.finalize_match(candidate.matched))
+            .min_by_key(|(score, ordinal, _)| (*score, *ordinal))
+            .and_then(|(_, _, candidate)| self.backend.finalize_match(candidate.matched))
     }
 
     /// Open one already-resolved platform entity for `font-info` at
@@ -1209,9 +1264,13 @@ impl FontResolver {
                     .into_iter()
                     .filter(|candidate| candidate.matched.identity == *identity)
                     .find_map(|candidate| {
-                        self.backend
-                            .finalize_match(candidate.matched)
-                            .filter(|matched| matched.identity == *identity)
+                        self.classify_unknown_candidate_sizes(vec![candidate])
+                            .into_iter()
+                            .find_map(|classified| {
+                                self.backend
+                                    .finalize_match(classified.matched)
+                                    .filter(|matched| matched.identity == *identity)
+                            })
                     })
             })
             .map(|matched| self.with_native_metrics(matched));
@@ -1527,6 +1586,60 @@ impl FontResolver {
             matched.metadata.design_metrics = self.backend.design_metrics(&matched);
         }
         matched
+    }
+
+    /// Complete a partial native size on an already-selected match before
+    /// materialization.  `Unknown` is classified from the exact file asset;
+    /// multi-strike fixed bitmaps pick the closest strike for `size`.
+    pub(super) fn classify_unknown_match_size(
+        &self,
+        mut matched: PlatformFontMatch,
+        size: FontSelectionSize,
+    ) -> Option<PlatformFontMatch> {
+        if matched.metadata.size != PlatformFontSize::Unknown {
+            return Some(matched);
+        }
+        let identity_key = matched.identity.stable_key.clone();
+        let Some(asset) = matched.asset.file() else {
+            tracing::warn!(
+                target: "font_boundary",
+                identity = %identity_key,
+                "native font match reported unknown size without a file asset"
+            );
+            return None;
+        };
+        match self.inspect_capability(asset) {
+            Err(neomacs_font_materializer::FontMaterializationError::NotBitmapFace) => {
+                matched.metadata.size = PlatformFontSize::Scalable;
+                Some(matched)
+            }
+            Ok(neomacs_font_materializer::FontCapability::FreeTypeBitmap { strikes }) => {
+                let best_size = strikes
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(ordinal, strike)| {
+                        let ppem = u32::try_from(strike.y_ppem_26_6).ok()?;
+                        let candidate_size = PlatformFontSize::Fixed {
+                            device_ppem_26_6: ppem,
+                        };
+                        let distance = size_distance(size.device_px_26_6(), candidate_size)?;
+                        Some((distance, ordinal, candidate_size))
+                    })
+                    .min_by_key(|(distance, ordinal, _)| (*distance, *ordinal))
+                    .map(|(_, _, candidate_size)| candidate_size)?;
+                matched.metadata.size = best_size;
+                Some(matched)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    target: "font_boundary",
+                    identity = %identity_key,
+                    %error,
+                    "could not classify platform font size before materialization"
+                );
+                None
+            }
+        }
     }
 
     /// Complete partial native size metadata before GNU entity scoring.
@@ -2157,7 +2270,7 @@ struct SelectionRequest<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum EntityCandidateScore {
-    Enumeration(u16),
+    Enumeration { width: u16, weight: u16 },
     Preferred(CandidateSelectionScore),
 }
 

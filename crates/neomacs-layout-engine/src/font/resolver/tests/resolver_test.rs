@@ -2654,3 +2654,281 @@ fn opened_identity_cache_separates_matched_entity_from_standalone_file_probe() {
         "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
     );
 }
+
+struct DirectWriteFixtureBackend {
+    candidates: Vec<FontCandidate>,
+}
+
+impl FontBackend for DirectWriteFixtureBackend {
+    fn kind(&self) -> FontBackendKind {
+        FontBackendKind::DirectWrite
+    }
+
+    fn list_families(&self) -> Vec<FontFamilyName> {
+        let mut seen = HashSet::default();
+        self.candidates
+            .iter()
+            .filter_map(|candidate| FontFamilyName::new(candidate.matched.family()))
+            .filter(|family| seen.insert(family.clone()))
+            .collect()
+    }
+
+    fn resolve_family(&self, family: &str) -> String {
+        family.to_owned()
+    }
+
+    fn family_prefers_monospace(&self, _family: &str) -> bool {
+        true
+    }
+
+    fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+        match &query.scope {
+            FontCandidateScope::Family(family) => self
+                .candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate
+                        .matched
+                        .family()
+                        .eq_ignore_ascii_case(family.as_str())
+                })
+                .cloned()
+                .collect(),
+            FontCandidateScope::All | FontCandidateScope::NativeFallback { .. } => {
+                self.candidates.clone()
+            }
+        }
+    }
+
+    fn advance_catalog_generation(&mut self) {}
+
+    fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+        crate::font::catalog::FontCatalogChange::Unchanged
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn resolve_entity_classifies_unknown_native_size_for_open_by_spec_and_enumerate() {
+    let scalable_path = neomacs_test_fonts::plemol_jp_console_nf_regular()
+        .to_string_lossy()
+        .into_owned();
+    let mut scalable = candidate("Consolas", 400, FontSlant::Normal, 100);
+    replace_file_identity(
+        &mut scalable,
+        ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            &scalable_path,
+            0,
+            Some("Consolas".to_owned()),
+            Vec::new(),
+        ),
+    );
+    scalable.matched.metadata.size = PlatformFontSize::Unknown;
+
+    let bitmap_path = neomacs_test_fonts::spleen_2_2_0()
+        .otb()
+        .to_string_lossy()
+        .into_owned();
+    let mut bitmap = candidate("Spleen", 400, FontSlant::Normal, 100);
+    replace_file_identity(
+        &mut bitmap,
+        ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            &bitmap_path,
+            0,
+            None,
+            Vec::new(),
+        ),
+    );
+    bitmap.matched.metadata.size = PlatformFontSize::Unknown;
+
+    let resolver = FontResolver::new(Box::new(DirectWriteFixtureBackend {
+        candidates: vec![scalable, bitmap],
+    }));
+
+    for selection in [
+        FontSpecSelection::OpenBySpec,
+        FontSpecSelection::Enumerate,
+        FontSpecSelection::DriverMatch,
+    ] {
+        let query = FontEntityQuery::new(FontFamilyName::new("Consolas"))
+            .with_selection(selection)
+            .with_weight(400)
+            .with_slant(FontSlant::Normal)
+            .with_width(FontWidth::Normal);
+        let entity = resolver.resolve_entity(&query).unwrap_or_else(|| {
+            panic!("resolve_entity({selection:?}) should classify scalable file")
+        });
+        assert_eq!(
+            entity.matched.metadata.size,
+            PlatformFontSize::Scalable,
+            "resolve_entity({selection:?}) must not leave file-backed DirectWrite font Unknown"
+        );
+    }
+
+    let bitmap_query = FontEntityQuery::new(FontFamilyName::new("Spleen"))
+        .with_selection(FontSpecSelection::OpenBySpec)
+        .with_weight(400)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal);
+    let bitmap_entity = resolver
+        .resolve_entity(&bitmap_query)
+        .expect("resolve_entity should classify bitmap file");
+    assert!(
+        matches!(
+            bitmap_entity.matched.metadata.size,
+            PlatformFontSize::Fixed { .. }
+        ),
+        "bitmap file must classify to a concrete Fixed strike, got {:?}",
+        bitmap_entity.matched.metadata.size
+    );
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn list_entities_classifies_unknown_native_size_for_size_filter_and_prefer() {
+    let scalable_path = neomacs_test_fonts::plemol_jp_console_nf_regular()
+        .to_string_lossy()
+        .into_owned();
+    let mut scalable = candidate("Consolas", 400, FontSlant::Normal, 100);
+    replace_file_identity(
+        &mut scalable,
+        ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            &scalable_path,
+            0,
+            Some("Consolas".to_owned()),
+            Vec::new(),
+        ),
+    );
+    scalable.matched.metadata.size = PlatformFontSize::Unknown;
+
+    let bitmap_path = neomacs_test_fonts::spleen_2_2_0()
+        .otb()
+        .to_string_lossy()
+        .into_owned();
+    let mut bitmap = candidate("Spleen", 400, FontSlant::Normal, 100);
+    replace_file_identity(
+        &mut bitmap,
+        ResolvedFontIdentity::from_platform_file_with_variations(
+            FontBackendKind::DirectWrite,
+            &bitmap_path,
+            0,
+            None,
+            Vec::new(),
+        ),
+    );
+    bitmap.matched.metadata.size = PlatformFontSize::Unknown;
+
+    let resolver = FontResolver::new(Box::new(DirectWriteFixtureBackend {
+        candidates: vec![scalable, bitmap],
+    }));
+
+    let consolas_query = FontEntityQuery::new(FontFamilyName::new("Consolas"));
+    let prefer_constraints = FontEntityListConstraints {
+        pixel_size: Some(17),
+        ..FontEntityListConstraints::default()
+    };
+    let listed = resolver.list_entities(
+        &consolas_query,
+        &FontEntityListConstraints::default(),
+        Some((&consolas_query, &prefer_constraints)),
+        None,
+    );
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].matched.metadata.size, PlatformFontSize::Scalable);
+
+    let spleen_query = FontEntityQuery::new(FontFamilyName::new("Spleen"));
+    let exact_16 = resolver.list_entities(
+        &spleen_query,
+        &FontEntityListConstraints {
+            pixel_size: Some(16),
+            ..FontEntityListConstraints::default()
+        },
+        None,
+        None,
+    );
+    assert_eq!(exact_16.len(), 1);
+    assert_eq!(
+        exact_16[0].matched.metadata.size,
+        PlatformFontSize::Fixed {
+            device_ppem_26_6: 16 * 64
+        }
+    );
+    let missing_99 = resolver.list_entities(
+        &spleen_query,
+        &FontEntityListConstraints {
+            pixel_size: Some(99),
+            ..FontEntityListConstraints::default()
+        },
+        None,
+        None,
+    );
+    assert!(
+        missing_99.is_empty(),
+        "classified bitmap strikes must reject unmatched pixel_size constraints"
+    );
+}
+
+#[test]
+fn windows_find_font_prefers_exact_and_closest_weight_over_earlier_relaxed_candidate() {
+    let resolver = FontResolver::new(Box::new(DirectWriteFixtureBackend {
+        candidates: vec![
+            // DirectWrite enumerates typographic families in ascending weight order.
+            candidate("Cascadia Mono", 200, FontSlant::Normal, 100), // ultra-light (GNU 40)
+            candidate("Cascadia Mono", 300, FontSlant::Normal, 100), // light (GNU 50)
+            candidate("Cascadia Mono", 350, FontSlant::Normal, 100), // semi-light (GNU 55)
+            candidate("Cascadia Mono", 400, FontSlant::Normal, 100), // regular (GNU 80)
+            candidate("Cascadia Mono", 600, FontSlant::Normal, 100), // semi-bold (GNU 180)
+            candidate("Cascadia Mono", 700, FontSlant::Normal, 100), // bold (GNU 200)
+            candidate("Consolas", 400, FontSlant::Normal, 100),
+            candidate("Consolas", 700, FontSlant::Normal, 100),
+        ],
+    }));
+
+    let light = resolver
+        .resolve_entity(
+            &FontEntityQuery::new(FontFamilyName::new("Cascadia Mono"))
+                .with_selection(FontSpecSelection::Enumerate)
+                .with_weight(300),
+        )
+        .expect("Cascadia Mono light");
+    assert_eq!(
+        light.matched.weight(),
+        Some(300),
+        "DirectWrite find-font :weight 'light must pick Light (300), not earlier ExtraLight (200)"
+    );
+
+    let regular = resolver
+        .resolve_entity(
+            &FontEntityQuery::new(FontFamilyName::new("Cascadia Mono"))
+                .with_selection(FontSpecSelection::Enumerate)
+                .with_weight(400),
+        )
+        .expect("Cascadia Mono regular");
+    assert_eq!(
+        regular.matched.weight(),
+        Some(400),
+        "DirectWrite find-font :weight 'normal must pick Regular (400), not earlier ExtraLight (200)"
+    );
+
+    // Two-weight family without Light still honors GNU's HAVE_NTGUI <= 100 fallback.
+    let consolas_light = resolver
+        .resolve_entity(
+            &FontEntityQuery::new(FontFamilyName::new("Consolas"))
+                .with_selection(FontSpecSelection::Enumerate)
+                .with_weight(300),
+        )
+        .expect("Consolas relaxed weight fallback");
+    assert_eq!(consolas_light.matched.weight(), Some(400));
+
+    // Unspecified weight preserves native discovery order.
+    let unspecified = resolver
+        .resolve_entity(
+            &FontEntityQuery::new(FontFamilyName::new("Cascadia Mono"))
+                .with_selection(FontSpecSelection::Enumerate),
+        )
+        .expect("Cascadia Mono unspecified weight");
+    assert_eq!(unspecified.matched.weight(), Some(200));
+}

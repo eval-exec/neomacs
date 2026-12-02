@@ -6706,3 +6706,121 @@ fn row_break_newline_font_metrics_preserves_face_foundry() {
         dejavu_metrics.line_height, ubuntu_metrics.line_height
     );
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn open_by_spec_and_open_platform_match_font_succeed_for_unclassified_directwrite_file_font() {
+    use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, FontOutlineAsset};
+
+    struct UnclassifiedDirectWriteBackend {
+        family: String,
+        file: String,
+    }
+
+    impl crate::font_backend::FontBackend for UnclassifiedDirectWriteBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::DirectWrite
+        }
+
+        fn list_families(&self) -> Vec<crate::font_backend::FontFamilyName> {
+            crate::font_backend::FontFamilyName::new(&self.family)
+                .into_iter()
+                .collect()
+        }
+
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            true
+        }
+
+        fn list_candidates(
+            &self,
+            query: &crate::font_backend::FontCandidateQuery,
+        ) -> Vec<crate::font_backend::FontCandidate> {
+            if let Some(requested) = query.scope.queried_family()
+                && !requested.eq_ignore_ascii_case(&self.family)
+            {
+                return Vec::new();
+            }
+            let identity = ResolvedFontIdentity::from_platform_file_with_variations(
+                FontBackendKind::DirectWrite,
+                &self.file,
+                0,
+                Some("Consolas".to_owned()),
+                Vec::new(),
+            );
+            let asset = FontFileAsset::new(&self.file, 0).expect("fixture file asset");
+            vec![crate::font_backend::FontCandidate {
+                matched: crate::font_backend::PlatformFontCandidate {
+                    identity,
+                    locator: crate::font_backend::PlatformFontCandidateLocator::File(asset),
+                    metadata: crate::font_backend::PlatformFontMetadata {
+                        foundry: None,
+                        family: self.family.clone(),
+                        weight: Some(400),
+                        slant: FontSlant::Normal,
+                        width: Some(FontWidth::Normal),
+                        spacing: Some(100),
+                        design_metrics: None,
+                        size: crate::font_backend::PlatformFontSize::Unknown,
+                    },
+                },
+            }]
+        }
+
+        fn design_metrics(
+            &self,
+            _matched: &crate::font_backend::PlatformFontMatch,
+        ) -> Option<crate::font_backend::PlatformFontDesignMetrics> {
+            Some(fifteen_pixel_native_metrics())
+        }
+
+        fn advance_catalog_generation(&mut self) {}
+
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let file = test_font_path(neomacs_test_fonts::plemol_jp_console_nf_regular().to_path_buf());
+    let mut svc = make_svc();
+    svc.font_resolver
+        .replace_backend(Box::new(UnclassifiedDirectWriteBackend {
+            family: "Consolas".to_owned(),
+            file: file.clone(),
+        }));
+
+    // Mirrors resolve_frame_font_query for `:font (font-spec :family "Consolas" :size 17)`.
+    let query = crate::font::resolver::FontEntityQuery::new(
+        crate::font_backend::FontFamilyName::new("Consolas"),
+    )
+    .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
+    .with_weight(400)
+    .with_slant(FontSlant::Normal)
+    .with_width(FontWidth::Normal);
+
+    let entity = svc
+        .resolve_font_entity(&query)
+        .expect("OpenBySpec must resolve file-backed DirectWrite family");
+    assert_eq!(
+        entity.matched.metadata.size,
+        crate::font_backend::PlatformFontSize::Scalable
+    );
+    let opened = svc
+        .open_platform_match_font(&entity.matched, 17)
+        .expect("open_platform_match_font must open resolved DirectWrite entity at 17px");
+    assert_eq!(opened.resolved.identity, entity.matched.identity);
+    assert_eq!(opened.metrics.pixel_size, 17);
+
+    // Direct open_platform_match_font call with an unclassified PlatformFontMatch must also succeed.
+    let mut raw_match = entity.matched.clone();
+    raw_match.metadata.size = crate::font_backend::PlatformFontSize::Unknown;
+    assert!(matches!(raw_match.asset, FontOutlineAsset::File(_)));
+    let opened_raw = svc
+        .open_platform_match_font(&raw_match, 17)
+        .expect("open_platform_match_font must classify Unknown file match before materializing");
+    assert_eq!(opened_raw.resolved.identity, entity.matched.identity);
+}

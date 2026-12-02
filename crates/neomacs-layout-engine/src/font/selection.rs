@@ -10,7 +10,7 @@ use crate::font_backend::PlatformFontSize;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct PropertyDistance(u32);
+pub(crate) struct PropertyDistance(u32);
 
 /// GNU's default style-property priority, represented without bit arithmetic.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -71,6 +71,15 @@ pub(crate) fn width_distance(requested: Option<FontWidth>, candidate: Option<Fon
     })
 }
 
+pub(crate) fn weight_distance(requested: Option<FontWeight>, candidate: Option<FontWeight>) -> u16 {
+    requested.map_or(0, |requested| {
+        gnu_style_distance(
+            requested.gnu_numeric(),
+            candidate.unwrap_or(FontWeight::NORMAL).gnu_numeric(),
+        )
+    })
+}
+
 /// Rank styles when an entity query has no requested pixel size. Size is
 /// unscored here, rather than inventing a size or classifying fixed faces as
 /// scalable; opening the selected entity supplies its actual size later.
@@ -100,7 +109,7 @@ pub(crate) fn candidate_style_selection_score(
 /// GNU converts Fontconfig's pixel sizes to integer Lisp fixnums, rejects a
 /// fixed entity outside the inclusive 1/2×..2× range, then stores twice the
 /// absolute pixel distance in a seven-bit score field.
-fn size_distance(
+pub(crate) fn size_distance(
     requested_size_26_6: u32,
     candidate_size: PlatformFontSize,
 ) -> Option<PropertyDistance> {

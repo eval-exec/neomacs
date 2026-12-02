@@ -250,3 +250,24 @@ fn slant_and_width_distances_use_the_gnu_seven_bit_cap() {
     assert_eq!(ultra_diff, extra_diff);
     assert!(condensed_diff < ultra_diff);
 }
+
+#[test]
+fn weight_distance_matches_gnu_numeric_distance_and_seven_bit_cap() {
+    assert_eq!(weight_distance(None, Some(FontWeight::UltraLight)), 0);
+    assert_eq!(
+        weight_distance(Some(FontWeight::Light), Some(FontWeight::Light)),
+        0
+    );
+    assert_eq!(
+        weight_distance(Some(FontWeight::Light), Some(FontWeight::UltraLight)),
+        10
+    );
+    assert_eq!(
+        weight_distance(Some(FontWeight::Light), Some(FontWeight::Normal)),
+        30
+    );
+    assert_eq!(
+        weight_distance(Some(FontWeight::Thin), Some(FontWeight::ExtraBold)),
+        127
+    );
+}

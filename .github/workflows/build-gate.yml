@@ -92,9 +92,13 @@ jobs:
       - name: Test DirectWrite native font replay
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
-        run: >-
-          cargo nextest run -p neomacs-layout-engine
-          font_backend::windows::tests
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neomacs-layout-engine --lib \
+            -E 'test(font_backend::windows::tests::)' \
+            --no-tests=fail 2>&1 | tee nextest-directwrite.txt
+          grep -E 'Summary \[.*\] 4 tests run:' nextest-directwrite.txt
 
       - name: Test Windows w32 and readonly-delete rows
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}

@@ -1983,6 +1983,9 @@ impl FontMetricsService {
         // Attach the selected backend's metrics at opening, as open_entity
         // does for font-info, before table fallbacks or first interning.
         let platform = self.font_resolver.with_native_metrics(matched.clone());
+        let platform = self
+            .font_resolver
+            .classify_unknown_match_size(platform, self.selection_size(font_size))?;
         let platform = self.materialize_platform_match(platform)?;
         let handle = self.materialize_platform_selection(
             Some(platform),
@@ -2041,7 +2044,7 @@ impl FontMetricsService {
         key
     }
 
-    fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
+    pub fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
         crate::font_backend::FontSelectionSize::new(font_size, self.device_scale)
     }
 
