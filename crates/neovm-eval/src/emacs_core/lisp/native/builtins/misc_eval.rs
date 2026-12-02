@@ -1603,11 +1603,13 @@ fn write_print_output_from_ctx(
     text: &str,
 ) -> Result<(), Flow> {
     let target = resolve_print_target_in_state(ctx, printcharfun);
-    // GNU print.c: in batch mode, printcharfun=t writes to stdout
+    // GNU print.c:328-336, 393-409: in batch mode, printcharfun=t writes to
+    // stdout and sets `noninteractive_need_newline = 1`.
     if ctx.noninteractive() && (target.is_t() || target.is_nil()) {
         use std::io::Write;
         let _ = std::io::stdout().write_all(text.as_bytes());
         let _ = std::io::stdout().flush();
+        ctx.set_noninteractive_need_newline(true);
         return Ok(());
     }
     write_print_output_to_target(ctx, target, text)
@@ -1622,11 +1624,13 @@ fn write_print_bytes_from_ctx(
     bytes: &[u8],
 ) -> Result<(), Flow> {
     let target = resolve_print_target_in_state(ctx, printcharfun);
-    // GNU print.c: in batch mode, printcharfun=t writes to stdout.
+    // GNU print.c:328-336, 393-409: in batch mode, printcharfun=t writes to
+    // stdout and sets `noninteractive_need_newline = 1`.
     if ctx.noninteractive() && (target.is_t() || target.is_nil()) {
         use std::io::Write;
         let _ = std::io::stdout().write_all(bytes);
         let _ = std::io::stdout().flush();
+        ctx.set_noninteractive_need_newline(true);
         return Ok(());
     }
     write_print_bytes_to_target(ctx, target, bytes)

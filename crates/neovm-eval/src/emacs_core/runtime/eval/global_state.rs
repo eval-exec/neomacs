@@ -19,6 +19,9 @@ macro_rules! global_state {
             $($(#[$doc])* pub(crate) $field: $ty,)*
             /// xdisp.c `message_log_need_newline`.
             pub(crate) message_log_need_newline: bool,
+            /// xdisp.c `noninteractive_need_newline` (set by print.c `printchar`/`strout`
+            /// when `noninteractive`, consumed by xdisp.c `message_to_stderr`/`vmessage`).
+            pub(crate) noninteractive_need_newline: bool,
             /// xdisp.c `message_buf_print`.
             pub(crate) message_buf_print: bool,
             /// keyboard.c `interrupt_input`.
@@ -204,6 +207,7 @@ impl GlobalState {
             visual_config: neomacs_display_protocol::VisualConfig::default(),
             print_state: super::print_buffer::WorldPrintState::new(),
             message_log_need_newline: false,
+            noninteractive_need_newline: false,
             message_buf_print: false,
             input_mode_interrupt: true,
             debugging_output_file: None,
@@ -429,6 +433,19 @@ impl Context {
     #[doc(hidden)]
     pub fn set_message_log_need_newline(&mut self, value: bool) {
         self.global_state_mut().message_log_need_newline = value;
+    }
+
+    /// xdisp.c `noninteractive_need_newline`.
+    #[inline]
+    #[doc(hidden)]
+    pub fn noninteractive_need_newline(&self) -> bool {
+        self.global_state().noninteractive_need_newline
+    }
+
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_noninteractive_need_newline(&mut self, value: bool) {
+        self.global_state_mut().noninteractive_need_newline = value;
     }
 
     /// xdisp.c `message_buf_print`.

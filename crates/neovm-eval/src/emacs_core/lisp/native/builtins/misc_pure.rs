@@ -453,6 +453,39 @@ pub(crate) fn stderr_message_ends_with_newline(
     message_is_string || !cursor_in_echo_area
 }
 
+/// GNU `message_to_stderr` (`src/xdisp.c:12591-12614`): emit a batch message
+/// (or empty line when `msg` is `None` and `cursor-in-echo-area` is nil) to
+/// stderr, prepending `\n` and clearing `noninteractive_need_newline` when
+/// earlier noninteractive stdout printing set it (`src/print.c:335,408`).
+fn write_message_to_stderr(
+    ctx: &mut super::eval::Context,
+    msg: Option<&neovm_value::heap_types::LispString>,
+) {
+    use std::io::Write;
+    let cursor_in_echo_area = ctx
+        .visible_variable_value_or_nil("cursor-in-echo-area")
+        .is_truthy();
+    let mut err = std::io::stderr();
+    let mut wrote = false;
+    if ctx.noninteractive_need_newline() {
+        ctx.set_noninteractive_need_newline(false);
+        let _ = err.write_all(b"\n");
+        wrote = true;
+    }
+    if let Some(lisp_msg) = msg {
+        let text = neovm_value::emacs_char::to_utf8_lossy(lisp_msg.as_bytes());
+        let _ = err.write_all(text.as_bytes());
+        wrote = true;
+    }
+    if stderr_message_ends_with_newline(msg.is_some(), cursor_in_echo_area) {
+        let _ = err.write_all(b"\n");
+        wrote = true;
+    }
+    if wrote {
+        let _ = err.flush();
+    }
+}
+
 /// GNU `message3_nolog` (`src/xdisp.c:12622`): display a literal message in
 /// the echo area (or stderr in noninteractive mode) without formatting `%`
 /// directives and without logging to `*Messages*`.
@@ -486,11 +519,7 @@ pub fn display_message_nolog(
                 .visible_variable_value_or_nil("inhibit-message")
                 .is_truthy();
             if !inhibit_message {
-                use std::io::Write;
-                let text = neovm_value::emacs_char::to_utf8_lossy(lisp_msg.as_bytes());
-                let _ = std::io::stderr().write_all(text.as_bytes());
-                let _ = std::io::stderr().write_all(b"\n");
-                let _ = std::io::stderr().flush();
+                write_message_to_stderr(ctx, Some(&lisp_msg));
             }
             return Ok(());
         }
@@ -588,15 +617,7 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
     {
         return Ok(Value::NIL);
     }
-    let cursor_in_echo_area = ctx
-        .visible_variable_value_or_nil("cursor-in-echo-area")
-        .is_truthy();
-    if stderr_message_ends_with_newline(false, cursor_in_echo_area) {
-        use std::io::Write;
-        let mut err = std::io::stderr();
-        let _ = err.write_all(b"\n");
-        let _ = err.flush();
-    }
+    write_message_to_stderr(ctx, None);
     Ok(Value::NIL)
 }
 

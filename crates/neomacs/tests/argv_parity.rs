@@ -558,3 +558,70 @@ fn batch_caught_error_and_quit_do_not_trigger_debug_early_handler() {
     assert_stdout_parity(&nq, &eq, "batch quit stdout");
     assert_stderr_parity(&nq, &eq, "batch quit stderr");
 }
+
+fn strip_loadup_banner(stderr: &str) -> &str {
+    // Debug test builds without a prebuilt `.pdmp` run `loadup.el` and emit
+    // "Loading ..." lines ending in "Back to top level\n" on stderr before
+    // processing user `--eval` forms.
+    const MARKER: &str = "Back to top level\n";
+    if (stderr.starts_with("Dump mode:") || stderr.starts_with("Loading "))
+        && let Some(idx) = stderr.find(MARKER)
+    {
+        return &stderr[idx + MARKER.len()..];
+    }
+    stderr
+}
+
+/// GNU `noninteractive_need_newline` (`src/print.c:335,408`,
+/// `src/xdisp.c:654,12593-12597`): in batch mode, printing to `stdout`
+/// (`princ`/`prin1`/`print`/`terpri`/`write-char` with `standard-output` t/nil)
+/// sets `noninteractive_need_newline = true`, so the next non-inhibited
+/// `message` to `stderr` prepends a leading `\n` and clears the flag.
+#[test]
+fn batch_message_after_stdout_print_prepends_stderr_newline_exact_bytes() {
+    let cases = [
+        ("message-only", "(message \"A\")"),
+        ("princ-no-nl", "(progn (princ \"OUT\") (message \"MSG\"))"),
+        (
+            "princ-with-nl-two-msgs",
+            "(progn (princ \"OUT\\n\") (message \"M1\") (message \"M2\"))",
+        ),
+        ("princ-empty", "(progn (princ \"\") (message \"MSG\"))"),
+        ("terpri", "(progn (terpri) (message \"MSG\"))"),
+        ("print", "(progn (print 42) (message \"MSG\"))"),
+        (
+            "write-char-inhibit-message",
+            "(progn (write-char ?x) (let ((inhibit-message t)) (message \"SKIP\")) (message \"M2\"))",
+        ),
+        (
+            "princ-then-msg-nil",
+            "(progn (princ \"OUT\") (message nil))",
+        ),
+        (
+            "princ-then-msg-nil-cursor-in-echo-area",
+            "(progn (princ \"OUT\") (let ((cursor-in-echo-area t)) (message nil)))",
+        ),
+        (
+            "princ-to-buffer-no-leading-nl",
+            "(progn (with-temp-buffer (princ \"BUF\" (current-buffer))) (message \"MSG\"))",
+        ),
+    ];
+
+    for (label, form) in cases {
+        let argv = ["--quick", "--batch", "--eval", form];
+        let n = run_neomacs(&argv);
+        let e = run_oracle_emacs(&argv);
+        assert_status_eq(&n, &e, label);
+        assert_eq!(
+            n.stdout, e.stdout,
+            "{label}: exact stdout bytes differ.\nneomacs: {:?}\nemacs: {:?}",
+            n.stdout, e.stdout
+        );
+        let n_stderr = strip_loadup_banner(&n.stderr);
+        assert_eq!(
+            n_stderr, e.stderr,
+            "{label}: exact stderr bytes differ.\nneomacs: {:?}\nemacs: {:?}",
+            n_stderr, e.stderr
+        );
+    }
+}
