@@ -157,6 +157,40 @@ fn wait_for_x11_window(
     })
 }
 
+fn wait_for_x11_focus(
+    cap: &HangCap,
+    session: &DisplaySession,
+    artifacts: &Path,
+    child: &mut ChildGuard,
+) -> String {
+    wait_until(cap, "X11 visible focused window", artifacts, || {
+        assert!(
+            child.0.try_wait().unwrap().is_none(),
+            "editor exited before its X11 window focused; artifacts: {}",
+            artifacts.display()
+        );
+        // Use `--onlyvisible` so GTK3's hidden unmapped leader window in GNU
+        // Emacs is never chosen over the real top-level frame window.
+        let out = x11_tool_output(
+            session,
+            "xdotool",
+            &["search", "--onlyvisible", "--class", "Emacs"],
+        )?;
+        let wid = out
+            .lines()
+            .map(str::trim)
+            .find(|id| {
+                !id.is_empty()
+                    && read_xwin_geometry(session, id)
+                        .is_some_and(|geom| geom.map_state == "IsViewable")
+            })?
+            .to_owned();
+        let _ = x11_tool_output(session, "xdotool", &["windowfocus", "--sync", &wid]);
+        let focused = x11_tool_output(session, "xdotool", &["getwindowfocus"])?;
+        (focused == wid).then_some(wid)
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct XWinGeometry {
     x: i32,
@@ -1466,12 +1500,11 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
 
         let cap = HangCap::from_secs(45);
         let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
-        let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+        let _wid = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         wait_until(&cap, "7(c) ready", &artifacts, || {
             ready_path.exists().then_some(())
         });
-        let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
-        thread::sleep(Duration::from_millis(80));
+        let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         // Omit `--window` so xdotool uses XTest instead of synthetic XSendEvent
         // (GTK3 in the GNU oracle ignores synthetic XSendEvent keystrokes).
         assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
@@ -1530,13 +1563,15 @@ fn s3b_lift_gate_7c_worker_input_pending_p_sees_host_key_without_consuming() {
      (let ((w (make-thread
                (lambda ()
                  (with-temp-file (getenv "R6_READY") (insert "ready"))
-                 ;; Busy-wait for the sentinel file so this worker does not
-                 ;; yield or sleep after the X11 key is sent.
-                 (let ((deadline (+ (float-time) 5.0)))
-                   (while (and (not (file-exists-p (getenv "R6_SENT")))
-                               (< (float-time) deadline))
-                     nil))
-                 (setq r7c-pending (input-pending-p)))
+                 ;; Poll `(input-pending-p)` in a busy loop without sleeping or
+                 ;; yielding: a worker blind to host input spins until the
+                 ;; deadline and reports nil, while a live host-input reader
+                 ;; observes t immediately without consuming the key.
+                 (let ((deadline (+ (float-time) 5.0))
+                       (seen nil))
+                   (while (and (null seen) (< (float-time) deadline))
+                     (setq seen (input-pending-p)))
+                   (setq r7c-pending seen)))
                "pend-w")))
        (thread-join w))
      (run-at-time
@@ -1563,27 +1598,22 @@ fn s3b_lift_gate_7c_worker_input_pending_p_sees_host_key_without_consuming() {
             .start_session(&artifacts.join("session"))
             .expect("start Xvfb");
         let ready_path = artifacts.join("ready");
-        let sent_path = artifacts.join("sent");
         let result_path = artifacts.join("result.json");
         let script_path = artifacts.join("pending.el");
         fs::write(&script_path, form).unwrap();
 
         let mut env: Vec<(&str, &str)> = extra_env.to_vec();
         env.push(("R6_READY", ready_path.to_str().unwrap()));
-        env.push(("R6_SENT", sent_path.to_str().unwrap()));
         env.push(("R5_RESULT", result_path.to_str().unwrap()));
 
         let cap = HangCap::from_secs(45);
         let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
-        let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+        let _wid = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         wait_until(&cap, "7(c)-pending ready", &artifacts, || {
             ready_path.exists().then_some(())
         });
-        let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
-        thread::sleep(Duration::from_millis(80));
+        let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
-        thread::sleep(Duration::from_millis(100));
-        fs::write(&sent_path, "sent").unwrap();
         wait_for_exit(&cap, label, &artifacts, &mut editor);
         read_json_file(&result_path)
     }
@@ -1691,13 +1721,11 @@ fn s3b_lift_gate_7c_worker_while_no_input_wakes_on_host_key_without_consuming() 
 
         let cap = HangCap::from_secs(45);
         let mut editor = spawn_x11_editor(binary, &script_path, &session, &artifacts, &env);
-        let wid = wait_for_x11_window(&cap, &session, &artifacts, &mut editor);
+        let _wid = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         wait_until(&cap, "7(c)-wni-det ready", &artifacts, || {
             ready_path.exists().then_some(())
         });
-        let _ = x11_tool_output(&session, "xdotool", &["windowfocus", "--sync", &wid]);
-        // Give the worker time to enter `(sleep-for 2)` before sending 'x'.
-        thread::sleep(Duration::from_millis(120));
+        let _ = wait_for_x11_focus(&cap, &session, &artifacts, &mut editor);
         assert!(x11_tool_output(&session, "xdotool", &["key", "x"]).is_some());
         wait_for_exit(&cap, label, &artifacts, &mut editor);
         read_json_file(&result_path)
