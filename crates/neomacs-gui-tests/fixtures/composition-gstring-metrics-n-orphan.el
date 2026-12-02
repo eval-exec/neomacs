@@ -17,9 +17,16 @@
 ;;   glyph I [FROM TO CHAR CODE WIDTH LBEARING RBEARING ASCENT DESCENT ADJ]
 ;;   call FUNC FROM TO FONT STRING DIRECTION -- auto-composition-function args
 ;;
-;; Under the pinned FreeSerif-14 face GNU's U+0301 glyph is
-;; [0 0 769 708 0 -4 0 9 -7 [4 0 4]]; the adjustment is what makes the
+;; Under the pinned FreeSerif:pixelsize=16 face GNU's U+0301 glyph is
+;; [0 0 769 708 0 -4 0 11 -8 [4 0 4]]; the adjustment is what makes the
 ;; lone mark a 4-pixel cell instead of a full character cell.
+;;
+;; Pinning a power-of-two pixel size (`pixelsize=16`) avoids both X11 DPI
+;; drift and Cairo < 1.18.2's IEEE-754 reciprocal-scaling error on
+;; non-power-of-two pixel sizes (e.g. 19px from "FreeSerif-14" at 96 DPI:
+;; `(-13.0 * (1/19)) * 19 + 3.0 = -9.999999999999998`, which GNU's unguarded
+;; `ceil(extents.height + extents.y_bearing)` in `src/ftcrfont.c:110` rounds
+;; to -9 on Ubuntu 24.04's libcairo 1.18.0 vs -10 on Cairo >= 1.18.2).
 
 (defvar n-orphan-result
   (or (getenv "NEOMACS_N_ORPHAN_ORACLE_RESULT")
@@ -55,7 +62,7 @@
 
 (condition-case err
     (progn
-      (set-frame-font "FreeSerif-14" nil t)
+      (set-frame-font "FreeSerif:pixelsize=16" nil t)
       (setq auto-composition-mode t)
       ;; Fontification is irrelevant to these rows and can add text
       ;; properties (moving the buffer modified tick) between two layouts

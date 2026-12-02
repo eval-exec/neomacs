@@ -5,12 +5,14 @@
 //! matched rule must run through `auto-composition-function`
 //! (`autocmp_chars`, src/composite.c).
 //!
-//! Under a pinned FreeSerif-14 face GNU fills U+0301's glyph with
-//! `[0 0 769 708 0 -4 0 9 -7 [4 0 4]]`: width 0, lbearing -4, rbearing 0,
-//! ascent 9, descent -7, and `compose-gstring-for-graphic`'s `nchars = 1`
+//! Under a pinned FreeSerif:pixelsize=16 face GNU fills U+0301's glyph with
+//! `[0 0 769 708 0 -4 0 11 -8 [4 0 4]]`: width 0, lbearing -4, rbearing 0,
+//! ascent 11, descent -8, and `compose-gstring-for-graphic`'s `nchars = 1`
 //! branch stores the spacing adjustment `[4 0 4]`.  Those integers decide
 //! the displayed advance of a leading mark, which Neomacs previously
-//! measured as a full character cell.
+//! measured as a full character cell.  Power-of-two `pixelsize=16` avoids both
+//! DPI drift and Cairo < 1.18.2's reciprocal-scaling ULP error in GNU
+//! `src/ftcrfont.c:110` (`ceil(extents.height + extents.y_bearing)`).
 //!
 //! Both engines run on one X11 display under a private fontconfig holding
 //! the pinned fonts; the fixture writes only Lisp-visible integers, so the
@@ -29,6 +31,7 @@ const RESULT_ENV: &str = "NEOMACS_N_ORPHAN_ORACLE_RESULT";
 
 fn gnu_binary() -> PathBuf {
     std::env::var_os("NEOMACS_GNU_GUI_BINARY")
+        .or_else(|| std::env::var_os("NEOMACS_GUI_TEST_GNU_EMACS"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("emacs"))
 }
@@ -46,7 +49,7 @@ fn copy_fixture(source: &Path, destination: &Path, label: &str) {
 
 /// The private fontconfig both arms resolve fonts through: Ubuntu Mono for
 /// Latin and FreeSerif as the pinned fallback.  The fixture sets the frame
-/// font to FreeSerif-14 explicitly.
+/// font to FreeSerif:pixelsize=16 explicitly.
 fn write_private_fontconfig(artifacts: &Path) -> PathBuf {
     let fonts = artifacts.join("fonts");
     std::fs::create_dir_all(&fonts).expect("fonts dir");
