@@ -1892,6 +1892,10 @@ impl WindowOutputEmitter {
         self.geometry.push_reused_body(rows, points, point_rows)
     }
 
+    pub(crate) fn set_body_row_base(&mut self, base: usize) {
+        self.geometry.set_body_row_base(base)
+    }
+
     pub(crate) fn normalize_body_start_cols(&mut self) {
         self.geometry.normalize_body_start_cols()
     }

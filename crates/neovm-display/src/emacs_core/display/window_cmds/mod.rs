@@ -7501,12 +7501,15 @@ fn capture_line_based_scroll_goal(
         }
         None => return Ok((0, 0)),
     };
-    if let Some(snapshot) = eval.fresh_viewport_display_snapshot(fid, wid, buffer_id)
-        && let Some(first_row) = snapshot.rows.first()
-        && let Some(stop) = snapshot
+    let snapshot_goal = |snapshot: &crate::window::WindowDisplaySnapshot| -> Option<(i64, i64)> {
+        let first_row = snapshot
+            .rows
+            .iter()
+            .filter(|r| r.start_buffer_pos.is_some() && r.end_buffer_pos.is_some())
+            .min_by_key(|r| r.row)?;
+        let stop = snapshot
             .point_for_buffer_pos(pt_lisp)
-            .filter(|p| p.role.is_position())
-    {
+            .filter(|p| p.role.is_position())?;
         let vpos = (stop.row - first_row.row).max(0);
         // GNU `window_scroll_line_based` (`src/window.c:6823-6828`) uses
         // `compute_motion`, which advances `hpos` past `before-string` overlays
@@ -7522,7 +7525,28 @@ fn capture_line_based_scroll_goal(
                 .max(0)
                 .saturating_add(hscroll)
         };
-        return Ok((hpos, vpos));
+        Some((hpos, vpos))
+    };
+    if let Some(snapshot) = eval.fresh_viewport_or_scroll_carried_snapshot(fid, wid, buffer_id)
+        && let Some(goal) = snapshot_goal(&snapshot)
+    {
+        return Ok(goal);
+    }
+    if !eval.noninteractive()
+        && let Some(count) = std::num::NonZeroUsize::new(body_height.max(1) as usize)
+        && let crate::window::WindowLayoutQueryOutcome::Ready(query) = eval
+            .query_window_layout_scope(
+                fid,
+                wid,
+                crate::window::WindowLayoutQueryScope::Rows {
+                    start: start_lisp,
+                    count,
+                },
+            )
+        && let Some(snapshot) = query.geometry()
+        && let Some(goal) = snapshot_goal(snapshot)
+    {
+        return Ok(goal);
     }
     let result = neovm_edit::emacs_core::indent::compute_motion(
         eval,
@@ -7798,17 +7822,80 @@ fn plan_scroll_by_screen_lines(
                 carried_viewport = carried_snap;
                 (vp, last_vis)
             }
-            None => (
-                screen_line_viewport(
-                    eval,
-                    buffer_id,
-                    wid,
-                    EmacsBytePos::new(pos),
-                    visible_height,
-                    EmacsBytePos::new(zv),
-                )?,
-                None,
-            ),
+            None => {
+                let fallback_resolved = if !eval.noninteractive() {
+                    let pos_lisp = eval
+                        .edit
+                        .buffers
+                        .get(buffer_id)
+                        .map(|buf| buf.emacs_byte_pos_to_lisp_char_pos(EmacsBytePos::new(pos)));
+                    if let Some(pos_lisp) = pos_lisp {
+                        crate::emacs_core::xdisp::motion::resolve_with_snapshot(
+                            eval,
+                            neovm_edit::emacs_core::display_metrics::MotionRequest {
+                                buffer: buffer_id,
+                                window: Some(wid),
+                                origin: pos_lisp,
+                                rows: visible_height,
+                                goal_column: None,
+                            },
+                        )?
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some((motion, snap)) = fallback_resolved {
+                    let (exclusive_end, last_vis) = match eval.edit.buffers.get(buffer_id) {
+                        Some(buf) => {
+                            let end = buf.lisp_pos_to_emacs_byte_pos(motion.target);
+                            let last_vis = snap.as_ref().and_then(|s| {
+                                let mut rows: Vec<_> = s
+                                    .rows
+                                    .iter()
+                                    .filter(|r| {
+                                        r.start_buffer_pos.is_some() && r.end_buffer_pos.is_some()
+                                    })
+                                    .collect();
+                                rows.sort_by_key(|r| r.row);
+                                let vis_idx = usize::try_from(visible_height.max(1))
+                                    .ok()?
+                                    .saturating_sub(1);
+                                rows.get(vis_idx)
+                                    .or_else(|| rows.last())
+                                    .and_then(|r| r.start_buffer_pos)
+                                    .map(|p| buf.lisp_pos_to_emacs_byte_pos(p))
+                            });
+                            (end, last_vis)
+                        }
+                        None => (EmacsBytePos::new(zv), None),
+                    };
+                    if this_scroll_margin == 0 {
+                        carried_viewport = snap;
+                    }
+                    (
+                        ScreenLineViewport {
+                            start: EmacsBytePos::new(pos),
+                            exclusive_end,
+                            buffer_end: EmacsBytePos::new(zv),
+                        },
+                        last_vis,
+                    )
+                } else {
+                    (
+                        screen_line_viewport(
+                            eval,
+                            buffer_id,
+                            wid,
+                            EmacsBytePos::new(pos),
+                            visible_height,
+                            EmacsBytePos::new(zv),
+                        )?,
+                        None,
+                    )
+                }
+            }
         };
         match viewport.locate(EmacsBytePos::new(pt)) {
             PointViewportLocation::After => {

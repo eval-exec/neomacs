@@ -1800,6 +1800,7 @@ impl BufferSourceOutputSetup {
                 scroll.reused_points,
                 scroll.reused_point_rows,
             );
+            output_emitter.set_body_row_base(geometry.body_text_row_base);
             output_emitter.push_reused_display_strings(scroll.reused_display_strings);
             output_emitter.normalize_body_start_cols();
 

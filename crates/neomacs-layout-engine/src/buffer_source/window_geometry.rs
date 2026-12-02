@@ -71,6 +71,10 @@ pub(crate) struct BufferWindowGeometry {
     /// Semantic total desired-matrix rows for an ordinary GUI viewport.
     pub(crate) desired_matrix_rows: Option<usize>,
     pub(crate) display_text_row_base: usize,
+    /// Matrix row index of the first body row (equal to `top_chrome_rows`),
+    /// preserved even when a partial scroll/edit replay shifts
+    /// `display_text_row_base` to `exposed_row_base`.
+    pub(crate) body_text_row_base: usize,
     pub(crate) display_text_rows: usize,
     pub(crate) bottom_chrome_rows: usize,
     pub(crate) mode_line_display_row: usize,
@@ -106,6 +110,7 @@ impl BufferWindowGeometry {
             matrix_body_rows: max_rows,
             desired_matrix_rows: Some(max_rows),
             display_text_row_base: 0,
+            body_text_row_base: 0,
             display_text_rows: max_rows,
             bottom_chrome_rows: 0,
             mode_line_display_row: max_rows,
@@ -392,6 +397,7 @@ impl BufferWindowGeometryRequest {
             matrix_body_rows,
             desired_matrix_rows,
             display_text_row_base,
+            body_text_row_base: display_text_row_base,
             display_text_rows,
             bottom_chrome_rows: self.bottom_chrome_rows,
             mode_line_display_row,

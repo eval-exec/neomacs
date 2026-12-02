@@ -41,6 +41,10 @@ pub(super) struct WindowRowGeometry {
     pub(super) test_posn_object_extent_mode: Option<neovm_core::window::PosnObjectExtentMode>,
     pub(super) source_extent: crate::types::WindowSourceExtent,
     pub(super) text_row_base: i64,
+    /// True first body matrix row (`top_chrome_rows`), used when projecting
+    /// `PresentedBodyRowSnapshot::body_row` even if `text_row_base` was shifted
+    /// for a partial scroll/edit replay walk.
+    pub(super) body_row_base: i64,
     pub(super) text_x: f32,
     pub(super) window_top: f32,
     /// Enabled only while collecting restart certificates for pixel queries.
@@ -77,6 +81,7 @@ impl WindowRowGeometry {
             test_posn_object_extent_mode: None,
             source_extent: crate::types::WindowSourceExtent::Viewport,
             text_row_base: text_row_base as i64,
+            body_row_base: text_row_base as i64,
             text_x,
             window_top,
             query_translation_exact: None,
@@ -156,12 +161,16 @@ impl WindowRowGeometry {
         }
     }
 
+    pub(super) fn set_body_row_base(&mut self, base: usize) {
+        self.body_row_base = base as i64;
+    }
+
     pub(super) fn finish(self, body_origin_y: i64) -> PreparedWindowRows {
         let mut prepared = PreparedWindowRows::with_point_rows(
             self.points,
             self.point_rows,
             self.rows,
-            self.text_row_base,
+            self.body_row_base,
             body_origin_y,
         );
         prepared.trailing_newline_ascent = self.last_newline_ascent;

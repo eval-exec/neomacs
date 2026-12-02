@@ -120,6 +120,8 @@ mod issue_898_scroll_margin_eob;
 mod issue_909_scroll_line_parity;
 #[path = "issue_913_invisible_ellipsis_cursor_parity.rs"]
 mod issue_913_invisible_ellipsis_cursor_parity;
+#[path = "issue_914_scroll_paging_oracle.rs"]
+mod issue_914_scroll_paging_oracle;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]
