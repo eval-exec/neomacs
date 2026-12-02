@@ -117,6 +117,10 @@ fn decode_inner(
     }
 
     let mut pixmap = tiny_skia::Pixmap::new(raster_width, raster_height)?;
+    // Paint in output coordinates before applying the document's viewBox.
+    // This matches GNU's outer SVG wrapper, including for negative origins.
+    let [red, green, blue, alpha] = colors.background_rgba8();
+    pixmap.fill(tiny_skia::Color::from_rgba8(red, green, blue, alpha));
     // Render in the document's measured coordinate space, then scale that
     // complete space into the constrained output. This keeps dimensionless
     // documents and GNU's generated outer-viewBox behavior coherent.
@@ -185,7 +189,7 @@ fn load_with_dimensions(
     resources: &SvgResourceContext,
     color_mode: SvgColorMode,
 ) -> Option<LoadedSvg> {
-    let data = inject_root_face_color(data, &geometry, color_mode);
+    let data = inject_root_foreground(data, &geometry, color_mode);
     let (natural_width, natural_height) = intrinsic.dimensions();
     let (data, geometry) = normalize_root_dimensions(data, geometry, natural_width, natural_height);
     let options = svg_options(&geometry, resources);
@@ -193,22 +197,8 @@ fn load_with_dimensions(
     Some(LoadedSvg { tree, intrinsic })
 }
 
-/// Establish GNU's face colors on the SVG document (src/image.c:12344).
-///
-/// Two injections mirror GNU's wrapper SVG:
-///
-/// 1. The face foreground becomes the root `color` presentation attribute.
-///    Descendants using `currentColor` inherit it, while an explicit root
-///    attribute, inline style, or document stylesheet retains normal CSS
-///    precedence and can override it.
-/// 2. A full-bleed background rect painted with the face background becomes
-///    the first child.  GNU uses this as "the background color, instead of
-///    leaving it transparent".  It also fixes `:mask heuristic` for SVGs
-///    without their own background: the heuristic samples the four corners,
-///    and without the rect those corners are transparent black — so a
-///    default-black path (telega's reply icon) is masked away entirely
-///    instead of being kept against the face background.
-fn inject_root_face_color<'a>(
+/// Supply a face foreground for currentColor without overriding an author color.
+fn inject_root_foreground<'a>(
     data: Cow<'a, [u8]>,
     geometry: &RootGeometry,
     color_mode: SvgColorMode,
@@ -217,25 +207,6 @@ fn inject_root_face_color<'a>(
         return data;
     };
     let mut painted = data.into_owned();
-    // The rect goes in first: the attribute splice below shifts later
-    // indices, while this position (just past the root's `>`) stays put
-    // relative to the tag itself.
-    let background = match colors.background_policy() {
-        neomacs_display_protocol::ImageBackgroundPolicy::FaceColor => Some(colors.background()),
-        neomacs_display_protocol::ImageBackgroundPolicy::Transparent => None,
-    };
-    if let Some(background) = background
-        && painted.get(geometry.start_tag_insert_pos) == Some(&b'>')
-    {
-        let rect = format!(
-            "<rect width=\"100%\" height=\"100%\" fill=\"#{:06x}\"/>",
-            background.rgb24()
-        );
-        painted.splice(
-            geometry.start_tag_insert_pos + 1..geometry.start_tag_insert_pos + 1,
-            rect.bytes(),
-        );
-    }
     if !geometry.has_root_color {
         let color = format!(" color=\"#{:06x}\"", colors.foreground().rgb24());
         painted.splice(
