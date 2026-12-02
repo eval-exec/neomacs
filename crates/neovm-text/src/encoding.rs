@@ -2138,9 +2138,13 @@ fn insert_coding_result<H: TextHost>(
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?
         .get_multibyte();
     let stored = coding_result_for_buffer_multibyte(text, target_multibyte);
-    ctx.buffers_view_mut()
-        .insert_lisp_string_into_buffer(buffer_id, &stored)
-        .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+    // GNU runs the destination buffer's before/after-change functions for a
+    // conversion that inserts into a buffer (BEG = END = the insertion point
+    // before, then the inserted extent with OLD-LEN 0 after), so go through the
+    // hook-running insert rather than the raw storage insert.
+    neovm_edit::emacs_core::editfns::insert_lisp_string_with_change_hooks_in_buffer(
+        ctx, buffer_id, &stored,
+    )?;
     if let Some(point) = restore_point {
         let _ = ctx
             .buffers_view_mut()
