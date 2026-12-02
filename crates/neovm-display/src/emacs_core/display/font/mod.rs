@@ -986,6 +986,7 @@ fn sync_live_frame_font_state_rooted(
             .max(min_inner_height),
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
+    eval.sync_pending_resize_events();
     if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
         super::frame::request_live_gui_frame_resize_and_keep_pending(
             frames,
@@ -1008,6 +1009,8 @@ fn sync_live_frame_font_state_rooted(
         if let Some(frame) = frames.get_mut(frame_id) {
             frame.refresh_geometry_for_changed_font(&buffers);
         }
+    } else {
+        super::frame::wait_for_live_gui_resize_after_request(eval, frame_id)?;
     }
     Ok(())
 }

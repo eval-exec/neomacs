@@ -49,10 +49,11 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
     resized.borrow_mut().clear();
 
     // GNU `gui_set_frame_parameters` calls `adjust_frame_size` with inhibit 1
-    // (src/frame.c:5307), which stores the new native size and invokes
+    // (src/frame.c:5307), which clears `f->new_size_p = false` and invokes
     // `set_window_size_hook` immediately before returning (src/frame.c:929-998).
-    // Explicit width/height must therefore be applied and delivered inside
-    // `modify-frame-parameters` without waiting for a geometry query.
+    // Explicit width/height must therefore be delivered to the host inside
+    // `modify-frame-parameters` without waiting for a geometry query, while
+    // committed frame pixels stay at the old size until ConfigureNotify arrives.
     let out = ev
         .eval_str_each("(modify-frame-parameters (selected-frame) '((width . 80) (height . 25)))");
     assert!(
@@ -64,15 +65,13 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
     let (expected_width, expected_hints) = {
         let frame = ev.frame_manager().get(fid).expect("frame should exist");
         let expected_width = 80 * 13 + frame.horizontal_non_text_width();
-        assert_eq!(frame.width, expected_width as u32);
-        assert_eq!(frame.height, 775);
-        assert_eq!(frame.parameter("width"), Some(Value::fixnum(80)));
-        assert_eq!(frame.parameter("height"), Some(Value::fixnum(25)));
         assert_eq!(frame.char_width, 13.0);
         assert_eq!(frame.char_height, 31.0);
         assert!(
-            frame.pending_gui_resize.is_none(),
-            "explicit width/height must not stay queued after delivery"
+            frame
+                .pending_gui_resize
+                .is_some_and(|pending| !pending.is_queued()),
+            "explicit width/height must be delivered immediately and not stay queued"
         );
         (expected_width, frame.gui_geometry_hints())
     };
@@ -149,26 +148,19 @@ fn set_frame_size_keeps_resize_pending_until_geometry_queries_force_sync() {
 
     let tx = crate::host_input::HostInputPublisher::install(&mut ev);
 
-    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
-        width: 2144,
-        height: 1386,
-        scale_factor: 1.0,
-        emacs_frame_id: fid.0,
-    })
-    .expect("queue resize ack");
-
+    // With `x-wait-for-event-timeout` nil (or before ConfigureNotify arrives),
+    // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
+    // so `frame-parameter` and pixel geometry report the OLD committed size
+    // until ConfigureNotify is received (attested on GNU 31.1 X11).
     let result = ev
         .eval_str(
-            "(progn
+            "(let ((x-wait-for-event-timeout nil))
                (set-frame-size (selected-frame) 132 42)
                (list (frame-parameter nil 'width) (frame-parameter nil 'height)))",
         )
-        .expect("set-frame-size without geometry query should succeed");
+        .expect("set-frame-size without ack should succeed");
     let values = neovm_value::value::list_to_vec(&result).expect("result list");
-    // GNU frame.c:4135-4148 reports requested text dimensions while the
-    // native resize is pending. The paired GTK receipt after set-frame-size
-    // likewise reports the new width/height before the next event-loop turn.
-    assert_eq!(values, vec![Value::fixnum(132), Value::fixnum(42)]);
+    assert_eq!(values, vec![Value::fixnum(79), Value::fixnum(36)]);
     let frame = ev.frame_manager().get(fid).expect("frame");
     assert_eq!((frame.width, frame.height), (1300, 1188));
 
@@ -177,6 +169,23 @@ fn set_frame_size_keeps_resize_pending_until_geometry_queries_force_sync() {
     assert_eq!(requests[0].frame_id, fid);
     assert_eq!(requests[0].width, 2144);
     assert_eq!(requests[0].height, 1386);
+    drop(requests);
+
+    // Once the ConfigureNotify arrives, non-blocking geometry queries drain it.
+    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
+        width: 2144,
+        height: 1386,
+        scale_factor: 1.0,
+        emacs_frame_id: fid.0,
+    })
+    .expect("queue resize ack");
+    let settled = ev
+        .eval_str("(list (frame-native-width) (frame-parameter nil 'width) (frame-parameter nil 'height))")
+        .expect("followup geometry query should drain resize ack");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&settled).expect("settled list"),
+        vec![Value::fixnum(2144), Value::fixnum(132), Value::fixnum(42)]
+    );
 }
 
 #[test]

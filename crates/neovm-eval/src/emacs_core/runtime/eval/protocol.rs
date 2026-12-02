@@ -586,6 +586,10 @@ pub trait DisplayHost {
     fn opening_gui_frame_pending(&self) -> bool {
         false
     }
+    /// Wait until one-time initial GUI window / GPU startup finishes so a
+    /// startup resize's `x-wait-for-event-timeout` measures only the native
+    /// ConfigureNotify roundtrip rather than one-time device initialization.
+    fn wait_for_initial_window_ready(&self) {}
     fn destroy_gui_frame(&mut self, _frame_id: FrameId) -> Result<(), String> {
         Ok(())
     }

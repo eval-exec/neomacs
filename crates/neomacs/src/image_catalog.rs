@@ -213,6 +213,10 @@ pub(super) struct AsyncImageCatalog {
 }
 
 impl AsyncImageCatalog {
+    pub(super) fn render_state(&self) -> &SharedImageRenderState {
+        &self.image_metadata
+    }
+
     pub(super) fn new(
         cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
         render_waker: Option<GuiEventLoopWaker>,

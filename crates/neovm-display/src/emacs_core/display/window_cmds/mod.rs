@@ -6222,8 +6222,6 @@ pub(crate) const MIN_FRAME_TEXT_LINES: i64 = 5;
 pub(crate) const FRAME_TEXT_LINES_PARAM: &str = "neovm--frame-text-lines";
 pub(crate) const FRAME_TOTAL_COLS_PARAM: &str = "neovm--frame-total-cols";
 pub(crate) const FRAME_TOTAL_LINES_PARAM: &str = "neovm--frame-total-lines";
-pub(crate) const LIVE_GUI_RESIZE_ACK_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FrameSizeParam {
@@ -6913,56 +6911,6 @@ pub(crate) fn request_live_gui_frame_resize(
     frame.garbaged = true;
     adjust_frame_glyph_matrices_in_state(frames, buffers, fid);
     Ok(())
-}
-
-pub(crate) fn flush_pending_live_gui_resize(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    fid: FrameId,
-) -> Result<bool, Flow> {
-    let pending = eval
-        .frame_manager()
-        .get(fid)
-        .and_then(|frame| frame.pending_gui_resize);
-    let Some(pending) = pending else {
-        return Ok(false);
-    };
-
-    let (text_width_px, text_height_px) = live_gui_resize_pixels_from_logical_size(
-        &eval.frame_manager(),
-        fid,
-        pending.width_cols,
-        pending.total_lines,
-    )?;
-
-    tracing::debug!(
-        "flush_pending_live_gui_resize: fid={:?} cols={} total_lines={} text={}x{}",
-        fid,
-        pending.width_cols,
-        pending.total_lines,
-        text_width_px,
-        text_height_px
-    );
-
-    if pending.is_queued() {
-        with_frame_resize_host(eval, |frames, buffers, host| {
-            super::frame::request_live_gui_frame_resize_and_keep_pending(
-                frames,
-                buffers,
-                host,
-                fid,
-                FrameResizeRequest::Cells {
-                    cols: pending.width_cols,
-                    total_lines: pending.total_lines,
-                },
-                true,
-            )
-        })?;
-    }
-    Ok(eval
-        .frame_manager_mut()
-        .get_mut(fid)
-        .and_then(|frame| frame.pending_gui_resize.as_mut())
-        .is_some_and(|pending| pending.take_native_wait()))
 }
 
 // ===========================================================================

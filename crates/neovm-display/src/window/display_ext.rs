@@ -166,6 +166,14 @@ pub trait DisplayFrameExt {
         host_target: Option<(u32, u32)>,
     ) -> GuiResizeRequestId;
 
+    fn queue_pending_gui_resize_with_committed(
+        &mut self,
+        width_cols: i64,
+        total_lines: i64,
+        committed_text: (u32, u32),
+        host_target: Option<(u32, u32)>,
+    ) -> GuiResizeRequestId;
+
     fn clear_pending_gui_resize(&mut self);
 
     fn child_frame_viewport_origin(&self) -> (f32, f32);
@@ -561,11 +569,59 @@ impl DisplayFrameExt for Frame {
         total_lines: i64,
         host_target: Option<(u32, u32)>,
     ) -> GuiResizeRequestId {
+        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
+            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let non_text_h = self
+            .menu_bar_height
+            .saturating_add(self.reserved_tool_bar_height())
+            .saturating_add(self.tab_bar_height)
+            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let committed_text = (
+            self.width.saturating_sub(non_text_w).max(1),
+            self.height.saturating_sub(non_text_h).max(1),
+        );
+        self.queue_pending_gui_resize_with_committed(
+            width_cols,
+            total_lines,
+            committed_text,
+            host_target,
+        )
+    }
+
+    fn queue_pending_gui_resize_with_committed(
+        &mut self,
+        width_cols: i64,
+        total_lines: i64,
+        committed_text: (u32, u32),
+        host_target: Option<(u32, u32)>,
+    ) -> GuiResizeRequestId {
+        let (committed_cols, committed_lines, committed_text_width, committed_text_height) =
+            if let Some(prev) = self.pending_gui_resize {
+                (
+                    prev.committed_cols,
+                    prev.committed_lines,
+                    prev.committed_text_width,
+                    prev.committed_text_height,
+                )
+            } else {
+                let cw = self.char_width.max(1.0);
+                let ch = self.char_height.max(1.0);
+                (
+                    ((committed_text.0 as f32) / cw).floor().max(1.0) as i64,
+                    ((committed_text.1 as f32) / ch).floor().max(1.0) as i64,
+                    committed_text.0,
+                    committed_text.1,
+                )
+            };
         let request_id = self.allocate_gui_resize_request_id();
         self.pending_gui_resize = Some(PendingGuiResize {
             request_id,
             width_cols,
             total_lines,
+            committed_cols,
+            committed_lines,
+            committed_text_width,
+            committed_text_height,
             delivery: host_target.map_or(GuiResizeDelivery::Queued, |(width, height)| {
                 GuiResizeDelivery::Sent {
                     width,

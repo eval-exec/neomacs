@@ -2087,135 +2087,77 @@ fn sync_pending_resize_events_in_keyboard_runtime(
 ) -> (bool, bool) {
     let mut applied_resize = false;
     let mut size_changed = false;
-    let mut deferred = VecDeque::new();
     let pending_input_events = &mut keyboard.pending_input_events;
 
-    loop {
-        match pending_input_events.front() {
-            Some(InputEvent::ResizeRequestCompleted {
-                request_id,
-                emacs_frame_id,
-            }) => {
-                let (request_id, emacs_frame_id) = (*request_id, *emacs_frame_id);
-                pending_input_events.pop_visible_front();
-                apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
-                applied_resize = true;
-            }
-            Some(InputEvent::WindowFullscreenChanged {
-                fullscreen,
-                emacs_frame_id,
-            }) => {
-                let (fullscreen, emacs_frame_id) = (*fullscreen, *emacs_frame_id);
-                pending_input_events.pop_visible_front();
-                apply_window_fullscreen_input_event_in_keyboard_runtime(
-                    frames,
-                    fullscreen,
-                    emacs_frame_id,
-                );
-            }
-            Some(InputEvent::Focus { .. } | InputEvent::WindowMoved { .. }) => {
-                if let Some(event) = pending_input_events.pop_visible_front() {
-                    deferred.push_back(event);
-                }
-            }
-            Some(InputEvent::Resize {
-                width,
-                height,
-                scale_factor,
-                emacs_frame_id,
-            }) => {
-                let (width, height, scale_factor, emacs_frame_id) =
-                    (*width, *height, *scale_factor, *emacs_frame_id);
-                pending_input_events.pop_visible_front();
-                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
-                    frames,
-                    buffers,
-                    width,
-                    height,
-                    scale_factor,
-                    emacs_frame_id,
-                ) {
-                    size_changed = true;
-                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        publications.push(frame);
-                    }
-                }
-                applied_resize = true;
-            }
-            _ => break,
-        }
-    }
-
-    if !pending_input_events.is_empty() {
-        while let Some(event) = deferred.pop_back() {
-            pending_input_events.push_front(event);
-        }
-        return (applied_resize, size_changed);
-    }
-
-    let Some(rx) = input_rx else {
-        while let Some(event) = deferred.pop_back() {
-            pending_input_events.push_front(event);
-        }
-        return (applied_resize, size_changed);
+    let is_resize_or_fullscreen = |event: &InputEvent| {
+        matches!(
+            event,
+            InputEvent::ResizeRequestCompleted { .. }
+                | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::Resize { .. }
+        )
     };
 
-    loop {
-        match rx.try_recv() {
-            Ok(InputEvent::ResizeRequestCompleted {
-                request_id,
-                emacs_frame_id,
-            }) => {
-                apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
-                applied_resize = true;
-            }
-            Ok(InputEvent::WindowFullscreenChanged {
+    let mut apply_event = |event: InputEvent| match event {
+        InputEvent::ResizeRequestCompleted {
+            request_id,
+            emacs_frame_id,
+        } => {
+            apply_gui_resize_request_completion(frames, request_id, emacs_frame_id);
+            applied_resize = true;
+        }
+        InputEvent::WindowFullscreenChanged {
+            fullscreen,
+            emacs_frame_id,
+        } => {
+            apply_window_fullscreen_input_event_in_keyboard_runtime(
+                frames,
                 fullscreen,
                 emacs_frame_id,
-            }) => {
-                apply_window_fullscreen_input_event_in_keyboard_runtime(
-                    frames,
-                    fullscreen,
-                    emacs_frame_id,
-                );
-            }
-            Ok(InputEvent::Resize {
+            );
+        }
+        InputEvent::Resize {
+            width,
+            height,
+            scale_factor,
+            emacs_frame_id,
+        } => {
+            if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
+                frames,
+                buffers,
                 width,
                 height,
                 scale_factor,
                 emacs_frame_id,
-            }) => {
-                if let Some(frame) = apply_resize_input_event_in_keyboard_runtime(
-                    frames,
-                    buffers,
-                    width,
-                    height,
-                    scale_factor,
-                    emacs_frame_id,
-                ) {
-                    size_changed = true;
-                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        publications.push(frame);
-                    }
+            ) {
+                size_changed = true;
+                if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+                    publications.push(frame);
                 }
-                applied_resize = true;
             }
-            Ok(event @ (InputEvent::Focus { .. } | InputEvent::WindowMoved { .. })) => {
-                deferred.push_back(event);
-            }
-            Ok(event) => {
-                deferred.push_back(event);
-                break;
-            }
-            Err(crossbeam_channel::TryRecvError::Empty) => break,
-            Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                break;
-            }
+            applied_resize = true;
         }
+        _ => unreachable!("non-resize event passed to apply_event"),
+    };
+
+    // GNU `XTread_socket` / `x_wait_for_event (f, ConfigureNotify)`
+    // (`src/xterm.c:28432-28468`) delivers resize observations out-of-band to
+    // frame geometry without letting queued Focus, image-decode, presentation,
+    // or key events head-of-line block them. Extract every queued resize /
+    // fullscreen event while keeping all other events in exact FIFO order.
+    for event in pending_input_events.extract_matching(is_resize_or_fullscreen) {
+        apply_event(event);
     }
 
-    while let Some(event) = deferred.pop_back() {
-        pending_input_events.push_front(event);
+    if let Some(rx) = input_rx {
+        loop {
+            match rx.try_recv() {
+                Ok(event) if is_resize_or_fullscreen(&event) => apply_event(event),
+                Ok(event) => pending_input_events.push_back(event),
+                Err(crossbeam_channel::TryRecvError::Empty)
+                | Err(crossbeam_channel::TryRecvError::Disconnected) => break,
+            }
+        }
     }
 
     (applied_resize, size_changed)

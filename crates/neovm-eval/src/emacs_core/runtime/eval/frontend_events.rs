@@ -85,6 +85,26 @@ impl FrontendEventQueue {
         self.events.push_front(event);
     }
 
+    /// Extract every queued event matching `predicate` in FIFO order while
+    /// keeping all remaining events (including internal frontend events and
+    /// ordinary input) in their exact original FIFO order.
+    pub(crate) fn extract_matching(
+        &mut self,
+        mut predicate: impl FnMut(&InputEvent) -> bool,
+    ) -> Vec<InputEvent> {
+        let mut extracted = Vec::new();
+        let mut kept = VecDeque::with_capacity(self.events.len());
+        while let Some(event) = self.events.pop_front() {
+            if predicate(&event) {
+                extracted.push(event);
+            } else {
+                kept.push_back(event);
+            }
+        }
+        self.events = kept;
+        extracted
+    }
+
     #[doc(hidden)]
     pub fn push_back(&mut self, event: InputEvent) {
         if let InputEvent::MouseMove {

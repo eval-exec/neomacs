@@ -126,6 +126,8 @@ pub struct ImageRenderState {
     /// publish would deadlock early init against first-frame readiness) and
     /// whether it has exited (a queued acknowledgement can never arrive).
     renderer_phase: std::sync::atomic::AtomicU8,
+    renderer_phase_lock: Mutex<()>,
+    renderer_phase_changed: Condvar,
 }
 
 /// Lifecycle of the renderer that owns the image cache.
@@ -170,6 +172,8 @@ impl Default for ImageRenderState {
             terminal_changed: Condvar::new(),
             cache_bytes: AtomicU64::new(0),
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
+            renderer_phase_lock: Mutex::new(()),
+            renderer_phase_changed: Condvar::new(),
         }
     }
 }
@@ -312,22 +316,69 @@ impl ImageRenderState {
     }
 
     /// Record that the renderer installed its GPU and can now process image
-    /// commands. Idempotent across device-loss reinstalls; an exit is final.
+    /// and window commands. Idempotent across device-loss reinstalls; an exit
+    /// is final.
     pub fn mark_renderer_ready(&self) {
+        let _guard = self
+            .renderer_phase_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = self.renderer_phase.compare_exchange(
             RendererPhase::NotStarted as u8,
             RendererPhase::Ready as u8,
             Ordering::AcqRel,
             Ordering::Acquire,
         );
+        self.renderer_phase_changed.notify_all();
     }
 
     /// Record that the renderer exited. Waiters stop waiting on the next
     /// poll: any acknowledgement still queued behind the evaluator's sender
     /// clones can never arrive. Called before teardown can block.
     pub fn mark_renderer_exited(&self) {
+        let _guard = self
+            .renderer_phase_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.renderer_phase
             .store(RendererPhase::Exited as u8, Ordering::Release);
+        self.renderer_phase_changed.notify_all();
+    }
+
+    /// Wait until the renderer leaves `RendererPhase::NotStarted` (reaching
+    /// `Ready` or `Exited`) or `timeout` elapses.
+    #[must_use]
+    pub fn wait_until_renderer_ready(&self, timeout: std::time::Duration) -> RendererPhase {
+        let phase = self.renderer_phase();
+        if phase != RendererPhase::NotStarted {
+            return phase;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        let mut guard = self
+            .renderer_phase_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            let phase = self.renderer_phase();
+            if phase != RendererPhase::NotStarted {
+                return phase;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return phase;
+            }
+            match self.renderer_phase_changed.wait_timeout(guard, remaining) {
+                Ok((next, result)) => {
+                    guard = next;
+                    if result.timed_out() {
+                        return self.renderer_phase();
+                    }
+                }
+                Err(poisoned) => {
+                    guard = poisoned.into_inner().0;
+                }
+            }
+        }
     }
 
     /// Whether the renderer has exited (or is exiting).

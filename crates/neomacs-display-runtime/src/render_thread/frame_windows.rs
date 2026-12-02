@@ -2034,6 +2034,13 @@ impl GuiFrameWindowState {
                 let insets = native.content_insets();
                 let (width, height) = insets.surface_size(content.width, content.height);
                 let size = PhysicalSize::new(width, height);
+                if native.window.surface_size() == size {
+                    return ResizeRequestOutcome::Applied {
+                        window: native.window.id(),
+                        size,
+                        resize_request_id,
+                    };
+                }
                 match native.window.request_surface_size(size.into()) {
                     Some(size) => ResizeRequestOutcome::Applied {
                         window: native.window.id(),

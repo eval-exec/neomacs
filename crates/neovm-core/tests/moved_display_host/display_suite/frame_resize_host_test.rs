@@ -151,8 +151,8 @@ fn explicit_resize_is_delivered_before_an_inhibited_font_change() {
             .get(fid)
             .unwrap()
             .pending_gui_resize
-            .is_none(),
-        "an explicit size must not stay queued"
+            .is_some_and(|pending| !pending.is_queued()),
+        "an explicit size must be sent immediately and not stay queued"
     );
 
     let mut host = RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
@@ -286,8 +286,8 @@ fn explicit_resize_is_delivered_and_a_native_resize_replaces_it() {
             .get(fixture.frame_id)
             .unwrap()
             .pending_gui_resize
-            .is_none(),
-        "an explicit size must not stay queued"
+            .is_some_and(|pending| !pending.is_queued()),
+        "an explicit size must be sent immediately and not stay queued"
     );
     fixture
         .eval
@@ -361,7 +361,7 @@ fn native_resize_keeps_input_order_after_delivered_explicit_size() {
                 .get(fixture.frame_id)
                 .unwrap()
                 .pending_gui_resize
-                .is_none()
+                .is_some_and(|pending| !pending.is_queued())
         );
         let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
         for event in [
@@ -554,13 +554,16 @@ fn older_completion_does_not_retire_a_newer_identical_resize_target() {
             .request_id,
         second.resize_request_id.unwrap()
     );
+    // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
+    // so `frame-parameter 'width` reports committed `FRAME_COLS` (100) while the
+    // second resize request is still unacknowledged.
     assert_eq!(
         fixture
             .eval
             .eval_str("(frame-parameter nil 'width)")
             .unwrap()
             .as_int(),
-        Some(101)
+        Some(100)
     );
     tx.send(
         neovm_eval::emacs_core::eval::keyboard::InputEvent::ResizeRequestCompleted {
@@ -855,6 +858,35 @@ impl ChromeResizeFixture {
             initial_height,
             menu_height,
         }
+    }
+
+    fn mark_realized(&mut self) {
+        let (width, height, title, geometry_hints, visibility) = {
+            let frame = self.eval.frame_manager().get(self.frame_id).unwrap();
+            (
+                frame.width,
+                frame.height,
+                frame.host_title_lisp_string(),
+                frame.gui_geometry_hints(),
+                frame.visibility,
+            )
+        };
+        self.eval
+            .display_host
+            .as_mut()
+            .unwrap()
+            .realize_gui_frame(GuiFrameHostRequest {
+                resize_request_id: None,
+                frame_id: self.frame_id,
+                width,
+                height,
+                title,
+                geometry_hints,
+                visibility,
+                decorated: true,
+                fullscreen: None,
+            })
+            .unwrap();
     }
 
     fn acknowledge(&mut self, request: &GuiFrameHostRequest) {
@@ -1573,7 +1605,7 @@ fn toolbar_change_follows_a_delivered_explicit_size_after_same_metric_font_chang
             .get(fixture.frame_id)
             .unwrap()
             .pending_gui_resize
-            .is_none()
+            .is_some_and(|pending| !pending.is_queued())
     );
     fixture
         .eval
@@ -2028,6 +2060,401 @@ fn set_frame_size_text_cells_add_chrome_once() {
                 Value::fixnum(40),
                 Value::fixnum(16),
             ]
+        );
+    }
+}
+
+/// Regression for #17883: `set-frame-size` on a live GUI frame must
+/// synchronously receive and apply its resize acknowledgement even when
+/// `Focus`, `PresentationActivated`, or `ImageStateChanged` events sit ahead of
+/// `Resize` in the frontend queue, matching GNU `xg_frame_set_char_size` ->
+/// `x_wait_for_event (f, ConfigureNotify)` + `do_pending_window_change (false)`.
+#[test]
+fn set_frame_size_waits_for_resize_ack_past_queued_focus_and_internal_events() {
+    use neovm_eval::emacs_core::eval::keyboard::{InputEvent, KeyEvent};
+    use std::time::{Duration, Instant};
+
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+
+    // Queue non-special + internal events ahead of the resize ack (exact
+    // startup shape on X11: Focus + PresentationActivated + ImageStateChanged).
+    tx.send(InputEvent::Focus {
+        focused: false,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    tx.send(InputEvent::PresentationActivated {
+        presentation: 6,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    // Stage the leading Focus into `pending_input_events` so both the deque and
+    // the channel hold non-resize events ahead of the resize ack.
+    assert!(
+        fixture
+            .eval
+            .stage_next_host_input_event_if_available()
+            .unwrap()
+    );
+
+    let frame_id_raw = fixture.frame_id.0;
+    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let sender_tx = tx.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        sender_tx
+            .send(InputEvent::Resize {
+                width: 90 * 8,
+                height: target_height,
+                scale_factor: 1.0,
+                emacs_frame_id: frame_id_raw,
+            })
+            .unwrap();
+        sender_tx
+            .send(InputEvent::key_press(KeyEvent::char('z')))
+            .unwrap();
+    });
+
+    let started = Instant::now();
+    fixture.eval.eval_str("(set-frame-size nil 90 24)").unwrap();
+    let elapsed = started.elapsed();
+
+    // Immediately after `set-frame-size` returns (BEFORE joining the sender
+    // thread and with NO `frame-native-width` call first), both window and
+    // frame geometry must already reflect 90x24, and the wait must not burn
+    // the timeout.
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "set-frame-size must wake immediately on Resize ack rather than timing out ({elapsed:?})"
+    );
+    let immediate = fixture
+        .eval
+        .eval_str("(list (window-total-width) (frame-native-width) (frame-text-lines))")
+        .unwrap();
+    assert_eq!(
+        list_to_vec(&immediate).unwrap(),
+        vec![Value::fixnum(90), Value::fixnum(90 * 8), Value::fixnum(24),]
+    );
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .is_none(),
+        "pending_gui_resize must be cleared before set-frame-size returns"
+    );
+    handle.join().unwrap();
+
+    // Non-resize events (Focus, PresentationActivated, KeyPress('z')) must
+    // remain preserved in FIFO order after the resize ack is extracted.
+    assert!(matches!(
+        fixture
+            .eval
+            .command_loop()
+            .keyboard
+            .pending_input_events
+            .front(),
+        Some(InputEvent::Focus { focused: false, .. })
+    ));
+    assert_eq!(fixture.eval.read_char().unwrap(), Value::fixnum('z' as i64));
+}
+
+#[test]
+fn set_frame_size_honors_x_wait_for_event_timeout_nil_and_reports_committed_geometry() {
+    use neovm_eval::emacs_core::eval::keyboard::InputEvent;
+    use std::time::{Duration, Instant};
+
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+
+    let frame_id_raw = fixture.frame_id.0;
+    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let sender_tx = tx.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(45));
+        sender_tx
+            .send(InputEvent::Resize {
+                width: 70 * 8,
+                height: target_height,
+                scale_factor: 1.0,
+                emacs_frame_id: frame_id_raw,
+            })
+            .unwrap();
+    });
+
+    // GNU `x_wait_for_event` (`src/xterm.c:28434-28435`) returns immediately
+    // when `x-wait-for-event-timeout` is not a float (e.g. nil). All geometry
+    // queries then report the OLD committed geometry until ConfigureNotify.
+    let started = Instant::now();
+    let immediate = fixture
+        .eval
+        .eval_str(
+            "(let ((x-wait-for-event-timeout nil))
+               (set-frame-size nil 70 24)
+               (list (frame-text-cols) (frame-text-lines)
+                     (frame-parameter nil 'width) (frame-parameter nil 'height)
+                     (frame-native-width) (window-total-width)))",
+        )
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(35),
+        "x-wait-for-event-timeout nil must not wait for the 45ms ack ({elapsed:?})"
+    );
+    assert_eq!(
+        list_to_vec(&immediate).unwrap(),
+        vec![
+            Value::fixnum(100),
+            Value::fixnum(35),
+            Value::fixnum(100),
+            Value::fixnum(35),
+            Value::fixnum(800),
+            Value::fixnum(100),
+        ]
+    );
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .is_some(),
+        "resize must stay pending when x-wait-for-event-timeout is nil"
+    );
+
+    handle.join().unwrap();
+    // Once the ConfigureNotify arrives, non-blocking geometry queries drain it.
+    let settled = fixture
+        .eval
+        .eval_str(
+            "(list (frame-native-width) (frame-text-cols) (frame-text-lines) (window-total-width))",
+        )
+        .unwrap();
+    assert_eq!(
+        list_to_vec(&settled).unwrap(),
+        vec![
+            Value::fixnum(70 * 8),
+            Value::fixnum(70),
+            Value::fixnum(24),
+            Value::fixnum(70),
+        ]
+    );
+}
+
+#[test]
+fn modify_frame_parameters_explicit_size_waits_synchronously_for_ack() {
+    use neovm_eval::emacs_core::eval::keyboard::InputEvent;
+    use std::time::{Duration, Instant};
+
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+
+    tx.send(InputEvent::Focus {
+        focused: true,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    let frame_id_raw = fixture.frame_id.0;
+    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let sender_tx = tx.clone();
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        sender_tx
+            .send(InputEvent::Resize {
+                width: 85 * 8,
+                height: target_height,
+                scale_factor: 1.0,
+                emacs_frame_id: frame_id_raw,
+            })
+            .unwrap();
+    });
+
+    let started = Instant::now();
+    let immediate = fixture
+        .eval
+        .eval_str(
+            "(progn
+               (modify-frame-parameters nil '((width . 85) (height . 24)))
+               (list (window-total-width) (frame-text-cols) (frame-text-lines)))",
+        )
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert_eq!(
+        list_to_vec(&immediate).unwrap(),
+        vec![Value::fixnum(85), Value::fixnum(85), Value::fixnum(24)]
+    );
+    handle.join().unwrap();
+}
+
+#[test]
+fn scroll_bar_fringe_and_tab_bar_implied_resize_preserve_text_grid_and_respect_inhibit() {
+    // 1. Vertical scroll bar removal shrinks outer width by 16px when
+    //    uninhibited, keeping 100 text cols instead of expanding to 102.
+    {
+        let mut fixture = ChromeResizeFixture::new();
+        // Start with right vertical scroll bar (16px) + 100 text cols (800px) = 816px.
+        {
+            let frame = fixture
+                .eval
+                .frame_manager_mut()
+                .get_mut(fixture.frame_id)
+                .unwrap();
+            frame.set_parameter(
+                Value::symbol("vertical-scroll-bars"),
+                Value::symbol("right"),
+            );
+            frame.set_parameter(Value::symbol("scroll-bar-width"), Value::fixnum(16));
+            frame.resize_pixelwise(816, fixture.initial_height);
+        }
+        fixture.requests.borrow_mut().clear();
+
+        fixture
+            .eval
+            .eval_str("(modify-frame-parameters nil '((vertical-scroll-bars . nil)))")
+            .unwrap();
+        assert_eq!(fixture.requests.borrow().len(), 1);
+        let req = fixture.requests.borrow()[0].clone();
+        assert_eq!(
+            (req.width, req.height),
+            (800, fixture.initial_height),
+            "removing 16px scroll bar must shrink outer width from 816 to 800"
+        );
+        // Before ConfigureNotify arrives, committed text width stays 100 cols.
+        assert_eq!(
+            fixture.eval.eval_str("(frame-text-cols)").unwrap().as_int(),
+            Some(100)
+        );
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(frame-parameter nil 'width)")
+                .unwrap()
+                .as_int(),
+            Some(100)
+        );
+        fixture.acknowledge(&req);
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(list (frame-text-cols) (frame-native-width) (window-body-width))")
+                .unwrap(),
+            Value::list(vec![
+                Value::fixnum(100),
+                Value::fixnum(800),
+                Value::fixnum(100),
+            ])
+        );
+
+        // With `frame-inhibit-implied-resize` = t, turning scroll bar back on
+        // keeps outer 800px and shrinks text width to 98 cols without host request.
+        fixture.requests.borrow_mut().clear();
+        fixture
+            .eval
+            .eval_str(
+                "(let ((frame-inhibit-implied-resize t))
+                   (modify-frame-parameters nil '((vertical-scroll-bars . right))))",
+            )
+            .unwrap();
+        assert!(fixture.requests.borrow().is_empty());
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(list (frame-text-cols) (frame-native-width))")
+                .unwrap(),
+            Value::list(vec![Value::fixnum(98), Value::fixnum(800)])
+        );
+    }
+
+    // 2. Fringes grow/shrink outer width to preserve text cols when uninhibited.
+    {
+        let mut fixture = ChromeResizeFixture::new();
+        fixture.requests.borrow_mut().clear();
+        fixture
+            .eval
+            .eval_str("(modify-frame-parameters nil '((left-fringe . 8) (right-fringe . 8)))")
+            .unwrap();
+        assert_eq!(fixture.requests.borrow().len(), 1);
+        let req = fixture.requests.borrow()[0].clone();
+        assert_eq!(
+            (req.width, req.height),
+            (816, fixture.initial_height),
+            "adding 8+8px fringes must grow outer width from 800 to 816"
+        );
+        fixture.acknowledge(&req);
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(list (frame-text-cols) (frame-native-width))")
+                .unwrap(),
+            Value::list(vec![Value::fixnum(100), Value::fixnum(816)])
+        );
+    }
+
+    // 3. `tab-bar-lines` is inhibited by GNU default `'(tab-bar-lines)`, so
+    //    enabling it preserves outer pixels and shrinks text height by 1 line;
+    //    with `frame-inhibit-implied-resize` = nil it requests an outer grow.
+    {
+        let mut fixture = ChromeResizeFixture::new();
+        fixture.requests.borrow_mut().clear();
+        fixture
+            .eval
+            .eval_str("(modify-frame-parameters nil '((tab-bar-lines . 1)))")
+            .unwrap();
+        assert!(
+            fixture.requests.borrow().is_empty(),
+            "default frame-inhibit-implied-resize inhibits tab-bar-lines resize"
+        );
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(frame-text-lines)")
+                .unwrap()
+                .as_int(),
+            Some(34)
+        );
+        fixture
+            .eval
+            .eval_str("(modify-frame-parameters nil '((tab-bar-lines . 0)))")
+            .unwrap();
+        assert!(fixture.requests.borrow().is_empty());
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(frame-text-lines)")
+                .unwrap()
+                .as_int(),
+            Some(35)
+        );
+
+        fixture
+            .eval
+            .eval_str(
+                "(let ((frame-inhibit-implied-resize nil))
+                   (modify-frame-parameters nil '((tab-bar-lines . 1))))",
+            )
+            .unwrap();
+        assert_eq!(fixture.requests.borrow().len(), 1);
+        let req = fixture.requests.borrow()[0].clone();
+        assert_eq!(
+            (req.width, req.height),
+            (800, fixture.initial_height + 16),
+            "uninhibited tab-bar-lines grows outer height by 1 row (16px)"
+        );
+        fixture.acknowledge(&req);
+        assert_eq!(
+            fixture
+                .eval
+                .eval_str("(frame-text-lines)")
+                .unwrap()
+                .as_int(),
+            Some(35)
         );
     }
 }

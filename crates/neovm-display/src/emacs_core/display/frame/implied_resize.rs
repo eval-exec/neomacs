@@ -15,7 +15,14 @@ pub(crate) enum ImpliedResizeReason {
     Font,
     ToolBarLines,
     MenuBarLines,
+    TabBarLines,
     InternalBorderWidth,
+    VerticalScrollBars,
+    HorizontalScrollBars,
+    ScrollBarWidth,
+    ScrollBarHeight,
+    LeftFringe,
+    RightFringe,
 }
 
 impl ImpliedResizeReason {
@@ -24,7 +31,14 @@ impl ImpliedResizeReason {
             Self::Font => "font",
             Self::ToolBarLines => "tool-bar-lines",
             Self::MenuBarLines => "menu-bar-lines",
+            Self::TabBarLines => "tab-bar-lines",
             Self::InternalBorderWidth => "internal-border-width",
+            Self::VerticalScrollBars => "vertical-scroll-bars",
+            Self::HorizontalScrollBars => "horizontal-scroll-bars",
+            Self::ScrollBarWidth => "scroll-bar-width",
+            Self::ScrollBarHeight => "scroll-bar-height",
+            Self::LeftFringe => "left-fringe",
+            Self::RightFringe => "right-fringe",
         })
     }
 }

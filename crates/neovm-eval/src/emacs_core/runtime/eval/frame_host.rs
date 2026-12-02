@@ -93,6 +93,10 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::OpeningFramePending => {
             return FrameHostReply::Pending(host.opening_gui_frame_pending());
         }
+        FrameHostRequest::WaitForInitialWindowReady => {
+            host.wait_for_initial_window_ready();
+            Ok(())
+        }
         FrameHostRequest::PrimaryWindowSize => {
             return FrameHostReply::Size(
                 host.current_primary_window_size()
@@ -482,6 +486,28 @@ impl Context {
         }
         match self.green_host_frame(FrameHostRequest::OpeningFramePending)? {
             FrameHostReply::Pending(pending) => Ok(pending),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            _ => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
+    /// Wait until the host's one-time initial GUI window / GPU startup has
+    /// finished, wherever the host is; no-op without a host.
+    pub fn wait_for_initial_window_ready_where_hosted(&mut self) -> Result<(), Flow> {
+        if let Some(host) = self.display_host.as_deref() {
+            host.wait_for_initial_window_ready();
+            return Ok(());
+        }
+        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+            return Ok(());
+        }
+        match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady)? {
+            FrameHostReply::Done => Ok(()),
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }

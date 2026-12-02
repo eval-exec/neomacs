@@ -5,7 +5,7 @@ use super::startup::{
 use super::{RenderApp, SharedImageRenderState, SharedMonitorInfo, surface_readback};
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
 use crate::render_thread::state::RenderGpuContext;
-use crate::thread_comm::{InputEvent, RenderComms};
+use crate::thread_comm::{FrameRef, InputEvent, RenderCommand, RenderComms, WindowCommand};
 use neomacs_renderer_wgpu::WgpuRenderer;
 use std::sync::Arc;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
@@ -299,9 +299,6 @@ impl RenderApp {
         }
         self.renderer = Some(renderer);
         self.publish_image_cache_usage();
-        // From here the renderer can process image commands and retain
-        // bytes; a synchronous cache read may wait for its published total.
-        self.image_metadata.mark_renderer_ready();
         #[cfg(feature = "video")]
         if !self.pending_video_recovery.is_empty()
             && let Some(renderer) = self.renderer.as_mut()
@@ -330,24 +327,52 @@ impl RenderApp {
                 last_reported_fullscreen: None,
             });
 
+        // Pull any commands already queued during async GPU startup into
+        // `startup_commands` in FIFO order so we know whether Lisp already
+        // requested a resize for the primary window.
+        while let Ok(command) = self.comms.cmd_rx.try_recv() {
+            self.startup_commands.push_back(command);
+        }
+
         if let Some(state) = self.frame_windows.primary_window_mut()
             && let FrameLifecycle::Active { native, .. } = &mut state.lifecycle
         {
             // Reconcile native resize/scale changes received while adapter or
             // device acquisition was pending, including default-inset windows.
+            // Skip emitting the initial creation size when a queued resize
+            // command for the primary frame is about to run in
+            // `process_commands()`, so that stale creation geometry cannot
+            // prematurely retire the newer pending resize request.
             let emacs_frame_id = state.render.emacs_frame_id;
-            let (width, height) = native.content_size();
-            let (width, height) =
-                super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
-            self.comms.send_input(InputEvent::WindowResize {
-                width,
-                height,
-                scale_factor: native.scale_factor,
-                emacs_frame_id,
+            let has_queued_primary_resize = self.startup_commands.iter().any(|command| {
+                matches!(
+                    command,
+                    RenderCommand::Window(WindowCommand::ResizeWindow { frame, .. })
+                        if *frame == FrameRef::Primary
+                            || (emacs_frame_id != 0 && frame.raw_id() == emacs_frame_id)
+                ) || matches!(
+                    command,
+                    RenderCommand::Window(WindowCommand::SetWindowSize { .. })
+                )
             });
+            if !has_queued_primary_resize {
+                let (width, height) = native.content_size();
+                let (width, height) =
+                    super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
+                self.comms.send_input(InputEvent::WindowResize {
+                    width,
+                    height,
+                    scale_factor: native.scale_factor,
+                    emacs_frame_id,
+                });
+            }
             native.observe_and_publish_outer_position(&self.comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);
         }
+        // From here the renderer has both its GPU and its active primary
+        // native window, and `process_commands()` runs immediately next on
+        // this tick. Wake any startup resize or cache waiters now.
+        self.image_metadata.mark_renderer_ready();
         self.frame_windows
             .primary_window_mut()
             .unwrap()

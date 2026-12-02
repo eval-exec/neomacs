@@ -1319,6 +1319,16 @@ pub struct PendingGuiResize {
     pub request_id: GuiResizeRequestId,
     pub width_cols: i64,
     pub total_lines: i64,
+    /// Last committed `FRAME_COLS` / `FRAME_LINES` / `FRAME_TEXT_WIDTH` /
+    /// `FRAME_TEXT_HEIGHT` before this unacknowledged resize was queued.
+    /// GNU `Fframe_parameters` (`src/frame.c:984, 4141-4148`) and
+    /// `Fframe_text_cols`/`Fframe_text_width` continue reporting these
+    /// committed values until `ConfigureNotify` / `do_pending_window_change`
+    /// applies the new native allocation.
+    pub committed_cols: i64,
+    pub committed_lines: i64,
+    pub committed_text_width: u32,
+    pub committed_text_height: u32,
     pub delivery: GuiResizeDelivery,
 }
 
@@ -5049,6 +5059,10 @@ mod gui_resize_request_tests {
             request_id,
             width_cols: 101,
             total_lines: 40,
+            committed_cols: 100,
+            committed_lines: 35,
+            committed_text_width: 800,
+            committed_text_height: 560,
             delivery: GuiResizeDelivery::Sent {
                 width: 1042,
                 height: 690,

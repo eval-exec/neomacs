@@ -22,9 +22,8 @@ pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
 use super::window_cmds::{
     DeleteFrameMode, FRAME_TEXT_LINES_PARAM, FRAME_TOTAL_COLS_PARAM, FRAME_TOTAL_LINES_PARAM,
-    FrameResizeRequest, FrameSizeParam, LIVE_GUI_RESIZE_ACK_TIMEOUT, MIN_FRAME_TEXT_LINES,
-    OtherFramePurpose, adjust_frame_glyph_matrices, delete_frame_owned,
-    ensure_selected_frame_id_in_state, expect_int, flush_pending_live_gui_resize,
+    FrameResizeRequest, FrameSizeParam, MIN_FRAME_TEXT_LINES, OtherFramePurpose,
+    adjust_frame_glyph_matrices, delete_frame_owned, ensure_selected_frame_id_in_state, expect_int,
     frame_is_top_level_non_window, frame_name_parameter_value, frame_non_text_total_height_pixels,
     frame_non_text_total_width_pixels_in_state, frame_realized_lines, frame_size_param_to_cells,
     frame_size_param_to_pixels, frame_text_height_pixels, frame_text_pixels_after_sent_resize,
@@ -519,7 +518,7 @@ pub fn builtin_frame_native_height(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -557,7 +556,7 @@ pub fn builtin_frame_native_width(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -601,12 +600,18 @@ pub fn builtin_frame_text_cols(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(frame_total_cols(frame)))
+    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
+        frame
+            .pending_gui_resize
+            .map_or_else(|| frame_total_cols(frame), |pending| pending.committed_cols)
+    } else {
+        frame_total_cols(frame)
+    }))
 }
 
 /// `(frame-text-lines &optional FRAME)` -> integer.
@@ -623,16 +628,21 @@ pub fn builtin_frame_text_lines(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        let char_height = frame.char_height.max(1.0);
-        ((frame_text_height_pixels(frame) as f32) / char_height)
-            .floor()
-            .max(1.0) as i64
+        frame.pending_gui_resize.map_or_else(
+            || {
+                let char_height = frame.char_height.max(1.0);
+                ((frame_text_height_pixels(frame) as f32) / char_height)
+                    .floor()
+                    .max(1.0) as i64
+            },
+            |pending| pending.committed_lines,
+        )
     } else {
         frame_text_lines(frame)
     }))
@@ -654,13 +664,16 @@ pub fn builtin_frame_text_width(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame_text_width_pixels_in_state(&eval.frame_manager(), fid) as i64
+        frame.pending_gui_resize.map_or_else(
+            || frame_text_width_pixels_in_state(&eval.frame_manager(), fid) as i64,
+            |pending| i64::from(pending.committed_text_width),
+        )
     } else {
         frame_text_cols(frame)
     }))
@@ -682,13 +695,16 @@ pub fn builtin_frame_text_height(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame_text_height_pixels(frame) as i64
+        frame.pending_gui_resize.map_or_else(
+            || frame_text_height_pixels(frame) as i64,
+            |pending| i64::from(pending.committed_text_height),
+        )
     } else {
         frame_text_lines(frame)
     }))
@@ -708,7 +724,7 @@ pub fn builtin_frame_total_cols(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -730,7 +746,7 @@ pub fn builtin_frame_total_lines(
         args.first(),
         crate::emacs_core::window_cmds::FrameDomain::Any,
     )?;
-    sync_live_gui_resize_for_geometry_queries(eval, fid)?;
+    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -978,6 +994,7 @@ pub fn builtin_set_frame_height(
                 .floor()
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
                     frames,
@@ -998,6 +1015,7 @@ pub fn builtin_set_frame_height(
                     include_tool_bar,
                 )
             })?;
+            wait_for_live_gui_resize_after_request(ctx, fid)?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
@@ -1126,6 +1144,7 @@ pub fn builtin_set_frame_width(
     let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
+            ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
                     frames,
@@ -1136,6 +1155,7 @@ pub fn builtin_set_frame_width(
                     true,
                 )
             })?;
+            wait_for_live_gui_resize_after_request(ctx, fid)?;
         } else {
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize(
@@ -1332,6 +1352,7 @@ pub fn builtin_set_frame_size(
             .max(1.0) as i64;
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
                     frames,
@@ -1352,6 +1373,7 @@ pub fn builtin_set_frame_size(
                     include_tool_bar,
                 )
             })?;
+            wait_for_live_gui_resize_after_request(ctx, fid)?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
@@ -2488,6 +2510,7 @@ fn modify_frame_parameters_rooted(
     let mut requested_top = None;
     let mut matrix_geometry_changed = false;
     let mut chrome_resize = None;
+    let mut fullscreen_changed = false;
     let mut pending_redisplay_effect = FrameParamRedisplayEffect::None;
 
     for item in items.into_iter().rev() {
@@ -2906,6 +2929,9 @@ fn modify_frame_parameters_rooted(
                                 }
                             }
                             FrameParamKey::Known(FrameParam::Fullscreen) => {
+                                let previous = eval.frame_manager().get(fid).and_then(|frame| {
+                                    frame.known_parameter(FrameParam::Fullscreen)
+                                });
                                 let fullscreen = FrameFullscreen::from_symbol_value(&pair_cdr);
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_known_parameter(FrameParam::Fullscreen, pair_cdr);
@@ -2917,10 +2943,14 @@ fn modify_frame_parameters_rooted(
                                                 && frame.parent_frame.as_frame_id().is_none()
                                         });
                                     if is_top_level_gui {
+                                        eval.sync_pending_resize_events();
                                         eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
-                                        frame: fid.0,
-                                        fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
-                                    })?;
+                                            frame: fid.0,
+                                            fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
+                                        })?;
+                                        if previous != Some(pair_cdr) {
+                                            fullscreen_changed = true;
+                                        }
                                     }
                                 }
                             }
@@ -2990,6 +3020,7 @@ fn modify_frame_parameters_rooted(
         } else {
             true
         };
+        eval.sync_pending_resize_events();
         super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
             request_live_gui_frame_resize_and_keep_pending(
                 frames,
@@ -3000,6 +3031,7 @@ fn modify_frame_parameters_rooted(
                 include_tool_bar,
             )
         })?;
+        wait_for_live_gui_resize_after_request(eval, fid)?;
         requested_width = None;
         requested_height = None;
     }
@@ -3045,25 +3077,39 @@ fn modify_frame_parameters_rooted(
             );
             // GNU `gui_set_frame_parameters` calls `adjust_frame_size` with
             // inhibit 1 (src/frame.c:5307). Inhibit 1 calls
-            // `set_window_size_hook` before returning (src/frame.c:976-995).
-            // `frame-inhibit-implied-resize` applies only to inhibit 2-4
-            // (src/frame.c:885-900), so a font change must not leave this
-            // explicit size queued until a later geometry query.
-            let (text_width_px, text_height_px) =
-                resize_request.text_pixels(&eval.frame_manager(), fid)?;
+            // `set_window_size_hook` -> `xg_frame_set_char_size` ->
+            // `x_wait_for_event (f, ConfigureNotify)` before returning
+            // (src/frame.c:976-995, src/gtkutil.c:1262-1275).
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
-            super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
-                resize_live_gui_frame(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    text_width_px,
-                    text_height_px,
-                    false,
-                    include_tool_bar,
-                )
-            })?;
+            if eval.has_frame_host_route() {
+                eval.sync_pending_resize_events();
+                super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                    request_live_gui_frame_resize_and_keep_pending(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        resize_request,
+                        include_tool_bar,
+                    )
+                })?;
+                wait_for_live_gui_resize_after_request(eval, fid)?;
+            } else {
+                let (text_width_px, text_height_px) =
+                    resize_request.text_pixels(&eval.frame_manager(), fid)?;
+                super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                    resize_live_gui_frame(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        text_width_px,
+                        text_height_px,
+                        false,
+                        include_tool_bar,
+                    )
+                })?;
+            }
         } else if eval
             .frame_manager()
             .get(fid)
@@ -3119,6 +3165,10 @@ fn modify_frame_parameters_rooted(
     if apply_frame_position(eval.frame_manager_mut(), fid, requested_left, requested_top) {
         mark_frame_geometry_changed(eval, fid);
     }
+    if fullscreen_changed {
+        wait_for_live_gui_fullscreen_after_request(eval, fid)?;
+    }
+
     apply_frame_param_redisplay_effect(eval, fid, pending_redisplay_effect);
     move_gui_frame_window(eval, fid, requested_left, requested_top)?;
 
@@ -3266,14 +3316,112 @@ pub(crate) fn live_frame_buffer_parameter_ids(
     ids
 }
 
-pub(crate) fn sync_live_gui_resize_for_geometry_queries(
+/// Read GNU `x-wait-for-event-timeout` (`src/xterm.c:28434-28450`, `:32785-32794`).
+///
+/// - When bound to a float `<= 0` or non-finite, returns `Some(Duration::ZERO)`
+///   (non-blocking check only).
+/// - When bound to a positive float, returns `Some(Duration::from_secs_f64(..))`.
+/// - When bound to any non-float (including `nil`), returns `None`: do not wait
+///   at all, matching `if (!FLOATP (Vx_wait_for_event_timeout)) return;`.
+/// - When unbound (e.g. platforms whose GNU build omits the X11 variable),
+///   falls back to GNU's 0.1s default so live GUI resizes still settle.
+fn x_wait_for_event_timeout(
+    eval: &neovm_eval::emacs_core::eval::Context,
+) -> Option<std::time::Duration> {
+    const DEFAULT_WAIT_SECS: f64 = 0.1;
+    const MAX_WAIT_SECS: f64 = 86_400.0;
+    match eval.builtin_var_value_by_name("x-wait-for-event-timeout") {
+        Some(value) => value.as_float().map(|secs| {
+            if !secs.is_finite() || secs <= 0.0 {
+                std::time::Duration::ZERO
+            } else {
+                std::time::Duration::from_secs_f64(secs.min(MAX_WAIT_SECS))
+            }
+        }),
+        None => Some(std::time::Duration::from_secs_f64(DEFAULT_WAIT_SECS)),
+    }
+}
+
+fn can_wait_for_live_gui_configure(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<bool, Flow> {
+    if !eval.has_host_input() {
+        return Ok(false);
+    }
+    if eval.opening_gui_frame_pending_where_hosted()? {
+        return Ok(false);
+    }
+    Ok(eval.frame_manager().get(fid).is_some_and(|frame| {
+        frame.visibility.is_visible() && frame.parent_frame.as_frame_id().is_none()
+    }))
+}
+
+/// Mirror GNU `x_set_window_size` -> `xg_frame_set_char_size` ->
+/// `x_wait_for_event (f, ConfigureNotify)` + `do_pending_window_change (false)`
+/// (`src/gtkutil.c:1262-1275`, `src/xterm.c:28432-28468`, `:28565-28593`): on a
+/// live, visible, top-level GUI frame with an active host input channel (and
+/// not still staging the initial window constructor), synchronously wait up to
+/// `x-wait-for-event-timeout` for the resize acknowledgement before returning
+/// from `set-frame-size`, `set-frame-width`, `set-frame-height`,
+/// `set-frame-size-and-position-pixelwise`, `modify-frame-parameters`, or a
+/// default-font resize.
+pub(crate) fn wait_for_live_gui_resize_after_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
 ) -> Result<(), Flow> {
-    eval.sync_pending_resize_events();
-    if flush_pending_live_gui_resize(eval, fid)? {
-        eval.wait_for_pending_resize_events(LIVE_GUI_RESIZE_ACK_TIMEOUT);
+    let Some(timeout) = x_wait_for_event_timeout(eval) else {
+        return Ok(());
+    };
+    if !can_wait_for_live_gui_configure(eval, fid)? {
+        return Ok(());
     }
+    eval.wait_for_initial_window_ready_where_hosted()?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        eval.sync_pending_resize_events();
+        let still_sent = eval.frame_manager().get(fid).is_some_and(|frame| {
+            matches!(
+                frame.pending_gui_resize,
+                Some(crate::window::PendingGuiResize {
+                    delivery: crate::window::GuiResizeDelivery::Sent { .. },
+                    ..
+                })
+            )
+        });
+        if !still_sent {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        eval.wait_for_pending_resize_events(remaining);
+    }
+    eval.sync_pending_resize_events();
+    Ok(())
+}
+
+/// Mirror GNU `gui_set_fullscreen` (`src/xterm.c:28322`): wait once up to
+/// `x-wait-for-event-timeout` for the WM's ConfigureNotify after changing
+/// fullscreen state on a live, visible, top-level GUI frame.
+fn wait_for_live_gui_fullscreen_after_request(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> Result<(), Flow> {
+    let Some(timeout) = x_wait_for_event_timeout(eval) else {
+        return Ok(());
+    };
+    if !can_wait_for_live_gui_configure(eval, fid)? {
+        return Ok(());
+    }
+    eval.wait_for_initial_window_ready_where_hosted()?;
+    if timeout.is_zero() {
+        eval.sync_pending_resize_events();
+        return Ok(());
+    }
+    let _ = eval.wait_for_pending_resize_events(timeout);
+    eval.sync_pending_resize_events();
     Ok(())
 }
 
@@ -3725,27 +3873,30 @@ pub(crate) fn frame_parameter_value(
 }
 
 fn gui_frame_width_parameter(frame: &crate::window::Frame) -> Value {
-    // GNU frame.c:4145-4148 uses FRAME_COLS when no size is pending.
-    // Cached parameter entries cannot describe inhibited chrome reflow.
+    // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
+    // so `Fframe_parameters` reports committed `FRAME_COLS` (src/frame.c:4145-4148)
+    // while a resize request is still awaiting ConfigureNotify (attested on GNU
+    // 31.1 X11 with `x-wait-for-event-timeout = nil`).
     Value::fixnum(frame.pending_gui_resize.map_or_else(
         || {
             ((frame_text_width_pixels(frame) as f32) / frame.char_width.max(1.0))
                 .floor()
                 .max(1.0) as i64
         },
-        |pending| pending.width_cols,
+        |pending| pending.committed_cols,
     ))
 }
 
 fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
-    // GNU frame.c:4135-4144 reports a pending explicit size, otherwise
-    // FRAME_LINES. Cached parameter entries cannot describe chrome reflow.
+    // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
+    // so `Fframe_parameters` reports committed `FRAME_LINES` (src/frame.c:4135-4144)
+    // while a resize request is still awaiting ConfigureNotify.
     Value::fixnum(frame.pending_gui_resize.map_or_else(
         || {
             ((frame_text_height_pixels(frame) as f32) / frame.char_height.max(1.0))
                 .floor()
                 .max(1.0) as i64
         },
-        |pending| pending.total_lines,
+        |pending| pending.committed_lines,
     ))
 }

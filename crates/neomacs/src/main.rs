@@ -2272,6 +2272,23 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.primary_frame.is_awaiting()
     }
 
+    fn wait_for_initial_window_ready(&self) {
+        if self.primary_frame.is_awaiting() {
+            return;
+        }
+        if self
+            .gui_startup
+            .as_ref()
+            .is_some_and(|startup| startup.publisher.is_waiting())
+        {
+            return;
+        }
+        let _ = self
+            .image_catalog
+            .render_state()
+            .wait_until_renderer_ready(std::time::Duration::from_secs(5));
+    }
+
     fn remove_gui_child_frame(
         &mut self,
         frame_id: neovm_core::window::FrameId,

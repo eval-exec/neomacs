@@ -57,17 +57,22 @@ impl ChromeChange {
         value: Value,
         previous: Option<&ChromeResizeTarget>,
     ) -> Result<Option<Self>, Flow> {
-        // The canonical GTK profile compensates chrome changes in core. NS
-        // instead follows AppKit's external NSToolbar allocation callbacks;
-        // applying GTK preservation there would introduce another divergence.
-        // Its existing allocation behavior stays unchanged (N-607-ns-toolbar).
-        if !cfg!(target_os = "linux") {
-            return Ok(None);
-        }
+        // The canonical GTK profile compensates tool/menu bar changes in core.
+        // NS instead follows AppKit's external NSToolbar allocation callbacks;
+        // applying GTK preservation to tool/menu bars there would introduce
+        // another divergence (N-607-ns-toolbar). Scroll bars, fringes, tab
+        // bars, and internal borders participate on every GUI platform.
         let reason = match name {
-            "tool-bar-lines" => ImpliedResizeReason::ToolBarLines,
-            "menu-bar-lines" => ImpliedResizeReason::MenuBarLines,
+            "tool-bar-lines" if cfg!(target_os = "linux") => ImpliedResizeReason::ToolBarLines,
+            "menu-bar-lines" if cfg!(target_os = "linux") => ImpliedResizeReason::MenuBarLines,
+            "tab-bar-lines" => ImpliedResizeReason::TabBarLines,
             "internal-border-width" => ImpliedResizeReason::InternalBorderWidth,
+            "vertical-scroll-bars" => ImpliedResizeReason::VerticalScrollBars,
+            "horizontal-scroll-bars" => ImpliedResizeReason::HorizontalScrollBars,
+            "scroll-bar-width" => ImpliedResizeReason::ScrollBarWidth,
+            "scroll-bar-height" => ImpliedResizeReason::ScrollBarHeight,
+            "left-fringe" => ImpliedResizeReason::LeftFringe,
+            "right-fringe" => ImpliedResizeReason::RightFringe,
             _ => return Ok(None),
         };
         let frames = eval.frame_manager();
@@ -122,6 +127,7 @@ impl ChromeChange {
     ) -> Result<Option<ChromeResizeTarget>, Flow> {
         if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
             frame.sync_bar_heights_from_parameters();
+            frame.sync_tab_bar_height_from_parameters();
         }
         // GNU adjust_frame_size obtains both minima before evaluating the
         // inhibition predicate. These calls can invoke Lisp and change policy.
@@ -212,13 +218,23 @@ impl ChromeChange {
             "implied frame chrome geometry"
         );
 
-        // Inhibition still commits the new line accounting/window tree. No
-        // native acknowledgement will do this for an unchanged allocation.
-        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        if let Some(frame) = frames.get_mut(fid) {
-            frame.refresh_geometry_for_changed_font(&buffers);
-        }
+        // Inhibition (unchanged allocation) commits the new line accounting /
+        // window tree immediately because no native resize acknowledgement will
+        // follow (GNU `adjust_frame_size`, `src/frame.c:1045-1072`). When a
+        // native resize IS requested, preserve committed text dimensions until
+        // ConfigureNotify arrives (or `x-wait-for-event-timeout` expires).
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
         if !needs_request {
+            if let Some(frame) = frames.get_mut(fid) {
+                if non_text.1 != self.non_text.1 {
+                    // GNU `adjust_frame_size` (`src/frame.c:1076-1082`) runs
+                    // `resize_frame_windows` (`src/window.c:5055-5060`) when
+                    // inner height or top margin changes, resetting a grown
+                    // echo-area minibuffer back to one line.
+                    frame.shrink_mini_window();
+                }
+                frame.refresh_geometry_for_changed_font(&buffers);
+            }
             return Ok(previous);
         }
         let request = FrameResizeRequest::TextPixels {
@@ -226,19 +242,23 @@ impl ChromeChange {
             height: height.saturating_sub(non_text.1).max(1),
         };
         let (cols, lines) = request.logical_size(frames, fid)?;
+        let committed_text = (
+            self.allocation.0.saturating_sub(self.non_text.0).max(1),
+            self.allocation.1.saturating_sub(self.non_text.1).max(1),
+        );
         let frame = frames
             .get_mut(fid)
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-        let request_id = frame.queue_pending_gui_resize(cols, lines, None);
+        let request_id =
+            frame.queue_pending_gui_resize_with_committed(cols, lines, committed_text, None);
+        let queued = frame
+            .pending_gui_resize
+            .expect("pending_gui_resize just queued");
+        debug_assert_eq!(queued.request_id, request_id);
         Ok(Some(ChromeResizeTarget {
             text_width: width.saturating_sub(non_text.0).max(1),
             text_height: height.saturating_sub(non_text.1).max(1),
-            queued: PendingGuiResize {
-                request_id,
-                width_cols: cols,
-                total_lines: lines,
-                delivery: GuiResizeDelivery::Queued,
-            },
+            queued,
         }))
     }
 }

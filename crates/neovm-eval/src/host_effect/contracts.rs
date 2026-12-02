@@ -328,6 +328,9 @@ pub enum FrameHostRequest {
     },
     /// Whether the host's opening GUI frame is still to be adopted.
     OpeningFramePending,
+    /// Wait until the initial native window / renderer startup has finished
+    /// before starting a bounded `x-wait-for-event-timeout` resize wait.
+    WaitForInitialWindowReady,
     /// The host's primary window size, if it has one.
     PrimaryWindowSize,
     /// `neomacs--effect-set` / `neomacs--effects-apply`: publish the updated
