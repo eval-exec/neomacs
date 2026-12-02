@@ -415,7 +415,10 @@ impl BufferSourceWalkSetup {
         // the bound, so the acquisition-bounded walk needs it exactly as much
         // as the unbounded one: without it a bounded newline-less tail makes
         // every visible row re-scan and re-measure up to the horizon.
-        .with_ordinary_run_scan_budget(CharLen::new(params.display_line_scan_budget_chars()));
+        .with_ordinary_run_scan_budget(CharLen::new(params.display_line_scan_budget_chars()))
+        .with_point_charpos(neovm_core::buffer::CharPos0::new(
+            params.point.max(0) as usize
+        ));
 
         BufferSourceLoopMutableState::new(
             &mut self.invisible_text_checkpoint,

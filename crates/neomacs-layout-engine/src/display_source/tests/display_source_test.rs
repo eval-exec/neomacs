@@ -4475,3 +4475,162 @@ fn explicit_composition_crosses_inner_fontification_boundaries() {
         "\\mathbb{E} tail",
     );
 }
+
+#[test]
+fn explicit_composition_validity_matches_gnu_unclipped_extent_and_point_gate() {
+    use crate::neovm_bridge::{
+        newline_at_charpos_breaks_row, point_breaks_static_composition, valid_static_composition_at,
+    };
+
+    let make_comp = |len: i64, ch: char| {
+        Value::list(vec![
+            Value::fixnum(0),
+            Value::fixnum(len),
+            Value::vector(vec![Value::fixnum(ch as i64)]),
+        ])
+    };
+
+    // 1. Point strictly inside [start, end) suppresses composition (b3, src/xdisp.c:6868)
+    //    and triggers `point_breaks_static_composition` (src/xdisp.c:17235-17263).
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+            buffer.insert("ab\\mathbb{E} tail");
+            buffer.text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(2), EmacsBytePos::new(12)),
+                Value::symbol("composition"),
+                make_comp(10, '@'),
+            );
+        }
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        assert!(
+            valid_static_composition_at(buffer, CharPos0::new(2), Some(CharPos0::new(2)), true)
+                .is_some()
+        );
+        assert!(
+            valid_static_composition_at(buffer, CharPos0::new(2), Some(CharPos0::new(6)), true)
+                .is_none()
+        );
+        assert!(
+            valid_static_composition_at(buffer, CharPos0::new(2), Some(CharPos0::new(12)), true)
+                .is_some()
+        );
+        assert!(point_breaks_static_composition(
+            buffer,
+            CharPos0::new(2),
+            CharPos0::new(6)
+        ));
+        assert!(point_breaks_static_composition(
+            buffer,
+            CharPos0::new(6),
+            CharPos0::new(12)
+        ));
+        assert!(!point_breaks_static_composition(
+            buffer,
+            CharPos0::new(0),
+            CharPos0::new(2)
+        ));
+    }
+
+    // 2. Unclipped extent across narrowing (src/intervals.c:2135-2168):
+    //    - e3: [0, 10) narrowed to [0, 5) still composes because unclipped end - start == 10.
+    //    - d3: [0, 11) narrowed to [0, 10) does NOT compose because unclipped end - start == 11 != 10.
+    //    - e2: [0, 12) narrowed to [2, 16) does NOT compose because unclipped start 0 < pos 2.
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let prop = make_comp(10, '@');
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+            buffer.insert("\\mathbb{E} tail");
+            buffer.text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(10)),
+                Value::symbol("composition"),
+                prop,
+            );
+            buffer.narrow_to_emacs_byte_range(EmacsByteRange::new(
+                EmacsBytePos::new(0),
+                EmacsBytePos::new(5),
+            ));
+        }
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
+        let mut source = BufferTextSourceCursor::new(
+            id,
+            &snapshot,
+            CharPos0::ZERO,
+            buffer.point_max_char_pos(),
+            RenderFaceRef::FaceId(FaceId::new(3)),
+        );
+        assert_eq!(item_texts(&collect_items(&mut source)), ["@"], "e3");
+
+        // d3: extend eq property to 11 bytes, narrow to [0, 10).
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+            buffer.widen();
+            buffer.text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(10), EmacsBytePos::new(11)),
+                Value::symbol("composition"),
+                prop,
+            );
+            buffer.narrow_to_emacs_byte_range(EmacsByteRange::new(
+                EmacsBytePos::new(0),
+                EmacsBytePos::new(10),
+            ));
+        }
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
+        let mut source = BufferTextSourceCursor::new(
+            id,
+            &snapshot,
+            CharPos0::ZERO,
+            buffer.point_max_char_pos(),
+            RenderFaceRef::FaceId(FaceId::new(3)),
+        );
+        assert_eq!(
+            item_texts(&collect_items(&mut source)).concat(),
+            "\\mathbb{E}",
+            "d3"
+        );
+    }
+
+    // 3. Invalid truncated newline-spanning composition must NOT suppress row breaks (g3).
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+            buffer.insert("a\nbcd\n");
+            // Valid 3-char composition over "a\nb" [0, 3): newline at 1 does NOT break row.
+            buffer.text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(3)),
+                Value::symbol("composition"),
+                make_comp(3, '@'),
+            );
+        }
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        assert!(!newline_at_charpos_breaks_row(
+            buffer,
+            CharPos0::new(1),
+            None
+        ));
+
+        // Truncate [2, 3) -> remaining run [0, 2) has length 2 != 3 -> INVALID: newline at 1 breaks row!
+        eval.buffer_manager_mut()
+            .get_mut(id)
+            .unwrap()
+            .text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(2), EmacsBytePos::new(3)),
+                Value::symbol("composition"),
+                Value::NIL,
+            );
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        assert!(newline_at_charpos_breaks_row(
+            buffer,
+            CharPos0::new(1),
+            None
+        ));
+    }
+}

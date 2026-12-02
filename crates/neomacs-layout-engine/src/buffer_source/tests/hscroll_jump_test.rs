@@ -66,6 +66,7 @@ fn skip_work(len: usize) -> usize {
             &buffer,
             0,
             None,
+            None,
         ) else {
             break;
         };

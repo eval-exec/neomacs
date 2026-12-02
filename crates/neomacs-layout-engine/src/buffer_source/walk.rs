@@ -193,6 +193,11 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         self
     }
 
+    pub(crate) fn with_point_charpos(mut self, point: neovm_core::buffer::CharPos0) -> Self {
+        self.producer.set_point_charpos(Some(point));
+        self
+    }
+
     pub(crate) fn append_state(&mut self) -> &mut DisplaySourceRowAppendState {
         &mut self.append_state
     }
@@ -330,6 +335,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
             self.producer.layout_buffer(),
             self.producer.text_start_byte(),
             self.producer.window_id(),
+            self.producer.point_charpos(),
         );
         DisplaySourcePositionConsumption::new(action, source_position)
     }
@@ -381,6 +387,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
                 text,
                 self.producer.text_start_byte(),
                 self.producer.window_id(),
+                self.producer.point_charpos(),
                 &mut source_position,
             );
         DisplaySourcePositionConsumption::new(action, source_position)

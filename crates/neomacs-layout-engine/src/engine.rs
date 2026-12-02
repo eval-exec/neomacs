@@ -6259,6 +6259,21 @@ impl LayoutEngine {
             return None;
         }
         let curr_key = RetainedWindowKey::from_params(params, layout_box, evaluator);
+        // GNU `composition_break_at_point` (`src/xdisp.c:17235-17263`, `20562`):
+        // moving point strictly into or out of a valid static composition
+        // decomposes or recomposes the row, so cursor-only replay must decline.
+        if prev.key.point != curr_key.point
+            && let Some(buffer) = evaluator
+                .buffer_manager()
+                .get(neovm_core::buffer::BufferId(params.buffer_id))
+            && crate::neovm_bridge::point_breaks_static_composition(
+                buffer,
+                neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
+                neovm_core::buffer::CharPos0::new(curr_key.point.max(0) as usize),
+            )
+        {
+            return None;
+        }
         let mut replay = match prev.cursor_only_replay(&curr_key) {
             Ok(replay) => replay,
             Err(reason) => {

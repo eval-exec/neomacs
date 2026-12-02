@@ -186,6 +186,14 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
         self.source_cursor.set_ordinary_run_scan_budget(budget);
     }
 
+    pub(crate) fn set_point_charpos(&mut self, point: Option<CharPos0>) {
+        self.source_cursor.set_point_charpos(point);
+    }
+
+    pub(crate) fn point_charpos(&self) -> Option<CharPos0> {
+        self.source_cursor.point_charpos()
+    }
+
     /// The buffer view the producer walks, for callers that must consult
     /// buffer state directly (the hscroll skip resolving `display` specs).
     pub(crate) fn layout_buffer(&self) -> &B {

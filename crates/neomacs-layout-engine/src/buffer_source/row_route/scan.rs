@@ -1004,26 +1004,19 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
 pub(super) const ROUTE_HAZARD_TEXT_PROPS: [WellKnown; 2] =
     [WellKnown::MouseFace, WellKnown::LineHeight];
 
-/// Whether a static `composition` text property at `probe` would REPLACE its
-/// covered chars in the pipeline. This is the same predicate the pipeline's
-/// item production applies (`BufferTextSourceCursor::next_text_item_with_layout`
-/// -> `composition_display_text_for_property`, the neomacs stand-in for GNU
-/// `handle_composition_prop`'s `composition_valid_p` gate): a prop that
-/// parses to display text composes — the row refuses; a prop the predicate
-/// rejects renders its chars literally through the ordinary text run and
-/// stays routable. Refusal here is deliberately extent-agnostic (the
-/// pipeline additionally checks the composition's own property extent and
-/// walk bounds); refusing the superset is always safe.
+/// Whether a static `composition` text property at `probe` can replace its
+/// covered chars in the pipeline, routed through the same GNU-derived
+/// `valid_static_composition_at` gate (`src/intervals.c:2135-2168`,
+/// `src/composite.h:227-241`, `src/xdisp.c:6866-6874`) used by every other
+/// display consumer. Point (`PT`) is deliberately omitted here so a valid
+/// composition always routes to the full buffer pipeline where point-inside
+/// decomposition is evaluated.
 pub(super) fn routed_composition_prop_replaces<B: LayoutBufferView>(
     buffer: &B,
     probe: EmacsBytePos,
 ) -> bool {
-    buffer
-        .layout_text_prop_at_emacs_byte_pos(
-            probe,
-            Value::symbol(&crate::fixed_symbols::COMPOSITION),
-        )
-        .is_some_and(|prop| composition_display_text_for_property(prop).is_some())
+    let char_pos = buffer.layout_emacs_byte_pos_to_char_pos(probe);
+    crate::neovm_bridge::valid_static_composition_at(buffer, char_pos, None, false).is_some()
 }
 
 /// Scan the `[row_charpos, newline_charpos)` line for invisible text through

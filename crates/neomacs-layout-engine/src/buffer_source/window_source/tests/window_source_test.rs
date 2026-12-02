@@ -550,6 +550,15 @@ impl crate::neovm_bridge::LayoutBufferView for PositionReadCounter<'_> {
         self.buffer
             .layout_previous_single_text_prop_change_before_emacs_byte_pos(pos, name)
     }
+    fn layout_single_text_prop_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        self.buffer
+            .layout_single_text_prop_unclipped_char_range(pos, name, max_len)
+    }
     fn layout_next_watched_text_prop_state_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,

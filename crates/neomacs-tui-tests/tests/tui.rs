@@ -17,6 +17,8 @@ mod coding_detection;
 mod coding_save;
 mod dual_width_fixed_pitch;
 mod eob_overlay_motion;
+#[path = "explicit_composition_extent_parity.rs"]
+mod explicit_composition_extent_parity;
 mod extended_keysyms;
 #[path = "fontset_family_only_test.rs"]
 mod fontset_family_only;

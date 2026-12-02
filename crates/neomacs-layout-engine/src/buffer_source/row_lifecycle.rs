@@ -725,6 +725,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     text_start_byte: usize,
     window_id: Option<u64>,
+    point_char: Option<CharPos0>,
 ) -> Option<BufferSourceHscrollSkipAction> {
     #[cfg(test)]
     HSCROLL_SKIP_CHAR_STEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -840,15 +841,10 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
         }
 
         // 3. Valid static `composition` property spanning 1+ chars (may include `\n`).
-        let comp_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
-            buffer,
-            Value::symbol(&crate::fixed_symbols::COMPOSITION),
-        );
-        if let Some(comp) = comp_lookup
-            .text_value_at(buffer, cur_byte)
-            .and_then(neovm_core::emacs_core::composite::composition_display_text_for_property)
+        if let Some(comp) =
+            crate::neovm_bridge::valid_static_composition_at(buffer, cur_charpos, point_char, true)
         {
-            let count = comp.char_len().max(1);
+            let count = comp.display.char_len().max(1);
             let first_char = position.consume_step_char(text)?;
             for _ in 1..count {
                 if position.consume_step_char(text).is_none() {
@@ -860,7 +856,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                 }
             }
             let (cols, first) = hscroll_text_display_columns(
-                comp.text(),
+                comp.display.text(),
                 tab_width,
                 hscroll_skip.consumed_columns(),
             );

@@ -24,7 +24,6 @@ use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
 use neomacs_display_protocol::face::BoxVerticalEdges;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::Value;
-use neovm_core::emacs_core::composite::composition_display_text_for_property;
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::intern::WellKnown;
 
@@ -161,6 +160,7 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// contributed by a windowed overlay (e.g. hl-line non-sticky) apply only in
     /// that window. `None` for non-window contexts (unrestricted, matching GNU).
     window_id: Option<u64>,
+    point_charpos: Option<CharPos0>,
     char_pos: CharPos0,
     end: CharPos0,
     /// Absolute ordinary-run allocation limit for this exclusive query walk.
@@ -236,7 +236,6 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     byte_position_queries: Cell<usize>,
     face_property: LayoutCharPropertyLookup,
     display_property: LayoutCharPropertyLookup,
-    composition_property: LayoutCharPropertyLookup,
     /// The walk's evaluated `(when FORM . SPEC)` results (from the view).
     display_when: crate::display_when::DisplayWhenConditions,
     line_height_property: LayoutCharPropertyLookup,
@@ -290,6 +289,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             buffer_id,
             buffer,
             window_id,
+            point_charpos: None,
             char_pos: start,
             end,
             ordinary_run_horizon: None,
@@ -325,10 +325,6 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 buffer,
                 Value::symbol(&crate::fixed_symbols::DISPLAY),
             ),
-            composition_property: LayoutCharPropertyLookup::new(
-                buffer,
-                Value::symbol(&crate::fixed_symbols::COMPOSITION),
-            ),
             line_height_property: LayoutCharPropertyLookup::new(
                 buffer,
                 Value::symbol(&crate::fixed_symbols::LINE_HEIGHT),
@@ -349,6 +345,14 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
 
     pub(crate) fn window_id(&self) -> Option<u64> {
         self.window_id
+    }
+
+    pub(crate) fn set_point_charpos(&mut self, point: Option<CharPos0>) {
+        self.point_charpos = point;
+    }
+
+    pub(crate) fn point_charpos(&self) -> Option<CharPos0> {
+        self.point_charpos
     }
 
     pub(crate) fn set_ordinary_run_horizon(&mut self, end: CharPos0) {
@@ -693,11 +697,6 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         )
     }
 
-    fn composition_prop_at(&self, char_pos: CharPos0) -> Option<Value> {
-        self.composition_property
-            .text_value_at(self.buffer, self.byte_pos(char_pos))
-    }
-
     fn display_replacement_source(
         &self,
         start: CharPos0,
@@ -968,20 +967,6 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         );
     }
 
-    /// A composition follows its own property range across ordinary face
-    /// changes. Check that range so an interior or truncated property cannot
-    /// consume neighboring source characters.
-    fn composition_covers(&self, start: CharPos0, end: CharPos0, context_end: CharPos0) -> bool {
-        let span = EmacsByteRange::new(self.byte_pos(start), self.byte_pos(end));
-        let bounds = EmacsByteRange::new(
-            self.buffer.layout_point_min_emacs_byte_pos(),
-            self.byte_pos(context_end),
-        );
-        self.composition_property
-            .effective_text_extent_at(self.buffer, span.start(), bounds)
-            == Some(span)
-    }
-
     fn next_text_item_with_layout(
         &mut self,
         start: CharPos0,
@@ -994,29 +979,33 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let character = self.char_at(start)?;
 
         if dpvec_index == 0
-            && let Some(composition) = self
-                .composition_prop_at(start)
-                .and_then(composition_display_text_for_property)
+            && let Some(composition) = crate::neovm_bridge::valid_static_composition_at(
+                self.buffer,
+                start,
+                self.point_charpos,
+                true,
+            )
         {
-            let end = start.add_len(CharLen::new(composition.char_len()));
             let context_end = self
                 .buffer
                 .layout_measurement_context_end()
-                .unwrap_or(self.end);
-            if end <= context_end && self.composition_covers(start, end, context_end) {
-                self.char_pos = end;
+                .unwrap_or(self.end)
+                .min(self.end);
+            let consumed_end = composition.end_char.min(context_end);
+            if consumed_end > start {
+                self.char_pos = consumed_end;
                 return Some(
                     self.bind_box_run_topology(
                         DisplayItem::new(
-                            self.span(start, end),
+                            self.span(start, consumed_end),
                             face,
                             DisplayItemKind::SourceMappedText(DisplaySourceMappedText::new(
-                                composition.text().to_owned(),
+                                composition.display.text().to_owned(),
                             )),
                         )
                         .with_layout(layout),
                         start,
-                        end,
+                        consumed_end,
                         face,
                         context,
                     ),

@@ -2632,6 +2632,41 @@ impl BufferText {
             .next_single_property_change_after_char_pos_bounded(pos, name, limit)
     }
 
+    /// Direct GNU `get_property_and_range` (`src/intervals.c:2135-2168`) for a
+    /// single text property at `pos`, unclipped by buffer narrowing (`BEGV`/`ZV`).
+    ///
+    /// Returns `(value, start, end)` when `name` is non-nil at `pos`. When
+    /// `max_len` is `Some(len)`, the forward scan stops once the run extends
+    /// past `start + len`, allowing exact-length validation (`end - start == len`)
+    /// in `O(len)` time even when the property covers the rest of the buffer.
+    pub fn text_props_single_property_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        let storage = self.storage.borrow();
+        let props = &storage.text_props;
+        let value = props.get_property_at_char_pos(pos, name)?;
+        if value.is_nil() {
+            return None;
+        }
+        let start = props
+            .previous_single_property_change_before_char_pos(pos, name)
+            .unwrap_or(CharPos0::ZERO);
+        let end = match max_len {
+            Some(len) => {
+                let limit = start
+                    .add_len(CharLen::new(len.saturating_add(1)))
+                    .max(pos.add_len(CharLen::new(1)));
+                props.next_single_property_change_after_char_pos_bounded(pos, name, limit)
+            }
+            None => props.next_single_property_change_after_char_pos(pos, name),
+        }
+        .unwrap_or_else(|| CharPos0::ZERO.add_len(self.char_count()));
+        Some((value, start, end))
+    }
+
     /// Display-engine bounded variant: like
     /// [`Self::text_props_next_single_change_after_emacs_byte_pos`] but stops
     /// scanning at `limit` (an emacs byte position), returning it as a soft

@@ -2210,6 +2210,16 @@ impl BufferTextSnapshot {
         self.text
             .text_props_previous_single_change_before_emacs_byte_pos(pos, name)
     }
+
+    pub fn single_text_prop_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        self.text
+            .text_props_single_property_unclipped_char_range(pos, name, max_len)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4336,6 +4346,18 @@ impl Buffer {
                 name,
                 self.clamped_emacs_byte_pos(limit),
             )
+    }
+
+    /// Direct GNU `get_property_and_range` (`src/intervals.c:2135-2168`) for a
+    /// single text property at `pos`, unclipped by narrowing (`BEGV`/`ZV`).
+    pub fn text_props_single_property_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        self.text
+            .text_props_single_property_unclipped_char_range(pos, name, max_len)
     }
 
     /// GNU `compute_stop_pos`'s automatic-composition delimiter scan

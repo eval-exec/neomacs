@@ -496,6 +496,7 @@ impl BufferSourceTruncationSkipAction {
         text: &[u8],
         text_start_byte: usize,
         window_id: Option<u64>,
+        point_char: Option<neovm_core::buffer::CharPos0>,
         position: &mut DisplaySourceTextPosition,
     ) -> Self {
         if !crate::neovm_bridge::buffer_may_collapse_newlines(buffer) {
@@ -504,10 +505,6 @@ impl BufferSourceTruncationSkipAction {
 
         const MAX_NEWLINE_DISTANCE: usize = 500;
         let has_display_table = crate::neovm_bridge::buffer_has_active_display_table(buffer);
-        let comp_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
-            buffer,
-            neovm_core::emacs_core::Value::symbol(&crate::fixed_symbols::COMPOSITION),
-        );
         let prop_access =
             crate::neovm_bridge::RustTextPropAccess::new_for_optional_window(buffer, window_id);
         let auto_spans = buffer.layout_automatic_composition_spans();
@@ -565,10 +562,13 @@ impl BufferSourceTruncationSkipAction {
                 }
 
                 // 3. Valid static `composition` property (GNU `handle_composition_prop`).
-                if let Some(comp) = comp_lookup.text_value_at(buffer, cur_byte).and_then(
-                    neovm_core::emacs_core::composite::composition_display_text_for_property,
+                if let Some(comp) = crate::neovm_bridge::valid_static_composition_at(
+                    buffer,
+                    cur_charpos,
+                    point_char,
+                    true,
                 ) {
-                    advance_chars(pos, comp.char_len().max(1));
+                    advance_chars(pos, comp.display.char_len().max(1));
                     return Some((false, false, 1));
                 }
 

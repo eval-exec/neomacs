@@ -184,6 +184,16 @@ impl LayoutBufferView for BorrowedLayoutBuffer<'_> {
             .text_props_previous_single_change_before_emacs_byte_pos(pos, name)
     }
 
+    fn layout_single_text_prop_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        self.buffer
+            .text_props_single_property_unclipped_char_range(pos, name, max_len)
+    }
+
     fn layout_next_watched_text_prop_state_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,

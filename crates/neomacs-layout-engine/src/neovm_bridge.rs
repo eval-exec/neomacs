@@ -492,6 +492,14 @@ pub(crate) trait LayoutBufferView {
         pos: EmacsBytePos,
         name: Value,
     ) -> Option<EmacsBytePos>;
+    /// Direct GNU `get_property_and_range` (`src/intervals.c:2135-2168`) for a
+    /// single text property at `pos`, unclipped by buffer narrowing (`BEGV`/`ZV`).
+    fn layout_single_text_prop_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)>;
     /// Next position after `pos` where any of `keys` changes presence or
     /// value.  Explicit nil differs from absent; effective-property scans need
     /// that so an explicit nil can start or stop shadowing a lower-priority
@@ -839,6 +847,15 @@ impl LayoutBufferView for Buffer {
         name: Value,
     ) -> Option<EmacsBytePos> {
         self.text_props_previous_single_change_before_emacs_byte_pos(pos, name)
+    }
+
+    fn layout_single_text_prop_unclipped_char_range(
+        &self,
+        pos: CharPos0,
+        name: Value,
+        max_len: Option<usize>,
+    ) -> Option<(Value, CharPos0, CharPos0)> {
+        self.text_props_single_property_unclipped_char_range(pos, name, max_len)
     }
 
     fn layout_next_watched_text_prop_state_change_after_emacs_byte_pos(
@@ -1670,6 +1687,135 @@ pub(crate) fn display_replacement_span_at<B: LayoutBufferView + ?Sized>(
     }
 }
 
+/// Validated static `composition` property matching GNU Emacs 31.1's exact
+/// contract:
+/// - `get_property_and_range` (`src/intervals.c:2135-2168`): direct
+///   `composition` text property (no alias/category/overlay lookup), contiguous
+///   `eq`-identical run unclipped by buffer narrowing (`BEGV`/`ZV`).
+/// - `composition_valid_p` (`src/composite.h:227-241`): exact
+///   `COMPOSITION_LENGTH(prop) == end - start`.
+/// - `handle_composition_prop` (`src/xdisp.c:6866-6874`): `!(start < pos)`
+///   when `require_start_at_pos` is true, and `PT <= start || PT >= end` when
+///   `point_char` is `Some`.
+pub(crate) struct ValidStaticComposition {
+    pub(crate) start_char: CharPos0,
+    pub(crate) end_char: CharPos0,
+    pub(crate) display: neovm_core::emacs_core::composite::CompositionDisplayText,
+}
+
+pub(crate) fn valid_static_composition_at<B: LayoutBufferView + ?Sized>(
+    buffer: &B,
+    char_pos: CharPos0,
+    point_char: Option<CharPos0>,
+    require_start_at_pos: bool,
+) -> Option<ValidStaticComposition> {
+    let comp_sym = Value::symbol(&crate::fixed_symbols::COMPOSITION);
+    if !buffer.layout_text_prop_present_anywhere(comp_sym) {
+        return None;
+    }
+    let byte_pos = buffer.layout_char_pos_to_emacs_byte_pos(char_pos);
+    let prop = buffer.layout_text_prop_at_emacs_byte_pos(byte_pos, comp_sym)?;
+    if prop.is_nil() {
+        return None;
+    }
+    let display = neovm_core::emacs_core::composite::composition_display_text_for_property(prop)?;
+    let declared_len = display.char_len();
+    if declared_len == 0 {
+        return None;
+    }
+    let (_value, start_char, end_char) = buffer.layout_single_text_prop_unclipped_char_range(
+        char_pos,
+        comp_sym,
+        Some(declared_len),
+    )?;
+    if require_start_at_pos && start_char < char_pos {
+        return None;
+    }
+    if end_char.get().saturating_sub(start_char.get()) != declared_len {
+        return None;
+    }
+    if let Some(pt) = point_char
+        && pt > start_char
+        && pt < end_char
+    {
+        return None;
+    }
+    Some(ValidStaticComposition {
+        start_char,
+        end_char,
+        display,
+    })
+}
+
+/// GNU `composition_break_at_point` (`src/xdisp.c:17235-17263`):
+/// returns true when point moved strictly into or out of a valid static
+/// `composition` run, requiring redisplay to decompose or recompose the row
+/// instead of reusing the retained matrix via cursor-only replay.
+pub(crate) fn point_breaks_static_composition<B: LayoutBufferView + ?Sized>(
+    buffer: &B,
+    prev_point: CharPos0,
+    curr_point: CharPos0,
+) -> bool {
+    if prev_point == curr_point {
+        return false;
+    }
+    let comp_sym = Value::symbol(&crate::fixed_symbols::COMPOSITION);
+    if !buffer.layout_text_prop_present_anywhere(comp_sym) {
+        return false;
+    }
+    let begv = buffer.layout_emacs_byte_pos_to_char_pos(buffer.layout_point_min_emacs_byte_pos());
+    let zv = buffer.layout_point_max_char_pos();
+    if prev_point > begv
+        && prev_point < zv
+        && let Some(comp) = valid_static_composition_at(buffer, prev_point, None, false)
+        && comp.start_char < prev_point
+        && prev_point < comp.end_char
+    {
+        return curr_point <= comp.start_char || curr_point >= comp.end_char;
+    }
+    curr_point > begv
+        && curr_point < zv
+        && valid_static_composition_at(buffer, curr_point, None, false)
+            .is_some_and(|comp| comp.start_char < curr_point && curr_point < comp.end_char)
+}
+
+/// String half of GNU `handle_composition_prop` (`src/xdisp.c:6842-6891`):
+/// direct `composition` text property with unclipped `eq` extent matching
+/// `COMPOSITION_LENGTH(prop)` and `start == char_pos` (no `PT` gate).
+pub(crate) fn valid_static_composition_in_string(
+    props: &neovm_core::buffer::text_props::TextPropertyReadView,
+    char_pos: CharPos0,
+    total_chars: usize,
+) -> Option<ValidStaticComposition> {
+    let comp_sym = Value::symbol(&crate::fixed_symbols::COMPOSITION);
+    let prop = props.get_property_at_char_pos(char_pos, comp_sym)?;
+    if prop.is_nil() {
+        return None;
+    }
+    let display = neovm_core::emacs_core::composite::composition_display_text_for_property(prop)?;
+    let declared_len = display.char_len();
+    if declared_len == 0 {
+        return None;
+    }
+    let start_char = props
+        .previous_single_property_change_before_char_pos(char_pos, comp_sym)
+        .unwrap_or(CharPos0::ZERO);
+    if start_char < char_pos {
+        return None;
+    }
+    let end_char = props
+        .next_single_property_change_after_char_pos(char_pos, comp_sym)
+        .unwrap_or_else(|| CharPos0::new(total_chars));
+    if end_char.get().saturating_sub(start_char.get()) != declared_len {
+        return None;
+    }
+    Some(ValidStaticComposition {
+        start_char,
+        end_char,
+        display,
+    })
+}
+
 /// Whether a raw `'\n'` at `newline_charpos` breaks a display row (not
 /// collapsed by `buffer-display-table`, a valid static `composition` property,
 /// an automatic composition span, `invisible`, or a replacing `display`
@@ -1682,16 +1828,10 @@ pub(crate) fn newline_at_charpos_breaks_row<B: LayoutBufferView + ?Sized>(
     if !display_table_newline_breaks_row(buffer) {
         return false;
     }
-    let pos_byte = buffer.layout_char_pos_to_emacs_byte_pos(newline_charpos);
-    let comp_lookup =
-        LayoutCharPropertyLookup::new(buffer, Value::symbol(&crate::fixed_symbols::COMPOSITION));
-    if comp_lookup
-        .text_value_at(buffer, pos_byte)
-        .and_then(neovm_core::emacs_core::composite::composition_display_text_for_property)
-        .is_some()
-    {
+    if valid_static_composition_at(buffer, newline_charpos, None, false).is_some() {
         return false;
     }
+    let pos_byte = buffer.layout_char_pos_to_emacs_byte_pos(newline_charpos);
     let auto_spans = buffer.layout_automatic_composition_spans();
     if !auto_spans.is_empty() {
         let idx = auto_spans.partition_point(|span| span.end() <= newline_charpos);

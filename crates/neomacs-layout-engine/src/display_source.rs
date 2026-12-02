@@ -34,7 +34,6 @@ use neomacs_display_protocol::face::BoxVerticalEdges;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::{BufferId, CharLen, CharPos0, CharRange, EmacsBytePos};
 use neovm_core::emacs_core::Value;
-use neovm_core::emacs_core::composite::composition_display_text_for_property;
 use neovm_core::emacs_core::composite::{AutomaticCompositionRules, AutomaticCompositionSpan};
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::intern::WellKnown;
@@ -3747,19 +3746,22 @@ impl LispStringSourceFrame {
         let Some(character) = self.char_at(start) else {
             return LispStringResolvedAction::PopFrame;
         };
-        if let Some(composition) = self
-            .composition_prop_at(start)
-            .and_then(composition_display_text_for_property)
+        if let Some(props) = self.props.as_ref()
+            && let Some(composition) = crate::neovm_bridge::valid_static_composition_in_string(
+                props,
+                CharPos0::new(start),
+                self.char_count(),
+            )
         {
-            let end = start.saturating_add(composition.char_len());
-            if end <= property_end && end <= self.char_count() {
+            let end = composition.end_char.get().min(self.char_count());
+            if end > start {
                 self.char_index = end;
                 return LispStringResolvedAction::Emit(
                     DisplayItem::new(
                         self.span(start, end),
                         face,
                         DisplayItemKind::SourceMappedText(DisplaySourceMappedText::new(
-                            composition.text().to_owned(),
+                            composition.display.text().to_owned(),
                         )),
                     )
                     .with_layout(item_layout)
