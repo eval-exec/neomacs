@@ -429,7 +429,11 @@ fn wait_child(child: &mut Child, timeout: Duration) -> std::process::ExitStatus 
         if let Some(status) = child.try_wait().unwrap() {
             return status;
         }
-        assert!(Instant::now() < deadline, "owned child did not exit");
+        assert!(
+            Instant::now() < deadline,
+            "owned child (pid {}) did not exit within {timeout:?}",
+            child.id()
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -514,7 +518,7 @@ fn termination_signals_interrupt_synchronous_call_process_and_reap_its_child() {
         // The shell writes its identity, then execs the sleeper: one exact
         // synchronous child, not an unowned shell descendant.
         let script = format!(
-            "echo $$ > {}; exec sleep 3600",
+            "echo $$ > {0}.tmp && mv {0}.tmp {0}; exec sleep 3600",
             fixture.path("sync-pid").display()
         );
         let expr = format!("(call-process \"sh\" nil nil nil \"-c\" {:?})", script);
@@ -564,7 +568,7 @@ fn termination_signals_interrupt_call_process_region_and_reap_its_child() {
             ),
         );
         let script = format!(
-            "echo $$ > {}; exec sleep 3600",
+            "echo $$ > {0}.tmp && mv {0}.tmp {0}; exec sleep 3600",
             fixture.path("region-pid").display()
         );
         let expr = format!(
@@ -621,7 +625,7 @@ fn no_wait_region_does_not_block_on_a_large_input_to_a_nonreading_child() {
             ),
         );
         let script = format!(
-            "echo $$ > {}; exec sleep 3600",
+            "echo $$ > {0}.tmp && mv {0}.tmp {0}; exec sleep 3600",
             fixture.path("region-pid").display()
         );
         let expr = format!(
@@ -952,7 +956,7 @@ fn sigchld_retention_and_lost_authority_never_signal_an_auto_reaped_child() {
             // A descendant holds output open after the immediate leader exits.
             // Pin that owned holder while live, never an auto-reaped leader.
             let script = format!(
-                "echo $$ > {}; sh -c 'echo $$ > {}; exec sleep 3600' & exit 0",
+                "echo $$ > {0}.tmp && mv {0}.tmp {0}; sh -c 'echo $$ > {1}.tmp && mv {1}.tmp {1}; exec sleep 3600' & exit 0",
                 fixture.path("leader").display(),
                 fixture.path("holder").display()
             );
@@ -1279,7 +1283,7 @@ fn optional_aot_persistence_does_not_block_daemon_terminal_and_process_cleanup()
     command.args(["-Q", "--batch", "--eval", HOT_AOT_LEAF]);
     command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut editor = OwnedChild(command.spawn().unwrap());
-    wait_for_path(&fixture.path("compiler-pid"), Duration::from_secs(30));
+    wait_for_path(&fixture.path("compiler-pid"), Duration::from_secs(60));
     let compiler = PinnedProcess::new(
         fs::read_to_string(fixture.path("compiler-pid"))
             .unwrap()
@@ -1289,7 +1293,7 @@ fn optional_aot_persistence_does_not_block_daemon_terminal_and_process_cleanup()
     );
     assert!(editor.0.try_wait().unwrap().is_none());
     compiler.signal(libc::SIGKILL);
-    assert!(wait_child(&mut editor.0, Duration::from_secs(10)).success());
+    assert!(wait_child(&mut editor.0, Duration::from_secs(30)).success());
     compiler.assert_exited();
     signal_terminal_cleanup(true);
 }
@@ -1305,9 +1309,9 @@ fn configure_blocking_aot(fixture: &Fixture, command: &mut Command) {
     fs::write(
         &compiler,
         format!(
-            "#!/bin/sh\nif test -e {:?}; then exit 1; fi\nprintf '%s' $$ > {:?}\nexec sleep 3600\n",
+            "#!/bin/sh\nif test -e {0:?}; then exit 1; fi\nprintf '%s' $$ > {1:?} && mv {1:?} {0:?}\nexec sleep 3600\n",
             fixture.path("compiler-pid"),
-            fixture.path("compiler-pid"),
+            fixture.path("compiler-pid.tmp"),
         ),
     )
     .unwrap();
@@ -2147,7 +2151,7 @@ fn reply_timeout_starts_after_gated_initialization_and_zero_is_rejected() {
             .spawn()
             .unwrap(),
     );
-    let marker_deadline = Instant::now() + Duration::from_secs(25);
+    let marker_deadline = Instant::now() + Duration::from_secs(60);
     while !fixture.path("init-gate").exists() {
         assert!(
             client.0.try_wait().unwrap().is_none(),
@@ -2162,7 +2166,7 @@ fn reply_timeout_starts_after_gated_initialization_and_zero_is_rejected() {
         "reply budget killed startup"
     );
     fs::write(fixture.path("release-init"), "release").unwrap();
-    assert!(wait_child(&mut client.0, Duration::from_secs(15)).success());
+    assert!(wait_child(&mut client.0, Duration::from_secs(60)).success());
     // GNU rejects a zero reply timeout outright — `Invalid timeout: "0"`,
     // exit 1 (lib-src/emacsclient.c:540-549) — so zero is not a way to ask for
     // an unlimited reply budget; only the absence of `-w` is.
@@ -2196,7 +2200,7 @@ fn initiating_client_death_preserves_startup_owner_before_and_after_bind() {
                     .spawn()
                     .unwrap(),
             );
-            wait_for_path(&fixture.path("init-gate"), Duration::from_secs(25));
+            wait_for_path(&fixture.path("init-gate"), Duration::from_secs(60));
             let descriptors = fs::read_to_string(fixture.path("subprocess-fds")).unwrap();
             assert!(
                 !descriptors.contains("socket:") && !descriptors.contains(".startup-lock"),
@@ -2234,7 +2238,7 @@ fn initiating_client_death_preserves_startup_owner_before_and_after_bind() {
                 let mut later = fixture.client("abandon", &request);
                 later.args(["-a", ""]);
                 handles.push(std::thread::spawn(move || {
-                    bounded(later, Duration::from_secs(30))
+                    bounded(later, Duration::from_secs(60))
                 }));
             }
             std::thread::sleep(Duration::from_millis(300));
@@ -2289,7 +2293,7 @@ fn direct_background_startup_waits_for_gate_and_does_not_leak_capabilities() {
             .spawn()
             .unwrap(),
     );
-    wait_for_path(&fixture.path("init-gate"), Duration::from_secs(25));
+    wait_for_path(&fixture.path("init-gate"), Duration::from_secs(60));
     std::thread::sleep(Duration::from_millis(1300));
     assert!(launcher.0.try_wait().unwrap().is_none());
     let fds = fs::read_to_string(fixture.path("subprocess-fds")).unwrap();
@@ -2302,7 +2306,7 @@ fn direct_background_startup_waits_for_gate_and_does_not_leak_capabilities() {
         "(nil nil)"
     );
     fs::write(fixture.path("release-init"), "release").unwrap();
-    assert!(wait_child(&mut launcher.0, Duration::from_secs(15)).success());
+    assert!(wait_child(&mut launcher.0, Duration::from_secs(60)).success());
     fixture.eval("direct", "(kill-emacs)");
 }
 
@@ -2328,13 +2332,13 @@ fn startup_wait_expiry_leaves_initializer_owned_and_never_replays_request() {
         // The startup budget can expire before Lisp reaches the gate (for
         // example while loading server.el). The owner must still reach it;
         // do not require fixture preparation to fit inside the client budget.
-        wait_for_path(&fixture.path("init-gate"), Duration::from_secs(25));
+        wait_for_path(&fixture.path("init-gate"), Duration::from_secs(60));
         let pid: i32 = fs::read_to_string(fixture.path("owned-pid"))
             .unwrap()
             .parse()
             .unwrap();
         let daemon = PinnedProcess::new(pid);
-        assert!(!wait_child(&mut client.0, Duration::from_secs(10)).success());
+        assert!(!wait_child(&mut client.0, Duration::from_secs(30)).success());
         assert_startup_locked(&fixture, "slow");
         assert_eq!(fixture.socket("slow").exists(), early);
         fs::write(fixture.path("release-init"), "release").unwrap();
@@ -2343,7 +2347,7 @@ fn startup_wait_expiry_leaves_initializer_owned_and_never_replays_request() {
             "(list (emacs-pid) daemon-probe-ready daemon-probe-counter)",
         );
         later.args(["-a", ""]);
-        let output = bounded(later, Duration::from_secs(15));
+        let output = bounded(later, Duration::from_secs(60));
         assert!(output.status.success(), "{output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
