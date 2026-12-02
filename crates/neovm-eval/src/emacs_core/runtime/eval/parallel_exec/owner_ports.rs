@@ -36,6 +36,7 @@ use super::effective::{
     ShapeGeneration,
 };
 use super::engine::CoreOutcome;
+use super::fixnum_kernel::{IntKernel, PrimitiveArm};
 use super::frames::FrameArena;
 use super::vm::{
     ArithOps, ArithRefusal, CallClass, CallEnv, CallEscape, CodeRefusal, EscapeCompletion,
@@ -572,29 +573,45 @@ pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
 /// through its production `SubrFn` ([`CallClass::Primitive`]).
 pub(crate) struct OwnerCode<F> {
     cells: F,
-    /// The catalog row of each subr this owner has called, by symbol: the
-    /// inventory lookup is a name scan, done once per callee per run.
-    primitive_slots: RefCell<HashMap<SymId, Option<DispatchSlot>>>,
+    /// The owner-local arm of each subr this owner has called, by symbol:
+    /// the inventory lookup is a name scan, done once per callee per run.
+    /// This per-callee map is the interim resolution; the end shape is an
+    /// inline cache at the call site keyed on the function cell's epoch,
+    /// which lands with INTERPRETER step (2) (lead #17948), so nothing is
+    /// added to this path beyond the arm.
+    primitive_arms: RefCell<HashMap<SymId, Option<PrimitiveArm>>>,
 }
 
 impl<F: FunctionCellRead> OwnerCode<F> {
     pub(crate) fn new(cells: F) -> Self {
         Self {
             cells,
-            primitive_slots: RefCell::new(HashMap::new()),
+            primitive_arms: RefCell::new(HashMap::new()),
         }
     }
 
-    /// The admitted catalog row of the subr named by `sym`, if any.
-    fn admitted_primitive_slot(&self, sym: SymId) -> Option<DispatchSlot> {
+    /// The owner-local arm of the subr named by `sym`, if the catalog admits
+    /// one: a Scalar or Sealed-read row runs the subr directly; a row with
+    /// the numeric arithmetic split runs the owner's integer kernel for that
+    /// name (phase 4 slice 2 item 2b), and only when a kernel exists for it.
+    fn admitted_primitive_arm(&self, sym: SymId) -> Option<PrimitiveArm> {
         *self
-            .primitive_slots
+            .primitive_arms
             .borrow_mut()
             .entry(sym)
             .or_insert_with(|| {
                 let name =
                     neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
-                primitive_slot_by_name(name).filter(|slot| admits_owner_primitive(*slot))
+                let slot = primitive_slot_by_name(name)?;
+                if admits_owner_primitive(slot) {
+                    return Some(PrimitiveArm::Direct);
+                }
+                match slot.arm {
+                    ParallelArm::World(WorldSplit::Arith(_)) => {
+                        IntKernel::for_name(name).map(PrimitiveArm::Fixnum)
+                    }
+                    _ => None,
+                }
             })
     }
 
@@ -634,16 +651,19 @@ impl<F: FunctionCellRead> OwnerCode<F> {
             return escape;
         };
         let (sym, function, min_args, max_args) = callee.dispatch_parts();
-        if function.is_none() || self.admitted_primitive_slot(sym).is_none() {
+        if function.is_none() {
             return escape;
         }
+        let Some(arm) = self.admitted_primitive_arm(sym) else {
+            return escape;
+        };
         if nargs < min_args || max_args.is_some_and(|max| nargs > max) {
             return CallClass::Escape(CallEscape::WrongNargs);
         }
         if arena.depth().saturating_add(1) > env.depth_limit {
             return CallClass::Escape(CallEscape::Depth);
         }
-        CallClass::Primitive { subr }
+        CallClass::Primitive { subr, arm }
     }
 }
 
@@ -689,15 +709,28 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
     /// nothing, polls nowhere and runs no Lisp, so the call is a pure
     /// function of its arguments (or a single-object read) and a `Flow` from
     /// it may be re-run under a ticket.
-    fn call_primitive(&self, ctx: &mut Context, subr: Value, args: &[Value]) -> Option<EvalResult> {
-        let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
-            subr.as_bare_symbol_id()
-                .and_then(ResolvedBuiltinCallee::from_static_symbol)
-        })?;
-        let (_sym, function, _min, _max) = callee.dispatch_parts();
-        let function = function?;
-        // The owner's serial VM is not running (the owner is between
-        // tickets), so its `bc_buf` is idle for the staging.
-        Some(Vm::call_builtin_subr_on_context(ctx, function, args))
+    fn call_primitive(
+        &self,
+        ctx: &mut Context,
+        subr: Value,
+        arm: PrimitiveArm,
+        args: &[Value],
+    ) -> Option<EvalResult> {
+        match arm {
+            // The kernel's `None` is "not the fixnum case": the call escapes
+            // as `NotByteCode` and the serial builtin computes the float, the
+            // bignum or GNU's error data. Nothing ran, so nothing re-runs.
+            PrimitiveArm::Fixnum(kernel) => kernel.run(args).map(Ok),
+            PrimitiveArm::Direct => {
+                let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
+                    subr.as_bare_symbol_id()
+                        .and_then(ResolvedBuiltinCallee::from_static_symbol)
+                })?;
+                let (_sym, function, _min, _max) = callee.dispatch_parts();
+                // The owner's serial VM is not running (the owner is between
+                // tickets), so its `bc_buf` is idle for the staging.
+                Some(Vm::call_builtin_subr_on_context(ctx, function?, args))
+            }
+        }
     }
 }

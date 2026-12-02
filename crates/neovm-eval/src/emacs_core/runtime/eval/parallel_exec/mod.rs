@@ -30,6 +30,7 @@ pub(crate) mod dispatch;
 pub(crate) mod effective;
 #[allow(dead_code)] // Harness-only until a test target compiles the stepper.
 pub(crate) mod engine;
+pub(crate) mod fixnum_kernel;
 #[doc(hidden)]
 pub mod frames;
 pub(crate) mod owner_ports;

@@ -30,10 +30,23 @@ const SCALAR_IDENTITY: &str =
 const RETURN_SPLIT: &str = "P3 review addendum Q6: Return is not purely frame-local; the NeedsSlowCleanup arm unwinds specpdl/calls and exits the debugger (bytecode/vm.rs:3952-3975). Owner-local mirrors GNU Breturn (bytecode.c:892-903).";
 const PLAIN_VAR_SPLIT: &str = "E4 rev2 required change 1: owner-local through EffectivePlainKey admission; localized/forwarded/trapped symbols escape.";
 const ARITH_SPLIT: &str = "E4 rev2 R6: numeric (fixnum/float/bignum) operands run owner-local; a marker operand escapes because a marker position is a buffer read.";
+/// Phase 4 slice 2 item 2b: the bitwise and shift integer primitives. Their
+/// builtins (lisp/native/builtins/arithmetic.rs `builtin_logand_slice`,
+/// `builtin_logior_slice`, `builtin_logxor_slice`, `builtin_lognot`,
+/// `builtin_ash_slice`) take a fixnum fast path that allocates nothing and
+/// signals nothing: and/or/xor/not of fixnums stay in the fixnum range (the
+/// bits above the payload are sign copies and every bitwise op preserves
+/// that), and a shift is checked into the range before it is made. A bignum
+/// operand, a non-integer, or a shift out of the range is the builtin under a
+/// ticket (GMP via `builtin_logop`, `wrong-type-argument integerp`,
+/// `overflow-error`), exactly as the numeric split sends a float or a bignum
+/// `+` to `Fplus`. The owner runs only the fixnum case (`owner_ports.rs`
+/// `IntKernel`); it never calls the builtin itself between tickets.
+const INT_LOGOP_SPLIT: &str = "Phase 4 slice 2 item 2b: fixnum operands with a fixnum result run owner-local through the owner's integer kernel; a bignum operand, a non-integer or an out-of-range shift is the builtin under a ticket.";
 
 /// The checked-in canonical classification: 38 Sealed declarations (the
 /// other 3 canonical Sealed names are aliases that inherit), 33 Scalar
-/// declarations (1 canonical Scalar alias inherits), and 37 typed variants.
+/// declarations (1 canonical Scalar alias inherits), and 42 typed variants.
 #[allow(dead_code)] // Cold E1 catalog; the scanner/tests read it.
 pub(crate) const ADMITTED: &[ParallelDeclaration] = &[
     // Cons-field reads: one field of one cons cell (8).
@@ -804,6 +817,42 @@ pub(crate) const ADMITTED: &[ParallelDeclaration] = &[
         variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
         evidence: ARITH_SPLIT,
     },
+    // Phase 4 slice 2 item 2b: the pure integer primitives (bitwise, shift).
+    ParallelDeclaration {
+        kind: CatalogKind::Primitive,
+        name: "logand",
+        class: ParallelClass::World,
+        variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+        evidence: INT_LOGOP_SPLIT,
+    },
+    ParallelDeclaration {
+        kind: CatalogKind::Primitive,
+        name: "logior",
+        class: ParallelClass::World,
+        variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+        evidence: INT_LOGOP_SPLIT,
+    },
+    ParallelDeclaration {
+        kind: CatalogKind::Primitive,
+        name: "logxor",
+        class: ParallelClass::World,
+        variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+        evidence: INT_LOGOP_SPLIT,
+    },
+    ParallelDeclaration {
+        kind: CatalogKind::Primitive,
+        name: "lognot",
+        class: ParallelClass::World,
+        variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+        evidence: INT_LOGOP_SPLIT,
+    },
+    ParallelDeclaration {
+        kind: CatalogKind::Primitive,
+        name: "ash",
+        class: ParallelClass::World,
+        variant: Some(ParallelVariant::Arith(ArithOperands::Numeric)),
+        evidence: INT_LOGOP_SPLIT,
+    },
 ];
 
 /// The E4 R1 Return designation. The executor chooses NeedsSerialCleanup at
@@ -826,7 +875,7 @@ pub(crate) const PLAIN_VAR_VARIANT_NAMES: &[(&str, PlainVarAccess)] = &[
 pub(crate) const ARITH_VARIANT_NAMES: &[&str] = &[
     "Add1", "Sub1", "Add", "Sub", "Mul", "Div", "Rem", "Max", "Min", "Negate", "Lss", "Gtr", "Leq",
     "Geq", "Eqlsign", "+", "-", "*", "/", "%", "mod", "1+", "1-", "<", ">", "<=", ">=", "=", "/=",
-    "max", "min", "abs",
+    "max", "min", "abs", "logand", "logior", "logxor", "lognot", "ash",
 ];
 
 /// Registrations added to E1 after the canonical P3 survey. They are not
@@ -878,13 +927,13 @@ pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_655;
 /// ARM each canonical name resolves to, so a projection or count drift fails
 /// the closed-world gate.
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_603;
+pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_598;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_RETURN_SPLIT_NAMES: usize = 1;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_PLAIN_VAR_SPLIT_NAMES: usize = 4;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_ARITH_SPLIT_NAMES: usize = 32;
+pub(crate) const EXPECTED_ARITH_SPLIT_NAMES: usize = 37;
 /// The call-free (green-guard) declaration set: every name must resolve to
 /// exactly one registered Primitive row.
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
@@ -898,7 +947,7 @@ pub(crate) const EXPECTED_SEALED_DECLARATIONS: usize = 38;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_SCALAR_DECLARATIONS: usize = 33;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_VARIANT_DECLARATIONS: usize = 37;
+pub(crate) const EXPECTED_VARIANT_DECLARATIONS: usize = 42;
 
 /// One resolved catalog row as the closed-world gate sees it. The source
 /// scanner builds rows over scanned registrations; the catalog tests build

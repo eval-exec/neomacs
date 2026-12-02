@@ -176,7 +176,7 @@ Primitive	apply	World	World	None	None
 Primitive	aref	World	World	None	None
 Primitive	arrayp	World	Sealed(HeaderWord)	None	None
 Primitive	aset	World	World	None	None
-Primitive	ash	World	World	None	None
+Primitive	ash	World	World	Some(Arith(Numeric))	None
 Primitive	asin	World	World	None	None
 Primitive	assoc	World	World	None	None
 Primitive	assoc-string	World	World	None	None
@@ -812,12 +812,12 @@ Primitive	locate-file-internal	World	World	None	None
 Primitive	lock-buffer	World	World	None	None
 Primitive	lock-file	World	World	None	None
 Primitive	log	World	World	None	None
-Primitive	logand	World	World	None	None
+Primitive	logand	World	World	Some(Arith(Numeric))	None
 Primitive	logb	World	World	None	None
 Primitive	logcount	World	World	None	None
-Primitive	logior	World	World	None	None
-Primitive	lognot	World	World	None	None
-Primitive	logxor	World	World	None	None
+Primitive	logior	World	World	Some(Arith(Numeric))	None
+Primitive	lognot	World	World	Some(Arith(Numeric))	None
+Primitive	logxor	World	World	Some(Arith(Numeric))	None
 Primitive	long-line-optimizations-p	World	World	None	None
 Primitive	looking-at	World	World	None	None
 Primitive	lookup-image-map	World	World	None	None

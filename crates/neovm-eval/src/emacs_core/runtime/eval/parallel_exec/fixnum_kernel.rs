@@ -1,0 +1,213 @@
+//! The owner VM's fixnum arms for the catalog primitives with the numeric
+//! arithmetic split (PARALLEL-DEFAULT phase 4 slice 2 item 2b).
+//!
+//! [`PrimitiveArm`] is how an admitted subr runs owner-locally, decided once
+//! per callee by `OwnerCode` from the catalog row and carried in
+//! `CallClass::Primitive`; [`IntKernel`] is GNU's fixnum case per subr
+//! (data.c `arith_driver`, `Fquo`, `Frem`, `Fmod`, `arithcompare_driver`,
+//! `Flogand`/`Flogior`/`Flogxor`/`Flognot`, `Fash`) and nothing else. The
+//! kernels allocate nothing (every result is an immediate), signal nothing
+//! and read no World: `None` is "not the fixnum case" and the serial builtin
+//! runs under a ticket.
+
+use neovm_value::tagged::value::TaggedValue;
+use neovm_value::value::Value;
+
+/// How an admitted subr runs owner-locally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrimitiveArm {
+    /// The production `SubrFn` on the arguments (Scalar, Sealed reads).
+    Direct,
+    /// The owner's fixnum kernel (the numeric split: `+`, `logand`, ...);
+    /// anything outside the fixnum case is the builtin under a ticket.
+    Fixnum(IntKernel),
+}
+
+/// The owner's fixnum kernels for the primitives with the numeric
+/// arithmetic split (phase 4 slice 2 item 2b): each is the builtin's fixnum
+/// fast path and nothing else. `None` is "not the fixnum case" (a float, a
+/// bignum, a non-number, a zero divisor, a result outside the fixnum range,
+/// a shift out of range): the serial builtin decides under a ticket, so the
+/// value, the allocation and the error data are GNU's (`arith_driver`,
+/// `Fquo`, `Frem`, `Fmod`, `Flogand`, `Fash`, data.c). The kernels allocate
+/// nothing: every result is an immediate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IntKernel {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Mod,
+    Add1,
+    Sub1,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    NumEq,
+    NumNe,
+    Max,
+    Min,
+    Abs,
+    Logand,
+    Logior,
+    Logxor,
+    Lognot,
+    Ash,
+}
+
+impl IntKernel {
+    /// The kernel for a catalog primitive name, if one exists. A primitive
+    /// with the numeric split and no kernel keeps the ticket path.
+    pub(crate) fn for_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "+" => Self::Add,
+            "-" => Self::Sub,
+            "*" => Self::Mul,
+            "/" => Self::Div,
+            "%" => Self::Rem,
+            "mod" => Self::Mod,
+            "1+" => Self::Add1,
+            "1-" => Self::Sub1,
+            "<" => Self::Lt,
+            ">" => Self::Gt,
+            "<=" => Self::Le,
+            ">=" => Self::Ge,
+            "=" => Self::NumEq,
+            "/=" => Self::NumNe,
+            "max" => Self::Max,
+            "min" => Self::Min,
+            "abs" => Self::Abs,
+            "logand" => Self::Logand,
+            "logior" => Self::Logior,
+            "logxor" => Self::Logxor,
+            "lognot" => Self::Lognot,
+            "ash" => Self::Ash,
+            _ => return None,
+        })
+    }
+
+    fn fixnum(value: i64) -> Option<Value> {
+        (TaggedValue::MOST_NEGATIVE_FIXNUM..=TaggedValue::MOST_POSITIVE_FIXNUM)
+            .contains(&value)
+            .then(|| Value::fixnum(value))
+    }
+
+    fn truth(value: bool) -> Value {
+        if value { Value::T } else { Value::NIL }
+    }
+
+    /// Every argument as a fixnum, or `None`.
+    fn fixnums(args: &[Value]) -> Option<Vec<i64>> {
+        args.iter().map(|arg| arg.as_fixnum()).collect()
+    }
+
+    /// GNU `arith_driver`'s fixnum loop for `+ - *`: the accumulator seeded
+    /// from the first operand, each step checked; an overflow is the bignum
+    /// case (escape). `(-)` is 0 and `(- x)` negates (data.c `Fminus`).
+    fn fold(args: &[i64], op: impl Fn(i64, i64) -> Option<i64>) -> Option<i64> {
+        let (first, rest) = args.split_first()?;
+        rest.iter().try_fold(*first, |acc, x| op(acc, *x))
+    }
+
+    /// GNU `arithcompare_driver`: every adjacent pair must satisfy the
+    /// comparison (data.c:2520-2534).
+    fn chain(args: &[i64], cmp: impl Fn(i64, i64) -> bool) -> Value {
+        Self::truth(args.windows(2).all(|pair| cmp(pair[0], pair[1])))
+    }
+
+    /// The fixnum case of this kernel on `args`, or `None`. The caller has
+    /// already checked the arity against the subr's `[min, max]`.
+    pub(crate) fn run(self, args: &[Value]) -> Option<Value> {
+        let ints = Self::fixnums(args)?;
+        let v = match self {
+            Self::Add => match ints.as_slice() {
+                [] => 0,
+                _ => Self::fold(&ints, i64::checked_add)?,
+            },
+            Self::Sub => match ints.as_slice() {
+                [] => 0,
+                [x] => x.checked_neg()?,
+                _ => Self::fold(&ints, i64::checked_sub)?,
+            },
+            Self::Mul => match ints.as_slice() {
+                [] => 1,
+                _ => Self::fold(&ints, i64::checked_mul)?,
+            },
+            // GNU `Fquo` (data.c:3359-3367): one fixnum argument is
+            // `1 / x`, zero signals `arith-error`; with divisors the first
+            // operand is divided by each of them in turn. A zero divisor and
+            // MIN / -1 are the builtin's (arith-error, bignum).
+            Self::Div => match ints.as_slice() {
+                [x] if *x != 0 => 1 / x,
+                [_] => return None,
+                _ => Self::fold(
+                    &ints,
+                    |acc, x| {
+                        if x == 0 { None } else { acc.checked_div(x) }
+                    },
+                )?,
+            },
+            Self::Rem => match ints.as_slice() {
+                [a, b] if *b != 0 => a.checked_rem(*b)?,
+                _ => return None,
+            },
+            Self::Mod => match ints.as_slice() {
+                [a, b] if *b != 0 => {
+                    let r = a.checked_rem(*b)?;
+                    if r != 0 && (r < 0) != (*b < 0) {
+                        r + b
+                    } else {
+                        r
+                    }
+                }
+                _ => return None,
+            },
+            Self::Add1 => ints.first()?.checked_add(1)?,
+            Self::Sub1 => ints.first()?.checked_sub(1)?,
+            Self::Lt => return Some(Self::chain(&ints, |a, b| a < b)),
+            Self::Gt => return Some(Self::chain(&ints, |a, b| a > b)),
+            Self::Le => return Some(Self::chain(&ints, |a, b| a <= b)),
+            Self::Ge => return Some(Self::chain(&ints, |a, b| a >= b)),
+            Self::NumEq => return Some(Self::chain(&ints, |a, b| a == b)),
+            // `/=` takes exactly two arguments (the arity check admitted it).
+            Self::NumNe => return Some(Self::truth(ints.first()? != ints.get(1)?)),
+            // GNU `Fmax`/`Fmin` return the chosen argument itself; for
+            // fixnums that is the fixnum.
+            Self::Max => *ints.iter().max()?,
+            Self::Min => *ints.iter().min()?,
+            Self::Abs => ints.first()?.checked_abs()?,
+            // Bitwise ops on fixnum payloads stay in the fixnum range: the
+            // bits above the payload are sign copies and and/or/xor/not
+            // preserve that. `(logand)` is -1, `(logior)` and `(logxor)` 0.
+            Self::Logand => ints.iter().fold(-1i64, |acc, x| acc & x),
+            Self::Logior => ints.iter().fold(0i64, |acc, x| acc | x),
+            Self::Logxor => ints.iter().fold(0i64, |acc, x| acc ^ x),
+            Self::Lognot => !*ints.first()?,
+            // GNU `Fash`: a left shift that leaves the fixnum range is a
+            // bignum (escape); a right shift by 64 or more is 0 or -1.
+            Self::Ash => match ints.as_slice() {
+                [value, count] if *count >= 0 => {
+                    let count = u32::try_from(*count).ok()?;
+                    if count >= 62 && *value != 0 {
+                        return None;
+                    }
+                    value
+                        .checked_shl(count)
+                        .filter(|shifted| shifted >> count == *value)?
+                }
+                [value, count] => {
+                    let count = count.unsigned_abs();
+                    if count >= 64 {
+                        if *value < 0 { -1 } else { 0 }
+                    } else {
+                        value >> count
+                    }
+                }
+                _ => return None,
+            },
+        };
+        Self::fixnum(v)
+    }
+}

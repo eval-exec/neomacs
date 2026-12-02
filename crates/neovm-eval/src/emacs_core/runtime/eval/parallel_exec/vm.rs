@@ -41,6 +41,7 @@ use super::effective::{
     effective_plain_write,
 };
 use super::engine::{CoreOutcome, EngineFault, RecordStack};
+use super::fixnum_kernel::PrimitiveArm;
 use super::frames::{
     ExitFlags, FrameArena, FrameId, HandlerMark, LandingPad, OperandCursor, OwnerHandler,
     OwnerRecord, OwnerRecordMark, Pc, PollBudget, ReturnTo, RootGroup, RootHandle,
@@ -619,10 +620,11 @@ pub(crate) enum CallClass {
     /// Take today's `Call` escape stub with the caller untouched.
     Escape(CallEscape),
     /// Call the subr `subr` owner-locally (phase 4 slice 2 item 2): the
-    /// catalog admits its arm (Scalar, or a Sealed read), the arity fits,
-    /// and the depth room holds. The port's [`VmCode::call_primitive`] runs
-    /// it; a `Flow` escapes as [`CallEscape::PrimitiveSignaled`].
-    Primitive { subr: Value },
+    /// catalog admits its arm (Scalar, a Sealed read, or since item 2b the
+    /// fixnum kernel of a numeric-split row), the arity fits, and the depth
+    /// room holds. The port's [`VmCode::call_primitive`] runs it; a `Flow`
+    /// escapes as [`CallEscape::PrimitiveSignaled`].
+    Primitive { subr: Value, arm: PrimitiveArm },
 }
 
 /// Owner-private snapshot of call-admission environment (V7 §4).
@@ -701,6 +703,7 @@ pub(crate) trait VmCode {
         &self,
         _ctx: &mut Context,
         _subr: Value,
+        _arm: PrimitiveArm,
         _args: &[Value],
     ) -> Option<EvalResult> {
         None
@@ -2163,14 +2166,14 @@ where
                     nonrest,
                     frame_bytes,
                 } => (code, usize::from(nonrest), frame_bytes),
-                CallClass::Primitive { subr } => {
+                CallClass::Primitive { subr, arm } => {
                     // GNU `Bcall` -> `Ffuncall` -> `funcall_subr`: the subr
                     // runs on the operands in place. The arena keeps the
                     // arguments rooted across the call; the admitted arms
                     // never poll, allocate, or run Lisp.
                     let outcome = {
                         let segment = self.arena.operand_segment(operands);
-                        code.call_primitive(ctx, subr, &segment[func_slot + 1..])
+                        code.call_primitive(ctx, subr, arm, &segment[func_slot + 1..])
                     };
                     return match outcome {
                         Some(Ok(value)) => {

@@ -373,6 +373,8 @@ fn pentry_catalog_parallel_typed_variants_are_exactly_designated() {
         (CatalogKind::Primitive, "+"),
         (CatalogKind::Primitive, "mod"),
         (CatalogKind::Primitive, "abs"),
+        (CatalogKind::Primitive, "logand"),
+        (CatalogKind::Primitive, "ash"),
     ] {
         assert_eq!(
             parallel_variant_of(kind, name),
@@ -383,13 +385,13 @@ fn pentry_catalog_parallel_typed_variants_are_exactly_designated() {
         .iter()
         .filter(|entry| entry.variant.is_some())
         .count();
-    assert_eq!(typed, 37);
+    assert_eq!(typed, 42);
     assert_eq!(
         ADMITTED
             .iter()
             .filter(|declaration| declaration.variant.is_some())
             .count(),
-        37
+        42
     );
     // E4 refines the executor split; the canonical P3 class stays World.
     for entry in INVENTORY.iter().filter(|entry| entry.variant.is_some()) {

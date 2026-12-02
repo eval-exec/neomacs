@@ -29,8 +29,9 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
 
 /// `(p4-bc ARGLIST BYTES CONSTS DEPTH)` and the byte-compiled bodies the
 /// rows share. Every function below is Scalar/Arith/Call/Return only, so the
-/// admission takes it, except `p4-loop-logand` whose `logand` is a subr call
-/// that escapes once per iteration.
+/// admission takes it, except `p4-loop-expt` whose `expt` is a World subr
+/// call (no owner arm) that escapes once per iteration; `p4-loop-logand`
+/// escaped the same way until slice 2 item 2b gave `logand` a fixnum arm.
 const PRELUDE: &str = r#"(progn
   (fset 'p4-bc (lambda (arglist bytes consts depth)
                  (make-byte-code arglist (apply #'unibyte-string bytes) consts depth)))
@@ -38,6 +39,8 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-loop-rem (p4-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6))
   ;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (logand i 255))) (setq i (1+ i))) acc))
   (fset 'p4-loop-logand (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 logand 255] 7))
+  ;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (expt i 0))) (setq i (1+ i))) acc))
+  (fset 'p4-loop-expt (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 expt 0] 7))
   ;; (lambda (n) (if (= n 0) 0 (1+ (p4-rec (1- n)))))
   (fset 'p4-rec (p4-bc 257 '(137 192 85 131 8 0 192 135 193 1 83 33 84 135) [0 p4-rec] 3))
   ;; (lambda () (let ((i 0)) (while t (setq i (1+ i)))))
@@ -67,6 +70,9 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-call-sym0 (p4-bc 0 '(192 32 135) [p4-prim] 1))
   (fset 'p4-call-sym1 (p4-bc 257 '(192 1 33 135) [p4-prim] 3))
   (fset 'p4-call-sym2 (p4-bc 514 '(192 2 2 34 135) [p4-prim] 5))
+  (fset 'p4-call-sym3 (p4-bc 771 '(192 3 3 3 35 135) [p4-prim] 7))
+  ;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (ash i -3))) (setq i (1+ i))) acc))
+  (fset 'p4-loop-ash (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 ash -3] 7))
   ;; (lambda () (FN . ARGS)) as a 0-arg byte-code thread function: the
   ;; constants are the callee symbol and its arguments, one `Call(n)`.
   (fset 'p4-thunk
@@ -83,8 +89,8 @@ const PRELUDE: &str = r#"(progn
   ;; cold escapes (`CallEscape::ColdAdmission`) and runs serially once; the
   ;; serial run initializes the cell. `byte-compile`d code in a session is
   ;; warm the same way.
-  (p4-loop-rem 1) (p4-loop-logand 1) (p4-rec 1) (p4-const-string 1)
-  (p4-loop-floatp 1 1) (p4-loop-markerp 1 1) (p4-call1 #'car '(1)) (fset 'p4-prim #'car)
+  (p4-loop-rem 1) (p4-loop-logand 1) (p4-loop-expt 1) (p4-rec 1) (p4-const-string 1)
+  (p4-loop-floatp 1 1) (p4-loop-markerp 1 1) (p4-loop-ash 1) (p4-call1 #'car '(1)) (fset 'p4-prim #'car)
   (p4-call-sym1 '(1)) (fset 'p4-prim #'cons) (p4-call-sym2 1 2) (fset 'p4-prim #'identity) (p4-call-sym1 1)
   (fset 'p4-prim #'byteorder) (p4-call-sym0)
   (p4-add 1 1) (p4-sub 1 1) (p4-mul 1 1) (p4-div 1 1) (p4-rem 1 1) (p4-neg 1)
@@ -195,17 +201,17 @@ fn p4s1b_row_b_four_owners_run_owner_locally_and_agree() {
     ctx.green_teardown();
 }
 
-/// Row (c): a subr call inside the loop (`logand` has no opcode) is one
-/// escape per iteration; the result is the serial result and the share is
-/// strictly between 0 and 1.
+/// Row (c): a World subr call inside the loop (`expt` has no opcode and no
+/// owner arm) is one escape per iteration; the result is the serial result
+/// and the share is strictly between 0 and 1.
 #[test]
 fn p4s1b_row_c_subr_call_in_the_loop_escapes_per_iteration() {
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
-        "(list (p4-run 'p4-loop-logand 2000) (p4-loop-logand 2000))",
+        "(list (p4-run 'p4-loop-expt 2000) (p4-loop-expt 2000))",
     );
-    assert_eq!(out, "((250008 t) 250008)");
+    assert_eq!(out, "((2000 t) 2000)");
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
@@ -230,9 +236,9 @@ fn p4s2_1a_retained_root_batches_stay_bounded_across_ten_and_ten_thousand_ticket
     assert_eq!(
         eval_printed(
             &mut ctx,
-            "(list (p4-run 'p4-loop-logand 10) (p4-loop-logand 10))"
+            "(list (p4-run 'p4-loop-expt 10) (p4-loop-expt 10))"
         ),
-        "((45 t) 45)"
+        "((10 t) 10)"
     );
     let after_ten = neovm_value::tagged::gc::max_retained_root_batches_for_test();
     assert!(
@@ -242,9 +248,9 @@ fn p4s2_1a_retained_root_batches_stay_bounded_across_ten_and_ten_thousand_ticket
     assert_eq!(
         eval_printed(
             &mut ctx,
-            "(list (p4-run 'p4-loop-logand 10000) (p4-loop-logand 10000))"
+            "(list (p4-run 'p4-loop-expt 10000) (p4-loop-expt 10000))"
         ),
-        "((1273080 t) 1273080)"
+        "((10000 t) 10000)"
     );
     let after_ten_thousand = neovm_value::tagged::gc::max_retained_root_batches_for_test();
     assert!(
@@ -390,6 +396,98 @@ fn p4s2_2_every_admitted_primitive_matches_main_on_an_owner() {
     );
     let out = eval_printed(&mut ctx, &form);
     let expected_count = names.len() * 11;
+    assert_eq!(out, format!("({expected_count} nil)"));
+    ctx.green_teardown();
+}
+
+/// Slice 2 item 2b, headline: the slice-1a body, one `logand` call per
+/// iteration (a World primitive with the numeric split since 2b), runs
+/// owner-locally through the fixnum kernel: no ticket per iteration.
+#[test]
+fn p4s2_2b_logand_body_runs_owner_locally_through_the_fixnum_kernel() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-logand 100000) (p4-loop-logand 100000)
+               (p4-run 'p4-loop-ash 100000) (p4-loop-ash 100000))",
+    );
+    assert_eq!(out, "((12742320 t) 12742320 (624950000 t) 624950000)");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(
+        stats.owner_local_dispatches >= 2 * 10 * 100_000,
+        "{stats:?}"
+    );
+    assert!(stats.escapes <= 2, "{stats:?}");
+    assert!(
+        stats.turn_free_share().is_some_and(|share| share > 0.9999),
+        "{stats:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// Slice 2 item 2b, generated differential: every Primitive row with the
+/// numeric arithmetic split (driven from the inventory) is called on Main
+/// and on an owner with 0 to 3 arguments drawn from fixnums (including both
+/// fixnum extremes and zero), a float, a bignum, a non-number and a marker;
+/// the value or the error data must be equal. Every non-fixnum case is the
+/// builtin under a ticket; every fixnum case is the kernel.
+#[test]
+fn p4s2_2b_every_numeric_split_primitive_matches_main_on_an_owner() {
+    use crate::emacs_core::eval::parallel_exec::fixnum_kernel::IntKernel;
+    use crate::emacs_core::subr::effect_catalog::inventory;
+    use crate::emacs_core::subr::effect_schema::{ArithOperands, CatalogKind, ParallelVariant};
+    let names: Vec<&str> = inventory()
+        .iter()
+        .filter(|entry| {
+            entry.kind == CatalogKind::Primitive
+                && entry.variant == Some(ParallelVariant::Arith(ArithOperands::Numeric))
+        })
+        .map(|entry| entry.name)
+        .collect();
+    assert!(names.len() >= 22, "numeric-split primitives: {names:?}");
+    for name in ["+", "-", "logand", "ash", "mod", "/="] {
+        assert!(names.contains(&name), "{names:?}");
+        assert!(IntKernel::for_name(name).is_some(), "{name} has a kernel");
+    }
+    let mut ctx = with_prelude();
+    let form = format!(
+        r#"(let ((names '({names}))
+              (samples (list 0 7 -3 most-positive-fixnum most-negative-fixnum 2.5 (expt 2 70) 'sym (point-marker)))
+              (bad nil) (count 0))
+          (while names
+            (let ((name (car names)) (argsets (list nil)))
+              (fset 'p4-prim (symbol-function name))
+              (let ((a samples))
+                (while a
+                  (setq argsets (cons (list (car a)) argsets))
+                  (let ((b samples))
+                    (while b
+                      (setq argsets (cons (list (car a) (car b)) argsets))
+                      (setq b (cdr b))))
+                  (setq a (cdr a))))
+              (setq argsets (append argsets (list (list 1 2 3) (list 7 0 2) (list most-positive-fixnum 1 -1) (list 2.5 1 1))))
+              (while argsets
+                (let* ((args (car argsets))
+                       (n (length args))
+                       (caller (cond ((= n 0) 'p4-call-sym0) ((= n 1) 'p4-call-sym1) ((= n 2) 'p4-call-sym2) (t 'p4-call-sym3)))
+                       (on-main (condition-case e (apply caller args) (error (list 'err e))))
+                       (_ (thread-last-error t))
+                       (joined (car (apply #'p4-run caller args)))
+                       (owner-err (thread-last-error t))
+                       (on-owner (if owner-err (list 'err owner-err) joined)))
+                  (setq count (1+ count))
+                  (if (equal on-main on-owner) nil
+                    (setq bad (cons (list name args on-main on-owner) bad))))
+                (setq argsets (cdr argsets))))
+            (setq names (cdr names)))
+          (list count bad))"#,
+        names = names.join(" ")
+    );
+    let out = eval_printed(&mut ctx, &form);
+    // 1 empty + 9 singles + 81 pairs + 4 triples per name.
+    let expected_count = names.len() * 95;
     assert_eq!(out, format!("({expected_count} nil)"));
     ctx.green_teardown();
 }
