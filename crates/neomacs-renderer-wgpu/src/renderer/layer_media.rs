@@ -7,6 +7,9 @@ use neomacs_display_protocol::types::Rect;
 use neomacs_display_protocol::types::VideoId;
 #[cfg(all(feature = "webview", target_os = "linux"))]
 use neomacs_display_protocol::types::WebViewId;
+use neomacs_display_protocol::{
+    DeviceScale, ImageLayoutExtent, ImageRasterExtent, ImageSourceRect,
+};
 
 use super::super::vertex::{GlyphVertex, RectVertex};
 use super::WgpuRenderer;
@@ -156,6 +159,39 @@ pub(super) fn clipped_media_rect(
         v_min: (top - y) / height,
         v_max: (bottom - y) / height,
     })
+}
+
+/// Place an image that was realized for this destination on the device grid.
+/// A source slice, a scaled destination, or a fallback texture from another
+/// scale still uses the requested logical rectangle and normal filtering.
+pub(super) fn inline_image_rect(
+    rect: Rect,
+    source: ImageSourceRect,
+    layout: Option<ImageLayoutExtent>,
+    raster: ImageRasterExtent,
+    scale: DeviceScale,
+) -> Rect {
+    let Some(layout) = layout else {
+        return rect;
+    };
+    let scale = scale.get();
+    if source != ImageSourceRect::FULL
+        || rect.width != layout.width() as f32
+        || rect.height != layout.height() as f32
+        || neomacs_display_protocol::ImageRealization::with_device_scale(1.0, scale)
+            .raster_extent(layout)
+            != raster
+    {
+        return rect;
+    }
+    // Keep the texture's physical extent. Rounding both logical edges could
+    // drop the partial pixel that rasterization deliberately rounded up.
+    Rect::new(
+        (rect.x * scale).round() / scale,
+        (rect.y * scale).round() / scale,
+        raster.width() as f32 / scale,
+        raster.height() as f32 / scale,
+    )
 }
 
 /// Untinted (white) textured quad spanning the full u range and the given
@@ -426,91 +462,36 @@ impl WgpuRenderer {
                     );
                     continue;
                 }
-                let (
-                    draw_x,
-                    draw_y,
-                    clipped_width,
-                    clipped_height,
-                    tex_u_min,
-                    tex_u_max,
-                    tex_v_min,
-                    tex_v_max,
-                ) = if let Some(clip) = &effective_clip {
-                    let mut x0 = *x;
-                    let mut y0 = *y;
-                    let mut w0 = *width;
-                    let mut h0 = *height;
-                    let mut u0 = 0.0_f32;
-                    let mut u1 = 1.0_f32;
-                    let mut v0 = 0.0_f32;
-                    let mut v1 = 1.0_f32;
-                    let left = clip.x;
-                    let right = clip.x + clip.width;
-                    let top = clip.y;
-                    let bottom = clip.y + clip.height;
-                    if x0 < left {
-                        let cut = left - x0;
-                        if cut >= w0 {
-                            continue;
-                        }
-                        x0 = left;
-                        w0 -= cut;
-                        if *width > 0.0 {
-                            u0 += cut / *width;
-                        }
-                    }
-                    if x0 + w0 > right {
-                        let cut = (x0 + w0) - right;
-                        if cut >= w0 {
-                            continue;
-                        }
-                        w0 -= cut;
-                        if *width > 0.0 {
-                            u1 -= cut / *width;
-                        }
-                    }
-                    if y0 < top {
-                        let cut = top - y0;
-                        if cut >= h0 {
-                            continue;
-                        }
-                        y0 = top;
-                        h0 -= cut;
-                        if *height > 0.0 {
-                            v0 += cut / *height;
-                        }
-                    }
-                    if y0 + h0 > bottom {
-                        let cut = (y0 + h0) - bottom;
-                        if cut >= h0 {
-                            continue;
-                        }
-                        h0 -= cut;
-                        if *height > 0.0 {
-                            v1 -= cut / *height;
-                        }
-                    }
-                    (x0, y0, w0, h0, u0, u1, v0, v1)
-                } else {
-                    (*x, *y, *width, *height, 0.0, 1.0, 0.0, 1.0)
-                };
-
-                // Skip if fully clipped
-                if clipped_width <= 0.0 || clipped_height <= 0.0 {
-                    continue;
-                }
-                // Check if image texture is ready
                 let Some(cached) = self.caches.image.get(*image_id) else {
                     continue;
                 };
-                let (tex_u_min, tex_v_min) = source_rect.map_uv(tex_u_min, tex_v_min);
-                let (tex_u_max, tex_v_max) = source_rect.map_uv(tex_u_max, tex_v_max);
+                let draw = inline_image_rect(
+                    Rect::new(*x, *y, *width, *height),
+                    *source_rect,
+                    cached.metadata.as_ref().map(|metadata| metadata.layout),
+                    cached.raster,
+                    ctx.params.device_scale,
+                );
+                let Some(clipped) = clipped_media_rect(
+                    draw.x,
+                    draw.y,
+                    draw.width,
+                    draw.height,
+                    effective_clip.as_ref(),
+                ) else {
+                    continue;
+                };
+                if clipped.draw_width <= 0.0 || clipped.draw_height <= 0.0 {
+                    continue;
+                }
+                let (tex_u_min, tex_v_min) = source_rect.map_uv(clipped.u_min, clipped.v_min);
+                let (tex_u_max, tex_v_max) = source_rect.map_uv(clipped.u_max, clipped.v_max);
                 // A decode that is still arriving has only part of its texture
                 // written; draw that part and no more.
                 let Some((tex_v_max, clipped_height)) =
                     cached
                         .filled
-                        .clip_span(tex_v_min, tex_v_max, clipped_height)
+                        .clip_span(tex_v_min, tex_v_max, clipped.draw_height)
                 else {
                     continue;
                 };
@@ -530,9 +511,9 @@ impl WgpuRenderer {
                 quads.push(MediaQuad {
                     id: *image_id,
                     vertices: textured_quad_vertices_uv(
-                        draw_x,
-                        draw_y,
-                        clipped_width,
+                        clipped.draw_x,
+                        clipped.draw_y,
+                        clipped.draw_width,
                         clipped_height,
                         tex_u_min,
                         tex_u_max,
@@ -804,9 +785,6 @@ impl WgpuRenderer {
     }
 }
 
-#[cfg(all(
-    test,
-    any(feature = "video", all(feature = "webview", target_os = "linux"))
-))]
+#[cfg(test)]
 #[path = "layer_media/tests/layer_media_test.rs"]
 mod tests;
