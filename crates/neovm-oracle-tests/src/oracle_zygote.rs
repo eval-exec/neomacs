@@ -18,6 +18,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use neomacs_test_env::PinnedCommand;
+use strum::{EnumCount, IntoStaticStr};
 
 use crate::common::oracle_sandbox::OracleSandbox;
 
@@ -27,32 +28,31 @@ use crate::common::oracle_sandbox::OracleSandbox;
 /// `(program, run_id, profile)` so heavy libraries are loaded once per test
 /// run and shared across forked children via OS Copy-on-Write with full
 /// process isolation.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, IntoStaticStr, EnumCount)]
 pub(crate) enum ZygoteProfile {
     /// Vanilla `neomacs.pdump` with no extra libraries preloaded.
     #[default]
-    Base,
+    #[strum(serialize = "base")]
+    Base = 0,
     /// Pre-warmed with `(with-temp-buffer (org-mode))` (including all
     /// `org-load-modules-maybe` modules) so Org-mode oracle forms skip the
     /// ~300–700 ms per-test Org load while keeping full `fork()` isolation.
-    OrgMode,
+    #[strum(serialize = "org")]
+    OrgMode = 1,
 }
+
+const _: () = assert!(ZygoteProfile::COUNT <= u8::BITS as usize);
 
 impl ZygoteProfile {
     /// Short ASCII tag embedded in the managed Unix socket filename.
-    pub(crate) const fn socket_tag(self) -> &'static str {
-        match self {
-            Self::Base => "base",
-            Self::OrgMode => "org",
-        }
+    pub(crate) fn socket_tag(self) -> &'static str {
+        self.into()
     }
 
     /// Bit index in the per-process unavailability latch mask.
     const fn unavailable_bit(self) -> u8 {
-        match self {
-            Self::Base => 1 << 0,
-            Self::OrgMode => 1 << 1,
-        }
+        1u8 << (self as u8)
     }
 
     /// Optional Elisp form evaluated once in the zygote parent before `fork()`.
