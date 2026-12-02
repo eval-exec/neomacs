@@ -893,18 +893,26 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                         (setq load-path (append (nreverse extra-load-path) load-path))))
                     (dolist (file load-files)
                       (load file nil t nil t))
-                    ;; A pre-warmed Org zygote deletes its parent-owned
-                    ;; `org-persist-directory` before `fork()` so concurrent
-                    ;; children never share a cache directory. Recreate a
-                    ;; private per-child directory inside this child's sandbox
-                    ;; TMPDIR when `org-persist` is already loaded.
-                    (when (and (featurep 'org-persist)
-                               (boundp 'org-persist--disable-when-emacs-Q)
-                               org-persist--disable-when-emacs-Q
-                               (not user-init-file)
-                               (or (not (stringp org-persist-directory))
-                                   (not (file-directory-p org-persist-directory))))
-                      (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                    ;; A pre-warmed Org zygote inherits preloaded Org state from
+                    ;; its parent. Refresh per-child paths derived from `TMPDIR`
+                    ;; and `HOME` (`org-persist-directory`, `org-id-locations-file`)
+                    ;; inside this child's own sandbox before evaluating the form.
+                    (when (featurep 'org)
+                      (let ((sandbox-tmpdir (getenv "TMPDIR")))
+                        (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
+                          (setq temporary-file-directory
+                                (file-name-as-directory sandbox-tmpdir))))
+                      (when (and (featurep 'org-persist)
+                                 (boundp 'org-persist--disable-when-emacs-Q)
+                                 org-persist--disable-when-emacs-Q
+                                 (not user-init-file)
+                                 (or (not (stringp org-persist-directory))
+                                     (not (file-directory-p org-persist-directory))))
+                        (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                      (when (and (featurep 'org-id)
+                                 (boundp 'org-id-locations-file))
+                        (setq org-id-locations-file
+                              (locate-user-emacs-file ".org-id-locations"))))
                     (with-current-buffer source-buf
                       (insert-file-contents form-file)
                       (goto-char (point-min)))
@@ -964,13 +972,22 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                           (setq load-path (append (nreverse extra-load-path) load-path))))
                       (dolist (file load-files)
                         (load file nil t nil t))
-                      (when (and (featurep 'org-persist)
-                                 (boundp 'org-persist--disable-when-emacs-Q)
-                                 org-persist--disable-when-emacs-Q
-                                 (not user-init-file)
-                                 (or (not (stringp org-persist-directory))
-                                     (not (file-directory-p org-persist-directory))))
-                        (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                      (when (featurep 'org)
+                        (let ((sandbox-tmpdir (getenv "TMPDIR")))
+                          (when (and sandbox-tmpdir (> (length sandbox-tmpdir) 0))
+                            (setq temporary-file-directory
+                                  (file-name-as-directory sandbox-tmpdir))))
+                        (when (and (featurep 'org-persist)
+                                   (boundp 'org-persist--disable-when-emacs-Q)
+                                   org-persist--disable-when-emacs-Q
+                                   (not user-init-file)
+                                   (or (not (stringp org-persist-directory))
+                                       (not (file-directory-p org-persist-directory))))
+                          (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
+                        (when (and (featurep 'org-id)
+                                   (boundp 'org-id-locations-file))
+                          (setq org-id-locations-file
+                                (locate-user-emacs-file ".org-id-locations"))))
                       (with-current-buffer source-buf
                         (insert-file-contents form-file)
                         (goto-char (point-min)))
