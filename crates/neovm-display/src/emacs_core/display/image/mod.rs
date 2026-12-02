@@ -1969,7 +1969,7 @@ impl ImageContextExt for Context {
     }
 }
 
-fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>) {
+pub(super) fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>) {
     if diagnostics.is_empty() {
         return;
     }

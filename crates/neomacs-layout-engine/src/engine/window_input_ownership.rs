@@ -142,6 +142,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
         .as_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
+    params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
     let params = &params;
 
     if matches!(
@@ -293,6 +294,7 @@ pub(super) fn resolve_window_display_source_params(
         .as_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
+    params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
 
     if matches!(
         purpose,

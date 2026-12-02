@@ -195,6 +195,7 @@ impl WindowParams {
             default_bg: self.default_bg,
             frame_foreground: self.frame_foreground,
             frame_background: self.frame_background,
+            resolve_images_sync: self.resolve_images_sync,
         }
     }
 }
@@ -206,6 +207,18 @@ impl SharedImageCatalog {
     #[must_use]
     pub fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
         self.0.lookup(request, limit)
+    }
+
+    /// Synchronous metadata/geometry resolution for explicit Lisp layout
+    /// queries (`window-text-pixel-size`, `string-pixel-width`, `posn-at-point`).
+    /// Live redisplay must never call this.
+    #[must_use]
+    pub fn resolve_sync(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
+        self.0.resolve_sync(request, limit)
     }
 }
 
@@ -388,6 +401,16 @@ pub struct WindowParams {
     /// `(space :width/:align-to …)` expressions before layout arithmetic runs.
     /// `None` on frames without a catalog — GNU's `FRAME_WINDOW_P` guard.
     pub space_image_catalog: Option<SharedImageCatalog>,
+    /// Whether this layout pass serves an explicit synchronous Lisp query
+    /// (`window-text-pixel-size`, `string-pixel-width`, `posn-at-point`,
+    /// `window-end`, `vertical-motion`) rather than live redisplay.
+    ///
+    /// Synchronous queries resolve cold `Pending` images through
+    /// `DisplayHost::resolve_image_sync` (matching GNU `lookup_image`,
+    /// `src/xdisp.c:32444`), because Lisp immediately consumes and may cache
+    /// the returned pixel extent without waiting for an async redraw.
+    /// Live redisplay leaves this `false` so frame presentation never blocks.
+    pub resolve_images_sync: bool,
     /// Font ascent
     pub font_ascent: f32,
 

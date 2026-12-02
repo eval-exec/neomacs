@@ -480,6 +480,7 @@ fn resolve_display_replacement_returns_direct_xwidget_media() {
         None,
         0,
         0,
+        false,
     );
 
     assert_eq!(resolved, Some(ResolvedDisplayReplacement::Media(media)));
@@ -500,6 +501,7 @@ fn resolve_display_replacement_uses_media_placeholder_without_host() {
         None,
         0,
         0,
+        false,
     );
 
     assert_eq!(
@@ -729,4 +731,122 @@ fn alternating_rich_buffer_face_spans_avoid_nested_captures_and_preserve_mutatio
         lookups_before + 1,
         "mutated alternating plist must invalidate its observed entry and retry structural lookup"
     );
+}
+
+#[test]
+fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
+    use neomacs_display_protocol::{
+        ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
+        ImageMaskKind, ImageReportedExtent,
+    };
+    use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
+    use neovm_core::emacs_core::image_catalog::{
+        ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, ImageSyncResolution,
+        PendingImage, ReadyImage, ResolvedImageMetadata,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ColdPendingImageHost {
+        sync_calls: AtomicUsize,
+    }
+
+    impl DisplayHost for ColdPendingImageHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+            Some(self)
+        }
+
+        fn resolve_image_sync(
+            &self,
+            _request: ImageResolveRequest,
+            _limit: ImageSizeLimit,
+        ) -> ImageSyncResolution {
+            self.sync_calls.fetch_add(1, Ordering::Relaxed);
+            let load = ImageLoadToken::new(
+                ImageId::new(17),
+                ImageLoadAttempt::new(1).expect("nonzero test attempt"),
+            );
+            let extent = ImageLayoutExtent::new(17, 17);
+            ImageSyncResolution::Ready(ReadyImage {
+                load,
+                metadata: ResolvedImageMetadata {
+                    layout: extent,
+                    reported: ImageReportedExtent::new(17, 17),
+                    background: 0,
+                    background_transparent: true,
+                    mask: ImageMaskKind::None,
+                    embedded: ImageEmbeddedMetadata::EMPTY,
+                },
+            })
+        }
+    }
+
+    impl ImageCatalog for ColdPendingImageHost {
+        fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+            let load = ImageLoadToken::new(
+                ImageId::new(17),
+                ImageLoadAttempt::new(1).expect("nonzero test attempt"),
+            );
+            ImageLookup::Pending(PendingImage::new(load, ImageLayoutExtent::new(1, 1)))
+        }
+    }
+
+    let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let table = FaceTable::new();
+    let face_resolver = test_face_resolver(&table);
+    let host = ColdPendingImageHost {
+        sync_calls: AtomicUsize::new(0),
+    };
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::symbol(":type"),
+        Value::symbol("svg"),
+        Value::symbol(":data"),
+        Value::string("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"17\" height=\"17\"/>"),
+    ]);
+    let fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0);
+
+    // Live redisplay (`resolve_images_sync = false`) must stay nonblocking and
+    // never call `resolve_image_sync`.
+    let live = resolve_display_property_media(
+        &spec,
+        Some(&host),
+        face_resolver.default_face(),
+        fallback,
+        ImageScaleEnvironment::default(),
+        None,
+        0,
+        0,
+        false,
+    )
+    .expect("live image replacement");
+    assert_eq!(host.sync_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(live.width, 1.0);
+    assert_eq!(live.height, 1.0);
+
+    // Synchronous layout query (`resolve_images_sync = true`, e.g.
+    // `window-text-pixel-size` / `string-pixel-width`) must resolve cold
+    // Pending images synchronously to match GNU `lookup_image` (src/xdisp.c:32444).
+    let sync = resolve_display_property_media(
+        &spec,
+        Some(&host),
+        face_resolver.default_face(),
+        fallback,
+        ImageScaleEnvironment::default(),
+        None,
+        0,
+        0,
+        true,
+    )
+    .expect("sync image replacement");
+    assert_eq!(host.sync_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(sync.width, 17.0);
+    assert_eq!(sync.height, 17.0);
 }

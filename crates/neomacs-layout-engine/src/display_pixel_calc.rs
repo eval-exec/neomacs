@@ -164,6 +164,10 @@ pub struct PixelCalcImageInputs {
     /// `gif_load` for borders outside frame 0 and transparent pixels when
     /// `:background` is omitted (src/image.c:10092-10118).
     pub frame_background: u32,
+    /// When `true` (synchronous Lisp measurement queries), resolve cold
+    /// `Pending` image operands via `catalog.resolve_sync`. Live redisplay
+    /// keeps this `false` so presentation never blocks on decoding.
+    pub resolve_images_sync: bool,
 }
 
 fn collect_space_image_operands(
@@ -188,9 +192,34 @@ fn collect_space_image_operands(
         && let Some(catalog) = inputs.catalog.as_ref()
     {
         let request = layout.into_resolve_request(inputs.scale, inputs.dimensions);
-        let placement = catalog
-            .lookup(request, inputs.scale.size_limit())
-            .placement();
+        let limit = inputs.scale.size_limit();
+        let lookup = if inputs.resolve_images_sync {
+            let lookup = catalog.lookup(request.clone(), limit);
+            if matches!(
+                lookup,
+                neovm_core::emacs_core::image_catalog::ImageLookup::Pending(_)
+            ) {
+                match catalog.resolve_sync(request, limit) {
+                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(ready) => {
+                        neovm_core::emacs_core::image_catalog::ImageLookup::Ready(ready)
+                    }
+                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
+                        failed,
+                    ) => neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed),
+                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut {
+                        ..
+                    }
+                    | neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported => {
+                        lookup
+                    }
+                }
+            } else {
+                lookup
+            }
+        } else {
+            catalog.lookup(request, limit)
+        };
+        let placement = lookup.placement();
         sizes.insert(
             *value,
             f64::from(placement.width().max(1)),

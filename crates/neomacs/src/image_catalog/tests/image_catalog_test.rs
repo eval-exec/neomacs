@@ -801,13 +801,20 @@ fn public_catalog_invalidation_retires_cpu_metadata_before_gpu_admission() {
     );
 
     // Production callers use the ImageCatalog trait object. CPU completion
-    // must not pretend that its decoded pixels are already GPU-resident.
+    // must not pretend that its decoded pixels are already GPU-resident, but
+    // it must publish the resolved layout geometry into the Pending slot so
+    // subsequent lookups observe 100x200 instead of the 1x1 placeholder.
     let public: &dyn ImageCatalog = &catalog;
     let ImageLookup::Pending(old) = public.lookup(request.clone(), ImageSizeLimit::UNLIMITED)
     else {
         panic!("ordinary lookup must remain pending before GPU admission");
     };
     assert_eq!(old.load(), queried.load);
+    assert_eq!(
+        old.placement().dimensions(),
+        (100, 200),
+        "resolve_sync must publish decoded layout geometry to the pending lookup"
+    );
     assert_eq!(
         public.invalidate(ImageInvalidation::Dependency(request.source.clone())),
         ImageInvalidationResult::Changed,

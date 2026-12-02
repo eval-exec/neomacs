@@ -557,6 +557,19 @@ pub trait ImageCatalog {
     /// bound it loads under.
     fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup;
 
+    /// Synchronous metadata/geometry resolution for explicit Lisp layout
+    /// measurement queries (`window-text-pixel-size`, `string-pixel-width`,
+    /// `posn-at-point`, etc.) that embed `(image …)` inside `(space …)` specs.
+    /// Live redisplay must never call this; it must stay on nonblocking
+    /// [`Self::lookup`].
+    fn resolve_sync(
+        &self,
+        _request: ImageResolveRequest,
+        _limit: ImageSizeLimit,
+    ) -> ImageSyncResolution {
+        ImageSyncResolution::Unsupported
+    }
+
     /// Apply one explicitly typed cache operation. The next matching lookup
     /// must allocate a fresh renderer identity and decode again. Hosts without
     /// an image cache may keep the default no-op.

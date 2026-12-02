@@ -84,6 +84,39 @@ impl ImageCatalog for ExplicitExtentImageHost {
     }
 }
 
+/// Fixed 32×24 image host for tests that run both live redisplay and
+/// synchronous `WindowLayoutQueryEngine` queries (`assert_layout_mutation_with_host`),
+/// where synchronous queries legitimately probe `resolve_image_sync` and fall
+/// back to the pending placement when unsupported.
+struct FixedPendingImageHost;
+
+impl DisplayHost for FixedPendingImageHost {
+    fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+        Some(self)
+    }
+
+    fn image_catalog_shared(&self) -> Option<std::rc::Rc<dyn ImageCatalog>> {
+        Some(std::rc::Rc::new(Self))
+    }
+}
+
+impl ImageCatalog for FixedPendingImageHost {
+    fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+        ImageLookup::Pending(PendingImage::new(
+            test_image_load(77),
+            neomacs_display_protocol::ImageLayoutExtent::new(32, 24),
+        ))
+    }
+}
+
 fn assert_prefix_mutation_invalidates_geometry(variable: &str, mutation: &str) {
     assert_prefix_spec_mutation_invalidates_geometry(variable, r#"(copy-sequence "  ")"#, mutation);
 }
@@ -441,7 +474,7 @@ fn retained_geometry_tracks_prefix_image_vertical_margin() {
             ),
             "(setcdr image-margin 10)",
             true,
-            Some(Box::new(RecordingImageDisplayHost::default())),
+            Some(Box::new(FixedPendingImageHost)),
         );
     }
 }
@@ -516,7 +549,7 @@ fn retained_geometry_rejects_mutated_prefix_image_margin() {
                line-prefix)"##,
         "(setcar image-margin 20)",
         true,
-        Some(Box::new(RecordingImageDisplayHost::default())),
+        Some(Box::new(FixedPendingImageHost)),
     );
 }
 
@@ -530,7 +563,7 @@ fn retained_geometry_rejects_mutated_wrap_prefix_image_margin() {
                wrap-prefix)"##,
         "(setcar image-margin 10)",
         true,
-        Some(Box::new(RecordingImageDisplayHost::default())),
+        Some(Box::new(FixedPendingImageHost)),
     );
 }
 
@@ -545,7 +578,7 @@ fn retained_geometry_rejects_mutation_late_in_long_image_spec() {
              (put-text-property 0 1 'display (cons 'image image-properties) line-prefix)"##,
         "(setcar image-margin 20)",
         true,
-        Some(Box::new(RecordingImageDisplayHost::default())),
+        Some(Box::new(FixedPendingImageHost)),
     );
 }
 

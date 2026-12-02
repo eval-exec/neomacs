@@ -645,6 +645,7 @@ impl BufferSourceWalkSetup {
             font_metrics,
             DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
             FrameFaces::new(face_resolver).for_window(buffer),
+            params.resolve_images_sync,
         );
         let post_loop = self.render_body_and_tail(
             &mut BufferSourceWalkRenderState::new(

@@ -468,13 +468,15 @@ impl<'emit> BufferSourceOutputState<'emit> {
         font_metrics: &'output mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
         faces: WindowFaces<'output, FS>,
+        resolve_images_sync: bool,
     ) -> TextRowSourceRenderState<'output, FS> {
         TextRowSourceRenderState::from_output_render(
             TextRowOutputRenderState::from_parts(
                 self.output.reborrow(),
                 output_emitter,
                 self.evaluator,
-            ),
+            )
+            .with_resolve_images_sync(resolve_images_sync),
             font_metrics,
             measurement_mode,
             faces,

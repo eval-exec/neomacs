@@ -390,6 +390,7 @@ impl DisplayCurrentRowMutation for SetRowFringeBitmapMutation {
 
 pub(crate) struct TextRowOutputRenderState<'a> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+    resolve_images_sync: bool,
     output: TextWindowOutputTarget<'a>,
     output_emitter: &'a mut WindowOutputEmitter,
     evaluator: &'a mut Context,
@@ -401,6 +402,7 @@ struct DisplayRowCurrentTextSourceState<
     FS: crate::neovm_bridge::FaceServices = crate::neovm_bridge::FaceResolver,
 > {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+    resolve_images_sync: bool,
     row_output: DisplayRowCurrentRowOutput<'emit>,
     evaluator: &'emit mut Context,
     font_metrics: &'emit mut Option<FontMetricsService>,
@@ -415,6 +417,7 @@ struct DisplayRowCurrentSourceFragmentRenderState<
     FS: crate::neovm_bridge::FaceServices = crate::neovm_bridge::FaceResolver,
 > {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+    resolve_images_sync: bool,
     row_output: DisplayRowCurrentRowOutput<'emit>,
     font_metrics: &'emit mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
@@ -550,9 +553,11 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         face_resolver: &'face FS,
         face_ids: &'emit mut FrameFaceAttempt,
         automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+        resolve_images_sync: bool,
     ) -> Self {
         Self {
             automatic_composition,
+            resolve_images_sync,
             row_output,
             evaluator,
             font_metrics,
@@ -608,7 +613,8 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
                 string_roots,
             )
             .with_face_realizer(realizer)
-            .with_automatic_composition(self.automatic_composition),
+            .with_automatic_composition(self.automatic_composition)
+            .with_resolve_images_sync(self.resolve_images_sync),
             render_policy,
         };
         let (result, row_height_px, row_ascent_px) =
@@ -668,7 +674,8 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
                 string_roots,
             )
             .with_face_realizer(realizer)
-            .with_automatic_composition(self.automatic_composition),
+            .with_automatic_composition(self.automatic_composition)
+            .with_resolve_images_sync(self.resolve_images_sync),
             render_policy,
         };
         let (result, row_height_px, row_ascent_px) = self
@@ -693,9 +700,11 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         evaluator: &'emit mut Context,
         face_ids: &'emit mut FrameFaceAttempt,
         automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+        resolve_images_sync: bool,
     ) -> Self {
         Self {
             automatic_composition,
+            resolve_images_sync,
             row_output,
             font_metrics,
             measurement_mode,
@@ -739,7 +748,8 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
             string_roots,
         )
         .with_face_realizer(realizer)
-        .with_automatic_composition(self.automatic_composition);
+        .with_automatic_composition(self.automatic_composition)
+        .with_resolve_images_sync(self.resolve_images_sync);
         let result = self.row_output.apply_current_row_mutation(
             DisplayRowNaturalSourceFragmentMutation {
                 request,
@@ -814,15 +824,22 @@ impl<'a> TextRowOutputRenderState<'a> {
         );
         Self {
             automatic_composition,
+            resolve_images_sync: false,
             output,
             output_emitter,
             evaluator,
         }
     }
 
+    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
+        self.resolve_images_sync = enabled;
+        self
+    }
+
     pub(crate) fn reborrow(&mut self) -> TextRowOutputRenderState<'_> {
         TextRowOutputRenderState {
             automatic_composition: self.automatic_composition,
+            resolve_images_sync: self.resolve_images_sync,
             output: self.output.reborrow(),
             output_emitter: self.output_emitter,
             evaluator: self.evaluator,
@@ -930,6 +947,7 @@ impl<'a> TextRowOutputRenderState<'a> {
     ) -> TextRowSourceMeasureState<'emit> {
         TextRowSourceMeasureState {
             automatic_composition: self.automatic_composition,
+            resolve_images_sync: self.resolve_images_sync,
             row_output: self.output.current_row_output(),
             evaluator: self.evaluator,
             font_metrics,
@@ -953,6 +971,7 @@ impl<'a> TextRowOutputRenderState<'a> {
             face_resolver,
             face_ids,
             self.automatic_composition,
+            self.resolve_images_sync,
         )
     }
 
@@ -971,6 +990,7 @@ impl<'a> TextRowOutputRenderState<'a> {
             self.evaluator,
             face_ids,
             self.automatic_composition,
+            self.resolve_images_sync,
         )
     }
 
@@ -2164,6 +2184,7 @@ fn current_text_render_state<'emit, FS: crate::neovm_bridge::FaceServices>(
 
 pub(crate) struct TextRowSourceMeasureState<'a> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
+    resolve_images_sync: bool,
     row_output: DisplayRowCurrentRowOutput<'a>,
     evaluator: &'a mut Context,
     font_metrics: &'a mut Option<FontMetricsService>,
@@ -2181,6 +2202,7 @@ impl<'a> TextRowSourceMeasureState<'a> {
     ) -> Self {
         Self {
             automatic_composition: crate::neovm_bridge::current_string_composition_rules(evaluator),
+            resolve_images_sync: false,
             row_output,
             evaluator,
             font_metrics,
@@ -2226,7 +2248,8 @@ impl<'a> TextRowSourceMeasureState<'a> {
                     self.evaluator.owned_root_retainer(),
                 ),
             )
-            .with_automatic_composition(self.automatic_composition),
+            .with_automatic_composition(self.automatic_composition)
+            .with_resolve_images_sync(self.resolve_images_sync),
             render_policy: &mut policy,
         };
         let (result, row_height_px, row_ascent_px) = mutation.apply(&mut row)?;
@@ -2277,6 +2300,7 @@ fn current_text_measure_state<'emit>(
         state.face_resolver,
         face_ids,
         state.automatic_composition,
+        state.resolve_images_sync,
     )
 }
 

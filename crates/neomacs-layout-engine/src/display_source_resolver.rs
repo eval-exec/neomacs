@@ -123,6 +123,7 @@ pub(crate) struct DisplaySourceResolveParams<'a> {
     face_basis: DisplaySourceFaceBasis<'a>,
     display_host: Option<&'a dyn DisplayHost>,
     image_scale_environment: ImageScaleEnvironment,
+    resolve_images_sync: bool,
 }
 
 impl<'a> DisplaySourceResolveParams<'a> {
@@ -133,6 +134,12 @@ impl<'a> DisplaySourceResolveParams<'a> {
         self.automatic_composition = rules;
         self
     }
+
+    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
+        self.resolve_images_sync = enabled;
+        self
+    }
+
     pub(crate) fn new(
         face_basis: DisplaySourceFaceBasis<'a>,
         display_host: Option<&'a dyn DisplayHost>,
@@ -143,6 +150,7 @@ impl<'a> DisplaySourceResolveParams<'a> {
             face_basis,
             display_host,
             image_scale_environment,
+            resolve_images_sync: false,
         }
     }
 
@@ -156,6 +164,10 @@ impl<'a> DisplaySourceResolveParams<'a> {
 
     fn image_scale_environment(self) -> ImageScaleEnvironment {
         self.image_scale_environment
+    }
+
+    fn resolve_images_sync(self) -> bool {
+        self.resolve_images_sync
     }
 }
 
@@ -506,6 +518,7 @@ pub(crate) fn resolve_display_replacement(
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
+    resolve_images_sync: bool,
 ) -> Option<ResolvedDisplayReplacement> {
     if let Some(media) = replacement.direct_replacement() {
         return Some(resolved_media_replacement(media));
@@ -520,6 +533,7 @@ pub(crate) fn resolve_display_replacement(
         image_slice,
         frame_foreground,
         frame_background,
+        resolve_images_sync,
     )
     .filter(|media| replacement.accepts_media_replacement(media))
     {
@@ -543,6 +557,7 @@ impl DisplayReplacementMediaSourceItem {
         image_slice: Option<DisplayImageSliceSpec>,
         frame_foreground: u32,
         frame_background: u32,
+        resolve_images_sync: bool,
     ) -> Option<DisplayReplacementMediaSourceResolution> {
         match resolve_display_replacement(
             display_prop,
@@ -554,6 +569,7 @@ impl DisplayReplacementMediaSourceItem {
             image_slice,
             frame_foreground,
             frame_background,
+            resolve_images_sync,
         )? {
             ResolvedDisplayReplacement::Media(media) => {
                 Some(DisplayReplacementMediaSourceResolution::Media(Self::new(
@@ -647,6 +663,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                         *image_slice,
                         self.params.frame_foreground,
                         self.params.frame_background,
+                        self.params.resolve_images_sync,
                     )?;
                     let kind = match resolution {
                         DisplayReplacementMediaSourceResolution::Media(item) => {
@@ -693,6 +710,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     display_property.image_slice(),
                     self.params.frame_foreground,
                     self.params.frame_background,
+                    self.params.resolve_images_sync,
                 )?;
                 DisplayPropertyReplacementSourceInputs::empty().with_media(media)
             }
@@ -1150,6 +1168,7 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
             image_slice,
             frame_foreground,
             frame_background,
+            self.params.resolve_images_sync(),
         )
     }
 }
@@ -1216,6 +1235,7 @@ pub(crate) struct DisplayMediaResolveParams<'a> {
     pub(crate) image_scale_environment: ImageScaleEnvironment,
     pub(crate) image_dimension_environment: DisplayImageDimensionEnvironment,
     pub(crate) image_slice: Option<DisplayImageSliceSpec>,
+    pub(crate) resolve_images_sync: bool,
 }
 
 pub(crate) fn resolve_display_media_property(
@@ -1245,10 +1265,30 @@ fn resolve_image_display_property(
         params.image_scale_environment,
         params.image_dimension_environment,
     );
-    let lookup = params
-        .display_host
-        .image_catalog()?
-        .lookup(request, params.image_scale_environment.size_limit());
+    let limit = params.image_scale_environment.size_limit();
+    let catalog = params.display_host.image_catalog()?;
+    let lookup = if params.resolve_images_sync {
+        let lookup = catalog.lookup(request.clone(), limit);
+        if matches!(
+            lookup,
+            neovm_core::emacs_core::image_catalog::ImageLookup::Pending(_)
+        ) {
+            match params.display_host.resolve_image_sync(request, limit) {
+                neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(ready) => {
+                    neovm_core::emacs_core::image_catalog::ImageLookup::Ready(ready)
+                }
+                neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(failed) => {
+                    neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed)
+                }
+                neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut { .. }
+                | neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported => lookup,
+            }
+        } else {
+            lookup
+        }
+    } else {
+        catalog.lookup(request, limit)
+    };
     let (
         image_id,
         full_width,
@@ -1486,6 +1526,7 @@ pub(crate) fn resolve_display_property_media(
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
+    resolve_images_sync: bool,
 ) -> Option<DisplayMediaReplacement> {
     let face_metrics = display_media_face_metrics(resolved_face, fallback_metrics);
     let font_size = if resolved_face.font_size.is_finite() && resolved_face.font_size > 0.0 {
@@ -1509,6 +1550,7 @@ pub(crate) fn resolve_display_property_media(
                 face_metrics.char_width(),
             ),
             image_slice,
+            resolve_images_sync,
         },
     )?;
     let box_expansion = if resolved_face.box_type != 0 {

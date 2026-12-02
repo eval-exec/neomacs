@@ -929,6 +929,7 @@ pub(crate) struct DisplayRowRenderContext<'a, 'ids> {
     face_ids: &'ids mut FrameFaceAttempt,
     face_realizer: Option<&'a dyn Fn(&mut ResolvedFace)>,
     root_scope: StringSourceRootScope,
+    resolve_images_sync: bool,
 }
 
 impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
@@ -939,6 +940,12 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
         self.automatic_composition = rules;
         self
     }
+
+    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
+        self.resolve_images_sync = enabled;
+        self
+    }
+
     pub(crate) fn new(
         face_resolver: &'a FaceResolver,
         display_host: Option<&'a dyn DisplayHost>,
@@ -952,6 +959,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             face_ids,
             face_realizer: None,
             root_scope,
+            resolve_images_sync: false,
         }
     }
 
@@ -980,6 +988,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             image_scale_environment,
         )
         .with_automatic_composition(self.automatic_composition)
+        .with_resolve_images_sync(self.resolve_images_sync)
     }
 
     fn face_ids(&mut self) -> &mut FrameFaceAttempt {
@@ -1011,6 +1020,11 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.context = self.context.with_automatic_composition(rules);
+        self
+    }
+
+    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
+        self.context = self.context.with_resolve_images_sync(enabled);
         self
     }
     pub(crate) fn new(
@@ -1227,6 +1241,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     // resolution beside it (issue #556).
                     frame_foreground: context.face_resolver.default_face().fg,
                     frame_background: context.face_resolver.default_face().bg,
+                    resolve_images_sync: context.resolve_images_sync,
                 });
         let mut row_layout = geometry.to_layout(
             role,

@@ -11774,6 +11774,7 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
+        resolve_images_sync: false,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -12144,6 +12145,7 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         None,
         0,
         0,
+        false,
     )
     .expect("direct media replacement");
 
@@ -12173,6 +12175,7 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         None,
         0,
         0,
+        false,
     )
     .expect("image placeholder");
 

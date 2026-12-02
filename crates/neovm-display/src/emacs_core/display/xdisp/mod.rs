@@ -3448,11 +3448,29 @@ fn image_element_extent(
         ) else {
             return Ok(None);
         };
-        let Some(Some(lookup)) =
-            eval.image_host_lookup_catalog(request, environment.size_limit())?
-        else {
+        let limit = environment.size_limit();
+        let Some(Some(mut lookup)) = eval.image_host_lookup_catalog(request.clone(), limit)? else {
             return Ok(None);
         };
+        // `image_element_extent` serves synchronous measurement queries
+        // (`window-text-pixel-size` / `string-pixel-width`). When the catalog
+        // only has a cold Pending placeholder, resolve metadata synchronously
+        // to match GNU's `lookup_image` (`src/xdisp.c:32444`).
+        if matches!(lookup, super::image_catalog::ImageLookup::Pending(_))
+            && let Some((resolved, diagnostics)) = eval.image_host_resolve_sync(request, limit)?
+        {
+            super::image::log_image_diagnostics(eval, diagnostics);
+            match resolved {
+                super::image_catalog::ImageSyncResolution::Ready(ready) => {
+                    lookup = super::image_catalog::ImageLookup::Ready(ready);
+                }
+                super::image_catalog::ImageSyncResolution::LoadFailed(failed) => {
+                    lookup = super::image_catalog::ImageLookup::Failed(failed);
+                }
+                super::image_catalog::ImageSyncResolution::TimedOut { .. }
+                | super::image_catalog::ImageSyncResolution::Unsupported => {}
+            }
+        }
 
         if let super::image_catalog::ImageLookup::Failed(failed) = lookup {
             // GNU `lookup_image` (`src/image.c:3573-3614`) sets width/height to the

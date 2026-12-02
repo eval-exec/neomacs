@@ -2568,6 +2568,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         // Filled in by `resolve_window_display_source_params`, the one place
         // every window's params pass through that also holds the evaluator.
         space_image_catalog: None,
+        resolve_images_sync: false,
         window_id: win_id.0 as i64,
         buffer_id: buffer.id().0,
         bounds: display_bounds,

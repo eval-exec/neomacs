@@ -390,21 +390,34 @@ impl AsyncImageCatalog {
         };
         // CPU decoding answers Lisp metadata queries independently of texture
         // upload. Leave Ready residency pending until the renderer's normal
-        // completion event reconciles it; a Failed load will never gain a GPU
-        // texture, so publish Failed immediately so redisplay and measurement
-        // observe GNU's failed geometry right away.
+        // completion event reconciles it, but publish the resolved layout
+        // geometry into the Pending slot and geometry cache so any subsequent
+        // nonblocking lookup observes the true decoded extent rather than the
+        // 1x1 placeholder. A Failed load will never gain a GPU texture, so
+        // publish Failed immediately so redisplay and measurement observe
+        // GNU's failed geometry right away.
         match terminal {
-            Ok(metadata) => ImageSyncResolution::Ready(ReadyImage {
-                load: pending.load(),
-                metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
-                    layout: metadata.layout,
-                    reported: metadata.reported,
-                    background: metadata.background,
-                    background_transparent: metadata.background_transparent,
-                    mask: metadata.mask,
-                    embedded: metadata.embedded,
-                },
-            }),
+            Ok(metadata) => {
+                let (classified_key, _) = self.classify_request(lookup_key);
+                if let Some(entry) = self.entries.borrow_mut().get_mut(&classified_key)
+                    && let CatalogEntry::Pending(current) = entry
+                    && current.load() == pending.load()
+                {
+                    *current = PendingImage::new(current.load(), metadata.layout);
+                }
+                self.remember_geometry(&classified_key, metadata.layout);
+                ImageSyncResolution::Ready(ReadyImage {
+                    load: pending.load(),
+                    metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
+                        layout: metadata.layout,
+                        reported: metadata.reported,
+                        background: metadata.background,
+                        background_transparent: metadata.background_transparent,
+                        mask: metadata.mask,
+                        embedded: metadata.embedded,
+                    },
+                })
+            }
             Err(failure) => {
                 let failed =
                     pending.failed_with(failure.diagnostic, failed_extent, failure.embedded);
@@ -837,6 +850,14 @@ impl ImageCatalog for AsyncImageCatalog {
             self.record_failure(failed);
         }
         lookup
+    }
+
+    fn resolve_sync(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> ImageSyncResolution {
+        AsyncImageCatalog::resolve_sync(self, request, limit)
     }
 
     fn take_pending_diagnostics(&self) -> Vec<String> {
