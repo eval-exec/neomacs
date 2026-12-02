@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 #[path = "oracle_sandbox.rs"]
 pub(crate) mod oracle_sandbox;
 #[path = "oracle_zygote.rs"]
-mod oracle_zygote;
+pub(crate) mod oracle_zygote;
 
 use oracle_sandbox::{OracleSandbox, ResultNormalization};
 
@@ -893,6 +893,18 @@ const EVAL_PROGRAM_WITH_NORMALIZER: &str = r#"(condition-case err
                         (setq load-path (append (nreverse extra-load-path) load-path))))
                     (dolist (file load-files)
                       (load file nil t nil t))
+                    ;; A pre-warmed Org zygote deletes its parent-owned
+                    ;; `org-persist-directory` before `fork()` so concurrent
+                    ;; children never share a cache directory. Recreate a
+                    ;; private per-child directory inside this child's sandbox
+                    ;; TMPDIR when `org-persist` is already loaded.
+                    (when (and (featurep 'org-persist)
+                               (boundp 'org-persist--disable-when-emacs-Q)
+                               org-persist--disable-when-emacs-Q
+                               (not user-init-file)
+                               (or (not (stringp org-persist-directory))
+                                   (not (file-directory-p org-persist-directory))))
+                      (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
                     (with-current-buffer source-buf
                       (insert-file-contents form-file)
                       (goto-char (point-min)))
@@ -952,6 +964,13 @@ const EVAL_PROGRAM_RAW: &str = r#"(condition-case err
                           (setq load-path (append (nreverse extra-load-path) load-path))))
                       (dolist (file load-files)
                         (load file nil t nil t))
+                      (when (and (featurep 'org-persist)
+                                 (boundp 'org-persist--disable-when-emacs-Q)
+                                 org-persist--disable-when-emacs-Q
+                                 (not user-init-file)
+                                 (or (not (stringp org-persist-directory))
+                                     (not (file-directory-p org-persist-directory))))
+                        (setq org-persist-directory (make-temp-file "org-persist-" 'dir)))
                       (with-current-buffer source-buf
                         (insert-file-contents form-file)
                         (goto-char (point-min)))

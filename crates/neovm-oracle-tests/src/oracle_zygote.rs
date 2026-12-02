@@ -1,10 +1,11 @@
-//! Client for the pre-booted Neomacs batch `fork()` zygote server.
+//! Client for the pre-booted Neomacs batch `fork()` zygote pool.
 //!
 //! Routes eligible Neomacs oracle evaluations (default-environment batch runs
-//! on Linux and macOS) through a shared per-run zygote daemon over a Unix
-//! domain socket so the 21 MiB `neomacs.pdump` is loaded once per nextest run
-//! instead of once per test case, while every test still executes inside its
-//! own OS-isolated `fork()`ed child process.
+//! on Linux and macOS) through a keyed per-run zygote daemon over a Unix
+//! domain socket so the 21 MiB `neomacs.pdump` (and, for eligible Org-mode
+//! tests, the pre-warmed Org runtime) is loaded once per nextest run instead
+//! of once per test case, while every test still executes inside its own
+//! OS-isolated `fork()`ed child process.
 //!
 //! Enabled on Linux and macOS (`#[cfg(any(target_os = "linux", target_os = "macos"))]`),
 //! where peer UID verification (`SO_PEERCRED` / `getpeereid`) is supported.
@@ -19,6 +20,324 @@ use std::time::Duration;
 use neomacs_test_env::PinnedCommand;
 
 use crate::common::oracle_sandbox::OracleSandbox;
+
+/// Pre-fork library profile for the keyed batch zygote pool.
+///
+/// Each profile runs its own lazily spawned zygote daemon keyed by
+/// `(program, run_id, profile)` so heavy libraries are loaded once per test
+/// run and shared across forked children via OS Copy-on-Write with full
+/// process isolation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub(crate) enum ZygoteProfile {
+    /// Vanilla `neomacs.pdump` with no extra libraries preloaded.
+    #[default]
+    Base,
+    /// Pre-warmed with `(with-temp-buffer (org-mode))` (including all
+    /// `org-load-modules-maybe` modules) so Org-mode oracle forms skip the
+    /// ~300–700 ms per-test Org load while keeping full `fork()` isolation.
+    OrgMode,
+}
+
+impl ZygoteProfile {
+    /// Short ASCII tag embedded in the managed Unix socket filename.
+    pub(crate) const fn socket_tag(self) -> &'static str {
+        match self {
+            Self::Base => "base",
+            Self::OrgMode => "org",
+        }
+    }
+
+    /// Bit index in the per-process unavailability latch mask.
+    const fn unavailable_bit(self) -> u8 {
+        match self {
+            Self::Base => 1 << 0,
+            Self::OrgMode => 1 << 1,
+        }
+    }
+
+    /// Optional Elisp form evaluated once in the zygote parent before `fork()`.
+    ///
+    /// For [`Self::OrgMode`]:
+    /// - Temporarily binds `user-mail-address` / `user-login-name` /
+    ///   `user-full-name` because `(require 'org)` reads `user-mail-address`
+    ///   before per-child `finish_forked_runtime_evaluator` runs; each forked
+    ///   child still installs its own real sandbox identity after `fork()`.
+    /// - Deletes the parent-created `org-persist-directory` before `fork()` so
+    ///   the parent leaks no temp dir and concurrent children never share a
+    ///   cache directory; each child's harness prelude creates a private
+    ///   `org-persist-directory` inside its own sandbox `TMPDIR`.
+    pub(crate) const fn preload_eval(self) -> Option<&'static str> {
+        match self {
+            Self::Base => None,
+            Self::OrgMode => Some(
+                r#"(let ((user-mail-address "oracle@neomacs.test")
+      (user-login-name "oracle")
+      (user-full-name "Oracle"))
+  (with-temp-buffer (org-mode))
+  (when (and (boundp 'org-persist-directory)
+             (stringp org-persist-directory)
+             (file-directory-p org-persist-directory))
+    (delete-directory org-persist-directory t)))"#,
+            ),
+        }
+    }
+
+    /// Conservatively classify a Lisp oracle form into a safe pre-fork profile.
+    ///
+    /// Routes a form to [`Self::OrgMode`] only when:
+    /// 1. It contains an unquoted `(org-mode)` call outside strings/comments.
+    /// 2. No binding/mutation/definition form (`let`, `let*`, `setq`, `defvar`,
+    ///    etc.) precedes the first `(org-mode)` call — except the exact
+    ///    `(let ((org-mode-hook nil)) ...)` wrapper *after* `(require 'org)`.
+    ///    In lexical-binding eval, binding an Org variable before `org.el`
+    ///    loads turns it lexical (`Defining as dynamic an already lexical
+    ///    var`), and binding load-time config vars like
+    ///    `org-list-allow-alphabetical` or `org-link-parameters` before
+    ///    `(org-mode)` changes what `org-element`/`org-load-modules-maybe`
+    ///    compute at module-load time.
+    /// 3. The form does not reference any load-state, feature/binding
+    ///    introspection, hook, persistence, or GC-accounting symbol that could
+    ///    observe preloaded libraries.
+    pub(crate) fn classify_form(form: &str) -> Self {
+        let bytes = form.as_bytes();
+        let len = bytes.len();
+        let mut i = 0;
+        let mut calls_org_mode = false;
+        let mut saw_require_org = false;
+        let mut prev_was_symbol = false;
+
+        while i < len {
+            let b = bytes[i];
+            // Line comment: skip through newline.
+            if b == b';' {
+                prev_was_symbol = false;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            // String literal: skip escaped bytes and closing quote.
+            if b == b'"' {
+                prev_was_symbol = false;
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(len);
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            // Character literal (`?x`, `?\(`, `?\"`, `?\\`): only at token start.
+            if b == b'?' && !prev_was_symbol {
+                prev_was_symbol = false;
+                i += 1;
+                if i < len {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(len);
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            // List head inspection.
+            if b == b'(' {
+                let quoted = i > 0 && matches!(bytes[i - 1], b'\'' | b'`');
+                if !quoted {
+                    let after_paren = &bytes[i + 1..];
+                    if starts_with_org_mode_call(after_paren) {
+                        calls_org_mode = true;
+                    } else if !calls_org_mode {
+                        if starts_with_require_org_call(after_paren) {
+                            saw_require_org = true;
+                        } else if let Some(head) = leading_symbol(after_paren)
+                            && is_pre_org_mode_disallowed_head(head)
+                            && !(saw_require_org
+                                && head == "let"
+                                && starts_with_nil_org_mode_hook_let(after_paren))
+                        {
+                            return Self::Base;
+                        }
+                    }
+                }
+                prev_was_symbol = false;
+                i += 1;
+                continue;
+            }
+            if is_lisp_symbol_byte(b) {
+                let start = i;
+                while i < len && is_lisp_symbol_byte(bytes[i]) {
+                    i += 1;
+                }
+                if let Ok(token) = std::str::from_utf8(&bytes[start..i])
+                    && is_org_preload_sensitive_symbol(token)
+                {
+                    return Self::Base;
+                }
+                prev_was_symbol = true;
+                continue;
+            }
+            prev_was_symbol = false;
+            i += 1;
+        }
+
+        if calls_org_mode {
+            Self::OrgMode
+        } else {
+            Self::Base
+        }
+    }
+}
+
+fn is_lisp_symbol_byte(b: u8) -> bool {
+    !b.is_ascii_whitespace()
+        && !matches!(
+            b,
+            b'(' | b')' | b'[' | b']' | b'"' | b';' | b'\'' | b'`' | b',' | b'#'
+        )
+}
+
+fn skip_ws(mut s: &[u8]) -> &[u8] {
+    while let Some((&b, rest)) = s.split_first() {
+        if b.is_ascii_whitespace() {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn leading_symbol(rest: &[u8]) -> Option<&str> {
+    let s = skip_ws(rest);
+    let end = s
+        .iter()
+        .position(|&b| !is_lisp_symbol_byte(b))
+        .unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    std::str::from_utf8(&s[..end]).ok()
+}
+
+fn starts_with_org_mode_call(rest: &[u8]) -> bool {
+    let Some(after_sym) = skip_ws(rest).strip_prefix(b"org-mode") else {
+        return false;
+    };
+    skip_ws(after_sym).first() == Some(&b')')
+}
+
+fn starts_with_require_org_call(rest: &[u8]) -> bool {
+    let Some(after_req) = skip_ws(rest).strip_prefix(b"require") else {
+        return false;
+    };
+    if !after_req.first().is_some_and(u8::is_ascii_whitespace) {
+        return false;
+    }
+    let Some(after_quote) = skip_ws(after_req).strip_prefix(b"'org") else {
+        return false;
+    };
+    skip_ws(after_quote).first() == Some(&b')')
+}
+
+/// Match `(let ((org-mode-hook nil)) ...)` after `(require 'org)`.
+fn starts_with_nil_org_mode_hook_let(rest: &[u8]) -> bool {
+    let Some(after_let) = skip_ws(rest).strip_prefix(b"let") else {
+        return false;
+    };
+    if !after_let.first().is_some_and(u8::is_ascii_whitespace) {
+        return false;
+    }
+    let Some(s) = skip_ws(after_let).strip_prefix(b"(") else {
+        return false;
+    };
+    let Some(s) = skip_ws(s).strip_prefix(b"(") else {
+        return false;
+    };
+    let Some(s) = skip_ws(s).strip_prefix(b"org-mode-hook") else {
+        return false;
+    };
+    if !s.first().is_some_and(u8::is_ascii_whitespace) {
+        return false;
+    }
+    let Some(s) = skip_ws(s).strip_prefix(b"nil") else {
+        return false;
+    };
+    let Some(s) = skip_ws(s).strip_prefix(b")") else {
+        return false;
+    };
+    skip_ws(s).first() == Some(&b')')
+}
+
+fn is_pre_org_mode_disallowed_head(head: &str) -> bool {
+    matches!(
+        head,
+        "let"
+            | "let*"
+            | "dlet"
+            | "setq"
+            | "setq-default"
+            | "defvar"
+            | "defconst"
+            | "defcustom"
+            | "defun"
+            | "defmacro"
+            | "fset"
+            | "defalias"
+            | "cl-letf"
+            | "cl-letf*"
+            | "cl-flet"
+            | "cl-labels"
+            | "unwind-protect"
+            | "condition-case"
+            | "add-hook"
+            | "remove-hook"
+            | "advice-add"
+    )
+}
+
+fn is_org_preload_sensitive_symbol(token: &str) -> bool {
+    if token.starts_with("org-persist") {
+        return true;
+    }
+    matches!(
+        token,
+        "featurep"
+            | "features"
+            | "fboundp"
+            | "boundp"
+            | "autoload"
+            | "autoloadp"
+            | "symbol-function"
+            | "load-history"
+            | "after-load-alist"
+            | "eval-after-load"
+            | "with-eval-after-load"
+            | "unload-feature"
+            | "load-path"
+            | "locate-library"
+            | "org-modules"
+            | "org-load-modules-maybe"
+            | "org-directory"
+            | "org-id-locations"
+            | "kill-emacs-hook"
+            | "after-init-hook"
+            | "obarray"
+            | "mapatoms"
+            | "gcs-done"
+            | "gc-elapsed"
+            | "memory-use-counts"
+            | "face-list"
+            | "user-mail-address"
+            | "user-login-name"
+            | "user-full-name"
+    )
+}
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn try_run_neomacs_via_zygote(
@@ -55,17 +374,18 @@ mod unix_impl {
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
     use std::process::{ExitStatus, Output, Stdio};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU8, Ordering};
     use std::time::{Duration, Instant};
 
     use neomacs_test_env::{CANONICAL_UMASK, PinnedCommand, bounded_temp_base, bounded_temp_dir};
 
+    use super::ZygoteProfile;
     use crate::common::oracle_sandbox::OracleSandbox;
 
     const WIRE_MAGIC: &[u8; 4] = b"NVZ2";
     const RESP_EXITED: u8 = 0;
     const RESP_SIGNALED: u8 = 1;
-    const STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+    const STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 
     /// POSIX signals whose `SIG_IGN` disposition is preserved across `execve()`
     /// and propagated from the calling test process into each forked zygote
@@ -81,15 +401,28 @@ mod unix_impl {
         libc::SIGTSTP,
     ];
 
-    /// Latched when the target binary cannot launch a zygote (e.g. a debug
-    /// build without a final pdump), so subsequent calls in this process fall
-    /// back directly to `Command::output()` without retrying spawn.
-    static ZYGOTE_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+    /// Per-profile bitmask latched when a target binary cannot launch a
+    /// particular zygote profile (e.g. a debug build without a final pdump),
+    /// so subsequent calls in this process skip retrying that profile without
+    /// disabling unrelated profiles.
+    static UNAVAILABLE_PROFILE_MASK: AtomicU8 = AtomicU8::new(0);
+
+    fn is_profile_unavailable(profile: ZygoteProfile) -> bool {
+        (UNAVAILABLE_PROFILE_MASK.load(Ordering::Relaxed) & profile.unavailable_bit()) != 0
+    }
+
+    fn mark_profile_unavailable(profile: ZygoteProfile) {
+        UNAVAILABLE_PROFILE_MASK.fetch_or(profile.unavailable_bit(), Ordering::Relaxed);
+    }
+
+    fn preload_enabled() -> bool {
+        !matches!(
+            std::env::var("NEOVM_ORACLE_ZYGOTE_PRELOAD").ok().as_deref(),
+            Some("0" | "off" | "false" | "no")
+        )
+    }
 
     fn zygote_enabled() -> bool {
-        if ZYGOTE_UNAVAILABLE.load(Ordering::Relaxed) {
-            return false;
-        }
         match std::env::var("NEOVM_ORACLE_ZYGOTE").ok().as_deref() {
             Some("0" | "off" | "false" | "no") => return false,
             Some("1" | "on" | "true" | "yes") => return true,
@@ -166,7 +499,10 @@ mod unix_impl {
         managed_dir: bool,
     }
 
-    fn socket_endpoint_for(program: &OsStr) -> Result<ZygoteEndpoint, String> {
+    fn socket_endpoint_for(
+        program: &OsStr,
+        profile: ZygoteProfile,
+    ) -> Result<ZygoteEndpoint, String> {
         if let Some(explicit) = std::env::var_os("NEOVM_ORACLE_ZYGOTE_SOCK")
             && !explicit.is_empty()
         {
@@ -177,14 +513,16 @@ mod unix_impl {
         }
         let dir = ensure_private_socket_dir()?;
         let run_id = std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| "manual".to_string());
+        let tag = profile.socket_tag();
         let mut hasher = DefaultHasher::new();
         program.as_bytes().hash(&mut hasher);
         run_id.hash(&mut hasher);
+        tag.hash(&mut hasher);
         let digest = hasher.finish();
-        // Keep socket path short (< 50 bytes) so it fits well inside macOS's
+        // Keep socket path short (< 55 bytes) so it fits well inside macOS's
         // 104-byte `sun_path` limit.
         Ok(ZygoteEndpoint {
-            path: dir.join(format!("{digest:016x}.sock")),
+            path: dir.join(format!("{tag}-{digest:016x}.sock")),
             managed_dir: true,
         })
     }
@@ -315,6 +653,7 @@ mod unix_impl {
         program: &OsStr,
         endpoint: &ZygoteEndpoint,
         sandbox: &OracleSandbox,
+        profile: ZygoteProfile,
     ) -> Result<UnixStream, String> {
         let sock_path = endpoint.path.as_path();
         if let Ok(stream) = connect_verified(sock_path) {
@@ -367,6 +706,11 @@ mod unix_impl {
         // Clear any inherited `NEOMACS_LOG_FILE` so the zygote parent never
         // starts a background tracing file-appender thread before `fork()`.
         cmd.env_remove("NEOMACS_LOG_FILE");
+        if let Some(preload_eval) = profile.preload_eval() {
+            cmd.env("NEOMACS_ZYGOTE_PRELOAD_EVAL", preload_eval);
+        } else {
+            cmd.env_remove("NEOMACS_ZYGOTE_PRELOAD_EVAL");
+        }
         if std::env::var_os("NEOMACS_ZYGOTE_WATCH_PID").is_none()
             && let Some(watch_pid) = detect_nextest_watch_pid()
         {
@@ -389,12 +733,13 @@ mod unix_impl {
                 return Ok(stream);
             }
             if let Ok(Some(status)) = child.try_wait() {
-                // Binary could not start a final-image zygote (e.g. a debug
-                // build without `neomacs.pdump`). Latch unavailability so the
-                // caller falls back transparently to `Command::output()`.
-                ZYGOTE_UNAVAILABLE.store(true, Ordering::Relaxed);
+                // Binary could not start this zygote profile (e.g. a debug
+                // build without `neomacs.pdump`). Latch unavailability for
+                // this profile so callers fall back without retrying spawn.
+                mark_profile_unavailable(profile);
                 return Err(format!(
-                    "neomacs zygote exited early with {status} before publishing {}",
+                    "neomacs zygote ({}) exited early with {status} before publishing {}",
+                    profile.socket_tag(),
                     sock_path.display()
                 ));
             }
@@ -404,7 +749,8 @@ mod unix_impl {
         let _ = child.kill();
         let _ = child.wait();
         Err(format!(
-            "timed out waiting for neomacs zygote socket {}",
+            "timed out waiting for neomacs zygote ({}) socket {}",
+            profile.socket_tag(),
             sock_path.display()
         ))
     }
@@ -558,6 +904,34 @@ mod unix_impl {
         false
     }
 
+    fn connect_profile_or_fallback(
+        program: &OsStr,
+        sandbox: &OracleSandbox,
+        preferred: ZygoteProfile,
+    ) -> Option<UnixStream> {
+        let candidates: &[ZygoteProfile] = match preferred {
+            ZygoteProfile::Base => &[ZygoteProfile::Base],
+            ZygoteProfile::OrgMode => &[ZygoteProfile::OrgMode, ZygoteProfile::Base],
+        };
+        for &profile in candidates {
+            if is_profile_unavailable(profile) {
+                continue;
+            }
+            let Ok(endpoint) = socket_endpoint_for(program, profile) else {
+                continue;
+            };
+            if let Ok(stream) = connect_or_spawn_zygote(program, &endpoint, sandbox, profile) {
+                return Some(stream);
+            }
+            // Explicit socket overrides target a single caller-managed endpoint;
+            // do not retry the same path under another profile.
+            if !endpoint.managed_dir {
+                break;
+            }
+        }
+        None
+    }
+
     pub(crate) fn try_run_neomacs_via_zygote(
         cmd: &PinnedCommand,
         sandbox: &OracleSandbox,
@@ -569,9 +943,10 @@ mod unix_impl {
         }
 
         let program = cmd.get_program();
-        let endpoint = match socket_endpoint_for(program) {
-            Ok(ep) => ep,
-            Err(_) => return None,
+        let preferred_profile = if preload_enabled() {
+            sandbox.zygote_profile()
+        } else {
+            ZygoteProfile::Base
         };
         let cwd = match cmd.get_current_dir() {
             Some(dir) => dir.to_path_buf(),
@@ -581,14 +956,11 @@ mod unix_impl {
             },
         };
 
-        // Establish connection before creating per-request files. If the
-        // zygote daemon cannot start (e.g. a debug binary without a final
+        // Establish connection before creating per-request files. If no
+        // suitable zygote daemon can start (e.g. a debug binary without a final
         // pdump, or untrusted socket dir), return `None` so the caller falls
         // back transparently to `cmd.output()`.
-        let mut stream = match connect_or_spawn_zygote(program, &endpoint, sandbox) {
-            Ok(s) => s,
-            Err(_) => return None,
-        };
+        let mut stream = connect_profile_or_fallback(program, sandbox, preferred_profile)?;
 
         // Store stdout/stderr capture files in a separate private `0700` temp
         // directory outside `sandbox.case_root_path()` so forms whose
@@ -658,6 +1030,15 @@ mod unix_impl {
             sock_path: &Path,
             work_dir: &Path,
         ) -> std::process::Child {
+            spawn_private_zygote_with_profile(program, sock_path, work_dir, ZygoteProfile::Base)
+        }
+
+        fn spawn_private_zygote_with_profile(
+            program: &Path,
+            sock_path: &Path,
+            work_dir: &Path,
+            profile: ZygoteProfile,
+        ) -> std::process::Child {
             let environment = neomacs_test_env::CanonicalEnvironment::new(
                 neomacs_test_env::CanonicalProfile::Oracle,
                 work_dir,
@@ -671,6 +1052,11 @@ mod unix_impl {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             cmd.env_remove("NEOMACS_LOG_FILE");
+            if let Some(preload_eval) = profile.preload_eval() {
+                cmd.env("NEOMACS_ZYGOTE_PRELOAD_EVAL", preload_eval);
+            } else {
+                cmd.env_remove("NEOMACS_ZYGOTE_PRELOAD_EVAL");
+            }
             cmd.env("NEOMACS_ZYGOTE_IDLE_SECS", "10");
             let child = cmd.spawn().expect("spawn private zygote");
             let deadline = Instant::now() + STARTUP_WAIT_TIMEOUT;
@@ -898,7 +1284,12 @@ mod unix_impl {
                     path: regular.clone(),
                     managed_dir,
                 };
-                let err = connect_or_spawn_zygote(program.as_os_str(), &ep, &sandbox);
+                let err = connect_or_spawn_zygote(
+                    program.as_os_str(),
+                    &ep,
+                    &sandbox,
+                    ZygoteProfile::Base,
+                );
                 assert!(err.is_err(), "expected non-socket target to be rejected");
                 assert_eq!(fs::read(&regular).unwrap(), b"preserve-me");
             }
@@ -1239,6 +1630,213 @@ mod unix_impl {
                 String::from_utf8_lossy(&cold.stdout),
                 r#"("*scratch*" " *Minibuf-0*" "*Messages*")"#
             );
+        }
+
+        #[test]
+        fn classify_form_routes_safe_org_mode_forms_and_rejects_sensitive_ones() {
+            // Eligible Org-mode forms.
+            assert_eq!(
+                ZygoteProfile::classify_form(
+                    r#"(with-temp-buffer (org-mode) (insert "* H") (org-element-parse-buffer))"#
+                ),
+                ZygoteProfile::OrgMode
+            );
+            assert_eq!(
+                ZygoteProfile::classify_form(
+                    r#"(progn (require 'org) (with-temp-buffer ( org-mode ) (insert "* A")))"#
+                ),
+                ZygoteProfile::OrgMode
+            );
+            // Character literals like `?"` or `?;` must not confuse string/comment scanning.
+            assert_eq!(
+                ZygoteProfile::classify_form(
+                    r#"(with-temp-buffer (org-mode) (insert (char-to-string ?") (char-to-string ?;)))"#
+                ),
+                ZygoteProfile::OrgMode
+            );
+            // `(let ((org-mode-hook nil)) ...)` is safe after `(require 'org)`
+            // because `org.el` already declared `org-mode-hook` special.
+            assert_eq!(
+                ZygoteProfile::classify_form(
+                    r#"(progn (require 'org) (let ((org-mode-hook nil)) (with-temp-buffer (org-mode) (insert "* H"))))"#
+                ),
+                ZygoteProfile::OrgMode
+            );
+
+            // Binding/mutation before `(org-mode)` must stay on Base:
+            // - without `(require 'org)`, `(let ((org-mode-hook nil)) ...)` binds lexically;
+            // - load-time config vars (`org-list-allow-alphabetical`, `org-link-parameters`)
+            //   affect `org-element`/`org-load-modules-maybe`.
+            for form in [
+                "(let ((org-mode-hook nil)) (with-temp-buffer (org-mode)))",
+                "(progn (require 'org) (let ((org-list-allow-alphabetical t)) (with-temp-buffer (org-mode))))",
+                "(progn (require 'org) (let* ((org-link-parameters nil)) (with-temp-buffer (org-mode))))",
+                "(progn (require 'org) (require 'oc) (let ((orig org-cite--processors)) (with-temp-buffer (org-mode) orig)))",
+                "(progn (setq foo 1) (with-temp-buffer (org-mode) foo))",
+            ] {
+                assert_eq!(
+                    ZygoteProfile::classify_form(form),
+                    ZygoteProfile::Base,
+                    "expected pre-org-mode binding form to stay on Base: {form}"
+                );
+            }
+
+            // Non-org or non-calling forms stay on Base.
+            for form in [
+                "(+ 1 2)",
+                r#"(org-export-string-as "* H" 'html)"#,
+                r#"(progn "(org-mode)")"#,
+                "; (org-mode)\n(+ 1 2)",
+                "'(org-mode)",
+                "`(org-mode)",
+                "(org-mode t)",
+            ] {
+                assert_eq!(
+                    ZygoteProfile::classify_form(form),
+                    ZygoteProfile::Base,
+                    "expected Base for {form}"
+                );
+            }
+
+            // Forms inspecting load/introspection/persistence/GC state stay on Base.
+            for form in [
+                "(progn (fboundp 'org-mode) (with-temp-buffer (org-mode)))",
+                "(progn (boundp 'org-babel-default-header-args) (with-temp-buffer (org-mode)))",
+                "(progn (featurep 'org) (with-temp-buffer (org-mode)))",
+                "(with-temp-buffer (org-mode) (memq 'org features))",
+                "(with-temp-buffer (org-mode) (symbol-function 'org-mode))",
+                "(with-temp-buffer (org-mode) org-persist-directory)",
+                "(with-temp-buffer (org-mode) org-id-locations)",
+                "(with-temp-buffer (org-mode) org-directory)",
+                "(with-temp-buffer (org-mode) (list gcs-done gc-elapsed))",
+                "(with-temp-buffer (org-mode) after-init-hook)",
+            ] {
+                assert_eq!(
+                    ZygoteProfile::classify_form(form),
+                    ZygoteProfile::Base,
+                    "expected sensitive form to stay on Base: {form}"
+                );
+            }
+        }
+
+        #[test]
+        fn sandbox_zygote_profile_forces_base_for_custom_env_or_loads() {
+            let dir = bounded_temp_dir("nvz-prof-").expect("tempdir");
+            let org_form = "(with-temp-buffer (org-mode) (insert \"* H\"))";
+
+            let plain = OracleSandbox::new(org_form, &[], dir.path()).expect("plain");
+            assert_eq!(plain.zygote_profile(), ZygoteProfile::OrgMode);
+
+            let with_load =
+                OracleSandbox::new(org_form, &["emacs-lisp/subr-x.el"], dir.path()).expect("load");
+            assert_eq!(with_load.zygote_profile(), ZygoteProfile::Base);
+
+            let with_probe_root = OracleSandbox::new(org_form, &[], dir.path())
+                .expect("probe")
+                .with_probe_load_root();
+            assert_eq!(with_probe_root.zygote_profile(), ZygoteProfile::Base);
+
+            let with_env = OracleSandbox::new(org_form, &[], dir.path())
+                .expect("env")
+                .with_extra_env(&[("FOO", "bar")]);
+            assert_eq!(with_env.zygote_profile(), ZygoteProfile::Base);
+        }
+
+        #[test]
+        fn socket_endpoints_are_distinct_per_zygote_profile() {
+            // Only meaningful when no explicit NEOVM_ORACLE_ZYGOTE_SOCK overrides it.
+            if std::env::var_os("NEOVM_ORACLE_ZYGOTE_SOCK").is_some_and(|v| !v.is_empty()) {
+                return;
+            }
+            let prog = OsStr::new("/usr/local/bin/neomacs");
+            let base = socket_endpoint_for(prog, ZygoteProfile::Base).expect("base endpoint");
+            let org = socket_endpoint_for(prog, ZygoteProfile::OrgMode).expect("org endpoint");
+            assert_ne!(base.path, org.path);
+            assert!(
+                base.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("base-"))
+            );
+            assert!(
+                org.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("org-"))
+            );
+        }
+
+        #[test]
+        fn org_mode_zygote_preloads_org_isolates_children_and_cleans_parent_persist_dir() {
+            let program = PathBuf::from(crate::common::neomacs_binary_path());
+            let dir = bounded_temp_dir("nvz-org-").expect("tempdir");
+            let sock = dir.path().join("org.sock");
+            let parent_work = dir.path().join("parent");
+            let cwd_a = dir.path().join("cwd-a");
+            let cwd_b = dir.path().join("cwd-b");
+            for d in [&parent_work, &cwd_a, &cwd_b] {
+                fs::create_dir_all(d).unwrap();
+            }
+
+            let mut server = spawn_private_zygote_with_profile(
+                &program,
+                &sock,
+                &parent_work,
+                ZygoteProfile::OrgMode,
+            );
+
+            // Child 1 verifies `org` and `org-element` are already loaded before
+            // running `(org-mode)`, mutates an Org global, and checks that
+            // parent's deleted `org-persist-directory` was cleaned up.
+            let out1 = run_direct_on_socket(
+                &sock,
+                &program,
+                &cwd_a,
+                dir.path(),
+                "org1",
+                &[],
+                r#"(progn
+                     (defvar neovm--org-zygote-leak 'dirty)
+                     (setq org-stored-links '(("file:leak" "leak")))
+                     (princ (format "%S"
+                       (list (featurep 'org)
+                             (featurep 'org-element)
+                             (mapcar #'buffer-name (buffer-list))
+                             (file-directory-p org-persist-directory)))))"#,
+            );
+            assert!(out1.status.success(), "org1 failed: {out1:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out1.stdout),
+                r#"(t t ("*scratch*" " *Minibuf-0*" "*Messages*") nil)"#,
+                "unexpected org1 output"
+            );
+
+            // Child 2 on the same warm Org zygote must see zero leaked mutations.
+            let out2 = run_direct_on_socket(
+                &sock,
+                &program,
+                &cwd_b,
+                dir.path(),
+                "org2",
+                &[],
+                r#"(princ (format "%S"
+                     (list (boundp 'neovm--org-zygote-leak)
+                           org-stored-links
+                           (with-temp-buffer
+                             (org-mode)
+                             (insert "* TODO Hello\n")
+                             (org-element-property :raw-value
+                               (car (org-element-map (org-element-parse-buffer) 'headline #'identity)))))))"#,
+            );
+            assert!(out2.status.success(), "org2 failed: {out2:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out2.stdout),
+                r#"(nil nil "Hello")"#,
+                "state leaked between warm Org zygote children"
+            );
+
+            let _ = server.kill();
+            let _ = server.wait();
         }
     }
 }

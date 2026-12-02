@@ -21,6 +21,8 @@ mod form_source;
 
 use form_source::{FormSourceCheck, check_form_source};
 
+use crate::common::oracle_zygote::ZygoteProfile;
+
 // The snapshot pins themselves -- locale, time zone, login and full name,
 // host, mail address, home and a bounded temp root -- have one definition in
 // `neomacs_test_oracle::canonical_env` (`CanonicalProfile::Oracle`), shared
@@ -49,6 +51,7 @@ pub(crate) struct OracleSandbox {
     project_root: PathBuf,
     case_filesystem: CaseFilesystemPolicy,
     result_normalization: ResultNormalization,
+    form_zygote_profile: ZygoteProfile,
     extra_env: Vec<(OsString, OsString)>,
 }
 
@@ -144,6 +147,8 @@ impl OracleSandbox {
         )
         .map_err(|error| format!("invalid canonical oracle environment: {error}"))?;
 
+        let form_zygote_profile = ZygoteProfile::classify_form(form);
+
         Ok(Self {
             case_root,
             session_root,
@@ -156,6 +161,7 @@ impl OracleSandbox {
             project_root,
             case_filesystem: CaseFilesystemPolicy::Private,
             result_normalization: ResultNormalization::Exact,
+            form_zygote_profile,
             extra_env: Vec::new(),
         })
     }
@@ -303,6 +309,21 @@ impl OracleSandbox {
 
     pub(crate) fn extra_env_is_empty(&self) -> bool {
         self.extra_env.is_empty()
+    }
+
+    /// Select the pre-fork zygote profile safe for this case.
+    ///
+    /// Any case with explicit `load_files`, an external probe `load_root`, or
+    /// custom `extra_env` always stays on [`ZygoteProfile::Base`] so preload
+    /// order and environment assumptions cannot diverge from a cold start.
+    pub(crate) fn zygote_profile(&self) -> ZygoteProfile {
+        if !self.load_files.is_empty()
+            || self.load_root_owner != LoadRootOwner::Project
+            || !self.extra_env.is_empty()
+        {
+            return ZygoteProfile::Base;
+        }
+        self.form_zygote_profile
     }
 
     pub(crate) fn case_root_path(&self) -> &Path {
