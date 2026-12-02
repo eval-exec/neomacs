@@ -753,9 +753,44 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
         .is_some_and(|buf| buf.modified_state_value().is_nil());
     let specpdl_count = host.specpdl_index();
     host.try_specbind_or_unwind_to(specpdl_count, inhibit_modification_hooks_symbol(), Value::T)?;
+    let roots = host.save_specpdl_roots();
+    let mut start_end_markers: Option<(Value, Value)> = None;
     let result = (|| -> Result<(), Flow> {
+        // GNU `signal_before_change` PRESERVE_START_END: before it runs
+        // `first-change-hook` or `before-change-functions` it creates two
+        // markers (insertion type nil) at the change's start and end. A
+        // deletion the callbacks make over the range records
+        // `(MARKER . ADJUSTMENT)` undo entries for them (ERT
+        // `delete-region-undo-markers-2`); they are unchained once the
+        // callbacks return, so the change's own deletion records none.
+        let mut preserve_start_end = |host: &mut H| {
+            if start_end_markers.is_none() {
+                let buffers = &mut host.edit_and_vars().0.buffers;
+                let start = crate::emacs_core::marker::make_registered_buffer_marker(
+                    buffers,
+                    current_id,
+                    range.char_start().to_lisp(),
+                    false,
+                );
+                let end = crate::emacs_core::marker::make_registered_buffer_marker(
+                    buffers,
+                    current_id,
+                    range.char_end().to_lisp(),
+                    false,
+                );
+                host.push_specpdl_root(start);
+                host.push_specpdl_root(end);
+                start_end_markers = Some((start, end));
+            }
+        };
+        if run_first_change && hook_symbol_value_truthy(host, first_change_hook_symbol()) {
+            preserve_start_end(host);
+        }
         if run_first_change {
             run_named_hook_without_reset(host, first_change_hook_symbol(), &[])?;
+        }
+        if hook_symbol_value_truthy(host, before_change_functions_symbol()) {
+            preserve_start_end(host);
         }
         run_named_hook_reset_on_error(host, before_change_functions_symbol(), &hook_args)?;
 
@@ -769,6 +804,12 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
 
         Ok(())
     })();
+    if let Some((start, end)) = start_end_markers {
+        let buffers = &mut host.edit_and_vars().0.buffers;
+        crate::emacs_core::marker::unchain_marker(buffers, &start);
+        crate::emacs_core::marker::unchain_marker(buffers, &end);
+    }
+    host.restore_specpdl_roots(roots);
     host.unbind_to_with_result(specpdl_count, result.map(|()| Value::NIL))
         .map(|_| ())
 }

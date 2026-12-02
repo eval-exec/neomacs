@@ -284,6 +284,32 @@ fn test_delete_records_marker_adjustments_for_primitive_undo() {
 }
 
 #[test]
+fn delete_records_before_change_range_markers_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // GNU test/src/editfns-tests.el `delete-region-undo-markers-2`:
+    // `signal_before_change` keeps the change range in a PRESERVE_VALUE marker
+    // plus start and end markers, and a delete from the hook records an undo
+    // adjustment for each of the three.
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(with-temp-buffer
+  (insert "1234567890")
+  (setq buffer-undo-list nil)
+  (let ((before-change-functions
+         (list (lambda (beg end) (delete-region (1- beg) (1+ end))))))
+    (delete-region 2 5))
+  (mapcar (lambda (e) (if (markerp (car-safe e)) (list 'marker (cdr e) (and (marker-buffer (car e)) t)) e))
+          buffer-undo-list))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build): three marker entries, all unchained again.
+    assert_eq!(
+        result,
+        r#"OK (("678" . 1) ("12345" . 1) (marker -1 nil) (marker -1 nil) (marker -4 nil))"#
+    );
+}
+
+#[test]
 fn replace_match_undo_keeps_overlay_endpoint_like_gnu() {
     crate::test_utils::init_test_tracing();
 
