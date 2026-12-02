@@ -105,3 +105,158 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_x11() {
         diverging.join("\n")
     );
 }
+
+fn observe_queued_burst(
+    root: &Path,
+    artifacts: &Path,
+    binary: PathBuf,
+    session_env: &[(String, String)],
+) -> String {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/scroll-burst-914-oracle.el");
+    let _ = fs::remove_dir_all(artifacts);
+    fs::create_dir_all(artifacts).unwrap();
+    let ready_path = artifacts.join("ready.txt");
+    let arm_path = artifacts.join("arm.txt");
+    let result_path = artifacts.join("result.txt");
+    let stderr_path = artifacts.join("stderr.txt");
+
+    let mut cmd = Command::new(&binary);
+    cmd.args(["-Q", "-l"])
+        .arg(&fixture)
+        .env("NEOMACS_914B_READY_FILE", &ready_path)
+        .env("NEOMACS_914B_ARM_FILE", &arm_path)
+        .env("NEOMACS_914B_RESULT_FILE", &result_path)
+        .env("RUST_LOG", "warn")
+        .env("NODEVICE_SELECT", "1")
+        .env("GSETTINGS_BACKEND", "memory")
+        .env("GDK_BACKEND", "x11")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdout(Stdio::null())
+        .stderr(fs::File::create(&stderr_path).unwrap());
+    for (k, v) in session_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    let pid = child.id().to_string();
+
+    let wait_file = |path: &Path, timeout: Duration, child: &mut std::process::Child| {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if path.exists() && fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+                return true;
+            }
+            if let Ok(Some(status)) = child.try_wait() {
+                let err = fs::read_to_string(&stderr_path).unwrap_or_default();
+                panic!("child exited early ({status}) waiting for {path:?}:\n{err}");
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        false
+    };
+
+    let xdotool = |args: &[&str]| {
+        let mut x = Command::new("xdotool");
+        x.args(args);
+        for (k, v) in session_env {
+            x.env(k, v);
+        }
+        x.output().expect("run xdotool")
+    };
+
+    let run = (|| -> String {
+        assert!(
+            wait_file(&ready_path, Duration::from_secs(20), &mut child),
+            "timed out waiting for ready file ({binary:?})"
+        );
+        let wid = {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut found = None;
+            while Instant::now() < deadline {
+                let out = xdotool(&["search", "--onlyvisible", "--pid", &pid]);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if let Some(last) = stdout.lines().rev().find(|l| !l.trim().is_empty()) {
+                    found = Some(last.trim().to_owned());
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            found.expect("visible X11 window for burst probe")
+        };
+        let _ = xdotool(&["windowsize", "--sync", &wid, "900", "700"]);
+        let _ = xdotool(&["windowfocus", "--sync", &wid]);
+        std::thread::sleep(Duration::from_millis(250));
+
+        // Send C-a alone so input_was_pending = false when C-a executes,
+        // wait until C-a signals arm_path inside its 250ms busy wait, then
+        // queue 15 C-b events via X11 while C-a is busy.
+        assert!(xdotool(&["key", "ctrl+a"]).status.success());
+        assert!(
+            wait_file(&arm_path, Duration::from_secs(10), &mut child),
+            "timed out waiting for arm file ({binary:?})"
+        );
+        assert!(
+            xdotool(&["key", "--delay", "2", "--repeat", "15", "ctrl+b"])
+                .status
+                .success()
+        );
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(xdotool(&["key", "ctrl+q"]).status.success());
+
+        assert!(
+            wait_file(&result_path, Duration::from_secs(20), &mut child),
+            "timed out waiting for burst result ({binary:?})"
+        );
+        let status = child.wait().unwrap();
+        assert!(status.success(), "child failed: {status}");
+        let output = fs::read_to_string(&result_path).unwrap();
+        assert!(
+            output.contains("BURST-914-PASS"),
+            "missing pass marker:\n{output}"
+        );
+        output
+            .lines()
+            .find(|line| line.starts_with("BURST-914 "))
+            .expect("missing BURST-914 record")
+            .to_owned()
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    run
+}
+
+/// Issue #914 key-repeat backlog parity (GNU `src/keyboard.c:2694-2721`, `:3424`):
+/// A queued burst of 15 `scroll-down` commands on X11 must match attested GNU
+/// Emacs 31.1 on `cmds`, `pre0`, `pre_mid` (= 0), `win_scroll` (= 1),
+/// `window-start`, and `point`.
+#[test]
+fn scroll_burst_914_redisplay_count_matches_gnu_on_x11() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_gui_tests::fresh_artifact_dir(
+        root.join("target/neomacs-gui-tests/scroll-burst-914"),
+    );
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/release/neomacs"));
+    let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("session"))
+        .unwrap();
+    let gnu = observe_queued_burst(
+        &root,
+        &artifacts.join("gnu"),
+        oracle.executable_path(),
+        &session.env(),
+    );
+    let actual = observe_queued_burst(&root, &artifacts.join("neo"), neo, &session.env());
+    assert_eq!(
+        actual, gnu,
+        "#914 GUI queued scroll burst diverged from GNU 31.1\n  gnu: {gnu}\n  neo: {actual}"
+    );
+}

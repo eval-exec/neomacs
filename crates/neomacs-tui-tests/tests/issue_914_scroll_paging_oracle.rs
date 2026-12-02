@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use neomacs_tui_tests::pair::{
-    assert_pair_exact_display, boot_pair, eval_expression, read_both, resize_both, wait_for_both,
+    assert_pair_exact_display, boot_pair, eval_expression, read_both, resize_both, send_both_raw,
+    wait_for_both,
 };
 
 #[test]
@@ -135,4 +136,97 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_tty() {
         grid.iter().any(|line| line.contains("SCROLL-914-TTY-DONE"))
     });
     assert_pair_exact_display("issue-914-scroll-paging-40x100", &gnu, &neo);
+}
+
+/// Issue #914 key-repeat backlog parity (GNU `src/keyboard.c:2694-2721`, `:3424`):
+/// A queued burst of 15 `scroll-down` commands arriving while a slow command
+/// runs (`input_was_pending == false`) must run exactly GNU's one-shot
+/// feedback redisplay (`pre0 = 1`), zero intermediate redisplays during the
+/// remaining 14 queued commands (`pre_mid = 0`), one final `window-scroll-functions`
+/// call (`win_scroll = 1`), and land on the exact same `window-start` and `point`.
+#[test]
+fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 40, 100);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        r##"(progn
+              (when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
+              (setq ring-bell-function #'ignore visible-bell nil)
+              (let ((buf (get-buffer-create "*scroll-burst-914-tty*")))
+                (with-current-buffer buf
+                  (erase-buffer)
+                  (setq-local truncate-lines t font-lock-mode nil)
+                  (dotimes (i 2500)
+                    (insert (format "%08x * commit #%04d deterministic burst scroll probe\n"
+                                    (+ #x10000000 (* i 2654435761)) i)))
+                  (goto-char (point-max))
+                  (forward-line -1)
+                  (set-buffer-modified-p nil))
+                (switch-to-buffer buf)
+                (delete-other-windows)
+                (recenter -1))
+              (defvar neo-914b-active nil)
+              (defvar neo-914b-cmds 0)
+              (defvar neo-914b-pre0 0)
+              (defvar neo-914b-pre-mid 0)
+              (defvar neo-914b-scroll 0)
+              (defun neo-914b-busy (ms)
+                (let ((d (+ (float-time) (/ (float ms) 1000.0))))
+                  (while (< (float-time) d))))
+              (defun neo-914b-trigger ()
+                (interactive)
+                (setq neo-914b-active t neo-914b-cmds 0 neo-914b-pre0 0 neo-914b-pre-mid 0 neo-914b-scroll 0)
+                (neo-914b-busy 200))
+              (defun neo-914b-scroll-down ()
+                (interactive)
+                (setq neo-914b-cmds (1+ neo-914b-cmds))
+                (neo-914b-busy 12)
+                (scroll-down nil))
+              (defun neo-914b-report ()
+                (interactive)
+                (let ((line (format "BURST-914-TTY cmds=%d pre0=%d pre_mid=%d win_scroll=%d wstart=%d pt=%d"
+                                    neo-914b-cmds neo-914b-pre0 neo-914b-pre-mid neo-914b-scroll
+                                    (window-start) (point))))
+                  (switch-to-buffer (get-buffer-create "*scroll-burst-914-summary*"))
+                  (erase-buffer)
+                  (insert line "\n")
+                  (goto-char (point-min))
+                  (redisplay t)
+                  (message "BURST-914-TTY-DONE")))
+              (add-hook 'pre-redisplay-functions
+                        (lambda (_w)
+                          (when neo-914b-active
+                            (cond ((= neo-914b-cmds 0) (setq neo-914b-pre0 (1+ neo-914b-pre0)))
+                                  ((< neo-914b-cmds 15) (setq neo-914b-pre-mid (1+ neo-914b-pre-mid)))))))
+              (add-hook 'window-scroll-functions
+                        (lambda (_w _s)
+                          (when neo-914b-active
+                            (setq neo-914b-scroll (1+ neo-914b-scroll)))))
+              (global-set-key (kbd "C-a") #'neo-914b-trigger)
+              (global-set-key (kbd "C-b") #'neo-914b-scroll-down)
+              (global-set-key (kbd "C-q") #'neo-914b-report)
+              (redisplay t)
+              (message "BURST-914-TTY-READY"))"##,
+    );
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
+        grid.iter().any(|line| line.contains("BURST-914-TTY-READY"))
+    });
+
+    // Send C-a alone first (so both read_char calls pop C-a with empty queue
+    // -> input_was_pending = false), wait 40ms so both enter the 200ms busy
+    // trigger, then inject all 15 C-b bytes in one atomic write!
+    send_both_raw(&mut gnu, &mut neo, b"\x01");
+    std::thread::sleep(Duration::from_millis(40));
+    send_both_raw(&mut gnu, &mut neo, &[0x02; 15]);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(800));
+    send_both_raw(&mut gnu, &mut neo, b"\x11");
+
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
+        grid.iter().any(|line| line.contains("BURST-914-TTY-DONE"))
+    });
+    assert_pair_exact_display("issue-914-scroll-burst-40x100", &gnu, &neo);
 }
