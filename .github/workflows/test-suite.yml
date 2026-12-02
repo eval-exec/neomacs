@@ -38,16 +38,19 @@ on:
   schedule:
     - cron: "17 5 * * 0"
 
-# A run on main is never cancelled and never queued behind another run: every
-# push, schedule and dispatch there gets a group of its own (run_id). With one
-# group per ref the next push cancelled the run in progress, so the slow macOS
-# jobs almost never finished on main and a regression there went unseen.
-# cancel-in-progress: false on that shared group would not fix it: GitHub
-# keeps one pending run per group and drops the ones in between.
+# A run on main is never cancelled once it has started, and main runs do not
+# pile up: one group per ref with cancel-in-progress false for main means one
+# run executes while GitHub keeps the newest waiting run and drops the waiting
+# ones in between. This suite is about ninety jobs; a group per run (tried on
+# 2026-12-02) let four pushes in ninety minutes queue four complete suites
+# behind the runner limit, so no result arrived for any of them. With the
+# shared group every started run finishes (the slow macOS jobs included), and
+# the next result is for the newest main. A commit whose run was dropped can
+# be dispatched by hand.
 # Every other ref (a pull request's merge ref, a dispatched branch) keeps one
 # group per ref, and a newer run cancels the superseded one.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
