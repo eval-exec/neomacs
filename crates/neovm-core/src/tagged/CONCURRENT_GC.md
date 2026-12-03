@@ -92,6 +92,7 @@ a page holds `OBJECT_PAGE_BYTES / T::SLOT_BYTES` slots. Size classes
 | `symbol_with_pos_arena` | `SymbolWithPosObj` | 64 | ≤ 56 |
 | `marker_arena` | `MarkerObj` | 128 | ≤ 120 |
 | `bignum_arena` | `BignumObj` | 64 | ≤ 56 |
+| `bool_vector_arena` | `BoolVectorObj` | 64 | ≤ 56 |
 
 The struct must fit in `SLOT_BYTES` minus an 8-byte trailing free-link word
 (`FREE_LINK_OFFSET = SLOT_BYTES - size_of::<usize>()`), const-checked. Conses

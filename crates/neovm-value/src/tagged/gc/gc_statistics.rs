@@ -148,6 +148,7 @@ impl TaggedHeap {
         visit_arena(&self.symbol_with_pos_arena, &mut visit);
         visit_arena(&self.marker_arena, &mut visit);
         visit_arena(&self.bignum_arena, &mut visit);
+        visit_arena(&self.bool_vector_arena, &mut visit);
         for &address in &self.non_cons_object_addrs {
             visit(address as *const GcHeader);
         }

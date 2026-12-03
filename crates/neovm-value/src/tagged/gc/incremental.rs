@@ -222,6 +222,7 @@ impl TaggedHeap {
         self.sweep_symbol_with_pos_page_cursor = 0;
         self.sweep_marker_page_cursor = 0;
         self.sweep_bignum_page_cursor = 0;
+        self.sweep_bool_vector_page_cursor = 0;
         self.sweep_float_page_end = self.float_arena.pages.len();
         self.sweep_string_page_end = self.string_arena.pages.len();
         self.sweep_vector_page_end = self.vector_arena.pages.len();
@@ -232,6 +233,7 @@ impl TaggedHeap {
         self.sweep_symbol_with_pos_page_end = self.symbol_with_pos_arena.pages.len();
         self.sweep_marker_page_end = self.marker_arena.pages.len();
         self.sweep_bignum_page_end = self.bignum_arena.pages.len();
+        self.sweep_bool_vector_page_end = self.bool_vector_arena.pages.len();
         self.sweep_noncons_live_bytes = 0;
         self.sweep_mark_us = self.incremental_mark_us;
         self.snapshot_context_seed_for_sweep();
@@ -416,6 +418,11 @@ impl TaggedHeap {
         );
         sweep_class_pages!(marker, sweep_marker_page_cursor, sweep_marker_page_end);
         sweep_class_pages!(bignum, sweep_bignum_page_cursor, sweep_bignum_page_end);
+        sweep_class_pages!(
+            bool_vector,
+            sweep_bool_vector_page_cursor,
+            sweep_bool_vector_page_end
+        );
         // -- non-cons: reclaim more objects per slice than cons blocks, since a
         //    cons block holds thousands of cells while a non-cons node is one
         //    object (with a heavier per-object free). --
@@ -481,7 +488,8 @@ impl TaggedHeap {
             && self.sweep_record_page_cursor >= self.sweep_record_page_end
             && self.sweep_symbol_with_pos_page_cursor >= self.sweep_symbol_with_pos_page_end
             && self.sweep_marker_page_cursor >= self.sweep_marker_page_end
-            && self.sweep_bignum_page_cursor >= self.sweep_bignum_page_end;
+            && self.sweep_bignum_page_cursor >= self.sweep_bignum_page_end
+            && self.sweep_bool_vector_page_cursor >= self.sweep_bool_vector_page_end;
         let slice_us = t0.elapsed().as_micros() as u64;
         self.sweep_slice_us_total += slice_us;
         self.sweep_slice_count += 1;
@@ -1626,6 +1634,7 @@ impl TaggedHeap {
             + self.symbol_with_pos_arena.release_empty_pages()
             + self.marker_arena.release_empty_pages()
             + self.bignum_arena.release_empty_pages()
+            + self.bool_vector_arena.release_empty_pages()
     }
 
     /// Sweep non-cons objects: walk intrusive list, free unmarked, rebuild list.
@@ -1773,6 +1782,7 @@ impl TaggedHeap {
             symbol_with_pos,
             marker,
             bignum,
+            bool_vector,
         } = ranges;
         let (fl, ff) = self.float_arena.sweep_range::<GENERATIONAL>(
             float.start,
@@ -1844,6 +1854,15 @@ impl TaggedHeap {
             scope,
             |_| {},
         );
+        // Bool-vectors: childless and in no side registry; inline <=128-bit
+        // words drop trivially and spilled `Box<[u64]>` backings free in place.
+        let (bvl, bvf) = self.bool_vector_arena.sweep_range::<GENERATIONAL>(
+            bool_vector.start,
+            bool_vector.end,
+            parity,
+            scope,
+            |_| {},
+        );
         let TaggedHeap {
             vector_arena,
             vector_object_addrs,
@@ -1859,12 +1878,15 @@ impl TaggedHeap {
                 debug_assert!(removed, "freed page vector was not in the registry");
             },
         );
-        let freed = ff + sf + vf + bf + laf + maf + ref_ + swf + mkf + bgf;
+        let freed = ff + sf + vf + bf + laf + maf + ref_ + swf + mkf + bgf + bvf;
         self.current_mutator_gc_mut().allocated_count = self
             .current_mutator_gc()
             .allocated_count
             .saturating_sub(freed);
-        (fl + sl + vl + bl + lal + mal + rel + swl + mkl + bgl, freed)
+        (
+            fl + sl + vl + bl + lal + mal + rel + swl + mkl + bgl + bvl,
+            freed,
+        )
     }
 
     /// `(total mapped objects, mapped objects currently marked)`.
@@ -1943,6 +1965,14 @@ impl TaggedHeap {
                         drop(Box::from_raw(ptr as *mut SubCharTableObj))
                     },
                     VecLikeType::BoolVector => unsafe {
+                        // Residual-Box seam only: page bool-vectors live in
+                        // `bool_vector_arena` and are reclaimed by page sweep
+                        // (`drop_in_place`), never linked into the intrusive
+                        // list this fn sweeps.
+                        debug_assert!(
+                            !self.bool_vector_arena.owns(ptr as *const u8),
+                            "arena-owned BoolVectorObj must be reclaimed by page sweep, never Box::from_raw"
+                        );
                         drop(Box::from_raw(ptr as *mut BoolVectorObj))
                     },
                     VecLikeType::HashTable => unsafe {
@@ -2189,6 +2219,7 @@ impl TaggedHeap {
                 || self.symbol_with_pos_arena.owns(ptr)
                 || self.marker_arena.owns(ptr)
                 || self.bignum_arena.owns(ptr)
+                || self.bool_vector_arena.owns(ptr)
                 || self.non_cons_object_addrs.contains(&(ptr as usize)))
     }
 
@@ -2208,6 +2239,7 @@ impl TaggedHeap {
             ChunkClass::SymbolWithPos => self.symbol_with_pos_arena.owns_in_page(index, addr),
             ChunkClass::Marker => self.marker_arena.owns_in_page(index, addr),
             ChunkClass::Bignum => self.bignum_arena.owns_in_page(index, addr),
+            ChunkClass::BoolVector => self.bool_vector_arena.owns_in_page(index, addr),
             ChunkClass::None => self.owns_boxed_object(addr),
             ChunkClass::Cons | ChunkClass::Float | ChunkClass::String => false,
         }
@@ -2306,6 +2338,7 @@ impl TaggedHeap {
                 || self.symbol_with_pos_arena.owns(ptr)
                 || self.marker_arena.owns(ptr)
                 || self.bignum_arena.owns(ptr)
+                || self.bool_vector_arena.owns(ptr)
                 || self.float_arena.owns(ptr)
                 || self.non_cons_object_addrs.contains(&(ptr as usize)))
     }
@@ -2500,6 +2533,14 @@ impl TaggedHeap {
             &mut total_marked,
             &mut problems,
         );
+        verify_arena_slots(
+            &self.bool_vector_arena,
+            &self.non_cons_object_addrs,
+            parity,
+            scope,
+            &mut total_marked,
+            &mut problems,
+        );
         tracing::trace!(
             "GC verify: {} marked non-cons objects, {} problem(s)",
             total_marked,
@@ -2625,6 +2666,7 @@ impl TaggedHeap {
         self.assert_one_arena_coherent(&self.symbol_with_pos_arena);
         self.assert_one_arena_coherent(&self.marker_arena);
         self.assert_one_arena_coherent(&self.bignum_arena);
+        self.assert_one_arena_coherent(&self.bool_vector_arena);
         // Vector registry ⊇ page vector slots (page alloc inserts; page sweep
         // removes). The registry may also hold residual Box vectors.
         for slot in self.vector_arena.collect_allocated_slots() {
@@ -2704,6 +2746,17 @@ impl TaggedHeap {
             assert!(
                 !self.vector_object_addrs.contains(&(slot as usize)),
                 "bignum arena slot {slot:p} must NOT be in the vector registry",
+            );
+        }
+        for slot in self.bool_vector_arena.collect_allocated_slots() {
+            assert_eq!(
+                unsafe { (*(slot as *const VecLikeHeader)).type_tag },
+                VecLikeType::BoolVector,
+                "bool-vector arena slot {slot:p} carries a non-BoolVector type tag",
+            );
+            assert!(
+                !self.vector_object_addrs.contains(&(slot as usize)),
+                "bool-vector arena slot {slot:p} must NOT be in the vector registry",
             );
         }
         for slot in self.symbol_with_pos_arena.collect_allocated_slots() {

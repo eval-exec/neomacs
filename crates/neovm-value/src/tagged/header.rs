@@ -2344,6 +2344,81 @@ pub(crate) struct SurfaceObj {
     pub(crate) surface_id: u32,
 }
 
+/// Storage for [`BoolVectorObj`]'s packed bit words.
+///
+/// Bool-vectors of at most 128 bits (`<= 2` words — including every 128-bit
+/// GNU category set) live inline inside the 64-byte arena slot with zero
+/// secondary heap allocation. Larger bool-vectors spill their exact word slice
+/// onto the Rust heap.
+pub(crate) enum BoolVectorStorage {
+    Inline([u64; BoolVectorObj::INLINE_WORDS]),
+    Spill(Box<[u64]>),
+}
+
+/// Payload-only mutable view handed to [`crate::tagged::mutate::with_bool_vector_mut`].
+///
+/// Mirrors [`crate::tagged::mutate::with_marker_data_mut`]: exposes read-only
+/// `nbits` and exclusive mutable access strictly to `storage` without forming
+/// `&mut BoolVectorObj` over `header`, so a concurrent GC-thread leaf claim
+/// (`GcHeader::mark_claim_at` swapping `header.gc.marked`) never aliases a
+/// `&mut` over the header under Stacked Borrows or Tree Borrows, and callers
+/// cannot mutate `nbits` out of sync with `storage`.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) struct BoolVectorMut<'a> {
+    nbits: usize,
+    storage: &'a mut BoolVectorStorage,
+}
+
+impl<'a> BoolVectorMut<'a> {
+    #[inline]
+    pub(crate) fn new(nbits: usize, storage: &'a mut BoolVectorStorage) -> Self {
+        Self { nbits, storage }
+    }
+
+    /// Number of bits in this bool-vector (read-only).
+    #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn nbits(&self) -> usize {
+        self.nbits
+    }
+
+    /// The storage words, for in-place updates. Callers keep the trailing
+    /// bits zero ([`Self::clear_trailing_bits`] restores it).
+    #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn words_mut(&mut self) -> &mut [u64] {
+        let nwords = BoolVectorObj::words_for(self.nbits);
+        match self.storage {
+            BoolVectorStorage::Inline(words) => &mut words[..nwords],
+            BoolVectorStorage::Spill(words) => words,
+        }
+    }
+
+    /// Re-establish the trailing-bits-zero invariant.
+    #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn clear_trailing_bits(&mut self) {
+        let mask = BoolVectorObj::last_word_mask(self.nbits);
+        if let Some(last) = self.words_mut().last_mut() {
+            *last &= mask;
+        }
+    }
+
+    /// Set bit `index` (`index < nbits`) to `bit`.
+    #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn set(&mut self, index: usize, bit: bool) {
+        debug_assert!(index < self.nbits);
+        let word = &mut self.words_mut()[index / BoolVectorObj::WORD_BITS];
+        let mask = 1u64 << (index % BoolVectorObj::WORD_BITS);
+        if bit {
+            *word |= mask;
+        } else {
+            *word &= !mask;
+        }
+    }
+}
+
 /// Heap-allocated bool-vector: GNU `struct Lisp_Bool_Vector` (`lisp.h`).
 ///
 /// `nbits` bits packed into `⌈nbits/64⌉` words. Bit `i` is bit `i % 64` of
@@ -2362,12 +2437,19 @@ pub struct BoolVectorObj {
     pub header: VecLikeHeader,
     /// GNU `size`: the number of bits.
     pub nbits: usize,
-    words: Box<[u64]>,
+    pub(crate) storage: BoolVectorStorage,
 }
 
 impl BoolVectorObj {
     /// Bits per storage word.
     pub(crate) const WORD_BITS: usize = u64::BITS as usize;
+
+    /// Words stored inline inside the 64-byte arena slot (128 bits = 2 words).
+    pub(crate) const INLINE_WORDS: usize = 2;
+
+    /// Maximum bit length stored inline without a secondary heap allocation.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) const INLINE_BITS: usize = Self::INLINE_WORDS * Self::WORD_BITS;
 
     /// The number of words `nbits` bits occupy.
     #[inline]
@@ -2389,41 +2471,100 @@ impl BoolVectorObj {
     /// A bool-vector of `nbits` bits from `words`, which must hold exactly
     /// [`Self::words_for`]`(nbits)` words; bits past `nbits` are cleared.
     pub fn new(nbits: usize, words: Vec<u64>) -> Self {
-        assert_eq!(
-            words.len(),
-            Self::words_for(nbits),
-            "bool-vector word count does not match its bit count"
-        );
-        let mut words = words.into_boxed_slice();
-        if let Some(last) = words.last_mut() {
+        Self::new_with_header(VecLikeHeader::new(VecLikeType::BoolVector), nbits, words)
+    }
+
+    #[inline]
+    fn inline_storage(nbits: usize, words: &[u64]) -> BoolVectorStorage {
+        let mut inline = [0u64; Self::INLINE_WORDS];
+        let nwords = words.len();
+        inline[..nwords].copy_from_slice(words);
+        if nwords > 0 {
+            inline[nwords - 1] &= Self::last_word_mask(nbits);
+        }
+        BoolVectorStorage::Inline(inline)
+    }
+
+    #[inline]
+    fn spill_storage(nbits: usize, mut boxed: Box<[u64]>) -> BoolVectorStorage {
+        if let Some(last) = boxed.last_mut() {
             *last &= Self::last_word_mask(nbits);
         }
+        BoolVectorStorage::Spill(boxed)
+    }
+
+    #[inline]
+    fn build_with_header(header: VecLikeHeader, nbits: usize, storage: BoolVectorStorage) -> Self {
         Self {
-            header: VecLikeHeader::new(VecLikeType::BoolVector),
+            header,
             nbits,
-            words,
+            storage,
+        }
+    }
+
+    /// Construct a bool-vector with a pre-built header (used by arena slot
+    /// initialization to write header + payload in one store sequence).
+    #[inline]
+    pub(crate) fn new_with_header(header: VecLikeHeader, nbits: usize, words: Vec<u64>) -> Self {
+        let nwords = Self::words_for(nbits);
+        assert_eq!(
+            words.len(),
+            nwords,
+            "bool-vector word count does not match its bit count"
+        );
+        let storage = if nwords <= Self::INLINE_WORDS {
+            Self::inline_storage(nbits, &words)
+        } else {
+            Self::spill_storage(nbits, words.into_boxed_slice())
+        };
+        Self::build_with_header(header, nbits, storage)
+    }
+
+    /// Construct a bool-vector directly from a borrowed word slice with a
+    /// pre-built header, avoiding any temporary `Vec<u64>` when `nbits <= 128`.
+    #[inline]
+    pub(crate) fn from_slice_with_header(
+        header: VecLikeHeader,
+        nbits: usize,
+        words: &[u64],
+    ) -> Self {
+        let nwords = Self::words_for(nbits);
+        assert_eq!(
+            words.len(),
+            nwords,
+            "bool-vector word count does not match its bit count"
+        );
+        let storage = if nwords <= Self::INLINE_WORDS {
+            Self::inline_storage(nbits, words)
+        } else {
+            Self::spill_storage(nbits, words.into())
+        };
+        Self::build_with_header(header, nbits, storage)
+    }
+
+    /// Whether the bit words are stored inline in this object (`nbits <= 128`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub(crate) fn is_inline(&self) -> bool {
+        matches!(self.storage, BoolVectorStorage::Inline(_))
+    }
+
+    /// Bytes of external heap backing owned by this bool-vector (`0` when
+    /// stored inline, `words.len() * 8` when spilled).
+    #[inline]
+    pub(crate) fn spill_bytes(&self) -> usize {
+        match &self.storage {
+            BoolVectorStorage::Inline(_) => 0,
+            BoolVectorStorage::Spill(words) => size_of_val(&**words),
         }
     }
 
     /// The storage words (trailing bits zero).
     #[inline]
     pub fn words(&self) -> &[u64] {
-        &self.words
-    }
-
-    /// The storage words, for in-place updates. Callers keep the trailing
-    /// bits zero ([`Self::clear_trailing_bits`] restores it).
-    #[inline]
-    pub(crate) fn words_mut(&mut self) -> &mut [u64] {
-        &mut self.words
-    }
-
-    /// Re-establish the trailing-bits-zero invariant.
-    #[inline]
-    pub(crate) fn clear_trailing_bits(&mut self) {
-        let mask = Self::last_word_mask(self.nbits);
-        if let Some(last) = self.words.last_mut() {
-            *last &= mask;
+        match &self.storage {
+            BoolVectorStorage::Inline(words) => &words[..Self::words_for(self.nbits)],
+            BoolVectorStorage::Spill(words) => words,
         }
     }
 
@@ -2431,20 +2572,13 @@ impl BoolVectorObj {
     #[inline]
     pub fn get(&self, index: usize) -> bool {
         debug_assert!(index < self.nbits);
-        self.words[index / Self::WORD_BITS] >> (index % Self::WORD_BITS) & 1 != 0
+        self.words()[index / Self::WORD_BITS] >> (index % Self::WORD_BITS) & 1 != 0
     }
 
     /// Set bit `index` (`index < nbits`) to `bit`.
     #[inline]
     pub fn set(&mut self, index: usize, bit: bool) {
-        debug_assert!(index < self.nbits);
-        let word = &mut self.words[index / Self::WORD_BITS];
-        let mask = 1u64 << (index % Self::WORD_BITS);
-        if bit {
-            *word |= mask;
-        } else {
-            *word &= !mask;
-        }
+        BoolVectorMut::new(self.nbits, &mut self.storage).set(index, bit);
     }
 
     /// GNU's byte `index` of the bit data (bits `8*index .. 8*index+8`,
@@ -2452,7 +2586,7 @@ impl BoolVectorObj {
     /// and `sxhash` use.
     #[inline]
     pub fn byte(&self, index: usize) -> u8 {
-        (self.words[index / 8] >> ((index % 8) * 8)) as u8
+        (self.words()[index / 8] >> ((index % 8) * 8)) as u8
     }
 }
 

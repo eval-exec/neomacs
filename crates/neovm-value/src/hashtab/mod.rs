@@ -106,7 +106,7 @@ pub(crate) fn hash_key_to_value(key: &HashKey) -> Value {
         }
         HashKey::ByteCode(_) => Value::NIL,
         HashKey::Marker(_) | HashKey::Overlay(_) => Value::NIL,
-        HashKey::BoolVector(parts) => Value::make_bool_vector(parts.0, parts.1.to_vec()),
+        HashKey::BoolVector(parts) => Value::make_bool_vector_from_slice(parts.0, &parts.1),
         HashKey::SymbolWithPos(_, _) => Value::NIL,
         HashKey::Cycle(index) => Value::string(format!("#{}", index)),
     }

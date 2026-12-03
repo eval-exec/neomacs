@@ -65,7 +65,7 @@ pub fn bool_vector_ref_value(value: &Value, index: usize) -> Option<Value> {
 pub fn bool_vector_set(value: &Value, index: usize, bit: bool) -> bool {
     value
         .with_bool_vector_mut(|obj| {
-            if index < obj.nbits {
+            if index < obj.nbits() {
                 obj.set(index, bit);
                 true
             } else {
@@ -78,14 +78,13 @@ pub fn bool_vector_set(value: &Value, index: usize, bit: bool) -> bool {
 /// Fill every bit of the bool-vector `value` with `bit` (GNU
 /// `bool_vector_fill`). `false` when `value` is not a bool-vector.
 pub fn bool_vector_fill(value: &Value, bit: bool) -> bool {
-    let Some(view) = BoolVectorView::of(value) else {
-        return false;
-    };
-    let nbits = view.len();
     let pattern = if bit { u64::MAX } else { 0 };
-    let words = vec![pattern; BoolVectorObj::words_for(nbits)];
-    store_words(value, &words);
-    true
+    value
+        .with_bool_vector_mut(|obj| {
+            obj.words_mut().fill(pattern);
+            obj.clear_trailing_bits();
+        })
+        .is_some()
 }
 
 /// The bits as `t`/`nil`, in order: the elements `vconcat`, `append`,
@@ -115,36 +114,69 @@ pub fn nreverse_bool_vector(value: &Value) -> bool {
         return false;
     };
     let nbits = view.len();
-    let mut words = vec![0u64; BoolVectorObj::words_for(nbits)];
-    for (to, from) in (0..nbits).rev().enumerate() {
-        if view.get(from) {
-            words[to / BoolVectorObj::WORD_BITS] |= 1u64 << (to % BoolVectorObj::WORD_BITS);
+    let nwords = BoolVectorObj::words_for(nbits);
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+        for (to, from) in (0..nbits).rev().enumerate() {
+            if view.get(from) {
+                words[to / BoolVectorObj::WORD_BITS] |= 1u64 << (to % BoolVectorObj::WORD_BITS);
+            }
         }
+        store_words(value, &words[..nwords]);
+    } else {
+        let mut words = vec![0u64; nwords];
+        for (to, from) in (0..nbits).rev().enumerate() {
+            if view.get(from) {
+                words[to / BoolVectorObj::WORD_BITS] |= 1u64 << (to % BoolVectorObj::WORD_BITS);
+            }
+        }
+        store_words(value, &words);
     }
-    store_words(value, &words);
     true
 }
 
 /// A new bool-vector holding `bits`.
 pub fn bool_vector_from_bits(bits: &[bool]) -> Value {
-    let mut words = vec![0u64; BoolVectorObj::words_for(bits.len())];
-    for (index, &bit) in bits.iter().enumerate() {
-        if bit {
-            words[index / BoolVectorObj::WORD_BITS] |= 1u64 << (index % BoolVectorObj::WORD_BITS);
+    let nwords = BoolVectorObj::words_for(bits.len());
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+        for (index, &bit) in bits.iter().enumerate() {
+            if bit {
+                words[index / BoolVectorObj::WORD_BITS] |=
+                    1u64 << (index % BoolVectorObj::WORD_BITS);
+            }
         }
+        make_bool_vector_from_slice(bits.len(), &words[..nwords])
+    } else {
+        let mut words = vec![0u64; nwords];
+        for (index, &bit) in bits.iter().enumerate() {
+            if bit {
+                words[index / BoolVectorObj::WORD_BITS] |=
+                    1u64 << (index % BoolVectorObj::WORD_BITS);
+            }
+        }
+        make_bool_vector_from_words(bits.len(), words)
     }
-    make_bool_vector_from_words(bits.len(), words)
 }
 
 /// A new bool-vector with the bits of `bytes` (GNU's byte order: bit `i` in
 /// byte `i / 8` at bit `i % 8`), `nbits` long; bytes past the end are
 /// ignored and missing ones read as zero. The reader's `#&N"..."`.
 pub fn bool_vector_from_bytes(nbits: usize, bytes: &[u8]) -> Value {
-    let mut words = vec![0u64; BoolVectorObj::words_for(nbits)];
-    for (index, &byte) in bytes.iter().take(nbits.div_ceil(8)).enumerate() {
-        words[index / 8] |= u64::from(byte) << ((index % 8) * 8);
+    let nwords = BoolVectorObj::words_for(nbits);
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+        for (index, &byte) in bytes.iter().take(nbits.div_ceil(8)).enumerate() {
+            words[index / 8] |= u64::from(byte) << ((index % 8) * 8);
+        }
+        make_bool_vector_from_slice(nbits, &words[..nwords])
+    } else {
+        let mut words = vec![0u64; nwords];
+        for (index, &byte) in bytes.iter().take(nbits.div_ceil(8)).enumerate() {
+            words[index / 8] |= u64::from(byte) << ((index % 8) * 8);
+        }
+        make_bool_vector_from_words(nbits, words)
     }
-    make_bool_vector_from_words(nbits, words)
 }
 
 /// A new bool-vector of `nbits <= 128` bits from `bits` (bit `i` of the
@@ -152,7 +184,7 @@ pub fn bool_vector_from_bytes(nbits: usize, bytes: &[u8]) -> Value {
 pub fn bool_vector_from_u128(nbits: usize, bits: u128) -> Value {
     debug_assert!(nbits <= 128);
     let words = [bits as u64, (bits >> 64) as u64];
-    make_bool_vector_from_words(nbits, words[..BoolVectorObj::words_for(nbits)].to_vec())
+    make_bool_vector_from_slice(nbits, &words[..BoolVectorObj::words_for(nbits)])
 }
 
 /// The bits of a bool-vector of at most 128 bits as one integer (bit `i`
@@ -184,10 +216,7 @@ pub fn bool_vector_equal_key_u128(nbits: usize, bits: u128) -> HashKey {
 /// `copy-sequence`.
 pub fn copy_bool_vector(value: &Value) -> Option<Value> {
     let view = BoolVectorView::of(value)?;
-    Some(make_bool_vector_from_words(
-        view.len(),
-        view.words().to_vec(),
-    ))
+    Some(make_bool_vector_from_slice(view.len(), view.words()))
 }
 
 /// `(make-bool-vector LENGTH INIT)`.
@@ -198,9 +227,15 @@ pub fn builtin_make_bool_vector(args: Vec<Value>) -> EvalResult {
 pub fn make_bool_vector(args: Vec<Value>) -> Result<Value, crate::alloc::AllocationFailure> {
     expect_args("make-bool-vector", &args, 2)?;
     let length = check_fixnat(&args[0])? as usize;
-    // GNU alloc.c:2183-2190: failed backing storage is memory_full.
+    let init = args[1].is_truthy();
     let nwords = BoolVectorObj::words_for(length);
-    let words = if args[1].is_truthy() {
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let pattern = if init { u64::MAX } else { 0 };
+        let words = [pattern; BoolVectorObj::INLINE_WORDS];
+        return Ok(make_bool_vector_from_slice(length, &words[..nwords]));
+    }
+    // GNU alloc.c:2183-2190: failed backing storage is memory_full.
+    let words = if init {
         let mut words =
             allocate_bool_vector_word_capacity(BoolVectorWordLayout::try_from(nwords)?)?;
         words.resize(nwords, u64::MAX);
@@ -292,7 +327,23 @@ pub fn builtin_bool_vector_not(args: Vec<Value>) -> EvalResult {
             return Err(wrong_length_argument(&a_view, &dest_view, None));
         }
     }
-    let mut words: Vec<u64> = a_view.words().iter().map(|&w| !w).collect();
+    let src = a_view.words();
+    let nwords = src.len();
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+        for i in 0..nwords {
+            words[i] = !src[i];
+        }
+        if nwords > 0 {
+            words[nwords - 1] &= BoolVectorObj::last_word_mask(nbits);
+        }
+        if dest.is_nil() {
+            return Ok(make_bool_vector_from_slice(nbits, &words[..nwords]));
+        }
+        store_words(&dest, &words[..nwords]);
+        return Ok(dest);
+    }
+    let mut words: Vec<u64> = src.iter().map(|&w| !w).collect();
     if let Some(last) = words.last_mut() {
         *last &= BoolVectorObj::last_word_mask(nbits);
     }

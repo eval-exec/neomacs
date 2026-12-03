@@ -540,9 +540,16 @@ impl TaggedHeap {
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
     }
 
-    /// Allocate a packed bool-vector of `nbits` bits from `words` (exactly
-    /// `⌈nbits/64⌉` of them; bits past `nbits` are cleared). A residual
-    /// `Box` veclike with no Lisp children.
+    /// Allocate a packed bool-vector (`BoolVectorObj`) of `nbits` bits from
+    /// `words` (exactly `⌈nbits/64⌉` of them; bits past `nbits` are cleared)
+    /// out of the BOOL-VECTOR ARENA PAGES (64-byte slots, 128-bit inline storage).
+    ///
+    /// Page bool-vectors are owned via the page-span oracle (routed by
+    /// `owns_veclike_object`) and are NOT `link_veclike`d: no intrusive-list
+    /// node and no `non_cons_object_addrs` insert. Bool-vectors of at most 128
+    /// bits store their words inline with zero secondary heap allocation;
+    /// larger bool-vectors spill a `Box<[u64]>` that the page sweep's
+    /// `drop_in_place` frees.
     ///
     /// `memory-use-counts` vector-cells grows by `1 + ⌈nbits/64⌉`, as GNU's
     /// `make_clear_bool_vector` counts it (the `size` word plus the data
@@ -550,12 +557,57 @@ impl TaggedHeap {
     pub(crate) fn alloc_bool_vector(&mut self, nbits: usize, words: Vec<u64>) -> TaggedValue {
         let nwords = words.len();
         self.add_memory_use_count(MemoryUseCountSlot::VectorCells, 1 + nwords as u64);
-        let obj = Box::new(BoolVectorObj::new(nbits, words));
-        let ptr = Box::into_raw(obj);
-        // SAFETY: newly boxed object has an initialized `VecLikeHeader` and has not been linked yet.
-        unsafe { self.link_veclike(ptr as *mut VecLikeHeader) };
+        let obj = BoolVectorObj::new_with_header(
+            VecLikeHeader {
+                gc: GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
+                type_tag: VecLikeType::BoolVector,
+            },
+            nbits,
+            words,
+        );
+        self.alloc_bool_vector_obj(obj)
+    }
+
+    /// Allocate a packed bool-vector directly from a borrowed word slice
+    /// without constructing a temporary `Vec<u64>` when `nbits <= 128`.
+    #[inline]
+    pub(crate) fn alloc_bool_vector_from_slice(
+        &mut self,
+        nbits: usize,
+        words: &[u64],
+    ) -> TaggedValue {
+        let nwords = words.len();
+        self.add_memory_use_count(MemoryUseCountSlot::VectorCells, 1 + nwords as u64);
+        let obj = BoolVectorObj::from_slice_with_header(
+            VecLikeHeader {
+                gc: GcHeader::new_marked(HeapObjectKind::VecLike, self.mark_parity),
+                type_tag: VecLikeType::BoolVector,
+            },
+            nbits,
+            words,
+        );
+        self.alloc_bool_vector_obj(obj)
+    }
+
+    #[inline(always)]
+    fn alloc_bool_vector_obj(&mut self, obj: BoolVectorObj) -> TaggedValue {
+        let spill_bytes = obj.spill_bytes();
+        // SAFETY: `alloc_slot()` returns a unique, aligned uninitialized slot
+        // inside `self.bool_vector_arena`; `ptr::write` initializes the header
+        // and payload immediately without dropping uninitialized slot bytes.
+        let ptr = unsafe { self.bool_vector_arena.alloc_slot() };
+        unsafe { std::ptr::write(ptr, obj) };
+        // SAFETY: `ptr` was just allocated on this heap with an initialized `GcHeader`.
+        unsafe { self.note_black_born(ptr.cast()) };
+        // SAFETY: `ptr` points to the initialized `GcHeader` just allocated above.
+        #[cfg(any(test, feature = "test-support"))]
+        unsafe {
+            alloc_probe::record(ptr as *const GcHeader, self.non_cons_object_addrs.len())
+        };
         self.current_mutator_gc_mut().allocated_count += 1;
-        self.note_allocation_bytes(size_of::<BoolVectorObj>() + nwords * size_of::<u64>());
+        self.note_allocation_bytes(size_of::<BoolVectorObj>().saturating_add(spill_bytes));
+        // SAFETY: `ptr` points to a live, initialized `BoolVectorObj` whose
+        // first field (`#[repr(C)]`) is `VecLikeHeader`.
         unsafe { TaggedValue::from_veclike_ptr(ptr as *const VecLikeHeader) }
     }
 

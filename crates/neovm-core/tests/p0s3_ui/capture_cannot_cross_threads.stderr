@@ -84,5 +84,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `ConcurrentMarkCapture<'static>: Send`
           `*mut SqliteObj: Send`
           which is required by `ConcurrentMarkCapture<'static>: Send`
+          `*mut BoolVectorObj: Send`
+          which is required by `ConcurrentMarkCapture<'static>: Send`
           `Rc<collection_reads::store_state::WorldObservations>: Send`
           which is required by `ConcurrentMarkCapture<'static>: Send`

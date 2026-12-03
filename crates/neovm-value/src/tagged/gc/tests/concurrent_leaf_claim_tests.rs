@@ -152,16 +152,23 @@ enum Leaf {
     Marker,
     Bignum,
     SymbolWithPos,
+    BoolVector,
 }
 
 impl Leaf {
-    const ALL: [Self; 3] = [Self::Marker, Self::Bignum, Self::SymbolWithPos];
+    const ALL: [Self; 4] = [
+        Self::Marker,
+        Self::Bignum,
+        Self::SymbolWithPos,
+        Self::BoolVector,
+    ];
 
     fn class(self) -> ChunkClass {
         match self {
             Self::Marker => ChunkClass::Marker,
             Self::Bignum => ChunkClass::Bignum,
             Self::SymbolWithPos => ChunkClass::SymbolWithPos,
+            Self::BoolVector => ChunkClass::BoolVector,
         }
     }
 
@@ -172,6 +179,7 @@ impl Leaf {
             Self::SymbolWithPos => {
                 heap.alloc_symbol_with_pos(TaggedValue::T, TaggedValue::fixnum(3))
             }
+            Self::BoolVector => heap.alloc_bool_vector(128, vec![0x0123_4567, 0x89ab_cdef]),
         }
     }
 
@@ -180,6 +188,7 @@ impl Leaf {
             Self::Marker => heap.marker_arena.pages.len(),
             Self::Bignum => heap.bignum_arena.pages.len(),
             Self::SymbolWithPos => heap.symbol_with_pos_arena.pages.len(),
+            Self::BoolVector => heap.bool_vector_arena.pages.len(),
         }
     }
 }

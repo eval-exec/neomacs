@@ -228,6 +228,28 @@ impl PagedObject for BignumObj {
     }
 }
 
+const _: () = assert!(
+    size_of::<BoolVectorObj>() <= 56,
+    "BoolVectorObj must fit a 64-byte slot with its trailing free-list link \
+     (bytes 56..64 — zero slack); keep inline storage at 2 words (128 bits)",
+);
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) static LIVE_BOOL_VECTOR_PAGES: AtomicUsize = AtomicUsize::new(0);
+
+impl PagedObject for BoolVectorObj {
+    // 64B class, own arena. Childless (no Values): <=128-bit bool-vectors
+    // live completely inline; larger ones spill a Box<[u64]> dropped in place
+    // when the slot is swept.
+    const SLOT_BYTES: usize = 64;
+    const KIND: HeapObjectKind = HeapObjectKind::VecLike;
+    const CLASS: &'static str = "bool-vector";
+    const CHUNK_CLASS: ChunkClass = ChunkClass::BoolVector;
+    #[cfg(any(test, feature = "test-support"))]
+    fn live_page_counter() -> &'static AtomicUsize {
+        &LIVE_BOOL_VECTOR_PAGES
+    }
+}
+
 impl PagedObject for MarkerObj {
     // 64B class, own arena: POD-like (no Values; the intrusive buffer-chain
     // link is a raw pointer that `unchain_dead_markers` detaches before any
@@ -367,6 +389,10 @@ pub(super) const MARKER_PAGE_SLOTS: usize =
 #[cfg(any(test, feature = "test-support"))]
 pub(super) const BIGNUM_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <BignumObj as PagedObject>::SLOT_BYTES;
+/// Slot count of a bool-vector page (1024: 64B stride).
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const BOOL_VECTOR_PAGE_SLOTS: usize =
+    OBJECT_PAGE_BYTES / <BoolVectorObj as PagedObject>::SLOT_BYTES;
 
 /// One 64KB-aligned arena page of fixed-stride `T` slots.
 ///
@@ -1826,6 +1852,7 @@ pub(super) struct ArenaSweepRanges {
     pub(super) symbol_with_pos: PageRange,
     pub(super) marker: PageRange,
     pub(super) bignum: PageRange,
+    pub(super) bool_vector: PageRange,
 }
 
 #[path = "mapped_ranges.rs"]

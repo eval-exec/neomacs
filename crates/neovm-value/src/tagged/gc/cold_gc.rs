@@ -276,6 +276,8 @@ const _: () = {
                 + size_of::<super::publication_roots::PublishedPayloadRoots>()
                 + size_of::<Option<super::native_deferred::PendingNativeDestroys>>()
                 + size_of::<super::mapped_spans::MappedAddressRanges>()
+                + size_of::<super::ObjectArena<super::BoolVectorObj>>()
+                + 2 * size_of::<usize>()
     );
     assert!(align_of::<TaggedHeap>() == 8);
     assert!(offset_of!(TaggedHeap, mutator_gc) == 24);

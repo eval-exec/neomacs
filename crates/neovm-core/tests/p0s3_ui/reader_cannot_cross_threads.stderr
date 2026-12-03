@@ -124,6 +124,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `RootBatchReader<'static>: Send`
           `*mut SqliteObj: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
+          `*mut BoolVectorObj: std::marker::Sync`
+          which is required by `RootBatchReader<'static>: Send`
           `NonNull<TaggedHeap>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `Rc<()>: std::marker::Sync`

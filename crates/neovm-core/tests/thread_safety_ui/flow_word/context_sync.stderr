@@ -417,6 +417,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut SqliteObj: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `*mut BoolVectorObj: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<LispBufferLocalValue>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<LispFwd>: Send`
@@ -484,6 +486,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `*mut ModuleFunctionObj: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut SqliteObj: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*mut BoolVectorObj: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<MarkerObj>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`

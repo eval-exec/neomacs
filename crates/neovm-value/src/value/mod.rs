@@ -3572,6 +3572,17 @@ impl TaggedValue {
         unsafe { with_tagged_heap(|h| h.alloc_bool_vector(nbits, words)) }
     }
 
+    /// Allocate a bool-vector of `nbits` bits directly from a borrowed word
+    /// slice, avoiding any temporary `Vec<u64>` for inline (`<= 128`-bit)
+    /// bool-vectors.
+    #[inline]
+    pub(crate) fn make_bool_vector_from_slice(nbits: usize, words: &[u64]) -> Self {
+        // SAFETY: pure allocation (`alloc_bool_vector_from_slice`); never
+        // collects, sweeps, re-enters `with_tagged_heap`, mints capability
+        // tokens, or mutates existing payloads.
+        unsafe { with_tagged_heap(|h| h.alloc_bool_vector_from_slice(nbits, words)) }
+    }
+
     /// Allocate a GC-managed shader-surface handle wrapping a host surface
     /// id (`neomacs-surface-create`). When the handle becomes unreachable,
     /// the GC sweep queues the id for a best-effort
@@ -4248,7 +4259,7 @@ impl TaggedValue {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn with_bool_vector_mut<R>(
         self,
-        f: impl FnOnce(&mut BoolVectorObj) -> R,
+        f: impl FnOnce(&mut crate::tagged::header::BoolVectorMut<'_>) -> R,
     ) -> Option<R> {
         mutate::with_bool_vector_mut(self, f)
     }
@@ -4861,7 +4872,7 @@ impl TaggedValue {
     pub(crate) fn with_bool_vector_mut_in<R>(
         self,
         _heap: &mut HeapMut<'_>,
-        f: impl FnOnce(&mut BoolVectorObj) -> R,
+        f: impl FnOnce(&mut crate::tagged::header::BoolVectorMut<'_>) -> R,
     ) -> Option<R> {
         mutate::with_bool_vector_mut(self, f)
     }

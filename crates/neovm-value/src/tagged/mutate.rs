@@ -306,11 +306,17 @@ impl Drop for CategoryWatchedBumpGuard {
 /// Mutate packed bits through the same collection journal as other mutable
 /// values. Bool-vectors have no Lisp children, so they need no pointer write
 /// barrier, but layout observations can depend on their contents.
+///
+/// Hands the closure a payload-only [`super::header::BoolVectorMut`] (read-only
+/// `nbits` plus `&mut` over `storage` alone), never forming `&mut BoolVectorObj`
+/// over `header`, so a concurrent GC-thread leaf claim swapping
+/// `header.gc.marked` never aliases a `&mut` under Stacked Borrows or Tree
+/// Borrows (same precedent as [`with_marker_data_mut`]).
 #[inline]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn with_bool_vector_mut<R>(
     value: TaggedValue,
-    f: impl FnOnce(&mut super::header::BoolVectorObj) -> R,
+    f: impl FnOnce(&mut super::header::BoolVectorMut<'_>) -> R,
 ) -> Option<R> {
     if !value.is_veclike() {
         return None;
@@ -322,12 +328,18 @@ pub(crate) fn with_bool_vector_mut<R>(
         return None;
     }
     LispCollectionRevision::changed(value);
-    let ptr = value.as_veclike_ptr().unwrap() as *mut BoolVectorObj;
-    // SAFETY: the type was validated above and `_guard` excludes re-entry on
-    // `ptr`. The mutation closure cannot run Lisp or collect.
+    let ptr = raw as *mut BoolVectorObj;
+    // SAFETY: `ptr` was validated as a live `BoolVectorObj` and `_guard`
+    // excludes re-entry on `ptr`. Read `header.gc.is_category_watched()` and
+    // immutable `nbits` via raw-pointer field projections (never constructing
+    // `&mut BoolVectorObj` over `header`), then project `&mut (*ptr).storage`
+    // exclusively so concurrent `header.gc.mark_claim_at` cannot alias `&mut`.
     let watched = unsafe { (*ptr).header.gc.is_category_watched() };
     let _bump = CategoryWatchedBumpGuard::new(watched);
-    Some(f(unsafe { &mut *ptr }))
+    let nbits = unsafe { (*ptr).nbits };
+    let storage = unsafe { &mut (*ptr).storage };
+    let mut payload = super::header::BoolVectorMut::new(nbits, storage);
+    Some(f(&mut payload))
 }
 
 // Keep the recorder and barrier rejects in the caller as the generation-only

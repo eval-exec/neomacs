@@ -88,6 +88,7 @@ impl TaggedHeap {
             .for_each_allocated_slot(&mut visit);
         self.marker_arena.for_each_allocated_slot(&mut visit);
         self.bignum_arena.for_each_allocated_slot(&mut visit);
+        self.bool_vector_arena.for_each_allocated_slot(&mut visit);
         let mut ptr = self.generational.old_objects;
         while !ptr.is_null() {
             visit(ptr);

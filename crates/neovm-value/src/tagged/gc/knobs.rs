@@ -10,7 +10,7 @@
 //! | `NEOVM_GC_MEMORY_TELEMETRY=1` | off | stopped-world retained/live inventory (requires `gc-memory-telemetry` feature) |
 //! | `NEOVM_GC_MEMORY_FILE=<path>` | unset | append memory snapshots as JSONL when telemetry or GC trace is enabled |
 //! | `NEOVM_GC_CHUNK_MAP` | on (`=0` disables) | page and block ownership through the chunk map (`chunk_map.rs`), on the mutator and on the GC thread |
-//! | `NEOVM_GC_CONCURRENT_CLAIMS=1` | off | concurrent marker/bignum/symbol-with-pos claims and Tier-H hash tracing |
+//! | `NEOVM_GC_CONCURRENT_CLAIMS=1` | off | concurrent marker/bignum/symbol-with-pos/bool-vector claims and Tier-H hash tracing |
 //! | `NEOVM_GC_CONCURRENT_HASH_POLICY` | `defer` | MEASUREMENT ONLY: `traced` copies before a completed scan; `legacy` copies on every first write |
 //! | `NEOVM_GC_MAJOR_GROWTH_PERCENT` | `15` | major growth limit, with an 8 MiB floor; generational only |
 //! | `NEOVM_GC_MAJOR_MAX_MINORS` | `64` | maximum completed minors between majors; generational only |

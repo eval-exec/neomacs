@@ -363,6 +363,7 @@ impl TaggedHeap {
                 .for_each_allocated_slot(&mut visit);
             self.marker_arena.for_each_allocated_slot(&mut visit);
             self.bignum_arena.for_each_allocated_slot(&mut visit);
+            self.bool_vector_arena.for_each_allocated_slot(&mut visit);
             let mut obj = self.all_objects;
             while !obj.is_null() {
                 visit(obj);
