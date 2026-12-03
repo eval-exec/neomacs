@@ -2792,7 +2792,11 @@ fn single_group_match_data(start: usize, end: usize) -> EngineMatchData {
 /// inputs). An ASCII needle byte can never fold-match a UTF-8
 /// continuation byte (>= 0x80), so on valid UTF-8 haystacks every match
 /// offset is a char boundary.
-fn ascii_fold_find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+fn ascii_fold_find_bytes(
+    haystack: &[u8],
+    needle: &[u8],
+    translation: &CaseTranslation,
+) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }
@@ -2804,9 +2808,17 @@ fn ascii_fold_find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     // are dense and verification keeps failing late, the spent-work budget
     // drops to the guaranteed-linear KMP instead (no match starts before
     // the first unresolved candidate, so resuming there is exact).
-    let fold = |b: u8| b.to_ascii_lowercase();
-    let lo = needle[0].to_ascii_lowercase();
-    let up = needle[0].to_ascii_uppercase();
+    let fold = |b: u8| translation.translate(b as u32);
+    // Callers prove ASCII-only preimages. Derive candidates through the
+    // translator too; larger equivalence classes use the linear backstop.
+    let Some((count, anchors)) = ascii_canon_anchors(translation, fold(needle[0])) else {
+        return ascii_fold_find_bytes_kmp(haystack, needle, translation);
+    };
+    if count == 0 {
+        return None;
+    }
+    let lo = anchors[0];
+    let up = if count == 2 { anchors[1] } else { lo };
     let tail = &needle[1..];
     let mut budget = haystack.len().saturating_mul(2).saturating_add(256);
     let mut at = 0usize;
@@ -2837,7 +2849,7 @@ fn ascii_fold_find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         }
         budget = budget.saturating_sub(used);
         if budget == 0 {
-            return ascii_fold_find_bytes_kmp(&haystack[start..], needle)
+            return ascii_fold_find_bytes_kmp(&haystack[start..], needle, translation)
                 .map(|found| start + found);
         }
         at = start + 1;
@@ -2848,14 +2860,18 @@ fn ascii_fold_find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// Guaranteed O(n+m) ASCII-case-insensitive find: KMP over the folded
 /// sequences. Backstop for [`ascii_fold_find_bytes`] on adversarial
 /// repetitive inputs.
-fn ascii_fold_find_bytes_kmp(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+fn ascii_fold_find_bytes_kmp(
+    haystack: &[u8],
+    needle: &[u8],
+    translation: &CaseTranslation,
+) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }
     if needle.len() > haystack.len() {
         return None;
     }
-    let fold = |b: u8| b.to_ascii_lowercase();
+    let fold = |b: u8| translation.translate(b as u32);
     // KMP failure table over the folded needle.
     let mut table = vec![0usize; needle.len()];
     let mut k = 0;
@@ -2887,7 +2903,11 @@ fn ascii_fold_find_bytes_kmp(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// Rightmost ASCII-case-insensitive occurrence: KMP over the reversed
 /// folded sequences, mapping the reversed hit back to the original start.
-fn ascii_fold_rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+fn ascii_fold_rfind_bytes(
+    haystack: &[u8],
+    needle: &[u8],
+    translation: &CaseTranslation,
+) -> Option<usize> {
     if needle.is_empty() {
         return Some(haystack.len());
     }
@@ -2896,7 +2916,7 @@ fn ascii_fold_rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if m > n {
         return None;
     }
-    let rn = |idx: usize| needle[m - 1 - idx].to_ascii_lowercase();
+    let rn = |idx: usize| translation.translate(needle[m - 1 - idx] as u32);
     let mut table = vec![0usize; m];
     let mut k = 0;
     for i in 1..m {
@@ -2911,7 +2931,7 @@ fn ascii_fold_rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     }
     let mut k = 0;
     for i in 0..n {
-        let hb = haystack[n - 1 - i].to_ascii_lowercase();
+        let hb = translation.translate(haystack[n - 1 - i] as u32);
         while k > 0 && rn(k) != hb {
             k = table[k - 1];
         }
@@ -2925,123 +2945,15 @@ fn ascii_fold_rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     None
 }
 
-fn ascii_case_fold_find(haystack: &str, needle: &str) -> Option<usize> {
-    ascii_fold_find_bytes(haystack.as_bytes(), needle.as_bytes())
-}
-
-fn ascii_case_fold_rfind(haystack: &str, needle: &str) -> Option<usize> {
-    ascii_fold_rfind_bytes(haystack.as_bytes(), needle.as_bytes())
-}
-
-fn unicode_case_fold_literal_find(text: &str, literal: &str) -> Option<MatchGroup> {
-    let needle: Vec<char> = literal.chars().flat_map(|ch| ch.to_lowercase()).collect();
-    if needle.is_empty() {
-        return Some(MatchGroup::new(0, 0));
-    }
-    let mut window = std::collections::VecDeque::with_capacity(needle.len());
-    let mut ranges = std::collections::VecDeque::with_capacity(needle.len());
-    for (byte_start, ch) in text.char_indices() {
-        let byte_end = byte_start + ch.len_utf8();
-        for folded_ch in ch.to_lowercase() {
-            window.push_back(folded_ch);
-            ranges.push_back((byte_start, byte_end));
-            if window.len() > needle.len() {
-                window.pop_front();
-                ranges.pop_front();
-            }
-            if window.len() == needle.len()
-                && window
-                    .iter()
-                    .zip(needle.iter())
-                    .all(|(lhs, rhs)| lhs == rhs)
-            {
-                return Some(MatchGroup::new(ranges.front()?.0, ranges.back()?.1));
-            }
-        }
-    }
-    None
-}
-
-fn unicode_case_fold_literal_rfind(text: &str, literal: &str) -> Option<MatchGroup> {
-    let needle: Vec<char> = literal.chars().flat_map(|ch| ch.to_lowercase()).collect();
-    if needle.is_empty() {
-        return Some(MatchGroup::new(text.len(), text.len()));
-    }
-    let mut last_match = None;
-    let mut window = std::collections::VecDeque::with_capacity(needle.len());
-    let mut ranges = std::collections::VecDeque::with_capacity(needle.len());
-    for (byte_start, ch) in text.char_indices() {
-        let byte_end = byte_start + ch.len_utf8();
-        for folded_ch in ch.to_lowercase() {
-            window.push_back(folded_ch);
-            ranges.push_back((byte_start, byte_end));
-            if window.len() > needle.len() {
-                window.pop_front();
-                ranges.pop_front();
-            }
-            if window.len() == needle.len()
-                && window
-                    .iter()
-                    .zip(needle.iter())
-                    .all(|(lhs, rhs)| lhs == rhs)
-            {
-                last_match = Some(MatchGroup::new(ranges.front()?.0, ranges.back()?.1));
-            }
-        }
-    }
-    last_match
-}
-
-/// Find LITERAL inside TEXT, optionally case-folded.
-///
-/// GNU `src/search.c:1761+` ports a Boyer-Moore implementation
-/// (`boyer_moore`) with case-fold-aware skip table generation. For
-/// long literal needles in large buffers Boyer-Moore is roughly
-/// O(n/m) instead of O(n). neomacs uses naive substring scanning
-/// here (delegating to `str::find` and a tiny ASCII case-fold
-/// helper). Audit finding #18 in `drafts/regex-search-audit.md`
-/// flags this as a perf gap, not a correctness gap; the audit's
-/// Phase D Task 4.2 covers porting boyer_moore (~1 day).
+/// Find a literal using the same representation-aware translation as search.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn literal_find(text: &str, literal: &str, case_fold: bool) -> Option<MatchGroup> {
-    crate::emacs_core::substrate_hooks::time_op(
-        crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
-        || {
-            let start = if case_fold {
-                if literal.is_ascii() {
-                    ascii_case_fold_find(text, literal)?
-                } else {
-                    return unicode_case_fold_literal_find(text, literal);
-                }
-            } else {
-                text.find(literal)?
-            };
-            Some(MatchGroup::new(start, start + literal.len()))
-        },
-    )
-}
-
-fn literal_rfind(text: &str, literal: &str, case_fold: bool) -> Option<MatchGroup> {
-    crate::emacs_core::substrate_hooks::time_op(
-        crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
-        || {
-            let start = if case_fold {
-                if literal.is_ascii() {
-                    ascii_case_fold_rfind(text, literal)?
-                } else {
-                    return unicode_case_fold_literal_rfind(text, literal);
-                }
-            } else {
-                text.rfind(literal)?
-            };
-            Some(MatchGroup::new(start, start + literal.len()))
-        },
-    )
+    literal_find_emacs_bytes(text.as_bytes(), literal.as_bytes(), true, case_fold)
 }
 
 /// Decode the next character at byte offset `at`. In a unibyte target every
-/// byte is its own character (raw bytes must not be decoded as multibyte leads,
-/// see the unibyte note in `literal_find_emacs_bytes`); in a multibyte target
+/// byte is its own character (raw bytes must not be decoded as multibyte leads);
+/// in a multibyte target
 /// decode one Emacs char.
 fn next_char_at(text: &[u8], at: usize, multibyte: bool) -> (u32, usize) {
     if multibyte {
@@ -3089,7 +3001,7 @@ fn canon_fold_match_at(
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// Forward literal search that folds through the buffer's case-canon table
-/// (used only when a custom `set-case-syntax-pair` table is installed). GNU's
+/// (including the installed standard table). GNU's
 /// `simple_search` canonicalizes each char through the search `trt`.
 fn canon_fold_literal_find(
     text: &[u8],
@@ -3097,6 +3009,15 @@ fn canon_fold_literal_find(
     multibyte: bool,
     trt: &CaseTranslation,
 ) -> Option<MatchGroup> {
+    // Preserve the bounded SIMD/KMP path when an installed standard table
+    // replaces the old hardwired shortcut. This proof also excludes matches
+    // starting inside multibyte characters; custom wide folds stay decoded.
+    if literal.is_ascii()
+        && trt.ascii_preimage_for_span(text.len()) == regex_emacs::AsciiPreimage::AsciiOnly
+    {
+        return ascii_fold_find_bytes(text, literal, trt)
+            .map(|start| MatchGroup::new(start, start + literal.len()));
+    }
     let pat = canon_fold_pattern(literal, multibyte, trt);
     if pat.is_empty() {
         return Some(MatchGroup::new(0, 0));
@@ -3187,6 +3108,12 @@ fn canon_fold_literal_rfind(
     multibyte: bool,
     trt: &CaseTranslation,
 ) -> Option<MatchGroup> {
+    if literal.is_ascii()
+        && trt.ascii_preimage_for_span(text.len()) == regex_emacs::AsciiPreimage::AsciiOnly
+    {
+        return ascii_fold_rfind_bytes(text, literal, trt)
+            .map(|start| MatchGroup::new(start, start + literal.len()));
+    }
     let pat = canon_fold_pattern(literal, multibyte, trt);
     if pat.is_empty() {
         return Some(MatchGroup::new(text.len(), text.len()));
@@ -3267,6 +3194,9 @@ fn canon_fold_literal_rfind(
     None
 }
 
+/// Internal literal seam without an installed buffer table. Folded callers
+/// use the matcher's standard translation; public buffer searches select the
+/// actual installed case-canon table before reaching this fallback.
 fn literal_find_emacs_bytes(
     text: &[u8],
     literal: &[u8],
@@ -3276,58 +3206,16 @@ fn literal_find_emacs_bytes(
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
         || {
-            if literal.is_empty() {
-                return Some(MatchGroup::new(0, 0));
-            }
             if !case_fold {
-                // Two-way search: O(n+m) where the previous sliding
-                // `windows()` comparison was O(n*m) on repetitive inputs.
                 return memchr::memmem::find(text, literal)
                     .map(|start| MatchGroup::new(start, start + literal.len()));
             }
+            let translation = CaseTranslation::standard();
             if literal.is_ascii() {
-                return ascii_fold_find_bytes(text, literal)
+                return ascii_fold_find_bytes(text, literal, &translation)
                     .map(|start| MatchGroup::new(start, start + literal.len()));
             }
-            // Unibyte target: GNU `simple_search` (search.c:1622-1633) advances
-            // one BYTE per position and case-folds each byte through the case
-            // table.  We must NOT decode multibyte sequences here, or a raw byte
-            // embedded in what looks like a multibyte lead (e.g. the 0xA9 in a
-            // C3 A9 pair) would be skipped — that was the unibyte search bug.
-            if !multibyte {
-                if text.len() < literal.len() {
-                    return None;
-                }
-                for at in 0..=text.len() - literal.len() {
-                    if let Some(end) =
-                        neovm_value::emacs_char::unibyte_case_fold_match_len(text, at, literal)
-                    {
-                        return Some(MatchGroup::new(at, end));
-                    }
-                }
-                return None;
-            }
-            if let (Some(text_utf8), Some(literal_utf8)) = (
-                neovm_value::emacs_char::try_as_utf8(text),
-                neovm_value::emacs_char::try_as_utf8(literal),
-            ) {
-                return literal_find(text_utf8, literal_utf8, true);
-            }
-
-            // Non-ASCII case-fold over raw Emacs bytes: compare Emacs-downcased
-            // char codes in place so offsets stay in the text's own byte space
-            // (eight-bit chars are caseless, matching GNU) — no storage round-trip.
-            let mut at = 0;
-            loop {
-                if let Some(end) = neovm_value::emacs_char::case_fold_match_len(text, at, literal) {
-                    return Some(MatchGroup::new(at, end));
-                }
-                if at >= text.len() {
-                    return None;
-                }
-                let (_code, len) = neovm_value::emacs_char::string_char(&text[at..]);
-                at += len.max(1);
-            }
+            canon_fold_literal_find(text, literal, multibyte, &translation)
         },
     )
 }
@@ -3341,53 +3229,16 @@ fn literal_rfind_emacs_bytes(
     crate::emacs_core::substrate_hooks::time_op(
         crate::emacs_core::substrate_hooks::TextPerfOp::RegexLiteralFind,
         || {
-            if literal.is_empty() {
-                return Some(MatchGroup::new(text.len(), text.len()));
-            }
             if !case_fold {
-                // Reverse two-way search; the previous reversed `windows()`
-                // scan was O(n*m) and lost the memcmp specialization too.
                 return memchr::memmem::rfind(text, literal)
                     .map(|start| MatchGroup::new(start, start + literal.len()));
             }
+            let translation = CaseTranslation::standard();
             if literal.is_ascii() {
-                return ascii_fold_rfind_bytes(text, literal)
+                return ascii_fold_rfind_bytes(text, literal, &translation)
                     .map(|start| MatchGroup::new(start, start + literal.len()));
             }
-            // Unibyte target: byte-by-byte rightmost case-fold scan, mirroring
-            // GNU `simple_search` reverse search.  See `literal_find_emacs_bytes`.
-            if !multibyte {
-                if text.len() < literal.len() {
-                    return None;
-                }
-                for at in (0..=text.len() - literal.len()).rev() {
-                    if let Some(end) =
-                        neovm_value::emacs_char::unibyte_case_fold_match_len(text, at, literal)
-                    {
-                        return Some(MatchGroup::new(at, end));
-                    }
-                }
-                return None;
-            }
-            if let (Some(text_utf8), Some(literal_utf8)) = (
-                neovm_value::emacs_char::try_as_utf8(text),
-                neovm_value::emacs_char::try_as_utf8(literal),
-            ) {
-                return literal_rfind(text_utf8, literal_utf8, true);
-            }
-
-            // Rightmost non-ASCII case-fold match over raw Emacs bytes, matching
-            // the prior rfind: compare Emacs-downcased char codes in place.
-            let mut best = None;
-            let mut at = 0;
-            while at < text.len() {
-                if let Some(end) = neovm_value::emacs_char::case_fold_match_len(text, at, literal) {
-                    best = Some(MatchGroup::new(at, end));
-                }
-                let (_code, len) = neovm_value::emacs_char::string_char(&text[at..]);
-                at += len.max(1);
-            }
-            best
+            canon_fold_literal_rfind(text, literal, multibyte, &translation)
         },
     )
 }
@@ -4060,9 +3911,8 @@ pub fn search_forward_into_with_symbols(
 
     let multibyte = buf.get_multibyte();
     let literal = coerce_pattern_to_buffer_bytes(pattern, multibyte);
-    // A custom `set-case-syntax-pair` table folds custom pairs (e.g. [/])
-    // during search; route through the buffer's case-canon table then, else
-    // keep the fast hardwired ASCII/Unicode folding.
+    // Both standard and buffer-local tables define the folding equivalence.
+    // The fallback is only for a buffer without a valid installed table.
     let translation = buffer_search_translation_with_symbols(buf, case_fold, mode);
     let found = search_literal_span(
         buf,
@@ -4423,9 +4273,8 @@ pub(crate) fn re_search_backward_with_posix(
 }
 
 /// Build the case-fold translate table for a search in `buf`: the buffer's
-/// case-canon table (GNU's search `trt`) when a custom `set-case-syntax-pair`
-/// table is installed, else `None` so the engine's fast hardwired folding is
-/// used. Mirrors GNU search.c installing `BVAR (current_buffer, case_canon_table)`.
+/// case-canon table (GNU's search `trt`), including an installed standard
+/// table. Mirrors GNU search.c installing `BVAR (current_buffer, case_canon_table)`.
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn buffer_search_translation(

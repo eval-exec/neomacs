@@ -78,15 +78,24 @@ fn gc_tls_ownership_casetab_activation_preserves_explicit_cache_semantics() {
         "activation populated a previously empty standard-table cache"
     );
     builtin_set_standard_case_table(&mut first, vec![standard]).unwrap();
-    assert!(buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap()).is_none());
+    assert_eq!(
+        buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap())
+            .unwrap()
+            .bits(),
+        canon.bits(),
+        "installing the standard table must retain its actual search translation"
+    );
     let parked_first = first.park_for_test();
     let second = crate::test_utils::new_context();
     let _parked_second = second.park_for_test();
     let mut first = parked_first.resume_for_test().expect("resume first");
     first.setup_thread_locals();
-    assert!(
-        buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap()).is_none(),
-        "activation lost the explicitly populated standard-table cache"
+    assert_eq!(
+        buffer_case_canon_table(first.edit.buffers.current_buffer().unwrap())
+            .unwrap()
+            .bits(),
+        canon.bits(),
+        "activation changed the installed standard table's search translation"
     );
     assert!(
         roots(&first)
