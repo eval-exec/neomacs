@@ -2676,6 +2676,53 @@ fn bounded_gui_rows_reuse_published_layout_after_point_motion() {
 }
 
 #[test]
+fn bounded_gui_rows_remeasure_explicit_string_cursor() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    for published_point in [32, 2] {
+        let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+        eval.eval_str(&format!(
+            r#"(set (make-local-variable 'display-line-numbers) nil)
+               (put-text-property 30 35 'display (concat "X" (propertize "Y" 'cursor 4)))
+               (set-window-point nil {published_point})"#
+        ))
+        .unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        engine.layout_frame_rust(&mut eval, frame);
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str("(set-window-point nil 32)").unwrap();
+
+        let scope = WindowLayoutQueryScope::Rows {
+            start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+            count: NonZeroUsize::new(3).unwrap(),
+        };
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        let walks = probe::attempts();
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert!(expected.logical_cursor.is_some());
+        assert_eq!(
+            actual.logical_cursor, expected.logical_cursor,
+            "bounded query lost the explicit string cursor at point 32 (published at {published_point})"
+        );
+        assert!(
+            walks > 0,
+            "explicit string cursor should require a fresh walk"
+        );
+    }
+}
+
+#[test]
 fn bounded_gui_rows_walk_when_published_coverage_or_inputs_change() {
     use crate::engine::viewport_retry_depth_probe as probe;
     use neovm_core::window::WindowLayoutQueryScope;

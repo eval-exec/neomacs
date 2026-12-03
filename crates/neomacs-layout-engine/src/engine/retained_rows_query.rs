@@ -69,9 +69,10 @@ impl LayoutEngine {
 
         let history = self.frame_visual_histories.get(frame)?;
         let sources = history.cursor_sources_for(window_id)?;
+        // Row projection drops cursor geometry. A fresh walk is needed to
+        // resolve explicit string cursors, even when their sources are unchanged.
         if history.display_when_for(window_id)?.record != DisplayWhenRecord::NoSites
-            || !sources.can_replay()
-            || !sources.unchanged()
+            || sources.ordinary_cursor_source_proof().is_none()
             || super::window_source_has_fontification_callbacks(evaluator, buffer_id.0)
             || !super::scroll_coverage::inactive_overlay_arrows(evaluator, Some(buffer_id))
             || [&LINE_PREFIX, &WRAP_PREFIX].into_iter().any(|property| {
