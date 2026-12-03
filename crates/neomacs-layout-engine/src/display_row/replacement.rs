@@ -70,6 +70,10 @@ impl DisplayRowRenderPolicy for DisplayReplacementStringItemMeasurer {
 struct DisplayReplacementStringRenderPolicy<'a, M> {
     item_policy: &'a mut M,
     fallback_metrics: DisplayRowMeasuredFaceMetrics,
+    clipped_text: DisplayRowRenderClipBehavior,
+    /// A continued source can reach a newline after the row already clipped.
+    /// This fact belongs to this render pass, independently of its stop reason.
+    right_clipped: bool,
     /// Set when the display string contains a newline (a `RowBreak` item). GNU
     /// (xdisp.c `display_line`) treats a '\n' inside a `display` string as a
     /// row terminator, exactly like a buffer newline; the caller must emit a
@@ -122,11 +126,12 @@ impl<M: DisplayRowRenderPolicy> DisplayRowRenderPolicy
     }
 
     fn clipped_behavior(&mut self, item: &DisplayItem) -> DisplayRowRenderClipBehavior {
+        self.right_clipped = true;
         if matches!(item.kind, DisplayItemKind::SourceMappedText(_)) {
             // A display string is a pushed GNU iterator frame, not an atomic
             // row decoration.  Preserve the unrendered suffix so a wrapping
             // caller can resume the same typed source on the next glyph row.
-            DisplayRowRenderClipBehavior::PreserveRemainderAndStop
+            self.clipped_text
         } else {
             DisplayRowRenderClipBehavior::Continue
         }
@@ -265,6 +270,7 @@ impl DisplayReplacementStringLineBreak {
 pub(crate) struct DisplayReplacementStringRowOutcome {
     stop: DisplayReplacementStringRowStop,
     end_position: DisplayRowPosition,
+    right_clipped: bool,
 }
 
 impl DisplayReplacementStringRowOutcome {
@@ -274,6 +280,10 @@ impl DisplayReplacementStringRowOutcome {
 
     pub(crate) fn end_position(&self) -> DisplayRowPosition {
         self.end_position
+    }
+
+    pub(crate) fn was_right_clipped(&self) -> bool {
+        self.right_clipped
     }
 }
 
@@ -334,6 +344,20 @@ impl DisplayReplacementStringRowSession {
         let mut render_policy = DisplayReplacementStringRenderPolicy {
             item_policy: &mut self.item_policy,
             fallback_metrics: replacement_append_context.active_face.metrics(),
+            clipped_text: if replacement_append_context
+                .append_surface
+                .line_wrap()
+                .wraps()
+            {
+                DisplayRowRenderClipBehavior::PreserveRemainderAndStop
+            } else {
+                // GNU forward_to_next_line_start keeps the pushed iterator
+                // until its next explicit newline (xdisp.c:7662-7798).
+                // Discard the clipped text through the same source resolver;
+                // the policy still intercepts the newline and its real face.
+                DisplayRowRenderClipBehavior::Continue
+            },
+            right_clipped: false,
             produced_row_break: None,
         };
         let previous_display_string_index = state
@@ -423,6 +447,7 @@ impl DisplayReplacementStringRowSession {
         Some(DisplayReplacementStringRowOutcome {
             stop,
             end_position: outcome.end_position(),
+            right_clipped: render_policy.right_clipped,
         })
     }
 }
@@ -1696,6 +1721,12 @@ impl<'a> DisplayReplacementAppendContext<'a> {
                 geometry.ascent(),
                 frame.face_space_width(),
             ),
+            clipped_text: if frame.line_wrap().wraps() {
+                DisplayRowRenderClipBehavior::PreserveRemainderAndStop
+            } else {
+                DisplayRowRenderClipBehavior::Continue
+            },
+            right_clipped: false,
             produced_row_break: None,
         };
         self.single_item

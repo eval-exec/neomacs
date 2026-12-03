@@ -858,6 +858,60 @@ fn redisplay_keeps_a_fully_visible_cursor_row_when_its_source_line_continues() {
 }
 
 #[test]
+fn right_clipped_replacement_keeps_its_later_newline_for_position_queries() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    fn sample(prefix: usize) -> (String, String) {
+        let (mut eval, frame, window) = position_query_fixture("X\n", 640, 408);
+        let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+        eval.eval_str(&format!(
+            r#"(setq truncate-lines t auto-hscroll-mode nil)
+               (put-text-property 1 2 'display (concat (make-string {prefix} ?p) "\nx"))
+               (goto-char 2) (set-window-start nil 1 t)"#,
+        ))
+        .unwrap();
+        let mut query = crate::font::metrics::test_catalog::query_engine();
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            match query.query_window_layout(eval, frame, window, scope) {
+                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .unwrap();
+        let visible = |eval: &mut Context| {
+            eval.eval_str(
+                "(let ((noninteractive nil))
+                   (prin1-to-string (pos-visible-in-window-p 2 nil t)))",
+            )
+            .unwrap()
+            .as_runtime_string_owned()
+            .unwrap()
+        };
+        let direct = visible(&mut eval);
+        let mut display = crate::font::metrics::test_catalog::layout_engine();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        let retained = visible(&mut eval);
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .expect("redisplay must publish a fresh snapshot");
+        let target = snapshot
+            .point_for_buffer_pos(LispCharPos1::new(2))
+            .expect("the buffer newline after the replacement must be visible");
+        assert_eq!(target.row, 1, "the owned newline must advance one row");
+        assert_ne!(direct, "nil");
+        assert_eq!(direct, retained, "direct and retained query must agree");
+        (direct, retained)
+    }
+
+    // Right clipping skips the rest of this display row, rather than the
+    // enclosing replacement. GNU forward_to_next_line_start keeps its newline.
+    assert_eq!(sample(300), sample(3));
+}
+
+
+#[test]
 fn line_pixel_height_measures_only_its_complete_screen_row() {
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     use std::{cell::RefCell, rc::Rc};

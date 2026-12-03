@@ -309,6 +309,9 @@ mod real_gui_smoke;
 #[path = "resize_presentation.rs"]
 mod resize_presentation;
 
+#[path = "right_clipped_replacement_gui_oracle.rs"]
+mod right_clipped_replacement_gui_oracle;
+
 #[path = "scroll_bar_gui_oracle.rs"]
 mod scroll_bar_gui_oracle;
 
