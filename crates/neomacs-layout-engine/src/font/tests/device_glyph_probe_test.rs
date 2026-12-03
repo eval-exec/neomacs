@@ -156,3 +156,56 @@ fn device_font_size_rejects_zero_at_the_single_validation_boundary() {
     ));
     assert_eq!(DeviceFontPixelSize::new(1).unwrap().get(), 1);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sized_device_face_reuse_preserves_hinted_advances() {
+    let file = neomacs_test_fonts::noto_sans_variable().to_str().unwrap();
+    let mut cache = DeviceFaceCache::default();
+    for weight in [400.0, 700.0] {
+        let identity = ResolvedFontIdentity::from_file_with_variations(
+            file,
+            0,
+            None,
+            vec![FontVariationCoord::try_new(u32::from_be_bytes(*b"wght"), weight).unwrap()],
+        );
+        for (logical, scale) in [(14.0, 1.0), (10.5, 1.75), (11.0, 1.0), (14.0, 1.0)] {
+            let request = ExactDeviceFontRequest::new(&identity, size(logical, scale)).unwrap();
+            for ch in ['α', 'β', '\u{10ffff}'] {
+                assert_eq!(
+                    cache.glyph_advance(&request, ch).unwrap(),
+                    probe_device_glyph_advance(&request, ch).unwrap(),
+                    "{weight} weight at {logical}px and {scale} scale for {ch:?}",
+                );
+            }
+        }
+    }
+    assert_eq!(cache.faces.len(), 6);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sized_device_face_cache_evicts_the_least_recently_used_face() {
+    let file = neomacs_test_fonts::noto_sans_variable().to_str().unwrap();
+    let identity = ResolvedFontIdentity::from_file(file, 0, None);
+    let request = |pixels| ExactDeviceFontRequest::new(&identity, size(pixels, 1.0)).unwrap();
+    let mut cache = DeviceFaceCache::default();
+    let start = exact_face_opens();
+    for pixels in 8..8 + DEVICE_FACE_CACHE_CAP {
+        cache.glyph_advance(&request(pixels as f32), 'α').unwrap();
+    }
+
+    // Touch the oldest size before inserting another face.
+    let old = request(8.0);
+    cache.glyph_advance(&old, 'β').unwrap();
+    cache
+        .glyph_advance(&request((8 + DEVICE_FACE_CACHE_CAP) as f32), 'α')
+        .unwrap();
+    cache.glyph_advance(&old, 'γ').unwrap();
+    assert_eq!(exact_face_opens() - start, DEVICE_FACE_CACHE_CAP + 1);
+
+    // The next oldest size needs to be reopened.
+    cache.glyph_advance(&request(9.0), 'α').unwrap();
+    assert_eq!(exact_face_opens() - start, DEVICE_FACE_CACHE_CAP + 2);
+    assert_eq!(cache.faces.len(), DEVICE_FACE_CACHE_CAP);
+}
