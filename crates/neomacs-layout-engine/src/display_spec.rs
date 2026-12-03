@@ -13,6 +13,8 @@ use neovm_core::emacs_core::image::{
     ImageSpecKey, image_color_symbols_from_items, image_frame_index_from_lisp, image_load_identity,
     image_mask_policy_from_items, image_resolve_source_from_items,
 };
+use neovm_core::emacs_core::image_catalog::ImageDimension;
+pub use neovm_core::emacs_core::image_catalog::ImageDimensionEnvironment as DisplayImageDimensionEnvironment;
 use neovm_core::emacs_core::image_catalog::{
     AxisSize, ImageAnimationPolicy, ImageColorContext, ImageFrameIndex, ImageLoadIdentity,
     ImageMaskPolicy, ImageResolveRequest, ImageResolveSource, ImageRotation, ImageScaleEnvironment,
@@ -97,109 +99,17 @@ struct UnresolvedDisplayImageRequest {
     failed_extent: neomacs_display_protocol::FailedImageExtent,
 }
 
-/// Active-face metrics used by GNU image dimensions `(N . em/ch/cw)`.
-///
-/// These are logical layout pixels. Device scaling belongs to
-/// `ImageRealization` and is deliberately not represented here.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DisplayImageDimensionEnvironment {
-    font_size: f32,
-    character_height: f32,
-    character_width: f32,
-}
-
-impl DisplayImageDimensionEnvironment {
-    #[must_use]
-    pub fn new(font_size: f32, character_height: f32, character_width: f32) -> Self {
-        let valid = |value: f32| {
-            if value.is_finite() && value > 0.0 {
-                value
-            } else {
-                1.0
-            }
-        };
-        Self {
-            font_size: valid(font_size),
-            character_height: valid(character_height),
-            character_width: valid(character_width),
-        }
-    }
-
-    fn base(self, unit: DisplayImageRelativeUnit) -> f64 {
-        f64::from(match unit {
-            DisplayImageRelativeUnit::Em => self.font_size,
-            DisplayImageRelativeUnit::CharacterHeight => self.character_height,
-            DisplayImageRelativeUnit::CharacterWidth => self.character_width,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DisplayImageRelativeUnit {
-    Em,
-    CharacterHeight,
-    CharacterWidth,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum DisplayImageDimension {
-    Pixels(u32),
-    Relative {
-        factor: f64,
-        unit: DisplayImageRelativeUnit,
-    },
-}
-
-impl DisplayImageDimension {
-    fn from_lisp(value: Value) -> Option<Self> {
-        if let Some(pixels) = value.as_fixnum().filter(|pixels| *pixels >= 0) {
-            return Some(Self::Pixels(pixels.min(i64::from(u32::MAX)) as u32));
-        }
-        if !value.is_cons() {
-            return None;
-        }
-        let factor = value.cons_car().as_number_f64()?;
-        if !factor.is_finite() || factor < 0.0 {
-            return None;
-        }
-        let unit = match value.cons_cdr().as_bare_symbol_name()? {
-            "em" => DisplayImageRelativeUnit::Em,
-            "ch" => DisplayImageRelativeUnit::CharacterHeight,
-            "cw" => DisplayImageRelativeUnit::CharacterWidth,
-            _ => return None,
-        };
-        Some(Self::Relative { factor, unit })
-    }
-
-    fn resolve(self, environment: DisplayImageDimensionEnvironment) -> u32 {
-        match self {
-            Self::Pixels(pixels) => pixels,
-            Self::Relative { factor, unit } => {
-                let pixels = factor * environment.base(unit);
-                if pixels >= f64::from(u32::MAX) {
-                    u32::MAX
-                } else {
-                    pixels.ceil() as u32
-                }
-            }
-        }
-    }
-}
-
 /// GNU's mutually-exclusive intent for one unresolved image axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum DisplayImageAxisSize {
     #[default]
     Native,
-    Exact(DisplayImageDimension),
-    AtMost(DisplayImageDimension),
+    Exact(ImageDimension),
+    AtMost(ImageDimension),
 }
 
 impl DisplayImageAxisSize {
-    fn resolve_precedence(
-        target: Option<DisplayImageDimension>,
-        at_most: Option<DisplayImageDimension>,
-    ) -> Self {
+    fn resolve_precedence(target: Option<ImageDimension>, at_most: Option<ImageDimension>) -> Self {
         match (target, at_most) {
             (Some(target), _) => Self::Exact(target),
             (None, Some(at_most)) => Self::AtMost(at_most),
@@ -545,15 +455,13 @@ pub(crate) fn parse_display_image_layout(
                     ImageAnimationPolicy::disabled()
                 };
             }
-            Some(ImageSpecKey::Width) => width = DisplayImageDimension::from_lisp(value).or(width),
+            Some(ImageSpecKey::Width) => width = ImageDimension::from_lisp(value).or(width),
             Some(ImageSpecKey::MaxWidth) => {
-                max_width = DisplayImageDimension::from_lisp(value).or(max_width)
+                max_width = ImageDimension::from_lisp(value).or(max_width)
             }
-            Some(ImageSpecKey::Height) => {
-                height = DisplayImageDimension::from_lisp(value).or(height)
-            }
+            Some(ImageSpecKey::Height) => height = ImageDimension::from_lisp(value).or(height),
             Some(ImageSpecKey::MaxHeight) => {
-                max_height = DisplayImageDimension::from_lisp(value).or(max_height)
+                max_height = ImageDimension::from_lisp(value).or(max_height)
             }
             Some(ImageSpecKey::Scale) => {
                 scale = parse_image_scale(value).unwrap_or(scale);

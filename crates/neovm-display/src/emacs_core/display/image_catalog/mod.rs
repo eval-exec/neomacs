@@ -93,6 +93,96 @@ pub enum ImageDefaultScale {
     Explicit(ImageScaleFactor),
 }
 
+/// Active-face metrics used by GNU image dimensions `(N . em/ch/cw)`.
+///
+/// These are logical layout pixels. Device scaling belongs to
+/// `ImageRealization` and is deliberately not represented here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageDimensionEnvironment {
+    font_size: ImageScaleFactor,
+    character_height: ImageScaleFactor,
+    character_width: ImageScaleFactor,
+}
+
+impl ImageDimensionEnvironment {
+    #[must_use]
+    pub fn new(font_size: f32, character_height: f32, character_width: f32) -> Self {
+        let valid = |value: f32| {
+            let value = if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                1.0
+            };
+            ImageScaleFactor::try_from(value).expect("validated logical image dimension")
+        };
+        Self {
+            font_size: valid(font_size),
+            character_height: valid(character_height),
+            character_width: valid(character_width),
+        }
+    }
+
+    fn base(self, unit: ImageRelativeUnit) -> f64 {
+        f64::from(match unit {
+            ImageRelativeUnit::Em => self.font_size.get(),
+            ImageRelativeUnit::CharacterHeight => self.character_height.get(),
+            ImageRelativeUnit::CharacterWidth => self.character_width.get(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRelativeUnit {
+    Em,
+    CharacterHeight,
+    CharacterWidth,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageDimension {
+    Pixels(u32),
+    Relative {
+        factor: f64,
+        unit: ImageRelativeUnit,
+    },
+}
+
+impl ImageDimension {
+    pub fn from_lisp(value: Value) -> Option<Self> {
+        if let Some(pixels) = value.as_fixnum().filter(|pixels| *pixels >= 0) {
+            return Some(Self::Pixels(pixels.min(i64::from(u32::MAX)) as u32));
+        }
+        if !value.is_cons() {
+            return None;
+        }
+        let factor = value.cons_car().as_number_f64()?;
+        if !factor.is_finite() || factor < 0.0 {
+            return None;
+        }
+        let unit = match value.cons_cdr().as_bare_symbol_name()? {
+            "em" => ImageRelativeUnit::Em,
+            "ch" => ImageRelativeUnit::CharacterHeight,
+            "cw" => ImageRelativeUnit::CharacterWidth,
+            _ => return None,
+        };
+        Some(Self::Relative { factor, unit })
+    }
+
+    pub fn resolve(self, environment: ImageDimensionEnvironment) -> u32 {
+        match self {
+            Self::Pixels(pixels) => pixels,
+            Self::Relative { factor, unit } => {
+                let pixels = factor * environment.base(unit);
+                if pixels >= f64::from(u32::MAX) {
+                    u32::MAX
+                } else {
+                    pixels.ceil() as u32
+                }
+            }
+        }
+    }
+}
+
 /// Frame facts a GNU image lookup resolves against before it can load
 /// anything: the semantic scaling inputs, and the `max-image-size` bound that
 /// decides whether the image may be decoded at all.
@@ -108,6 +198,7 @@ pub struct ImageScaleEnvironment {
     frame_column_width: ImageScaleFactor,
     device_scale: ImageScaleFactor,
     default_scale: ImageDefaultScale,
+    dimensions: ImageDimensionEnvironment,
     /// GNU's `max-image-size`, measured against this frame. Starts at GNU's
     /// own default value so an environment nobody resolved a limit for still
     /// bounds what it loads.
@@ -137,8 +228,22 @@ impl ImageScaleEnvironment {
             device_scale: ImageScaleFactor::try_from(device_scale)
                 .expect("sanitized device scale is valid"),
             default_scale,
+            dimensions: ImageDimensionEnvironment::new(
+                frame_column_width,
+                frame_column_width,
+                frame_column_width,
+            ),
             size_limit: ImageSizeLimit::default(),
         }
+    }
+
+    pub(crate) const fn dimensions(self) -> ImageDimensionEnvironment {
+        self.dimensions
+    }
+
+    pub(crate) const fn with_dimensions(mut self, dimensions: ImageDimensionEnvironment) -> Self {
+        self.dimensions = dimensions;
+        self
     }
 
     /// Attach the frame's resolved `max-image-size` bound.
@@ -225,6 +330,15 @@ pub fn image_scale_environment(
         frame.device_scale_factor as f32,
         default_scale,
     )
+    .with_dimensions(ImageDimensionEnvironment::new(
+        if frame.font_pixel_size.is_finite() && frame.font_pixel_size > 0.0 {
+            frame.font_pixel_size
+        } else {
+            frame.char_height
+        },
+        frame.char_height,
+        frame.char_width,
+    ))
     .with_size_limit(image_size_limit(frame, vars))
 }
 

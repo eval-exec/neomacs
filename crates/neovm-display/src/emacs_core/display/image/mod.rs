@@ -20,6 +20,7 @@ use crate::emacs_core::image_catalog::{
     ImageScalePolicy, ImageSizeSpec, ImageSpecIdentity, ImageSyncResolution,
     image_scale_environment, numeric_image_scale,
 };
+use crate::emacs_core::image_catalog::{ImageDimension, ImageDimensionEnvironment};
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::FRAME_ID_BASE;
@@ -319,10 +320,13 @@ fn infer_image_type_from_filename(path: &str) -> Option<&'static str> {
     ImageFilenameType::from_file_name(path).map(ImageFilenameType::name)
 }
 
-fn parse_image_dimension(value: Value) -> Option<u32> {
+fn parse_image_dimension(value: Value, dimensions: ImageDimensionEnvironment) -> Option<u32> {
     match value.kind() {
         ValueKind::Fixnum(_) => Some(value.as_int()?.max(0) as u32),
         ValueKind::Float => Some(value.as_float()?.max(0.0).round() as u32),
+        ValueKind::Cons => {
+            ImageDimension::from_lisp(value).map(|dimension| dimension.resolve(dimensions))
+        }
         _ => None,
     }
 }
@@ -557,11 +561,17 @@ pub(crate) fn image_resolve_request_from_spec(
                     ImageAnimationPolicy::disabled()
                 };
             }
-            Some(ImageSpecKey::Width) => width = parse_image_dimension(value).or(width),
-            Some(ImageSpecKey::MaxWidth) => max_width = parse_image_dimension(value).or(max_width),
-            Some(ImageSpecKey::Height) => height = parse_image_dimension(value).or(height),
+            Some(ImageSpecKey::Width) => {
+                width = parse_image_dimension(value, environment.dimensions()).or(width)
+            }
+            Some(ImageSpecKey::MaxWidth) => {
+                max_width = parse_image_dimension(value, environment.dimensions()).or(max_width)
+            }
+            Some(ImageSpecKey::Height) => {
+                height = parse_image_dimension(value, environment.dimensions()).or(height)
+            }
             Some(ImageSpecKey::MaxHeight) => {
-                max_height = parse_image_dimension(value).or(max_height)
+                max_height = parse_image_dimension(value, environment.dimensions()).or(max_height)
             }
             Some(ImageSpecKey::Scale) if value.is_bare_symbol_named("default") => {
                 scale = ImageScalePolicy::Default;

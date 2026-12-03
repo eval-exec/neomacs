@@ -3071,3 +3071,44 @@ fn webp_metadata_publishes_delay_before_count_like_gnu() {
         ]
     );
 }
+
+#[test]
+fn image_size_resolves_font_relative_svg_dimensions_on_first_query() {
+    crate::test_utils::init_test_tracing();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+    frame.set_window_system(Some(Value::symbol("neo")));
+    frame.font_pixel_size = 15.0;
+    frame.char_width = 8.0;
+    frame.char_height = 16.0;
+    eval.set_display_host(Box::new(RecordingImageDisplayHost {
+        requests: Arc::clone(&requests),
+        fixed_size: Some((38, 19)),
+        ..Default::default()
+    }));
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword("type"),
+        Value::symbol("svg"),
+        Value::keyword("data"),
+        Value::string(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"/>"#),
+        Value::keyword("height"),
+        Value::cons(Value::make_float(1.25), Value::symbol("em")),
+        Value::keyword("max-width"),
+        Value::cons(Value::fixnum(6), Value::symbol("cw")),
+    ]);
+    for _ in 0..2 {
+        let result = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
+        assert_eq!(result, Value::cons(Value::fixnum(38), Value::fixnum(19)));
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert_eq!(
+            request.size,
+            ImageSizeSpec::new(AxisSize::AtMost(48), AxisSize::Exact(19))
+        );
+    }
+}
