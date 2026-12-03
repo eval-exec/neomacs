@@ -886,6 +886,7 @@ impl WgpuRenderer {
         cursor_x: f32,
         cursor_y: f32,
         cursor_height: f32,
+        text_baseline: f32,
         glyph_atlas: &mut WgpuGlyphAtlas,
         surface_width: u32,
         surface_height: u32,
@@ -1002,9 +1003,13 @@ impl WgpuRenderer {
             let c = Color::new(1.0, 1.0, 1.0, 1.0).srgb_to_linear();
             [c.r, c.g, c.b, c.a]
         };
+        // The overlay batch adds the atlas ascent to its Y input. Use the
+        // insertion baseline supplied by layout, which may be deeper in the row
+        // than the default font ascent (for example on a mixed-font line).
+        let text_y = text_baseline - glyph_atlas.default_font_ascent();
         let mut overlay_glyphs: Vec<(GlyphAtlasHandle, f32, f32, [f32; 4])> = shaped_preedit
             .into_iter()
-            .map(|handle| (handle, px + 2.0, py, text_color))
+            .map(|handle| (handle, px + 2.0, text_y, text_color))
             .collect();
         self.render_overlay_glyphs(view, &mut overlay_glyphs, glyph_atlas, &draw);
     }

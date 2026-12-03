@@ -1,0 +1,73 @@
+use super::*;
+use neomacs_display_protocol::{Color, DisplayFrameId, DisplayWindowId, frame_glyphs::CursorStyle};
+
+fn make_frame(id: u64, parent: u64, x: f32, y: f32) -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(160.0, 100.0);
+    frame.set_frame_identity(
+        DisplayFrameId::new(id),
+        DisplayFrameId::new(parent),
+        x,
+        y,
+        0,
+        false,
+        0.0,
+        Color::BLACK,
+        false,
+        1.0,
+    );
+    frame
+}
+
+#[test]
+fn ime_preedit_translates_the_owning_child_frame_baseline() {
+    let root = make_frame(1, 0, 0.0, 0.0);
+    let mut child = make_frame(2, 1, 30.0, 40.0);
+    let style = CursorStyle::FilledBox;
+    child.add_cursor(
+        DisplayWindowId::new(7),
+        8.0,
+        10.0,
+        9.0,
+        28.0,
+        style,
+        Color::WHITE,
+    );
+    let cursor = child.window_cursors.last_mut().unwrap();
+    cursor.active = true;
+    cursor.ascent = 21.0;
+    let mut children = ChildFrameManager::new();
+    children.set_root_frame(Some(&root));
+    assert!(children.update_frame(child));
+
+    let preedit = ImePreedit {
+        text: "nihao".into(),
+        cursor_range: None,
+    };
+    let target = CursorTarget {
+        frame_id: 2,
+        window_id: 7,
+        x: 8.0,
+        y: 12.0,
+        width: 9.0,
+        height: 28.0,
+        style,
+    };
+
+    let overlay = frame_ime_preedit_overlay(
+        Some(&preedit),
+        Some(target.clone()),
+        1,
+        Some(&root),
+        &children,
+    )
+    .unwrap();
+    assert_eq!((overlay.x, overlay.y, overlay.baseline), (38.0, 52.0, 71.0));
+
+    let stale = CursorTarget {
+        window_id: 8,
+        ..target
+    };
+    assert!(
+        frame_ime_preedit_overlay(Some(&preedit), Some(stale), 1, Some(&root), &children).is_none()
+    );
+}

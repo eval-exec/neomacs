@@ -9,6 +9,8 @@
 //!
 //! Skips (passes) cleanly where no GPU adapter is available.
 
+use std::sync::Arc;
+
 use neomacs_display_protocol::face::BoxVerticalEdges;
 #[path = "offscreen_frame/fade_edges_test.rs"]
 mod fade_edges_test;
@@ -40,6 +42,7 @@ use neomacs_renderer_wgpu::{FilledRows, WgpuGlyphAtlas, WgpuRenderer};
 
 const W: u32 = 96;
 const H: u32 = 64;
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 
 fn test_image_load(image: u32) -> ImageLoadToken {
     ImageLoadToken::new(
@@ -56,7 +59,10 @@ struct Harness {
 }
 
 fn try_harness() -> Option<Harness> {
-    let renderer = WgpuRenderer::new(None, W, H).ok()?;
+    WgpuRenderer::new(None, W, H).ok().map(offscreen_harness)
+}
+
+fn offscreen_harness(renderer: WgpuRenderer) -> Harness {
     let mut atlas = WgpuGlyphAtlas::new(renderer.device());
     let initial_frame = FrameGlyphBuffer::default();
     atlas.set_current_frame_fonts(initial_frame.font_bindings());
@@ -73,17 +79,17 @@ fn try_harness() -> Option<Harness> {
         // Match the renderer's surfaceless pipeline target format so the
         // render pipelines are compatible with this pass. Bytes read back are
         // therefore BGRA, sRGB-encoded (see px()).
-        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        format: OFFSCREEN_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    Some(Harness {
+    Harness {
         renderer,
         atlas,
         target,
         view,
-    })
+    }
 }
 
 /// Record the active adapter's linear-to-sRGB8 conversion for a known input.
@@ -941,6 +947,7 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         cursor_x,
         cursor_y,
         24.0,
+        cursor_y + 16.0,
         &mut h.atlas,
         W,
         H,
@@ -958,6 +965,76 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         px(&base, tail_x, sample_y),
         "the preedit visual must cover its shaped run through x={tail_x}"
     );
+}
+
+#[test]
+fn ime_preedit_follows_the_published_baseline() {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: neomacs_renderer_wgpu::gpu_power_preference(),
+        ..Default::default()
+    })) {
+        Ok(adapter) => adapter,
+        Err(error @ wgpu::RequestAdapterError::NotFound { .. }) => {
+            eprintln!("skipping preedit pixel test: {error}");
+            return;
+        }
+        Err(error) => panic!("requesting the preedit test adapter: {error}"),
+    };
+    let (device, queue) = pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
+        &adapter,
+        "IME preedit pixel test",
+    ))
+    .expect("create the preedit test renderer device");
+    let renderer = WgpuRenderer::with_device(
+        Arc::new(device),
+        Arc::new(queue),
+        W,
+        H,
+        OFFSCREEN_FORMAT,
+        1.0,
+    );
+    let mut h = offscreen_harness(renderer);
+    for scale in [1.0, 1.5] {
+        h.renderer.set_scale_factor(scale);
+        h.atlas.set_scale_factor(scale);
+        let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
+        frame.background = Color::BLACK;
+        let mut ink_at_baseline = |baseline| {
+            h.renderer.render_frame_glyphs(
+                &h.view,
+                &frame,
+                &mut h.atlas,
+                mapping_for_scale(&frame, W, H, scale),
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+            h.renderer.render_ime_preedit(
+                &h.view,
+                "nihao",
+                8.0,
+                8.0,
+                40.0,
+                baseline,
+                &mut h.atlas,
+                W,
+                H,
+            );
+            let pixels = read_back(&h);
+            (0..H)
+                .find(|&y| (0..W).any(|x| px(&pixels, x, y)[..3].iter().all(|&c| c > 200)))
+                .expect("visible preedit glyphs")
+        };
+
+        let ordinary_top = ink_at_baseline(23.0);
+        let taller_line_top = ink_at_baseline(31.0);
+        assert_eq!(taller_line_top, ordinary_top + (8.0 * scale) as u32);
+    }
 }
 
 #[test]

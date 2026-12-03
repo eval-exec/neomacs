@@ -23,6 +23,7 @@ use crate::render_thread::child_frames::ChildFrameManager;
 use crate::render_thread::cursor::CursorTarget;
 use crate::render_thread::frame_windows::{GuiFrameRenderState, ImePreedit};
 use crate::render_thread::state::TypingSpeedState;
+use neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use neomacs_renderer_wgpu::WgpuRenderer;
 
 /// How long the visual-bell flash ramps down over.
@@ -33,6 +34,7 @@ struct GuiFrameImeOverlay<'a> {
     x: f32,
     y: f32,
     height: f32,
+    baseline: f32,
 }
 
 fn update_typing_speed_state(
@@ -66,26 +68,29 @@ fn frame_ime_preedit_overlay<'a>(
     preedit: Option<&'a ImePreedit>,
     target: Option<CursorTarget>,
     root_frame_id: u64,
+    root_frame: Option<&FrameGlyphBuffer>,
     child_frames: &ChildFrameManager,
 ) -> Option<GuiFrameImeOverlay<'a>> {
     let preedit = preedit?;
 
     let target = target?;
-    let (offset_x, offset_y) = if target.frame_id != root_frame_id {
-        child_frames
-            .frames
-            .get(&target.frame_id)
-            .map(|entry| (entry.abs_x, entry.abs_y))
-            .unwrap_or((0.0, 0.0))
+    let (frame, offset_x, offset_y) = if target.frame_id != root_frame_id {
+        let entry = child_frames.frames.get(&target.frame_id)?;
+        (&entry.frame, entry.abs_x, entry.abs_y)
     } else {
-        (0.0, 0.0)
+        (root_frame?, 0.0, 0.0)
     };
+    let cursor = frame.active_cursor()?;
+    if cursor.window_id.get() != target.window_id {
+        return None;
+    }
 
     Some(GuiFrameImeOverlay {
         text: &preedit.text,
         x: target.x + offset_x,
         y: target.y + offset_y,
         height: target.height,
+        baseline: cursor.y + cursor.ascent + offset_y,
     })
 }
 
@@ -101,6 +106,7 @@ pub(super) fn draw_panels(
         render.input_method.preedit(),
         render.cursor.target_cloned(),
         render.emacs_frame_id,
+        render.compositor.current_frame.as_ref(),
         &render.compositor.child_frames,
     );
     let glyph_atlas = render.compositor.glyph_atlas.as_mut().unwrap();
@@ -112,6 +118,7 @@ pub(super) fn draw_panels(
             preedit.x,
             preedit.y,
             preedit.height,
+            preedit.baseline,
             glyph_atlas,
             width,
             height,
@@ -203,3 +210,7 @@ pub(super) fn draw_typing_speed(
         render.compositor.dirty = true;
     }
 }
+
+#[cfg(test)]
+#[path = "transient_overlays/tests/ime_preedit_test.rs"]
+mod tests;
