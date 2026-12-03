@@ -136,13 +136,16 @@ pub(in crate::emacs_core::eval::green) enum HostResume {
         key: HostRequestKey,
         settlement: NativeSettlement,
     },
+    NestedMainJob {
+        key: HostRequestKey,
+    },
 }
 
 impl HostResume {
     #[doc(hidden)]
     pub fn key(&self) -> HostRequestKey {
         match self {
-            Self::Actor(key) | Self::Refused { key, .. } => *key,
+            Self::Actor(key) | Self::Refused { key, .. } | Self::NestedMainJob { key } => *key,
         }
     }
 }
@@ -860,7 +863,9 @@ pub(in crate::emacs_core::eval::green) fn resume_owner_step(
         Route::Routed(plan) => {
             match control.resume_prepared_owner_step(plan, baton) {
                 Ok(ServiceTransfer::Dispatched) => {}
-                Ok(ServiceTransfer::Queued(_)) | Err(_) => unreachable_service(),
+                Ok(ServiceTransfer::Queued(_) | ServiceTransfer::Deferred(_)) | Err(_) => {
+                    unreachable_service()
+                }
             }
             match receiver.recv() {
                 Ok(wake) => wake,
@@ -1326,16 +1331,32 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
         let reservation = match registry.hosts().registration(key) {
             Ok(registration) => match registration.completion_target() {
                 CompletionTarget::Green(ThreadKey::Main) => {
-                    control.reserve_local_service(registration)
+                    if native.is_main_job() {
+                        Err(ServiceRefusal::MainIsRequester)
+                    } else {
+                        control.reserve_local_service(registration)
+                    }
                 }
                 CompletionTarget::Green(ThreadKey::Worker(_)) => {
-                    control.reserve_service(registration)
+                    if native.is_main_job() {
+                        control.reserve_main_job(registration)
+                    } else {
+                        control.reserve_service(registration)
+                    }
                 }
             },
             Err(error) => fatal_service(error),
         };
         match reservation {
             Err(ServiceRefusal::DuplicateRequest) => unreachable_service(),
+            Err(ServiceRefusal::MainJobNestedInHostCall) => {
+                drop(settle_unstarted_host_call(
+                    &mut registry,
+                    &baton,
+                    UnstartedHostCall { key },
+                ));
+                Err(HostResume::NestedMainJob { key })
+            }
             Err(
                 ServiceRefusal::Closing
                 | ServiceRefusal::MainUnavailable
@@ -1406,6 +1427,7 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
         }
         HostRequester::Green(ThreadKey::Worker(_)) => {}
     }
+    let requester = plan.requester().green_owner();
     let transfer = match control.transfer_prepared_service(plan, baton) {
         Ok(ServiceTransfer::Queued(baton)) => {
             // Main may still be inside a real native release. R2 queues until
@@ -1435,6 +1457,15 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
             };
             (wake, HostResume::Actor(key))
         }
+        Ok(ServiceTransfer::Deferred(baton)) => {
+            match control.handoff_deferred_service(requester, baton, receiver) {
+                Ok(wake) => (wake, HostResume::Actor(key)),
+                Err(baton) => {
+                    suppress_with_baton(&baton, key, control);
+                    (Wake::Resume(baton), HostResume::Actor(key))
+                }
+            }
+        }
         Ok(ServiceTransfer::Queued(baton)) => {
             // wait_queued_prepared returns only dispatched or a refusal.
             // Keep a defensive path that preserves roots and the owned Baton.
@@ -1447,6 +1478,148 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
             (Wake::Resume(refusal.baton), HostResume::Actor(key))
         }
     }
+}
+
+/// Claim one queued `MainJob` turn for the restored main owner without
+/// referencing the evaluator inside the native service scheduler layer.
+pub(super) enum MainJobTurn {
+    AlreadySettled {
+        slice: ReservedServiceSlice,
+        unstarted: UnstartedHostCall,
+    },
+    ForcedOutcome {
+        slice: ReservedServiceSlice,
+        ticket: DispatchTicket,
+        outcome: NativeOutcome,
+    },
+    Run {
+        slice: ReservedServiceSlice,
+        ticket: DispatchTicket,
+        request: crate::host_effect::contracts::MainJobRequest,
+    },
+}
+
+pub(super) fn take_main_job_turn(baton: &TurnRight, key: HostRequestKey) -> MainJobTurn {
+    let runtime = baton.green_runtime();
+    let Some(runtime) = runtime.as_ref() else {
+        unreachable_service()
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    let forced_outcome = {
+        let interruption = {
+            let mut parked = runtime.parked.borrow_mut();
+            parked.services.note_served_host_call();
+            parked.services.take_next_interruption()
+        };
+        match interruption {
+            Some(NativeOutcome::Interrupted(reason @ CancelReason::TargetQuit)) => {
+                let _ = runtime.parked.borrow_mut().services.cancel(key, reason);
+                None
+            }
+            other => other,
+        }
+    };
+    #[cfg(not(any(test, feature = "test-support")))]
+    let forced_outcome: Option<NativeOutcome> = None;
+
+    let turn = match runtime.parked.borrow_mut().services.take_turn(key) {
+        Ok(turn) => turn,
+        Err(error) => fatal_service(error),
+    };
+    match turn {
+        NativeTurn::AlreadySettled { slice, unstarted } => {
+            MainJobTurn::AlreadySettled { slice, unstarted }
+        }
+        NativeTurn::Dispatch {
+            slice,
+            ticket,
+            native,
+        } => {
+            let outcome = if runtime.control.is_closing() {
+                Some(NativeOutcome::Interrupted(CancelReason::SessionClosing))
+            } else {
+                forced_outcome
+            };
+            if let Some(outcome) = outcome {
+                drop(native);
+                MainJobTurn::ForcedOutcome {
+                    slice,
+                    ticket,
+                    outcome,
+                }
+            } else {
+                let OwnedNativeData::MainJobRequest(request) = native else {
+                    unreachable_service();
+                };
+                MainJobTurn::Run {
+                    slice,
+                    ticket,
+                    request,
+                }
+            }
+        }
+    }
+}
+
+/// Consume and settle a claimed `MainJob` without running its body when main
+/// cannot execute it after restoring (e.g. shutdown `exit` or parked-root
+/// `retirement` failure).
+pub(super) fn settle_aborted_main_job(
+    baton: &TurnRight,
+    key: HostRequestKey,
+    outcome: NativeOutcome,
+) -> ReservedServiceSlice {
+    let runtime = baton.green_runtime();
+    let Some(runtime) = runtime.as_ref() else {
+        unreachable_service()
+    };
+    let turn = match runtime.parked.borrow_mut().services.take_turn(key) {
+        Ok(turn) => turn,
+        Err(error) => fatal_service(error),
+    };
+    match turn {
+        NativeTurn::AlreadySettled { slice, unstarted } => {
+            settle_main_job_unstarted(baton, &slice, unstarted);
+            slice
+        }
+        NativeTurn::Dispatch {
+            slice,
+            ticket,
+            native,
+        } => {
+            drop(native);
+            settle_main_job_dispatch(baton, &slice, ticket, outcome);
+            slice
+        }
+    }
+}
+
+pub(super) fn settle_main_job_dispatch(
+    baton: &TurnRight,
+    slice: &ReservedServiceSlice,
+    ticket: DispatchTicket,
+    outcome: NativeOutcome,
+) {
+    drop(settle_native_dispatch(baton, slice, ticket, outcome));
+}
+
+pub(super) fn settle_main_job_unstarted(
+    baton: &TurnRight,
+    slice: &ReservedServiceSlice,
+    unstarted: UnstartedHostCall,
+) {
+    if slice.key() != unstarted.key() {
+        unreachable_service();
+    }
+    let runtime = baton.green_runtime();
+    let Some(runtime) = runtime.as_ref() else {
+        unreachable_service()
+    };
+    drop(settle_unstarted_host_call(
+        &mut runtime.parked.borrow_mut(),
+        baton,
+        unstarted,
+    ));
 }
 
 fn suppress_with_baton(baton: &TurnRight, key: HostRequestKey, control: &Control) {

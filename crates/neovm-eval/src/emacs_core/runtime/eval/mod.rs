@@ -7659,6 +7659,8 @@ pub mod kbd;
 pub mod keymap_lookup;
 pub mod kmacro_hooks;
 pub mod lifecycle;
+#[doc(hidden)]
+pub mod main_job;
 pub mod perf;
 #[doc(hidden)]
 pub mod platform_host;

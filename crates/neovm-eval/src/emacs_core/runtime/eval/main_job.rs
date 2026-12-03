@@ -1,0 +1,203 @@
+//! S3b.3: main-Context jobs executed on main AFTER owner restoration.
+//!
+//! Unlike C4b host hops (`frame_host`, `popup_host`, `xwidget_host`), which run
+//! before owner restoration with only `&mut dyn DisplayHost`, a `MainJobRequest`
+//! wakes main via `Wake::MainJob`, restores main's owner (`&mut Context`) in
+//! `green_park_impl`, runs one fixed closed-enum handler, settles the worker,
+//! and re-parks main for its original wait without consuming it.
+
+use super::Context;
+use crate::host_effect::contracts::HostRequestKey;
+pub use crate::host_effect::contracts::{MainJobReply, MainJobRequest, RootedMainJobResult};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::host_effect::contracts::{MainJobTestProbe, MainJobTestReply};
+
+/// Closed main-side dispatch for [`MainJobRequest`].
+///
+/// Runs ONLY on main with main's restored `&mut Context` inside
+/// `green_park_impl`'s drain point (never inside `receive_owner_turn` or a
+/// native `ServiceTurn`), and never re-enters `green_park_impl`.
+pub(crate) fn perform_main_job(
+    ctx: &mut Context,
+    key: HostRequestKey,
+    request: MainJobRequest,
+) -> MainJobReply {
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = (ctx, key);
+    match request {
+        #[cfg(any(test, feature = "test-support"))]
+        MainJobRequest::TestProbe(probe) => {
+            MainJobReply::TestProbe(perform_test_probe(ctx, key, probe))
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ORDER_SINK: std::cell::RefCell<Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_order_sink(sink: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>) {
+    TEST_ORDER_SINK.with(|cell| {
+        *cell.borrow_mut() = sink;
+    });
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn perform_test_probe(
+    ctx: &mut Context,
+    key: HostRequestKey,
+    probe: MainJobTestProbe,
+) -> MainJobTestReply {
+    use neovm_value::value::Value;
+    match probe {
+        MainJobTestProbe::SetFlag { tag } => {
+            let on_main_thread = !ctx.is_green_worker_owner();
+            ctx.assign("neovm--main-job-last-tag", Value::fixnum(tag as i64));
+            let prev = ctx
+                .eval_symbol("neovm--main-job-run-count")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0);
+            ctx.assign("neovm--main-job-run-count", Value::fixnum(prev + 1));
+            MainJobTestReply::FlagSet {
+                tag,
+                on_main_thread,
+            }
+        }
+        MainJobTestProbe::RecordOrder { tag } => {
+            #[cfg(test)]
+            TEST_ORDER_SINK.with(|cell| {
+                if let Some(sink) = cell.borrow().as_ref() {
+                    sink.lock().unwrap().push(tag.clone());
+                }
+            });
+            let prev = ctx
+                .eval_symbol("neovm--main-job-order")
+                .unwrap_or(Value::NIL);
+            let next = Value::cons(Value::string(tag), prev);
+            ctx.assign("neovm--main-job-order", next);
+            MainJobTestReply::OrderRecorded
+        }
+        MainJobTestProbe::AllocateRootedValue { payload } => {
+            // Allocate fresh heap objects (LispString + Cons) on main's Context
+            // in the shared World heap, register them in the World-owned root
+            // slot keyed by `key`, and immediately drop the local Value so only
+            // the World host-call root slot keeps it alive across GC churn.
+            let len = payload.len() as i64;
+            let value = Value::cons(Value::string(payload), Value::fixnum(len));
+            let result = ctx
+                .register_main_job_result(key, &[value])
+                .expect("main job result root registration must succeed on restored main");
+            MainJobTestReply::RootedValue { result }
+        }
+        MainJobTestProbe::ProbeInhibitQuit => {
+            let inhibit_quit_t = ctx
+                .eval_symbol("inhibit-quit")
+                .is_ok_and(|value| value.is_truthy());
+            // Arm a pending quit on main's Context and call `maybe_quit()`:
+            // under `run_within_main_job_guard`'s `inhibit-quit = t` binding,
+            // `maybe_quit()` must return Ok without consuming `quit-flag`, so
+            // main observes the quit at its own next QUIT check after the job.
+            ctx.set_quit_flag_value(Value::T);
+            let maybe_quit_ok = ctx.maybe_quit().is_ok();
+            let quit_flag_still_t = ctx
+                .eval_symbol("quit-flag")
+                .is_ok_and(|value| value.is_truthy());
+            MainJobTestReply::InhibitQuitProbed {
+                inhibit_quit_t,
+                maybe_quit_ok,
+                quit_flag_still_t,
+            }
+        }
+        MainJobTestProbe::ProbeParkRefusal => {
+            let green_park_refused = ctx.green_yield().is_err();
+            let world_seat_park_refused = matches!(
+                ctx.park_world_seat_with_roots(None),
+                Err(crate::emacs_core::eval::green::switch::WorldSeatRootError::MainJobActive)
+            );
+            MainJobTestReply::ParkRefusalProbed {
+                green_park_refused,
+                world_seat_park_refused,
+            }
+        }
+        MainJobTestProbe::ProbeEraGc => {
+            let gcs_done_before = ctx
+                .eval_symbol("gcs-done")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(-1);
+            let exact_gc_ok = ctx.gc_collect_exact_flow().is_ok();
+            let alloc_loop_ok = ctx
+                .eval_str(
+                    "(let ((gc-cons-threshold 4096) (i 0) (acc nil))
+                       (while (< i 4000)
+                         (setq acc (cons (make-string 64 ?a) acc)
+                               i (1+ i)))
+                       t)",
+                )
+                .is_ok();
+            let gcs_done_after = ctx
+                .eval_symbol("gcs-done")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(-1);
+            MainJobTestReply::EraGcProbed {
+                exact_gc_ok,
+                alloc_loop_ok,
+                gcs_done_before,
+                gcs_done_after,
+            }
+        }
+        MainJobTestProbe::ProbeWorldSeatRefusals => {
+            let (
+                try_switch_out_refused,
+                try_exit_refused,
+                park_seated_refused,
+                park_roots_refused,
+                green_park_refused,
+            ) = ctx.probe_world_seat_refusals_in_main_job();
+            MainJobTestReply::WorldSeatRefusalsProbed {
+                try_switch_out_refused,
+                try_exit_refused,
+                park_seated_refused,
+                park_roots_refused,
+                green_park_refused,
+            }
+        }
+        MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key } => {
+            let foreign_refused = ctx
+                .register_main_job_result(foreign_key, &[Value::T])
+                .is_err();
+            MainJobTestReply::ForeignKeyRegistrationProbed { foreign_refused }
+        }
+    }
+}
+
+// Signature guard: main-side handlers receive `&mut Context` and plain request
+// data only (no worker `Value`s cross the hop).
+const _: fn(&mut Context, HostRequestKey, MainJobRequest) -> MainJobReply = perform_main_job;
+
+/// Test-only helper for cross-crate (neovm-core) S3b.3 Row 8 timer-ordering
+/// tests; never compiled into production binaries.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn run_test_record_order_job(
+    ctx: &mut Context,
+    tag: String,
+) -> Result<(), neovm_value::error::Flow> {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::RecordOrder { tag }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::OrderRecorded) => Ok(()),
+            _ => unreachable!("RecordOrder must reply OrderRecorded"),
+        },
+    )
+}
+
+static_assertions::assert_impl_all!(MainJobRequest: Send, Clone);
+static_assertions::assert_impl_all!(MainJobReply: Send);
+static_assertions::assert_impl_all!(RootedMainJobResult: Send);
+static_assertions::assert_not_impl_any!(RootedMainJobResult: Copy, Clone);

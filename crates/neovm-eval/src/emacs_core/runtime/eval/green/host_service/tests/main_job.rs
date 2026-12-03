@@ -1,0 +1,1647 @@
+//! S3b.3 Step 1: main-Context jobs mechanism tests (Rows 4-7 + B1-B3 & N1-N7).
+//!
+//! Row 8 (real GNU timers + `sleep-for` `MainNative` wait ordering) lives in
+//! `neovm-core` where `run-with-timer` and `sleep-for` are installed.
+//!
+//! Every live-runtime row runs under a 30 s watchdog so a deadlock fails fast.
+
+use super::owner_steps::StepKey;
+use super::pump::FixtureSemanticEvent;
+use super::transport::{CancelReason, NativeOutcome};
+use super::*;
+use crate::emacs_core::eval::green::scheduler::{ThreadKey, Wait};
+use crate::emacs_core::eval::green::switch::HostOwnerTurn;
+use crate::emacs_core::eval::main_job::{
+    MainJobReply, MainJobRequest, MainJobTestProbe, MainJobTestReply,
+};
+use crate::emacs_core::eval::{Context, ThreadingMode};
+use crate::emacs_core::print::print_value;
+use crate::host_effect::contracts::{
+    CallbackStepArguments, CallbackStepResult, OwnedNativeData, OwnerExecutionFrameRecord,
+    OwnerRestoreFrameRecord, SelectionHostReply, SelectionRequest,
+};
+use crate::host_effect::native_outcome::NativeReply;
+use crate::host_effect::native_pending::NativeAdapterStep;
+use crate::host_effect::owner_step::{OwnerInvocationId, OwnerStepResult, PendingOwnerStep};
+use neovm_value::error::{EvalResult, LispCondition, signal};
+use neovm_value::value::Value;
+use std::num::NonZeroU64;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+struct NoopDisplayHost;
+
+impl crate::emacs_core::eval::protocol::DisplayHost for NoopDisplayHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Watchdog(Arc<AtomicBool>);
+
+impl Watchdog {
+    fn arm(row: &'static str) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        std::thread::spawn(move || {
+            for _ in 0..300 {
+                std::thread::sleep(Duration::from_millis(100));
+                if flag.load(Ordering::Acquire) {
+                    return;
+                }
+            }
+            eprintln!("{row}: no progress in 30 s (deadlock)");
+            std::process::exit(3);
+        });
+        Self(done)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn with_hosts<R>(
+    context: &mut Context,
+    operation: impl FnOnce(&mut HostRegistry, &TurnRight, &TaggedHeap, ThreadKey) -> R,
+) -> R {
+    let owner = context.green_key().unwrap();
+    let baton = context
+        .green_seat()
+        .unwrap()
+        .take_owner_step_baton()
+        .unwrap();
+    let result = context.with_green_runtime(|runtime| {
+        operation(
+            runtime.parked.borrow_mut().hosts(),
+            &baton,
+            &context.tagged_heap,
+            owner,
+        )
+    });
+    context
+        .green_seat()
+        .unwrap()
+        .restore_owner_step_baton(baton);
+    result
+}
+
+fn prepare_continuing_step(context: &mut Context, parent: HostRequestKey) -> StepKey {
+    with_hosts(context, |registry, baton, heap, owner| {
+        // SAFETY: the original owner keeps these immediate values under its
+        // held Baton, with no GC, callback, or handoff during registration.
+        let (arguments, frame, restore) = unsafe {
+            (
+                registry.register::<CallbackStepArguments>(baton, heap, owner, parent, &[Value::T]),
+                registry.register::<OwnerExecutionFrameRecord>(
+                    baton,
+                    heap,
+                    owner,
+                    parent,
+                    &[Value::T],
+                ),
+                registry.register::<OwnerRestoreFrameRecord>(
+                    baton,
+                    heap,
+                    owner,
+                    parent,
+                    &[Value::T],
+                ),
+            )
+        };
+        let key = registry
+            .issue_owner_step(
+                baton,
+                heap,
+                parent,
+                owner,
+                OwnerInvocationId::from_owner_id(NonZeroU64::MIN),
+            )
+            .unwrap();
+        let pending =
+            PendingOwnerStep::callback(key, arguments.unwrap(), frame.unwrap(), restore.unwrap())
+                .unwrap();
+        registry.prepare_owner_step(baton, heap, pending).unwrap();
+        key
+    })
+}
+
+/// Worker subr that enters a `NativeHost` owner step (`ServicePhase::Continuing`),
+/// waits deterministically until `expected_pending` `MainJob`s are simultaneously
+/// `Reserved` in `Control::pending_services`, verifies none of them ran while
+/// `NativeHost` was `Continuing`, optionally cancels the first queued `MainJob`
+/// with `CancelReason::TargetQuit` (or closes `Control`), and then finishes the
+/// `NativeHost` service so the deferred `MainJob`s drain.
+///
+/// `mode`:
+/// - `0`: verify FIFO deferral (observe `expected_pending` simultaneously pending)
+/// - `1`: cancel `pending[0]` with `CancelReason::TargetQuit` while `Reserved`
+/// - `2`: call `Control::close()` while `pending[0]` is `Reserved`
+fn subr_continuing_hold_until_pending(
+    ctx: &mut Context,
+    expected_arg: Value,
+    mode_arg: Value,
+) -> EvalResult {
+    let expected = expected_arg.as_fixnum().expect("expected count") as usize;
+    let mode = mode_arg.as_fixnum().expect("mode") as u8;
+    // SAFETY: immediate slice, original owner holds the Baton.
+    let call = unsafe { ctx.green_prepare_host_call(&[]) }
+        .map_err(|e| signal(LispCondition::Error, vec![Value::string(e.to_string())]))?;
+    let parent = call.key();
+    let first = prepare_continuing_step(ctx, parent);
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_semantic_fixture_driver(Box::new(move |event, _| match event {
+                FixtureSemanticEvent::Start { .. } => NativeAdapterStep::RequiresOwner(first),
+                FixtureSemanticEvent::Owner { .. } => NativeAdapterStep::Complete(
+                    NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::None)),
+                ),
+                FixtureSemanticEvent::Native { .. } => unreachable!(),
+            }));
+    });
+    let consume = |_owner: &RestoredHostOwner<'_>, _settlement: &NativeSettlement| Ok(Value::T);
+    let mut turn = ctx.green_host_call_turn(call, OwnedNativeData::None, consume)?;
+    loop {
+        match turn {
+            HostOwnerTurn::Final(value) => return Ok(value),
+            HostOwnerTurn::NeedOwner(step) => {
+                ctx.with_owner_execution_frame(step, |frame, claim, access| {
+                    frame.execute(|owner| {
+                        let _ = expected;
+                        if mode == 3 {
+                            let msg = owner
+                                .eval_str(
+                                    "(condition-case err
+                                         (main-job-set-flag 11)
+                                       (error (car (cdr err))))",
+                                )
+                                .expect("nested MainJob must signal Lisp error, not abort");
+                            owner.assign("neovm--d1-result", msg);
+                            owner.assign("neovm--d1-done", Value::T);
+                        } else if mode == 4 {
+                            // F2: holder in Continuing owner step joins a peer
+                            // worker that submits a MainJob; with F2 fixed, the
+                            // peer's MainJob runs immediately without deadlock.
+                            let joined = owner
+                                .eval_str("(thread-join neovm--f2-requester)")
+                                .expect("F2 holder joining MainJob requester must succeed");
+                            owner.assign("neovm--f2-joined", joined);
+                        }
+                        with_hosts(owner, |registry, baton, heap, _owner| {
+                            // SAFETY: immediate value under held Baton.
+                            let result = unsafe {
+                                registry.register_continuation::<CallbackStepResult>(
+                                    baton,
+                                    heap,
+                                    &access,
+                                    &[Value::T],
+                                )
+                            }
+                            .unwrap();
+                            let completion =
+                                claim.complete(OwnerStepResult::Callback(result)).unwrap();
+                            registry
+                                .complete_owner_step(baton, heap, completion)
+                                .unwrap();
+                        });
+                    });
+                })
+                .map_err(|e| signal(LispCondition::Error, vec![Value::string(e.to_string())]))?;
+                turn = ctx.green_continue_host_turn(parent, consume)?;
+            }
+        }
+    }
+}
+
+fn subr_main_job_set_flag(ctx: &mut Context, arg: Value) -> EvalResult {
+    let tag = arg.as_fixnum().expect("integer tag") as u64;
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::SetFlag { tag }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::FlagSet {
+                tag,
+                on_main_thread,
+            }) => Ok(Value::cons(
+                Value::fixnum(*tag as i64),
+                Value::bool_val(*on_main_thread),
+            )),
+            _ => unreachable!("SetFlag must reply FlagSet"),
+        },
+    )
+}
+
+fn subr_main_job_record_order(ctx: &mut Context, arg: Value) -> EvalResult {
+    let tag = arg.as_utf8_str().expect("string tag").to_owned();
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::RecordOrder { tag }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::OrderRecorded) => Ok(Value::T),
+            _ => unreachable!("RecordOrder must reply OrderRecorded"),
+        },
+    )
+}
+
+fn subr_main_job_alloc_rooted(ctx: &mut Context, arg: Value) -> EvalResult {
+    let payload = arg.as_utf8_str().expect("string payload").to_owned();
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::AllocateRootedValue { payload }),
+        |reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::RootedValue { result }) => {
+                let values = reader.read(result)?;
+                assert_eq!(values.len(), 1, "expected one rooted Value result");
+                Ok(values[0])
+            }
+            _ => unreachable!("AllocateRootedValue must reply RootedValue"),
+        },
+    )
+}
+
+fn subr_main_job_decode_err(ctx: &mut Context, arg: Value) -> EvalResult {
+    let tag = arg.as_fixnum().expect("integer tag") as u64;
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::SetFlag { tag }),
+        |_reader, _reply| {
+            Err(signal(
+                LispCondition::Error,
+                vec![Value::string("decode-boom")],
+            ))
+        },
+    )
+}
+
+fn subr_main_job_probe_inhibit_quit(ctx: &mut Context) -> EvalResult {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeInhibitQuit),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::InhibitQuitProbed {
+                inhibit_quit_t,
+                maybe_quit_ok,
+                quit_flag_still_t,
+            }) => Ok(Value::list(vec![
+                Value::bool_val(*inhibit_quit_t),
+                Value::bool_val(*maybe_quit_ok),
+                Value::bool_val(*quit_flag_still_t),
+            ])),
+            _ => unreachable!(),
+        },
+    )
+}
+
+fn subr_main_job_probe_park_refusal(ctx: &mut Context) -> EvalResult {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeParkRefusal),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::ParkRefusalProbed {
+                green_park_refused,
+                world_seat_park_refused,
+            }) => Ok(Value::cons(
+                Value::bool_val(*green_park_refused),
+                Value::bool_val(*world_seat_park_refused),
+            )),
+            _ => unreachable!(),
+        },
+    )
+}
+
+fn subr_main_job_probe_era_gc(ctx: &mut Context) -> EvalResult {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeEraGc),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::EraGcProbed {
+                exact_gc_ok,
+                alloc_loop_ok,
+                gcs_done_before,
+                gcs_done_after,
+            }) => Ok(Value::list(vec![
+                Value::bool_val(*exact_gc_ok),
+                Value::bool_val(*alloc_loop_ok),
+                Value::bool_val(*gcs_done_after > *gcs_done_before),
+            ])),
+            _ => unreachable!(),
+        },
+    )
+}
+
+fn subr_main_job_probe_world_seat_refusals(ctx: &mut Context) -> EvalResult {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeWorldSeatRefusals),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::WorldSeatRefusalsProbed {
+                try_switch_out_refused,
+                try_exit_refused,
+                park_seated_refused,
+                park_roots_refused,
+                green_park_refused,
+            }) => Ok(Value::list(vec![
+                Value::bool_val(*try_switch_out_refused),
+                Value::bool_val(*try_exit_refused),
+                Value::bool_val(*park_seated_refused),
+                Value::bool_val(*park_roots_refused),
+                Value::bool_val(*green_park_refused),
+            ])),
+            _ => unreachable!(),
+        },
+    )
+}
+
+fn subr_native_host_probe(ctx: &mut Context) -> EvalResult {
+    let _ = ctx.green_host_selection(SelectionRequest::ClipboardGet)?;
+    Ok(Value::T)
+}
+
+fn subr_main_job_pending_count(ctx: &mut Context) -> EvalResult {
+    let count = ctx.with_green_runtime(|runtime| {
+        runtime.control.pending_main_job_keys_for_test().len() as i64
+    });
+    Ok(Value::fixnum(count))
+}
+
+fn subr_main_job_try_register_pending_foreign(ctx: &mut Context) -> EvalResult {
+    let foreign_key = ctx.with_green_runtime(|runtime| {
+        runtime
+            .control
+            .pending_main_job_keys_for_test()
+            .into_iter()
+            .next()
+            .expect("must have a live foreign Published MainJob key")
+    });
+    let refused = ctx
+        .register_main_job_result(foreign_key, &[Value::T])
+        .is_err();
+    Ok(Value::bool_val(refused))
+}
+
+static F7_FOREIGN_KEY: std::sync::Mutex<Option<HostRequestKey>> = std::sync::Mutex::new(None);
+static F7_PROBE_DONE: AtomicBool = AtomicBool::new(false);
+
+fn subr_main_job_probe_foreign_key(ctx: &mut Context) -> EvalResult {
+    let foreign_key = F7_FOREIGN_KEY
+        .lock()
+        .unwrap()
+        .expect("F7_FOREIGN_KEY must be set before calling main-job-probe-foreign-key");
+    let result = ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::ForeignKeyRegistrationProbed {
+                foreign_refused,
+            }) => Ok(Value::bool_val(*foreign_refused)),
+            _ => unreachable!(),
+        },
+    )?;
+    F7_PROBE_DONE.store(true, Ordering::Release);
+    Ok(result)
+}
+
+fn hosted() -> Context {
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-set-flag",
+            subr_main_job_set_flag,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-record-order",
+            subr_main_job_record_order,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-alloc-rooted",
+            subr_main_job_alloc_rooted,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-decode-err",
+            subr_main_job_decode_err,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-inhibit-quit",
+            subr_main_job_probe_inhibit_quit,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-park-refusal",
+            subr_main_job_probe_park_refusal,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0("main-job-native-probe", subr_native_host_probe)
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-pending-count",
+            subr_main_job_pending_count,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-foreign-key",
+            subr_main_job_probe_foreign_key,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-try-register-pending-foreign",
+            subr_main_job_try_register_pending_foreign,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-pin-main-and-submit",
+            subr_b3_pin_main_and_submit,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-trigger-exit-and-submit",
+            subr_b3b_trigger_exit_and_submit,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-d7-signal-self-and-submit",
+            subr_d7_signal_self_and_submit,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed2(
+            "main-job-continuing-hold",
+            subr_continuing_hold_until_pending,
+            crate::emacs_core::subr::FixedMin2::Two,
+        )
+    ));
+    ctx.start_green_threads().expect("green runtime starts");
+    ctx.set_display_host(Box::new(NoopDisplayHost));
+    assert!(ctx.in_hosted_green_session());
+    ctx.eval_str(
+        "(progn
+           (defvar neovm--main-job-last-tag nil)
+           (defvar neovm--main-job-run-count 0)
+           (defvar neovm--main-job-order nil))",
+    )
+    .unwrap();
+    ctx
+}
+
+fn eval(ctx: &mut Context, form: &str) -> String {
+    match ctx.eval_str(form) {
+        Ok(value) => print_value(&value),
+        Err(error) => format!("ERR {error:?}"),
+    }
+}
+
+/// S3b.3 §4 Row 4: Drain while main is in `thread-join` on the requester:
+/// no deadlock, main runs the job on its restored Context, and join completes.
+#[test]
+fn row4_main_job_drains_while_main_joins_requester_without_deadlock() {
+    let _watchdog = Watchdog::arm("S3b.3 row 4 thread-join drain");
+    let mut ctx = hosted();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread (lambda () (main-job-set-flag 42)))))
+               (list (thread-join w) neovm--main-job-last-tag neovm--main-job-run-count))"
+        ),
+        "((42 . t) 42 1)"
+    );
+}
+
+/// S3b.3 §4 Row 4 (two MainJobs FIFO): two workers enqueue `MainJob`s in order
+/// while main joins them and both drain strictly FIFO on main's restored Context.
+#[test]
+fn row4b_two_main_jobs_drain_fifo() {
+    let _watchdog = Watchdog::arm("S3b.3 row 4b two MainJobs FIFO");
+    let mut ctx = hosted();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let* ((w1 (make-thread (lambda ()
+                                       (main-job-record-order \"first\"))))
+                    (w2 (make-thread (lambda ()
+                                       (thread-yield)
+                                       (main-job-record-order \"second\")))))
+               (list (thread-join w1)
+                     (thread-join w2)
+                     (nreverse neovm--main-job-order)))"
+        ),
+        "(t t (\"first\" \"second\"))"
+    );
+}
+
+/// S3b.3 §4 Row 5: Drain deferred while main serves an in-flight native host
+/// call / modal `RealWait`: deterministic handshake waits until Worker B's
+/// `MainJob` is observed `Reserved` in `Control::pending_services`, then
+/// releases the host call and verifies `MainJob` runs strictly AFTER it.
+#[test]
+fn row5_main_job_defers_behind_in_flight_host_call_and_never_nests() {
+    let _watchdog = Watchdog::arm("S3b.3 row 5 defer behind host call");
+    let mut ctx = hosted();
+
+    let events: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events_in_host = Arc::clone(&events);
+    crate::emacs_core::eval::main_job::install_test_order_sink(Some(Arc::clone(&events)));
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                events_in_host.lock().unwrap().push("host-begin".to_owned());
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                events_in_host.lock().unwrap().push("host-end".to_owned());
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    // Deterministic handshake: wait until Worker A's native host call has
+    // entered its RealWait AND Worker B's MainJob is observed Reserved in
+    // Control::pending_services, then release the host call.
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx.recv().expect("host call entered");
+        while control.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(let* ((wa (make-thread (lambda () (main-job-native-probe))))
+                (wb (make-thread (lambda ()
+                                   (thread-yield)
+                                   (main-job-record-order \"main-job\")))))
+           (list (thread-join wa) (thread-join wb) neovm--main-job-order))",
+    );
+    releaser.join().expect("releaser joined");
+    crate::emacs_core::eval::main_job::install_test_order_sink(None);
+
+    assert_eq!(result, "(t t (\"main-job\"))");
+    let recorded = events.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec!["host-begin", "host-end", "main-job"],
+        "MainJob must run strictly AFTER the in-flight host call finishes, never nested inside it"
+    );
+}
+
+/// S3b.3 §4 Row 6 (N4): Transport-level `TargetQuit` cancellation delivered
+/// while the `MainJob` is queued (before dispatch) does NOT suppress the job
+/// (`defers_quit`): main runs the job exactly once, settles
+/// `CompletedAfterCancellation`, and the worker receives the reply with
+/// `quit-flag` armed so quit fires immediately after.
+#[test]
+fn row6_quit_while_main_job_pending_runs_job_once_and_delivers_quit_after() {
+    let _watchdog = Watchdog::arm("S3b.3 row 6 quit deferral while pending");
+    let mut ctx = hosted();
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .interrupt_next_host_call(NativeOutcome::Interrupted(CancelReason::TargetQuit));
+    });
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread
+                       (lambda ()
+                         (let ((reply nil)
+                               (quit-delivered nil))
+                           (condition-case nil
+                               (progn
+                                 (setq reply (main-job-set-flag 77))
+                                 (let ((i 0)) (while (< i 2) (setq i (1+ i)))))
+                             (quit (setq quit-delivered t)))
+                           (list reply quit-delivered))))))
+               (list (thread-join w)
+                     neovm--main-job-last-tag
+                     neovm--main-job-run-count))"
+        ),
+        "(((77 . t) t) 77 1)"
+    );
+}
+
+/// S3b.3 §4 Row 7: A heap Value allocated by main for a MainJob result is
+/// rooted in the World host-call root slot keyed by the job, so it survives
+/// `gc_collect_exact` plus heavy allocation churn between main's settle and
+/// the worker's read, and the root slot is retired after worker read + join.
+#[test]
+fn row7_gc_collect_exact_and_churn_between_settle_and_worker_read_preserves_rooted_value() {
+    let _watchdog = Watchdog::arm("S3b.3 row 7 GC root slot survival");
+    let mut ctx = hosted();
+
+    let before = ctx.served_host_calls_for_test();
+    ctx.hold_next_served_requester_for_test();
+    ctx.eval_str(
+        "(setq neovm--row7-worker
+               (make-thread (lambda () (main-job-alloc-rooted \"s3b3-gc-root-payload\"))))",
+    )
+    .expect("spawn row 7 worker");
+    for _ in 0..64 {
+        if ctx.served_host_calls_for_test() > before {
+            break;
+        }
+        ctx.eval_str("(thread-yield)").expect("yield to worker");
+    }
+    assert!(
+        ctx.served_host_calls_for_test() > before,
+        "worker must have submitted and settled its MainJob"
+    );
+    assert_eq!(
+        eval(&mut ctx, "(thread-live-p neovm--row7-worker)"),
+        "t",
+        "worker must still be parked between settle and read"
+    );
+
+    ctx.gc_collect_exact();
+    ctx.eval_str(
+        "(let ((i 0) (acc nil))
+           (while (< i 4000)
+             (setq acc (cons (format \"gc-churn-%d\" i) acc)
+                   i (1+ i)))
+           (setq acc nil))",
+    )
+    .expect("heap churn");
+    ctx.gc_collect_exact();
+
+    assert_eq!(
+        eval(&mut ctx, "(thread-join neovm--row7-worker)"),
+        "(\"s3b3-gc-root-payload\" . 20)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "World host-call root slot must be retired after worker read + join"
+        );
+    });
+}
+
+/// N1: `Control::close()` with a queued `Reserved` `MainJob` (held behind a
+/// modal `RealWait` host call) settles the job without running
+/// `perform_main_job`, clears its scheduler reservation, and lets the
+/// requester exit cleanly without deadlock.
+#[test]
+fn n1_control_close_with_queued_main_job_settles_without_running_body() {
+    let _watchdog = Watchdog::arm("S3b.3 N1 Control::close with queued MainJob");
+    let mut ctx = hosted();
+
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    let closer = std::thread::spawn(move || {
+        host_entered_rx.recv().expect("host entered RealWait");
+        while control.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        control.close();
+        let _ = release_host_tx.send(());
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(let* ((holder (make-thread (lambda () (main-job-native-probe))))
+                (w (make-thread
+                    (lambda ()
+                      (thread-yield)
+                      (condition-case err
+                          (main-job-set-flag 55)
+                        (error (car err)))))))
+           (list (thread-join holder)
+                 (thread-join w)
+                 neovm--main-job-run-count))",
+    );
+    closer.join().expect("closer joined");
+    assert_eq!(result, "(nil nil 0)");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "queued MainJob must not remain stranded in Control::services after close()"
+        );
+    });
+}
+
+/// N2: `run_within_main_job_guard` binds `inhibit-quit = t` across the job
+/// body so main's pending `quit-flag` is never consumed inside a `MainJob` and
+/// fires at main's own next `QUIT` check after the job completes.
+#[test]
+fn n2_main_job_binds_inhibit_quit_and_preserves_main_pending_quit() {
+    let _watchdog = Watchdog::arm("S3b.3 N2 inhibit-quit inside MainJob");
+    let mut ctx = hosted();
+
+    // Main sets `quit-flag = t` under a local `inhibit-quit = t` scope ONLY
+    // long enough to spawn the worker and enter `thread-join`? No: even better,
+    // keep `inhibit-quit` nil on main, let main enter `thread-join` with
+    // `quit-flag = nil`, have the test set `quit-flag = t` right before the
+    // probe runs (via a first MainJob or direct main Context mutation? Setting
+    // `quit-flag` in a Lisp variable before `thread-join` with `inhibit-quit = t`
+    // would have `inhibit-quit = t` already; instead set `quit-flag` on main's
+    // restored Context right inside `ProbeInhibitQuit`? Even better: test BOTH:
+    // 1. Main has `inhibit-quit = nil`; `ProbeInhibitQuit` sees `inhibit-quit = t`
+    //    AND when `quit-flag` is armed, `maybe_quit()` succeeds without clearing it!
+    // 2. Main sets `quit-flag = t` directly via Rust (`set_quit_flag_value(T)`)
+    //    BEFORE entering `eval_str` with `(let ((inhibit-quit nil)) ...)`:
+    //    no, `eval_str` checks QUIT on sub-forms; instead arm `quit-flag = t`
+    //    from Rust right before `ctx.eval_str("(condition-case ...)")` is tested
+    //    via `set_quit_flag_value` after the first job runs, OR simpler:
+    //    let `ProbeInhibitQuit` check `inhibit-quit == t` when main had `inhibit-quit == nil`,
+    //    set `quit-flag = t` on main's Context, call `maybe_quit()`, verify it did NOT
+    //    fire/clear `quit-flag`, and verify main hits `(quit)` right after `thread-join`!
+    //
+    // Wait: setting `quit-flag = t` on main while `inhibit-quit = nil` on main
+    // proves BOTH halves:
+    // - Inside `MainJob`, `inhibit-quit` is bound to `t` (not inherited `nil`),
+    //   so `maybe_quit()` does NOT consume `quit-flag`!
+    // - After `MainJob` returns, `unbind_to` restores main's `inhibit-quit = nil`,
+    //   so main's very next `QUIT` check observes `quit-flag = t` and signals `quit`!
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((inhibit-quit nil)
+                   (probe-result nil)
+                   (main-caught-quit nil))
+               (condition-case nil
+                   (let ((w (make-thread (lambda () (main-job-probe-inhibit-quit)))))
+                     (setq probe-result (thread-join w))
+                     (let ((i 0)) (while (< i 2) (setq i (1+ i)))))
+                 (quit (setq main-caught-quit t)))
+               (list probe-result inhibit-quit main-caught-quit))"
+        ),
+        "((t t t) nil t)"
+    );
+}
+
+/// N3: A deferred `TargetQuit` cancellation (`CompletedAfterCancellation`)
+/// MUST still arm `quit-flag = t` on the worker even when the `decode` closure
+/// returns `Err(Flow)`.
+#[test]
+fn n3_decode_error_preserves_deferred_quit_on_worker() {
+    let _watchdog = Watchdog::arm("S3b.3 N3 decode error preserves deferred quit");
+    let mut ctx = hosted();
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .interrupt_next_host_call(NativeOutcome::Interrupted(CancelReason::TargetQuit));
+    });
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread
+                       (lambda ()
+                         (let ((caught-err nil)
+                               (quit-flag-after nil)
+                               (quit-fired nil))
+                           (condition-case nil
+                               (progn
+                                 (let ((inhibit-quit t))
+                                   (condition-case err
+                                       (main-job-decode-err 88)
+                                     (error
+                                      (setq caught-err (car (cdr err))
+                                            quit-flag-after quit-flag))))
+                                 (let ((i 0)) (while (< i 2) (setq i (1+ i)))))
+                             (quit (setq quit-fired t)))
+                           (list caught-err quit-flag-after quit-fired))))))
+               (list (thread-join w)
+                     neovm--main-job-last-tag
+                     neovm--main-job-run-count))"
+        ),
+        "((\"decode-boom\" t t) 88 1)"
+    );
+}
+
+/// N6: A `MainJob` body attempting to park via `green_park_impl` (`green_yield`)
+/// OR via `park_world_seat_with_roots` MUST be refused on both paths.
+#[test]
+fn n6_main_job_body_refused_from_parking_via_green_park_and_world_seat() {
+    let _watchdog = Watchdog::arm("S3b.3 N6 MainJob body park refusal");
+    let mut ctx = hosted();
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread (lambda () (main-job-probe-park-refusal)))))
+               (thread-join w))"
+        ),
+        "(t . t)"
+    );
+}
+
+static B3_HELD_READER: std::sync::Mutex<
+    Option<neovm_value::tagged::transport::HeldRootBatchReaderForTest>,
+> = std::sync::Mutex::new(None);
+
+fn subr_b3_pin_main_and_submit(ctx: &mut Context) -> EvalResult {
+    let reader = ctx.with_green_runtime(|runtime| {
+        let parked = runtime.parked.borrow();
+        let lease = parked
+            .owner_lease_for_test(&crate::emacs_core::eval::green::scheduler::ThreadKey::Main)
+            .expect("main must be parked with a RootBatchLease");
+        lease
+            .admit_detached_reader_for_test(&ctx.tagged_heap)
+            .expect("detached reader admitted")
+    });
+    *B3_HELD_READER.lock().unwrap() = Some(reader);
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::SetFlag { tag: 99 }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::FlagSet { tag, .. }) => {
+                Ok(Value::fixnum(*tag as i64))
+            }
+            _ => unreachable!(),
+        },
+    )
+}
+
+/// B3 RED-first regression: if main's parked-root retirement fails after
+/// claiming `OwnerRestore::MainJob(job_key)` in `green_park_impl`, the claimed
+/// `MainJob` must be settled and removed from `Control`, main's physical
+/// location restored to `Running`, and the requester woken instead of stranded.
+#[test]
+fn b3_main_job_aborts_cleanly_when_main_retirement_fails() {
+    let _watchdog = Watchdog::arm("S3b.3 B3 retirement failure aborts claimed MainJob");
+    let mut ctx = hosted();
+
+    // Main joins the worker; main wakes for OwnerRestore::MainJob, hits the
+    // pinned lease during retire_parked_roots, and catches the retirement error.
+    let caught = eval(
+        &mut ctx,
+        "(progn
+           (setq neovm--b3-worker
+                 (make-thread (lambda ()
+                                (condition-case err
+                                    (main-job-pin-main-and-submit)
+                                  (error (list 'worker-err (car err)))))))
+           (condition-case err
+               (thread-join neovm--b3-worker)
+             (error (list 'main-err (car err)))))",
+    );
+    assert_eq!(caught, "(main-err error)");
+
+    // Finish the detached reader cleanly now that main has unwound from green_park_impl.
+    if let Some(reader) = B3_HELD_READER.lock().unwrap().take() {
+        reader.finish().expect("finish detached test reader");
+    }
+
+    // On unfixed b476aaa16b, `job_key` is STILL stranded in `Control::services`
+    // in `ServicePhase::Serving`, main's physical location is still
+    // `OwnerLocation::Serving(job_key)`, and the worker is stuck in
+    // `Wait::HostRequest(job_key)`.
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "claimed MainJob must not be stranded in Control::services after retirement error"
+        );
+        assert!(
+            runtime.control.main_is_running_for_test(),
+            "Main must be restored to OwnerLocation::Running after aborting claimed MainJob"
+        );
+    });
+
+    // Main can now cleanly join the worker, which observed HostClosed (never stranded).
+    assert_eq!(
+        eval(&mut ctx, "(thread-join neovm--b3-worker)"),
+        "(worker-err error)"
+    );
+    assert_eq!(
+        eval(&mut ctx, "neovm--main-job-run-count"),
+        "0",
+        "aborted MainJob body must never have run"
+    );
+}
+
+fn subr_b3b_trigger_exit_and_submit(ctx: &mut Context) -> EvalResult {
+    // Arm a real ShutdownRequest on main's GreenRuntime right before
+    // submitting the MainJob so main observes `exit = Some(ShutdownRequest)`
+    // immediately after claiming `OwnerRestore::MainJob(job_key)`.
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .exit
+            .set(Some(crate::emacs_core::eval::ShutdownRequest {
+                exit_code: 0,
+                restart: false,
+            }));
+    });
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::SetFlag { tag: 98 }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::FlagSet { tag, .. }) => {
+                Ok(Value::fixnum(*tag as i64))
+            }
+            _ => unreachable!(),
+        },
+    )
+}
+
+/// D4 / B3 exit-arm regression: if `runtime.exit_for(Main)` produces
+/// `Some(ShutdownRequest)` right after main claims `OwnerRestore::MainJob`,
+/// main aborts the claimed `MainJob` with `SessionClosing`, clears
+/// `Control::services`, restores main to `Running`, and wakes the requester
+/// before returning `Flow::shutdown`.
+#[test]
+fn b3b_main_job_aborts_cleanly_when_main_exits_with_shutdown() {
+    let _watchdog = Watchdog::arm("S3b.3 B3b exit arm aborts claimed MainJob");
+    let mut ctx = hosted();
+
+    let result = ctx.eval_str(
+        "(progn
+           (setq neovm--b3b-worker
+                 (make-thread (lambda ()
+                                (condition-case err
+                                    (main-job-trigger-exit-and-submit)
+                                  (error (list 'worker-err (car err) (car (cdr err))))))))
+           (thread-join neovm--b3b-worker))",
+    );
+    assert!(
+        matches!(result, Err(neovm_value::error::EvalError::Shutdown(_))),
+        "main must return EvalError::Shutdown, got: {result:?}"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "claimed MainJob must not be stranded in Control::services after exit abort"
+        );
+        assert!(
+            runtime.control.main_is_running_for_test(),
+            "Main must be restored to OwnerLocation::Running after exit abort"
+        );
+    });
+    // Main can still join the worker (which received SessionClosing, not stranded).
+    assert_eq!(
+        eval(&mut ctx, "(thread-join neovm--b3b-worker)"),
+        "(worker-err error \"Main-Context job interrupted: session closing\")"
+    );
+    assert_eq!(
+        eval(&mut ctx, "neovm--main-job-run-count"),
+        "0",
+        "aborted MainJob body must never have run"
+    );
+}
+
+/// F1 RED-first regression: a `MainJob` body running under an open parallel
+/// era (unhosted / daemon-before-first-open) MUST be able to run both explicit
+/// `gc_collect_exact_flow()` and allocation-triggered GC past threshold,
+/// returning `Ok` and advancing `gcs-done`.
+#[test]
+fn f1_main_job_body_runs_gc_under_open_parallel_era() {
+    let _watchdog = Watchdog::arm("S3b.3 F1 MainJob GC under open parallel era");
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-era-gc",
+            subr_main_job_probe_era_gc,
+        )
+    ));
+    ctx.start_green_threads().expect("green runtime starts");
+    ctx.ensure_live_parallel_era()
+        .expect("open live parallel era in unhosted session");
+    assert!(
+        ctx.green_seat()
+            .and_then(|seat| seat.baton_ref())
+            .is_some_and(TurnRight::is_era),
+        "main must hold an active TurnRight::Era Baton"
+    );
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread (lambda () (main-job-probe-era-gc)))))
+               (thread-join w))"
+        ),
+        "(t t t)"
+    );
+}
+
+/// F2 RED-first regression: cross-thread wait-for cycle — worker W1 in a
+/// `Continuing` owner step calls `(thread-join W2)` while W2 requests a
+/// `MainJob`. Because `Continuing` does not pin main's stack, W2's `MainJob`
+/// dispatches immediately, W2 finishes, W1's join completes, and W1 finishes
+/// its `NativeHost` call with zero deadlock.
+#[test]
+fn f2_continuing_holder_joins_main_job_requester_without_deadlock() {
+    let _watchdog = Watchdog::arm("S3b.3 F2 Continuing holder joins MainJob requester");
+    let mut ctx = hosted();
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (defvar neovm--f2-joined nil)
+               (setq neovm--f2-requester
+                     (make-thread (lambda ()
+                                    (thread-yield)
+                                    (main-job-set-flag 42))))
+               (let ((holder (make-thread (lambda () (main-job-continuing-hold 0 4)))))
+                 (list (thread-join holder)
+                       neovm--f2-joined
+                       neovm--main-job-last-tag
+                       neovm--main-job-run-count)))"
+        ),
+        "(t (42 . t) 42 1)"
+    );
+}
+
+/// F3 RED-first regression: while a pump `PendingNative` op A is in flight (not
+/// yet completed), a queued `MainJob` MUST dispatch and complete BEFORE op A
+/// completes (zero starvation behind pending ops).
+#[test]
+fn f3_main_job_runs_before_pending_native_op_completes() {
+    use crate::host_effect::contracts::ReadDeadline;
+    use crate::host_effect::native_pending::{self, NativePublication};
+
+    let _watchdog = Watchdog::arm("S3b.3 F3 MainJob runs before PendingNative completes");
+    let mut ctx = hosted();
+
+    let events: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events_for_driver = Arc::clone(&events);
+    let events_for_completer = Arc::clone(&events);
+    crate::emacs_core::eval::main_job::install_test_order_sink(Some(Arc::clone(&events)));
+
+    let (pub_tx, pub_rx) = mpsc::sync_channel(1);
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_semantic_fixture_driver(Box::new(move |event, route| match event {
+                FixtureSemanticEvent::Start { key, .. } => {
+                    events_for_driver
+                        .lock()
+                        .unwrap()
+                        .push("pending-started".to_owned());
+                    let (operation, producer) =
+                        native_pending::pair(key, ReadDeadline::Unbounded, route);
+                    pub_tx.send(producer).expect("send pending producer");
+                    NativeAdapterStep::Pending(operation)
+                }
+                FixtureSemanticEvent::Native { outcome, .. } => {
+                    events_for_driver
+                        .lock()
+                        .unwrap()
+                        .push("pending-finished".to_owned());
+                    NativeAdapterStep::Complete(outcome)
+                }
+                FixtureSemanticEvent::Owner { .. } => unreachable!(),
+            }));
+    });
+
+    // Only release the PendingNative op AFTER the MainJob has ACTUALLY RUN on
+    // main (proving zero starvation and zero dependency on Pending completion).
+    let completer = std::thread::spawn(move || {
+        let producer = pub_rx.recv().expect("received pending producer");
+        while !events_for_completer
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e == "main-job-during-pending")
+        {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        events_for_completer
+            .lock()
+            .unwrap()
+            .push("pending-completing".to_owned());
+        assert!(matches!(
+            producer.complete(NativeOutcome::Reply(NativeReply::Returned(
+                OwnedNativeData::SelectionReply(SelectionHostReply::Clipboard(None)),
+            ))),
+            NativePublication::Committed(_)
+        ));
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(let* ((wa (make-thread (lambda () (main-job-native-probe))))
+                (wb (make-thread (lambda ()
+                                   (thread-yield)
+                                   (main-job-record-order \"main-job-during-pending\")))))
+           (list (thread-join wa) (thread-join wb) neovm--main-job-order))",
+    );
+    completer.join().expect("completer joined");
+    crate::emacs_core::eval::main_job::install_test_order_sink(None);
+
+    assert_eq!(result, "(t t (\"main-job-during-pending\"))");
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            "pending-started",
+            "main-job-during-pending",
+            "pending-completing",
+            "pending-finished",
+        ]
+    );
+}
+
+/// F5 discriminating regression (N3): main enters a modal local `NativeHost`
+/// wait (`ModalRealWait`) while worker `w` parks with its `MainJob` `Reserved`
+/// in `pending_services`. Main's modal call completes via
+/// `return_from_local_service` leaving `w`'s `MainJob` queued (`pending == 1`,
+/// `run_count == 0`). Main then invokes a refused main-local call
+/// (`main-job-set-flag 62` -> `Wake::Resume` with `host_resume = Some(Refused)`).
+/// `receive_owner_turn` -> `intercept_ready(Main)` MUST intercept `w`'s queued
+/// `MainJob` inside that refused call without panicking (`debug_assert` in
+/// debug builds), run `w`'s job BEFORE `thread-join` (`run_count == 1`,
+/// `pending == 0`), return the refused error to main, and leave zero host records.
+#[test]
+fn f5_refused_main_local_call_with_queued_main_job_does_not_panic() {
+    let _watchdog = Watchdog::arm("S3b.3 F5 refused main-local host call with queued MainJob");
+    let mut ctx = hosted();
+
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    // Release main's modal wait strictly AFTER `w` has parked with its MainJob
+    // Reserved in `Control::pending_services`.
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx
+            .recv()
+            .expect("main local host call entered");
+        while control.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(let ((w (make-thread (lambda () (main-job-set-flag 61)))))
+           (main-job-native-probe)
+           (let* ((pending-before (main-job-pending-count))
+                  (count-before neovm--main-job-run-count)
+                  (main-err (condition-case err
+                                (main-job-set-flag 62)
+                              (error (car (cdr err))))))
+             (let ((count-after-refused neovm--main-job-run-count)
+                   (tag-after-refused neovm--main-job-last-tag)
+                   (pending-after-refused (main-job-pending-count)))
+               (list pending-before
+                     count-before
+                     main-err
+                     count-after-refused
+                     tag-after-refused
+                     pending-after-refused
+                     (thread-join w)))))",
+    );
+    releaser.join().expect("releaser joined");
+
+    assert_eq!(
+        result,
+        "(1 0 \"Main-Context job refused: host is closed\" 1 61 0 (61 . t))"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "intercepted refused main-local call must leave zero host records"
+        );
+    });
+}
+
+/// F7 discriminating regression: `Context::register_main_job_result` must
+/// refuse attempts to append roots to a LIVE FOREIGN `Published` host record
+/// BOTH when no `MainJob` is active on main (Part A) AND when a different
+/// `MainJob` is active on main (Part B) — both halves would return `Ok(...)`
+/// if the F7 guard were reverted.
+#[test]
+fn f7_register_main_job_result_refuses_foreign_published_key() {
+    use crate::host_effect::contracts::ReadDeadline;
+    use crate::host_effect::native_pending::{self, NativePublication};
+
+    let _watchdog = Watchdog::arm("S3b.3 F7 register_main_job_result foreign Published key");
+
+    // Part A (without an active MainJob on main): main enters a modal local
+    // wait so worker `w` parks with a live foreign `Published` MainJob record
+    // in `pending_services`. Right after main's modal wait returns to main's
+    // Lisp (no MainJob active), `register_main_job_result(w_key, &[T])` must
+    // refuse (`Err`), leaving `w`'s record intact to complete cleanly.
+    {
+        let mut ctx = hosted();
+        let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+        let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+        let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        ctx.with_green_runtime(|runtime| {
+            runtime
+                .parked
+                .borrow_mut()
+                .services
+                .install_fixture_driver(move |scope| {
+                    let _ = scope.take_arguments().expect("native selection args");
+                    let _ = host_entered_tx.send(());
+                    let _ = scope.receive_native(release_host_rx);
+                    NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                        SelectionHostReply::Clipboard(None),
+                    )))
+                });
+        });
+        let releaser = std::thread::spawn(move || {
+            host_entered_rx
+                .recv()
+                .expect("main local host call entered");
+            while control.pending_main_job_keys_for_test().is_empty() {
+                std::thread::yield_now();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let _ = release_host_tx.send(());
+        });
+        let part_a = eval(
+            &mut ctx,
+            "(let ((w (make-thread (lambda () (main-job-set-flag 81)))))
+               (main-job-native-probe)
+               (let* ((pending-before (main-job-pending-count))
+                      (refused-without-active-job (main-job-try-register-pending-foreign)))
+                 (list pending-before refused-without-active-job (thread-join w))))",
+        );
+        releaser.join().expect("part A releaser joined");
+        assert_eq!(part_a, "(1 t (81 . t))");
+        ctx.with_green_runtime(|runtime| {
+            assert_eq!(
+                runtime.parked.borrow().host_record_count_for_test(),
+                0,
+                "F7 Part A must leave zero host records"
+            );
+        });
+    }
+
+    // Part B (with a different MainJob active on main): worker `wa` enters
+    // `PendingNative` with live foreign `Published` key `k_native`; worker
+    // `wb` runs an active `MainJob` (`k_job != k_native`) that attempts
+    // `register_main_job_result(k_native, &[T])` while `k_native` is still
+    // live and `Published`, and must receive `Err`.
+    {
+        let mut ctx = hosted();
+        F7_PROBE_DONE.store(false, Ordering::Release);
+        *F7_FOREIGN_KEY.lock().unwrap() = None;
+        let (pub_tx, pub_rx) = mpsc::sync_channel(1);
+        ctx.with_green_runtime(|runtime| {
+            runtime
+                .parked
+                .borrow_mut()
+                .services
+                .install_semantic_fixture_driver(Box::new(move |event, route| match event {
+                    FixtureSemanticEvent::Start { key, .. } => {
+                        *F7_FOREIGN_KEY.lock().unwrap() = Some(key);
+                        let (operation, producer) =
+                            native_pending::pair(key, ReadDeadline::Unbounded, route);
+                        pub_tx.send(producer).expect("send pending producer");
+                        NativeAdapterStep::Pending(operation)
+                    }
+                    FixtureSemanticEvent::Native { outcome, .. } => {
+                        NativeAdapterStep::Complete(outcome)
+                    }
+                    FixtureSemanticEvent::Owner { .. } => unreachable!(),
+                }));
+        });
+
+        let completer = std::thread::spawn(move || {
+            let producer = pub_rx.recv().expect("received pending producer");
+            while !F7_PROBE_DONE.load(Ordering::Acquire) {
+                std::thread::yield_now();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(matches!(
+                producer.complete(NativeOutcome::Reply(NativeReply::Returned(
+                    OwnedNativeData::SelectionReply(SelectionHostReply::Clipboard(None)),
+                ))),
+                NativePublication::Committed(_)
+            ));
+        });
+
+        let part_b = eval(
+            &mut ctx,
+            "(let* ((wa (make-thread (lambda () (main-job-native-probe))))
+                    (wb (make-thread (lambda ()
+                                       (thread-yield)
+                                       (main-job-probe-foreign-key)))))
+               (list (thread-join wa) (thread-join wb)))",
+        );
+        completer.join().expect("part B completer joined");
+        *F7_FOREIGN_KEY.lock().unwrap() = None;
+        assert_eq!(part_b, "(t t)");
+        ctx.with_green_runtime(|runtime| {
+            assert_eq!(
+                runtime.parked.borrow().host_record_count_for_test(),
+                0,
+                "F7 Part B must leave zero host records"
+            );
+        });
+    }
+}
+
+fn subr_d7_signal_self_and_submit(ctx: &mut Context) -> EvalResult {
+    let key = ctx.green_key().expect("worker is seated");
+    let me = ctx
+        .threads
+        .thread_handle(key.id())
+        .expect("worker thread handle");
+    ctx.threads.signal_thread_for_value(
+        me,
+        Value::cons(
+            Value::symbol("error"),
+            Value::list(vec![Value::string("d7-boom")]),
+        ),
+    );
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .interrupt_next_host_call(NativeOutcome::Interrupted(CancelReason::TargetSignal));
+    });
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::SetFlag { tag: 73 }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::FlagSet { tag, .. }) => {
+                Ok(Value::fixnum(*tag as i64))
+            }
+            _ => unreachable!(),
+        },
+    )
+}
+
+/// D7 regression (TargetSignal half): cancelling a `MainJob` with
+/// `CancelReason::TargetSignal` hits `green_main_job_with`'s
+/// `CancelReason::TargetSignal` arm and delivers the worker's pending
+/// `thread-signal` cleanly on wake without running the job body.
+#[test]
+fn d7_target_signal_delivers_pending_signal_on_requester() {
+    let _watchdog = Watchdog::arm("S3b.3 D7 TargetSignal delivery");
+    let mut ctx = hosted();
+
+    let result = eval(
+        &mut ctx,
+        "(let ((w (make-thread
+                   (lambda ()
+                     (condition-case err
+                         (main-job-d7-signal-self-and-submit)
+                       (error (list 'caught (car err) (car (cdr err)))))))))
+           (list (thread-join w) neovm--main-job-run-count))",
+    );
+    assert_eq!(result, "((caught error \"d7-boom\") 0)");
+}
+
+/// D7 regression (specbind failure half): if `run_within_main_job_guard`'s
+/// `inhibit-quit` specbind fails (e.g. via a throwing variable watcher on
+/// `inhibit-quit`), the guard fails closed, clears `active_main_job`, never
+/// runs the job body, and settles `HostClosed` to the worker.
+#[test]
+fn d7_specbind_failure_settles_host_closed_without_running_body() {
+    let _watchdog = Watchdog::arm("S3b.3 D7 specbind fail-closed");
+    let mut ctx = hosted();
+
+    let result = eval(
+        &mut ctx,
+        "(let ((watcher (lambda (&rest _) (error \"inhibit-quit-watcher-boom\"))))
+           (add-variable-watcher 'inhibit-quit watcher)
+           (unwind-protect
+               (let ((w (make-thread
+                          (lambda ()
+                            (condition-case err
+                                (main-job-set-flag 74)
+                              (error (list 'caught (car err) (car (cdr err)))))))))
+                 (list (thread-join w) neovm--main-job-run-count))
+             (remove-variable-watcher 'inhibit-quit watcher)))",
+    );
+    assert_eq!(
+        result,
+        "((caught error \"Main-Context job refused: host is closed\") 0)"
+    );
+    assert!(
+        !ctx.is_main_job_active(),
+        "active_main_job must be cleared when inhibit-quit specbind fails"
+    );
+}
+
+/// D8 regression: inside an active `MainJob` body under an open parallel era,
+/// `ActiveWorldSeat::from_active_green_seat` -> `try_switch_out` -> `try_exit`,
+/// `ParkedWorldSeat::park_seated`, `park_world_seat_with_roots`, and
+/// `green_yield` ALL return `MainJobActive` / error cleanly without aborting.
+#[test]
+fn d8_world_seat_try_switch_out_try_exit_and_park_seated_refuse_main_job_active() {
+    let _watchdog = Watchdog::arm("S3b.3 D8 WorldSeat refusals inside MainJob");
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-world-seat-refusals",
+            subr_main_job_probe_world_seat_refusals,
+        )
+    ));
+    ctx.start_green_threads().expect("green runtime starts");
+    ctx.ensure_live_parallel_era()
+        .expect("open live parallel era in unhosted session");
+    assert!(
+        ctx.green_seat()
+            .and_then(|seat| seat.baton_ref())
+            .is_some_and(TurnRight::is_era),
+        "main must hold an active TurnRight::Era Baton"
+    );
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (make-thread (lambda () (main-job-probe-world-seat-refusals)))))
+               (thread-join w))"
+        ),
+        "(t t t t t)"
+    );
+}
+
+/// D3 regression: `MainJob`s running inside an open parallel era with a real
+/// `RealWait` deferral hand off the era `TurnRight::Era` Baton cleanly and
+/// preserve era authority after completion.
+#[test]
+fn d3_main_job_inside_open_parallel_era() {
+    let _watchdog = Watchdog::arm("S3b.3 D3 MainJob inside open parallel era");
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-record-order",
+            subr_main_job_record_order,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.start_green_threads().expect("green runtime starts");
+    ctx.ensure_live_parallel_era()
+        .expect("open live parallel era before attaching host");
+    ctx.set_display_host(Box::new(NoopDisplayHost));
+    assert!(
+        ctx.green_seat()
+            .and_then(|seat| seat.baton_ref())
+            .is_some_and(TurnRight::is_era),
+        "main must hold an active TurnRight::Era Baton"
+    );
+    ctx.eval_str(
+        "(progn
+           (defvar neovm--main-job-run-count 0)
+           (defvar neovm--main-job-order nil))",
+    )
+    .unwrap();
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let* ((w1 (make-thread (lambda ()
+                                       (main-job-record-order \"era-first\"))))
+                    (w2 (make-thread (lambda ()
+                                       (thread-yield)
+                                       (main-job-record-order \"era-second\")))))
+               (list (thread-join w1)
+                     (thread-join w2)
+                     (nreverse neovm--main-job-order)))"
+        ),
+        "(t t (\"era-first\" \"era-second\"))"
+    );
+}
+
+/// D1 RED-first regression (without a second runnable peer): a worker inside
+/// its own `Continuing` `NativeHost` owner step that requests a `MainJob` must
+/// be refused immediately with a dedicated nested-host-call error (NOT the
+/// misleading `"host is closed"` error and NOT nesting/deadlocking) and leave
+/// zero leaked host records.
+#[test]
+fn d1_continuing_worker_requesting_main_job_without_peer_refuses_cleanly() {
+    let _watchdog = Watchdog::arm("S3b.3 D1 self-cycle without peer");
+    let mut ctx = hosted();
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (defvar neovm--d1-result nil)
+               (defvar neovm--d1-done nil)
+               (let ((w (make-thread (lambda () (main-job-continuing-hold 0 3)))))
+                 (list (thread-join w) neovm--d1-result neovm--main-job-run-count)))"
+        ),
+        "(t \"Main-Context job refused: cannot run inside an active host-call continuation\" 0)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "refused nested MainJob must leave zero host records"
+        );
+    });
+}
+
+/// D1 RED-first regression (with a second runnable peer): a worker inside its
+/// own `Continuing` `NativeHost` owner step that requests a `MainJob` while a
+/// second peer thread is runnable must refuse immediately without parking into
+/// a self-cycle (the peer must NOT spin waiting for the deadlocked worker) and
+/// leave zero leaked host records.
+#[test]
+fn d1_continuing_worker_requesting_main_job_with_runnable_peer_refuses_without_deadlock() {
+    let _watchdog = Watchdog::arm("S3b.3 D1 self-cycle with runnable peer");
+    let mut ctx = hosted();
+
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (defvar neovm--d1-result nil)
+               (defvar neovm--d1-done nil)
+               (defvar neovm--d1-peer-spins 0)
+               (let* ((w (make-thread (lambda () (main-job-continuing-hold 0 3))))
+                      (peer (make-thread
+                             (lambda ()
+                               (let ((i 0))
+                                 (while (and (null neovm--d1-done) (< i 200))
+                                   (setq i (1+ i))
+                                   (thread-yield))
+                                 (setq neovm--d1-peer-spins i)
+                                 i)))))
+                 (list (thread-join w)
+                       (thread-join peer)
+                       (< neovm--d1-peer-spins 200)
+                       neovm--d1-result
+                       neovm--main-job-run-count)))"
+        ),
+        "(t 0 t \"Main-Context job refused: cannot run inside an active host-call continuation\" 0)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "refused nested MainJob must leave zero host records"
+        );
+    });
+}

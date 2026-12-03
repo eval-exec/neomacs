@@ -160,6 +160,8 @@ pub(crate) enum WorldSeatRefusal {
     HeapInstalled,
     /// `enter`/`switch_in` (A-1): the Green World's carriers are held elsewhere rather than stowed.
     WorldHeldElsewhere,
+    /// A `MainJob` body is currently active on this seat and must not park or switch out.
+    MainJobActive,
 }
 
 /// Proof that a seated Green `Context` is currently parked off this OS thread
@@ -300,6 +302,10 @@ impl ParkedWorldSeat {
         let abort = AbortOnPanic::new("world-seat-park");
         let (roots, retention) = match ctx.park_world_seat_with_roots(retention) {
             Ok(pair) => pair,
+            Err(crate::emacs_core::eval::green::switch::WorldSeatRootError::MainJobActive) => {
+                abort.disarm();
+                return Err(WorldSeatRefusal::MainJobActive);
+            }
             Err(_) => {
                 abort.disarm();
                 return Err(WorldSeatRefusal::RootPublication);
@@ -548,13 +554,21 @@ impl ActiveWorldSeat {
     /// is cleared via [`park_carrier_tls`] and caller must not re-enter `ctx`
     /// or reuse this OS thread for another `Context` without completing
     /// [`reset_carrier_tls`] (e.g. via `enter`/`switch_in`).
+    ///
+    /// Fallible intra-interval Baton-group handoff: returns
+    /// `Err((self, WorldSeatRefusal::MainJobActive))` if a `MainJob` body is
+    /// active instead of panicking inside `AbortOnPanic` (D8).
     #[cold]
     #[inline(never)]
     #[allow(unsafe_code)]
-    pub(crate) unsafe fn switch_out(
+    unsafe fn try_switch_out_inner(
         self,
         ctx: &mut Context,
-    ) -> (ParkedWorldSeat, WorldTurn, WorldLend) {
+        allow_main_job_era_gc: bool,
+    ) -> Result<(ParkedWorldSeat, WorldTurn, WorldLend), (Self, WorldSeatRefusal)> {
+        if !allow_main_job_era_gc && ctx.is_main_job_active() {
+            return Err((self, WorldSeatRefusal::MainJobActive));
+        }
         let (roots, retention) = {
             let abort = AbortOnPanic::new("world-seat-switch-out");
             let current_slab = ctx.owner.slab().map(|s| s as *const _ as usize);
@@ -567,9 +581,18 @@ impl ActiveWorldSeat {
                 neovm_value::tagged::gc::tagged_heap_is_current(&ctx.tagged_heap),
                 "active World seat must still have its own heap installed on switch_out"
             );
-            let (roots, retention) = ctx
-                .park_world_seat_with_roots(Some(&self.retention))
-                .expect("active World seat must publish parked roots on switch_out");
+            let (roots, retention) = match ctx
+                .park_world_seat_with_roots_inner(Some(&self.retention), allow_main_job_era_gc)
+            {
+                Ok(pair) => pair,
+                Err(crate::emacs_core::eval::green::switch::WorldSeatRootError::MainJobActive) => {
+                    abort.disarm();
+                    return Err((self, WorldSeatRefusal::MainJobActive));
+                }
+                Err(error) => {
+                    panic!("active World seat must publish parked roots on switch_out: {error:?}")
+                }
+            };
             let stowed = ctx.stow_serial_world_state();
             assert!(
                 stowed,
@@ -586,7 +609,7 @@ impl ActiveWorldSeat {
             (roots, retention)
         };
         drop(self.retention);
-        (
+        Ok((
             ParkedWorldSeat {
                 slab: self.slab,
                 roots,
@@ -595,7 +618,76 @@ impl ActiveWorldSeat {
             },
             self.turn,
             self.lend,
-        )
+        ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn try_switch_out(
+        self,
+        ctx: &mut Context,
+    ) -> Result<(ParkedWorldSeat, WorldTurn, WorldLend), (Self, WorldSeatRefusal)> {
+        // SAFETY: caller upholds `try_switch_out_inner`'s contract.
+        unsafe { self.try_switch_out_inner(ctx, false) }
+    }
+
+    #[cfg(test)]
+    #[cold]
+    #[inline(never)]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn switch_out(
+        self,
+        ctx: &mut Context,
+    ) -> (ParkedWorldSeat, WorldTurn, WorldLend) {
+        // SAFETY: caller upholds `try_switch_out`'s contract.
+        unsafe { self.try_switch_out(ctx) }
+            .expect("active World seat switch_out refused unexpectedly in test")
+    }
+
+    /// Fallible Baton-group interval exit: delegates to [`Self::try_switch_out`]
+    /// so `MainJobActive` returns an error instead of aborting (D8).
+    ///
+    /// # Safety
+    ///
+    /// Same dormancy and deferred-reset contract as [`Self::try_switch_out`].
+    #[cold]
+    #[inline(never)]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn try_exit(
+        self,
+        ctx: &mut Context,
+    ) -> Result<(ParkedWorldSeat, WorldLend, WorldReturned), (Self, WorldSeatRefusal)> {
+        // SAFETY: caller upholds `try_switch_out`'s dormancy and deferred-reset
+        // contract above.
+        let (parked, turn, lend) = unsafe { self.try_switch_out(ctx)? };
+        let returned = WorldReturned::from_stowed_seat(turn, StowedForReturn(()));
+        Ok((parked, lend, returned))
+    }
+
+    /// Same-seat keeper GC pause exit (F1): called ONLY by
+    /// `gc_collect_era_interval`, which holds `GroupTurn::Collecting` so no
+    /// other Lisp thread runs during the keeper stop and immediately re-enters
+    /// `ctx` on the re-granted `WorldTurn`. Permits `is_main_job_active()` so
+    /// a `MainJob` body running under an open parallel era can safely collect
+    /// garbage.
+    ///
+    /// # Safety
+    ///
+    /// Same dormancy and deferred-reset contract as [`Self::try_switch_out`],
+    /// plus caller must re-enter the exact same `ctx` after the keeper
+    /// collection without switching to another green thread.
+    #[cold]
+    #[inline(never)]
+    #[allow(unsafe_code)]
+    pub(crate) unsafe fn try_exit_for_era_gc(
+        self,
+        ctx: &mut Context,
+    ) -> Result<(ParkedWorldSeat, WorldLend, WorldReturned), (Self, WorldSeatRefusal)> {
+        // SAFETY: caller upholds same-seat keeper GC stop contract above.
+        let (parked, turn, lend) = unsafe { self.try_switch_out_inner(ctx, true)? };
+        let returned = WorldReturned::from_stowed_seat(turn, StowedForReturn(()));
+        Ok((parked, lend, returned))
     }
 
     /// End the Baton-group interval: run [`Self::switch_out`] to publish
@@ -606,6 +698,7 @@ impl ActiveWorldSeat {
     /// # Safety
     ///
     /// Same dormancy and deferred-reset contract as [`Self::switch_out`].
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     #[allow(unsafe_code)]
@@ -613,11 +706,9 @@ impl ActiveWorldSeat {
         self,
         ctx: &mut Context,
     ) -> (ParkedWorldSeat, WorldLend, WorldReturned) {
-        // SAFETY: caller upholds `switch_out`'s dormancy and deferred-reset
+        // SAFETY: caller upholds `try_exit`'s dormancy and deferred-reset
         // contract above.
-        let (parked, turn, lend) = unsafe { self.switch_out(ctx) };
-        let returned = WorldReturned::from_stowed_seat(turn, StowedForReturn(()));
-        (parked, lend, returned)
+        unsafe { self.try_exit(ctx) }.expect("active World seat exit refused unexpectedly in test")
     }
 }
 

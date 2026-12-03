@@ -231,11 +231,38 @@ pub(super) enum HostOwnerTurn<R> {
     NeedOwner(StepKey),
 }
 
+/// Scoped reader handed to `green_main_job_with`'s decoder while the
+/// requesting worker's host-call root slot is still live (before retirement).
+#[allow(
+    dead_code,
+    reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
+)]
+pub(crate) struct MainJobResultReader<'owner> {
+    owner: &'owner host_service::RestoredHostOwner<'owner>,
+    key: HostRequestKey,
+}
+
+impl MainJobResultReader<'_> {
+    #[allow(
+        dead_code,
+        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
+    )]
+    pub(crate) fn read(
+        &self,
+        result: &crate::host_effect::contracts::RootedMainJobResult,
+    ) -> Result<Vec<Value>, Flow> {
+        self.owner
+            .read_main_job_result(self.key, result)
+            .map_err(|error| signal(LispCondition::Error, vec![Value::string(error.to_string())]))
+    }
+}
+
 /// Native service selects this disposition before any owner state is restored.
 /// It contains only metadata; materialization waits for the canonical restore.
 enum OwnerRestore {
     Ordinary,
     Intermediate(StepKey),
+    MainJob(HostRequestKey),
 }
 
 struct RestoringTurn {
@@ -252,12 +279,19 @@ impl RestoringTurn {
         }
     }
 
+    pub(crate) fn main_job(key: HostRequestKey, baton: TurnRight) -> Self {
+        Self {
+            baton,
+            disposition: OwnerRestore::MainJob(key),
+        }
+    }
+
     /// Initial carrier entry and an ordinary native input wait cannot consume
-    /// another invocation's intermediate owner continuation.
+    /// another invocation's intermediate owner continuation or main-Context job.
     pub(crate) fn into_ordinary_baton(self) -> TurnRight {
         match self.disposition {
             OwnerRestore::Ordinary => self.baton,
-            OwnerRestore::Intermediate(_) => std::process::abort(),
+            OwnerRestore::Intermediate(_) | OwnerRestore::MainJob(_) => std::process::abort(),
         }
     }
 }
@@ -279,6 +313,10 @@ pub struct MainNativeHandoff<'native> {
     /// (batch select/sleep), so this is optional; a hosted session keeps it
     /// available across the wait so a worker's service turn can be served.
     host: Option<&'native mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
+    /// A main-Context job captured when `reacquire` saw `Wake::MainJob`.
+    /// Deferred until the `MainNative` wait guard exits so the job never runs
+    /// nested inside the native wait (S3b.3 §2.7).
+    pending_main_job: Option<HostRequestKey>,
 }
 
 impl NativeWaitHandoff for MainNativeHandoff<'_> {
@@ -309,12 +347,28 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
             control,
             receiver,
             host,
+            pending_main_job,
             ..
         } = self;
-        self.authority = MainWaitAuthority::Held(
-            receive_owner_turn(ThreadKey::Main, wake, control, receiver, host)
-                .into_ordinary_baton(),
-        );
+        let restored = receive_owner_turn(ThreadKey::Main, wake, control, receiver, host);
+        match restored.disposition {
+            OwnerRestore::Ordinary => {
+                self.authority = MainWaitAuthority::Held(restored.baton);
+            }
+            OwnerRestore::MainJob(job_key) => {
+                *pending_main_job = Some(job_key);
+                self.authority = MainWaitAuthority::Held(restored.baton);
+            }
+            OwnerRestore::Intermediate(_) => std::process::abort(),
+        }
+    }
+
+    fn continuation(&self) -> crate::host_effect::wake::native_wait::NativeWaitContinuation {
+        if self.pending_main_job.is_some() {
+            crate::host_effect::wake::native_wait::NativeWaitContinuation::ReturnToDriver
+        } else {
+            crate::host_effect::wake::native_wait::NativeWaitContinuation::RecheckPredicate
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     fn physical_block_entered(&mut self) {
@@ -331,9 +385,9 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
 }
 
 impl MainNativeHandoff<'_> {
-    pub(crate) fn into_baton(self) -> TurnRight {
+    pub(crate) fn into_baton_and_main_job(self) -> (TurnRight, Option<HostRequestKey>) {
         match self.authority {
-            MainWaitAuthority::Held(baton) => baton,
+            MainWaitAuthority::Held(baton) => (baton, self.pending_main_job),
             MainWaitAuthority::Released(_) | MainWaitAuthority::Transition => std::process::abort(),
         }
     }
@@ -356,6 +410,7 @@ static_assertions::assert_not_impl_any!(WorldSeatParkedRoots: Send, Sync, Clone,
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorldSeatRootError {
     Unseated,
+    MainJobActive,
     Retention,
     #[cfg(feature = "jit")]
     JitPrepare,
@@ -387,6 +442,10 @@ pub struct GreenSeat {
     pub(super) parked_root_batch: Option<neovm_value::tagged::transport::PreparedRootBatch>,
     #[cfg(feature = "jit")]
     pub(super) parked_jit_scratch: crate::emacs_core::jit::green_owner::ParkedJitScratch,
+    /// Active non-reentrant `MainJob` key while main is executing a `MainJob`
+    /// body (S3b.3, F7). Tracks the exact job key so `register_main_job_result`
+    /// can enforce that roots are only registered for the active job on main.
+    pub(super) active_main_job: Option<HostRequestKey>,
 }
 
 impl GreenSeat {
@@ -467,6 +526,8 @@ pub(crate) fn switch_refusal(ctx: &Context) -> Option<&'static str> {
         Some("Cannot switch threads while a collection driver is active")
     } else if super::super::lifecycle::dynamic_module_call_active() {
         Some("Cannot switch threads inside a module call")
+    } else if ctx.is_main_job_active() {
+        Some("Cannot switch threads inside a main-Context job")
     } else {
         None
     }
@@ -492,6 +553,174 @@ impl Context {
             .is_some_and(|seat| seat.key != ThreadKey::Main)
     }
 
+    pub(crate) fn is_main_job_active(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.active_main_job.is_some())
+    }
+
+    #[allow(
+        dead_code,
+        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
+    )]
+    pub(crate) fn run_within_main_job_guard<R>(
+        &mut self,
+        key: HostRequestKey,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Result<R, Flow> {
+        let seat = self.green_seat().expect("restored main is seated");
+        debug_assert_eq!(seat.key, ThreadKey::Main, "MainJob must run on main");
+        debug_assert!(
+            seat.active_main_job.is_none(),
+            "MainJob must never run nested"
+        );
+        seat.active_main_job = Some(key);
+        // S3b.3 §2.4 (N2 + D7): bind `inhibit-quit` to t across the MainJob
+        // body so a pending quit on main is neither consumed nor lost during
+        // the job and fires at main's own next QUIT check after the job
+        // returns. Fail closed if binding fails — never run unbound.
+        let specpdl_count = self.specpdl.len();
+        if let Err(flow) = self.try_specbind_or_unwind_to(
+            specpdl_count,
+            neovm_value::intern::intern("inhibit-quit"),
+            Value::T,
+        ) {
+            self.green_seat()
+                .expect("restored main remains seated")
+                .active_main_job = None;
+            return Err(flow);
+        }
+        let result = f(self);
+        self.unbind_to(specpdl_count);
+        self.green_seat()
+            .expect("restored main remains seated")
+            .active_main_job = None;
+        Ok(result)
+    }
+
+    /// Register Value result(s) allocated on main's restored Context inside a
+    /// `MainJob` into the World host-call root slot keyed by `key` (S3b.3 §2.5).
+    /// Enforces all safety premises (F7): caller must be main's seated Context,
+    /// currently inside `run_within_main_job_guard` for the exact active `key`,
+    /// holding the unique World Baton.
+    #[allow(
+        dead_code,
+        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
+    )]
+    pub(crate) fn register_main_job_result(
+        &mut self,
+        key: HostRequestKey,
+        roots: &[Value],
+    ) -> Result<crate::host_effect::contracts::RootedMainJobResult, String> {
+        let seat = self
+            .owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
+        if seat.key != ThreadKey::Main {
+            return Err("main-Context job result registration requires the main owner".to_owned());
+        }
+        if seat.active_main_job != Some(key) {
+            return Err(
+                "main-Context job result registration requires the matching active MainJob"
+                    .to_owned(),
+            );
+        }
+        let baton = seat
+            .baton
+            .as_ref()
+            .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
+        let runtime = baton.green_runtime();
+        let runtime = runtime
+            .as_ref()
+            .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
+        // SAFETY: verified above that `self` is main's restored owner running
+        // the exact active `MainJob` `key` and holding the unique World Baton;
+        // `roots` are live same-heap values and remain live through publication
+        // with no GC, callback, or handoff.
+        unsafe {
+            runtime
+                .parked
+                .borrow_mut()
+                .hosts()
+                .register_main_job_result(baton, &self.tagged_heap, key, roots)
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    /// Test-only helper for S3b.3 D8: exercise `ActiveWorldSeat::from_active_green_seat`
+    /// -> `try_switch_out` -> `try_exit`, `ParkedWorldSeat::park_seated`,
+    /// `park_world_seat_with_roots`, and `green_yield` inside an active `MainJob`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unsafe_code)]
+    pub(crate) fn probe_world_seat_refusals_in_main_job(
+        &mut self,
+    ) -> (bool, bool, bool, bool, bool) {
+        use super::super::parallel_entry::world_seat::{
+            ActiveWorldSeat, ParkedWorldSeat, WorldSeatRefusal,
+        };
+        use super::super::world::{EraTurnRight, TurnRight};
+
+        let green_park_refused = self.green_yield().is_err();
+        let park_roots_refused = matches!(
+            self.park_world_seat_with_roots(None),
+            Err(WorldSeatRootError::MainJobActive)
+        );
+        // SAFETY: inside an active MainJob, `park_seated` refuses immediately
+        // with `WorldSeatRefusal::MainJobActive` before touching TLS/carriers.
+        let park_seated_refused = matches!(
+            unsafe { ParkedWorldSeat::park_seated(self) },
+            Err(WorldSeatRefusal::MainJobActive)
+        );
+        let mut try_switch_out_refused = false;
+        let mut try_exit_refused = false;
+        if let Some(baton) = self.green_seat().and_then(|seat| seat.baton.take()) {
+            let retention = baton.parallel_epoch_retention().ok();
+            let restored = match (baton, retention) {
+                (TurnRight::Era(era), Some(retention)) => {
+                    let (turn, lend, world_handle) = era.into_parts();
+                    let active =
+                        ActiveWorldSeat::from_active_green_seat(self, turn, lend, retention)
+                            .expect("from_active_green_seat wraps active era turn during MainJob");
+                    // SAFETY: refuses immediately on `MainJobActive`.
+                    let active = match unsafe { active.try_switch_out(self) } {
+                        Err((active, WorldSeatRefusal::MainJobActive)) => {
+                            try_switch_out_refused = true;
+                            active
+                        }
+                        other => panic!("try_switch_out must refuse MainJobActive, got {other:?}"),
+                    };
+                    // SAFETY: delegates to `try_switch_out`, refuses immediately.
+                    let active = match unsafe { active.try_exit(self) } {
+                        Err((active, WorldSeatRefusal::MainJobActive)) => {
+                            try_exit_refused = true;
+                            active
+                        }
+                        other => panic!("try_exit must refuse MainJobActive, got {other:?}"),
+                    };
+                    let (turn, lend, retention) = active.into_active_green_parts();
+                    drop(retention);
+                    let restored = TurnRight::Era(Box::new(
+                        EraTurnRight::from_parts(turn, lend, world_handle)
+                            .expect("restore era TurnRight"),
+                    ));
+                    restored.enter();
+                    restored
+                }
+                (other, _) => other,
+            };
+            self.green_seat().expect("seated").baton = Some(restored);
+        }
+        (
+            try_switch_out_refused,
+            try_exit_refused,
+            park_seated_refused,
+            park_roots_refused,
+            green_park_refused,
+        )
+    }
+
     /// Seat this owner, which holds BATON, in the runtime CONTROL as KEY.
     pub(crate) fn take_green_seat(
         &mut self,
@@ -513,6 +742,7 @@ impl Context {
                 parked_root_batch: None,
                 #[cfg(feature = "jit")]
                 parked_jit_scratch: Default::default(),
+                active_main_job: None,
             }));
     }
 
@@ -537,6 +767,7 @@ impl Context {
                 parked_root_batch: None,
                 #[cfg(feature = "jit")]
                 parked_jit_scratch: Default::default(),
+                active_main_job: None,
             }));
     }
 
@@ -1049,11 +1280,145 @@ impl Context {
             )),
         }
     }
+
+    /// Route one closed main-Context job (S3b.3) from a non-main Green worker
+    /// to main. Main executes it AFTER restoring its owner (`&mut Context`) at
+    /// its next restorable park turn, settles this worker, and re-parks for its
+    /// original wait.
+    ///
+    /// `decode` runs inside `finish_owner_reply` BEFORE the job's root slot is
+    /// retired, so any `RootedMainJobResult` value can be read onto the
+    /// worker's live stack without an unrooted window.
+    #[cold]
+    #[allow(
+        dead_code,
+        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
+    )]
+    pub(crate) fn green_main_job_with<T>(
+        &mut self,
+        request: crate::host_effect::contracts::MainJobRequest,
+        decode: impl FnOnce(
+            &MainJobResultReader<'_>,
+            &crate::host_effect::contracts::MainJobReply,
+        ) -> Result<T, Flow>,
+    ) -> Result<T, Flow> {
+        enum MainJobTerminal<T> {
+            Decoded {
+                result: Result<T, Flow>,
+                quit_after: bool,
+            },
+            HostClosed {
+                quit_after: bool,
+            },
+            Interrupted {
+                reason: CancelReason,
+                quit_after: bool,
+            },
+        }
+
+        // SAFETY: no Lisp value crosses in the request; this owner holds the
+        // Baton and the sole mutator, and the extent publishes no roots.
+        let call = match unsafe { self.green_prepare_host_call(&[]) } {
+            Ok(call) => call,
+            Err(error) => {
+                tracing::error!(?error, "main-Context job was not prepared");
+                return Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string(error.to_string())],
+                ));
+            }
+        };
+        let key = call.key();
+        let turn = self.green_host_call_turn(
+            call,
+            OwnedNativeData::MainJobRequest(request),
+            move |owner, settlement| {
+                let (outcome, quit_after) = match settlement {
+                    NativeSettlement::Completed(outcome) => (outcome, false),
+                    NativeSettlement::CompletedAfterCancellation {
+                        outcome,
+                        cancellation,
+                    } => (outcome, *cancellation == CancelReason::TargetQuit),
+                };
+                match outcome {
+                    NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(
+                        reply,
+                    ))) => {
+                        let reader = MainJobResultReader { owner, key };
+                        Ok(MainJobTerminal::Decoded {
+                            result: decode(&reader, reply),
+                            quit_after,
+                        })
+                    }
+                    NativeOutcome::HostClosed => Ok(MainJobTerminal::HostClosed { quit_after }),
+                    NativeOutcome::Interrupted(reason) => Ok(MainJobTerminal::Interrupted {
+                        reason: *reason,
+                        quit_after,
+                    }),
+                    NativeOutcome::Reply(_) => Err(selection_internal_error(
+                        "main-Context job reply does not match its request",
+                    )),
+                }
+            },
+        )?;
+        match turn {
+            HostOwnerTurn::Final(MainJobTerminal::Decoded { result, quit_after }) => {
+                if quit_after {
+                    self.set_quit_flag_value(Value::T);
+                }
+                result
+            }
+            HostOwnerTurn::Final(MainJobTerminal::HostClosed { quit_after }) => {
+                if quit_after {
+                    self.set_quit_flag_value(Value::T);
+                }
+                Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Main-Context job refused: host is closed")],
+                ))
+            }
+            HostOwnerTurn::Final(MainJobTerminal::Interrupted { reason, quit_after }) => {
+                if quit_after && reason != CancelReason::TargetQuit {
+                    self.set_quit_flag_value(Value::T);
+                }
+                match reason {
+                    CancelReason::TargetSignal => {
+                        let key = self.green_key().expect("a routed owner is seated");
+                        self.green_raise_pending_signal(key)?;
+                        Err(selection_internal_error(
+                            "target signal vanished before its delivery point",
+                        ))
+                    }
+                    CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                    CancelReason::OwnerEnded => Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string("Main-Context job interrupted: owner ended")],
+                    )),
+                    CancelReason::SessionClosing => Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(
+                            "Main-Context job interrupted: session closing",
+                        )],
+                    )),
+                }
+            }
+            HostOwnerTurn::NeedOwner(_) => {
+                tracing::error!("a main-Context job produced an owner step");
+                std::process::abort()
+            }
+        }
+    }
+
     pub(crate) fn green_park_impl<R>(
         &mut self,
         request: ParkRequest,
         consume: impl FnOnce(ParkCompletion<'_>) -> Result<R, Flow>,
     ) -> Result<R, Flow> {
+        enum ParkDispatch {
+            Initial(ParkRequest),
+            ReturnMainJob(super::scheduler::ReservedServiceSlice),
+        }
+
         let Some(seat) = self.green_seat() else {
             return match request {
                 ParkRequest::Ordinary(_) | ParkRequest::FairnessSlice { .. } => {
@@ -1069,369 +1434,553 @@ impl Context {
         };
         let key = seat.key;
         let control = Arc::clone(&seat.control);
-        let is_era_park = seat.baton.as_ref().is_some_and(TurnRight::is_era);
         if let Some(refusal) = switch_refusal(self) {
             self.abandon_unpublished_park_request(request)?;
             return Err(signal("error", vec![Value::string(refusal)]));
         }
-        // A failed retirement kept the restored owner's lease in the World.
-        // Finish that obligation before publishing another census for this key.
-        // Inside an open era, use the Q2 non-marking phase guard without
-        // `drain_to_quiescent` and close open bump-allocation regions so
-        // stopped collections or era exit never see `OpenRegion`.
-        if is_era_park {
-            self.try_retire_world_seat_parked_roots(key);
-            self.tagged_heap.close_alloc_regions();
-        } else if let Err(error) = self.finish_retained_parked_roots(key) {
-            self.abandon_unpublished_park_request(request)?;
-            return Err(error);
-        }
-        // Capture exact sources before any binding exchange. Operand roots
-        // are copied below from trace_roots' jit_window on this owner only.
-        #[cfg(feature = "jit")]
-        let parked_jit = {
-            let mut scratch =
-                std::mem::take(&mut self.green_seat().expect("seated above").parked_jit_scratch);
-            let prepared =
-                crate::emacs_core::jit::green_owner::ParkedJit::prepare_reusing(self, &mut scratch);
-            self.green_seat().expect("seated above").parked_jit_scratch = scratch;
-            match prepared {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    self.abandon_unpublished_park_request(request)?;
-                    return Err(signal("error", vec![Value::string(error.to_string())]));
-                }
+        let mut dispatch = ParkDispatch::Initial(request);
+        let mut host_resume: Option<host_service::HostResume> = None;
+        let mut native_resume: Option<
+            std::io::Result<crate::host_effect::wake::ControlWakeOutcome>,
+        > = None;
+        let mut verdict: Option<DeadlockVerdict> = None;
+        loop {
+            let is_era_park = self
+                .green_seat()
+                .expect("seated above")
+                .baton
+                .as_ref()
+                .is_some_and(TurnRight::is_era);
+            // A failed retirement kept the restored owner's lease in the World.
+            // Finish that obligation before publishing another census for this key.
+            // Inside an open era, use the Q2 non-marking phase guard without
+            // `drain_to_quiescent` and close open bump-allocation regions so
+            // stopped collections or era exit never see `OpenRegion`.
+            macro_rules! abort_main_job_repark {
+                ($slice:expr) => {{
+                    let baton = self
+                        .green_seat()
+                        .expect("restored main holds the Baton")
+                        .baton
+                        .take()
+                        .expect("restored main holds the Baton");
+                    control.abort_serving_main_job($slice, &baton);
+                    if let Some(resume) = host_resume.take() {
+                        let _ =
+                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                    }
+                    self.green_seat()
+                        .expect("restored main holds the Baton")
+                        .baton = Some(baton);
+                }};
             }
-        };
-        let parked = self.park_owner();
-        #[allow(unused_mut)]
-        let mut roots = self.collect_parked_roots();
-        #[cfg(feature = "jit")]
-        roots.extend_from_slice(parked_jit.roots());
-        macro_rules! cancel_park {
-            ($error:expr) => {{
-                self.return_parked_root_buffer(roots);
-                #[cfg(feature = "jit")]
-                parked_jit.return_scratch(
-                    &mut self.green_seat().expect("seated above").parked_jit_scratch,
-                );
-                self.resume_owner(parked);
-                self.abandon_unpublished_park_request(request)?;
-                return Err(signal("error", vec![Value::string($error.to_string())]));
-            }};
-        }
-        let prepared = self
-            .green_seat()
-            .expect("seated above")
-            .parked_root_batch
-            .take();
-        let prepared = match prepared {
-            Some(mut prepared) => match prepared.ensure_capacity(roots.len()) {
-                Ok(()) => Ok(prepared),
-                Err(error) => {
-                    self.green_seat().expect("seated above").parked_root_batch = Some(prepared);
-                    Err(error)
-                }
-            },
-            None => self
-                .owner
-                .slab_mut()
-                .and_then(|slab| slab.green_seat_mut())
-                .and_then(|seat| seat.baton.as_ref())
-                .expect("the running thread holds the Baton")
-                .prepare_parked_batch(&self.tagged_heap, roots.len()),
-        };
-        let prepared = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => cancel_park!(error),
-        };
-        // SAFETY: this is the original sole mutator, holding the Baton and
-        // its marking exclusion after park_owner completed. The census was
-        // copied from this heap's live roots; no GC, Lisp or handoff occurs
-        // between its collection, finalization and publication.
-        let finalized = match unsafe { prepared.finalize(&roots) } {
-            Ok(finalized) => finalized,
-            Err(failure) => {
-                let (prepared, error) = failure.into_parts();
-                self.green_seat().expect("seated above").parked_root_batch = Some(prepared);
-                cancel_park!(error);
-            }
-        };
-        let publication = match finalized.publish_finalized_root_batch() {
-            Ok(publication) => publication,
-            Err(failure) => {
-                let (finalized, error) = failure.into_parts();
-                drop(finalized);
-                cancel_park!(error);
-            }
-        };
-        // The immutable typed publication now owns the census. Native scratch
-        // can be cleared and retained before another owner receives the Baton.
-        self.return_parked_root_buffer(roots);
-        let seat = self.green_seat().expect("seated above");
-        let mut baton = seat
-            .baton
-            .take()
-            .expect("the running thread holds the Baton");
-        let mut receiver = seat.receiver.take().expect("a seat keeps its channel");
-        // The thread record keeps what another thread may read or change
-        // while this one is parked: its current buffer and its errors.
-        let current = self.edit.buffers.current_buffer_id();
-        self.threads.set_thread_current_buffer(key.id(), current);
-        if let Some(runtime) = baton.green_runtime().as_ref() {
-            runtime.outgoing_constant_error.set(
-                self.failed_constant_owner_binding(true)
-                    .map(|symbol| (key, symbol)),
-            );
-        }
-        let parked_era_tls = baton.is_era();
-        let parked_native_jit = Self::current_parked_native_jit_state();
-        {
-            let _era_stow_guard = parked_era_tls.then_some(EraTransitionAbortOnPanic("era-park"));
-            stow_owner_state(self, &baton);
-            stow_carried_state(&baton);
-            if parked_era_tls {
-                self.publish_parked_roots_retaining(&baton, key, publication, parked_native_jit);
-                // SAFETY: owner state and carried World state are stowed above and no
-                // TLS heap loan is live; the prologue resets carrier TLS before reuse.
-                unsafe { super::carrier_tls::park_carrier_tls() };
-                let proof =
-                    super::super::parallel_entry::world_seat::prove_stowed_for_era_switch(self);
-                baton.set_stowed_for_return(proof);
-            } else {
-                self.publish_parked_roots(&baton, key, publication, parked_native_jit);
-            }
-        }
-        // All World/registry borrows have ended before the unique Baton moves.
-        let (outcome, host_resume, native_resume) = match request {
-            ParkRequest::Ordinary(wait) => (
-                control.transfer(key, wait, baton, receiver.as_channel()),
-                None,
-                None,
-            ),
-            ParkRequest::FairnessSlice { slice } => (
-                control.transfer_era_fairness_slice(key, baton, receiver.as_channel(), slice),
-                None,
-                None,
-            ),
-            ParkRequest::MainNative { mut wait, wait_end } => {
-                let mut handoff = MainNativeHandoff {
-                    control: &control,
-                    receiver: &mut receiver,
-                    wait_end,
-                    authority: MainWaitAuthority::Held(baton),
-                    host: self.display_host.as_mut().map(|host| {
-                        &mut **host as &mut dyn crate::emacs_core::eval::protocol::DisplayHost
-                    }),
-                };
-                let result = wait.wait_with(&mut handoff);
-                (Ok(Wake::Resume(handoff.into_baton())), None, Some(result))
-            }
-            ParkRequest::Host { call, native } => {
-                let (wake, resume) = host_service::dispatch_host(
-                    call,
-                    native,
-                    baton,
-                    &control,
-                    receiver.as_channel(),
-                );
-                (Ok(wake), Some(resume), None)
-            }
-            ParkRequest::HostContinue(parent) => {
-                let wake =
-                    host_service::resume_owner_step(parent, baton, &control, receiver.as_channel());
-                (
-                    Ok(wake),
-                    Some(host_service::HostResume::Actor(parent)),
-                    None,
-                )
-            }
-        };
-        let (wake, verdict) = match outcome {
-            Ok(wake) => (wake, None),
-            Err(Handoff::NoRunnable { baton, invariant }) => {
-                let verdict = match invariant {
-                    Ok(()) => DeadlockVerdict::Blocked,
-                    Err(error) => DeadlockVerdict::IndexInconsistent(error),
-                };
-                (Wake::Resume(baton), Some(verdict))
-            }
-        };
-        // A service turn must not restore main's Lisp continuation, JIT pins,
-        // bindings or TLS, or consume its original semantic Wait.
-        let mut host = self
-            .display_host
-            .as_mut()
-            .map(|host| &mut **host as &mut dyn crate::emacs_core::eval::protocol::DisplayHost);
-        let RestoringTurn {
-            mut baton,
-            disposition,
-        } = receive_owner_turn(key, wake, &control, &mut receiver, &mut host);
-        let resumed_era = parked_era_tls || baton.is_era();
-        let (exit, case_table_changed, moved, case_table) = {
-            let _era_resume_guard = resumed_era.then_some(EraTransitionAbortOnPanic("era-resume"));
-            if resumed_era {
-                baton.clear_stowed_for_return();
-                if !parked_era_tls {
-                    // This Baton worker parked before the parallel era opened
-                    // (Solo mode), so `park_carrier_tls` did not run on the way
-                    // out. Park its stale pre-era carrier TLS now while holding
-                    // the exclusive `TurnRight::Era` before unstowing so
-                    // `reset_carrier_tls_for_resume` observes its parked-TLS
-                    // precondition cleanly (E7-P.2 D2 pre-era Baton survival).
-                    //
-                    // SAFETY: this carrier currently holds the exclusive
-                    // `TurnRight::Era`, World carriers are still stowed, and no
-                    // Lisp/GC/heap loan is live on this OS thread yet.
-                    unsafe { super::carrier_tls::park_carrier_tls() };
-                }
-                match self.reset_carrier_tls_for_resume() {
-                    super::CarrierTlsResume::GreenReinstalled => {}
-                    super::CarrierTlsResume::SimNeedsInstall(cleared) => {
-                        // An era resume always has a Green runtime; the proof
-                        // cannot be satisfied here, so surface the invariant
-                        // and let the fence's unwinding guard take the drop.
-                        debug_assert!(false, "green_park_impl era-resume requires a GreenRuntime");
-                        drop(cleared);
+            if is_era_park {
+                self.try_retire_world_seat_parked_roots(key);
+                self.tagged_heap.close_alloc_regions();
+            } else if let Err(error) = self.finish_retained_parked_roots(key) {
+                match dispatch {
+                    ParkDispatch::Initial(req) => {
+                        self.abandon_unpublished_park_request(req)?;
+                    }
+                    ParkDispatch::ReturnMainJob(slice) => {
+                        abort_main_job_repark!(slice);
                     }
                 }
+                return Err(error);
             }
-            // Only the returning continuation refreshes its private dispatch
-            // header from canonical cells. A peer's function write updates its own
-            // header, so comparing our stale header would miss that redefinition.
-            self.obarray.refresh_admission();
-            // Invalidate shared leaf slots before dispatch or owner mirror work,
-            // and restore old-source pins while the immutable batch still roots them.
+            // Capture exact sources before any binding exchange. Operand roots
+            // are copied below from trace_roots' jit_window on this owner only.
             #[cfg(feature = "jit")]
-            {
+            let parked_jit = {
                 let mut scratch = std::mem::take(
                     &mut self.green_seat().expect("seated above").parked_jit_scratch,
                 );
-                let resumed = parked_jit.resume_reusing(self, &mut scratch);
-                self.green_seat().expect("seated above").parked_jit_scratch = scratch;
-                resumed.expect("the original owner resumes in its own heap");
-            }
-            unstow_carried_state(&baton);
-            unstow_owner_state(self, &baton);
-            let changed_owner = self.threads.current_thread_id() != key.id();
-            let outgoing_error = baton
-                .green_runtime()
-                .as_ref()
-                .and_then(|runtime| runtime.outgoing_constant_error.take())
-                .filter(|(previous, _)| *previous != key)
-                .map(|(_, symbol)| symbol);
-            let returning_error = changed_owner
-                .then(|| self.failed_constant_owner_binding(false))
-                .flatten();
-            self.threads.enter_thread(key.id());
-            let (exit, case_table) = baton
-                .green_runtime()
-                .as_ref()
-                .map(|runtime| {
-                    (
-                        runtime.exit_for(key, &control),
-                        runtime.standard_case_table.get(),
-                    )
-                })
-                .unwrap_or((None, self.cached_standard_case_table));
-            let seat = self.green_seat().expect("seated above");
-            seat.receiver = Some(receiver);
-            // GNU enters this owner before unbinding the previous one. Its
-            // failure wins over this owner's own rebind, and condition-wait
-            // still retakes its mutex before either error is delivered.
-            if let Some(symbol) = outgoing_error.or(returning_error) {
-                self.green_defer_binding_resume_error(symbol);
-            }
-            // GNU `post_acquire_global_lock` sets the thread's buffer again: a
-            // thread that killed it moved this one to another, which the
-            // owner's mirrors must read from as they come back.
-            let moved = self
-                .threads
-                .thread_current_buffer(key.id())
-                .filter(|buffer| {
-                    current != Some(*buffer) && self.edit.buffers.get(*buffer).is_some()
-                });
-            if let Some(buffer) = moved {
-                let _ = self.edit.buffers.switch_current_unrecorded(buffer);
-            }
-            let case_table_changed =
-                case_table.map(Value::bits) != self.cached_standard_case_table.map(Value::bits);
-            self.cached_standard_case_table = case_table;
-            self.resume_owner(parked);
-            (exit, case_table_changed, moved, case_table)
-        };
-        if case_table_changed {
-            neovm_text::emacs_core::casetab::activate_casetab_thread_locals(case_table);
-        }
-        if moved.is_some() {
-            let _ = self.sync_current_buffer_runtime_state();
-        }
-        // Another thread may have edited strings in place or changed the
-        // syntax tables these caches answer from.
-        neovm_value::string_pos_cache::reset_string_pos_cache();
-        neovm_text::emacs_core::regex::reset_regex_thread_locals();
-        // Registered results/errors are decoded, acknowledged and retired on
-        // this restored owner BEFORE its ordinary parked publication retires.
-        let completion = match disposition {
-            OwnerRestore::Intermediate(step) => {
-                // This is only a metadata return. The registered frame will be
-                // materialized after this complete restore and census retirement.
-                // Do not decode a terminal, acknowledge the parent, or raise a
-                // pending signal at an artificial owner/native hop.
-                consume(ParkCompletion::Intermediate(step))
-            }
-            OwnerRestore::Ordinary => match host_resume {
-                Some(resume) => {
-                    host_service::finish_owner_reply(self, &baton, resume, |owner, settlement| {
-                        consume(ParkCompletion::Host { owner, settlement })
-                    })
-                }
-                None => match native_resume {
-                    Some(result) => consume(ParkCompletion::MainNative(result)),
-                    None => consume(ParkCompletion::Ordinary),
-                },
-            },
-        };
-        self.green_seat().expect("restored owner is seated").baton = Some(baton);
-        self.with_green_runtime(|runtime| {
-            runtime.parked.borrow_mut().clear_owner_native_jit(&key);
-        });
-        let retirement = if resumed_era {
-            self.try_retire_world_seat_parked_roots(key);
-            Ok(())
-        } else {
-            self.retire_parked_roots(key)
-        };
-        if let Some(request) = exit {
-            // The process exits: like GNU's `exit`, no cleanup form of this
-            // thread runs on the way out.
-            self.shutdown_request = Some(request);
-            self.command_loop.running = false;
-            return Err(Flow::shutdown(request));
-        }
-        retirement?;
-        match verdict {
-            Some(DeadlockVerdict::Blocked) => {
-                return Err(signal(
-                    "error",
-                    vec![Value::string(
-                        "All threads are blocked: this one would wait forever \
-                         (GNU Emacs hangs here; neomacs signals)",
-                    )],
-                ));
-            }
-            Some(DeadlockVerdict::IndexInconsistent(error)) => {
-                let message = format!(
-                    "neomacs internal error: scheduler wait-index invariant violated: {error}"
+                let prepared = crate::emacs_core::jit::green_owner::ParkedJit::prepare_reusing(
+                    self,
+                    &mut scratch,
                 );
-                // A handler may swallow the signal; the log keeps the
-                // maintenance bug visible. Cold path, so this costs nothing.
-                tracing::error!("{message}");
-                return Err(signal("error", vec![Value::string(message)]));
+                self.green_seat().expect("seated above").parked_jit_scratch = scratch;
+                match prepared {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        match dispatch {
+                            ParkDispatch::Initial(req) => {
+                                self.abandon_unpublished_park_request(req)?;
+                            }
+                            ParkDispatch::ReturnMainJob(slice) => {
+                                abort_main_job_repark!(slice);
+                            }
+                        }
+                        return Err(signal("error", vec![Value::string(error.to_string())]));
+                    }
+                }
+            };
+            let parked = self.park_owner();
+            #[allow(unused_mut)]
+            let mut roots = self.collect_parked_roots();
+            #[cfg(feature = "jit")]
+            roots.extend_from_slice(parked_jit.roots());
+            macro_rules! cancel_park {
+                ($error:expr) => {{
+                    self.return_parked_root_buffer(roots);
+                    #[cfg(feature = "jit")]
+                    parked_jit.return_scratch(
+                        &mut self.green_seat().expect("seated above").parked_jit_scratch,
+                    );
+                    self.resume_owner(parked);
+                    match dispatch {
+                        ParkDispatch::Initial(req) => {
+                            self.abandon_unpublished_park_request(req)?;
+                        }
+                        ParkDispatch::ReturnMainJob(slice) => {
+                            abort_main_job_repark!(slice);
+                        }
+                    }
+                    return Err(signal("error", vec![Value::string($error.to_string())]));
+                }};
             }
-            None => {}
+            let prepared = self
+                .green_seat()
+                .expect("seated above")
+                .parked_root_batch
+                .take();
+            let prepared = match prepared {
+                Some(mut prepared) => match prepared.ensure_capacity(roots.len()) {
+                    Ok(()) => Ok(prepared),
+                    Err(error) => {
+                        self.green_seat().expect("seated above").parked_root_batch = Some(prepared);
+                        Err(error)
+                    }
+                },
+                None => self
+                    .owner
+                    .slab_mut()
+                    .and_then(|slab| slab.green_seat_mut())
+                    .and_then(|seat| seat.baton.as_ref())
+                    .expect("the running thread holds the Baton")
+                    .prepare_parked_batch(&self.tagged_heap, roots.len()),
+            };
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => cancel_park!(error),
+            };
+            // SAFETY: this is the original sole mutator, holding the Baton and
+            // its marking exclusion after park_owner completed. The census was
+            // copied from this heap's live roots; no GC, Lisp or handoff occurs
+            // between its collection, finalization and publication.
+            let finalized = match unsafe { prepared.finalize(&roots) } {
+                Ok(finalized) => finalized,
+                Err(failure) => {
+                    let (prepared, error) = failure.into_parts();
+                    self.green_seat().expect("seated above").parked_root_batch = Some(prepared);
+                    cancel_park!(error);
+                }
+            };
+            let publication = match finalized.publish_finalized_root_batch() {
+                Ok(publication) => publication,
+                Err(failure) => {
+                    let (finalized, error) = failure.into_parts();
+                    drop(finalized);
+                    cancel_park!(error);
+                }
+            };
+            // The immutable typed publication now owns the census. Native scratch
+            // can be cleared and retained before another owner receives the Baton.
+            self.return_parked_root_buffer(roots);
+            let seat = self.green_seat().expect("seated above");
+            let mut baton = seat
+                .baton
+                .take()
+                .expect("the running thread holds the Baton");
+            let mut receiver = seat.receiver.take().expect("a seat keeps its channel");
+            // The thread record keeps what another thread may read or change
+            // while this one is parked: its current buffer and its errors.
+            let current = self.edit.buffers.current_buffer_id();
+            self.threads.set_thread_current_buffer(key.id(), current);
+            if let Some(runtime) = baton.green_runtime().as_ref() {
+                runtime.outgoing_constant_error.set(
+                    self.failed_constant_owner_binding(true)
+                        .map(|symbol| (key, symbol)),
+                );
+            }
+            let parked_era_tls = baton.is_era();
+            let parked_native_jit = Self::current_parked_native_jit_state();
+            {
+                let _era_stow_guard =
+                    parked_era_tls.then_some(EraTransitionAbortOnPanic("era-park"));
+                stow_owner_state(self, &baton);
+                stow_carried_state(&baton);
+                if parked_era_tls {
+                    self.publish_parked_roots_retaining(
+                        &baton,
+                        key,
+                        publication,
+                        parked_native_jit,
+                    );
+                    // SAFETY: owner state and carried World state are stowed above and no
+                    // TLS heap loan is live; the prologue resets carrier TLS before reuse.
+                    unsafe { super::carrier_tls::park_carrier_tls() };
+                    let proof =
+                        super::super::parallel_entry::world_seat::prove_stowed_for_era_switch(self);
+                    baton.set_stowed_for_return(proof);
+                } else {
+                    self.publish_parked_roots(&baton, key, publication, parked_native_jit);
+                }
+            }
+            // All World/registry borrows have ended before the unique Baton moves.
+            let wake = match dispatch {
+                ParkDispatch::Initial(request) => {
+                    let (outcome, initial_host_resume, initial_native_resume) = match request {
+                        ParkRequest::Ordinary(wait) => (
+                            control.transfer(key, wait, baton, receiver.as_channel()),
+                            None,
+                            None,
+                        ),
+                        ParkRequest::FairnessSlice { slice } => (
+                            control.transfer_era_fairness_slice(
+                                key,
+                                baton,
+                                receiver.as_channel(),
+                                slice,
+                            ),
+                            None,
+                            None,
+                        ),
+                        ParkRequest::MainNative { mut wait, wait_end } => {
+                            let mut handoff = MainNativeHandoff {
+                                control: &control,
+                                receiver: &mut receiver,
+                                wait_end,
+                                authority: MainWaitAuthority::Held(baton),
+                                host: self.display_host.as_mut().map(|host| {
+                                    &mut **host
+                                        as &mut dyn crate::emacs_core::eval::protocol::DisplayHost
+                                }),
+                                pending_main_job: None,
+                            };
+                            let result = wait.wait_with(&mut handoff);
+                            let (baton, main_job) = handoff.into_baton_and_main_job();
+                            let wake = match main_job {
+                                Some(job_key) => Wake::MainJob {
+                                    key: job_key,
+                                    baton,
+                                },
+                                None => Wake::Resume(baton),
+                            };
+                            (Ok(wake), None, Some(result))
+                        }
+                        ParkRequest::Host { call, native } => {
+                            let (wake, resume) = host_service::dispatch_host(
+                                call,
+                                native,
+                                baton,
+                                &control,
+                                receiver.as_channel(),
+                            );
+                            (Ok(wake), Some(resume), None)
+                        }
+                        ParkRequest::HostContinue(parent) => {
+                            let wake = host_service::resume_owner_step(
+                                parent,
+                                baton,
+                                &control,
+                                receiver.as_channel(),
+                            );
+                            (
+                                Ok(wake),
+                                Some(host_service::HostResume::Actor(parent)),
+                                None,
+                            )
+                        }
+                    };
+                    host_resume = initial_host_resume;
+                    native_resume = initial_native_resume;
+                    match outcome {
+                        Ok(wake) => wake,
+                        Err(Handoff::NoRunnable { baton, invariant }) => {
+                            verdict = Some(match invariant {
+                                Ok(()) => DeadlockVerdict::Blocked,
+                                Err(error) => DeadlockVerdict::IndexInconsistent(error),
+                            });
+                            Wake::Resume(baton)
+                        }
+                    }
+                }
+                ParkDispatch::ReturnMainJob(slice) => {
+                    match control.return_from_service(slice, baton) {
+                        Ok(ServiceReturn::ResumeMain(baton)) => Wake::Resume(baton),
+                        Ok(ServiceReturn::ResumeMainJob {
+                            key: job_key,
+                            baton,
+                        }) => Wake::MainJob {
+                            key: job_key,
+                            baton,
+                        },
+                        Ok(ServiceReturn::ResumeOwnerStep { key: parent, baton }) => {
+                            Wake::OwnerStep { key: parent, baton }
+                        }
+                        Ok(ServiceReturn::Sent) => match receiver.as_channel().recv() {
+                            Ok(wake) => wake,
+                            Err(_) => std::process::abort(),
+                        },
+                        Err(refusal) => {
+                            tracing::error!(
+                                ?refusal.reason,
+                                "main-Context job lost its scheduler reservation"
+                            );
+                            std::process::abort();
+                        }
+                    }
+                }
+            };
+            // A service turn must not restore main's Lisp continuation, JIT pins,
+            // bindings or TLS, or consume its original semantic Wait.
+            let mut host = self
+                .display_host
+                .as_mut()
+                .map(|host| &mut **host as &mut dyn crate::emacs_core::eval::protocol::DisplayHost);
+            let RestoringTurn {
+                mut baton,
+                disposition,
+            } = receive_owner_turn(key, wake, &control, &mut receiver, &mut host);
+            let resumed_era = parked_era_tls || baton.is_era();
+            let (exit, case_table_changed, moved, case_table) = {
+                let _era_resume_guard =
+                    resumed_era.then_some(EraTransitionAbortOnPanic("era-resume"));
+                if resumed_era {
+                    baton.clear_stowed_for_return();
+                    if !parked_era_tls {
+                        // This Baton worker parked before the parallel era opened
+                        // (Solo mode), so `park_carrier_tls` did not run on the way
+                        // out. Park its stale pre-era carrier TLS now while holding
+                        // the exclusive `TurnRight::Era` before unstowing so
+                        // `reset_carrier_tls_for_resume` observes its parked-TLS
+                        // precondition cleanly (E7-P.2 D2 pre-era Baton survival).
+                        //
+                        // SAFETY: this carrier currently holds the exclusive
+                        // `TurnRight::Era`, World carriers are still stowed, and no
+                        // Lisp/GC/heap loan is live on this OS thread yet.
+                        unsafe { super::carrier_tls::park_carrier_tls() };
+                    }
+                    match self.reset_carrier_tls_for_resume() {
+                        super::CarrierTlsResume::GreenReinstalled => {}
+                        super::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                            // An era resume always has a Green runtime; the proof
+                            // cannot be satisfied here, so surface the invariant
+                            // and let the fence's unwinding guard take the drop.
+                            debug_assert!(
+                                false,
+                                "green_park_impl era-resume requires a GreenRuntime"
+                            );
+                            drop(cleared);
+                        }
+                    }
+                }
+                // Only the returning continuation refreshes its private dispatch
+                // header from canonical cells. A peer's function write updates its own
+                // header, so comparing our stale header would miss that redefinition.
+                self.obarray.refresh_admission();
+                // Invalidate shared leaf slots before dispatch or owner mirror work,
+                // and restore old-source pins while the immutable batch still roots them.
+                #[cfg(feature = "jit")]
+                {
+                    let mut scratch = std::mem::take(
+                        &mut self.green_seat().expect("seated above").parked_jit_scratch,
+                    );
+                    let resumed = parked_jit.resume_reusing(self, &mut scratch);
+                    self.green_seat().expect("seated above").parked_jit_scratch = scratch;
+                    resumed.expect("the original owner resumes in its own heap");
+                }
+                unstow_carried_state(&baton);
+                unstow_owner_state(self, &baton);
+                let changed_owner = self.threads.current_thread_id() != key.id();
+                let outgoing_error = baton
+                    .green_runtime()
+                    .as_ref()
+                    .and_then(|runtime| runtime.outgoing_constant_error.take())
+                    .filter(|(previous, _)| *previous != key)
+                    .map(|(_, symbol)| symbol);
+                let returning_error = changed_owner
+                    .then(|| self.failed_constant_owner_binding(false))
+                    .flatten();
+                self.threads.enter_thread(key.id());
+                let (exit, case_table) = baton
+                    .green_runtime()
+                    .as_ref()
+                    .map(|runtime| {
+                        (
+                            runtime.exit_for(key, &control),
+                            runtime.standard_case_table.get(),
+                        )
+                    })
+                    .unwrap_or((None, self.cached_standard_case_table));
+                let seat = self.green_seat().expect("seated above");
+                seat.receiver = Some(receiver);
+                // GNU enters this owner before unbinding the previous one. Its
+                // failure wins over this owner's own rebind, and condition-wait
+                // still retakes its mutex before either error is delivered.
+                if let Some(symbol) = outgoing_error.or(returning_error) {
+                    self.green_defer_binding_resume_error(symbol);
+                }
+                // GNU `post_acquire_global_lock` sets the thread's buffer again: a
+                // thread that killed it moved this one to another, which the
+                // owner's mirrors must read from as they come back.
+                let moved = self
+                    .threads
+                    .thread_current_buffer(key.id())
+                    .filter(|buffer| {
+                        current != Some(*buffer) && self.edit.buffers.get(*buffer).is_some()
+                    });
+                if let Some(buffer) = moved {
+                    let _ = self.edit.buffers.switch_current_unrecorded(buffer);
+                }
+                let case_table_changed =
+                    case_table.map(Value::bits) != self.cached_standard_case_table.map(Value::bits);
+                self.cached_standard_case_table = case_table;
+                self.resume_owner(parked);
+                (exit, case_table_changed, moved, case_table)
+            };
+            if case_table_changed {
+                neovm_text::emacs_core::casetab::activate_casetab_thread_locals(case_table);
+            }
+            if moved.is_some() {
+                let _ = self.sync_current_buffer_runtime_state();
+            }
+            // Another thread may have edited strings in place or changed the
+            // syntax tables these caches answer from.
+            neovm_value::string_pos_cache::reset_string_pos_cache();
+            neovm_text::emacs_core::regex::reset_regex_thread_locals();
+            // S3b.3 §2.2 drain point: run a queued MainJob AFTER restoring
+            // main's owner and retiring main's parked roots, BEFORE consuming
+            // the original park's completion, then settle the worker and
+            // re-park main for its original wait.
+            if let OwnerRestore::MainJob(job_key) = disposition {
+                self.green_seat().expect("restored owner is seated").baton = Some(baton);
+                self.with_green_runtime(|runtime| {
+                    runtime.parked.borrow_mut().clear_owner_native_jit(&key);
+                });
+                let retirement = if resumed_era {
+                    self.try_retire_world_seat_parked_roots(key);
+                    Ok(())
+                } else {
+                    self.retire_parked_roots(key)
+                };
+                if let Some(request) = exit {
+                    host_service::abort_claimed_main_job(
+                        self,
+                        job_key,
+                        host_service::MainJobAbortReason::SessionClosing,
+                    );
+                    // F5: acknowledge any pending local host_resume (e.g. a
+                    // refused main-local host call that was intercepted by this
+                    // MainJob) before returning shutdown.
+                    if let Some(resume) = host_resume.take() {
+                        let baton = self
+                            .green_seat()
+                            .expect("restored owner holds the Baton")
+                            .baton
+                            .take()
+                            .expect("restored owner holds the Baton");
+                        let _ =
+                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                        self.green_seat()
+                            .expect("restored owner holds the Baton")
+                            .baton = Some(baton);
+                    }
+                    self.shutdown_request = Some(request);
+                    self.command_loop.running = false;
+                    return Err(Flow::shutdown(request));
+                }
+                if let Err(flow) = retirement {
+                    host_service::abort_claimed_main_job(
+                        self,
+                        job_key,
+                        host_service::MainJobAbortReason::RetirementFailed,
+                    );
+                    if let Some(resume) = host_resume.take() {
+                        let baton = self
+                            .green_seat()
+                            .expect("restored owner holds the Baton")
+                            .baton
+                            .take()
+                            .expect("restored owner holds the Baton");
+                        let _ =
+                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                        self.green_seat()
+                            .expect("restored owner holds the Baton")
+                            .baton = Some(baton);
+                    }
+                    return Err(flow);
+                }
+                let slice = host_service::execute_restored_main_job(self, job_key);
+                dispatch = ParkDispatch::ReturnMainJob(slice);
+                continue;
+            }
+            // Registered results/errors are decoded, acknowledged and retired on
+            // this restored owner BEFORE its ordinary parked publication retires.
+            let completion = match disposition {
+                OwnerRestore::Intermediate(step) => {
+                    // This is only a metadata return. The registered frame will be
+                    // materialized after this complete restore and census retirement.
+                    // Do not decode a terminal, acknowledge the parent, or raise a
+                    // pending signal at an artificial owner/native hop.
+                    consume(ParkCompletion::Intermediate(step))
+                }
+                OwnerRestore::Ordinary => match host_resume {
+                    Some(resume) => host_service::finish_owner_reply(
+                        self,
+                        &baton,
+                        resume,
+                        |owner, settlement| consume(ParkCompletion::Host { owner, settlement }),
+                    ),
+                    None => match native_resume {
+                        Some(result) => consume(ParkCompletion::MainNative(result)),
+                        None => consume(ParkCompletion::Ordinary),
+                    },
+                },
+                OwnerRestore::MainJob(_) => unreachable!("handled above"),
+            };
+            self.green_seat().expect("restored owner is seated").baton = Some(baton);
+            self.with_green_runtime(|runtime| {
+                runtime.parked.borrow_mut().clear_owner_native_jit(&key);
+            });
+            let retirement = if resumed_era {
+                self.try_retire_world_seat_parked_roots(key);
+                Ok(())
+            } else {
+                self.retire_parked_roots(key)
+            };
+            if let Some(request) = exit {
+                // The process exits: like GNU's `exit`, no cleanup form of this
+                // thread runs on the way out.
+                self.shutdown_request = Some(request);
+                self.command_loop.running = false;
+                return Err(Flow::shutdown(request));
+            }
+            retirement?;
+            match verdict {
+                Some(DeadlockVerdict::Blocked) => {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string(
+                            "All threads are blocked: this one would wait forever \
+                             (GNU Emacs hangs here; neomacs signals)",
+                        )],
+                    ));
+                }
+                Some(DeadlockVerdict::IndexInconsistent(error)) => {
+                    let message = format!(
+                        "neomacs internal error: scheduler wait-index invariant violated: {error}"
+                    );
+                    // A handler may swallow the signal; the log keeps the
+                    // maintenance bug visible. Cold path, so this costs nothing.
+                    tracing::error!("{message}");
+                    return Err(signal("error", vec![Value::string(message)]));
+                }
+                None => {}
+            }
+            return completion;
         }
-        completion
     }
 
     /// [`Context::green_park`], then raise an error another thread signalled
@@ -2186,6 +2735,25 @@ impl Context {
         ),
         WorldSeatRootError,
     > {
+        self.park_world_seat_with_roots_inner(retention, false)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn park_world_seat_with_roots_inner(
+        &mut self,
+        retention: Option<&neovm_value::tagged::gc::FacadeEpochRetention>,
+        allow_main_job_era_gc: bool,
+    ) -> Result<
+        (
+            WorldSeatParkedRoots,
+            neovm_value::tagged::gc::FacadeEpochRetention,
+        ),
+        WorldSeatRootError,
+    > {
+        if !allow_main_job_era_gc && self.is_main_job_active() {
+            return Err(WorldSeatRootError::MainJobActive);
+        }
         let (key, seat_retention) = {
             let Some(seat) = self.green_seat() else {
                 return Err(WorldSeatRootError::Unseated);
@@ -2451,9 +3019,29 @@ impl Context {
         //    `CarriedHolder::Stowed`, parks carrier TLS, and mints
         //    `WorldReturned` via `WorldReturned::from_stowed_seat`.
         // SAFETY: the active seat is the caller-owned `self` turn, its World carriers
-        // are stowed by `exit` itself under the same contract as `switch_out`, and the
-        // returned lend is consumed before this frame yields.
-        let (parked, lend, returned) = unsafe { active.exit(self) };
+        // are stowed by `try_exit_for_era_gc` itself under the same contract as
+        // `try_switch_out`, `GroupTurn::Collecting` prevents any other Lisp thread
+        // from running during the keeper stop, and step 6 immediately re-enters
+        // `self` on `turn2` (F1).
+        let (parked, lend, returned) = match unsafe { active.try_exit_for_era_gc(self) } {
+            Ok(parts) => parts,
+            Err((active, refusal)) => {
+                let (turn, lend, retention) = active.into_active_green_parts();
+                drop(retention);
+                let restored = TurnRight::Era(Box::new(
+                    EraTurnRight::from_parts(turn, lend, world_handle)
+                        .expect("turn and world_handle came from the same EraTurnRight"),
+                ));
+                restored.enter();
+                self.green_seat().expect("seated").baton = Some(restored);
+                return Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string(format!(
+                        "era collection seat exit refused: {refusal:?}"
+                    ))],
+                ));
+            }
+        };
 
         // 5. Ask the keeper to collect first in its next stop and re-lend the
         //    World to this Baton group at ring HEAD. `Control::collect_era_interval`
@@ -2721,6 +3309,20 @@ fn receive_owner_turn(
                 }
                 receiver.drive(baton, control, host.as_mut().map(|host| &mut **host))
             }
+            Wake::MainJob {
+                key: job_key,
+                baton,
+            } => {
+                if key != ThreadKey::Main {
+                    tracing::error!(?key, "main-Context job addressed a non-main owner");
+                    std::process::abort();
+                }
+                // Never served as a native ServiceTurn; return to green_park_impl
+                // so main restores its owner (`&mut Context`) before running it.
+                control.debug_assert_turn_authority(&baton);
+                baton.enter();
+                return RestoringTurn::main_job(job_key, baton);
+            }
         };
         match result {
             // Already qualified by the native scheduler. Re-intercepting would
@@ -2733,6 +3335,14 @@ fn receive_owner_turn(
             ServiceReturn::ResumeOwnerStep { key: parent, baton } => {
                 control.debug_assert_turn_authority(&baton);
                 return restoring_owner_step(key, parent, baton);
+            }
+            ServiceReturn::ResumeMainJob {
+                key: job_key,
+                baton,
+            } => {
+                control.debug_assert_turn_authority(&baton);
+                baton.enter();
+                return RestoringTurn::main_job(job_key, baton);
             }
             ServiceReturn::Sent => {
                 wake = match receiver.as_channel().recv() {

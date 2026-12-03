@@ -834,6 +834,9 @@ impl MainNativePump {
                     continue;
                 }
                 Wake::OwnerStep { .. } => fatal_pump(),
+                Wake::MainJob { key, baton } => {
+                    return ServiceReturn::ResumeMainJob { key, baton };
+                }
                 Wake::NativePump { baton } => baton,
             };
             let wake = match control.native_pump_source() {
@@ -879,6 +882,9 @@ impl MainNativePump {
                     DriverTurn::Continue { parent: key, baton }
                 }
                 Wake::OwnerStep { .. } => fatal_pump(),
+                Wake::MainJob { key, baton } => {
+                    return ServiceReturn::ResumeMainJob { key, baton };
+                }
                 Wake::NativePump { baton } => DriverTurn::Drive(baton),
             };
         }

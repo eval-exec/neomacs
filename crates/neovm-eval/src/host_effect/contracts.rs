@@ -886,6 +886,97 @@ pub enum XwidgetHostReply {
     HostError(String),
 }
 
+/// Closed main-Context job request (S3b.3).
+///
+/// Unlike a host hop (served before owner restoration with only
+/// `&mut dyn DisplayHost`), a `MainJobRequest` runs on main AFTER main restores
+/// its owner (`&mut Context`) at its next restorable park turn. Every variant
+/// carries plain Send data only (no Lisp `Value`, no closure, no escape hatch)
+/// and has one fixed main-side executor function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainJobRequest {
+    /// Test-only job for S3b.3 mechanism rows (4-8); never compiled into
+    /// production binaries.
+    #[cfg(any(test, feature = "test-support"))]
+    TestProbe(MainJobTestProbe),
+}
+
+/// Test-only probe requests for S3b.3 Step 1 mechanism verification.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainJobTestProbe {
+    /// Set a Lisp flag on main's restored Context and return its tag.
+    SetFlag { tag: u64 },
+    /// Append a tag string to main's `neovm--main-job-order` Lisp list.
+    RecordOrder { tag: String },
+    /// Allocate a fresh heap Lisp value on main's Context, register it in the
+    /// World host-call root slot keyed by this job, and return its handle.
+    AllocateRootedValue { payload: String },
+    /// Probe `inhibit-quit` binding and confirm `maybe_quit()` does not
+    /// consume main's pending `quit-flag` inside a `MainJob` body (N2).
+    ProbeInhibitQuit,
+    /// Attempt to park via both `green_yield` and `park_world_seat_with_roots`
+    /// inside a `MainJob` body and report whether both were refused (N6).
+    ProbeParkRefusal,
+    /// Run `gc_collect_exact_flow()` AND an allocation loop past `gc-cons-threshold`
+    /// inside a `MainJob` body (F1 — verifies GC works with an open parallel era).
+    ProbeEraGc,
+    /// Exercise `ActiveWorldSeat::from_active_green_seat` -> `try_switch_out` ->
+    /// `try_exit` AND `ParkedWorldSeat::park_seated` inside a `MainJob` body
+    /// under an open parallel era (D8 — verifies every seat-switch refusal arm
+    /// returns `WorldSeatRefusal::MainJobActive` without aborting).
+    ProbeWorldSeatRefusals,
+    /// Attempt `Context::register_main_job_result` against another owner's live
+    /// `Published` host record key while this `MainJob` is active (F7).
+    ProbeForeignKeyRegistration { foreign_key: HostRequestKey },
+}
+
+/// Closed reply to a [`MainJobRequest`] (S3b.3).
+#[derive(Debug, PartialEq, Eq)]
+pub enum MainJobReply {
+    #[cfg(any(test, feature = "test-support"))]
+    TestProbe(MainJobTestReply),
+}
+
+/// Test-only probe replies for S3b.3 Step 1 mechanism verification.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MainJobTestReply {
+    FlagSet {
+        tag: u64,
+        on_main_thread: bool,
+    },
+    OrderRecorded,
+    RootedValue {
+        result: RootedMainJobResult,
+    },
+    InhibitQuitProbed {
+        inhibit_quit_t: bool,
+        maybe_quit_ok: bool,
+        quit_flag_still_t: bool,
+    },
+    ParkRefusalProbed {
+        green_park_refused: bool,
+        world_seat_park_refused: bool,
+    },
+    EraGcProbed {
+        exact_gc_ok: bool,
+        alloc_loop_ok: bool,
+        gcs_done_before: i64,
+        gcs_done_after: i64,
+    },
+    WorldSeatRefusalsProbed {
+        try_switch_out_refused: bool,
+        try_exit_refused: bool,
+        park_seated_refused: bool,
+        park_roots_refused: bool,
+        green_park_refused: bool,
+    },
+    ForeignKeyRegistrationProbed {
+        foreign_refused: bool,
+    },
+}
+
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.
 ///
 /// Method-specific units and validation belong to the later owned adapters;
@@ -928,6 +1019,10 @@ pub enum OwnedNativeData {
     XwidgetHostRequest(XwidgetHostRequest),
     /// Its reply.
     XwidgetHostReply(XwidgetHostReply),
+    /// A main-Context job request (S3b.3).
+    MainJobRequest(MainJobRequest),
+    /// Its reply.
+    MainJobReply(MainJobReply),
 }
 
 impl OwnedNativeData {
@@ -935,10 +1030,19 @@ impl OwnedNativeData {
     /// before it is served does not suppress it, and the requester delivers
     /// the quit after the reply. GNU runs these native calls with no QUIT
     /// (delete_frame's native release and focus-redirect sync, frame.c;
-    /// kill-xwidget's native release, xwidget.c).
+    /// kill-xwidget's native release, xwidget.c). Every `MainJobRequest`
+    /// (S3b.3 §2.4) also defers quit so neither a half-opened tty nor a
+    /// half-initialized terminal is ever left behind.
     pub fn defers_quit(&self) -> bool {
         matches!(self, Self::FrameHostRequest(request) if request.defers_quit())
             || matches!(self, Self::XwidgetHostRequest(request) if request.defers_quit())
+            || matches!(self, Self::MainJobRequest(_))
+    }
+
+    /// Whether this payload is a main-Context job (S3b.3) that must run on
+    /// main AFTER owner restoration rather than inside a native ServiceTurn.
+    pub fn is_main_job(&self) -> bool {
+        matches!(self, Self::MainJobRequest(_))
     }
 }
 
@@ -980,6 +1084,7 @@ macro_rules! families {
                 RestoreStepArguments, RestoreStepResult,
                 OwnerExecutionFrame, OwnerRestoreFrame,
                 OwnerSignalFlow, OwnerThrowFlow, OwnerBlockedFlow, OwnerShutdownFlow,
+                MainJobResult,
             }
         }
         pub(crate) use record_kind::RecordKind;
@@ -1179,8 +1284,49 @@ impl sealed::Record for ThreadSignalRecord {
 }
 impl RegisteredRecord for ThreadSignalRecord {}
 
+/// Result value(s) allocated on main's restored Context for a MainJob (S3b.3).
+pub enum MainJobResultRecord {}
+impl sealed::Record for MainJobResultRecord {
+    const KIND: RecordKind = RecordKind::MainJobResult;
+}
+impl RegisteredRecord for MainJobResultRecord {}
+
 pub struct RootedCondition<'session>(RegisteredRootRef<'session, ConditionRecord>);
 pub struct RootedThreadSignal<'session>(RegisteredRootRef<'session, ThreadSignalRecord>);
+
+/// World-rooted handle for a Value result produced by a main-Context job.
+/// Carries metadata only (`Send`, `!Copy`, `!Clone`); only `HostRegistry`
+/// can mint it and only the restored requesting owner can read it before
+/// acknowledging and retiring the slot.
+pub struct RootedMainJobResult(RegisteredRootRef<'static, MainJobResultRecord>);
+
+impl std::fmt::Debug for RootedMainJobResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RootedMainJobResult")
+            .field("session", &self.0.session())
+            .field("request", &self.0.request())
+            .field("record", &self.0.record())
+            .finish()
+    }
+}
+
+impl PartialEq for RootedMainJobResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.binding == other.0.binding && self.0.record == other.0.record
+    }
+}
+
+impl Eq for RootedMainJobResult {}
+
+impl RootedMainJobResult {
+    pub(crate) fn from_registered(record: RegisteredRootRef<'static, MainJobResultRecord>) -> Self {
+        Self(record)
+    }
+
+    pub fn record(&self) -> &RegisteredRootRef<'static, MainJobResultRecord> {
+        &self.0
+    }
+}
 
 impl<'session> RootedCondition<'session> {
     pub(crate) fn from_registered(record: RegisteredRootRef<'session, ConditionRecord>) -> Self {

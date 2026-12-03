@@ -203,6 +203,7 @@ struct RegisteredSlot {
 enum RecordOrigin {
     Request,
     OwnerStep(owner_steps::StepKey),
+    MainJob,
 }
 
 /// Authority borrowed from the actual restored owner, not a caller-supplied id.
@@ -249,6 +250,18 @@ impl<'owner> RestoredHostOwner<'owner> {
     pub fn with_registry<R>(&self, use_registry: impl FnOnce(&mut HostRegistry, &Self) -> R) -> R {
         self.context
             .with_green_runtime(|runtime| use_registry(runtime.parked.borrow_mut().hosts(), self))
+    }
+
+    /// Read Value result(s) rooted by main during a `MainJob` before
+    /// `finish_owner_reply` acknowledges and retires the slot.
+    pub(crate) fn read_main_job_result(
+        &self,
+        key: HostRequestKey,
+        result: &crate::host_effect::contracts::RootedMainJobResult,
+    ) -> Result<Vec<TaggedValue>, HostRootError> {
+        self.with_registry(|registry, restored| {
+            registry.with_registered_roots(restored, key, result.record(), |values| values.to_vec())
+        })
     }
 }
 
@@ -609,6 +622,11 @@ impl WorldRootRegistry {
     pub(crate) fn hosts(&mut self) -> &mut HostRegistry {
         &mut self.hosts
     }
+
+    #[cfg(test)]
+    pub(crate) fn host_record_count_for_test(&self) -> usize {
+        self.hosts.records.len()
+    }
 }
 
 #[derive(Debug)]
@@ -911,6 +929,71 @@ impl HostRegistry {
         Ok(reference)
     }
 
+    /// Register Value result(s) allocated on main's restored Context for an
+    /// active `MainJob` request (`key`). The lease is retained in the
+    /// requester's `Record` until the requester restores, reads, acknowledges,
+    /// and retires it.
+    ///
+    /// # Safety
+    /// Main holds the unique World Baton; `roots` are live same-heap values on
+    /// main's restored Context and stay live through publication with no GC,
+    /// callback, or handoff.
+    pub(crate) unsafe fn register_main_job_result(
+        &mut self,
+        baton: &TurnRight,
+        heap: &TaggedHeap,
+        key: HostRequestKey,
+        roots: &[TaggedValue],
+    ) -> Result<crate::host_effect::contracts::RootedMainJobResult, HostRootError> {
+        self.validate_access(baton, heap)?;
+        if matches!(self.session, SessionState::Closing | SessionState::Closed) {
+            return Err(HostRootError::Closed);
+        }
+        let record = self.record_mut(key)?;
+        if !matches!(record.state, RecordState::Published(_)) {
+            return Err(HostRootError::WrongStage);
+        }
+        let id = RootRecordId::from_owner_id(record.next_record);
+        let next = record
+            .next_record
+            .checked_add(1)
+            .ok_or(HostRootError::IdentityExhausted)?;
+        let payload = RegisteredPayload::new(roots);
+        let prepared = baton.prepare_parked_batch(heap, roots.len())?;
+        // SAFETY: main holds the unique World Baton; caller keeps same-heap
+        // roots live through publication with no GC, callback, or handoff.
+        let finalized = unsafe { prepared.finalize(roots) }.map_err(|failure| {
+            let (_prepared, error) = failure.into_parts();
+            HostRootError::Root(error)
+        })?;
+        let lease = finalized
+            .publish_finalized_root_batch()
+            .map_err(|failure| {
+                let (_finalized, error) = failure.into_parts();
+                HostRootError::Root(error)
+            })?;
+        let slot = RootSlot(record.roots.len());
+        record.roots.push(lease);
+        // SAFETY: the just-published lease now belongs to this World registry,
+        // and it remains retained through the requester's acknowledgement.
+        let reference = unsafe {
+            RegisteredRootRef::<crate::host_effect::contracts::MainJobResultRecord>::from_registered(
+                key, id,
+            )
+        };
+        record.registered.insert(
+            id,
+            RegisteredSlot {
+                kind: reference.kind(),
+                slot,
+                payload,
+                origin: RecordOrigin::MainJob,
+            },
+        );
+        record.next_record = next;
+        Ok(crate::host_effect::contracts::RootedMainJobResult::from_registered(reference))
+    }
+
     pub(crate) fn validate_access(
         &self,
         baton: &TurnRight,
@@ -1103,6 +1186,117 @@ impl HostRegistry {
     }
 }
 
+/// Why main aborted an already-claimed `MainJob` before running its body.
+pub(super) enum MainJobAbortReason {
+    SessionClosing,
+    RetirementFailed,
+}
+
+/// Settle and release scheduler state for an already-claimed `MainJob` when
+/// `green_park_impl` must return early on `exit` or parked-root `retirement`
+/// failure, so neither the job nor its requester is stranded.
+pub(super) fn abort_claimed_main_job(
+    ctx: &mut super::super::Context,
+    key: HostRequestKey,
+    reason: MainJobAbortReason,
+) {
+    let outcome = match reason {
+        MainJobAbortReason::SessionClosing => {
+            transport::NativeOutcome::Interrupted(transport::CancelReason::SessionClosing)
+        }
+        MainJobAbortReason::RetirementFailed => transport::NativeOutcome::HostClosed,
+    };
+    let baton = ctx
+        .green_seat()
+        .and_then(|seat| seat.baton_ref())
+        .expect("restored main holds the Baton");
+    let slice = scheduling::settle_aborted_main_job(baton, key, outcome);
+    let control = baton
+        .green_runtime()
+        .as_ref()
+        .map(|runtime| std::sync::Arc::clone(&runtime.control))
+        .expect("Green runtime present");
+    control.abort_serving_main_job(slice, baton);
+}
+
+/// Execute one queued `MainJob` on main's ALREADY-RESTORED `&mut Context`.
+///
+/// Called ONLY from `green_park_impl` after main has restored its owner state
+/// and retired its parked roots, never from `receive_owner_turn` or a native
+/// `ServiceTurn`. Settles the job and returns its `ReservedServiceSlice` so
+/// `green_park_impl` can re-park main and hand the Baton back to the requester.
+pub(super) fn execute_restored_main_job(
+    ctx: &mut super::super::Context,
+    key: HostRequestKey,
+) -> super::scheduler::ReservedServiceSlice {
+    debug_assert_eq!(
+        ctx.green_key(),
+        Some(ThreadKey::Main),
+        "MainJob must execute on main's restored owner"
+    );
+    let turn = {
+        let baton = ctx
+            .green_seat()
+            .and_then(|seat| seat.baton_ref())
+            .expect("restored main holds the Baton");
+        scheduling::take_main_job_turn(baton, key)
+    };
+    match turn {
+        scheduling::MainJobTurn::AlreadySettled { slice, unstarted } => {
+            let baton = ctx
+                .green_seat()
+                .and_then(|seat| seat.baton_ref())
+                .expect("restored main holds the Baton");
+            scheduling::settle_main_job_unstarted(baton, &slice, unstarted);
+            slice
+        }
+        scheduling::MainJobTurn::ForcedOutcome {
+            slice,
+            ticket,
+            outcome,
+        } => {
+            let baton = ctx
+                .green_seat()
+                .and_then(|seat| seat.baton_ref())
+                .expect("restored main holds the Baton");
+            scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
+            slice
+        }
+        scheduling::MainJobTurn::Run {
+            slice,
+            ticket,
+            request,
+        } => {
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                let _ = (ctx, key, slice, ticket);
+                match request {}
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
+                    crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
+                }) {
+                    Ok(reply) => transport::NativeOutcome::Reply(
+                        crate::host_effect::native_outcome::NativeReply::Returned(
+                            crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
+                        ),
+                    ),
+                    // D7 fail-closed: if `inhibit-quit` specbind fails, never
+                    // run the MainJob body unbound; settle HostClosed cleanly.
+                    Err(_) => transport::NativeOutcome::HostClosed,
+                };
+                let baton = ctx
+                    .green_seat()
+                    .and_then(|seat| seat.baton_ref())
+                    .expect("restored main holds the Baton");
+                scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
+                slice
+            }
+        }
+    }
+}
+
 /// Decode and acknowledge only after the requester's complete restore. The
 /// consumer gets no mutable evaluator, so no Lisp, GC or recursive park can
 /// intervene between decoding a registered reply and closing its root reader.
@@ -1124,6 +1318,9 @@ pub(super) fn finish_owner_reply<R>(
             key: HostRequestKey,
             settlement: NativeSettlement,
         },
+        NestedMainJob {
+            key: HostRequestKey,
+        },
     }
     let reply = match resume {
         HostResume::Actor(key) => {
@@ -1143,12 +1340,21 @@ pub(super) fn finish_owner_reply<R>(
             RestoredReply::Actor(terminal)
         }
         HostResume::Refused { key, settlement } => RestoredReply::Refused { key, settlement },
+        HostResume::NestedMainJob { key } => RestoredReply::NestedMainJob { key },
     };
-    let (key, settlement) = match &reply {
-        RestoredReply::Actor(terminal) => (terminal.key, &terminal.settlement),
-        RestoredReply::Refused { key, settlement } => (*key, settlement),
+    let (key, decoded) = match &reply {
+        RestoredReply::Actor(terminal) => (terminal.key, consume(&restored, &terminal.settlement)),
+        RestoredReply::Refused { key, settlement } => (*key, consume(&restored, settlement)),
+        RestoredReply::NestedMainJob { key } => (
+            *key,
+            Err(signal(
+                LispCondition::Error,
+                vec![Value::string(
+                    "Main-Context job refused: cannot run inside an active host-call continuation",
+                )],
+            )),
+        ),
     };
-    let decoded = consume(&restored, settlement);
     let roots = restored.with_registry(|registry, owner| {
         let ack = match registry.acknowledge(owner, key) {
             Ok(ack) => ack,
@@ -1219,3 +1425,7 @@ mod display_event_tests;
 #[cfg(test)]
 #[path = "host_service/tests/requester.rs"]
 mod requester_tests;
+
+#[cfg(test)]
+#[path = "host_service/tests/main_job.rs"]
+mod main_job_tests;

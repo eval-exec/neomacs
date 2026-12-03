@@ -126,3 +126,156 @@ fn green_sleep_for_never_returns_before_50ms_with_a_runnable_peer() {
 fn green_sit_for_in_batch_never_returns_before_50ms_with_a_runnable_peer() {
     assert_green_full_timeout("(sit-for 0.05)", true);
 }
+
+struct Row8NoopDisplayHost;
+
+impl neovm_eval::emacs_core::eval::DisplayHost for Row8NoopDisplayHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn subr_row8_main_job_record_order(
+    ctx: &mut Context,
+    arg: neovm_value::value::Value,
+) -> neovm_value::error::EvalResult {
+    let tag = arg.as_utf8_str().expect("string tag").to_owned();
+    neovm_eval::emacs_core::eval::main_job::run_test_record_order_job(ctx, tag)?;
+    Ok(neovm_value::value::Value::T)
+}
+
+struct Row8Watchdog(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Row8Watchdog {
+    fn arm(row: &'static str) -> Self {
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&done);
+        std::thread::spawn(move || {
+            for _ in 0..300 {
+                std::thread::sleep(Duration::from_millis(100));
+                if flag.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+            }
+            eprintln!("{row}: no progress in 30 s (deadlock)");
+            std::process::exit(3);
+        });
+        Self(done)
+    }
+}
+
+impl Drop for Row8Watchdog {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// S3b.3 §4 Row 8 (F10 — state-ordered, zero wall-clock timer race): a worker
+/// submits a `MainJob` while main is inside `sleep-for` (`MainNative` wait),
+/// and ONLY AFTER the `MainJob` returns does the worker arm an already-due
+/// timer in `timer-list`, so both the `MainJob` and the due timer run in
+/// deterministic order during the same `sleep-for` without any wall-clock
+/// deadline race.
+#[test]
+fn s3b3_row8_main_job_and_due_main_timer_both_run_in_order() {
+    let _watchdog = Row8Watchdog::arm("S3b.3 Row 8 timer + MainJob ordering");
+    let mut context = green_timed_wait_context(false);
+    context.register_subr(neovm_eval::emacs_core::subr::world_subr!(
+        neovm_eval::emacs_core::subr::SubrSpec::fixed1(
+            "row8-main-job-record-order",
+            subr_row8_main_job_record_order,
+            neovm_eval::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    context.set_display_host(Box::new(Row8NoopDisplayHost));
+
+    let result = context
+        .eval_str(
+            "(progn
+               (defvar neovm--main-job-order nil)
+               (setq neovm--main-job-order nil
+                     timer-list nil
+                     timer-idle-list nil)
+               (fset 'timer-event-handler
+                     (lambda (tm)
+                       (setq timer-list (delq tm timer-list))
+                       (funcall (aref tm 5))))
+               (fset 'row8-timer-cb
+                     (lambda ()
+                       (setq neovm--main-job-order
+                             (cons \"timer\" neovm--main-job-order))))
+               (let ((w (make-thread
+                         (lambda ()
+                           (row8-main-job-record-order \"job\")
+                           ;; Arm an already-due timer (epoch 0) strictly AFTER
+                           ;; the MainJob completes so ordering is state-driven,
+                           ;; never dependent on wall-clock timing (F10).
+                           (setq timer-list
+                                 (list (vector nil 0 0 0 nil 'row8-timer-cb nil nil 0 nil)))
+                           t))))
+                 (sleep-for 0.05)
+                 (let ((during-sleep (nreverse (copy-sequence neovm--main-job-order))))
+                   (list (thread-join w) during-sleep))))",
+        )
+        .expect("Row 8 ordering evaluation");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result),
+        "(t (\"job\" \"timer\"))"
+    );
+}
+
+/// D6 / Row 8 companion: pins `MainNative` wait (`NativeRelease::Transferred`
+/// -> `reacquire_main_wait` -> `MainNativeHandoff::reacquire` capturing
+/// `Wake::MainJob`): main enters an actual `sleep-for` native wait while a
+/// runnable worker receives the Baton and submits a `MainJob` while main is
+/// `NativeReleased`, proving the captured `MainJob` runs DURING `sleep-for`
+/// (verified BEFORE `thread-join`) without deadlock.
+#[test]
+fn s3b3_n5_main_job_captured_during_main_native_wait_runs_after_reacquire() {
+    let _watchdog = Row8Watchdog::arm("S3b.3 N5 MainNative wait capture");
+    let mut context = green_timed_wait_context(false);
+    context.register_subr(neovm_eval::emacs_core::subr::world_subr!(
+        neovm_eval::emacs_core::subr::SubrSpec::fixed1(
+            "row8-main-job-record-order",
+            subr_row8_main_job_record_order,
+            neovm_eval::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    context.set_display_host(Box::new(Row8NoopDisplayHost));
+
+    let result = context
+        .eval_str(
+            "(progn
+               (defvar neovm--main-job-order nil)
+               (setq neovm--main-job-order nil)
+               (let ((w (make-thread
+                         (lambda ()
+                           ;; Main enters `sleep-for` first and transfers the
+                           ;; Baton to this worker while main is NativeReleased.
+                           (row8-main-job-record-order \"captured-during-main-native\")))))
+                 (sleep-for 0.05)
+                 ;; Read order BEFORE `thread-join` so this discriminates
+                 ;; capture-during-sleep-for from run-at-join (D6).
+                 (let ((before-join (copy-sequence neovm--main-job-order)))
+                   (list (thread-join w) before-join))))",
+        )
+        .expect("MainNative wait MainJob capture");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result),
+        "(t (\"captured-during-main-native\"))"
+    );
+    let events = neovm_eval::test_support::authority::main_native_wait_events_for_test(&context);
+    assert!(
+        events.contains(&neovm_eval::test_support::authority::ObservedMainNativeWait::Reacquired),
+        "Row N5 must actually exercise MainNative wait + reacquire_main_wait, saw: {events:?}"
+    );
+}
