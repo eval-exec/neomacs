@@ -2698,6 +2698,7 @@ fn x_property_and_frame_arg_batch_semantics() {
 #[test]
 fn x_coordinate_sync_and_message_batch_semantics() {
     crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     let term = terminal_handle_value();
 
     for args in [
@@ -2708,7 +2709,10 @@ fn x_coordinate_sync_and_message_batch_semantics() {
         vec![Value::string("x"), Value::NIL],
         vec![term, Value::NIL],
     ] {
-        match builtin_x_synchronize(args).kinded() {
+        #[cfg(windows)]
+        assert_eq!(builtin_x_synchronize(&mut eval, args).unwrap(), Value::NIL);
+        #[cfg(not(windows))]
+        match builtin_x_synchronize(&mut eval, args).kinded() {
             Err(FlowKind::Signal(sig)) => {
                 assert_eq!(sig.symbol_name(), "error");
                 assert_eq!(
@@ -2719,7 +2723,11 @@ fn x_coordinate_sync_and_message_batch_semantics() {
             other => panic!("expected error signal, got {other:?}"),
         }
     }
-    match builtin_x_synchronize(vec![]).kinded() {
+    match builtin_x_synchronize(&mut eval, vec![]).kinded() {
+        Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
+        other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
+    }
+    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::NIL, Value::NIL]).kinded() {
         Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
         other => panic!("expected wrong-number-of-arguments signal, got {other:?}"),
     }
@@ -5957,4 +5965,119 @@ fn build_ns_file_panel_request_matches_gnu_contract() {
     assert_eq!(dir_only.prompt, None);
     assert_eq!(dir_only.directory.as_deref(), Some("/tmp"));
     assert_eq!(dir_only.initial_name, None);
+}
+
+#[test]
+#[cfg(not(windows))]
+fn x_synchronize_matches_gnu_x11_and_batch_contract() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let tty_frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let tty_frame = Value::make_frame(tty_frame_id.0);
+    let tty_term = terminal_handle_value();
+
+    // Batch / TTY context: matches GNU xfns.c:172-205 check_x_display_info.
+    for (args, expected_sym, expected_data) in [
+        (
+            vec![Value::T],
+            "error",
+            vec![Value::string("X windows are not in use or not initialized")],
+        ),
+        (
+            vec![Value::NIL, Value::NIL],
+            "error",
+            vec![Value::string("X windows are not in use or not initialized")],
+        ),
+        (
+            vec![Value::T, tty_frame],
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        ),
+        (
+            vec![Value::T, tty_term],
+            "error",
+            vec![Value::string("Terminal 0 is not an X display")],
+        ),
+        (
+            vec![Value::T, Value::string(":99999")],
+            "error",
+            vec![Value::string("Display :99999 can’t be opened")],
+        ),
+        (
+            vec![Value::T, Value::fixnum(42)],
+            "wrong-type-argument",
+            vec![Value::symbol("frame-live-p"), Value::fixnum(42)],
+        ),
+    ] {
+        match builtin_x_synchronize(&mut eval, args).kinded() {
+            Err(FlowKind::Signal(sig)) => {
+                assert_eq!(sig.symbol_name(), expected_sym);
+                assert_eq!(sig.data, expected_data);
+            }
+            other => panic!("expected signal {expected_sym}, got {other:?}"),
+        }
+    }
+
+    // Active X11 GUI display: nil, omitted, live GUI frame, live GUI terminal,
+    // and matching display name all return nil; unknown display / non-frame
+    // still signal GNU errors.
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(
+        neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::X11,
+            ":245",
+        )
+        .unwrap(),
+    ));
+    let gui_frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let gui_frame = Value::make_frame(gui_frame_id.0);
+    eval.set_variable("initial-window-system", Value::NIL);
+    eval.set_variable("window-system", Value::symbol(gui_window_system_symbol()));
+    eval.frame_manager_mut()
+        .get_mut(gui_frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol(gui_window_system_symbol())));
+    let gui_term = terminal_handle_value();
+
+    for args in [
+        vec![Value::T],
+        vec![Value::NIL],
+        vec![Value::T, Value::NIL],
+        vec![Value::T, gui_frame],
+        vec![Value::T, gui_term],
+        vec![Value::T, Value::string(":245")],
+    ] {
+        assert_eq!(builtin_x_synchronize(&mut eval, args).unwrap(), Value::NIL);
+    }
+
+    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::string(":99999")]).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(
+                sig.data,
+                vec![Value::string("Display :99999 can’t be opened")]
+            );
+        }
+        other => panic!("expected Display :99999 error, got {other:?}"),
+    }
+    match builtin_x_synchronize(&mut eval, vec![Value::T, Value::fixnum(42)]).kinded() {
+        Err(FlowKind::Signal(sig)) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(
+                sig.data,
+                vec![Value::symbol("frame-live-p"), Value::fixnum(42)]
+            );
+        }
+        other => panic!("expected frame-live-p error, got {other:?}"),
+    }
+
+    reset_terminal_runtime();
+    reset_terminal_thread_locals();
 }

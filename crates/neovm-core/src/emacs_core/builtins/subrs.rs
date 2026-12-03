@@ -1733,7 +1733,7 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(target_os = "macos"))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-synchronize",
-        NativeFn::ContextVec(|_ctx, args| crate::emacs_core::display::builtin_x_synchronize(args)),
+        NativeFn::ContextVec(crate::emacs_core::display::builtin_x_synchronize),
         SubrArity::new(1, Some(2)),
     )));
     #[cfg(not(any(windows, target_os = "macos")))]

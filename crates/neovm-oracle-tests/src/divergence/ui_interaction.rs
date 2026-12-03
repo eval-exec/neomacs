@@ -400,3 +400,27 @@ fn divergence_sound_functions() {
         expect,
     );
 }
+
+#[test]
+fn x_synchronize_batch_and_void_contract() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = crate::common::host_expect!(
+        LinuxGnu => r#""OK (t (error \"X windows are not in use or not initialized\") (error \"X windows are not in use or not initialized\") (error \"X windows are not in use or not initialized\") (error \"Window system frame should be used\") (error \"Terminal 0 is not an X display\") (error \"Display :99999 can’t be opened\") (wrong-type-argument frame-live-p 42) (wrong-number-of-arguments x-synchronize 0) (wrong-number-of-arguments x-synchronize 3))""#,
+        MacosDarwin => r#""OK (nil (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize) (void-function x-synchronize))""#,
+    );
+    crate::common::assert_oracle_parity_expect(
+        r#"(list
+  (fboundp 'x-synchronize)
+  (condition-case e (x-synchronize t) (error e))
+  (condition-case e (x-synchronize nil) (error e))
+  (condition-case e (x-synchronize t nil) (error e))
+  (condition-case e (x-synchronize t (selected-frame)) (error e))
+  (condition-case e (x-synchronize t (frame-terminal)) (error e))
+  (condition-case e (x-synchronize t ":99999") (error e))
+  (condition-case e (x-synchronize t 42) (error e))
+  (condition-case e (x-synchronize) (error e))
+  (condition-case e (x-synchronize t nil nil) (error e)))"#,
+        expect,
+    );
+}

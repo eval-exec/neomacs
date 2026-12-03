@@ -358,6 +358,21 @@ const CASES: &[RetryOracleCase] = &[
     (nreverse out)))"#,
     },
     RetryOracleCase {
+        name: "x-synchronize-x11-surface",
+        form: r#"(list
+  (fboundp 'x-synchronize)
+  (x-synchronize t)
+  (x-synchronize nil)
+  (x-synchronize t nil)
+  (x-synchronize t (selected-frame))
+  (x-synchronize t (frame-terminal))
+  (x-synchronize t (frame-parameter nil 'display))
+  (condition-case e (x-synchronize t ":99999") (error e))
+  (condition-case e (x-synchronize t 42) (error e))
+  (condition-case e (x-synchronize) (error e))
+  (condition-case e (x-synchronize t nil nil) (error e)))"#,
+    },
+    RetryOracleCase {
         name: "unwarmed-toolbar-mode-line-and-title-order",
         form: r#"(progn
   (defvar f2-ev nil)
@@ -378,7 +393,7 @@ const CASES: &[RetryOracleCase] = &[
     RetryOracleCase {
         name: "warm-frame-title-call-sites-and-order",
         form: r#"(progn
-  (ignore-errors (x-synchronize t))
+  (x-synchronize t)
   (tool-bar-mode -1)
   (scroll-bar-mode -1)
   (menu-bar-mode -1)
@@ -404,7 +419,7 @@ const CASES: &[RetryOracleCase] = &[
   (dotimes (_ 3)
     (frame-geometry)
     (sit-for 0))
-  (ignore-errors (x-synchronize nil))
+  (x-synchronize nil)
   (redisplay t)
   (let ((out nil)
         (count-sym (lambda (sym lst)
@@ -462,7 +477,7 @@ const CASES: &[RetryOracleCase] = &[
 
     ;; 7. Two visible GUI frames + (force-mode-line-update t): ft=4 (2 per frame).
     (delete-other-windows)
-    (ignore-errors (x-synchronize t))
+    (x-synchronize t)
     (let ((f2 (make-frame '((tool-bar-lines . 0)
                             (menu-bar-lines . 0)
                             (vertical-scroll-bars . nil)))))
@@ -470,7 +485,7 @@ const CASES: &[RetryOracleCase] = &[
       (dotimes (_ 3)
         (frame-geometry f2)
         (sit-for 0))
-      (ignore-errors (x-synchronize nil))
+      (x-synchronize nil)
       (redisplay t)
       (setq f1-ev nil)
       (force-mode-line-update t)
@@ -482,6 +497,21 @@ const CASES: &[RetryOracleCase] = &[
       (delete-frame f2 t))
 
     (nreverse out)))"#,
+    },
+    RetryOracleCase {
+        name: "x-synchronize-x11-surface",
+        form: r#"(list
+  (fboundp 'x-synchronize)
+  (x-synchronize t)
+  (x-synchronize nil)
+  (x-synchronize t nil)
+  (x-synchronize t (selected-frame))
+  (x-synchronize t (frame-terminal))
+  (x-synchronize t (frame-parameter nil 'display))
+  (condition-case e (x-synchronize t ":99999") (error e))
+  (condition-case e (x-synchronize t 42) (error e))
+  (condition-case e (x-synchronize) (error e))
+  (condition-case e (x-synchronize t nil nil) (error e)))"#,
     },
 ];
 

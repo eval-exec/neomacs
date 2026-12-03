@@ -2741,11 +2741,113 @@ pub fn builtin_x_popup_menu(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     builtin_x_popup_menu_batch(ctx, args)
 }
 
-/// (x-synchronize DISPLAY &optional NO-OP) -> error in batch/no-X context.
+/// Validate an optional `TERMINAL` argument the way GNU `check_x_display_info`
+/// (`src/xfns.c:172-205`, emacs-31.1) does:
+/// - omitted / `nil`: succeeds when the selected frame is a live X/Neo GUI
+///   frame or an open X/Neo display connection exists; otherwise signals
+///   `"X windows are not in use or not initialized"`.
+/// - live terminal handle: succeeds when the terminal's window system is
+///   X/Neo GUI; signals `"Terminal N is not an X display"` for live non-X
+///   terminals and `(wrong-type-argument terminal-live-p OBJECT)` for dead ones.
+/// - string: succeeds when it names an open X/Neo display connection in the
+///   terminal registry; otherwise signals `"Display NAME can’t be opened"`.
+/// - live frame: succeeds when that frame's window system is X/Neo GUI;
+///   otherwise signals `"Window system frame should be used"`.
+/// - anything else: signals `(wrong-type-argument frame-live-p OBJECT)`.
+#[cfg_attr(windows, allow(dead_code))]
+fn check_x_display_info_eval(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    terminal: Option<&Value>,
+) -> Result<(), Flow> {
+    match terminal {
+        None => {
+            if x_window_system_active(eval)
+                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
+            {
+                Ok(())
+            } else {
+                Err(x_windows_not_initialized_error())
+            }
+        }
+        Some(v) if v.is_nil() => {
+            if x_window_system_active(eval)
+                || !crate::emacs_core::terminal::pure::graphical_display_names().is_empty()
+            {
+                Ok(())
+            } else {
+                Err(x_windows_not_initialized_error())
+            }
+        }
+        Some(display) if is_terminal_handle(display) => {
+            let live = builtin_terminal_live_p(eval, std::slice::from_ref(display))?;
+            if gui_window_system_active_value(live) {
+                Ok(())
+            } else if live.is_nil() {
+                Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("terminal-live-p"), *display],
+                ))
+            } else if let Some(err) = terminal_not_x_display_error(display) {
+                Err(err)
+            } else {
+                Err(invalid_get_device_terminal_error(display))
+            }
+        }
+        Some(display) if display.is_string() => {
+            let name = display_string_text(display).expect("checked string");
+            if crate::emacs_core::terminal::pure::graphical_display_names()
+                .iter()
+                .any(|live| live == &name)
+            {
+                Ok(())
+            } else {
+                Err(signal(
+                    "error",
+                    vec![Value::string(format!("Display {name} can’t be opened"))],
+                ))
+            }
+        }
+        Some(display) if live_frame_designator_p(eval, display) => {
+            if frame_window_system_symbol(eval, Some(display))?
+                .is_some_and(gui_window_system_active_value)
+            {
+                Ok(())
+            } else {
+                Err(x_window_system_frame_error())
+            }
+        }
+        Some(other) => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *other],
+        )),
+    }
+}
+
+/// (x-synchronize ON &optional TERMINAL) -> nil on live X11/W32 displays.
+///
+/// Matches GNU `Fx_synchronize`:
+/// - `src/xfns.c:7705-7724` (emacs-31.1): validates `TERMINAL` via
+///   `check_x_display_info` and returns `nil`. Neomacs renders via winit/wgpu
+///   rather than Xlib, so there is no Xlib request buffer to toggle.
+/// - `src/w32fns.c:7266-7271` (emacs-31.1): defined as a no-op returning `nil`.
+/// - Unbound on macOS (`nsfns.m`), enforced by `#[cfg(not(target_os = "macos"))]`
+///   registration and `mac_x11_subrs_ratchet_test`.
 #[doc(hidden)]
-pub fn builtin_x_synchronize(args: Vec<Value>) -> EvalResult {
+pub fn builtin_x_synchronize(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("x-synchronize", &args, 1, 2)?;
-    Err(x_windows_not_initialized_error())
+    #[cfg(windows)]
+    {
+        let _ = eval;
+        Ok(Value::NIL)
+    }
+    #[cfg(not(windows))]
+    {
+        check_x_display_info_eval(eval, args.get(1))?;
+        Ok(Value::NIL)
+    }
 }
 
 /// (x-translate-coordinates DISPLAY X Y &optional FRAME SOURCE-FRAME) -> error in batch/no-X context.
