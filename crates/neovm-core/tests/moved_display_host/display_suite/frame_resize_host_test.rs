@@ -2,6 +2,33 @@
 //! only the constructor line changed.
 use super::*;
 
+/// Deterministically advance past a finite `SentResizeDeadline::Until(_)`
+/// deadline stamped by `x-wait-for-event-timeout` without racing wall-clock
+/// sleeps against slow CI runners.
+fn expire_sent_gui_resize_deadline(eval: &mut Context, fid: crate::window::FrameId) {
+    use neovm_eval::emacs_core::eval::data::window_state::{GuiResizeDelivery, SentResizeDeadline};
+
+    let pending = eval
+        .frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .pending_gui_resize
+        .as_mut()
+        .expect("expected a Sent pending GUI resize before expiry");
+    match &mut pending.delivery {
+        GuiResizeDelivery::Sent { deadline, .. } => {
+            assert!(
+                matches!(deadline, SentResizeDeadline::Until(_)),
+                "expected finite SentResizeDeadline::Until(_) from x-wait-for-event-timeout, got {deadline:?}"
+            );
+            *deadline = SentResizeDeadline::Until(
+                std::time::Instant::now() - std::time::Duration::from_millis(1),
+            );
+        }
+        other => panic!("expected GuiResizeDelivery::Sent before expiry, got {other:?}"),
+    }
+}
+
 #[test]
 fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let mut eval = crate::test_utils::new_context();
@@ -30,7 +57,9 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
         .unwrap()
         .realize_gui_frame(realize_req)
         .unwrap();
-    eval.eval_str("(setq x-wait-for-event-timeout 0.02)")
+    // Use a generous finite timeout so the unexpired assertion below cannot
+    // race against slow CI runners, then deterministically pass the deadline.
+    eval.eval_str("(setq x-wait-for-event-timeout 10.0)")
         .unwrap();
     eval.eval_str("(set-frame-width nil 91)").unwrap();
     let a = requests.borrow().last().unwrap().clone();
@@ -91,7 +120,7 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
             .map(|pending| pending.request_id),
         b.resize_request_id
     );
-    std::thread::sleep(std::time::Duration::from_millis(25));
+    expire_sent_gui_resize_deadline(&mut eval, fid);
     assert!(
         eval.frame_manager()
             .get(fid)
@@ -338,15 +367,24 @@ fn nil_timeout_rejected_resize_expires_immediately_before_font_and_chrome_change
     fixture.eval.eval_str("(frame-native-width)").unwrap();
     fixture.assert_geometry(91, 35, 560);
 
-    // Chrome resize (`chrome_resize.rs:96` / `frame_text_pixels_after_sent_resize`)
+    // Chrome resize (`chrome_resize.rs` / `frame_text_pixels_after_sent_resize`)
     // must also treat the expired Sent(101) as gone and preserve committed 91 cols.
+    // Use `tab-bar-lines` with implied resize uninhibited: it participates in
+    // core implied chrome resizing on every GUI platform (unlike `tool-bar-lines`,
+    // which is Linux/GTK-only) and adjusts only vertical chrome.
     fixture
         .eval
         .eval_str(
-            "(let ((x-wait-for-event-timeout nil))
-               (modify-frame-parameters nil '((tool-bar-lines . 0))))",
+            "(let ((x-wait-for-event-timeout nil)
+                   (frame-inhibit-implied-resize nil))
+               (modify-frame-parameters nil '((tab-bar-lines . 1))))",
         )
         .unwrap();
+    assert_eq!(
+        fixture.requests.borrow().len(),
+        3,
+        "tab-bar-lines change must emit an implied chrome resize request on every GUI platform"
+    );
     assert_eq!(
         fixture.requests.borrow().last().unwrap().width,
         91 * 8,
@@ -440,7 +478,7 @@ fn explicit_resize_is_delivered_and_retires_on_expiry_before_later_font_change()
     fixture
         .eval
         .eval_str(
-            "(let ((x-wait-for-event-timeout 0.02))
+            "(let ((x-wait-for-event-timeout 10.0))
                (modify-frame-parameters nil '((width . 90) (height . 40))))",
         )
         .unwrap();
@@ -490,7 +528,7 @@ fn explicit_resize_is_delivered_and_retires_on_expiry_before_later_font_change()
         Some((request_id, 95)),
         "mismatched untagged native Resize updates committed cols while Sent is unexpired"
     );
-    std::thread::sleep(std::time::Duration::from_millis(25));
+    expire_sent_gui_resize_deadline(&mut fixture.eval, fixture.frame_id);
     assert!(
         fixture
             .eval
