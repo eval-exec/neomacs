@@ -149,7 +149,9 @@ pub(crate) fn screen_line_height_at(
     };
     let start = measurement::backtrack(source, pos, 0);
     let end = source.accessible_char_region().end_lisp();
-    let mut count = std::num::NonZeroUsize::new(4).expect("nonzero row budget");
+    // The common case needs only the complete first screen row. A wrapped
+    // point can still grow the measured prefix using the existing retry.
+    let mut count = std::num::NonZeroUsize::MIN;
     loop {
         let Some(snapshot) = measurement::query(eval, frame, window, buffer, start, count)? else {
             return Ok(None);
