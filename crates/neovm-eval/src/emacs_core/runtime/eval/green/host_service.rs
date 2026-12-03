@@ -1577,6 +1577,82 @@ pub(super) fn abort_pending_owner_resume(
     }
 }
 
+/// Production `thread-signal` cancellation for a worker parked in
+/// `Wait::HostRequest(key)` (S3b.3 F8).
+///
+/// - When `key` is still `ServicePhase::Reserved`, suppresses it before
+///   dispatch via [`scheduling::ServiceRuntime::cancel_for_target_signal`],
+///   settles its `HostRegistry` record, and wakes the requester via
+///   [`super::scheduler::Control::cancel_before_service`] without ever running
+///   the native callback or `MainJob` body.
+/// - When `key` is already dispatched (`Serving`, `PendingNative`, `RealWait`,
+///   etc.), records `CancelReason::TargetSignal` on the transport actor and
+///   nudges main's native pump if `key` is in a pump-driven wait.
+pub(super) fn cancel_host_request_for_signal(
+    context: &mut super::super::Context,
+    requester: ThreadKey,
+    key: HostRequestKey,
+) {
+    enum CancelAction {
+        SuppressReserved {
+            slice: super::scheduler::ReservedServiceSlice,
+            settled: SettledHostCall,
+            control: std::sync::Arc<super::scheduler::Control>,
+        },
+        NudgeInFlight {
+            control: std::sync::Arc<super::scheduler::Control>,
+        },
+        None,
+    }
+
+    let action = context.with_green_runtime(|runtime| {
+        let control = std::sync::Arc::clone(&runtime.control);
+        let mut parked = runtime.parked.borrow_mut();
+        match parked.services.cancel_for_target_signal(key, &control) {
+            scheduling::TargetSignalCancel::SuppressedBeforeDispatch(slice) => {
+                debug_assert_eq!(slice.requester(), requester);
+                match parked.hosts().settle(key) {
+                    Ok(settled) => CancelAction::SuppressReserved {
+                        slice,
+                        settled,
+                        control,
+                    },
+                    Err(error) => {
+                        tracing::error!(
+                            ?key,
+                            %error,
+                            "cancel_host_request_for_signal failed to settle host record for suppressed request"
+                        );
+                        std::process::abort();
+                    }
+                }
+            }
+            scheduling::TargetSignalCancel::InFlight => CancelAction::NudgeInFlight { control },
+            scheduling::TargetSignalCancel::Ignored => CancelAction::None,
+        }
+    });
+
+    match action {
+        CancelAction::SuppressReserved {
+            slice,
+            settled,
+            control,
+        } => {
+            if let Err(refusal) = control.cancel_before_service(slice, settled) {
+                tracing::error!(
+                    reason = ?refusal.reason,
+                    "cancel_before_service refused an already-suppressed reserved request"
+                );
+                std::process::abort();
+            }
+        }
+        CancelAction::NudgeInFlight { control } => {
+            control.nudge_for_host_request_cancel(key);
+        }
+        CancelAction::None => {}
+    }
+}
+
 static_assertions::assert_not_impl_any!(SettledHostCall: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(RestoredHostOwner<'static>: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(OwnerAcknowledged<'static>: Send, Sync, Clone, Copy);

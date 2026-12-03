@@ -932,6 +932,10 @@ pub enum MainJobTestProbe {
     /// Pin main's `ReturnMainJob` re-park (`finish_retained_parked_roots`) so
     /// `green_park_impl` hits `abort_main_job_repark!` cleanly (F6 / N1).
     FailRepark,
+    /// While executing on main (`ServicePhase::Serving`), call
+    /// `(thread-signal neovm--f8-target 'error '("during-serving"))` and then
+    /// complete normally with `FlagSet` (F8 in-flight `Serving` contract).
+    SignalTargetDuringServing { tag: u64 },
 }
 
 /// Closed reply to a [`MainJobRequest`] (S3b.3).

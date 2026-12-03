@@ -203,6 +203,20 @@ fn perform_test_probe(
             ctx.pin_main_repark_failure_for_test();
             MainJobTestReply::ReparkPinned
         }
+        MainJobTestProbe::SignalTargetDuringServing { tag } => {
+            let on_main_thread = !ctx.is_green_worker_owner();
+            let _ = ctx.eval_str("(thread-signal neovm--f8-target 'error '(\"during-serving\"))");
+            let prev = ctx
+                .eval_symbol("neovm--main-job-run-count")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0);
+            ctx.assign("neovm--main-job-run-count", Value::fixnum(prev + 1));
+            MainJobTestReply::FlagSet {
+                tag,
+                on_main_thread,
+            }
+        }
     }
 }
 

@@ -3701,13 +3701,45 @@ impl Control {
             .insert(ThreadKey::Main, OwnerLocation::Running);
     }
 
+    /// Whether `key` is currently tracked in `ServicePhase::Reserved` (queued,
+    /// not yet dispatched to main's executor).
+    pub(crate) fn is_service_reserved(&self, key: HostRequestKey) -> bool {
+        self.state()
+            .services
+            .get(&key)
+            .is_some_and(|metadata| metadata.phase == ServicePhase::Reserved)
+    }
+
+    /// After recording a `TargetSignal` cancellation on an already-dispatched
+    /// host request, wake main's native pump if the request is currently in a
+    /// pump-driven wait (`PendingNative` or pump `RealWait`), so
+    /// `MainNativePump::observe_controls` forwards cancellation to
+    /// `PendingNativeOperation::request_cancel`.
+    pub(crate) fn nudge_for_host_request_cancel(&self, key: HostRequestKey) {
+        let should_notify = {
+            let mut state = self.state();
+            let Some(metadata) = state.services.get(&key) else {
+                return;
+            };
+            match (metadata.kind, metadata.phase) {
+                (ServiceKind::NativeHost, ServicePhase::PendingNative | ServicePhase::RealWait) => {
+                    if !state.pending_acquires.contains(&NativeAcquire::Pump) {
+                        state.pending_acquires.push_back(NativeAcquire::Pump);
+                    }
+                    let _ = Self::coalesce_request_locked(&mut state);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if should_notify {
+            self.notify_select();
+        }
+    }
+
     /// Cancellation before dispatch must first commit a durable terminal
     /// result in the World registry. In-flight native service keeps its
     /// reserved return path until main has finished with the owned request.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
     pub(crate) fn cancel_before_service(
         &self,
         slice: ReservedServiceSlice,
@@ -3781,9 +3813,12 @@ impl Control {
             }
             CancelPlacement::OrdinaryCompletion => {}
         }
-        Self::check_invariants(&state);
         state.services.remove(&slice.key);
         state.pending_services.retain(|key| *key != slice.key);
+        Self::check_invariants(&state);
+        if matches!(placement, CancelPlacement::OrdinaryCompletion) && was_parked {
+            let _ = Self::coalesce_request_locked(&mut state);
+        }
         drop(state);
         self.notify_select();
         Ok(())
