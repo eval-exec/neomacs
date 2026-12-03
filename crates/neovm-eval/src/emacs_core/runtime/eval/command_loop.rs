@@ -3508,6 +3508,26 @@ impl Context {
         self.set_quit_flag_value(Value::T);
     }
 
+    /// GNU's `kbd_buffer_store_buffered_event` (`src/keyboard.c:3869-3871`)
+    /// `throw-on-input` side effect for a `QueueEvent`-class user signal
+    /// (`SIGUSR1`, or `SIGUSR2` when `debug-on-event` does not name it).
+    ///
+    /// Called only from `drain_pending_os_signals` when a queued user signal
+    /// remains pending and no `EnterDebugger` signal armed `quit-flag = t`:
+    /// `EnterDebugger` signals eat the event and signal `quit` instead, and
+    /// fatal termination signals (`SIGTERM`/`SIGHUP`/`SIGINT`) are already
+    /// handled before user signals.
+    #[doc(hidden)]
+    pub fn note_queued_user_signal_for_throw_on_input(&mut self) {
+        if self.unwind_cleanup_depth != 0 || !self.quit_flag.is_nil() {
+            return;
+        }
+        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        if !throw_on_input.is_nil() {
+            self.set_quit_flag_value(throw_on_input);
+        }
+    }
+
     #[inline(always)]
     #[doc(hidden)]
     pub fn quit_flag_value(&self) -> Value {
@@ -3833,9 +3853,7 @@ impl Context {
 
         self.try_service_leading_internal_frontend_events()?;
 
-        if self.has_pending_frontend_input_with_configured_filter()
-            || crate::emacs_core::eval::input_hooks::os_signal_pending()
-        {
+        if self.has_pending_frontend_input_with_configured_filter() {
             tracing::debug!(
                 target: "neomacs::throw_on_input",
                 ?throw_on_input,

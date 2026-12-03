@@ -2751,44 +2751,48 @@ impl Context {
         /// `on_poll` so `Context::trace_roots` traces Main's compiled
         /// `UserStackMap` roots on EVERY GC (both nested Lisp inside
         /// `maybe_quit_slow` and keeper-driven GCs during `green_yield`; `F1`).
+        ///
+        /// Holds an owned `Arc` to the anchor vector and removes by exact
+        /// address on drop so out-of-order drops or era teardown inside
+        /// `on_poll` never pop an unrelated frame or touch a replaced cache
+        /// (`N-b`).
         struct MainNativeAnchorRootGuard {
-            ctx: *mut Context,
-            pushed: bool,
+            anchors: Option<std::sync::Arc<std::sync::Mutex<Vec<usize>>>>,
+            anchor_addr: usize,
         }
         impl MainNativeAnchorRootGuard {
             /// # Safety
             ///
-            /// `ctx` must point to the live `Context` exclusively owned by Main
-            /// for the entire lifetime of the returned guard, and `anchor` must
-            /// stay pinned on the stack until the guard drops.
+            /// `anchor` must stay pinned on Main's stack until the returned
+            /// guard drops.
             #[inline]
-            unsafe fn push(ctx: *mut Context, anchor: *const NativeFrameAnchor) -> Self {
-                let mut pushed = false;
-                if !anchor.is_null() {
-                    // SAFETY: caller upholds exclusive live `ctx` and releases
-                    // the mutex guard immediately before returning.
-                    if let Some(cache) = unsafe { (*ctx).cached_nmjit_era.as_deref() } {
-                        cache
-                            .active_native_anchors
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(anchor as usize);
-                        pushed = true;
-                    }
+            unsafe fn push(
+                anchors: &std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+                anchor: *const NativeFrameAnchor,
+            ) -> Self {
+                if anchor.is_null() {
+                    return Self {
+                        anchors: None,
+                        anchor_addr: 0,
+                    };
                 }
-                Self { ctx, pushed }
+                let anchor_addr = anchor as usize;
+                anchors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(anchor_addr);
+                Self {
+                    anchors: Some(std::sync::Arc::clone(anchors)),
+                    anchor_addr,
+                }
             }
         }
         impl Drop for MainNativeAnchorRootGuard {
             fn drop(&mut self) {
-                if self.pushed {
-                    // SAFETY: `self.ctx` stays live until after `on_poll` returns.
-                    if let Some(cache) = unsafe { (*self.ctx).cached_nmjit_era.as_deref() } {
-                        cache
-                            .active_native_anchors
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .pop();
+                if let Some(anchors) = self.anchors.take() {
+                    let mut list = anchors.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(pos) = list.iter().rposition(|&addr| addr == self.anchor_addr) {
+                        list.remove(pos);
                     }
                 }
             }
@@ -2800,12 +2804,13 @@ impl Context {
         static ALWAYS_POLL_ONE: u64 = 1;
 
         // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
-        let (registry, waiter, turn_stats) = {
+        let (registry, waiter, turn_stats, active_native_anchors) = {
             let era_cache = self.cached_nmjit_era.as_deref()?;
             (
                 std::sync::Arc::clone(&era_cache.registry),
                 era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
                 std::sync::Arc::clone(&era_cache.turn_stats),
+                std::sync::Arc::clone(&era_cache.active_native_anchors),
             )
         };
         if !self.maybe_quit_hot_ok()
@@ -2844,6 +2849,7 @@ impl Context {
         let registry_ref = &*registry;
         let waiter_ref = waiter.as_deref();
         let turn_stats_ref = &*turn_stats;
+        let active_native_anchors_ref = &active_native_anchors;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
         let mut poll_flow: Option<Flow> = None;
         let mut local_poll_hits: u64 = 0;
@@ -2865,9 +2871,9 @@ impl Context {
             let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
                 return NmjitPollStatus::Deopt;
             };
-            // SAFETY: `ctx_ptr` is Main's exclusively owned `Context` and
-            // `anchor` remains pinned until after `_root_pin` drops.
-            let _root_pin = unsafe { MainNativeAnchorRootGuard::push(ctx_ptr, anchor) };
+            // SAFETY: `anchor` remains pinned until after `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
 
             // SAFETY: `on_poll` executes synchronously on Main while
             // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no

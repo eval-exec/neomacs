@@ -137,45 +137,193 @@ fn nmjit_oracle_closure_non_number_capture_signals_wrong_type() {
 
 /// F3 non-vacuous oracle parity row:
 /// Runs the EXACT same circular-list `while-no-input` form on both Neomacs
-/// (open live parallel era, compiled `nmjit` `listlen`) and attested GNU Emacs
-/// 31.1 (`NEOVM_ORACLE_MODE=verify|live`), with ZERO pre-queued input:
-/// 1. Warms and compiles `listlen` natively, snapshots `:nmjit-dispatches` and
-///    `:nmjit-poll-hits` BEFORE `while-no-input`.
-/// 2. Writes a ready-marker file and enters `(while-no-input (setq entered t)
-///    (funcall listlen c))` on a circular list `c` (`(setcdr c c)`).
-/// 3. Parent waits for the ready marker, sleeps 50ms, asserts the child is
-///    STILL RUNNING (`try_wait().is_none()` — proving the circular loop body
-///    is actively executing!), then delivers `SIGUSR1`.
-/// 4. Verifies BOTH GNU Emacs 31.1 and Neomacs break out promptly with exact
-///    `(t t)` (`entered = t`, `while-no-input` result = `t`), AND on Neomacs
-///    verifies `in_loop_dispatches >= 1` AND `in_loop_poll_hits >= 1`.
+/// Read user CPU ticks (`utime`, field 14 of `/proc/<pid>/stat`) on Linux so
+/// parent processes can wait for genuine child CPU execution inside a circular
+/// loop instead of relying on a wall-clock sleep (`N-c`).
+#[cfg(target_os = "linux")]
+fn child_utime_ticks(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    // Field 3 (`state`) is index 0 in `after_comm.split_whitespace()`, so
+    // field 14 (`utime`) is index 11.
+    after_comm.split_whitespace().nth(11)?.parse::<u64>().ok()
+}
+
+/// Wait until a live child process has made observable CPU progress after
+/// writing its ready marker (so it has genuinely entered `(funcall listlen c)`
+/// and is actively spinning in the compiled loop), proving it did not exit
+/// before signal delivery (`N-c`).
 #[cfg(unix)]
-#[test]
-fn nmjit_oracle_while_no_input_on_circular_list() {
-    use std::path::Path;
+fn wait_for_in_loop_progress(label: &str, child: &mut std::process::Child) {
+    use std::time::{Duration, Instant};
+
+    #[cfg(target_os = "linux")]
+    {
+        let pid = child.id();
+        let baseline = child_utime_ticks(pid);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            assert!(
+                child.try_wait().expect("try_wait before signal").is_none(),
+                "{label}: vacuous test failure — child exited BEFORE signal was delivered"
+            );
+            if let (Some(base), Some(now)) = (baseline, child_utime_ticks(pid))
+                && now.saturating_sub(base) >= 2
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        child.try_wait().expect("try_wait before signal").is_none(),
+        "{label}: vacuous test failure — child exited BEFORE signal was delivered"
+    );
+}
+
+/// Shared harness for live mid-loop OS signal delivery inside `while-no-input`
+/// over a circular list in pure `--batch` mode (NO `noninteractive` override —
+/// matches GNU Emacs 31.1 `src/emacs.c:3535`; `S1`, `S2`, `N-c`).
+#[cfg(unix)]
+fn run_live_signal_wni(
+    label: &str,
+    binary: &std::path::Path,
+    extra_envs: &[(&str, &str)],
+    sig: libc::c_int,
+    expect_nmjit_witness: bool,
+    form: &str,
+) -> String {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
+    let dir = tempfile::tempdir().expect("wni oracle tempdir");
+    let ready_path = dir.path().join("ready.txt");
+    let witness_path = dir.path().join("witness.txt");
+
+    let mut cmd = Command::new(binary);
+    cmd.arg("-Q")
+        .arg("--batch")
+        .arg("--eval")
+        .arg(form)
+        .env("NEOVM_WNI_READY", &ready_path)
+        .env("NEOVM_NMJIT_WITNESS", &witness_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in extra_envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd
+        .spawn()
+        .unwrap_or_else(|err| panic!("{label}: failed to spawn {}: {err}", binary.display()));
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !ready_path.exists() {
+        if let Some(status) = child.try_wait().expect("try_wait while waiting ready") {
+            let out = child.wait_with_output().expect("collect early-exit output");
+            panic!(
+                "{label}: exited early ({status}) before entering while-no-input loop; stdout={:?} stderr={:?}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{label}: timed out waiting for while-no-input ready marker"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Wait for measurable child CPU progress after the ready marker (never a
+    // bare wall-clock sleep) and prove the child is still spinning in the loop.
+    wait_for_in_loop_progress(label, &mut child);
+
+    let pid = child.id() as libc::pid_t;
+    // SAFETY: `pid` is our live child process not yet reaped.
+    let rc = unsafe { libc::kill(pid, sig) };
+    assert_eq!(rc, 0, "{label}: libc::kill({pid}, {sig}) failed");
+
+    let wait_deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if child.try_wait().expect("try_wait after signal").is_some() {
+            break;
+        }
+        if Instant::now() >= wait_deadline {
+            let _ = child.kill();
+            let out = child.wait_with_output().expect("collect timed-out output");
+            panic!(
+                "{label}: hung after mid-loop signal {sig} inside while-no-input; stdout={:?} stderr={:?}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let output = child.wait_with_output().expect("collect child output");
+    assert!(
+        output.status.success(),
+        "{label}: exited with {:?}; stdout={:?} stderr={:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    if expect_nmjit_witness {
+        let witness = std::fs::read_to_string(&witness_path).unwrap_or_else(|err| {
+            panic!(
+                "{label}: missing witness at {}: {err}",
+                witness_path.display()
+            )
+        });
+        let in_loop_dispatches: u64 = witness
+            .lines()
+            .find_map(|l| l.strip_prefix("in_loop_dispatches="))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{label}: malformed witness: {witness:?}"));
+        let in_loop_poll_hits: u64 = witness
+            .lines()
+            .find_map(|l| l.strip_prefix("in_loop_poll_hits="))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or_else(|| panic!("{label}: malformed witness: {witness:?}"));
+        assert!(
+            in_loop_dispatches >= 1,
+            "{label}: expected >= 1 nmjit dispatch INSIDE while-no-input body, got {in_loop_dispatches} (witness={witness:?})"
+        );
+        assert!(
+            in_loop_poll_hits >= 10,
+            "{label}: expected >= 10 nmjit safepoint poll hits INSIDE while-no-input body, got {in_loop_poll_hits} (witness={witness:?})"
+        );
+    }
+
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// F3 + S2 oracle parity row: live mid-loop `SIGUSR1` (`QueueEvent`-class
+/// signal, default `debug-on-event = 'sigusr2`) breaks out of `while-no-input`
+/// over a circular list in pure `--batch` mode (NO `noninteractive` override)
+/// on BOTH Neomacs (open live parallel era, compiled `nmjit` `listlen`) and
+/// attested GNU Emacs 31.1 (`NEOVM_ORACLE_MODE=verify|live`), returning
+/// `OK (t t nil nil)` (`entered = t`, `res = t`, `dbg-called = nil`,
+/// `debug-on-quit = nil`) with `in_loop_dispatches >= 1` and
+/// `in_loop_poll_hits >= 10`.
+#[cfg(unix)]
+#[test]
+fn nmjit_oracle_while_no_input_on_circular_list() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    fn run_live_sigusr1_wni(
-        label: &str,
-        binary: &Path,
-        extra_envs: &[(&str, &str)],
-        expect_nmjit_witness: bool,
-    ) -> String {
-        let dir = tempfile::tempdir().expect("wni oracle tempdir");
-        let ready_path = dir.path().join("ready.txt");
-        let witness_path = dir.path().join("witness.txt");
-
-        let form = format!(
-            r##"(progn
+    let form = format!(
+        r##"(progn
   {NMJIT_ERA_PRELUDE}
   (let* ((listlen (make-byte-code 257
                     (apply #'unibyte-string '(192 1 58 131 14 0 84 1 65 178 2 130 1 0 135))
                     [0] 4))
          (c (list 1))
          (entered nil)
+         (dbg-called nil)
          (before-disp 0)
          (before-polls 0))
     (setcdr c c)
@@ -186,12 +334,13 @@ fn nmjit_oracle_while_no_input_on_circular_list() {
       (let ((st (funcall 'neomacs-parallel-stats)))
         (setq before-disp (or (plist-get st :nmjit-dispatches) 0)
               before-polls (or (plist-get st :nmjit-poll-hits) 0))))
-    (let ((res (let ((noninteractive nil))
-                 (while-no-input
-                   (setq entered t)
-                   (with-temp-file (getenv "NEOVM_WNI_READY")
-                     (insert "ready\n"))
-                   (funcall listlen c)))))
+    (let* ((debugger (lambda (&rest _args) (setq dbg-called t)))
+           (res (condition-case nil
+                    (while-no-input
+                      (setq entered t)
+                      (write-region "1" nil (getenv "NEOVM_WNI_READY") nil 'silent)
+                      (funcall listlen c))
+                  (quit 'caught-quit))))
       (when (and (getenv "NEOVM_NMJIT_ERA") (fboundp 'neomacs-parallel-stats))
         (let* ((st (funcall 'neomacs-parallel-stats))
                (after-disp (or (plist-get st :nmjit-dispatches) 0))
@@ -200,131 +349,116 @@ fn nmjit_oracle_while_no_input_on_circular_list() {
             (insert (format "in_loop_dispatches=%s\nin_loop_poll_hits=%s\n"
                             (- after-disp before-disp)
                             (- after-polls before-polls))))))
-      (princ (format "OK %S\n" (list entered res))))))"##
-        );
-
-        let mut cmd = Command::new(binary);
-        cmd.arg("-Q")
-            .arg("--batch")
-            .arg("--eval")
-            .arg(&form)
-            .env("NEOVM_WNI_READY", &ready_path)
-            .env("NEOVM_NMJIT_WITNESS", &witness_path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (k, v) in extra_envs {
-            cmd.env(k, v);
-        }
-        let mut child = cmd
-            .spawn()
-            .unwrap_or_else(|err| panic!("{label}: failed to spawn {}: {err}", binary.display()));
-
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !ready_path.exists() {
-            if let Some(status) = child.try_wait().expect("try_wait while waiting ready") {
-                let out = child.wait_with_output().expect("collect early-exit output");
-                panic!(
-                    "{label}: exited early ({status}) before entering while-no-input loop; stdout={:?} stderr={:?}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr),
-                );
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{label}: timed out waiting for while-no-input ready marker"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
-        // Wait 50ms AFTER the ready marker was written inside `while-no-input`,
-        // then prove the child is STILL actively spinning inside the circular
-        // `listlen` loop before we send `SIGUSR1` (non-vacuous!).
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(
-            child.try_wait().expect("try_wait before SIGUSR1").is_none(),
-            "{label}: vacuous test failure — child exited BEFORE SIGUSR1 was delivered"
-        );
-
-        let pid = child.id() as libc::pid_t;
-        // SAFETY: `pid` is our live child process not yet reaped.
-        let rc = unsafe { libc::kill(pid, libc::SIGUSR1) };
-        assert_eq!(rc, 0, "{label}: libc::kill({pid}, SIGUSR1) failed");
-
-        let wait_deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            if child.try_wait().expect("try_wait after SIGUSR1").is_some() {
-                break;
-            }
-            if Instant::now() >= wait_deadline {
-                let _ = child.kill();
-                let out = child.wait_with_output().expect("collect timed-out output");
-                panic!(
-                    "{label}: hung after mid-loop SIGUSR1 inside while-no-input; stdout={:?} stderr={:?}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
-        let output = child.wait_with_output().expect("collect child output");
-        assert!(
-            output.status.success(),
-            "{label}: exited with {:?}; stdout={:?} stderr={:?}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-
-        if expect_nmjit_witness {
-            let witness = std::fs::read_to_string(&witness_path).unwrap_or_else(|err| {
-                panic!(
-                    "{label}: missing witness at {}: {err}",
-                    witness_path.display()
-                )
-            });
-            let in_loop_dispatches: u64 = witness
-                .lines()
-                .find_map(|l| l.strip_prefix("in_loop_dispatches="))
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{label}: malformed witness: {witness:?}"));
-            let in_loop_poll_hits: u64 = witness
-                .lines()
-                .find_map(|l| l.strip_prefix("in_loop_poll_hits="))
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{label}: malformed witness: {witness:?}"));
-            assert!(
-                in_loop_dispatches >= 1,
-                "{label}: expected >= 1 nmjit dispatch INSIDE while-no-input body, got {in_loop_dispatches} (witness={witness:?})"
-            );
-            assert!(
-                in_loop_poll_hits >= 1,
-                "{label}: expected >= 1 nmjit safepoint poll hit INSIDE while-no-input body, got {in_loop_poll_hits} (witness={witness:?})"
-            );
-        }
-
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    }
+      (princ (format "OK %S\n" (list entered res dbg-called debug-on-quit))))))"##
+    );
 
     let neo_bin = std::path::PathBuf::from(common::neomacs_binary_path());
-    let neo = run_live_sigusr1_wni(
-        "Neomacs(nmjit)",
+    let neo = run_live_signal_wni(
+        "Neomacs(nmjit,SIGUSR1)",
         &neo_bin,
         &[("NEOVM_THREADS", "green"), ("NEOVM_NMJIT_ERA", "1")],
+        libc::SIGUSR1,
         true,
+        &form,
     );
-    assert_eq!(neo, "OK (t t)");
+    assert_eq!(neo, "OK (t t nil nil)");
 
     if common::oracle_mode_runs_live_gnu() {
         let gnu_bin = common::oracle_emacs_path();
-        let gnu = run_live_sigusr1_wni("GNU Emacs 31.1", &gnu_bin, &[], false);
+        let gnu = run_live_signal_wni(
+            "GNU Emacs 31.1(SIGUSR1)",
+            &gnu_bin,
+            &[],
+            libc::SIGUSR1,
+            false,
+            &form,
+        );
         assert_eq!(
-            gnu, "OK (t t)",
+            gnu, "OK (t t nil nil)",
             "GNU 31.1 while-no-input + SIGUSR1 contract"
         );
         assert_eq!(
             neo, gnu,
             "Neomacs vs GNU 31.1 while-no-input + SIGUSR1 parity"
+        );
+    }
+}
+
+/// S1 oracle parity row: live mid-loop `SIGUSR2` (`EnterDebugger`-class signal
+/// under default `debug-on-event = 'sigusr2`, GNU `src/keyboard.c:8495-8510`)
+/// MUST arm the debugger and signal `quit` (eating the event — NEVER tripping
+/// `throw-on-input` to return `t`!), matching attested GNU Emacs 31.1 with
+/// exact `OK (t caught-quit t t)` on pure `--batch` (NO `noninteractive`
+/// override) and `in_loop_dispatches >= 1 && in_loop_poll_hits >= 10`.
+#[cfg(unix)]
+#[test]
+fn nmjit_oracle_while_no_input_sigusr2_arms_debugger_matching_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = format!(
+        r##"(progn
+  {NMJIT_ERA_PRELUDE}
+  (let* ((listlen (make-byte-code 257
+                    (apply #'unibyte-string '(192 1 58 131 14 0 84 1 65 178 2 130 1 0 135))
+                    [0] 4))
+         (c (list 1))
+         (entered nil)
+         (dbg-called nil)
+         (before-disp 0)
+         (before-polls 0))
+    (setcdr c c)
+    (funcall listlen (make-list 40000 'w))
+    (funcall listlen (make-list 50 'x))
+    (when (and (getenv "NEOVM_NMJIT_ERA") (fboundp 'neomacs-parallel-stats))
+      (let ((st (funcall 'neomacs-parallel-stats)))
+        (setq before-disp (or (plist-get st :nmjit-dispatches) 0)
+              before-polls (or (plist-get st :nmjit-poll-hits) 0))))
+    (let* ((debugger (lambda (&rest _args) (setq dbg-called t)))
+           (res (condition-case nil
+                    (while-no-input
+                      (setq entered t)
+                      (write-region "1" nil (getenv "NEOVM_WNI_READY") nil 'silent)
+                      (funcall listlen c))
+                  (quit 'caught-quit))))
+      (when (and (getenv "NEOVM_NMJIT_ERA") (fboundp 'neomacs-parallel-stats))
+        (let* ((st (funcall 'neomacs-parallel-stats))
+               (after-disp (or (plist-get st :nmjit-dispatches) 0))
+               (after-polls (or (plist-get st :nmjit-poll-hits) 0)))
+          (with-temp-file (getenv "NEOVM_NMJIT_WITNESS")
+            (insert (format "in_loop_dispatches=%s\nin_loop_poll_hits=%s\n"
+                            (- after-disp before-disp)
+                            (- after-polls before-polls))))))
+      (princ (format "OK %S\n" (list entered res dbg-called debug-on-quit))))))"##
+    );
+
+    let neo_bin = std::path::PathBuf::from(common::neomacs_binary_path());
+    let neo = run_live_signal_wni(
+        "Neomacs(nmjit,SIGUSR2)",
+        &neo_bin,
+        &[("NEOVM_THREADS", "green"), ("NEOVM_NMJIT_ERA", "1")],
+        libc::SIGUSR2,
+        true,
+        &form,
+    );
+    assert_eq!(neo, "OK (t caught-quit t t)");
+
+    if common::oracle_mode_runs_live_gnu() {
+        let gnu_bin = common::oracle_emacs_path();
+        let gnu = run_live_signal_wni(
+            "GNU Emacs 31.1(SIGUSR2)",
+            &gnu_bin,
+            &[],
+            libc::SIGUSR2,
+            false,
+            &form,
+        );
+        assert_eq!(
+            gnu, "OK (t caught-quit t t)",
+            "GNU 31.1 while-no-input + SIGUSR2 debug-on-event contract"
+        );
+        assert_eq!(
+            neo, gnu,
+            "Neomacs vs GNU 31.1 while-no-input + SIGUSR2 parity"
         );
     }
 }

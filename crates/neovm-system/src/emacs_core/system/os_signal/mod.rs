@@ -1558,6 +1558,9 @@ pub fn drain_pending_os_signals(
             }
         }
     }
+    if drain.armed_debugger == 0 && drain.left_pending > 0 {
+        eval.note_queued_user_signal_for_throw_on_input();
+    }
     Ok(drain)
 }
 

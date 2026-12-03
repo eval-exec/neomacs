@@ -1737,7 +1737,7 @@ impl Context {
                 registry: Arc::clone(&live_era.nmjit_registry),
                 ring_waiter: control.era_ring_waiter_handle(),
                 turn_stats: Arc::clone(&live_era.turn_stats),
-                active_native_anchors: std::sync::Mutex::new(Vec::new()),
+                active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
             }));
         }
 
@@ -1766,18 +1766,15 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn teardown_live_parallel_era(&mut self) {
-        // Drop cached `Arc` handles on `Context` BEFORE tearing down `live_era`
-        // so the era's `NmjitCodeRegistry` and `RingWaiter` drop cleanly with
-        // 0 B retained when the era closes.
-        #[cfg(feature = "jit")]
-        {
-            self.cached_nmjit_era = None;
-        }
         let Some(mut live_era) = self
             .green_runtime_ref()
             .as_ref()
             .and_then(|rt| rt.live_era.borrow_mut().take())
         else {
+            #[cfg(feature = "jit")]
+            {
+                self.cached_nmjit_era = None;
+            }
             self.reset_parallel_activation_on_teardown();
             return;
         };
@@ -1895,6 +1892,15 @@ impl Context {
         drop(era_world_handle);
 
         parked.resume_with_turn_right(self, solo_right);
+        // Drop cached `Arc` handles on `Context` AFTER `close_era` and
+        // `resume_with_turn_right` so any GC triggered during exit `SerialTurn`s
+        // while Main is parked still traces `active_native_anchors`, while still
+        // releasing the era's `NmjitCodeRegistry` and `RingWaiter` cleanly with
+        // 0 B retained on teardown (`N-b`).
+        #[cfg(feature = "jit")]
+        {
+            self.cached_nmjit_era = None;
+        }
         // Session-lifetime withdrawal contract (P2): `World::legacy_jit_withdrawn`
         // remains `true` after `teardown_live_parallel_era()` because
         // `live_era._withdrawn_legacy_jit` drops its one-way `ManuallyDrop`

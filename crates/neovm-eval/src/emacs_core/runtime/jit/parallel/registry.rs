@@ -464,9 +464,12 @@ impl NmjitCodeRegistry {
                 NmjitLoopSlotProbe::Compiled(ptr) => {
                     // SAFETY: `probe_nmjit_loop_slot` verified the seqlock
                     // `nmjit_loop_meta` matched `epoch` both before and after
-                    // reading `ptr`, proving `ptr` points to a pinned
-                    // `Box<NmjitLoopDispatch>` owned by `self.state.dispatch_handles`
-                    // (never freed until `self` is dropped at era teardown).
+                    // reading `ptr`, proving `ptr` points to a live pinned
+                    // `Box<NmjitLoopDispatch>` in `self.state.dispatch_handles`.
+                    // `reclaim_with_grace` frees retired handles only inside
+                    // `AllStopped` after retirement/eviction bumped
+                    // `dispatch_epoch` (and a running reader blocks
+                    // `AllStopped`), so `ptr` stays valid for this read.
                     let dispatch = unsafe { *(ptr as *const NmjitLoopDispatch) };
                     return Ok(Some(dispatch));
                 }

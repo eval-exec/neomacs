@@ -4118,7 +4118,7 @@ pub(crate) struct NmjitMainEraCache {
     /// safepoints (covering both `maybe_quit_slow` Lisp hooks and `green_yield`
     /// parks across arbitrary keeper stops). Walked by `Context::trace_roots`
     /// using the exact same `push_native_roots` scanner parallel owners use (`F1`).
-    pub(crate) active_native_anchors: std::sync::Mutex<Vec<usize>>,
+    pub(crate) active_native_anchors: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
 }
 #[cfg(feature = "jit")]
 static_assertions::assert_impl_all!(NmjitMainEraCache: Send, Sync);

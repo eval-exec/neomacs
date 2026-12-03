@@ -265,16 +265,21 @@ impl Context {
                         anchor_addr as *const crate::emacs_core::jit::parallel::NativeFrameAnchor;
                     // SAFETY: every anchor in `active_native_anchors` is pushed by
                     // `MainNativeAnchorRootGuard` in `run_nmjit_dispatch_on_main`
-                    // before any GC-capable call inside `on_poll` and popped
+                    // before any GC-capable call inside `on_poll` and removed
                     // before `nmjit_poll_slow_rust` unlinks `NativeFrameAnchor`.
-                    let _ = unsafe {
+                    if let Err(err) = unsafe {
                         crate::emacs_core::jit::parallel::push_native_roots(
                             anchor,
                             &era_cache.registry,
                             &mut live_ids,
                             &mut |_, val| visit(val),
                         )
-                    };
+                    } {
+                        eprintln!(
+                            "neomacs fatal: nmjit native root tracing failed during GC ({err:?}); aborting fail-closed"
+                        );
+                        std::process::abort();
+                    }
                 }
             }
         }

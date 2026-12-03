@@ -2018,6 +2018,106 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
     ctx.green_teardown();
 }
 
+/// S4 stack-map root regression row (RED-first with `push_native_roots` disabled):
+/// Main enters compiled `s31-listlen` over a 4096-cons list `s31-s4-head`.
+/// With `RingWaiter::RING_WAITER_BIT` armed, Main hits `on_poll -> green_yield()`
+/// at hop 256 (compiled `UserStackMap` cursor at `node_256`). While Main is
+/// parked inside the native frame, `green-driver` severs `node_0`
+/// (`(setcdr s31-s4-head nil)` + `(setq s31-s4-head nil)`) so NEITHER the global
+/// NOR `args[0]` in `Context::bc_buf` reaches `node_256..node_4095` — ONLY the
+/// compiled cursor in Main's `UserStackMap` slot reaches the 3840-cons tail!
+/// `green-driver` then triggers two full `(garbage-collect)` passes interleaved
+/// with 40,000 `(cons 'poison 'poison)` slot-reuse overwrites. With native root
+/// tracing enabled, the tail survives intact and Main returns exact `4096`; with
+/// native root tracing disabled, the swept cons slots are overwritten with
+/// `'poison` and `s31-listlen` truncates immediately (~257 != 4096).
+#[test]
+fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    // Warm and compile `s31-listlen` natively on Main BEFORE the test call.
+    assert_eq!(
+        eval_printed(&mut ctx, "(s31-listlen (make-list 100 'x))"),
+        "100"
+    );
+    let waiter = std::sync::Arc::clone(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .expect("cached nmjit era")
+            .ring_waiter
+            .as_ref()
+            .expect("live era ring_waiter"),
+    );
+
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (setq s31-s4-head (make-list 4096 'k))
+                 (setq s31-s4-cut-done nil)
+                 (setq s31-s4-driver
+                       (make-thread
+                         (lambda ()
+                           ;; Sever the head cell so NEITHER `s31-s4-head` NOR
+                           ;; `args[0]` in `Context::bc_buf` reaches the tail!
+                           (setcdr s31-s4-head nil)
+                           (setq s31-s4-head nil)
+                           ;; GC #1: ONLY Main's native `UserStackMap` cursor
+                           ;; reaches `node_256..node_4095`.
+                           (garbage-collect)
+                           ;; Force aggressive cons-slot reuse with non-cons
+                           ;; cdr `'poison` so any swept tail cell corrupts the
+                           ;; list immediately.
+                           (let ((i 0))
+                             (while (< i 20000)
+                               (cons 'poison 'poison)
+                               (setq i (1+ i))))
+                           ;; GC #2 + second poison pass.
+                           (garbage-collect)
+                           (let ((i 0))
+                             (while (< i 20000)
+                               (cons 'poison2 'poison2)
+                               (setq i (1+ i))))
+                           (setq s31-s4-cut-done t)
+                           'driver-ok)
+                         "s31-s4-green-driver"))
+                 t)"#,
+        ),
+        "t"
+    );
+
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    // Arm `RING_WAITER_BIT` so Main deterministically enters `on_poll ->
+    // green_yield()` at the VERY FIRST 256-hop safepoint inside `s31-listlen`.
+    waiter.set_for_test(true);
+    let main_res = eval_printed(&mut ctx, "(s31-listlen s31-s4-head)");
+    waiter.set_for_test(false);
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+    let driver_res = eval_printed(
+        &mut ctx,
+        "(list (thread-join s31-s4-driver) s31-s4-cut-done)",
+    );
+
+    assert_eq!(
+        driver_res, "(driver-ok t)",
+        "green-driver must have executed mid-loop and cut the list"
+    );
+    assert!(
+        after.nmjit_dispatches > before.nmjit_dispatches,
+        "s31-listlen must have dispatched through nmjit: before={before:?} after={after:?}"
+    );
+    assert!(
+        after.nmjit_poll_hits > before.nmjit_poll_hits,
+        "s31-listlen must have entered on_poll mid-loop: before={before:?} after={after:?}"
+    );
+    assert_eq!(
+        main_res, "4096",
+        "S4 violation: compiled cursor-only tail did not survive list cut + GC + cons slot reuse (got {main_res})"
+    );
+    ctx.green_teardown();
+}
+
 /// F1 Scenario B regression row (RED-first on `dc1d394a52`):
 /// Main runs compiled `s31-listlen` while `throw-on-input` is bound (forcing
 /// `on_poll -> maybe_quit_slow()` on every poll). A peer sets `(setq quit-flag
