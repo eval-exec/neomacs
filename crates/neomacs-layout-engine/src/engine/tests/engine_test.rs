@@ -5612,6 +5612,193 @@ fn layout_frame_rust_renders_face_inherited_from_text_category() {
     assert_ne!(face.underline_style, UnderlineStyle::None);
 }
 
+/// Guard row for PR #923 (`Skip text category capture when the property is absent`):
+/// When a buffer has 256 one-char `syntax-table` runs and `category` is
+/// `PropertyNamePresence::DefinitelyAbsent`, the absent-to-present transition
+/// after `(put-text-property 1 5 'category 'guard-cat)` MUST still invalidate
+/// both the retained layout matrix and the synchronous `Position` query cache
+/// via `props_modified_tick` (not via `CollectionReads`), matching a fresh
+/// layout that had the category property from the start.
+#[test]
+fn layout_and_position_query_invalidate_when_category_transitions_from_absent_to_present() {
+    use neovm_core::buffer::{LispCharPos1, text_props::PropertyNamePresence};
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let setup_context = |with_initial_category: bool| {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = eval
+            .buffer_manager()
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("pr923-category-guard", 640, 240, buf_id);
+        eval.frame_manager_mut()
+            .get_mut(frame_id)
+            .expect("frame")
+            .set_window_system(Some(Value::symbol("neo")));
+        assert!(eval.frame_manager_mut().select_frame(frame_id));
+        let win_id = eval
+            .frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .selected_window;
+        eval.eval_str(
+            r#"(progn
+                 (erase-buffer)
+                 (set (make-local-variable 'mode-line-format) nil)
+                 (insert (make-string 256 ?x) "\n")
+                 (let ((i 0))
+                   (while (< i 256)
+                     (put-text-property (+ i 1) (+ i 2) 'syntax-table
+                                        (if (= (% i 2) 0) '(2) '(1)))
+                     (setq i (+ i 1))))
+                 (put 'guard-cat 'face '(:height 200))
+                 (goto-char 1))"#,
+        )
+        .expect("setup 256 one-char syntax-table runs");
+        if with_initial_category {
+            eval.eval_str("(put-text-property 1 5 'category 'guard-cat)")
+                .expect("put initial category");
+        }
+        (eval, frame_id, win_id, buf_id)
+    };
+
+    let row0_height = |engine: &LayoutEngine, win_id: neovm_core::window::WindowId| -> f32 {
+        let state = engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("display state");
+        let entry = state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id.get() == win_id.0 as i64)
+            .expect("selected window matrix");
+        entry
+            .matrix
+            .rows
+            .iter()
+            .find(|row| row.enabled && row.role == GlyphRowRole::Text)
+            .expect("row 0")
+            .height_px
+    };
+
+    let pos_scope = WindowLayoutQueryScope::Position {
+        target: LispCharPos1::new(2),
+    };
+
+    // Incremental path: start with `category` DefinitelyAbsent.
+    let (mut eval, frame_id, win_id, buf_id) = setup_context(false);
+    assert_eq!(
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buffer")
+            .text_props_property_name_presence(Value::symbol("category")),
+        PropertyNamePresence::DefinitelyAbsent,
+        "precondition: category property must be DefinitelyAbsent before transition"
+    );
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    // Warm both the retained matrix and the Position query cache.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let before_height = row0_height(&engine, win_id);
+    let before_query = engine
+        .query_window_layout(&mut eval, frame_id, win_id, pos_scope)
+        .expect("warm Position query")
+        .into_geometry()
+        .expect("warm Position geometry");
+
+    // Prove both caches are warm and actively reusing when nothing changes.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let warm_stats = engine.last_layout_stats();
+    assert_eq!(
+        warm_stats.relaid_body_rows, 0,
+        "retained layout must reuse body rows on unchanged second pass: {warm_stats:?}"
+    );
+    assert!(
+        warm_stats.reused_rows > 0,
+        "retained layout must report reused rows on unchanged second pass: {warm_stats:?}"
+    );
+    let warm_query = engine
+        .query_window_layout(&mut eval, frame_id, win_id, pos_scope)
+        .expect("cached Position query")
+        .into_geometry()
+        .expect("cached Position geometry");
+    assert_eq!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "second Position query on unchanged buffer must hit the query cache"
+    );
+    assert_eq!(warm_query.rows[0].height, before_query.rows[0].height);
+
+    // Now add ONLY the `category` text property on 1..5.
+    eval.eval_str("(put-text-property 1 5 'category 'guard-cat)")
+        .expect("put category text property");
+    assert_ne!(
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buffer")
+            .text_props_property_name_presence(Value::symbol("category")),
+        PropertyNamePresence::DefinitelyAbsent,
+        "category property must no longer be DefinitelyAbsent after put-text-property"
+    );
+
+    // Lay out and query again: both retained layout and Position query must invalidate.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let after_stats = engine.last_layout_stats();
+    assert!(
+        after_stats.relaid_body_rows > 0,
+        "adding category text property must trigger body relayout: {after_stats:?}"
+    );
+    let after_height = row0_height(&engine, win_id);
+    assert!(
+        after_height > before_height,
+        "(:height 200) category face must increase row 0 height: before={before_height}, after={after_height}"
+    );
+
+    let after_query = engine
+        .query_window_layout(&mut eval, frame_id, win_id, pos_scope)
+        .expect("post-category Position query")
+        .into_geometry()
+        .expect("post-category Position geometry");
+    assert_ne!(
+        engine.query_body_cache_state,
+        QueryBodyCacheState::Reused,
+        "Position query cache must not reuse stale pre-category geometry"
+    );
+    let after_query_row0_height = after_query.rows[0].height;
+    let after_query_pos2 = after_query.point_for_buffer_pos(LispCharPos1::new(2));
+    drop(after_query);
+    drop(engine);
+    drop(eval);
+
+    // Reference path: fresh engine with `category` present from the start.
+    let (mut fresh_eval, fresh_frame_id, fresh_win_id, _) = setup_context(true);
+    let mut fresh_engine = crate::font::metrics::test_catalog::layout_engine();
+    fresh_engine.layout_frame_rust(&mut fresh_eval, fresh_frame_id);
+    let fresh_height = row0_height(&fresh_engine, fresh_win_id);
+    let fresh_query = fresh_engine
+        .query_window_layout(&mut fresh_eval, fresh_frame_id, fresh_win_id, pos_scope)
+        .expect("fresh Position query")
+        .into_geometry()
+        .expect("fresh Position geometry");
+
+    assert_eq!(
+        after_height, fresh_height,
+        "row 0 height after absent->present category transition must equal fresh layout"
+    );
+    assert_eq!(
+        after_query_row0_height, fresh_query.rows[0].height,
+        "Position query row 0 height must equal fresh layout"
+    );
+    assert_eq!(
+        after_query_pos2,
+        fresh_query.point_for_buffer_pos(LispCharPos1::new(2)),
+        "Position query answer for pos 2 must equal fresh layout"
+    );
+}
+
 #[test]
 fn layout_frame_rust_lays_out_simple_display_property() {
     let text = "abcXYZdef\n";

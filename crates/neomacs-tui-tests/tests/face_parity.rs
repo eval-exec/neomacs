@@ -447,3 +447,77 @@ fn eob_overlay_after_string_named_face_matches_gnu() {
 
     assert_pair_exact_display("EOB overlay after-string named face", &gnu, &neo);
 }
+
+/// Guard row for PR #923 (TUI twin): a buffer with 256 one-char `syntax-table`
+/// runs starts with `category` absent; adding `(put-text-property 1 5 'category
+/// 'guard-cat)` alone (where `'guard-cat` carries `'bold`) must invalidate the
+/// cached layout via `props_modified_tick` and bold cells 0..4 identically to GNU.
+#[test]
+fn absent_to_present_category_bold_face_matches_gnu() {
+    let (mut gnu, mut neo) = boot_pair("");
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        "(progn (switch-to-buffer (get-buffer-create \"cat-guard-tty\")) \
+         (erase-buffer) \
+         (setq-local mode-line-format nil) \
+         (insert (make-string 256 ?x) \"\\n\") \
+         (dotimes (i 256) \
+           (put-text-property (1+ i) (+ i 2) 'syntax-table \
+                              (if (zerop (% i 2)) '(2) '(1)))) \
+         (put 'guard-cat 'face 'bold) \
+         (goto-char (point-min)) \"CAT-GUARD-WARM\")",
+    );
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
+        grid.iter().any(|row| row.contains("xxxxxxxx"))
+            && grid.iter().any(|row| row.contains("CAT-GUARD-WARM"))
+    });
+    assert_pair_exact_display("category guard before transition", &gnu, &neo);
+    let text_row = gnu
+        .text_grid()
+        .iter()
+        .position(|row| row.contains("xxxxxxxx"))
+        .expect("buffer text row") as u16;
+    assert!(
+        !gnu.screen().cell(text_row, 0).expect("gnu cell 0").bold()
+            && !neo.screen().cell(text_row, 0).expect("neo cell 0").bold(),
+        "precondition: cell ({text_row},0) must not be bold before category is added"
+    );
+
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        "(progn (put-text-property 1 5 'category 'guard-cat) \"CAT-GUARD-APPLIED\")",
+    );
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
+        grid.iter().any(|row| row.contains("CAT-GUARD-APPLIED"))
+    });
+    assert_pair_exact_display(
+        "category guard after absent->present transition",
+        &gnu,
+        &neo,
+    );
+    for col in 0..4 {
+        assert!(
+            gnu.screen()
+                .cell(text_row, col)
+                .expect("gnu bold cell")
+                .bold(),
+            "GNU cell ({text_row},{col}) must be bold after category put-text-property"
+        );
+        assert!(
+            neo.screen()
+                .cell(text_row, col)
+                .expect("neo bold cell")
+                .bold(),
+            "Neomacs cell ({text_row},{col}) must be bold after category put-text-property"
+        );
+    }
+    assert!(
+        !gnu.screen().cell(text_row, 4).expect("gnu cell 4").bold()
+            && !neo.screen().cell(text_row, 4).expect("neo cell 4").bold(),
+        "cell ({text_row},4) outside 1..5 must remain unbold"
+    );
+}
