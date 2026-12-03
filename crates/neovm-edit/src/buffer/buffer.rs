@@ -1227,127 +1227,10 @@ pub fn lookup_buffer_slot_by_sym_id(sym_id: SymId) -> Option<&'static BufferSlot
 /// repaints any change (`src/xdisp.c:20535-20566`). Neomacs adds an
 /// aggressive optimization GNU lacks — it short-circuits redisplay on an
 /// unchanged `RedisplaySignature` — so to remain faithful it must mark
-/// redisplay dirty (the analogue of GNU's `bset_redisplay` /
-/// `windows_or_buffers_changed`) whenever one of these slots is written.
-///
-/// This is the per-buffer half of the display-affecting variable set
-/// consulted by the variable-set chokepoint. Names match the GNU Lisp
-/// names exactly. `enable-multibyte-characters` is deliberately excluded:
-/// it is set through a dedicated path (`set-buffer-multibyte`) that
-/// already nudges redisplay, and a plain `setq` of it is rejected by GNU.
-pub const DISPLAY_AFFECTING_BUFFER_SLOTS: &[&str] = &[
-    // Mode / header / tab lines — change the chrome rows.
-    "mode-line-format",
-    "header-line-format",
-    "tab-line-format",
-    // Text layout.
-    "tab-width",
-    "left-margin",
-    "ctl-arrow",
-    "truncate-lines",
-    "word-wrap",
-    "selective-display",
-    "selective-display-ellipses",
-    "buffer-display-table",
-    "line-spacing",
-    // NOTE: `fill-column` is `DEFVAR_PER_BUFFER` in GNU but is NOT read by
-    // `redisplay_window`/the iterator when laying out text — it only drives
-    // fill commands and `display-fill-column-indicator` (which reads it
-    // live). GNU does not repaint on a `fill-column` change, so it is
-    // excluded here to avoid spurious redisplays (e.g. enriched-mode sets it
-    // during HELLO-buffer setup; an extra redisplay then painted the mode
-    // line at a transient narrower width).
-    // Bidi reordering parameters.
-    "bidi-display-reordering",
-    "bidi-paragraph-direction",
-    "bidi-paragraph-start-re",
-    "bidi-paragraph-separate-re",
-    // Margins, fringes, scroll bars.
-    "left-margin-width",
-    "right-margin-width",
-    "left-fringe-width",
-    "right-fringe-width",
-    "fringes-outside-margins",
-    "scroll-bar-width",
-    "scroll-bar-height",
-    "vertical-scroll-bar",
-    "horizontal-scroll-bar",
-    "indicate-empty-lines",
-    "indicate-buffer-boundaries",
-    "fringe-indicator-alist",
-    "fringe-cursor-alist",
-    "scroll-up-aggressively",
-    "scroll-down-aggressively",
-    // Cursor appearance.
-    "cursor-type",
-    "cursor-in-non-selected-windows",
-    // Invisibility spec changes which text is shown.
-    "buffer-invisibility-spec",
-];
-
-/// The curated set of *global* (`DEFVAR_LISP`) variables that affect
-/// display and so must mark redisplay dirty when set, mirroring GNU.
-/// Unlike the per-buffer slots above these are not `struct buffer`
-/// fields; GNU reads them directly during layout. `redisplay_window`
-/// has no signature short-circuit so GNU needs no flag — but neomacs
-/// does. Kept conservative: only variables read by the layout/iterator
-/// path are listed, to avoid over-triggering redisplay.
-pub const DISPLAY_AFFECTING_GLOBAL_VARS: &[&str] = &[
-    // Layout/iterator inputs that change how currently-displayed text is laid
-    // out the moment they change.
-    "truncate-partial-width-windows",
-    "line-prefix",
-    "wrap-prefix",
-    "default-text-properties",
-    // Buffer-local face remapping (`face-remap-add-relative`, e.g. per-buffer
-    // background). Changing it re-realizes every face for the buffer's
-    // windows; without invalidation here a retained window keeps its stale
-    // cached faces, so the remap never takes effect and split windows can
-    // disagree (issue #142).
-    "face-remapping-alist",
-    "display-line-numbers",
-    "display-line-numbers-width",
-    "display-line-numbers-widen",
-    "display-fill-column-indicator",
-    "display-fill-column-indicator-column",
-    "display-fill-column-indicator-character",
-    "show-trailing-whitespace",
-    "indicate-empty-lines",
-    // Not `overlay-arrow-string` or `overlay-arrow-position`. GNU's bare
-    // redisplay keeps the old glyphs (`xdisp.c:17115-17127`, `:20557-20563`,
-    // `:20920-20931`, `:18135`): a marker move and a `setq` of a new marker
-    // both stay on "=>ta" until `force-window-update`. `body_redisplay` still
-    // escalates a forced update.
-    "ctl-arrow",
-    "glyphless-char-display",
-    "nobreak-char-display",
-    // The `*-format` and per-buffer-mirrored display names below are also
-    // settable as globals (the buffer default); marking on the default keeps
-    // windows reading that default in sync.
-    "mode-line-format",
-    "header-line-format",
-    "tab-line-format",
-    "tab-width",
-    "truncate-lines",
-    "word-wrap",
-    "bidi-display-reordering",
-    "bidi-paragraph-direction",
-    "fringe-indicator-alist",
-    "fringe-cursor-alist",
-    "cursor-in-non-selected-windows",
-    // NOTE: the `scroll-*`/`hscroll-*` variables (scroll-margin,
-    // scroll-conservatively, scroll-step, hscroll-margin, hscroll-step) are
-    // deliberately EXCLUDED. GNU does not repaint a window when they change —
-    // they only influence where the *next* scroll lands, not the layout of
-    // the text currently on screen. `blink-cursor-mode` and
-    // `void-text-area-pointer` are likewise excluded: the cursor blink is a
-    // timer-driven minor mode and the void-area pointer is a mouse-cursor
-    // shape, neither of which alters text layout.
-];
-
 /// `variable_affects_display` keyed by `SymId`, for the hot variable-set
-/// path. Resolves the symbol's name once into a dense `SymId -> bool`
-/// table so the chokepoint avoids a string hash on every assignment.
+/// path. Derived directly from [`neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars`]
+/// so there is one authoritative list shared with every layout reader.
+///
 /// The three chrome formats. GNU reaches these through the same
 /// `add-variable-watcher` list as the other display variables
 /// (lisp/frame.el:3752-3779), but their effect is narrower: changing one
@@ -1389,19 +1272,13 @@ pub fn variable_affects_display_by_sym_id(sym_id: SymId) -> bool {
     DISPLAY_VAR_BY_SYM
         .get_or_init(|| {
             let mut entries: Vec<bool> = Vec::new();
-            let mut mark = |name: &str| {
-                let id = intern(name);
-                let index = id.to_raw() as usize;
+            for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars()
+            {
+                let index = var.sym_id().to_raw() as usize;
                 if entries.len() <= index {
                     entries.resize(index + 1, false);
                 }
                 entries[index] = true;
-            };
-            for &name in DISPLAY_AFFECTING_BUFFER_SLOTS {
-                mark(name);
-            }
-            for &name in DISPLAY_AFFECTING_GLOBAL_VARS {
-                mark(name);
             }
             entries.into_boxed_slice()
         })

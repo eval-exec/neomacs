@@ -11109,6 +11109,47 @@ fn vm_a_setq_of_a_call_env_variable_escapes() {
     let debug_sym = intern("debug-on-next-call");
     let overrides_sym = intern(INTERNAL_COMPILER_FUNCTION_OVERRIDES);
 
+    // S3 (#18479): verify no `WindowLayoutVariable` display-invalidating symbol
+    // (including `char-property-alias-alist`, `standard-display-table`, and
+    // `nobreak-char-display`) carries `SymbolFlags::RUNTIME_PROJECTED_BIT`, and
+    // collect every untrapped `Plainval` display-invalidating variable so we
+    // can assert below that parallel symbol admission still admits all of them.
+    let plain_display_vars: Vec<_> = {
+        let probe = Context::new(crate::test_utils::unit_runtime());
+        let mut plain = Vec::new();
+        for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars() {
+            let sym = probe
+                .obarray()
+                .get_by_id(var.sym_id())
+                .unwrap_or_else(|| panic!("{} must exist in bootstrap obarray", var.name()));
+            assert!(
+                !sym.flags().runtime_projected(),
+                "{}: display-invalidating variable must use display_affecting, not RUNTIME_PROJECTED_BIT",
+                var.name()
+            );
+            assert!(
+                probe.obarray().is_display_affecting_id(var.sym_id()),
+                "{}: display-invalidating variable must carry display_affecting",
+                var.name()
+            );
+            if sym.redirect() == neovm_value::symbol::SymbolRedirect::Plainval
+                && sym.trapped_write() == neovm_value::symbol::SymbolTrappedWrite::Untrapped
+            {
+                plain.push(var);
+            }
+        }
+        plain
+    };
+    assert!(
+        plain_display_vars
+            .iter()
+            .any(|v| v.name() == "tab-stop-list")
+            && plain_display_vars
+                .iter()
+                .any(|v| v.name() == "neomacs-visual-cursors"),
+        "expected plain display-affecting variables to include tab-stop-list and neomacs-visual-cursors, got {plain_display_vars:?}"
+    );
+
     Context::with_test_mutator_era(|era| {
         // Positive control: an ordinary non-forwarded, non-projected plain
         // bootstrap symbol is admitted in the same era, so the three refusals
@@ -11128,6 +11169,18 @@ fn vm_a_setq_of_a_call_env_variable_escapes() {
                 result,
                 Err(RegistrationError::Publication),
                 "{name}: real SymbolBacking::classify must refuse every CallEnv variable"
+            );
+        }
+        // S3 (#18479): every untrapped Plainval display-affecting variable
+        // carries the dedicated `display_affecting` write-window byte instead
+        // of `SymbolFlags::RUNTIME_PROJECTED_BIT`, so parallel symbol admission
+        // still admits it unchanged.
+        for var in &plain_display_vars {
+            let result = era.admit_plain_symbol(var.sym_id());
+            assert!(
+                result.is_ok(),
+                "{}: plain display-affecting symbol must still be admitted by parallel symbol authority, got {result:?}",
+                var.name()
             );
         }
         finish(era);

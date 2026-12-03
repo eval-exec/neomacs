@@ -8100,8 +8100,9 @@ impl<'a> Vm<'a> {
                                 buf.set_slot_local_flag(slot, true);
                             }
                         }
-                        self.ctx
-                            .publish_runtime_binding_write_by_resolved_id(resolved, value);
+                        self.ctx.publish_buffer_local_binding_write_by_resolved_id(
+                            buf_id, resolved, value,
+                        );
                         return Ok(());
                     }
                 }
@@ -8156,8 +8157,19 @@ impl<'a> Vm<'a> {
             if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
                 buf.replace_local_var_alist(new_alist);
             }
-            self.ctx
-                .publish_runtime_binding_write_by_resolved_id(resolved, value);
+            if self
+                .ctx
+                .obarray
+                .get_by_id(resolved)
+                .and_then(|sym| sym.blv_cache_hit(buf_id))
+                .is_some_and(|hit| hit.found())
+            {
+                self.ctx
+                    .publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, value);
+            } else {
+                self.ctx
+                    .publish_runtime_binding_write_by_resolved_id(resolved, value);
+            }
             return Ok(());
         }
 

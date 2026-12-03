@@ -60,8 +60,8 @@ use super::jit_layout::{
     CONTEXT_CURRENT_BUFFER_RAW_OFFSET, CONTEXT_JIT_BIND_STACK_OFFSET, CONTEXT_SPECPDL_OFFSET,
     EntryTemplate, LISP_BOOL_FWD_VALUE_OFFSET, LISP_INT_FWD_VALUE_OFFSET,
     LISP_KBOARD_OBJ_FWD_VALUE_OFFSET, LISP_OBJ_FWD_VALUE_OFFSET, LISP_SYMBOL_FLAGS_OFFSET,
-    LISP_SYMBOL_VAL_OFFSET, LetLayout, SYMBOL_FLAGS_REDIRECT_MASK, VecOffsets,
-    blv_alist_epoch_addr, jit_bind_stack_vec_offsets, let_layout, specpdl_vec_offsets,
+    LISP_SYMBOL_VAL_OFFSET, LISP_SYMBOL_WRITE_WINDOW_OFFSET, LetLayout, SYMBOL_FLAGS_REDIRECT_MASK,
+    VecOffsets, blv_alist_epoch_addr, jit_bind_stack_vec_offsets, let_layout, specpdl_vec_offsets,
 };
 use super::lowering::{
     CondRoots, PendingDispatch, SlotRep, band_imm_p, emit_cond_residual_roots_post,
@@ -249,6 +249,10 @@ pub(crate) struct VarSite {
     projected: bool,
     /// A per-buffer slot's symbol (`lookup_buffer_slot_by_sym_id`).
     buffer_slot: bool,
+    /// Display-affecting variable (`variable_affects_display_by_sym_id`):
+    /// binds and unwinds must reach the general path to bump
+    /// `display_var_change_count`.
+    display_affecting: bool,
 }
 
 fn classify(sym: u32) -> Option<VarSite> {
@@ -302,6 +306,7 @@ fn classify(sym: u32) -> Option<VarSite> {
             shape,
             projected,
             buffer_slot: neovm_edit::buffer::buffer::lookup_buffer_slot_by_sym_id(id).is_some(),
+            display_affecting: neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(id),
         })
     })
 }
@@ -380,6 +385,9 @@ pub(crate) fn bind_site(sym: u32) -> Option<BindSite> {
     }
     let layout = spec_layout()?;
     let site = classify(sym)?;
+    if site.display_affecting {
+        return None;
+    }
     match site.shape {
         VarShape::Forwarded {
             kind: FwdKind::Kboard,
@@ -416,6 +424,9 @@ pub(crate) fn unbind_plan(pc: usize, n: u16) -> Option<UnbindPlan> {
     let mut sites = SmallVec::new();
     for sym in syms {
         let site = classify(sym?)?;
+        if site.display_affecting {
+            return None;
+        }
         match site.shape {
             VarShape::Forwarded { .. } if site.projected => return None,
             VarShape::Localized { .. } if !layout.local_default_share => return None,
@@ -793,7 +804,7 @@ fn redirect_is(fb: &mut FunctionBuilder, cell: ClifValue, redirect: SymbolRedire
 fn window_is(fb: &mut FunctionBuilder, cell: ClifValue, redirect: SymbolRedirect) -> ClifValue {
     let window = fb
         .ins()
-        .uload16(types::I64, trusted(), cell, LISP_SYMBOL_FLAGS_OFFSET as i32);
+        .uload32(trusted(), cell, LISP_SYMBOL_WRITE_WINDOW_OFFSET as i32);
     let bits = band_imm_p(fb, window, i64::from(SYMCELL_INLINE_WRITE_MASK));
     eq_imm(fb, bits, i64::from(symcell_inline_write_value(redirect)))
 }

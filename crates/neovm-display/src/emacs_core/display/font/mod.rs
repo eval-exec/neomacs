@@ -3645,10 +3645,20 @@ fn face_remapping_value_for_buffer(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
 ) -> Value {
-    // Buffer-local binding takes priority
+    let sym_id = neovm_value::intern::intern("face-remapping-alist");
+    // When an active Green owner holds a live `OwnerSlab` binding for
+    // `face-remapping-alist`, observe it directly; otherwise read canonical
+    // buffer-local/global storage so admitted Worlds without an active binding
+    // and unit fixtures without `make-local-variable` behave identically.
+    if let Some(owner_bound) = eval
+        .variables()
+        .owner_display_binding_in_buffer(Some(buffer), sym_id)
+    {
+        return owner_bound.unwrap_or(Value::NIL);
+    }
     buffer
-        .get_buffer_local("face-remapping-alist")
-        .or_else(|| eval.builtin_var_value_by_name("face-remapping-alist"))
+        .buffer_local_value_id(sym_id)
+        .or_else(|| eval.builtin_var_value(sym_id))
         .unwrap_or(Value::NIL)
 }
 

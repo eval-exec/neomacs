@@ -2351,7 +2351,7 @@ fn install_core_eval_symbols(obarray: &mut Obarray, reset_runtime_values: bool) 
     // Every symbol whose value cell this `Context` mirrors: the bind/unbind
     // fast tiers refuse them on `SymbolFlags::runtime_projected`, so a `let`
     // of one still republishes the cached copy (and `buffer-undo-list` still
-    // reaches its shared undo state).  A dump image decomposes the flags byte
+    // reaches its shared undo state). A dump image decomposes the flags byte
     // into named fields and does not carry this bit, so it is re-armed here,
     // on both the fresh and the image construction paths.
     for projected in [
@@ -2368,6 +2368,15 @@ fn install_core_eval_symbols(obarray: &mut Obarray, reset_runtime_values: bool) 
         ns_confirm_quit_symbol(),
     ] {
         obarray.mark_runtime_projected_id(projected);
+    }
+    // Every layout/display-invalidating variable (`WindowLayoutVariable`):
+    // armed on its dedicated `display_affecting` byte inside the 32-bit
+    // `SYMCELL_INLINE_WRITE_MASK` write window, so fast bind/unbind/write
+    // tiers refuse them with zero extra instructions for non-display
+    // variables while keeping `SymbolFlags::runtime_projected` (and parallel
+    // symbol admission's `host_projected` check) completely unchanged.
+    for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars() {
+        obarray.mark_display_affecting_id(var.sym_id());
     }
 
     let runtime_projection_mask = runtime_projection::runtime_projection_mask_for(&[
@@ -5251,6 +5260,45 @@ impl Context {
         self.mark_redisplay_dirty_if_display_var_resolved(resolved);
     }
 
+    /// Buffer-local counterpart of [`Self::publish_runtime_binding_write_by_resolved_id`]
+    /// when a write landed in `buffer`'s own local slot or BLV entry.
+    #[doc(hidden)]
+    pub fn publish_buffer_local_binding_write_by_resolved_id(
+        &mut self,
+        buffer: neovm_edit::buffer::BufferId,
+        resolved: SymId,
+        value: Value,
+    ) {
+        self.sync_cached_runtime_binding_by_id(resolved, value);
+        self.sync_keyboard_runtime_binding_by_id(resolved, value);
+        self.refresh_gc_runtime_settings_after_change_by_id(resolved);
+        self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer, resolved);
+    }
+
+    /// Whether a just-completed write to `resolved` with buffer `buf_id`
+    /// landed in `buf_id`'s own local storage (a `BufferObjFwd` slot or a
+    /// `Localized` BLV entry found in `buf_id`) rather than global/default storage.
+    pub(super) fn binding_write_was_buffer_local(
+        &self,
+        resolved: SymId,
+        buf_id: neovm_edit::buffer::BufferId,
+    ) -> bool {
+        use neovm_value::forward::ForwardSlot;
+        use neovm_value::symbol::ValueCell;
+
+        let Some(sym) = self.obarray.get_by_id(resolved) else {
+            return false;
+        };
+        match sym.value_cell() {
+            ValueCell::Forwarded(fwd) => matches!(
+                fwd.slot(),
+                ForwardSlot::BufferObj(buf_fwd) if buf_fwd.buffer_slot().is_some()
+            ),
+            ValueCell::Localized(_) => sym.blv_cache_hit(buf_id).is_some_and(|hit| hit.found()),
+            _ => false,
+        }
+    }
+
     /// GNU `set_internal`'s `SYMBOL_PLAINVAL` arm — `SET_SYMBOL_VAL` and
     /// return — for the one shape where neomacs' general write path would
     /// reach the same single store: an interned, plain, untrapped cell that
@@ -5846,7 +5894,10 @@ impl Context {
             {
                 buf.slots_mut()[offset] = value;
                 self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
-                self.mark_redisplay_dirty_if_display_var(sym_id);
+                let resolved =
+                    builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id)
+                        .unwrap_or(sym_id);
+                self.mark_buffer_redisplay_dirty_if_display_var_resolved(buf_id, resolved);
                 return;
             }
         }
@@ -5979,7 +6030,7 @@ impl Context {
                 .buffers
                 .set_buffer_local_property_by_sym_id(buffer_id, resolved, value);
             // Finding 6: `setq-local`/`set` on a display-affecting slot.
-            self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+            self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
             return Ok(());
         }
 
@@ -6016,7 +6067,7 @@ impl Context {
             None,
         );
         // Finding 6: a LOCALIZED display var set buffer-locally.
-        self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+        self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
         Ok(())
     }
 
@@ -6697,7 +6748,15 @@ pub(crate) fn set_runtime_binding_in_state(
     // callers route writes through this entry point. Mark redisplay dirty for
     // display-affecting vars so byte-compiled assignment repaints exactly like
     // the tree-walk interpreter.
-    ctx.mark_redisplay_dirty_if_display_var(sym_id);
+    let resolved =
+        builtins::resolve_variable_alias_id_in_obarray(&ctx.obarray, sym_id).unwrap_or(sym_id);
+    if let Some(buf_id) = locus
+        && ctx.binding_write_was_buffer_local(resolved, buf_id)
+    {
+        ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buf_id, resolved);
+    } else {
+        ctx.mark_redisplay_dirty_if_display_var_resolved(resolved);
+    }
     Ok(locus)
 }
 
@@ -7327,7 +7386,15 @@ impl Context {
                 )
             })
         };
-        self.publish_runtime_binding_write_by_id(sym_id, value);
+        let resolved =
+            builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id).unwrap_or(sym_id);
+        if let Some(buf_id) = locus
+            && self.binding_write_was_buffer_local(resolved, buf_id)
+        {
+            self.publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, value);
+        } else {
+            self.publish_runtime_binding_write_by_resolved_id(resolved, value);
+        }
         Ok(locus)
     }
 
@@ -7346,9 +7413,7 @@ impl Context {
                 obarray.makunbound_canonical(CanonicalAccess::STORAGE, sym_id)
             });
         }
-        self.sync_cached_runtime_binding_by_id(sym_id, Value::NIL);
-        self.sync_keyboard_runtime_binding_by_id(sym_id, Value::NIL);
-        self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
+        self.publish_runtime_binding_write_by_resolved_id(sym_id, Value::NIL);
     }
 
     /// Return whether an exact lexical or dynamic binding is active.

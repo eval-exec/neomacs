@@ -505,6 +505,13 @@ pub struct LispSymbol {
     /// flag/cell pair that never existed. Do not raise this flag without
     /// clearing the cell in the same writer.
     pub(super) function_unbound: bool,
+    /// Not a GNU field: this symbol governs cached display/layout state
+    /// (`WindowLayoutVariable::invalidates_display_cache`), so fast-path
+    /// inline/cached writes and `let` bind/unwind tiers must refuse it via
+    /// [`super::SYMCELL_INLINE_WRITE_MASK`] and route through the display-
+    /// invalidating path. Kept distinct from `SymbolFlags::RUNTIME_PROJECTED_BIT`
+    /// so parallel symbol admission (`host_projected`) is unaffected.
+    pub(super) display_affecting: bool,
 }
 
 /// Size of one obarray slot.
@@ -544,6 +551,7 @@ const _: () = {
     assert!(LISP_SYMBOL_FLAGS_OFFSET == 28);
     assert!(LISP_SYMBOL_INTERNED_GLOBAL_OFFSET == 29);
     assert!(offset_of!(LispSymbol, function_unbound) == 30);
+    assert!(offset_of!(LispSymbol, display_affecting) == 31);
     assert!(size_of::<CellWord>() == size_of::<AtomicUsize>());
     assert!(align_of::<CellWord>() == align_of::<AtomicUsize>());
     assert!(LISP_SYMBOL_VAL_OFFSET % align_of::<AtomicUsize>() == 0);
@@ -566,6 +574,7 @@ impl std::fmt::Debug for LispSymbol {
             .field("plist", &self.plist)
             .field("interned_global", &self.interned_global)
             .field("function_unbound", &self.function_unbound)
+            .field("display_affecting", &self.display_affecting)
             .finish()
     }
 }
@@ -596,6 +605,7 @@ impl LispSymbol {
             plist: self.plist.clone(),
             interned_global: self.interned_global,
             function_unbound: self.function_unbound,
+            display_affecting: self.display_affecting,
         }
     }
 }
@@ -731,6 +741,7 @@ impl LispSymbol {
             plist: AtomicTaggedValue::new(Value::NIL),
             interned_global: false,
             function_unbound: false,
+            display_affecting: false,
         }
     }
 
@@ -793,6 +804,7 @@ impl LispSymbol {
             plist: AtomicTaggedValue::new(Value::NIL),
             interned_global: false,
             function_unbound: false,
+            display_affecting: false,
         };
         store_construction_plist_head(&mut sym, plist);
         sym
@@ -853,6 +865,7 @@ impl LispSymbol {
         store_construction_plist_head(self, plist);
         self.interned_global = src.interned_global;
         self.function_unbound = src.function_unbound;
+        self.display_affecting = src.display_affecting;
         // Terminal Release: publishes the arm writes above to the GC scan's
         // Acquire load of `name`.
         self.name.store(published_name, Ordering::Release);
@@ -914,14 +927,25 @@ impl LispSymbol {
         self.flags.set_runtime_projected(v);
     }
 
-    /// The symbol's 16-bit write window: the flags byte with
-    /// `interned_global` above it, the two bytes at
-    /// [`LISP_SYMBOL_FLAGS_OFFSET`] that an inline or cached symbol-cell
-    /// write tests under `SYMCELL_INLINE_WRITE_MASK`.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn write_window(&self) -> u16 {
-        u16::from(self.flags.bits()) | (u16::from(self.interned_global) << 8)
+    pub fn display_affecting(&self) -> bool {
+        self.display_affecting
+    }
+
+    pub(super) fn set_display_affecting(&mut self, v: bool) {
+        self.display_affecting = v;
+    }
+
+    /// The symbol's 32-bit write window at [`LISP_SYMBOL_FLAGS_OFFSET`]:
+    /// `flags | (interned_global << 8) | (display_affecting << 24)` (with
+    /// `function_unbound` at byte 2 masked out by `SYMCELL_INLINE_WRITE_MASK`).
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn write_window(&self) -> u32 {
+        u32::from(self.flags.bits())
+            | (u32::from(self.interned_global) << 8)
+            | (u32::from(self.display_affecting) << 24)
     }
 
     #[inline]
@@ -1193,9 +1217,7 @@ impl<'a> CellWrite<'a> {
     /// which implies the `Plainval` tag), else `None`.
     #[inline(always)]
     pub(super) fn plain_untrapped_unprojected(&mut self) -> Option<PlainArm<'_, 'a>> {
-        self.sym
-            .flags
-            .is_plain_untrapped_unprojected()
+        (self.sym.flags.is_plain_untrapped_unprojected() && !self.sym.display_affecting)
             .then_some(PlainArm { write: self })
     }
 

@@ -509,8 +509,7 @@ pub(crate) fn defvaralias_impl(
     {
         let target = resolve_variable_alias_id_in_obarray(&ctx.obarray, old_symbol)?;
         ctx.store_variable(target, alias_value);
-        ctx.sync_cached_runtime_binding_by_id(target, alias_value);
-        ctx.refresh_gc_runtime_settings_after_change_by_id(target);
+        ctx.publish_runtime_binding_write_by_resolved_id(target, alias_value);
     }
     // GNU's fifth refusal, and it is deliberately down here: the specpdl scan
     // runs AFTER the value migration above and after the "Overwriting value"

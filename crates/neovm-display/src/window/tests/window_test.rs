@@ -22,17 +22,45 @@ mod point_rows_query_test;
 #[test]
 fn layout_variable_enum_covers_the_display_dirty_registry() {
     crate::test_utils::init_test_tracing();
-    use neovm_edit::buffer::buffer::{
-        DISPLAY_AFFECTING_BUFFER_SLOTS, DISPLAY_AFFECTING_GLOBAL_VARS,
-    };
+    use neovm_edit::buffer::buffer::variable_affects_display_by_sym_id;
+    use strum::VariantArray;
 
-    for name in DISPLAY_AFFECTING_BUFFER_SLOTS
-        .iter()
-        .chain(DISPLAY_AFFECTING_GLOBAL_VARS)
-    {
+    // Every `WindowLayoutVariable` read by layout must be explicitly classified
+    // by `invalidates_display_cache()`, and `variable_affects_display_by_sym_id`
+    // must match it 1-for-1 (single source of truth).
+    let eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    for &var in WindowLayoutVariable::VARIANTS {
+        let id = var.sym_id();
+        assert_eq!(
+            variable_affects_display_by_sym_id(id),
+            var.invalidates_display_cache(),
+            "WindowLayoutVariable::{var:?} ({:?}) must match variable_affects_display_by_sym_id",
+            var.name(),
+        );
+        assert_eq!(
+            eval.obarray().is_display_affecting_id(id),
+            var.invalidates_display_cache(),
+            "WindowLayoutVariable::{var:?} ({:?}) must match obarray display_affecting bit",
+            var.name(),
+        );
+        if var.invalidates_display_cache() {
+            assert!(
+                eval.runtime_binding_has_projection(id),
+                "display-invalidating WindowLayoutVariable::{var:?} must be in runtime_projection_mask",
+            );
+        }
+    }
+    // Pin the S1 layout-read variables that were previously missing from hand lists.
+    for var in [
+        WindowLayoutVariable::TabStopList,
+        WindowLayoutVariable::LargeHscrollThreshold,
+        WindowLayoutVariable::FillColumn,
+        WindowLayoutVariable::NeomacsVisualCursors,
+        WindowLayoutVariable::NeomacsCursorEffect,
+    ] {
         assert!(
-            name.parse::<WindowLayoutVariable>().is_ok(),
-            "display-affecting variable {name:?} must have a typed layout identity"
+            var.invalidates_display_cache(),
+            "WindowLayoutVariable::{var:?} is read by layout and must invalidate display caches",
         );
     }
 }

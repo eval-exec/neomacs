@@ -1114,6 +1114,39 @@ impl Context {
         }
     }
 
+    /// Buffer-local counterpart of [`Self::mark_redisplay_dirty_if_display_var_resolved`].
+    ///
+    /// Under GNU redisplay scoping (`gnu_redisplay_hooks_enabled()`), writing or
+    /// killing a buffer-local display variable in `buffer` (such as
+    /// `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
+    /// inside `kill-all-local-variables`, `lisp/font-core.el:174-183`) must
+    /// invalidate layout/query/composition caches only for `buffer` via
+    /// `mark_buffer_body_redisplay(buffer)` rather than bumping global
+    /// `display_var_change_count`, which would invalidate unrelated windows'
+    /// `RetainedWindowKey` and force them to re-evaluate their mode-lines.
+    #[doc(hidden)]
+    pub fn mark_buffer_redisplay_dirty_if_display_var_resolved(
+        &mut self,
+        buffer: BufferId,
+        resolved: SymId,
+    ) {
+        if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_redisplay();
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
+                if gnu_redisplay_hooks_enabled() {
+                    self.gnu_mark_buffer_chrome_cache(buffer);
+                } else {
+                    self.chrome_dirty.mark_all();
+                }
+            }
+            if gnu_redisplay_hooks_enabled() {
+                self.mark_buffer_body_redisplay(buffer);
+            } else {
+                self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn redisplay_with_force(&mut self, force: bool) -> Result<(), Flow> {
         self.redisplay_with_force_flow(force).map(|_| ())

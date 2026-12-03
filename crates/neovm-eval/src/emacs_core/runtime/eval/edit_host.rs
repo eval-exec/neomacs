@@ -653,6 +653,18 @@ pub(crate) fn reset_buffer_local_variables(
             buffers.clear_buffer_local_properties(buffer, obarray, kill_permanent)
         })
     };
+    // Clearing buffer-local slots / local_var_alist can restore defaults for
+    // display-affecting variables (word-wrap, face-remapping-alist, etc.) in
+    // `buffer`. Match GNU `reset_buffer_local_variables` /
+    // `Fkill_all_local_variables` (`src/buffer.c:1136-1245`, `3043-3048`):
+    // invalidate only `buffer`'s display/layout caches via buffer-scoped
+    // `mark_buffer_body_redisplay(buffer)` (every layout/query/composition
+    // cache keys on `body_redisplay_revision(window, buffer)`, and the caller
+    // marks `buffer`'s own mode-line via `gnu_mark_buffer_mode_line`). Do NOT
+    // bump global `display_var_change_count` or call global
+    // `invalidate_redisplay()`, either of which would wake unrelated windows'
+    // `RetainedWindowKey` and re-evaluate their mode-line `:eval` forms.
+    eval.mark_buffer_body_redisplay(buffer);
 }
 
 #[cfg(test)]

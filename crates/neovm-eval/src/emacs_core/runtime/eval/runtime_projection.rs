@@ -43,10 +43,8 @@ pub(super) fn runtime_projection_mask_for(core_mirrors: &[SymId]) -> Box<[u64]> 
     ]);
     ids.extend(GcSettingSyms::resolve().all());
     ids.extend(
-        neovm_edit::buffer::buffer::DISPLAY_AFFECTING_BUFFER_SLOTS
-            .iter()
-            .chain(neovm_edit::buffer::buffer::DISPLAY_AFFECTING_GLOBAL_VARS)
-            .map(|name| intern(name)),
+        neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars()
+            .map(|var| var.sym_id()),
     );
     let words = ids
         .iter()

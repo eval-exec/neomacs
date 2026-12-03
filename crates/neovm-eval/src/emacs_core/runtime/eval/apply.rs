@@ -2024,10 +2024,12 @@ impl Context {
                         .obarray
                         .store_plain_value_id(sym_id, old_value.as_plain());
                     debug_assert!(restored.is_ok(), "the cell left the plain arm unseen");
-                    self.sync_cached_runtime_binding_by_id(
-                        sym_id,
-                        old_value.get().unwrap_or(Value::NIL),
-                    );
+                    if self.runtime_binding_has_projection(sym_id) {
+                        self.publish_projected_binding_write(
+                            sym_id,
+                            old_value.get().unwrap_or(Value::NIL),
+                        );
+                    }
                 }
                 // A buffer-local binding whose buffer's BLV cache still holds
                 // it, and a buffer-local default: one cons store (P1.4 A4).

@@ -295,12 +295,26 @@ fn host_projected_variables_are_still_republished() {
             ev.max_depth, 4321,
             "{engine:?}: max-lisp-eval-depth republished"
         );
-        // A display variable marks redisplay. `glyphless-char-display` is a
-        // PLAIN cell (no flag excludes it), so only the projection test keeps
-        // this write on the publishing path.
+        // A display variable marks redisplay and carries the dedicated
+        // `display_affecting` byte inside `SYMCELL_INLINE_WRITE_MASK` so both
+        // `setq` and `let` bind/unwind refuse the untrapped fast tiers with
+        // zero extra instructions on non-display variables, without setting
+        // `SymbolFlags::runtime_projected` (preserving parallel admission).
+        assert!(
+            !ev.obarray
+                .is_plain_value_cell_id(intern("glyphless-char-display")),
+            "{engine:?}: display variable must carry display_affecting so fast tiers refuse it"
+        );
         assert!(
             ev.obarray
-                .is_plain_value_cell_id(intern("glyphless-char-display"))
+                .is_display_affecting_id(intern("glyphless-char-display")),
+            "{engine:?}: glyphless-char-display must be marked display_affecting"
+        );
+        assert!(
+            !ev.obarray
+                .get_by_id(intern("glyphless-char-display"))
+                .is_some_and(|sym| sym.flags().runtime_projected()),
+            "{engine:?}: plain display variable must not set runtime_projected"
         );
         let before = ev.display_var_change_count;
         assert_eq!(
@@ -347,4 +361,296 @@ fn host_projected_variables_are_still_republished() {
             "{name} must take the publishing path"
         );
     }
+}
+
+#[test]
+fn display_vars_are_marked_display_affecting_and_bump_epoch_on_every_transition() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+
+    // Every display-invalidating `WindowLayoutVariable` carries the dedicated
+    // `display_affecting` byte; an ordinary variable does not, keeping the
+    // `let` fast path free of extra checks while leaving `runtime_projected`
+    // (and parallel admission) untouched for plain display variables.
+    for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars() {
+        let id = var.sym_id();
+        let name = var.name();
+        assert!(
+            ev.obarray.is_display_affecting_id(id),
+            "display variable {name} must be marked display_affecting"
+        );
+        assert!(
+            !ev.obarray.is_plain_value_cell_id(id),
+            "display variable {name} must be refused by plain fast path"
+        );
+        assert!(
+            ev.runtime_binding_has_projection(id),
+            "display variable {name} must be in runtime_projection_mask"
+        );
+    }
+    for plain_display in [
+        "char-property-alias-alist",
+        "standard-display-table",
+        "nobreak-char-display",
+        "glyphless-char-display",
+    ] {
+        let id = intern(plain_display);
+        assert!(
+            !ev.obarray
+                .get_by_id(id)
+                .is_some_and(|sym| sym.flags().runtime_projected()),
+            "plain display variable {plain_display} must not set runtime_projected"
+        );
+    }
+    let ordinary = intern("neomacs--ordinary-non-display-var");
+    ev.obarray
+        .intern_member("neomacs--ordinary-non-display-var");
+    ev.set_variable("neomacs--ordinary-non-display-var", Value::fixnum(1));
+    assert!(
+        !ev.obarray.is_display_affecting_id(ordinary)
+            && !ev
+                .obarray
+                .get_by_id(ordinary)
+                .is_some_and(|sym| sym.flags().runtime_projected()),
+        "ordinary variable must stay unprojected and non-display on the fast path"
+    );
+    let before_ordinary = ev.display_var_change_count;
+    assert!(ev.specbind_plain_untrapped_fast(ordinary, Value::fixnum(2)));
+    assert_eq!(ev.display_var_change_count, before_ordinary);
+    ev.unbind_to(0);
+    assert_eq!(ev.display_var_change_count, before_ordinary);
+
+    // Helper: assert `specbind_resolved` bumps on bind AND `unbind_to` bumps on unwind.
+    let assert_let_bind_and_unwind_bump = |ev: &mut Context, sym_name: &str, val: Value| {
+        let id = intern(sym_name);
+        let depth = ev.specpdl.len();
+        let before_bind = ev.display_var_change_count;
+        ev.specbind_resolved(id, val).expect("specbind");
+        let after_bind = ev.display_var_change_count;
+        assert!(
+            after_bind > before_bind,
+            "{sym_name}: let bind must bump display_var_change_count ({before_bind} -> {after_bind})"
+        );
+        let _ = ev
+            .unbind_to_with_result(depth, Ok(Value::NIL))
+            .expect("unbind");
+        let after_unwind = ev.display_var_change_count;
+        assert!(
+            after_unwind > after_bind,
+            "{sym_name}: let unwind must bump display_var_change_count ({after_bind} -> {after_unwind})"
+        );
+    };
+
+    // 1. BufferObjFwd (default + buffer-local): truncate-lines, word-wrap, tab-width, line-spacing
+    assert_let_bind_and_unwind_bump(&mut ev, "truncate-lines", Value::T);
+    ev.eval_str("(set (make-local-variable 'truncate-lines) nil)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "truncate-lines", Value::T);
+    ev.eval_str("(set (make-local-variable 'word-wrap) t)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "word-wrap", Value::NIL);
+    ev.eval_str("(set (make-local-variable 'tab-width) 4)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "tab-width", Value::fixnum(16));
+    ev.eval_str("(set (make-local-variable 'line-spacing) nil)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "line-spacing", Value::fixnum(10));
+
+    // 2. Localized (default + buffer-local): face-remapping-alist, display-line-numbers
+    ev.eval_str("(set (make-local-variable 'face-remapping-alist) '((default :height 2.0)))")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "face-remapping-alist", Value::NIL);
+    ev.eval_str("(set (make-local-variable 'display-line-numbers) t)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "display-line-numbers", Value::NIL);
+
+    // 3. Plainval global + S1 layout-read variables:
+    // truncate-partial-width-windows, standard-display-table, tab-stop-list,
+    // large-hscroll-threshold, fill-column, neomacs-visual-cursors,
+    // neomacs-cursor-effect
+    ev.eval_str("(setq truncate-partial-width-windows 50)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "truncate-partial-width-windows", Value::NIL);
+    assert_let_bind_and_unwind_bump(&mut ev, "standard-display-table", Value::NIL);
+    assert_let_bind_and_unwind_bump(
+        &mut ev,
+        "tab-stop-list",
+        Value::list(vec![Value::fixnum(30)]),
+    );
+    assert_let_bind_and_unwind_bump(&mut ev, "large-hscroll-threshold", Value::fixnum(500));
+    assert_let_bind_and_unwind_bump(&mut ev, "fill-column", Value::fixnum(40));
+    assert_let_bind_and_unwind_bump(&mut ev, "neomacs-visual-cursors", Value::T);
+    assert_let_bind_and_unwind_bump(&mut ev, "neomacs-cursor-effect", Value::NIL);
+
+    // 3b. makunbound on a plain display variable must invalidate redisplay and
+    // bump display_var_change_count.
+    ev.eval_str("(setq tab-stop-list '(30))").unwrap();
+    let before_makunbound = (ev.redisplay_generation(), ev.display_var_change_count);
+    ev.eval_str("(makunbound 'tab-stop-list)").unwrap();
+    assert!(
+        ev.redisplay_generation() > before_makunbound.0
+            && ev.display_var_change_count > before_makunbound.1,
+        "makunbound on display variable tab-stop-list must invalidate redisplay and bump epoch"
+    );
+    ev.eval_str("(setq tab-stop-list nil)").unwrap();
+
+    // 3c. Compiled bytecode VM + native JIT `let` bind + unwind path
+    // (`Op::VarBind` + `Op::Unbind` -> `pop_simple_specpdl_suffix_compiled`
+    // and Cranelift JIT `lower_leaf` refusing inline bind/unbind for display
+    // variables).
+    {
+        use crate::emacs_core::bytecode::opcode::Op;
+        for (sym_name, val) in [
+            ("truncate-lines", Value::T),
+            ("face-remapping-alist", Value::NIL),
+            ("truncate-partial-width-windows", Value::NIL),
+            ("tab-stop-list", Value::list(vec![Value::fixnum(30)])),
+        ] {
+            let sym_val = Value::symbol(sym_name);
+            let ops = vec![
+                Op::Constant(0),
+                Op::VarBind(1),
+                Op::Constant(2),
+                Op::Unbind(1),
+                Op::Return,
+            ];
+            let constants = vec![val, sym_val, Value::fixnum(1)];
+            let mut f = ByteCodeFunction::new(LambdaParams {
+                required: Vec::new(),
+                optional: Vec::new(),
+                rest: None,
+            });
+            f.set_lexical(true);
+            f.set_ops(ops.clone());
+            f.set_constants(constants.clone().into());
+            f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+            let before_bc = ev.display_var_change_count;
+            let mut vm = Vm::from_context(&mut ev);
+            let res = vm.execute(&f, vec![]).expect("compiled let");
+            assert_eq!(res, Value::fixnum(1));
+            assert!(
+                ev.display_var_change_count >= before_bc + 2,
+                "bytecode VM let bind+unwind on {sym_name} must bump display_var_change_count twice ({before_bc} -> {})",
+                ev.display_var_change_count
+            );
+            #[cfg(feature = "jit")]
+            {
+                use crate::emacs_core::jit::compile::{NativeRun, lower_leaf};
+                if let Ok(leaf) = lower_leaf(&ops, &constants, 0) {
+                    let before_jit = ev.display_var_change_count;
+                    let ctx = &mut ev as *mut Context as *mut u8;
+                    // SAFETY: leaf takes 0 args on a live Context.
+                    let run = unsafe { leaf.call(ctx, &[]) };
+                    assert!(
+                        matches!(run, NativeRun::Ok(v) if v == Value::fixnum(1).bits()),
+                        "JIT let bind+unwind on {sym_name} returned {run:?}"
+                    );
+                    assert!(
+                        ev.display_var_change_count >= before_jit + 2,
+                        "JIT let bind+unwind on {sym_name} must bump display_var_change_count twice ({before_jit} -> {})",
+                        ev.display_var_change_count
+                    );
+                }
+            }
+        }
+    }
+
+    // 4. Variable alias targeting a display variable
+    ev.eval_str("(defvaralias 'neomacs--test-trunc-alias 'truncate-lines)")
+        .unwrap();
+    assert_let_bind_and_unwind_bump(&mut ev, "neomacs--test-trunc-alias", Value::T);
+
+    // 5. kill-local-variable (BufferObjFwd & Localized) and kill-all-local-variables
+    let before = ev.display_var_change_count;
+    ev.eval_str("(kill-local-variable 'truncate-lines)")
+        .unwrap();
+    assert!(
+        ev.display_var_change_count > before,
+        "kill-local-variable on BufferObjFwd display var must bump display_var_change_count"
+    );
+    let before = ev.display_var_change_count;
+    ev.eval_str("(kill-local-variable 'face-remapping-alist)")
+        .unwrap();
+    assert!(
+        ev.display_var_change_count > before,
+        "kill-local-variable on Localized display var must bump display_var_change_count"
+    );
+    {
+        let _gnu_policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
+        let other_buf = ev.edit.buffers.create_buffer("*kalv-other*");
+        let current_buf = ev.edit.buffers.current_buffer_id().expect("current buffer");
+        let probe_win = neovm_edit::emacs_core::display_metrics::WindowId(1);
+        // Under GNU redisplay scoping, buffer-local display-var writes (such as
+        // `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
+        // during `kill-all-local-variables`) must invalidate only the target
+        // buffer without bumping global `display_var_change_count`.
+        let before_current_body = ev.body_redisplay_revision(probe_win, current_buf);
+        let before_other_body = ev.body_redisplay_revision(probe_win, other_buf);
+        let before_display_var = ev.display_var_change_count;
+        ev.eval_str(
+            "(set (make-local-variable 'char-property-alias-alist) '((face font-lock-face)))",
+        )
+        .unwrap();
+        assert_ne!(
+            ev.body_redisplay_revision(probe_win, current_buf),
+            before_current_body,
+            "buffer-local char-property-alias-alist write must bump current buffer's body_redisplay_revision"
+        );
+        assert_eq!(
+            ev.body_redisplay_revision(probe_win, other_buf),
+            before_other_body,
+            "buffer-local char-property-alias-alist write must not disturb other buffers"
+        );
+        assert_eq!(
+            ev.display_var_change_count, before_display_var,
+            "buffer-local display-var write under GNU policy must not bump global display_var_change_count"
+        );
+
+        ev.eval_str("(set (make-local-variable 'word-wrap) t)")
+            .unwrap();
+        let before_current_body = ev.body_redisplay_revision(probe_win, current_buf);
+        let before_other_body = ev.body_redisplay_revision(probe_win, other_buf);
+        let before_display_var = ev.display_var_change_count;
+        ev.eval_str("(kill-all-local-variables)").unwrap();
+        assert_ne!(
+            ev.body_redisplay_revision(probe_win, current_buf),
+            before_current_body,
+            "kill-all-local-variables must bump buffer-scoped body_redisplay_revision for current buffer"
+        );
+        assert_eq!(
+            ev.body_redisplay_revision(probe_win, other_buf),
+            before_other_body,
+            "kill-all-local-variables must not disturb unrelated buffers' body_redisplay_revision"
+        );
+        assert_eq!(
+            ev.display_var_change_count, before_display_var,
+            "kill-all-local-variables must not bump global display_var_change_count (wakes other windows)"
+        );
+    }
+
+    // 6. Thread-switch suspend/resume of let-bound display variables (local + plain)
+    ev.eval_str("(set (make-local-variable 'truncate-lines) nil)")
+        .unwrap();
+    let depth = ev.specpdl.len();
+    ev.specbind_resolved(intern("truncate-lines"), Value::T)
+        .unwrap();
+    ev.specbind_resolved(intern("truncate-partial-width-windows"), Value::NIL)
+        .unwrap();
+    let before_suspend = ev.display_var_change_count;
+    let token = ev
+        .suspend_dynamic_bindings_for_thread_switch()
+        .expect("suspend");
+    let after_suspend = ev.display_var_change_count;
+    assert!(
+        after_suspend > before_suspend,
+        "thread-switch suspend of display vars must bump display_var_change_count"
+    );
+    ev.resume_dynamic_bindings_for_thread_switch(token)
+        .expect("resume");
+    let after_resume = ev.display_var_change_count;
+    assert!(
+        after_resume > after_suspend,
+        "thread-switch resume of display vars must bump display_var_change_count"
+    );
+    let _ = ev.unbind_to_with_result(depth, Ok(Value::NIL)).unwrap();
 }

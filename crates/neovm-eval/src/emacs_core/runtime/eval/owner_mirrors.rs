@@ -98,6 +98,24 @@ impl Context {
         }
         self.sync_gc_threshold_from_runtime_settings();
         self.point_owner_debugger();
+        self.bump_display_var_if_owner_binds_display_var();
+    }
+
+    /// Bump `display_var_change_count` when this owner holds any live
+    /// slab-resident binding of a display-affecting variable (e.g.
+    /// `face-remapping-alist`, `truncate-partial-width-windows`). Parking or
+    /// resuming such an owner changes the visible display-variable state while
+    /// leaving unrelated thread switches (which hold no display bindings) with
+    /// an unchanged epoch.
+    fn bump_display_var_if_owner_binds_display_var(&mut self) {
+        let has_display_binding = self.owner.slab().is_some_and(|slab| {
+            slab.live_records().any(|(_, record)| {
+                neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(record.sym)
+            })
+        });
+        if has_display_binding {
+            self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+        }
     }
 
     /// This owner leaves the baton: its bindings held in shared host
@@ -117,6 +135,7 @@ impl Context {
         self.lexenv_assq_cache.clear();
         self.lexenv_special_cache.clear();
         self.swap_host_bindings(HostBindingSwap::Out);
+        self.bump_display_var_if_owner_binds_display_var();
         ParkedOwner {
             generation: self.obarray.generation(),
             _thread_confined: std::marker::PhantomData,

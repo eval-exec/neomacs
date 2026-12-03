@@ -1,0 +1,298 @@
+;;; display-var-let-cache-oracle.el --- Attested GUI oracle for display-var cache freshness -*- lexical-binding: t -*-
+
+;; Verify that GUI layout-query caches (`vertical-motion`, `line-pixel-height`)
+;; never answer with stale rows across `let` bind, `let` unwind, `setq-local`,
+;; `kill-local-variable`, `kill-all-local-variables`, buffer switch, or thread
+;; switch for display-affecting variables (truncate-lines, word-wrap,
+;; face-remapping-alist, line-spacing, tab-width, truncate-partial-width-windows).
+
+(defun dv-fill-long-words ()
+  (erase-buffer)
+  (dotimes (_ 8)
+    (insert (mapconcat (lambda (c) (make-string 20 c)) "abcdefgh" " ") "\n")))
+
+(defun dv-vm-at-line3-col5 (fn)
+  (goto-char (point-min))
+  (forward-line 2)
+  (forward-char 5)
+  (let ((moved (funcall fn)))
+    (list moved (point))))
+
+(defun dv-vm-at-bob (fn)
+  (goto-char (point-min))
+  (let ((moved (funcall fn)))
+    (list moved (point))))
+
+(defun dv-run ()
+  (let ((out (or (getenv "NEOMACS_DV_CACHE_RESULT_FILE")
+                 (error "NEOMACS_DV_CACHE_RESULT_FILE not set")))
+        res)
+    (scroll-bar-mode -1)
+    (set-frame-size (selected-frame) 80 34)
+    (sit-for 0.05)
+
+    ;; 1. (a) truncate-lines (BufferObjFwd, local)
+    (let ((buf-a (get-buffer-create "*dv-a*")))
+      (switch-to-buffer buf-a)
+      (delete-other-windows)
+      (dv-fill-long-words)
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap t)
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'trunc-plain (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+      (push (cons 'trunc-let-t
+                  (dv-vm-at-line3-col5 (lambda () (let ((truncate-lines t)) (vertical-motion 3)))))
+            res)
+      (push (cons 'trunc-after-let (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+
+      ;; 2. (b) face-remapping-alist (Localized, local)
+      (setq-local face-remapping-alist '((default :height 2.0)))
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'remap-2x (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+      (push (cons 'remap-let-nil
+                  (dv-vm-at-line3-col5
+                   (lambda () (let ((face-remapping-alist nil)) (vertical-motion 3)))))
+            res)
+      (push (cons 'remap-after-let (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+      (setq-local face-remapping-alist nil)
+      (redisplay t)
+
+      ;; 3. word-wrap (BufferObjFwd, local) with words chosen so word-wrap t vs nil diverges
+      (erase-buffer)
+      (dotimes (_ 4)
+        (insert (make-string 50 ?a) " " (make-string 50 ?b) " " (make-string 50 ?c) "\n"))
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap t)
+      (goto-char (point-min))
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'ww-plain-t (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (push (cons 'ww-let-nil
+                  (dv-vm-at-bob (lambda () (let ((word-wrap nil)) (vertical-motion 2)))))
+            res)
+      (push (cons 'ww-after-let (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+
+      ;; 4. line-spacing (BufferObjFwd, local)
+      (erase-buffer)
+      (insert "short line\nsecond line\n")
+      (setq-local line-spacing nil)
+      (goto-char (point-min))
+      (redisplay t)
+      (redisplay t)
+      (let* ((h-plain (line-pixel-height))
+             (h-let (let ((line-spacing 10)) (line-pixel-height)))
+             (h-after (line-pixel-height)))
+        (push (list 'line-spacing h-plain (- h-let h-plain) (- h-after h-plain)) res))
+
+      ;; 5. tab-width (BufferObjFwd, local)
+      (erase-buffer)
+      (insert "a\tb\tc\td\te\tf\tg\th\ti\tj\tk\tl\tm\nsecond line\n")
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap nil)
+      (setq-local tab-width 4)
+      (goto-char (point-min))
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'tw-plain-4 (dv-vm-at-bob (lambda () (vertical-motion 1)))) res)
+      (push (cons 'tw-let-16
+                  (dv-vm-at-bob (lambda () (let ((tab-width 16)) (vertical-motion 1)))))
+            res)
+      (push (cons 'tw-after-let (dv-vm-at-bob (lambda () (vertical-motion 1)))) res)
+
+      ;; 6. truncate-partial-width-windows (Plainval global) on a split half-width window
+      (dv-fill-long-words)
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap nil)
+      (setq truncate-partial-width-windows 50)
+      (delete-other-windows)
+      (split-window-right)
+      (goto-char (point-min))
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'tpww-plain-50 (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (push (cons 'tpww-let-nil
+                  (dv-vm-at-bob
+                   (lambda () (let ((truncate-partial-width-windows nil)) (vertical-motion 2)))))
+            res)
+      (push (cons 'tpww-after-let-nil (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (setq truncate-partial-width-windows nil)
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'tpww-plain-nil (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (push (cons 'tpww-let-t
+                  (dv-vm-at-bob
+                   (lambda () (let ((truncate-partial-width-windows t)) (vertical-motion 2)))))
+            res)
+      (push (cons 'tpww-after-let-t (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (delete-other-windows)
+
+      ;; 7. kill-local-variable, kill-all-local-variables, and buffer switch
+      (dv-fill-long-words)
+      (setq-default truncate-lines nil)
+      (setq-local truncate-lines t)
+      (goto-char (point-min))
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'kill-local-before (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+      (kill-local-variable 'truncate-lines)
+      (push (cons 'kill-local-after (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+
+      (setq-local face-remapping-alist '((default :height 2.0)))
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (push (cons 'kalv-before (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+      (kill-all-local-variables)
+      (push (cons 'kalv-after (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+
+      (let ((buf-b (get-buffer-create "*dv-b*")))
+        (with-current-buffer buf-b
+          (dv-fill-long-words)
+          (setq-local truncate-lines t))
+        (setq-local truncate-lines nil)
+        (redisplay t)
+        (redisplay t)
+        (push (cons 'bufsw-a1 (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+        (set-window-buffer nil buf-b)
+        (set-buffer buf-b)
+        (push (cons 'bufsw-b (dv-vm-at-bob (lambda () (vertical-motion 2)))) res)
+        (set-window-buffer nil buf-a)
+        (set-buffer buf-a)
+        (push (cons 'bufsw-a2 (dv-vm-at-bob (lambda () (vertical-motion 2)))) res))
+
+      ;; 8. Thread switch: worker let-binds truncate-lines t, warms display cache
+      ;; with redisplay, and yields to main (which still sees truncate-lines nil).
+      (dv-fill-long-words)
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap t)
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (let ((worker-in nil)
+            (worker-after-yield nil)
+            (worker-ready nil)
+            (main-done nil)
+            (main-during nil))
+        (let ((thr (make-thread
+                    (lambda ()
+                      (with-current-buffer buf-a
+                        (let ((truncate-lines t))
+                          (goto-char (point-min))
+                          (forward-line 2)
+                          (forward-char 5)
+                          (redisplay t)
+                          (setq worker-in (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))
+                          (setq worker-ready t)
+                          (while (not main-done)
+                            (thread-yield))
+                          (setq worker-after-yield
+                                (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))))))))
+          (while (not worker-ready)
+            (thread-yield))
+          (setq main-during (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))
+          (setq main-done t)
+          (thread-join thr))
+        (let ((main-after (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))))
+          (push (list 'thread-switch worker-in main-during worker-after-yield main-after) res)))
+
+      ;; 8b. Thread switch with Localized display var (`face-remapping-alist`):
+      ;; worker binds face-remapping-alist 2.0, warms display cache, and yields
+      ;; to main (which still sees face-remapping-alist nil).
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap t)
+      (setq-local face-remapping-alist nil)
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (let ((worker-in nil)
+            (worker-after-yield nil)
+            (worker-ready nil)
+            (main-done nil)
+            (main-during nil))
+        (let ((thr (make-thread
+                    (lambda ()
+                      (with-current-buffer buf-a
+                        (let ((face-remapping-alist '((default :height 2.0))))
+                          (setq worker-in (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))
+                          (goto-char (point-min))
+                          (forward-line 2)
+                          (forward-char 5)
+                          (redisplay t)
+                          (setq worker-ready t)
+                          (while (not main-done)
+                            (thread-yield))
+                          (setq worker-after-yield
+                                (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))))))))
+          (while (not worker-ready)
+            (thread-yield))
+          (setq main-during (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))
+          (setq main-done t)
+          (thread-join thr))
+        (let ((main-after (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))))
+          (push (list 'thread-switch-remap worker-in main-during worker-after-yield main-after) res)))
+
+      ;; 9. Byte-compiled (and JIT-compiled under NEOVM_JIT_THRESHOLD=1) dynamic
+      ;; let bind + unwind paths, plus `makunbound` on a plain display variable.
+      (dv-fill-long-words)
+      (setq-local truncate-lines nil)
+      (setq-local word-wrap t)
+      (setq-local face-remapping-alist '((default :height 2.0)))
+      (goto-char (point-min))
+      (forward-line 2)
+      (forward-char 5)
+      (redisplay t)
+      (redisplay t)
+      (let ((bc-trunc (byte-compile (lambda () (let ((truncate-lines t)) (vertical-motion 3)))))
+            (bc-remap (byte-compile (lambda () (let ((face-remapping-alist nil)) (vertical-motion 3))))))
+        (push (cons 'bc-remap-let-nil (dv-vm-at-line3-col5 bc-remap)) res)
+        (push (cons 'bc-remap-after (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+        (setq-local face-remapping-alist nil)
+        (goto-char (point-min))
+        (forward-line 2)
+        (forward-char 5)
+        (redisplay t)
+        (redisplay t)
+        (push (cons 'bc-trunc-let-t (dv-vm-at-line3-col5 bc-trunc)) res)
+        (push (cons 'bc-trunc-after (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))) res)
+        ;; Repeat compiled call multiple times so JIT-on runs execute native code
+        ;; on both bind and unwind without leaking stale rows.
+        (let ((last-in nil)
+              (last-out nil))
+          (dotimes (_ 6)
+            (setq last-in (dv-vm-at-line3-col5 bc-trunc))
+            (setq last-out (dv-vm-at-line3-col5 (lambda () (vertical-motion 3)))))
+          (push (list 'bc-trunc-loop last-in last-out) res)))
+
+      ;; 10. `makunbound` on a plain display-affecting variable (`tab-stop-list`).
+      (let ((saved-tsl tab-stop-list))
+        (unwind-protect
+            (progn
+              (setq tab-stop-list '(30))
+              (redisplay t)
+              (makunbound 'tab-stop-list)
+              (push (list 'makunbound-tsl
+                          (boundp 'tab-stop-list)
+                          (dv-vm-at-line3-col5 (lambda () (vertical-motion 3))))
+                    res))
+          (setq tab-stop-list saved-tsl))))
+
+    (with-temp-file out
+      (prin1 (nreverse res) (current-buffer))
+      (insert "\nDV-CACHE-PASS\n"))
+    (kill-emacs 0)))
+
+(run-with-idle-timer 0.1 nil #'dv-run)

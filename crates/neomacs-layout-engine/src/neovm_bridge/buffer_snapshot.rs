@@ -886,15 +886,32 @@ pub(super) fn resolve_layout_vars(
     let slots = buffer.slot_values_snapshot();
     for var in LayoutVar::VARIANTS {
         let info = layout_var_info(*var);
+        let sym_id = var.sym_id();
         // The buffer's derived index preserves first-binding and unbound
         // semantics. Scanning every alist entry here also observes unrelated
         // binding conses: command-local writes such as deactivate-mark then
         // invalidate otherwise reusable query geometry.
-        let local = if let Some(slot) = info.slot {
-            Some(slots[slot.offset.index()])
-        } else {
-            buffer.buffer_local_value_id(var.sym_id())
-        };
+        //
+        // When a non-slot display-affecting variable is bound on an active
+        // Green owner (e.g. `face-remapping-alist` let-bound on a worker
+        // thread), the binding lives in that owner's `OwnerSlab`, not in
+        // `buffer.local_var_alist`. Check the slab only when the owner holds a
+        // live binding for that display variable so admitted Worlds with no
+        // active binding keep the exact same fast path and void-local
+        // precedence as non-admitted Worlds.
+        if let Some(slot) = info.slot {
+            vars[*var as usize] = Some(slots[slot.offset.index()]);
+            continue;
+        }
+        if let Some(vars_view) = variables
+            && let Some(owner_bound) =
+                vars_view.owner_display_binding_in_buffer(Some(buffer), sym_id)
+            && (info.captures_default || buffer.local_variable_binding_cell(sym_id).is_some())
+        {
+            vars[*var as usize] = owner_bound;
+            continue;
+        }
+        let local = buffer.buffer_local_value_id(sym_id);
         vars[*var as usize] = local.or_else(|| {
             if !info.captures_default {
                 return None;
@@ -902,7 +919,7 @@ pub(super) fn resolve_layout_vars(
             // The fallback is GNU's visible read with this buffer current,
             // not the default-only cell: a dynamic binding of a display
             // variable must reach the captured value (LD-1).
-            variables?.value_in_buffer(Some(buffer), var.sym_id())
+            variables?.value_in_buffer(Some(buffer), sym_id)
         });
     }
     vars

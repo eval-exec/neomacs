@@ -270,6 +270,51 @@ impl<'a> VariableView<'a> {
         owner_value_in_buffer(self.obarray, slab, buf, id)
     }
 
+    /// This owner's active `OwnerSlab` binding for a display-affecting
+    /// variable in BUF, if any.
+    ///
+    /// Returns `None` unless (1) a Green owner slab is active, (2) `id` is
+    /// marked `display_affecting` and thread-projected, AND (3) the running
+    /// owner actually holds a live binding slot for `id`'s active channel in
+    /// `buf`. Callers (`resolve_layout_vars`, `face_remapping_value_for_buffer`)
+    /// fall through to canonical buffer storage whenever this returns `None`,
+    /// preserving identical fast-path cost and void-local precedence between
+    /// admitted and non-admitted Worlds.
+    #[inline]
+    #[doc(hidden)]
+    pub fn owner_display_binding_in_buffer(
+        self,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+        id: SymId,
+    ) -> Option<Option<Value>> {
+        let slab = self.owner.slab()?;
+        if !self.obarray.is_display_affecting_id(id) {
+            return None;
+        }
+        let (base, projection) = projection_behind(self.obarray, id)?;
+        let channel = match (projection.arm(), buf) {
+            (CanonicalArm::Plain, _) | (_, None) => Channel::Default,
+            (CanonicalArm::Localized(_), Some(buffer)) => {
+                match buffer.local_variable_binding_cell(base) {
+                    Some(_) => Channel::BufferLocal(buffer.id()),
+                    None => Channel::Default,
+                }
+            }
+            (CanonicalArm::Forwarded(builtin), Some(buffer)) => {
+                match builtin.descriptor().as_buffer_obj_fwd() {
+                    Some(buf_fwd) if per_buffer_local(buffer, buf_fwd) => {
+                        Channel::BufferLocal(buffer.id())
+                    }
+                    _ => Channel::Default,
+                }
+            }
+        };
+        match slab.slot(projection.index(), channel) {
+            SlotState::Bound(binding) => Some(binding.bound()),
+            SlotState::NoBinding => None,
+        }
+    }
+
     /// [`Self::value_in_buffer`] by name.
     #[inline]
     pub fn value_in_buffer_by_name(
