@@ -654,6 +654,18 @@ fn vertical_motion_on_rows(
     else {
         return RowMotion::NeedsMoreRows;
     };
+    // At an interior after-string anchor, start where the source
+    // character resumes, after the inserted rows.
+    if request.origin < accessible.end_lisp() {
+        while rows[current_idx].end_source == DisplayRowEndSource::OverlayAfterString
+            && rows[current_idx].end_buffer_pos == Some(request.origin)
+        {
+            if current_idx + 1 == rows.len() {
+                return RowMotion::NeedsMoreRows;
+            }
+            current_idx += 1;
+        }
+    }
     // A before-string inserts rows before the source cursor; positive motion
     // begins where its buffer character resumes. Backwards motion still
     // counts every inserted physical row.
@@ -767,6 +779,16 @@ fn vertical_motion_on_rows(
         });
     }
     let mut target_idx = target_idx as usize;
+    if request.rows < 0 && request.origin < accessible.end_lisp() {
+        // Inserted-only rows at the origin have no new buffer landing.
+        while target_idx > 0
+            && rows[target_idx].end_source == DisplayRowEndSource::OverlayAfterString
+            && rows[target_idx].start_buffer_pos == Some(request.origin)
+            && rows[target_idx].end_buffer_pos == Some(request.origin)
+        {
+            target_idx -= 1;
+        }
+    }
     if request.rows > 0 {
         while target_idx + 1 < rows.len()
             && rows[target_idx].end_source.is_overlay_string()
