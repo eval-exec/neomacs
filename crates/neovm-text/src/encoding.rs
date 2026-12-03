@@ -1750,7 +1750,7 @@ use neovm_value::error::{EvalResult, signal};
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn known_coding_system(name: &str) -> bool {
-    crate::emacs_core::coding::CodingSystemManager::new().is_known_or_derived(name)
+    crate::emacs_core::coding::is_builtin_coding_system(name)
 }
 
 fn validate_coding_system(

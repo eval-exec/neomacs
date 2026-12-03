@@ -53,6 +53,124 @@ fn expect_integer_or_marker(val: &Value) -> Result<(), Flow> {
     }
 }
 
+/// Default coding-system membership, detached from every evaluator's mutable
+/// registry. Only owned names survive initialization: no `Value`, `SymId`,
+/// lookup cache, or reference to an owner's manager is retained here.
+struct BuiltinCodingCatalog {
+    names: FxHashSet<Box<str>>,
+}
+
+static_assertions::assert_impl_all!(BuiltinCodingCatalog: Send, Sync);
+
+/// A construction-local snapshot of the literal default definitions. Name
+/// atoms reached by an existing ID survive `unintern`; canonical name-to-ID
+/// membership does not. Resolve only these detached owned names below.
+struct BuiltinCodingDescriptors {
+    systems: FxHashMap<Box<str>, EolType>,
+    aliases: FxHashMap<Box<str>, Box<str>>,
+}
+
+static_assertions::assert_impl_all!(BuiltinCodingDescriptors: Send, Sync);
+
+impl BuiltinCodingDescriptors {
+    fn from_manager(manager: &CodingSystemManager) -> Self {
+        Self {
+            systems: manager
+                .systems
+                .iter()
+                .map(|(id, info)| (Box::<str>::from(resolve_sym(*id)), info.eol_type))
+                .collect(),
+            // `add_alias` can retain a new namesake target ID if another owner
+            // uninterns the target after registration. Its immutable spelling,
+            // not whether that ID occurs in `systems`, identifies the default
+            // definition. All default alias targets name direct systems.
+            aliases: manager
+                .aliases
+                .iter()
+                .map(|(alias, target)| {
+                    (
+                        Box::<str>::from(resolve_sym(*alias)),
+                        Box::<str>::from(resolve_sym(*target)),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn resolve(&self, name: &str) -> Option<(&str, EolType)> {
+        let entry = self.systems.get_key_value(name).or_else(|| {
+            let target = self.aliases.get(name)?;
+            self.systems.get_key_value(target.as_ref())
+        })?;
+        Some((entry.0.as_ref(), *entry.1))
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        let normalized = normalize_coding_name_for_lookup(name);
+        if self.resolve(normalized).is_some() {
+            return true;
+        }
+        let Some(eol) = EolType::from_suffix(normalized) else {
+            return false;
+        };
+        let Some((base, base_eol)) = self.resolve(strip_eol_suffix(normalized)) else {
+            return false;
+        };
+        if base_eol.specified_index().is_some() {
+            return false;
+        }
+        derive_coding_for_eol(base, eol.to_int()).is_some_and(|derived| {
+            self.resolve(&derived).is_some() && derived.ends_with(eol.suffix())
+        })
+    }
+}
+
+impl BuiltinCodingCatalog {
+    fn from_default_manager() -> Self {
+        let manager = CodingSystemManager::new();
+        Self::from_manager(&manager)
+    }
+
+    fn from_manager(manager: &CodingSystemManager) -> Self {
+        let descriptors = BuiltinCodingDescriptors::from_manager(manager);
+        let mut names = FxHashSet::default();
+        // `resolve_runtime_name` first accepts a declared system/alias. Its
+        // only other path removes one EOL suffix and requires the remainder
+        // to resolve directly. Enumerate exactly that finite candidate space,
+        // then use the same EOL policy over the detached snapshot to reject
+        // invalid derived names. Never consult canonical name-to-ID membership
+        // while deciding the process-wide answer.
+        for name in descriptors.systems.keys().chain(descriptors.aliases.keys()) {
+            for eol in [
+                EolType::Undecided,
+                EolType::Unix,
+                EolType::Dos,
+                EolType::Mac,
+            ] {
+                let candidate = format!("{name}{}", eol.suffix());
+                if descriptors.contains(&candidate) {
+                    names.insert(candidate.into_boxed_str());
+                }
+            }
+        }
+        Self { names }
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.names.contains(normalize_coding_name_for_lookup(name))
+    }
+}
+
+/// Whether the name belongs to the default catalog, including its aliases
+/// and valid EOL-derived names. Runtime definitions and properties remain
+/// authoritative in the current evaluator's separate `CodingSystemManager`.
+pub(crate) fn is_builtin_coding_system(name: &str) -> bool {
+    static CATALOG: std::sync::OnceLock<BuiltinCodingCatalog> = std::sync::OnceLock::new();
+    CATALOG
+        .get_or_init(BuiltinCodingCatalog::from_default_manager)
+        .contains(name)
+}
+
 fn is_known_or_derived_coding_system(mgr: &CodingSystemManager, name: &str) -> bool {
     resolve_runtime_name(mgr, name).is_some()
 }

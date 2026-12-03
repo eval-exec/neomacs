@@ -4,6 +4,148 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 use neovm_value::intern::{intern, resolve_sym};
 
+#[test]
+fn builtin_coding_catalog_ignores_canonical_symbol_identity_changes() {
+    let reference = mgr();
+    let mut detached = mgr();
+    detached.systems = std::mem::take(&mut detached.systems)
+        .into_iter()
+        .map(|(id, mut info)| {
+            let replacement = neovm_value::intern::make_uninterned_symbol(resolve_sym(id));
+            info.name = replacement;
+            (replacement, info)
+        })
+        .collect();
+    detached.aliases = std::mem::take(&mut detached.aliases)
+        .into_iter()
+        .map(|(alias, target)| {
+            (
+                neovm_value::intern::make_uninterned_symbol(resolve_sym(alias)),
+                neovm_value::intern::make_uninterned_symbol(resolve_sym(target)),
+            )
+        })
+        .collect();
+    // Model IDs retained before/after a concurrent unintern without removing
+    // global built-ins used by other tests. Alias target IDs deliberately do
+    // not equal the direct-system IDs, although their immutable names do.
+    assert!(!detached.is_known_or_derived("utf-8"));
+    assert!(!detached.is_known_or_derived("cp65001"));
+    let descriptors = BuiltinCodingDescriptors::from_manager(&detached);
+    assert!(
+        descriptors
+            .aliases
+            .values()
+            .all(|target| descriptors.systems.contains_key(target.as_ref()))
+    );
+    let catalog = BuiltinCodingCatalog::from_manager(&detached);
+    for name in reference.lisp_visible_names() {
+        for eol in [
+            EolType::Undecided,
+            EolType::Unix,
+            EolType::Dos,
+            EolType::Mac,
+        ] {
+            let candidate = format!("{name}{}", eol.suffix());
+            assert_eq!(
+                catalog.contains(&candidate),
+                reference.is_known_or_derived(&candidate),
+                "owned-name membership despite changed IDs for {candidate:?}",
+            );
+        }
+    }
+    assert!(catalog.contains("cp65001-mac"));
+}
+
+#[test]
+fn builtin_coding_catalog_matches_default_resolver_for_names_and_near_misses() {
+    let manager = mgr();
+    let mut candidates = FxHashSet::default();
+    for name in manager.lisp_visible_names() {
+        candidates.insert(name.to_owned());
+        candidates.insert(name.to_ascii_uppercase());
+        candidates.insert(format!(" {name}"));
+        candidates.insert(format!("{name} "));
+        candidates.insert(format!("{name}-unknown"));
+        for first in [EolType::Unix, EolType::Dos, EolType::Mac] {
+            let derived = format!("{name}{}", first.suffix());
+            candidates.insert(derived.clone());
+            for second in [EolType::Unix, EolType::Dos, EolType::Mac] {
+                candidates.insert(format!("{derived}{}", second.suffix()));
+            }
+        }
+    }
+    for name in [
+        "",
+        "nil",
+        "NIL",
+        "nil-unix",
+        "binary-unix",
+        "emacs-internal-dos",
+        "utf-8-unix-dos",
+        "utf-8\0",
+        "no-conversion-multibyte",
+        "perfboard-catalog-local-utf8",
+    ] {
+        candidates.insert(name.to_owned());
+    }
+    for name in candidates {
+        assert_eq!(
+            is_builtin_coding_system(&name),
+            manager.is_known_or_derived(&name),
+            "default-catalog membership for {name:?}",
+        );
+    }
+}
+
+#[test]
+fn builtin_coding_catalog_does_not_replace_runtime_registry_authority() {
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-utf8"));
+    let mut local = mgr();
+    local.register(CodingSystemInfo::new(
+        "perfboard-catalog-local-utf8",
+        "utf-8",
+        'U',
+        EolType::Undecided,
+    ));
+    local.add_alias(
+        "perfboard-catalog-local-alias",
+        "perfboard-catalog-local-utf8",
+    );
+    assert!(local.is_known_or_derived("perfboard-catalog-local-utf8"));
+    assert!(local.is_known_or_derived("perfboard-catalog-local-alias"));
+    assert_eq!(
+        local.coding_type_name("perfboard-catalog-local-alias"),
+        Some("utf-8"),
+    );
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-utf8"));
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-alias"));
+    assert!(!mgr().is_known_or_derived("perfboard-catalog-local-alias"));
+}
+
+#[test]
+fn builtin_coding_catalog_initializes_without_an_evaluator_on_a_new_thread() {
+    let answers = std::thread::spawn(|| {
+        // Invoke the exact initializer directly so other tests warming the
+        // process-wide OnceLock cannot turn this into a warm-lookup test.
+        let catalog = BuiltinCodingCatalog::from_default_manager();
+        ["utf-8", "cp65001-mac", "perfboard-catalog-local-utf8"].map(|name| catalog.contains(name))
+    })
+    .join()
+    .expect("owner-free catalog initializer thread completes");
+    assert_eq!(answers, [true, true, false]);
+}
+
+#[test]
+fn initialized_builtin_coding_catalog_lookup_needs_no_owner_on_another_thread() {
+    assert!(is_builtin_coding_system("utf-8"));
+    let answers = std::thread::spawn(|| {
+        ["utf-8", "cp65001-mac", "perfboard-catalog-local-utf8"].map(is_builtin_coding_system)
+    })
+    .join()
+    .expect("owned-name lookup thread completes");
+    assert_eq!(answers, [true, true, false]);
+}
+
 /// Invalid persisted policy values fall back to the built-in inherited policy.
 #[test]
 fn undecided_null_policy_invalid_storage_inherits_global() {
