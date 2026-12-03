@@ -1429,3 +1429,88 @@ fn tty_mode_suspend_emacs_applies_resize_before_resume_hook_like_gnu() {
     );
     assert_eq!(gnu_size, "(100 30 1)");
 }
+
+fn check_worker_make_terminal_frame_opens_second_tty(
+    program: &Path,
+    label: &str,
+    is_gnu: bool,
+) -> String {
+    let temp = tempfile::tempdir().expect("tempdir for S3b.3 3c worker open-tty test");
+    let result_path = temp.path().join("result.sexp");
+    let mut secondary = SecondaryPty::open();
+    let mut session = spawn_editor_with(program, label, is_gnu, None, &[]);
+    let expr = format!(
+        "(let* ((primary-frame (selected-frame)) \
+                (primary-term (frame-terminal primary-frame)) \
+                (worker (make-thread \
+                         (lambda () \
+                           (condition-case err \
+                               (let* ((f1 (make-terminal-frame \
+                                           '((tty . {path:?}) (tty-type . {term_type:?})))) \
+                                      (t1 (frame-terminal f1)) \
+                                      (f2 (make-terminal-frame \
+                                           '((tty . {path:?}) (tty-type . {term_type:?})))) \
+                                      (t2 (frame-terminal f2))) \
+                                 (send-string-to-terminal \"<S3B3-WORKER-TTY-OK>\" t1) \
+                                 (list 'ok \
+                                       (framep f1) \
+                                       (frame-live-p f1) \
+                                       (terminal-live-p t1) \
+                                       (not (eq t1 primary-term)) \
+                                       (equal (terminal-name t1) {path:?}) \
+                                       (equal (tty-type t1) {term_type:?}) \
+                                       (eq t1 t2) \
+                                       (frame-width f1) \
+                                       (frame-total-lines f1) \
+                                       t1)) \
+                             (error (list 'err err)))))) \
+                (res (thread-join worker))) \
+           (when (eq (car res) 'ok) \
+             (let ((t1 (car (last res)))) \
+               (select-frame primary-frame) \
+               (delete-terminal t1) \
+               (setq res (append (butlast res) \
+                                 (list (not (terminal-live-p t1)) \
+                                       (terminal-live-p primary-term)))))) \
+           (with-temp-file {out:?} \
+             (insert (prin1-to-string res))))",
+        path = secondary.path,
+        term_type = TERM_TYPE,
+        out = result_path.to_str().expect("UTF-8 result path"),
+    );
+    eval_expression_one(&mut session, &expr);
+    let recorded = wait_for_file(&result_path, Duration::from_secs(15));
+    if recorded.starts_with("(ok ") {
+        let output = secondary.wait_for(b"<S3B3-WORKER-TTY-OK>", Duration::from_secs(10));
+        assert!(
+            find_subslice(&output, b"<S3B3-WORKER-TTY-OK>").is_some(),
+            "{label}: secondary PTY never received marker written on worker-opened terminal"
+        );
+    }
+
+    session.send_keys("C-x C-c");
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(15)),
+        TuiProcessOutcome::Exited,
+        "{label}: did not exit cleanly after S3b.3 3c worker open-tty check"
+    );
+    recorded
+}
+
+/// S3b.3 §4 Row 3 (case 3c): a worker thread's `make-terminal-frame` opens a
+/// second TTY on main's restored Context and matches GNU Emacs.
+#[test]
+fn s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu() {
+    let gnu = neomacs_tui_tests::oracle::gnu_oracle_program();
+    let neo = neomacs_tui_tests::neomacs_binary();
+    let gnu_result = check_worker_make_terminal_frame_opens_second_tty(&gnu, "GNU", true);
+    let neo_result = check_worker_make_terminal_frame_opens_second_tty(&neo, "Neomacs", false);
+    assert!(
+        gnu_result.starts_with("(ok "),
+        "GNU oracle must open the second TTY from a worker thread, got: {gnu_result}"
+    );
+    assert_eq!(
+        neo_result, gnu_result,
+        "S3b.3 3c worker make-terminal-frame mismatch vs GNU"
+    );
+}

@@ -131,13 +131,16 @@ struct CellAssertionPin {
 /// After adding `jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu`
 /// (`EventOrProcessRouting`):
 /// `min_total = 1180, min_text_and_cells = 1004, text_and_face = 2, text_only = 174, blocked_chrome_divergence = 0`.
+/// After adding `tty_mode_strings.rs::s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1181, min_text_and_cells = 1004, text_and_face = 2, text_only = 175, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1180,
+        min_total: 1181,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 174,
+        text_only: 175,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1110,6 +1113,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "controlling_tty_second_ctrl_g_suspends_autosaves_and_continues",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "controlling-TTY double C-g SIGTSTP/SIGABRT/reset-strings lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_mode_strings.rs",
+        test: "s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "worker-thread secondary TTY open, raw PTY write, and delete-terminal lifecycle",
     },
     NonCellAllowance {
         file: "tests/tty_mode_strings.rs",

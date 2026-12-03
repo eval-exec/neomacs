@@ -703,10 +703,10 @@ fn a_workers_make_terminal_frame_on_the_selected_terminal_matches_mains() {
     assert_eq!(on_main(&mut ev, shape), main_shape);
 }
 
-/// Opening a new tty installs a native terminal host that main must own;
-/// a worker is refused explicitly and its draft frame is removed.
+/// When main has no `tty_frame_host_factory`, a worker's `OpenTty` MainJob
+/// receives the same unavailable error as main and rolls back its draft frame.
 #[test]
-fn a_workers_new_tty_open_is_refused_and_rolled_back() {
+fn a_workers_new_tty_open_without_factory_fails_and_rolls_back() {
     let host = RecordingDisplayHost::new();
     let mut ev = hosted_on(host);
     let frames = on_main(&mut ev, "(length (frame-list))");
@@ -715,9 +715,138 @@ fn a_workers_new_tty_open_is_refused_and_rolled_back() {
             &mut ev,
             "(make-terminal-frame '((tty . \"/dev/pts/neo-test\") (tty-type . \"xterm\")))"
         ),
-        "(err \"A new terminal must be opened by the main thread\")"
+        "(err \"TTY frame host unavailable\")"
     );
     assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+}
+
+/// S3b.3 case 3c: when main owns a `tty_frame_host_factory`, a hosted Green
+/// worker's `(make-terminal-frame '((tty . ...) (tty-type . ...)))` routes
+/// `MainJobRequest::OpenTty` to main's restored Context, opens and installs
+/// the native TTY host on main's OS thread, runs any deferred batch redisplay
+/// installer on main, publishes `tty-erase-char` on the worker without
+/// clobbering main's active `let` binding (F9), and reuses the existing
+/// terminal on a subsequent worker call for the same device.
+#[test]
+fn worker_make_terminal_frame_opens_new_tty_via_main_job() {
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MockTerminalHost;
+    impl TerminalHost for MockTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct MockFactory {
+        open_count: std::sync::Arc<AtomicUsize>,
+        deferred_runs: std::sync::Arc<AtomicUsize>,
+        opened_on_main: std::sync::Arc<AtomicUsize>,
+        main_thread_id: std::thread::ThreadId,
+        deferred_armed: bool,
+    }
+
+    impl TtyFrameHostFactory for MockFactory {
+        fn open_tty(
+            &mut self,
+            _request: TtyFrameOpenRequest,
+        ) -> Result<OpenedTtyFrameHost, String> {
+            self.open_count.fetch_add(1, Ordering::Relaxed);
+            if std::thread::current().id() == self.main_thread_id {
+                self.opened_on_main.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(96, 30).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x08,
+                Box::new(MockTerminalHost),
+            ))
+        }
+
+        fn take_deferred_redisplay(&mut self) -> Option<Box<dyn FnOnce(&mut Context)>> {
+            if !self.deferred_armed {
+                return None;
+            }
+            self.deferred_armed = false;
+            let runs = std::sync::Arc::clone(&self.deferred_runs);
+            let main_id = self.main_thread_id;
+            Some(Box::new(move |ctx| {
+                assert_eq!(std::thread::current().id(), main_id);
+                assert!(!ctx.is_hosted_green_worker());
+                runs.fetch_add(1, Ordering::Relaxed);
+            }))
+        }
+    }
+
+    let open_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let deferred_runs = std::sync::Arc::new(AtomicUsize::new(0));
+    let opened_on_main = std::sync::Arc::new(AtomicUsize::new(0));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    ev.set_tty_frame_host_factory(Box::new(MockFactory {
+        open_count: std::sync::Arc::clone(&open_count),
+        deferred_runs: std::sync::Arc::clone(&deferred_runs),
+        opened_on_main: std::sync::Arc::clone(&opened_on_main),
+        main_thread_id: std::thread::current().id(),
+        deferred_armed: true,
+    }));
+
+    // F9 dynamic-extent safety: even while main holds an active `let` binding
+    // of `tty-erase-char = 99` across `(thread-join w)`, the worker's OpenTty
+    // must leave main's dynamic binding at 99 while updating the global
+    // `tty-erase-char` to 8 (matching GNU `Vtty_erase_char` + thread switch).
+    let dynamic_check = on_main(
+        &mut ev,
+        "(let ((inside (let ((tty-erase-char 99))
+                         (let ((w (make-thread
+                                   (lambda ()
+                                     (setq s3b3-f1
+                                           (make-terminal-frame
+                                            '((tty . \"/dev/pts/neo-worker\")
+                                              (tty-type . \"xterm-256color\"))))
+                                     tty-erase-char))))
+                           (list (thread-join w) tty-erase-char)))))
+           (list inside tty-erase-char))",
+    );
+    assert_eq!(dynamic_check, "((8 99) 8)");
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(opened_on_main.load(Ordering::Relaxed), 1);
+    assert_eq!(deferred_runs.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep s3b3-f1) (frame-live-p s3b3-f1) \
+                   (terminal-name (frame-terminal s3b3-f1)) \
+                   (tty-type (frame-terminal s3b3-f1)) \
+                   tty-erase-char \
+                   (frame-text-cols s3b3-f1))"
+        ),
+        "(t t \"/dev/pts/neo-worker\" \"xterm-256color\" 8 96)"
+    );
+    // Opening a second frame on the same tty device from a worker reuses the
+    // already-open terminal (GNU get_named_terminal) without re-opening.
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(setq s3b3-f2 (make-terminal-frame '((tty . \"/dev/pts/neo-worker\") (tty-type . \"xterm-256color\"))))"
+        ),
+        "ok"
+    );
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(eq (frame-terminal s3b3-f1) (frame-terminal s3b3-f2))"
+        ),
+        "t"
+    );
 }
 
 /// GNU `src/xfns.c:2309-2390` (`x_set_name` / `x_set_title`):

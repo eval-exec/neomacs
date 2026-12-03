@@ -573,10 +573,6 @@ impl Context {
             .is_some_and(|seat| seat.active_main_job.is_some())
     }
 
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn run_within_main_job_guard<R>(
         &mut self,
         key: HostRequestKey,
@@ -1357,10 +1353,6 @@ impl Context {
     /// retired, so any `RootedMainJobResult` value can be read onto the
     /// worker's live stack without an unrooted window.
     #[cold]
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn green_main_job_with<T>(
         &mut self,
         request: crate::host_effect::contracts::MainJobRequest,

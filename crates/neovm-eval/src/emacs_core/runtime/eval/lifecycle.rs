@@ -265,6 +265,12 @@ pub struct TerminalHooks {
     install_owner_registry_handle: fn(&TerminalRegistryHandle),
     /// `None` is unregistered. The source shell refuses and does not call display.
     detach_registry: Option<TerminalRegistryDetach>,
+    /// S3b.3 case 3c: open and install a new TTY host on main's restored Context.
+    open_tty_main_job: fn(
+        &mut Context,
+        super::protocol::tty_host::TtyFrameOpenRequest,
+    )
+        -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String>,
 }
 
 impl TerminalHooks {
@@ -288,6 +294,13 @@ impl TerminalHooks {
         install_registry_handle: fn(&TerminalRegistryHandle),
         install_owner_registry_handle: fn(&TerminalRegistryHandle),
         detach_registry: Option<TerminalRegistryDetach>,
+        open_tty_main_job: fn(
+            &mut Context,
+            super::protocol::tty_host::TtyFrameOpenRequest,
+        ) -> Result<
+            crate::host_effect::contracts::OpenTtyMainJobOutcome,
+            String,
+        >,
     ) -> Self {
         Self {
             handle_value,
@@ -307,6 +320,7 @@ impl TerminalHooks {
             install_registry_handle,
             install_owner_registry_handle,
             detach_registry,
+            open_tty_main_job,
         }
     }
 }
@@ -748,6 +762,16 @@ impl TerminalHooks {
     #[doc(hidden)]
     pub fn detach_registry(&self) -> Option<TerminalRegistryDetach> {
         self.detach_registry
+    }
+
+    #[doc(hidden)]
+    pub fn open_tty_main_job(
+        &self,
+    ) -> fn(
+        &mut Context,
+        super::protocol::tty_host::TtyFrameOpenRequest,
+    ) -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
+        self.open_tty_main_job
     }
 }
 
@@ -1446,6 +1470,14 @@ pub fn install_terminal_registry_handle(handle: &TerminalRegistryHandle) {
 /// Install HANDLE as the owner terminal Lisp registry (no id snapshot).
 pub fn install_owner_terminal_registry_handle(handle: &TerminalRegistryHandle) {
     (lifecycle_hooks().terminal().install_owner_registry_handle())(handle)
+}
+
+/// S3b.3 case 3c: open and install a new TTY host on main's restored Context.
+pub(crate) fn open_tty_main_job(
+    ctx: &mut Context,
+    request: super::protocol::tty_host::TtyFrameOpenRequest,
+) -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
+    (lifecycle_hooks().terminal().open_tty_main_job())(ctx, request)
 }
 
 /// Park the face-attribute registry handle on a green carrier park.

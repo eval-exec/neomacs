@@ -895,10 +895,38 @@ pub enum XwidgetHostReply {
 /// and has one fixed main-side executor function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainJobRequest {
+    /// S3b.3 case 3c: open a new TTY terminal host on main with its restored
+    /// Context, install the terminal into the World-carried terminal manager,
+    /// and run any deferred batch redisplay installer.
+    OpenTty {
+        terminal_id: u64,
+        frame_id: u64,
+        device: String,
+        terminal_type: String,
+    },
     /// Test-only job for S3b.3 mechanism rows (4-8); never compiled into
     /// production binaries.
     #[cfg(any(test, feature = "test-support"))]
     TestProbe(MainJobTestProbe),
+}
+
+/// Outcome of [`MainJobRequest::OpenTty`] on main's restored Context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenTtyMainJobOutcome {
+    /// Opened and installed a new TTY host on `terminal_id`.
+    ///
+    /// Carries `erase_char` back so the requesting thread publishes
+    /// `tty-erase-char` in its own dynamic binding environment (F9: never
+    /// mutates main's active `let` bindings while serving a worker's job).
+    Opened {
+        columns: u32,
+        rows: u32,
+        erase_char: u8,
+    },
+    /// Main's terminal manager already had an active termcap terminal for
+    /// `device` (GNU `get_named_terminal`); caller should discard its unused
+    /// draft frame and create a frame on `terminal_id` instead.
+    ExistingTerminal { terminal_id: u64 },
 }
 
 /// Test-only probe requests for S3b.3 Step 1 mechanism verification.
@@ -941,6 +969,7 @@ pub enum MainJobTestProbe {
 /// Closed reply to a [`MainJobRequest`] (S3b.3).
 #[derive(Debug, PartialEq, Eq)]
 pub enum MainJobReply {
+    OpenTty(Result<OpenTtyMainJobOutcome, String>),
     #[cfg(any(test, feature = "test-support"))]
     TestProbe(MainJobTestReply),
 }

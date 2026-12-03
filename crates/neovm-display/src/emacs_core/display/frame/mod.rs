@@ -1631,6 +1631,52 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
     Ok(Value::NIL)
 }
 
+/// S3b.3 case 3c: open a new TTY host on main's restored Context, install the
+/// opened terminal into the World-carried terminal manager, and run any
+/// deferred batch redisplay installer.
+///
+/// Leaves main's dynamic bindings untouched (F9): returns `erase_char` in
+/// `OpenTtyMainJobOutcome::Opened` so the requesting thread publishes
+/// `tty-erase-char` on its own Context.
+#[doc(hidden)]
+pub fn open_tty_main_job_on_main(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    request: super::terminal::pure::TtyFrameOpenRequest,
+) -> Result<neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome, String> {
+    if let Some(terminal_id) =
+        super::terminal::pure::active_tty_terminal_id_by_name(request.device())
+    {
+        return Ok(
+            neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
+                terminal_id,
+            },
+        );
+    }
+    let opened = match eval.tty_frame_host_factory.as_mut() {
+        Some(factory) => factory.open_tty(request.clone())?,
+        None => return Err("TTY frame host unavailable".to_string()),
+    };
+    let erase_char = opened.erase_char();
+    let size = super::terminal::pure::install_opened_tty(&request, opened);
+    // The host is open. Arm batch redisplay only now: doing it at startup
+    // built the display runtime (and its font database) for every batch
+    // process, including ones that never call make-terminal-frame.
+    let deferred_redisplay = eval
+        .tty_frame_host_factory
+        .as_mut()
+        .and_then(|factory| factory.take_deferred_redisplay());
+    if let Some(install) = deferred_redisplay {
+        install(eval);
+    }
+    Ok(
+        neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+            columns: size.columns(),
+            rows: size.rows(),
+            erase_char,
+        },
+    )
+}
+
 /// `(make-terminal-frame PARMS)` -> frame.
 #[doc(hidden)]
 pub fn builtin_make_terminal_frame(
@@ -1683,17 +1729,49 @@ pub fn builtin_make_terminal_frame(
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
-        let routed = eval.display_host.is_none() && eval.has_frame_host_route();
-        let opened = match eval.tty_frame_host_factory.as_mut() {
-            Some(factory) => factory.open_tty(request.clone()),
-            // A hosted Green worker (S3b.1 class 3c): the opened terminal host
-            // is native, thread-bound state that main must install with its
-            // own Context, which no host hop provides. Refuse explicitly.
-            None if routed => Err("A new terminal must be opened by the main thread".to_string()),
-            None => Err("TTY frame host unavailable".to_string()),
+        let routed = eval.tty_frame_host_factory.is_none() && eval.has_frame_host_route();
+        let outcome = if routed {
+            // S3b.3 case 3c: open and install the native TTY host on main's
+            // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
+            // (`args[0]` alist) and `frame` across the worker's park so main's
+            // GC cannot collect them while serving the job (S3b.3 §2.5).
+            match eval.with_host_hop_roots(&[parameters, frame], |eval| {
+                eval.open_tty_via_main_job(&request)
+            }) {
+                Ok(outcome) => outcome,
+                Err(flow) => {
+                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    return Err(flow);
+                }
+            }
+        } else {
+            open_tty_main_job_on_main(eval, request)
         };
-        let opened = match opened {
-            Ok(opened) => opened,
+        let (size, erase_char) = match outcome {
+            Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+                columns,
+                rows,
+                erase_char,
+            }) => match super::terminal::pure::TtyFrameSize::new(columns, rows) {
+                Some(size) => (size, erase_char),
+                None => {
+                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Screen size is too small")],
+                    ));
+                }
+            },
+            Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
+                terminal_id: existing_terminal_id,
+            }) => {
+                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                return make_terminal_frame_on_existing_terminal(
+                    eval,
+                    vec![parameters],
+                    existing_terminal_id,
+                );
+            }
             Err(message) => {
                 let _ = eval.frame_manager_mut().delete_frame(frame_id);
                 return Err(signal("error", vec![Value::string(message)]));
@@ -1702,27 +1780,13 @@ pub fn builtin_make_terminal_frame(
         // GNU `init_sys_modes` publishes each initialized terminal's ERASE byte
         // (src/sysdep.c:1130); `normal-erase-is-backspace-setup-frame`
         // (lisp/simple.el) reads it to decide whether Backspace deletes or
-        // opens the help prefix.  A daemon has no terminal of its own, so the
-        // attaching client's answer must replace whatever startup left.
-        eval.set_variable(
-            "tty-erase-char",
-            Value::fixnum(i64::from(opened.erase_char())),
-        );
-        let size = super::terminal::pure::install_opened_tty(&request, opened);
+        // opens the help prefix. Publishing on the requesting thread preserves
+        // main's active dynamic `let` bindings when a worker opens the tty (F9).
+        eval.set_variable("tty-erase-char", Value::fixnum(i64::from(erase_char)));
         let displays_chrome = !eval.noninteractive();
-        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
         if let Some(frame) = frames.get_mut(frame_id) {
             apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
-        }
-        // The host is open. Arm batch redisplay only now: doing it at startup
-        // built the display runtime (and its font database) for every batch
-        // process, including ones that never call make-terminal-frame.
-        let deferred_redisplay = eval
-            .tty_frame_host_factory
-            .as_mut()
-            .and_then(|factory| factory.take_deferred_redisplay());
-        if let Some(install) = deferred_redisplay {
-            install(eval);
         }
         // GNU frame.c:1822-1823 initializes basic faces eagerly only outside batch.
         super::xfaces::realization::initialize_new_terminal_frame_faces(

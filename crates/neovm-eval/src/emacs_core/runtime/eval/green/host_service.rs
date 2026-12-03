@@ -1336,32 +1336,24 @@ pub(super) fn execute_restored_main_job(
             ticket,
             request,
         } => {
-            #[cfg(not(any(test, feature = "test-support")))]
-            {
-                let _ = (ctx, key, slice, ticket);
-                match request {}
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
-                    crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
-                }) {
-                    Ok(reply) => transport::NativeOutcome::Reply(
-                        crate::host_effect::native_outcome::NativeReply::Returned(
-                            crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
-                        ),
+            let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
+                crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
+            }) {
+                Ok(reply) => transport::NativeOutcome::Reply(
+                    crate::host_effect::native_outcome::NativeReply::Returned(
+                        crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
                     ),
-                    // D7 fail-closed: if `inhibit-quit` specbind fails, never
-                    // run the MainJob body unbound; settle HostClosed cleanly.
-                    Err(_) => transport::NativeOutcome::HostClosed,
-                };
-                let baton = ctx
-                    .green_seat()
-                    .and_then(|seat| seat.baton_ref())
-                    .expect("restored main holds the Baton");
-                scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
-                slice
-            }
+                ),
+                // D7 fail-closed: if `inhibit-quit` specbind fails, never
+                // run the MainJob body unbound; settle HostClosed cleanly.
+                Err(_) => transport::NativeOutcome::HostClosed,
+            };
+            let baton = ctx
+                .green_seat()
+                .and_then(|seat| seat.baton_ref())
+                .expect("restored main holds the Baton");
+            scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
+            slice
         }
     }
 }

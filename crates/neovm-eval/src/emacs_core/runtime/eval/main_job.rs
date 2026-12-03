@@ -32,10 +32,15 @@
 //!   `match-data`, etc.).
 
 use super::Context;
+use super::protocol::tty_host::TtyFrameOpenRequest;
 use crate::host_effect::contracts::HostRequestKey;
-pub use crate::host_effect::contracts::{MainJobReply, MainJobRequest, RootedMainJobResult};
+pub use crate::host_effect::contracts::{
+    MainJobReply, MainJobRequest, OpenTtyMainJobOutcome, RootedMainJobResult,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::host_effect::contracts::{MainJobTestProbe, MainJobTestReply};
+use neovm_value::display_vocab::FrameId;
+use neovm_value::error::Flow;
 
 /// Closed main-side dispatch for [`MainJobRequest`].
 ///
@@ -47,13 +52,49 @@ pub(crate) fn perform_main_job(
     key: HostRequestKey,
     request: MainJobRequest,
 ) -> MainJobReply {
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = (ctx, key);
     match request {
+        MainJobRequest::OpenTty {
+            terminal_id,
+            frame_id,
+            device,
+            terminal_type,
+        } => {
+            let _ = key;
+            let outcome =
+                TtyFrameOpenRequest::new(terminal_id, FrameId(frame_id), device, terminal_type)
+                    .and_then(|req| super::lifecycle::open_tty_main_job(ctx, req));
+            MainJobReply::OpenTty(outcome)
+        }
         #[cfg(any(test, feature = "test-support"))]
         MainJobRequest::TestProbe(probe) => {
             MainJobReply::TestProbe(perform_test_probe(ctx, key, probe))
         }
+    }
+}
+
+impl Context {
+    /// S3b.3 case 3c: open and install a new TTY host on main's restored
+    /// Context from a non-main Green worker.
+    #[doc(hidden)]
+    pub fn open_tty_via_main_job(
+        &mut self,
+        request: &TtyFrameOpenRequest,
+    ) -> Result<Result<OpenTtyMainJobOutcome, String>, Flow> {
+        self.green_main_job_with(
+            MainJobRequest::OpenTty {
+                terminal_id: request.terminal_id(),
+                frame_id: request.frame_id().0,
+                device: request.device().to_owned(),
+                terminal_type: request.terminal_type().to_owned(),
+            },
+            |_reader, reply| match reply {
+                MainJobReply::OpenTty(outcome) => Ok(outcome.clone()),
+                #[cfg(any(test, feature = "test-support"))]
+                MainJobReply::TestProbe(_) => {
+                    unreachable!("OpenTty MainJob must reply with MainJobReply::OpenTty")
+                }
+            },
+        )
     }
 }
 

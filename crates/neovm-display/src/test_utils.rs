@@ -1312,6 +1312,7 @@ mod unit_runtime {
             crate::emacs_core::terminal::pure::install_terminal_registry_handle,
             crate::emacs_core::terminal::pure::install_owner_terminal_registry_handle,
             Some(crate::emacs_core::terminal::pure::detach_terminal_registry),
+            crate::emacs_core::frame::open_tty_main_job_on_main,
         ),
         FontsetHooks::new(
             crate::emacs_core::fontset::fontset_alias_alist_startup_value,
