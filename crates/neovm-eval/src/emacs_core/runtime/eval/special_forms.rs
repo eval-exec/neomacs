@@ -56,6 +56,89 @@ impl Drop for EvalTempRootsToSequenceGuard<'_> {
     }
 }
 
+/// Owns a BC-stack suffix for source carriers across child evaluation.
+///
+/// Successful atom lookup cannot collect, run Lisp, or park the owner, so it
+/// needs no publication. Before the first cons child or atom-error delivery,
+/// publish each carrier in a fixed slot; later children update those slots.
+/// A child appends above this suffix and retires its own BC frame before
+/// returning. Unlike sequence-retained temporaries, these slots therefore
+/// always retire together, including for direct public special-form calls.
+#[must_use = "source carriers stay rooted until their evaluation returns"]
+pub(super) struct EvalCarrierRoots<'a, const N: usize> {
+    context: &'a mut Context,
+    base: usize,
+    published: bool,
+    _mutator: std::marker::PhantomData<*const ()>,
+}
+
+static_assertions::assert_not_impl_any!(EvalCarrierRoots<'static, 1>: Send, Sync);
+
+impl<'a, const N: usize> EvalCarrierRoots<'a, N> {
+    #[inline]
+    pub(super) fn enter(context: &'a mut Context) -> Self {
+        let base = context.bc_buf.len();
+        Self {
+            context,
+            base,
+            published: false,
+            _mutator: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn publish(&mut self, values: [Value; N]) {
+        if self.published {
+            for (index, value) in values.into_iter().enumerate() {
+                self.context.bc_buf[self.base + index] = value;
+            }
+        } else {
+            debug_assert_eq!(self.context.bc_buf.len(), self.base);
+            for value in values {
+                self.context.bc_buf.push(value);
+            }
+            self.published = true;
+        }
+    }
+
+    #[inline(always)]
+    fn eval_child(&mut self, form: Value, carriers: [Value; N]) -> EvalResult {
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
+        match self.context.try_eval_atom_undispatched(form) {
+            Some(Ok(value)) => Ok(value),
+            Some(Err(flow)) => {
+                // Signal hooks and debugger entry may run Lisp and collect.
+                self.publish(carriers);
+                self.context.dispatch_signal_flow_cold(flow)
+            }
+            None => {
+                self.publish(carriers);
+                self.context.eval_cons_dispatch(form)
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn context(&mut self) -> &mut Context {
+        self.context
+    }
+}
+
+impl<const N: usize> Drop for EvalCarrierRoots<'_, N> {
+    #[inline]
+    fn drop(&mut self) {
+        if self.published {
+            // Values are Copy; retirement cannot run Lisp or collect. A
+            // contained panic may already have shortened the stack.
+            self.context.bc_buf.truncate(self.base);
+        } else {
+            // No carrier suffix was created. Atom lookup cannot grow the
+            // operand stack, and COND's body retires its own child frames.
+            debug_assert!(self.context.bc_buf.len() <= self.base);
+        }
+    }
+}
+
 /// The root group owned by one explicit evaluation: a hard boundary for
 /// temporary-root visibility.
 ///
@@ -193,6 +276,26 @@ impl Context {
         surface_id: SymId,
         tail: Value,
     ) -> EvalResult {
+        // Public callers need not have an UNEVALLED backtrace frame. Keep
+        // their original tail rooted until the selected handler returns.
+        let mut roots = EvalCarrierRoots::enter(self);
+        roots.publish([tail]);
+        roots
+            .context()
+            .run_special_form_in_frame(handler, surface_id, tail)
+    }
+
+    /// Internal dispatch whose caller already roots the original argument
+    /// tail throughout the call. The tree walker supplies its UNEVALLED
+    /// frame; the public dispatcher above supplies an owned BC root instead.
+    /// In particular, IF and PROG1 may reread TAIL after arbitrary child Lisp.
+    #[inline(never)]
+    pub(super) fn run_special_form_in_frame(
+        &mut self,
+        handler: SpecialFormHandler,
+        surface_id: SymId,
+        tail: Value,
+    ) -> EvalResult {
         let saved_depth = self.depth;
         let result = match handler {
             // Forms that report the surface name in their signals.
@@ -201,9 +304,9 @@ impl Context {
             SpecialFormHandler::Let => self.sf_let_value_named(surface_id, tail),
             SpecialFormHandler::LetStar => self.sf_let_star_value_named(surface_id, tail),
             SpecialFormHandler::Setq => self.sf_setq_value_named(surface_id, tail),
-            SpecialFormHandler::If => self.sf_if_value_named(surface_id, tail),
+            SpecialFormHandler::If => self.sf_if_value_named_rooted(surface_id, tail),
             SpecialFormHandler::While => self.sf_while_value_named(surface_id, tail),
-            SpecialFormHandler::Prog1 => self.sf_prog1_value_named(surface_id, tail),
+            SpecialFormHandler::Prog1 => self.sf_prog1_value_named_rooted(surface_id, tail),
             SpecialFormHandler::Defvar => self.sf_defvar_value_named(surface_id, tail),
             SpecialFormHandler::Defconst => self.sf_defconst_value_named(surface_id, tail),
             SpecialFormHandler::Catch => self.sf_catch_value_named(surface_id, tail),
@@ -329,11 +432,6 @@ impl Context {
         let varlist = tail.cons_car();
         // GNU Flet (eval.c:1151) validates the spine before any binding.
         let varlist_len = self.value_list_len_or_error(varlist)?;
-        let body = tail.cons_cdr();
-        let mut lexical_bindings = LetBindingVec::new();
-        let mut dynamic_sym_ids = LetBindingVec::new();
-        let use_lexical = self.lexical_binding();
-        let mut constant_binding_error: Option<String> = None;
         // The evaluated init values, rooted on the operand stack like GNU's
         // `temps[]` until every init form has run; every exit truncates it
         // back.
@@ -387,58 +485,97 @@ impl Context {
             context.bc_buf.push(value);
         }
 
-        // Revisit the live list, as GNU eval.c:1174-1180 does. Lisp can have
-        // changed both its entries and symbols-with-pos-enabled above.
+        // GNU Flet (eval.c:1171-1195) revisits the LIVE binding list.
+        // Each dynamic bind runs its watcher before the next binder is read.
+        // Lexical pairs accumulate locally until pass 2 finishes, so a watcher
+        // still sees the outer lexical environment during those bindings.
         let nvars = context.bc_buf.len() - temps_base;
-        bindings = tail.cons_car();
-        for index in 0..nvars {
-            if !bindings.is_cons() {
-                break;
-            }
-            let binding = bindings.cons_car();
-            bindings = bindings.cons_cdr();
-            let symbol = if binding.is_symbol(context.symbol_mode()) {
-                binding
-            } else if binding.is_cons() {
-                binding.cons_car()
-            } else {
-                context.bc_buf.truncate(temps_base);
-                return Err(context.listp_error(binding));
-            };
-            let symbol = context.unwrap_symbol(symbol);
-            let Some(id) = symbol.as_bare_symbol_id() else {
-                context.bc_buf.truncate(temps_base);
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("symbolp"), symbol],
-                ));
-            };
-            let value = context.bc_buf[temps_base + index];
-            if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
-                if constant_binding_error.is_none() {
-                    constant_binding_error = Some(name);
+        let lexenv_at_entry = context.lexenv;
+        let specpdl_count = context.specpdl.len();
+        let mut new_lexenv = lexenv_at_entry;
+        let mut lexenv_slot: Option<usize> = None;
+        let bind_result: Result<(), Flow> = (|| {
+            bindings = tail.cons_car();
+            for index in 0..nvars {
+                if !bindings.is_cons() {
+                    break;
                 }
-                continue;
+                let binding = bindings.cons_car();
+                // This pointer is frozen before specbind invokes any watcher.
+                bindings = bindings.cons_cdr();
+                context.set_eval_temp_root_slot(bindings_slot, bindings);
+                let symbol = if binding.is_symbol(context.symbol_mode()) {
+                    binding
+                } else if binding.is_cons() {
+                    binding.cons_car()
+                } else {
+                    return Err(context.listp_error(binding));
+                };
+                let symbol = context.unwrap_symbol(symbol);
+                let Some(id) = symbol.as_bare_symbol_id() else {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("symbolp"), symbol],
+                    ));
+                };
+                let value = context.bc_buf[temps_base + index];
+                if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
+                    return Err(signal(
+                        LispCondition::SettingConstant,
+                        vec![Value::from_sym_id(intern(name.as_ref()))],
+                    ));
+                }
+                if lexenv_is_active(new_lexenv)
+                    && !context.obarray.is_special_id(id)
+                    && !context.lexenv_declares_special_cached_in(context.lexenv, id)
+                {
+                    let pair = Value::make_cons(Value::from_sym_id(id), value);
+                    new_lexenv = Value::make_cons(pair, new_lexenv);
+                    // make_cons cannot collect or run Lisp, including region
+                    // refill. Root the detached staging only across a later
+                    // dynamic bind, the pass-2 seam that can call watchers.
+                } else if new_lexenv.bits() != context.lexenv.bits() {
+                    let slot = match lexenv_slot {
+                        Some(slot) => {
+                            context.set_eval_temp_root_slot(slot, new_lexenv);
+                            slot
+                        }
+                        None => {
+                            let slot = context.push_eval_temp_root_slot(new_lexenv);
+                            lexenv_slot = Some(slot);
+                            slot
+                        }
+                    };
+                    let result = context.try_specbind(id, value);
+                    // Children can leave retained roots after this slot. Clear
+                    // only our value; the enclosing sequence guard owns its
+                    // index and lifetime. Clear before propagating an error:
+                    // abandoned staged pairs need not survive unlet watchers,
+                    // whose initializer values remain rooted on bc_buf.
+                    context.set_eval_temp_root_slot(slot, Value::NIL);
+                    result?;
+                } else {
+                    context.try_specbind(id, value)?;
+                }
             }
-            if use_lexical
-                && !context.obarray.is_special_id(id)
-                && !context.lexenv_declares_special_cached_in(context.lexenv, id)
-            {
-                lexical_bindings.push((id, value));
-            } else {
-                dynamic_sym_ids.push((id, value));
+            // GNU eval.c:1192 uses BASE_EQ, not structural list equality.
+            if new_lexenv.bits() != context.lexenv.bits() {
+                let old_lexenv = context.lexenv;
+                context.push_specpdl_with(|| SpecBinding::LexicalEnv { old_lexenv });
+                context.lexenv = new_lexenv;
             }
-        }
-        if let Some(name) = constant_binding_error {
+            Ok(())
+        })();
+        if let Err(flow) = bind_result {
+            // GNU's temps[] stays rooted while already-installed dynamic
+            // bindings unwind and their unlet watchers run.
+            let result = context.unbind_to_with_result(specpdl_count, Err(flow));
             context.bc_buf.truncate(temps_base);
-            return Err(signal(
-                LispCondition::SettingConstant,
-                vec![Value::from_sym_id(intern((name).as_ref()))],
-            ));
+            return result;
         }
 
-        // The init values leave the operand stack here, before anything is
-        // pushed on the specpdl.  GNU Flet keeps its evaluated `temps[]`
+        // The init values leave the operand stack after binding watchers.
+        // GNU Flet keeps its evaluated `temps[]`
         // (eval.c:1151-1186, SAFE_ALLOCA_LISP) live for the whole body
         // independently of the lexenv binding: `(setq obj nil)` in the body
         // drops the binding's reference but not the temp, so a weak table
@@ -447,54 +584,16 @@ impl Context {
         // ONE contiguous root run -- one reserve and one copy per `let`,
         // never a root push per binding.  The enclosing
         // `EvalTempRootsToSequenceGuard` owns the run; its sequence restore
-        // decides how long it stays visible.  From here to the install
-        // nothing can collect: only conses are allocated, and `alloc_cons`
-        // never collects (`tagged/gc/allocation.rs`).
+        // decides how long it stays visible. During pass 2 the same values
+        // remained on bc_buf across watcher calls and collections.
         let temps = temps_base..context.bc_buf.len();
         let (bc_buf, eval_temp_roots) = (&context.bc_buf, &mut context.eval_temp_roots);
         eval_temp_roots.extend_from_slice(&bc_buf[temps]);
         context.bc_buf.truncate(temps_base);
 
-        // Save lexenv AFTER init forms run (matches GNU eval.c:1167:
-        //   `lexenv = Vinternal_interpreter_environment;`).
-        // Capture specpdl_count AFTER restoring so LexicalEnv sits exactly at
-        // specpdl[specpdl_count] and unbind_to will pop it.
-        let lexenv_at_entry = context.lexenv;
-        let specpdl_count = context.specpdl.len();
-
-        // Always save the entry-point lexenv on the specpdl when in lexical
-        // mode, so unbind_to restores it regardless of what the body does.
-        // Matches GNU's specbind(Qinternal_interpreter_environment).
-        if use_lexical {
-            context.push_specpdl_with(|| SpecBinding::LexicalEnv {
-                old_lexenv: lexenv_at_entry,
-            });
-        }
-
-        // Build new lexenv locally by consing bindings onto the ENTRY-POINT
-        // lexenv (not context.lexenv which may have been modified by init forms).
-        // Matches GNU eval.c:1167-1186.
-        // In a local, like GNU's `lexenv`: nothing here can collect (see
-        // above), and `context.lexenv` roots it from the install on.
-        let mut new_lexenv = lexenv_at_entry;
-        for (sym_id, val) in &lexical_bindings {
-            let binding_pair = Value::make_cons(Value::from_sym_id(*sym_id), *val);
-            new_lexenv = Value::make_cons(binding_pair, new_lexenv);
-        }
-        // Install the new lexenv atomically.
-        context.lexenv = new_lexenv;
-
-        // The initializer values are already rooted for the whole body by the
-        // temps run appended above; a dynamic value would otherwise be
-        // unreachable until `try_specbind`, and a specbind watcher may run
-        // Lisp before the binding exists.
-        for (sym_id, value) in &dynamic_sym_ids {
-            if let Err(flow) = context.try_specbind(*sym_id, *value) {
-                return context.unbind_to_with_result(specpdl_count, Err(flow));
-            }
-        }
-
-        let result = context.sf_progn_value(body);
+        // GNU Flet (eval.c:1196) loads the body after all initializers and
+        // binding watchers, from the already-rooted args carrier.
+        let result = context.sf_progn_value(tail.cons_cdr());
         // A let with only lexical bindings leaves exactly its `LexicalEnv`
         // entry, retired inline; dynamic bindings take the general unwinder.
         context.unbind_lexenv_frame(specpdl_count, result)
@@ -520,18 +619,15 @@ impl Context {
         }
 
         let varlist = tail.cons_car();
-        let body = tail.cons_cdr();
         let use_lexical = self.lexical_binding();
         let specpdl_count = self.specpdl.len();
-        // Mirrors GNU Flet_star: specbind(Qinternal_interpreter_environment, lexenv)
-        // before any per-variable specbinds. unbind_to pops everything.
-        if use_lexical {
-            let old_lexenv = self.lexenv;
-            self.push_specpdl_with(|| SpecBinding::LexicalEnv { old_lexenv });
-        }
+        // GNU FletX saves this environment only when its first lexical
+        // binding is installed, after any preceding dynamic bindings.
+        let lexenv_at_entry = self.lexenv;
 
         let mut roots = EvalTempRootsToSequenceGuard::enter(self);
         let context = roots.context();
+        let tail_slot = context.push_eval_temp_root_slot(tail);
         let val_temp_slot = context.push_eval_temp_root_slot(Value::NIL);
         let var_temp_slot = context.push_eval_temp_root_slot(Value::NIL);
         let tortoise_slot = context.push_eval_temp_root_slot(varlist);
@@ -594,10 +690,17 @@ impl Context {
                 {
                     // Matches GNU Flet_star (eval.c:1113-1120):
                     // Direct cons onto Vinternal_interpreter_environment.
-                    // The LexicalEnv entry at specpdl_count saves the pre-let*
-                    // state; unbind_to restores it.
+                    // The first lexical binding saves the entry env;
+                    // unbind_to restores it in GNU's specpdl order.
                     let binding = Value::make_cons(Value::from_sym_id(id), value);
-                    context.lexenv = Value::make_cons(binding, context.lexenv);
+                    let new_lexenv = Value::make_cons(binding, context.lexenv);
+                    // GNU eval.c:1116 saves only the unchanged entry env.
+                    if context.lexenv.bits() == lexenv_at_entry.bits() {
+                        context.push_specpdl_with(|| SpecBinding::LexicalEnv {
+                            old_lexenv: lexenv_at_entry,
+                        });
+                    }
+                    context.lexenv = new_lexenv;
                 } else {
                     context.try_specbind(id, value)?;
                 }
@@ -606,21 +709,27 @@ impl Context {
                 context.set_eval_temp_root_slot(tortoise_slot, cycle.tortoise());
             }
             if !bindings.is_nil() {
-                // GNU CHECK_LIST_END reports the original variable list,
-                // rather than the ending found by list_length.
+                // GNU FletX (eval.c:1127) passes XCAR(args) to CHECK_LIST_END
+                // here, after initializers and binding watchers. Its error
+                // datum is live even though traversal began at VARLIST.
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("listp"), varlist],
+                    vec![Value::symbol("listp"), tail.cons_car()],
                 ));
             }
             Ok(())
         })();
         if let Err(error) = init_result {
-            return context.unbind_to_with_result(specpdl_count, Err(error));
+            let result = context.unbind_to_with_result(specpdl_count, Err(error));
+            context.set_eval_temp_root_slot(tail_slot, Value::NIL);
+            return result;
         }
 
-        let result = context.sf_progn_value(body);
-        context.unbind_to_with_result(specpdl_count, result)
+        // GNU FletX (eval.c:1129) reads XCDR(args) only after bindings.
+        let result = context.sf_progn_value(tail.cons_cdr());
+        let result = context.unbind_to_with_result(specpdl_count, result);
+        context.set_eval_temp_root_slot(tail_slot, Value::NIL);
+        result
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -713,6 +822,14 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_if_value_named(&mut self, call_name: SymId, tail: Value) -> EvalResult {
+        let mut roots = EvalCarrierRoots::enter(self);
+        roots.publish([tail]);
+        roots.context().sf_if_value_named_rooted(call_name, tail)
+    }
+
+    /// TAIL is already rooted by the dispatcher or direct-call wrapper.
+    #[inline(never)]
+    fn sf_if_value_named_rooted(&mut self, call_name: SymId, tail: Value) -> EvalResult {
         if tail.is_nil() {
             return Err(signal(
                 LispCondition::WrongNumberOfArguments,
@@ -733,29 +850,43 @@ impl Context {
         if !rest.is_cons() {
             return Err(self.listp_error(tail));
         }
-        let then_form = rest.cons_car();
-        rest = rest.cons_cdr();
-        if self.eval_sub(cond_form)?.is_truthy() {
-            self.eval_sub(then_form)
+        let truthy = self.eval_sub(cond_form)?.is_truthy();
+        // GNU Fif (eval.c:396-400) reads the branch carrier only AFTER COND.
+        // Fcar/Fcdr accept nil, and signal on a newly introduced atom.
+        rest = tail.cons_cdr();
+        let branch = if rest.is_nil() {
+            Value::NIL
+        } else if rest.is_cons() {
+            if truthy {
+                rest.cons_car()
+            } else {
+                rest.cons_cdr()
+            }
         } else {
-            self.sf_progn_value(rest)
+            return Err(self.listp_error(rest));
+        };
+        if truthy {
+            self.eval_sub(branch)
+        } else {
+            self.sf_progn_value(branch)
         }
     }
 
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_and_value(&mut self, tail: Value) -> EvalResult {
+        let mut roots = EvalCarrierRoots::enter(self);
         let mut cursor = tail;
         let mut last = Value::T;
         while cursor.is_cons() {
-            last = self.eval_sub(cursor.cons_car())?;
+            let form = cursor.cons_car();
+            // GNU Fand (eval.c:376-378) freezes the next pointer before eval.
+            // Root it independently: FORM may splice it out and collect.
+            cursor = cursor.cons_cdr();
+            last = roots.eval_child(form, [cursor])?;
             if last.is_nil() {
                 return Ok(Value::NIL);
             }
-            cursor = cursor.cons_cdr();
-        }
-        if !cursor.is_nil() {
-            return Err(self.listp_error(tail));
         }
         Ok(last)
     }
@@ -763,16 +894,16 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_or_value(&mut self, tail: Value) -> EvalResult {
+        let mut roots = EvalCarrierRoots::enter(self);
         let mut cursor = tail;
         while cursor.is_cons() {
-            let value = self.eval_sub(cursor.cons_car())?;
+            let form = cursor.cons_car();
+            // GNU For (eval.c:355-357) has the same frozen-next rule as and.
+            cursor = cursor.cons_cdr();
+            let value = roots.eval_child(form, [cursor])?;
             if value.is_truthy() {
                 return Ok(value);
             }
-            cursor = cursor.cons_cdr();
-        }
-        if !cursor.is_nil() {
-            return Err(self.listp_error(tail));
         }
         Ok(Value::NIL)
     }
@@ -780,11 +911,12 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_cond_value(&mut self, tail: Value) -> EvalResult {
+        let mut roots = EvalCarrierRoots::enter(self);
         let mut clauses = tail;
         while clauses.is_cons() {
             let clause = clauses.cons_car();
-            clauses = clauses.cons_cdr();
             if clause.is_nil() {
+                clauses = clauses.cons_cdr();
                 continue;
             }
             if !clause.is_cons() {
@@ -793,18 +925,20 @@ impl Context {
                     vec![Value::symbol("listp"), clause],
                 ));
             }
-            let test = clause.cons_car();
-            let body = clause.cons_cdr();
-            let test_value = self.eval_sub(test)?;
+            let test_value = roots.eval_child(clause.cons_car(), [clauses, clause])?;
+            // GNU Fcond (eval.c:419-427) freezes CLAUSE, but reads both its
+            // body and the next clause-list tail after evaluating the test.
             if test_value.is_truthy() {
-                if body.is_nil() {
-                    return Ok(test_value);
-                }
-                return self.sf_progn_value(body);
+                let body = clause.cons_cdr();
+                return if body.is_nil() {
+                    Ok(test_value)
+                } else {
+                    // No source carrier is read after the body returns;
+                    // PROGN owns its own body continuation roots.
+                    roots.context().sf_progn_value(body)
+                };
             }
-        }
-        if !clauses.is_nil() {
-            return Err(self.listp_error(tail));
+            clauses = clauses.cons_cdr();
         }
         Ok(Value::NIL)
     }
@@ -912,6 +1046,14 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_prog1_value_named(&mut self, call_name: SymId, tail: Value) -> EvalResult {
+        let mut roots = EvalCarrierRoots::enter(self);
+        roots.publish([tail]);
+        roots.context().sf_prog1_value_named_rooted(call_name, tail)
+    }
+
+    /// TAIL is already rooted by the dispatcher or direct-call wrapper.
+    #[inline(never)]
+    fn sf_prog1_value_named_rooted(&mut self, call_name: SymId, tail: Value) -> EvalResult {
         if tail.is_nil() {
             return Err(signal(
                 LispCondition::WrongNumberOfArguments,
@@ -922,8 +1064,9 @@ impl Context {
             return Err(self.listp_error(tail));
         }
         let first_form = tail.cons_car();
-        let rest = tail.cons_cdr();
         let first = self.eval_sub(first_form)?;
+        // GNU Fprog1 (eval.c:465-466) reads the body after FIRST.
+        let rest = tail.cons_cdr();
         let specpdl_root_scope = self.save_specpdl_roots();
         self.push_specpdl_root(first);
         let result = self.sf_progn_value(rest);

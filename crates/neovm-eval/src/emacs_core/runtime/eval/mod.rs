@@ -6208,7 +6208,19 @@ impl Context {
     }
 
     /// Lisp-visible variable evaluation: unlike optional internal state reads,
-    /// an unbound cell signals `void-variable`.
+    /// an unbound cell constructs a pinned `void-variable` error.
+    ///
+    /// NO_GC/NO_LISP/NO_PARK: lookup, including lexical/BLV cache misses,
+    /// aliases, typed forwarder loads and owner projections, neither collects
+    /// nor runs Lisp nor enters an owner safepoint/parking transition. A BLV
+    /// miss may allocate a buffer handle through `Value::make_buffer`, whose
+    /// allocation contract forbids collection and capability minting. Error
+    /// creation only allocates native Flow storage and an in-flight root pin.
+    ///
+    /// Signal delivery is outside this boundary. Callers deferring traversal
+    /// roots across lookup must publish them before dispatching an error to
+    /// hooks or the debugger. Future getter callbacks or safepoints must keep
+    /// that publication boundary; a shared Context borrow alone is no proof.
     #[doc(hidden)]
     pub fn eval_symbol_by_id(&self, sym_id: SymId) -> EvalResult {
         match self.lookup_symbol_value_by_id(sym_id)? {
@@ -7910,6 +7922,9 @@ mod tree_walk;
 use dispatch_class::{CallTarget, EvalDispatch, FormHead};
 pub(crate) use form_head_cache::FormHeadCache;
 
+#[cfg(test)]
+#[path = "tests/carrier_root_policy_test.rs"]
+mod carrier_root_policy_tests;
 #[cfg(test)]
 #[path = "tests/saved_state_scope_test.rs"]
 mod saved_state_scope_test;

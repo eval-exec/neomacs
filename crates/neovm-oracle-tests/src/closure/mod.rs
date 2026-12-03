@@ -8,3 +8,5 @@ mod itu;
 mod lexical_comprehensive;
 mod make_closure_instance;
 mod slot_identity;
+
+mod source_mutation;
