@@ -38,8 +38,10 @@ fn vertical_motion_across_after_strings_matches_gnu() {
                (overlay-put (make-overlay 1 1) 'after-string suffix)
                (goto-char (point-min))
                (redisplay t)
-               (let ((motion (list (vertical-motion -1) (point)
-                                   (vertical-motion 0) (point)))
+               (let ((motion (mapcan (lambda (rows)
+                                       (goto-char (point-min))
+                                       (list (vertical-motion rows) (point)))
+                                     '(-1 -2 -3 0)))
                      (line-move-visual t))
                  (goto-char (point-min))
                  (push (list motion (condition-case err
@@ -91,8 +93,8 @@ fn vertical_motion_across_after_strings_matches_gnu() {
             "(1 8 0 8 1 9 -1 1)",
             "(2 -2 1)",
             "(4 -2 1)",
-            "((0 1 0 1) beginning-of-buffer 1)",
-            "((0 1 0 1) beginning-of-buffer 1)",
+            "((0 1 0 1 0 1 0 1) beginning-of-buffer 1)",
+            "((0 1 0 1 0 1 0 1) beginning-of-buffer 1)",
         ]
     );
     assert_eq!(result(&neo), oracle);
