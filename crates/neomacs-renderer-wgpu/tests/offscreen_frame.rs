@@ -941,6 +941,7 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         cursor_x,
         cursor_y,
         24.0,
+        cursor_y + 16.0,
         &mut h.atlas,
         W,
         H,
@@ -958,6 +959,52 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
         px(&base, tail_x, sample_y),
         "the preedit visual must cover its shaped run through x={tail_x}"
     );
+}
+
+#[test]
+fn ime_preedit_follows_the_published_baseline() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    for scale in [1.0, 1.5] {
+        h.renderer.set_scale_factor(scale);
+        h.atlas.set_scale_factor(scale);
+        let mut frame = FrameGlyphBuffer::with_size(W as f32 / scale, H as f32 / scale);
+        frame.background = Color::BLACK;
+        let mut ink_at_baseline = |baseline| {
+            h.renderer.render_frame_glyphs(
+                &h.view,
+                &frame,
+                &mut h.atlas,
+                mapping_for_scale(&frame, W, H, scale),
+                false,
+                None,
+                None,
+                None,
+                None,
+                None,
+            );
+            h.renderer.render_ime_preedit(
+                &h.view,
+                "nihao",
+                8.0,
+                8.0,
+                40.0,
+                baseline,
+                &mut h.atlas,
+                W,
+                H,
+            );
+            let pixels = read_back(&h);
+            (0..H)
+                .find(|&y| (0..W).any(|x| px(&pixels, x, y)[..3].iter().all(|&c| c > 200)))
+                .expect("visible preedit glyphs")
+        };
+
+        let ordinary_top = ink_at_baseline(23.0);
+        let taller_line_top = ink_at_baseline(31.0);
+        assert_eq!(taller_line_top, ordinary_top + (8.0 * scale) as u32);
+    }
 }
 
 #[test]
