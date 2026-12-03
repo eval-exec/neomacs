@@ -486,7 +486,8 @@ fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
 
     let result = eval_one(&format!(
         r#"(let ((default-directory "{dir_with_slash}")
-                 (exec-path nil))
+                 (exec-path nil)
+                 (process-connection-type nil))
              (list
               (let ((buf (generate-new-buffer "rel-start-out")))
                 (unwind-protect
@@ -616,6 +617,7 @@ fn async_shell_command_wrappers_use_dynamic_shell_variables_like_gnu() {
     let result = eval_one(&format!(
         r#"(let ((default-directory "{dir_with_slash}")
                  (exec-path nil)
+                 (process-connection-type nil)
                  (shell-file-name "neo-shell")
                  (shell-command-switch "--switch"))
              (list
@@ -7579,9 +7581,14 @@ fn accept_process_output_target_terminated_reports_exit_after_ready_output() {
 #[test]
 fn accept_process_output_runs_pty_status_notification_after_output() {
     crate::test_utils::init_test_tracing();
-    let echo = find_bin("echo");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
+    // Hold the PTY slave open until the test has read the output, then let the
+    // child exit: on Darwin XNU, a PTY child that writes and exits immediately
+    // loses unread output in `ptsclose()` after ~605 ms under suite load (same
+    // in attested GNU Emacs 31.1 on macOS).  Making the order a property of the
+    // stimulus tests "status notification after output" on every kernel.
     let result = eval_one_in_context(
         &mut ev,
         &format!(
@@ -7590,11 +7597,18 @@ fn accept_process_output_runs_pty_status_notification_after_output() {
                  (insert "preexisting")
                  (let ((proc (make-process :name "apio-pty-finish"
                                            :buffer buf
-                                           :command (list "{echo}" "process-output"))))
-                   (accept-process-output proc 1)
-                   (let ((first-status (process-status proc)))
-                     (accept-process-output proc 1)
-                     (list (if (memq first-status '(run exit signal)) t)
+                                           :command (list "{sh}" "-c" "printf 'process-output\\n'; read x"))))
+                   (while (and (eq (process-status proc) 'run)
+                               (< (length (buffer-string)) 26))
+                     (accept-process-output proc 1))
+                   (let ((first-status (process-status proc))
+                         (mid-buf (buffer-string)))
+                     (process-send-string proc "\n")
+                     (while (eq (process-status proc) 'run)
+                       (accept-process-output proc 1))
+                     (accept-process-output proc 0.1)
+                     (list first-status
+                           mid-buf
                            (process-status proc)
                            (buffer-string)
                            (kill-buffer buf)))))"#
@@ -7603,17 +7617,19 @@ fn accept_process_output_runs_pty_status_notification_after_output() {
 
     assert_eq!(
         result,
-        "OK (t exit \"preexistingprocess-output\n\nProcess apio-pty-finish finished\n\" t)"
+        "OK (run \"preexistingprocess-output\n\" exit \"preexistingprocess-output\n\nProcess apio-pty-finish finished\n\" t)"
     );
 }
 
 #[test]
 fn accept_process_output_defers_pty_status_after_explicit_coding() {
     crate::test_utils::init_test_tracing();
-    let echo = find_bin("echo");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
-    let started = Instant::now();
+    // Hold the PTY slave open until the explicitly-coded output has been read,
+    // then release the child to exit so the ordering is a property of the
+    // stimulus rather than racing Darwin XNU's ~605 ms `ptsclose()` flush.
     let result = eval_one_in_context(
         &mut ev,
         &format!(
@@ -7621,41 +7637,24 @@ fn accept_process_output_defers_pty_status_after_explicit_coding() {
                  (set-buffer buf)
                  (let ((proc (make-process :name "apio-pty-coding"
                                            :buffer buf
-                                           :command (list "{echo}" "hello"))))
+                                           :command (list "{sh}" "-c" "printf 'hello\\n'; read x"))))
                    (set-process-query-on-exit-flag proc nil)
                    (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
-                   (accept-process-output proc 1)
-                   (prog1 (list (process-status proc)
-                                (equal (substring (buffer-string) 0 6) "hello\n"))
-                     (kill-buffer buf))))"#
+                   (while (and (eq (process-status proc) 'run)
+                               (< (length (buffer-string)) 6))
+                     (accept-process-output proc 1))
+                   (let ((mid-status (process-status proc))
+                         (has-hello (equal (buffer-string) "hello\n")))
+                     (process-send-string proc "\n")
+                     (while (eq (process-status proc) 'run)
+                       (accept-process-output proc 1))
+                     (accept-process-output proc 0.1)
+                     (prog1 (list mid-status has-hello (process-status proc))
+                       (kill-buffer buf)))))"#
         ),
     );
-    let darwin_drain = cfg!(target_os = "macos") && started.elapsed() >= Duration::from_millis(550);
 
-    // Whether the child's exit has been observed by the time the wait returns
-    // is a race in GNU too (measured: `emacs --batch` gives `run` in ~2/3 of
-    // runs and `exit` -- with the default sentinel's "finished" line -- in
-    // ~1/3). The invariants are: the explicitly-set coding system decoded the
-    // output ("hello\n" reached the buffer first) and the status is one of
-    // run/exit. Pinning `run` here would pin the pre-observation-decode
-    // masking that GNU does not have.
-    //
-    // macOS host-keyed arm: if the wait covered the Darwin tty drain (the
-    // ~600 ms last-slave-close stall measured on macmini macOS 27.0.1 with
-    // ptyprobe.c), the unread output is discarded before the read.  GNU closes
-    // the parent's slave the same way Neo does (src/process.c:2313-2314;
-    // types.rs:5259-5261), and attested GNU-macOS loses the same output, so
-    // `(exit nil)` is the faithful answer only for a wait that covered the
-    // drain.  A port that never reads before the child exits would always
-    // cover the drain and be accepted here; the guard for that class is the
-    // delay-0 paired row in `process::pty_output_vs_exit_semantics`, selected
-    // on the macOS oracle-families job.
-    assert!(
-        result == "OK (run t)"
-            || result == "OK (exit t)"
-            || (darwin_drain && result == "OK (exit nil)"),
-        "unexpected pty status/output after explicit coding: {result} (darwin_drain={darwin_drain})"
-    );
+    assert_eq!(result, "OK (run t exit)");
 }
 
 #[test]
@@ -7695,9 +7694,12 @@ fn accept_process_output_pipe_reports_gnu_output_status_invariants() {
 #[test]
 fn accept_process_output_direct_pty_reports_gnu_output_status_invariants() {
     crate::test_utils::init_test_tracing();
-    let echo = find_bin("echo");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
+    // Hold the PTY slave open until the output is read, verifying live PTY
+    // invariants first, then release the child to exit and verify the
+    // post-exit status and default sentinel deterministically on every kernel.
     let result = eval_one_in_context(
         &mut ev,
         &format!(
@@ -7706,40 +7708,52 @@ fn accept_process_output_direct_pty_reports_gnu_output_status_invariants() {
                    (set-buffer buf)
                    (insert "preexisting"))
                  (let ((proc (make-process :name "apio-direct-pty"
-                                           :command (list "{echo}" "process-output")
+                                           :command (list "{sh}" "-c" "printf 'process-output\\n'; read x")
                                            :buffer buf)))
-                   (accept-process-output proc 1)
-                   (prog1 (list (process-type proc)
-                                (process-status proc)
-                                (if (process-tty-name proc) t)
-                                (memq proc (process-list))
-                                (save-current-buffer
-                                  (set-buffer buf)
-                                  (buffer-string)))
-                     (kill-buffer buf))))"#
+                   (while (and (eq (process-status proc) 'run)
+                               (< (save-current-buffer (set-buffer buf) (length (buffer-string))) 26))
+                     (accept-process-output proc 1))
+                   (let ((live (list (process-type proc)
+                                     (process-status proc)
+                                     (if (process-tty-name proc) t)
+                                     (if (memq proc (process-list)) t)
+                                     (save-current-buffer
+                                       (set-buffer buf)
+                                       (buffer-string)))))
+                     (process-send-string proc "\n")
+                     (while (eq (process-status proc) 'run)
+                       (accept-process-output proc 1))
+                     (accept-process-output proc 0.1)
+                     (prog1 (list live
+                                  (list (process-type proc)
+                                        (process-status proc)
+                                        (if (process-tty-name proc) t)
+                                        (memq proc (process-list))
+                                        (save-current-buffer
+                                          (set-buffer buf)
+                                          (buffer-string))))
+                       (kill-buffer buf)))))"#
         ),
     );
 
-    // GNU's MINIMUM pass after reading PTY output is non-blocking
-    // (`wait_reading_process_output`, process.c).  The child can therefore
-    // still be `run`, or its exit and default sentinel can already have been
-    // observed.  Both states occurred repeatedly with the same GNU build;
-    // the invariant is that the complete child output is present first.
-    assert!(
-        result == "OK (real run t (#<process apio-direct-pty>) \"preexistingprocess-output\n\")"
-            || result
-                == "OK (real exit t nil \"preexistingprocess-output\n\nProcess apio-direct-pty finished\n\")",
-        "unexpected direct PTY status/output after accept-process-output: {result}"
+    assert_eq!(
+        result,
+        concat!(
+            "OK ((real run t t \"preexistingprocess-output\n\") ",
+            "(real exit t nil \"preexistingprocess-output\n\nProcess apio-direct-pty finished\n\"))"
+        )
     );
 }
 
 #[test]
 fn accept_process_output_decodes_multibyte_before_explicit_coding_status() {
     crate::test_utils::init_test_tracing();
-    let printf = find_bin("printf");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
-    let started = Instant::now();
+    // Hold the PTY slave open until the multibyte payload is decoded into the
+    // buffer, then let the child exit and verify the default sentinel follows
+    // the decoded multibyte text cleanly without racing Darwin `ptsclose()`.
     let result = eval_one_in_context(
         &mut ev,
         &format!(
@@ -7747,58 +7761,39 @@ fn accept_process_output_decodes_multibyte_before_explicit_coding_status() {
                  (set-buffer buf)
                  (let ((proc (make-process :name "apio-pty-coding-mb"
                                            :buffer buf
-                                           :command (list "{printf}" "%s" "café世界"))))
+                                           :command (list "{sh}" "-c" "printf '%s' 'café世界'; read x"))))
                    (set-process-query-on-exit-flag proc nil)
                    (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
-                   (accept-process-output proc 1)
-                   (prog1 (list (buffer-string)
-                                (string-bytes (buffer-string))
-                                (length (buffer-string)))
-                     (kill-buffer buf))))"#
+                   (while (and (eq (process-status proc) 'run)
+                               (< (length (buffer-string)) 6))
+                     (accept-process-output proc 1))
+                   (let ((mid (list (buffer-string)
+                                    (string-bytes (buffer-string))
+                                    (length (buffer-string)))))
+                     (process-send-string proc "\n")
+                     (while (eq (process-status proc) 'run)
+                       (accept-process-output proc 1))
+                     (accept-process-output proc 0.1)
+                     (prog1 (list mid
+                                  (buffer-string)
+                                  (string-bytes (buffer-string))
+                                  (length (buffer-string)))
+                       (kill-buffer buf)))))"#
         ),
     );
-    let darwin_drain = cfg!(target_os = "macos") && started.elapsed() >= Duration::from_millis(550);
 
-    // GNU's own answer here is NOT determinate, and the neighbouring
-    // `accept_process_output_direct_pty_*` pin already says so for the same
-    // reason: the MINIMUM pass after reading PTY output is non-blocking, so
-    // the child's exit and its default sentinel may or may not have been
-    // observed by the time the single `accept-process-output` returns.
-    // Measured, `-Q --batch`, GNU Emacs 31.0.90, 10 runs of this exact form:
-    //
-    //     9/10   "café世界\nProcess apio-pty-coding-mb finished\n"  48  43
-    //     1/10   "café世界"                                          11   6
-    //
-    // The invariant is the one this pin is actually for: the complete decoded
-    // multibyte output is present, and it is present BEFORE any status
-    // message.  Ledger 200 widened the assertion after making the whole-alist
-    // walk unconditional moved this port from the 1/10 arm to the 9/10 arm.
-    //
-    // macOS host-keyed arm: the Darwin tty drain discards unread slave output
-    // when the last slave closes, so if the wait covered the ~600 ms drain
-    // (measured on macmini macOS 27.0.1 with the peer's ptyprobe.c) the
-    // GNU-faithful answer is the status message alone.  GNU and Neo close the
-    // parent's slave identically (src/process.c:2313-2314; types.rs:5259-5261)
-    // and the attested GNU-macOS oracle loses the same output after a 1.5 s
-    // delay.  A port that never reads before the child exits would always
-    // cover the drain and be accepted here; the guard for that class is the
-    // delay-0 paired row in `process::pty_output_vs_exit_semantics`, selected
-    // on the macOS oracle-families job.
-    assert!(
-        result == "OK (\"café世界\" 11 6)"
-            || result == "OK (\"café世界\nProcess apio-pty-coding-mb finished\n\" 48 43)"
-            || (darwin_drain && result == "OK (\"\nProcess apio-pty-coding-mb finished\n\" 37 37)"),
-        "unexpected multibyte output/status after accept-process-output: {result} (darwin_drain={darwin_drain})"
+    assert_eq!(
+        result,
+        "OK ((\"café世界\" 11 6) \"café世界\nProcess apio-pty-coding-mb finished\n\" 48 43)"
     );
 }
 
 #[test]
 fn accept_process_output_with_temp_buffer_defers_explicit_coding_status() {
     crate::test_utils::init_test_tracing();
-    let echo = find_bin("echo");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
-    let started = Instant::now();
     let result = eval_one_in_context(
         &mut ev,
         &format!(
@@ -7806,48 +7801,32 @@ fn accept_process_output_with_temp_buffer_defers_explicit_coding_status() {
                  (set-buffer buf)
                  (let ((proc (make-process :name "apio-pty-coding-temp"
                                            :buffer (current-buffer)
-                                           :command (list "{echo}" "hello"))))
+                                           :command (list "{sh}" "-c" "printf 'hello\\n'; read x"))))
                    (set-process-query-on-exit-flag proc nil)
                    (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
-                   (accept-process-output proc 1))
-                 (prog1 (buffer-string)
-                   (kill-buffer buf)))"#
+                   (while (and (eq (process-status proc) 'run)
+                               (< (length (buffer-string)) 6))
+                     (accept-process-output proc 1))
+                   (let ((mid (buffer-string)))
+                     (process-send-string proc "\n")
+                     (while (eq (process-status proc) 'run)
+                       (accept-process-output proc 1))
+                     (accept-process-output proc 0.1)
+                     (prog1 (list mid (buffer-string))
+                       (kill-buffer buf)))))"#
         ),
     );
-    let darwin_drain = cfg!(target_os = "macos") && started.elapsed() >= Duration::from_millis(550);
 
-    // As above: GNU is not determinate here.  Measured, `-Q --batch`, GNU
-    // Emacs 31.0.90, 10 runs of this exact form:
-    //
-    //     6/10   "hello\n"
-    //     4/10   "hello\n\nProcess apio-pty-coding-temp finished\n"
-    //
-    // The invariant is that the child's output is complete and comes first.
-    //
-    // macOS host-keyed arm: when the child writes and exits before the first
-    // read, the last slave-fd close blocks ~600 ms in the Darwin tty drain
-    // and then discards the unread bytes.  GNU closes the parent's `pty_tty`
-    // after fork (src/process.c:2313-2314) exactly as Neo drops the slave
-    // (process/types.rs:5259-5261), and the attested GNU-macOS oracle loses
-    // the same output after a 1.5 s delay.  So the status-only arm is the
-    // GNU-faithful macOS answer, and it is accepted only when the measured
-    // wait covered the drain (>= 550 ms).  A port that never reads before the
-    // child exits would always cover the drain and be accepted here; the guard
-    // for that class is the delay-0 paired row in
-    // `process::pty_output_vs_exit_semantics`, selected on the macOS
-    // oracle-families job.
-    assert!(
-        result == "OK \"hello\n\""
-            || result == "OK \"hello\n\nProcess apio-pty-coding-temp finished\n\""
-            || (darwin_drain && result == "OK \"\nProcess apio-pty-coding-temp finished\n\""),
-        "unexpected output/status after accept-process-output: {result} (darwin_drain={darwin_drain})"
+    assert_eq!(
+        result,
+        "OK (\"hello\n\" \"hello\n\nProcess apio-pty-coding-temp finished\n\")"
     );
 }
 
 #[test]
 fn second_accept_process_output_publishes_deferred_explicit_coding_status() {
     crate::test_utils::init_test_tracing();
-    let echo = find_bin("echo");
+    let sh = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
 
     let result = eval_one_in_context(
@@ -7857,11 +7836,16 @@ fn second_accept_process_output_publishes_deferred_explicit_coding_status() {
                  (set-buffer buf)
                  (let ((proc (make-process :name "apio-pty-coding-second"
                                            :buffer buf
-                                           :command (list "{echo}" "hello"))))
+                                           :command (list "{sh}" "-c" "printf 'hello\\n'; read x"))))
                    (set-process-query-on-exit-flag proc nil)
                    (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
-                   (accept-process-output proc 1)
-                   (accept-process-output proc 1)
+                   (while (and (eq (process-status proc) 'run)
+                               (< (length (buffer-string)) 6))
+                     (accept-process-output proc 1))
+                   (process-send-string proc "\n")
+                   (while (eq (process-status proc) 'run)
+                     (accept-process-output proc 1))
+                   (accept-process-output proc 0.1)
                    (prog1 (list (process-status proc) (buffer-string))
                      (kill-buffer buf))))"#
         ),
