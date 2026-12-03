@@ -17,6 +17,9 @@
 //! with `posn-at-x-y`), and the final region to equal GNU's.
 #![cfg(target_os = "linux")]
 
+use neomacs_gui_tests::interaction::{
+    DesktopDriver, DesktopPoint, DesktopRect, linux::LinuxSession,
+};
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, HangCap,
     ProcessGuiCommandRunner,
@@ -35,7 +38,7 @@ fn wait_for(path: &Path, cap: &HangCap) -> bool {
         if path.exists() {
             return true;
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::yield_now();
     }
     false
 }
@@ -51,7 +54,9 @@ fn xdotool(env: &[(String, String)], args: &[&str]) -> String {
 
 /// Drive the drag once the fixture is ready: focus the editor's window, press
 /// at (120,40), move in 300 steps to (620,540), release.
-fn drive_drag(env: Vec<(String, String)>, ready: PathBuf, pressed: PathBuf) {
+fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf) {
+    let ready = artifacts.join("ready.json");
+    let pressed = artifacts.join("pressed.json");
     let cap = HangCap::from_secs(30);
     assert!(wait_for(&ready, &cap), "the fixture never became ready");
     let window = loop {
@@ -60,8 +65,21 @@ fn drive_drag(env: Vec<(String, String)>, ready: PathBuf, pressed: PathBuf) {
             break id.to_owned();
         }
         cap.assert_not_expired("no viewable window");
-        thread::sleep(Duration::from_millis(50));
+        thread::yield_now();
     };
+    let dimensions: Value = serde_json::from_slice(&fs::read(&ready).unwrap()).unwrap();
+    let mut desktop = LinuxSession::new(
+        &env,
+        &window,
+        DesktopRect {
+            x: 0.0,
+            y: 0.0,
+            width: dimensions["width"].as_f64().expect("frame width"),
+            height: dimensions["height"].as_f64().expect("frame height"),
+        },
+        artifacts.join("unused-popup-trace"),
+    )
+    .expect("X11 window capture");
     xdotool(&env, &["windowfocus", "--sync", &window]);
     xdotool(&env, &["mousemove", "--window", &window, "110", "40"]);
     xdotool(&env, &["mousemove", "--window", &window, "120", "40"]);
@@ -73,6 +91,66 @@ fn drive_drag(env: Vec<(String, String)>, ready: PathBuf, pressed: PathBuf) {
         xdotool(&env, &["mousemove", "--window", &window, &x, &y]);
     }
     xdotool(&env, &["mouseup", "1"]);
+    let request = artifacts.join("paint-request.json");
+    assert!(wait_for(&request, &cap), "no final-state redisplay");
+    let boxes: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    let samples = [
+        ("cursor", [0xe6, 0x39, 0x46]),
+        ("region_start", [0x39, 0x49, 0xab]),
+        ("region_end", [0x39, 0x49, 0xab]),
+        ("before_region", [0xff, 0xff, 0xff]),
+        ("witness", [0x00, 0xc8, 0x5a]),
+    ];
+    let mut last_counts = Vec::new();
+    while !cap.is_expired() {
+        let capture = desktop
+            .capture(&artifacts.join("final-paint.png"))
+            .expect("capture the actual X11 window");
+        last_counts = samples
+            .iter()
+            .map(|(name, color)| {
+                let rect = boxes[name].as_array().expect("glyph rectangle");
+                let coord = |i: usize| rect[i].as_u64().expect("pixel coordinate") as u32;
+                let (x, y, width, height) = (coord(0), coord(1), coord(2), coord(3));
+                assert!(width > 0 && height > 0, "{name}: empty glyph: {boxes}");
+                let (left, top) = capture
+                    .mapping
+                    .pixel(DesktopPoint {
+                        x: x as f64,
+                        y: y as f64,
+                    })
+                    .expect("visible glyph top-left");
+                let (right, bottom) = capture
+                    .mapping
+                    .pixel(DesktopPoint {
+                        x: (x + width - 1) as f64,
+                        y: (y + height - 1) as f64,
+                    })
+                    .expect("visible glyph bottom-right");
+                let mut count = 0;
+                for py in top..=bottom {
+                    for px in left..=right {
+                        if capture
+                            .pixels
+                            .get_pixel(px, py)
+                            .0
+                            .iter()
+                            .zip(color)
+                            .all(|(a, b)| a.abs_diff(*b) <= 3)
+                        {
+                            count += 1;
+                        }
+                    }
+                }
+                (*name, count)
+            })
+            .collect();
+        if last_counts.iter().all(|(_, count)| *count >= 4) {
+            fs::write(artifacts.join("paint-ack"), "painted\n").unwrap();
+            return;
+        }
+    }
+    panic!("final state never painted: boxes {boxes}, last color counts {last_counts:?}");
 }
 
 fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value {
@@ -101,6 +179,14 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
     .with_env("NEOMACS_DRAG_TEST_READY", ready.to_string_lossy())
     .with_env("NEOMACS_DRAG_TEST_PRESSED", pressed.to_string_lossy())
     .with_env("NEOMACS_DRAG_TEST_OUT", out.to_string_lossy())
+    .with_env(
+        "NEOMACS_DRAG_TEST_PAINT_REQUEST",
+        artifacts.join("paint-request.json").to_string_lossy(),
+    )
+    .with_env(
+        "NEOMACS_DRAG_TEST_PAINT_ACK",
+        artifacts.join("paint-ack").to_string_lossy(),
+    )
     .with_env("GSETTINGS_BACKEND", "memory")
     .with_env("GDK_BACKEND", "x11");
     for (key, value) in session.env() {
@@ -108,8 +194,8 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
     }
     let driver = thread::spawn({
         let env = session.env().to_vec();
-        let (ready, pressed) = (ready.clone(), pressed.clone());
-        move || drive_drag(env, ready, pressed)
+        let artifacts = artifacts.to_path_buf();
+        move || drive_drag(env, artifacts)
     });
     let result = plan
         .run_with(
@@ -171,9 +257,13 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
 
 /// Motion inside the glyph last reported queues nothing in GNU
 /// (`x_note_mouse_movement` returns false), so the wait never returns to
-/// `read_char` and never redisplays for it.  A redisplay is owed to a
-/// delivered step or to a scroll or timer step, and the fixture's own count
-/// of glyph cells crossed bounds the second kind.
+/// `read_char` and never redisplays for it. Redisplay attempts can follow
+/// delivered steps, scrolling or timer work; the fixture's glyph-cell count
+/// bounds the extra attempts through the final-state pre-hook. GNU `read_char`
+/// (keyboard.c:2694-2724) skips intermediate redisplays while input is
+/// pending, then redisplays when the queue drains.  Delivered motions are
+/// an upper-bound contribution, not a lower bound.  Both editors must
+/// naturally redisplay and paint the final selection after the last motion.
 #[test]
 fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     let root = neomacs_infra::workspace_root();
@@ -201,17 +291,29 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
             result["cell_changes"].as_u64().expect("cell_changes"),
         )
     };
-    let (gnu_redisplays, gnu_moves, gnu_cells) = counts(&gnu);
-    assert!(
-        gnu_redisplays >= gnu_moves && gnu_redisplays <= gnu_moves + gnu_cells,
-        "precondition: GNU redisplays for each delivered step plus at most one \
-         per glyph cell crossed: {gnu}"
-    );
-    let (neo_redisplays, neo_moves, neo_cells) = counts(&actual);
-    assert!(
-        neo_redisplays <= neo_moves + neo_cells,
-        "Neomacs redisplayed {neo_redisplays} times for {neo_moves} drag steps and \
-         {neo_cells} glyph-cell changes (GNU {gnu_redisplays} for {gnu_moves} and \
-         {gnu_cells}): {actual}"
-    );
+    for (editor, result) in [("GNU", &gnu), ("Neomacs", &actual)] {
+        let (redisplays, moves, cells) = counts(result);
+        assert!(
+            moves > 0 && redisplays > 0,
+            "{editor}: no drag/redisplay: {result}"
+        );
+        assert!(
+            redisplays <= moves + cells,
+            "{editor}: redisplays exceed delivered steps plus glyph cells: {result}"
+        );
+        assert_eq!(
+            result["final_redisplay"],
+            serde_json::json!([
+                result["final_pt"],
+                result["final_mk"],
+                result["region_active"],
+                result["move_count"]
+            ]),
+            "{editor}: final selection did not reach redisplay after the last motion: {result}"
+        );
+        assert_eq!(result["region_active"], true, "{editor}: {result}");
+        for (actual, expected) in [("final_pt", "expected_end"), ("final_mk", "expected_start")] {
+            assert_eq!(result[actual], result[expected], "{editor}: {result}");
+        }
+    }
 }

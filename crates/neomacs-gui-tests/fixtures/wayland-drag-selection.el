@@ -27,6 +27,55 @@
 (defvar drag-test-end-x 620)
 (defvar drag-test-end-y 540)
 (defvar drag-test-active nil)
+(defvar drag-test-paint-request (getenv "NEOMACS_DRAG_TEST_PAINT_REQUEST"))
+(defvar drag-test-paint-ack (getenv "NEOMACS_DRAG_TEST_PAINT_ACK"))
+(defvar drag-test-final-state nil)
+(defvar drag-test-final-redisplay nil)
+
+(defun drag-test-state ()
+  (list (point) (mark t) (and (use-region-p) t)))
+
+(defun drag-test-glyph-box (pos)
+  "Return POS's glyph rectangle in frame pixels for independent readback."
+  (let* ((posn (posn-at-point pos))
+         (xy (posn-x-y posn))
+         (size (posn-object-width-height posn))
+         (edges (window-inside-pixel-edges)))
+    (vector (+ (nth 0 edges) (car xy))
+            (+ (nth 1 edges) (cdr xy))
+            (car size) (cdr size))))
+
+(defun drag-test-await-paint-ack ()
+  ;; The driver acknowledges actual pixels.  A timer only services the
+  ;; handshake; neither elapsed time nor a forced redisplay proves painting.
+  (if (file-exists-p drag-test-paint-ack)
+      (kill-emacs 0)
+    (run-at-time 0.02 nil #'drag-test-await-paint-ack)))
+
+(defun drag-test-note-redisplay (_)
+  (when drag-test-active
+    (setq drag-test-redisplay-count (1+ drag-test-redisplay-count))
+    (when (and drag-test-final-state
+               (equal drag-test-final-state (drag-test-state)))
+      ;; Stop counting when the final state enters natural redisplay, after
+      ;; the last delivered motion.  The driver still has to observe its
+      ;; cursor, both region boundaries and the fresh witness pixels.
+      (setq drag-test-final-redisplay
+            (vconcat drag-test-final-state (list drag-test-move-count))
+            drag-test-active nil)
+      (drag-test-write-result)
+      (let ((tmp (concat drag-test-paint-request ".tmp"))
+            (boxes `((cursor . ,(drag-test-glyph-box (point)))
+                     (region_end . ,(drag-test-glyph-box (1- (point))))
+                     (region_start . ,(drag-test-glyph-box (mark t)))
+                     (before_region . ,(drag-test-glyph-box (1- (mark t))))
+                     (witness . ,(drag-test-glyph-box (1+ (point)))))))
+        (with-temp-file tmp
+          (insert (json-encode boxes)))
+        (rename-file tmp drag-test-paint-request t))
+      ;; Arm acknowledgement polling only after natural redisplay starts;
+      ;; a handshake timer must not manufacture the final redisplay.
+      (drag-test-await-paint-ack))))
 
 (defun drag-test-cell-changes ()
   "How many times the glyph cell under the drag path changes.
@@ -59,6 +108,7 @@ The test sweeps 300 steps from the start to the end point.  GNU reports a
                    (cell_changes . ,(drag-test-cell-changes))
                    (redisplay_count . ,drag-test-redisplay-count)
                    (selection_count . ,drag-test-selection-count)
+                   (final_redisplay . ,(or drag-test-final-redisplay :json-null))
                    (final_pt . ,final-pt)
                    (final_mk . ,final-mk)
                    (expected_start . ,expected-start)
@@ -92,10 +142,13 @@ waits on the editor's own record of the pointer, not on a delay."
                       i i i)))
     (font-lock-ensure)
     (goto-char (point-min))
+    (when drag-test-paint-request
+      (set-face-attribute 'default nil :background "#ffffff")
+      (set-face-attribute 'hl-line nil :background "#ffffff")
+      (set-face-attribute 'region nil :background "#3949ab" :foreground "#ffffff")
+      (set-cursor-color "#e63946"))
     (add-hook 'pre-redisplay-functions
-              (lambda (_)
-                (when drag-test-active
-                  (setq drag-test-redisplay-count (1+ drag-test-redisplay-count))))
+              #'drag-test-note-redisplay
               nil t)
     ;; Small deterministic per-command work (simulating Doom/Evil hooks) so
     ;; queued pointer bursts accumulate if coalescing regresses.
@@ -128,9 +181,15 @@ waits on the editor's own record of the pointer, not on a delay."
                     (setq drag-test-move-count (1+ drag-test-move-count)))))
     (advice-add 'mouse-set-region :after
                 (lambda (&rest _)
-                  (setq drag-test-active nil)
-                  (drag-test-write-result)
-                  (run-at-time 0.05 nil (lambda () (kill-emacs 0)))))
+                  (if drag-test-paint-request
+                      (let ((witness (make-overlay (1+ (point)) (+ 2 (point)))))
+                        ;; This color occurs nowhere before release, and
+                        ;; differs from the default, region and cursor.
+                        (overlay-put witness 'face '(:background "#00c85a"))
+                        (setq drag-test-final-state (drag-test-state)))
+                    (setq drag-test-active nil)
+                    (drag-test-write-result)
+                    (run-at-time 0.05 nil (lambda () (kill-emacs 0))))))
     (redisplay t)
     (when drag-test-ready
       (let ((tmp (concat drag-test-ready ".tmp")))
