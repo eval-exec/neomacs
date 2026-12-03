@@ -30,13 +30,34 @@ pub(crate) fn process_is_alive(pid: i64) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Non-Unix fallback.
-///
-/// Windows would probe this with `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
-/// ...)` (alive iff the handle opens, or the open fails with
-/// `ERROR_ACCESS_DENIED`); that native probe is left for a Windows build. The
-/// `/proc` heuristic is retained meanwhile (always false off Linux).
-#[cfg(not(unix))]
+/// Windows native process existence check via
+/// `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, ...)` (alive iff the handle
+/// opens or open fails with `ERROR_ACCESS_DENIED`).
+#[cfg(windows)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn process_is_alive(pid: i64) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let Ok(win_pid) = u32::try_from(pid) else {
+        return false;
+    };
+    if win_pid == 0 {
+        return false;
+    }
+    // SAFETY: Win32 kernel32 handle open/close with null check.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, win_pid) };
+    if !handle.is_null() {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return true;
+    }
+    unsafe { GetLastError() == ERROR_ACCESS_DENIED }
+}
+
+/// Non-Unix, non-Windows fallback.
+#[cfg(not(any(unix, windows)))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn process_is_alive(pid: i64) -> bool {
     if pid <= 0 {

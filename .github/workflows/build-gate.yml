@@ -144,6 +144,21 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
 
+      # GitHub #926: Windows signal-process must resolve the GNU Windows
+      # signal-name set (including SIGTERM, returning -1 without error via
+      # w32proc.c sys_kill), probe liveness on signal 0, terminate on
+      # SIGKILL/SIGHUP, and match (signal-names) to the same table.
+      - name: Test Windows signal-process and signal-names rows
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(process_tests_w32_signal_test_rs::)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
+          grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
+
       - name: Test CoreText Thin-only font matching
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: >-

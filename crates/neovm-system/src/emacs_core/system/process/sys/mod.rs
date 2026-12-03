@@ -27,7 +27,7 @@ pub(crate) use signals::send_signal;
 #[cfg(unix)]
 pub(crate) use signals::signal_number_from_description;
 pub(crate) use signals::{
-    errno_description, send_signal_to_group, signal_description, signal_name_number,
+    errno_description, send_signal_to_group, signal_description, signal_name_number, signal_names,
 };
 
 mod process_status;

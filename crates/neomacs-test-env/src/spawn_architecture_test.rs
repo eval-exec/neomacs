@@ -58,6 +58,9 @@ const NON_EDITOR_PROGRAMS: &[&str] = &[
     "gpg",
     "which",
     "sleep",
+    // Windows sleeper child for signal-process kill/hup tests (`w32_signal_test.rs`),
+    // never an editor.
+    "ping.exe",
     "env",
     "cat",
     "/bin/sh",

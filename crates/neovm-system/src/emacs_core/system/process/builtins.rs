@@ -1019,17 +1019,11 @@ pub(crate) fn builtin_signal_names(
 
 pub(crate) fn builtin_signal_names_impl(args: Vec<Value>) -> EvalResult {
     expect_args("signal-names", &args, 0)?;
-    let names = vec![
-        "RTMAX", "RTMAX-1", "RTMAX-2", "RTMAX-3", "RTMAX-4", "RTMAX-5", "RTMAX-6", "RTMAX-7",
-        "RTMAX-8", "RTMAX-9", "RTMAX-10", "RTMAX-11", "RTMAX-12", "RTMAX-13", "RTMAX-14",
-        "RTMIN+15", "RTMIN+14", "RTMIN+13", "RTMIN+12", "RTMIN+11", "RTMIN+10", "RTMIN+9",
-        "RTMIN+8", "RTMIN+7", "RTMIN+6", "RTMIN+5", "RTMIN+4", "RTMIN+3", "RTMIN+2", "RTMIN+1",
-        "RTMIN", "SYS", "PWR", "POLL", "WINCH", "PROF", "VTALRM", "XFSZ", "XCPU", "URG", "TTOU",
-        "TTIN", "TSTP", "STOP", "CONT", "CHLD", "STKFLT", "TERM", "ALRM", "PIPE", "USR2", "SEGV",
-        "USR1", "KILL", "FPE", "BUS", "ABRT", "TRAP", "ILL", "QUIT", "INT", "HUP", "EXIT",
-    ];
     Ok(Value::list(
-        names.into_iter().map(Value::string).collect::<Vec<_>>(),
+        sys::signal_names()
+            .into_iter()
+            .map(Value::string)
+            .collect::<Vec<_>>(),
     ))
 }
 

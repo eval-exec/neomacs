@@ -59,6 +59,11 @@ fn parse_signal_number_preserves_names_and_string_type_errors() {
         i32::from(parse_signal_number(&Value::symbol("TERM")).unwrap()),
         libc::SIGTERM,
     );
+    #[cfg(windows)]
+    assert_eq!(
+        i32::from(parse_signal_number(&Value::symbol("TERM")).unwrap()),
+        15,
+    );
     let value = Value::string("TERM");
     let error = parse_signal_number(&value).unwrap_err();
     let FlowKind::Signal(error) = error.into_kind() else {
