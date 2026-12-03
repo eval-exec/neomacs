@@ -288,6 +288,8 @@ mod org_line_spacing;
 #[path = "org_silent_selection.rs"]
 mod org_silent_selection;
 
+#[path = "line_pixel_height_hscroll_gui_oracle.rs"]
+mod line_pixel_height_hscroll_gui_oracle;
 #[path = "pixel_measurement.rs"]
 mod pixel_measurement;
 

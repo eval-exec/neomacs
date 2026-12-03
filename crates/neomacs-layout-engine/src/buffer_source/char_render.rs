@@ -10,7 +10,9 @@ use crate::buffer_source::overflow::{
 };
 use crate::buffer_source::row_prelude::BufferSourceRowPreludeRequestContext;
 use crate::buffer_source::walk::BufferSourceWalk;
-use crate::display_cursor::{capture_cursor_info, update_cursor_info_for_main_char};
+use crate::display_cursor::{
+    capture_cursor_approximation, capture_cursor_info, update_cursor_info_for_main_char,
+};
 use crate::display_item::{
     DisplayItem, DisplayItemKind, DisplaySourcePosition, DisplayTextComposition,
 };
@@ -84,6 +86,10 @@ pub(crate) fn render_source_char_and_apply<
         params.wrap_mode == crate::types::LineWrapMode::Truncate
             && !params.word_wrap
             && !state.row_carryover.word_wrap.is_enabled()
+            // A hidden target contributes to canonical hscroll layout but
+            // does not complete its visible row. Keep walking to the row
+            // boundary; its signed query point alone is not row coverage.
+            && state.progress.row_position().x_px() >= loop_context.content_x()
             && target.get() == source_item.source_step_char().start_charpos()
             && source_item.source_end_charpos() == Some(target.get().saturating_add(1))
     }) && matches!(
@@ -509,6 +515,20 @@ fn emit_display_vector_truncated_row_end<FS: crate::neovm_bridge::FaceServices>(
     !row_transition.is_exhausted()
 }
 
+enum PendingDisplayVectorCursor {
+    Visible(crate::display_cursor::CapturedCursorInfo),
+    LeftHidden(crate::display_cursor::CapturedCursorInfo),
+}
+
+impl PendingDisplayVectorCursor {
+    fn capture(self, state: &mut crate::display_cursor::CursorCaptureState) {
+        match self {
+            Self::Visible(cursor) => capture_cursor_info(state, cursor),
+            Self::LeftHidden(cursor) => capture_cursor_approximation(state, cursor),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_display_table_vector_and_apply<
     B: LayoutBufferView,
@@ -536,10 +556,11 @@ fn render_display_table_vector_and_apply<
     let mut cursor_pending = state
         .cursor_info
         .should_capture_visible_glyph_at(state.progress.charpos(), loop_context.point_charpos());
-    let mut pending_row_cursor: Option<crate::display_cursor::CapturedCursorInfo> = None;
+    let mut pending_row_cursor: Option<PendingDisplayVectorCursor> = None;
     let mut first_glyph_pending = true;
     loop {
         let position = state.progress.row_position();
+        let admission_checkpoint = state.source_render.capture_glyph_checkpoint();
         let Some(append_progress) = append_context.render_display_item_source_to_text_row(
             state.row_build.row_geometry,
             &mut state.source_render.reborrow(),
@@ -552,7 +573,12 @@ fn render_display_table_vector_and_apply<
             return BufferSourceItemRenderOutcome::Stop;
         };
 
-        if first_glyph_pending && let Some(first_slot) = append_progress.slots().first() {
+        if first_glyph_pending
+            && let Some(first_slot) = append_progress
+                .slots()
+                .iter()
+                .find(|slot| !slot.is_left_hscroll_hidden())
+        {
             update_cursor_info_for_main_char(
                 state.cursor_info,
                 source_step_char.start_byte_idx(),
@@ -565,8 +591,8 @@ fn render_display_table_vector_and_apply<
                 // `src/xdisp.c:25000-25014`: `MATRIX_ROW_ENDS_IN_MIDDLE_OF_CHAR_P`
                 // only keeps the cursor on `row->continued_p`; otherwise the
                 // subsequent row carrying the vector's suffix owns the cursor).
-                pending_row_cursor =
-                    Some(prepared_append.cursor_info_for_main_char_with_slot_width(
+                pending_row_cursor = Some(PendingDisplayVectorCursor::Visible(
+                    prepared_append.cursor_info_for_main_char_with_slot_width(
                         active_face_state,
                         state.row_build.row_geometry.text_position(
                             first_slot.x_px(),
@@ -575,10 +601,44 @@ fn render_display_table_vector_and_apply<
                         ),
                         first_slot.width_px(),
                         false,
-                    ));
+                    ),
+                ));
                 cursor_pending = false;
             }
             first_glyph_pending = false;
+        }
+
+        if first_glyph_pending
+            && cursor_pending
+            && source_step_char.start_charpos() == loop_context.point_charpos()
+            && position.is_hscrolled_source()
+        {
+            let admitted = state
+                .source_render
+                .first_text_glyph_after_checkpoint(admission_checkpoint)
+                .is_some_and(|glyph| {
+                    !glyph.padding
+                        && glyph.provenance.buffer_charpos()
+                            == Some(source_step_char.start_charpos().max(0) as usize)
+                });
+            if let Some(slot) = append_progress.slots().iter().find(|slot| {
+                    slot.is_left_hscroll_hidden()
+                        && (admitted || matches!(slot.cursor_primitive_admission(),
+                            Some(crate::display_row::builder::DisplayRowCursorAdmission::Existing { .. })))
+                        && slot.cursor_primitive_admission().is_some()
+                        && matches!(slot.source(), DisplaySourcePosition::Buffer { char_pos, .. }
+                            if char_pos.get() as i64 == source_step_char.start_charpos())
+                })
+                && let Some(cursor) = state
+                    .source_render
+                    .hidden_hscroll_cursor_for_slot(slot, state.row_build.row_geometry)
+            {
+                // Keep the same pending-row lifetime as a visible vector head;
+                // a later vector newline can still move ownership to its tail.
+                pending_row_cursor = Some(PendingDisplayVectorCursor::LeftHidden(cursor));
+                cursor_pending = false;
+                first_glyph_pending = false;
+            }
         }
 
         if let Some(line_break) = render_policy.produced_row_break.take() {
@@ -602,8 +662,8 @@ fn render_display_table_vector_and_apply<
                         end_pos.col(),
                     );
                 if cursor_pending {
-                    pending_row_cursor =
-                        Some(prepared_append.cursor_info_for_main_char_with_slot_width(
+                    pending_row_cursor = Some(PendingDisplayVectorCursor::Visible(
+                        prepared_append.cursor_info_for_main_char_with_slot_width(
                             active_face_state,
                             state.row_build.row_geometry.text_position(
                                 end_pos.x_px(),
@@ -612,7 +672,8 @@ fn render_display_table_vector_and_apply<
                             ),
                             metrics.char_width(),
                             false,
-                        ));
+                        ),
+                    ));
                 }
             }
             state.progress.apply_row_position(end_pos);
@@ -640,7 +701,7 @@ fn render_display_table_vector_and_apply<
                 return BufferSourceItemRenderOutcome::ContinueBufferWalk;
             }
             if let Some(cursor) = pending_row_cursor.take() {
-                capture_cursor_info(state.cursor_info, cursor);
+                cursor.capture(state.cursor_info);
             }
             if let Some(end_charpos) = source_end_charpos {
                 state.progress.max_charpos(end_charpos);
@@ -673,7 +734,7 @@ fn render_display_table_vector_and_apply<
         match append_progress.status() {
             DisplayRowAppendStatus::Complete => {
                 if let Some(cursor) = pending_row_cursor.take() {
-                    capture_cursor_info(state.cursor_info, cursor);
+                    cursor.capture(state.cursor_info);
                 } else if cursor_pending {
                     state.cursor_info.defer_zero_width_to_next_glyph(
                         prepared_append.cursor_info_for_main_char_with_slot_width(
@@ -738,7 +799,7 @@ fn render_display_table_vector_and_apply<
                         }
                         DisplayVectorTruncateSkip::ConsumedTrailingNewline => {
                             if let Some(cursor) = pending_row_cursor.take() {
-                                capture_cursor_info(state.cursor_info, cursor);
+                                cursor.capture(state.cursor_info);
                             }
                             let end_charpos = source_end_charpos
                                 .unwrap_or_else(|| source_step_char.start_charpos() + 1);
@@ -764,7 +825,7 @@ fn render_display_table_vector_and_apply<
                         }
                         DisplayVectorTruncateSkip::NoNewlineInVector => {
                             if let Some(cursor) = pending_row_cursor.take() {
-                                capture_cursor_info(state.cursor_info, cursor);
+                                cursor.capture(state.cursor_info);
                             }
                         }
                     }
@@ -804,7 +865,7 @@ fn render_display_table_vector_and_apply<
                 if let Some(cursor) = pending_row_cursor.take() {
                     // Wrapped row (`continued_p == true`) retains the cursor
                     // even when ending mid-vector (GNU `row_for_charpos_p`).
-                    capture_cursor_info(state.cursor_info, cursor);
+                    cursor.capture(state.cursor_info);
                 }
                 let continuation = crate::buffer_source::render::emit_nested_source_visual_wrap(
                     loop_context,

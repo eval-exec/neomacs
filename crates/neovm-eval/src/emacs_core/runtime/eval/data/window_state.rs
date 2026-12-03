@@ -1616,6 +1616,8 @@ pub(crate) enum PointCellRole {
     InsertionBoundary,
     SyntheticBoundary,
     OverlayString,
+    /// Source queries only; no physical hit or goal-column stop.
+    QueryAnchor,
 }
 
 /// The usual glyph/insertion slot: exactly sixteen bytes, with checked bounds.
@@ -4718,7 +4720,7 @@ impl WindowDisplaySnapshot {
         let end = row.end_buffer_pos?;
         if let Some(point) = self
             .iter_row_points(row.row)
-            .filter(|point| point.buffer_pos == end)
+            .filter(|point| point.buffer_pos == end && point.role.is_hit_testable())
             .last()
         {
             return Some(point);
@@ -4795,7 +4797,8 @@ impl WindowDisplaySnapshot {
         let mut row_points = std::iter::from_fn(move || match &mut compact_points {
             Some(points) => points.next(),
             None => flat_points.next(),
-        });
+        })
+        .filter(|point| point.role.is_hit_testable());
         let Some(p0) = row_points.next() else {
             return fallback_row.and_then(|row| {
                 row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {

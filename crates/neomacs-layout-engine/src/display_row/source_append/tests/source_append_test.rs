@@ -5664,16 +5664,42 @@ fn render_natural_display_item_source_into_current_text_row_stamps_slots_at_curr
         )
         .expect("current-row fragment outcome");
 
+    let slots = outcome.source_slots();
+    assert_eq!(slots.len(), 1);
+    let slot = &slots[0];
+    assert_eq!(slot.source(), DisplaySourcePosition::lisp_string(101, 0, 0));
+    assert_eq!(slot.start_position(), DisplayRowPosition::new(16.0, 2));
+    assert_eq!(slot.end_position(), DisplayRowPosition::new(24.0, 3));
+    assert_eq!(slot.text_glyph_offset(), Some(0));
     assert_eq!(
-        outcome.source_slots(),
-        &[DisplayRowGlyphSlot::new(
-            DisplaySourcePosition::lisp_string(101, 0, 0),
-            16.0,
-            2,
-            8.0,
-            1
+        slot.primitive_source_chars(),
+        Some(std::num::NonZeroUsize::MIN)
+    );
+    assert_eq!(
+        slot.grouping(),
+        crate::display_row::builder::DisplayRowGlyphSlotGrouping::MergeContiguous
+    );
+    assert_eq!(slot.cell_height(19.0, 17.0), 19.0);
+    assert!(!slot.is_tab());
+    assert!(!slot.is_left_hscroll_hidden());
+    assert_eq!(slot.display_string_origin(), None);
+    // The fixture emits an actual character whose zero intrinsic height
+    // inherits row metrics. Admission must retain it without inventing a
+    // measured logical rectangle, just like an inherited-height stretch.
+    assert_eq!(slot.selected_primitive_dimensions(), None);
+    assert_eq!(
+        slot.cursor_primitive_admission(),
+        Some(
+            crate::display_row::builder::DisplayRowCursorAdmission::Emitted(
+                crate::display_row::builder::DisplayRowCursorPrimitive {
+                    face_id: FaceId::new(7),
+                    width_px: 8.0,
+                    height_px: 0.0,
+                    ascent_px: 0.0,
+                    stretch_like: false,
+                }
+            )
         )
-        .with_text_glyph_offset(0)]
     );
     assert_eq!(outcome.end_position(), DisplayRowPosition::new(24.0, 3));
 }

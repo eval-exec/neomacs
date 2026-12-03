@@ -708,8 +708,12 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
 
     fn render_pending_row_prelude<B: LayoutBufferView>(&mut self, buffer: &B) {
         if let Some(context) = self.row_prelude_context {
-            self.state
-                .render_row_prelude(context, self.params, self.active_face_state, buffer);
+            self.state.render_nested_row_prelude(
+                context,
+                self.params,
+                self.active_face_state,
+                buffer,
+            );
         }
     }
 

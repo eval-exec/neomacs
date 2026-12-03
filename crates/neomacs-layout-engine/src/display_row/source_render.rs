@@ -1034,9 +1034,13 @@ impl<'a> TextRowOutputRenderState<'a> {
             row_ascent_px,
         } = result;
         let resolved_row_metrics = result.resolved_row_metrics();
-        let (progress, source_slots, faces, stop) = result.into_current_row_parts();
+        self.output_emitter
+            .note_hscroll_glyphless_advances(output.row(), result.glyphless_advances());
+        let (progress, mut source_slots, faces, stop) = result.into_current_row_parts();
         let end = display_row_output_end_position(progress);
         self.output.install_rendered_fragment_assets(&faces);
+        self.output_emitter
+            .project_hscrolled_source_slots(output, &mut source_slots);
         let output_spans = output.spans_for_source_slots(&source_slots);
         self.output_emitter
             .emit_text_output_spans(self.evaluator, output, output_spans, end);
@@ -1582,6 +1586,49 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         )
     }
 
+    /// Shape a plain synthetic marker using this frame's real face attempt,
+    /// without publishing a row, source slot, point, or output pen. The source
+    /// has no property carriers, so its character glyph owns no row-local
+    /// pointer/image/string tokens. Face assets are installed before it escapes.
+    pub(crate) fn render_synthetic_marker_on_scratch(
+        &mut self,
+        request: DisplayRowSourceRenderRequest<'_>,
+        source: &mut crate::display_source::SyntheticTextItemSource,
+        face_ids: &mut FrameFaceAttempt,
+    ) -> Option<neomacs_display_protocol::glyph_matrix::Glyph> {
+        let mut row = GlyphRow::new(neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text);
+        let mut source_state = DisplayRowSourceState::frame_local();
+        let roots = crate::string_property_snapshot::StringSourceRootScope::Rooted(
+            self.output_render.evaluator.owned_root_retainer(),
+        );
+        let mut context = DisplayRowRenderContext::new(
+            self.faces.pipeline_resolver(),
+            self.output_render.evaluator.display_host.as_deref(),
+            face_ids,
+            roots,
+        );
+        let mut renderer = DisplayRowRenderer::new(self.font_metrics, self.measurement_mode);
+        let mut policy = crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
+        let result = request.render_fragment_step_into_row_with_policy(
+            &mut renderer,
+            &mut row,
+            source,
+            &mut source_state,
+            &mut context,
+            &mut policy,
+        )?;
+        let glyph = row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .find(|glyph| {
+                matches!(glyph.glyph_type, GlyphType::Char { ch: '$' }) && !glyph.padding
+            })?
+            .clone();
+        self.output_render
+            .output
+            .install_rendered_fragment_assets(result.faces());
+        Some(glyph)
+    }
+
     pub(crate) fn render_natural_fragment_into_current_row<S: DisplayItemSource>(
         &mut self,
         request: DisplayRowSourceRenderRequest<'_>,
@@ -2096,6 +2143,64 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
     /// the eventual break can roll the partial word off the row.
     pub(crate) fn capture_glyph_checkpoint(&self) -> DisplayRowGlyphCheckpoint {
         self.output_render.capture_current_row_glyph_checkpoint()
+    }
+
+    /// Recover cursor evidence from an admitted source primitive that hscroll
+    /// excluded from hit publication. Only the actual source face is used.
+    pub(crate) fn hidden_hscroll_cursor_for_slot(
+        &mut self,
+        slot: &crate::display_row::builder::DisplayRowGlyphSlot,
+        geometry: &DisplayRowGeometryState,
+    ) -> Option<crate::display_cursor::CapturedCursorInfo> {
+        use crate::display_cursor::{
+            CapturedCursorInfo, CapturedCursorPlacement, CapturedCursorSlotWidth,
+            CapturedCursorVisualState,
+        };
+        if !slot.is_left_hscroll_hidden()
+            || !self
+                .output_emitter()
+                .has_canonical_graphical_hscroll(geometry.row())
+        {
+            return None;
+        }
+        let crate::display_item::DisplaySourcePosition::Buffer { byte_pos, .. } = slot.source()
+        else {
+            return None;
+        };
+        let primitive = slot.cursor_primitive_admission()?.primitive();
+        let face = self
+            .output_render
+            .reborrow()
+            .with_output_target_parts(|mut output, _, _| {
+                output.builder().output_face(primitive.face_id)
+            })?;
+        let (height, ascent) = if primitive.height_px > 0.0 {
+            (primitive.height_px, primitive.ascent_px)
+        } else {
+            // Same-face inherited metrics, matching the content reducer.
+            // Explicit height-zero stretches never emitted this primitive.
+            let ascent = face.font_ascent.max(0) as f32;
+            let height = ascent + face.font_descent.max(0) as f32;
+            if height <= 0.0 {
+                return None;
+            }
+            (height, ascent)
+        };
+        let cursor = CapturedCursorInfo::from_visual_state(
+            CapturedCursorVisualState {
+                face_width: primitive.width_px,
+                face_height: height,
+                face_ascent: ascent,
+                foreground: face.foreground,
+                background: face.background,
+            },
+            CapturedCursorPlacement::from_row_text_position(
+                geometry.text_position(slot.x_px(), byte_pos.get(), slot.col()),
+                CapturedCursorSlotWidth::Explicit(primitive.width_px),
+                primitive.stretch_like,
+            ),
+        );
+        Some(cursor)
     }
 
     pub(crate) fn first_text_glyph_after_checkpoint(

@@ -146,6 +146,8 @@ fn every_point_role_survives_compact_wide_and_shared_row_relocation() {
         DisplayPointRole::OverlaidMarker,
         DisplayPointRole::InsertionBoundary,
         DisplayPointRole::SyntheticBoundary,
+        DisplayPointRole::OverlayString,
+        DisplayPointRole::QueryAnchor,
     ] {
         let original = point(2, 1, role);
         let compact = DisplayPointRow::from_points(vec![original.clone()]);

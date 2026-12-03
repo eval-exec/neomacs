@@ -11,6 +11,7 @@ use crate::display_row::builder::{
 use crate::display_row::finalizer::DisplayRowLineEndFinalizer;
 use crate::display_row::geometry::DisplayRowGeometryState;
 pub(crate) use crate::display_row::geometry::{DisplayRowGeometry, DisplayRowMaxX};
+use crate::display_row::hscroll_clip::DisplayRowGlyphlessAdvance;
 #[cfg(test)]
 pub(crate) use crate::display_row::measured_state::{
     DisplayRowBoundsPolicy, DisplayRowOwner, FrameChromeKind, MeasuredDisplayRow, WindowChromeKind,
@@ -1175,6 +1176,14 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             line_wrap,
             chrome_primitive_reuse,
         } = plan;
+        // A working hscrolled row retains its hidden glyphs until final
+        // shaping. Their materialized tail must not pull a pushed source's
+        // explicitly shifted pen back to a viewport-local append position.
+        let append_start_policy = if render_bounds.start().is_hscrolled_source() {
+            DisplayRowAppendStartPolicy::SourcePosition
+        } else {
+            append_start_policy
+        };
         context.face_ids().reserve_after(base_face_id);
         let mut face_realizer = DisplayRowFaceRealizer::new(&mut *self.font_metrics);
         let row_face = face_realizer.realize_face(
@@ -1273,6 +1282,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 None
             };
         let mut source_slots = Vec::new();
+        let mut glyphless_advances = Vec::new();
         let fallback_metrics = DisplayRowFallbackMetrics::from_default_face_extents(
             char_width,
             geometry.height(),
@@ -1367,6 +1377,16 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             } else {
                 append_start_policy
             };
+            let before_text_glyph = row.glyphs[GlyphArea::Text.index()].len();
+            // Text continuations can grow an existing primitive without
+            // appending one. Only primitive writes can establish an advance
+            // with no corresponding materialized glyph at this boundary.
+            let may_advance_without_glyph = area == GlyphArea::Text
+                && position.is_hscrolled_source()
+                && !matches!(
+                    &render_item.row_item().kind,
+                    DisplayItemKind::TextRun(_) | DisplayItemKind::SourceMappedText(_)
+                );
             let progress = match measurement {
                 DisplayRowItemMeasurement::Default => {
                     let mut glyph_measurer = DisplayRowGlyphMeasurer::with_mode(
@@ -1418,6 +1438,16 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     )
                 }
             };
+            if may_advance_without_glyph
+                && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
+                && progress.slots().is_empty()
+                && progress.metrics().has_positive_width()
+            {
+                glyphless_advances.push(DisplayRowGlyphlessAdvance {
+                    before_text_glyph,
+                    width_px: progress.metrics().width_px(),
+                });
+            }
             exact_integer_pen =
                 exact_integer_pen.and_then(|pen| pen.after_append(row, progress.end()));
             position = progress.end();
@@ -1489,7 +1519,8 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
         }
         Some(
             DisplayRowRenderIntoRowResult::new(progress, source_slots, faces, stop)
-                .with_resolved_row_metrics(resolved_row_metrics),
+                .with_resolved_row_metrics(resolved_row_metrics)
+                .with_glyphless_advances(glyphless_advances),
         )
     }
 }
@@ -1505,6 +1536,7 @@ pub(crate) mod face_environment;
 pub(crate) mod face_state;
 pub(crate) mod finalizer;
 pub(crate) mod geometry;
+pub(crate) mod hscroll_clip;
 pub(crate) mod line_end;
 pub(crate) mod line_number_prefix;
 pub(crate) mod lisp_string;

@@ -82,6 +82,7 @@ impl PointCell {
                 DisplayPointRole::InsertionBoundary => PointCellRole::InsertionBoundary,
                 DisplayPointRole::SyntheticBoundary => PointCellRole::SyntheticBoundary,
                 DisplayPointRole::OverlayString => PointCellRole::OverlayString,
+                DisplayPointRole::QueryAnchor => PointCellRole::QueryAnchor,
             },
         })
     }
@@ -396,6 +397,7 @@ impl DisplayPointRow {
                         PointCellRole::InsertionBoundary => DisplayPointRole::InsertionBoundary,
                         PointCellRole::SyntheticBoundary => DisplayPointRole::SyntheticBoundary,
                         PointCellRole::OverlayString => DisplayPointRole::OverlayString,
+                        PointCellRole::QueryAnchor => DisplayPointRole::QueryAnchor,
                     },
                     x: i64::from(cell.x),
                     y: self.y + i64::from(cell.y_offset),

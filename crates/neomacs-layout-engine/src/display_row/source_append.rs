@@ -501,6 +501,46 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
         )
     }
 
+    pub(crate) fn hscroll_truncation_glyph<FS: crate::neovm_bridge::FaceServices>(
+        self,
+        state: &mut TextRowSourceRenderState<'_, FS>,
+        geometry: &'a DisplayRowGeometryState,
+    ) -> Option<neomacs_display_protocol::glyph_matrix::Glyph> {
+        let request = self.hscroll_truncation_request(state, self.append_surface.content_x());
+        let (position, source, face) = request.into_parts();
+        let SyntheticTextAppendFace::TextRowMetrics { face, metrics } = face else {
+            unreachable!("hscroll truncation uses the effective default face");
+        };
+        let append = self.row_context(geometry).text_row(
+            *face,
+            metrics.row_height(),
+            metrics.ascent(),
+            metrics.char_width(),
+        );
+        let face_id = append.face.face_id();
+        let mut source = source.into_item_source(face_id);
+        let request = append
+            .frame
+            .source_append_measure_request(
+                position,
+                face_id,
+                append.face.resolved(),
+                DisplayRowAppendKind::SourceText,
+            )
+            .with_append_start_policy(DisplayRowAppendStartPolicy::SourcePosition);
+        state
+            .render_synthetic_marker_on_scratch(
+                request,
+                &mut source,
+                &mut append.face_attempt.clone(),
+            )
+            .map(|glyph| {
+                glyph.with_provenance(
+                    neomacs_display_protocol::glyph_matrix::GlyphProvenance::LeftTruncation,
+                )
+            })
+    }
+
     #[cfg(test)]
     pub(crate) fn render_hscroll_truncation_marker_to_text_row<
         FS: crate::neovm_bridge::FaceServices,

@@ -493,6 +493,12 @@ impl DisplayOutputBuilder {
         self.apply_current_output_row_mutation(EditCurrentRowForTestMutation { f })
     }
 
+    pub(crate) fn resolve_current_row_paragraph_direction(
+        &mut self,
+    ) -> Option<crate::glyph_row_writer::ResolvedRowParagraphDirection> {
+        self.window_state.resolve_current_row_paragraph_direction()
+    }
+
     pub(crate) fn current_row_for_render(&self) -> Option<&GlyphRow> {
         self.window_state.current_row_for_render()
     }

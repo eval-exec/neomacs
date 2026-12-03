@@ -23,6 +23,73 @@ fn canonical(mut points: Vec<DisplayPointSnapshot>) -> Vec<DisplayPointSnapshot>
 }
 
 #[test]
+fn query_anchor_preserves_negative_source_query_without_changing_line_number_hits() {
+    let mut marker = point(13, 0, 0, 0, 0);
+    marker.role = DisplayPointRole::OverlaidMarker;
+    marker.width = 8;
+    let mut control_tail = point(13, 0, 4, 32, 0);
+    control_tail.width = 8;
+    let mut letter = point(14, 0, 5, 40, 0);
+    letter.width = 8;
+    let mut anchor = point(13, 0, 0, -8, 0);
+    anchor.role = DisplayPointRole::QueryAnchor;
+    anchor.width = 8;
+    let visible = vec![marker, control_tail, letter];
+    let rows = vec![DisplayRowSnapshot {
+        row: 0,
+        y: 0,
+        height: 12,
+        start_buffer_pos: Some(LispCharPos1::ONE),
+        end_buffer_pos: Some(LispCharPos1::new(15)),
+        ..DisplayRowSnapshot::default()
+    }];
+    for compact in [false, true] {
+        let mut baseline = WindowDisplaySnapshot {
+            points: canonical(visible.clone()),
+            rows: rows.clone(),
+            ..WindowDisplaySnapshot::default()
+        };
+        let mut anchored = baseline.clone();
+        anchored.points.insert(0, anchor.clone());
+        let mut end_anchor = anchor.clone();
+        end_anchor.buffer_pos = LispCharPos1::new(15);
+        anchored.points.push(end_anchor);
+        if compact {
+            baseline.point_rows = Some(DisplayPointRows::from_points(std::mem::take(
+                &mut baseline.points,
+            )));
+            anchored.point_rows = Some(DisplayPointRows::from_points(std::mem::take(
+                &mut anchored.points,
+            )));
+        }
+        let queried = anchored
+            .point_for_buffer_pos(LispCharPos1::new(13))
+            .unwrap();
+        assert_eq!(queried.x, -8);
+        assert_eq!(queried.role, DisplayPointRole::QueryAnchor);
+        assert!(!queried.role.is_goal_stop(true));
+        for x in [-8, -1, 0, 1, 7, 8, 15, 31, 32, 39, 40, 47, 48, 64] {
+            let at = WindowPart::Text.text_area_coordinate(x, 6, 0).unwrap();
+            assert_eq!(
+                anchored.point_at_coords(at),
+                baseline.point_at_coords(at),
+                "compact={compact}, x={x}"
+            );
+        }
+        let after_marker = WindowPart::Text.text_area_coordinate(8, 6, 0).unwrap();
+        assert_eq!(
+            anchored.point_at_coords(after_marker).unwrap().buffer_pos,
+            LispCharPos1::new(14)
+        );
+        let below_row = WindowPart::Text.text_area_coordinate(8, 20, 0).unwrap();
+        assert_eq!(
+            anchored.point_at_coords(below_row),
+            baseline.point_at_coords(below_row)
+        );
+    }
+}
+
+#[test]
 fn shared_and_flat_snapshot_queries_match_for_hidden_bidi_marker_and_end_slots() {
     let mut marker = point(5, 0, 2, 20, -2);
     marker.role = DisplayPointRole::OverlaidMarker;

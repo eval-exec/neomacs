@@ -393,7 +393,12 @@ impl DisplayTabPolicy {
     ) -> DisplayTabAdvance {
         let char_width = TabGridPixel::from_renderer_px(char_width_px.max(1.0));
         let tab_width = char_width * i64::from(self.width_cols.max(1));
-        let row_x = TabGridPixel::from_renderer_px((position.x_px - self.origin_x_px).max(0.0));
+        let relative_x = position.x_px - self.origin_x_px;
+        let row_x = TabGridPixel::from_renderer_px(if position.is_hscrolled_source() {
+            relative_x
+        } else {
+            relative_x.max(0.0)
+        });
         let tab_x = row_x + position.tab_coordinates.offset();
         let next_tab_x = if !self.stop_cols.is_empty() {
             self.stop_cols
@@ -434,8 +439,11 @@ impl DisplayTabPolicy {
         let screen_target_x = next_tab_x - position.tab_coordinates.offset();
         let target_x_px = self.origin_x_px + screen_target_x.to_renderer_px();
         let pixel_width = (target_x_px - position.x_px).max(0.0);
+        // A hscrolled working row retains hidden source columns until output
+        // projection. Continuation rows keep their existing row-local grid.
+        let column_target_x = screen_target_x + position.tab_coordinates.hscroll_offset();
         let next_col =
-            usize::try_from((screen_target_x.raw() + char_width.raw() / 2) / char_width.raw())
+            usize::try_from((column_target_x.raw() + char_width.raw() / 2) / char_width.raw())
                 .unwrap_or(usize::MAX)
                 .max(position.col.saturating_add(1));
         DisplayTabAdvance {
@@ -483,13 +491,26 @@ pub(crate) enum DisplayTabCoordinates {
     ContinuedPhysicalLine {
         offset: TabGridPixel,
     },
+    HscrolledPhysicalLine {
+        offset: TabGridPixel,
+        hscroll_offset: TabGridPixel,
+    },
 }
 
 impl DisplayTabCoordinates {
     const fn offset(self) -> TabGridPixel {
         match self {
             Self::ScreenLine => TabGridPixel::ZERO,
-            Self::ContinuedPhysicalLine { offset } => offset,
+            Self::ContinuedPhysicalLine { offset } | Self::HscrolledPhysicalLine { offset, .. } => {
+                offset
+            }
+        }
+    }
+
+    const fn hscroll_offset(self) -> TabGridPixel {
+        match self {
+            Self::HscrolledPhysicalLine { hscroll_offset, .. } => hscroll_offset,
+            Self::ScreenLine | Self::ContinuedPhysicalLine { .. } => TabGridPixel::ZERO,
         }
     }
 }
@@ -499,12 +520,18 @@ impl DisplayTabCoordinates {
 pub(crate) struct DisplayPhysicalLineTabState {
     continuation_width: TabGridPixel,
     wrap_prefix_width: TabGridPixel,
+    hscroll_offset: TabGridPixel,
 }
 
 impl DisplayPhysicalLineTabState {
     pub(crate) fn coordinates(self) -> DisplayTabCoordinates {
-        let offset = self.continuation_width - self.wrap_prefix_width;
-        if offset != TabGridPixel::ZERO {
+        let offset = self.continuation_width - self.wrap_prefix_width + self.hscroll_offset;
+        if self.hscroll_offset != TabGridPixel::ZERO {
+            DisplayTabCoordinates::HscrolledPhysicalLine {
+                offset,
+                hscroll_offset: self.hscroll_offset,
+            }
+        } else if offset != TabGridPixel::ZERO {
             DisplayTabCoordinates::ContinuedPhysicalLine { offset }
         } else {
             DisplayTabCoordinates::ScreenLine
@@ -519,6 +546,12 @@ impl DisplayPhysicalLineTabState {
 
     pub(crate) fn record_wrap_prefix(&mut self, width_px: f32) {
         self.wrap_prefix_width = TabGridPixel::from_renderer_px(width_px.max(0.0));
+    }
+
+    /// Keep TAB stops in logical source coordinates while the screen pen
+    /// starts to the left of the viewport for canonical hscroll production.
+    pub(crate) fn set_hscroll_offset(&mut self, offset_px: f32) {
+        self.hscroll_offset = TabGridPixel::from_renderer_px(offset_px.max(0.0));
     }
 
     pub(crate) fn reset_for_physical_line(&mut self) {
@@ -1157,9 +1190,20 @@ impl DisplayRowPosition {
         self
     }
 
+    pub(crate) const fn tab_coordinates(self) -> DisplayTabCoordinates {
+        self.tab_coordinates
+    }
+
     pub(crate) const fn on_screen_line_tab_grid(mut self) -> Self {
         self.tab_coordinates = DisplayTabCoordinates::ScreenLine;
         self
+    }
+
+    pub(crate) const fn is_hscrolled_source(self) -> bool {
+        matches!(
+            self.tab_coordinates,
+            DisplayTabCoordinates::HscrolledPhysicalLine { .. }
+        )
     }
 
     /// Move the renderer pen while retaining the TAB coordinate space.
@@ -1375,6 +1419,67 @@ pub(crate) enum DisplayRowAppendStatus {
     RowBreak,
 }
 
+/// Admission and publication are different: a cropped source primitive still
+/// provides cursor evidence without publishing an ordinary hit span.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DisplayRowSlotVisibility {
+    #[default]
+    Visible,
+    LeftHscrollHidden,
+}
+
+/// Numeric metrics and actual frame-face identity of one admitted primitive.
+/// No glyph, string token, or Lisp reference escapes its working row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DisplayRowCursorPrimitive {
+    pub(crate) face_id: FaceId,
+    pub(crate) width_px: f32,
+    pub(crate) height_px: f32,
+    pub(crate) ascent_px: f32,
+    pub(crate) stretch_like: bool,
+}
+
+impl DisplayRowCursorPrimitive {
+    fn from_glyph(glyph: &Glyph) -> Option<Self> {
+        if glyph.padding
+            || !glyph.pixel_width.is_finite()
+            || glyph.pixel_width < 0.0
+            || !glyph.pixel_height.is_finite()
+            || glyph.pixel_height < 0.0
+        {
+            return None;
+        }
+        // Admission follows the stored primitive. Inherited-height stretches
+        // have no intrinsic rectangle but still emit a real source glyph.
+        Some(Self {
+            face_id: glyph.face_id,
+            width_px: glyph.pixel_width,
+            height_px: glyph.pixel_height,
+            ascent_px: glyph.pixel_ascent,
+            stretch_like: matches!(glyph.glyph_type, GlyphType::Stretch { .. }),
+        })
+    }
+}
+
+/// A source member may emit a head, or join an already admitted cluster.
+/// Neither case is the absence of a source primitive (e.g. height-zero space).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum DisplayRowCursorAdmission {
+    Emitted(DisplayRowCursorPrimitive),
+    Existing {
+        text_glyph: usize,
+        primitive: DisplayRowCursorPrimitive,
+    },
+}
+
+impl DisplayRowCursorAdmission {
+    pub(crate) fn primitive(self) -> DisplayRowCursorPrimitive {
+        match self {
+            Self::Emitted(primitive) | Self::Existing { primitive, .. } => primitive,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DisplayRowGlyphSlot {
     source: DisplaySourcePosition,
@@ -1385,10 +1490,13 @@ pub(crate) struct DisplayRowGlyphSlot {
     coverage: DisplayRowGlyphCoverage,
     grouping: DisplayRowGlyphSlotGrouping,
     default_cell_height: bool,
+    tab: bool,
     // Primitive boundary relative to the start of this text append. Source
     // characters and stored glyphs differ for padding and composition.
     text_glyph_offset: Option<usize>,
     selected_primitive_dimensions: Option<neovm_core::window::LogicalCursorDimensions>,
+    cursor_primitive_admission: Option<DisplayRowCursorAdmission>,
+    visibility: DisplayRowSlotVisibility,
     /// For glyphs produced from a `'display` replacement string, the owning
     /// string `(source_id, charpos)` where `charpos` is the 0-based character
     /// index inside the Lisp string.
@@ -1447,8 +1555,11 @@ impl DisplayRowGlyphSlot {
             },
             grouping: DisplayRowGlyphSlotGrouping::MergeContiguous,
             default_cell_height: false,
+            tab: false,
             text_glyph_offset: None,
             selected_primitive_dimensions: None,
+            cursor_primitive_admission: None,
+            visibility: DisplayRowSlotVisibility::Visible,
             display_string_origin: None,
         }
     }
@@ -1458,6 +1569,32 @@ impl DisplayRowGlyphSlot {
     fn with_default_cell_height(mut self, use_default: bool) -> Self {
         self.default_cell_height = use_default;
         self
+    }
+
+    fn with_tab(mut self, tab: bool) -> Self {
+        self.tab = tab;
+        self
+    }
+
+    pub(crate) fn is_tab(&self) -> bool {
+        self.tab
+    }
+
+    pub(crate) fn mark_left_hscroll_hidden(&mut self) {
+        self.visibility = DisplayRowSlotVisibility::LeftHscrollHidden;
+    }
+
+    pub(crate) fn is_left_hscroll_hidden(&self) -> bool {
+        self.visibility == DisplayRowSlotVisibility::LeftHscrollHidden
+    }
+
+    pub(crate) fn cursor_primitive_admission(&self) -> Option<DisplayRowCursorAdmission> {
+        self.cursor_primitive_admission
+    }
+
+    pub(crate) fn project_horizontal(&mut self, x_px: f32, col: usize) {
+        self.x_px = x_px;
+        self.col = col;
     }
 
     pub(crate) fn cell_height(&self, face_height: f32, default_height: f32) -> f32 {
@@ -1505,12 +1642,22 @@ impl DisplayRowGlyphSlot {
     /// Preserve both dimensions from one emitted primitive, not the aggregate
     /// advance of a source character that may expand into several glyphs.
     fn with_selected_primitive(mut self, glyph: Option<&Glyph>) -> Self {
+        self.cursor_primitive_admission = glyph
+            .and_then(DisplayRowCursorPrimitive::from_glyph)
+            .map(DisplayRowCursorAdmission::Emitted);
         self.selected_primitive_dimensions = glyph.and_then(|glyph| {
             crate::display_cursor::measured_logical_cursor_dimensions(
                 glyph.pixel_width,
                 glyph.pixel_height,
             )
         });
+        self
+    }
+
+    fn with_existing_cursor_head(mut self, existing: Option<DisplayRowCursorAdmission>) -> Self {
+        if self.cursor_primitive_admission.is_none() {
+            self.cursor_primitive_admission = existing;
+        }
         self
     }
 
@@ -2251,6 +2398,8 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             .iter_mut()
             .zip(&self.writer.row.glyphs[GlyphArea::Text.index()][glyph_start..])
         {
+            slot.cursor_primitive_admission = DisplayRowCursorPrimitive::from_glyph(glyph)
+                .map(DisplayRowCursorAdmission::Emitted);
             slot.selected_primitive_dimensions =
                 crate::display_cursor::measured_logical_cursor_dimensions(
                     glyph.pixel_width,
@@ -2753,6 +2902,15 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     .zip(u32::try_from(char_index.saturating_add(char_offset)).ok()),
                 _ => None,
             };
+            let existing_cursor_head = pending_metrics.existing_tail.and_then(|tail| {
+                self.writer.row.glyphs[area_index]
+                    .get(tail.index)
+                    .and_then(DisplayRowCursorPrimitive::from_glyph)
+                    .map(|primitive| DisplayRowCursorAdmission::Existing {
+                        text_glyph: tail.index,
+                        primitive,
+                    })
+            });
             slots.push(
                 DisplayRowGlyphSlot::with_pointer_appearance(
                     source_mapping.slot_source(&span.start, char_offset, byte_offset),
@@ -2765,9 +2923,11 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 .with_default_cell_height(
                     ch == '\t' && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                 )
+                .with_tab(ch == '\t')
                 .with_text_glyph_offset(before_len - glyph_start)
                 .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len))
-                .with_display_string_origin(display_string_origin),
+                .with_display_string_origin(display_string_origin)
+                .with_existing_cursor_head(existing_cursor_head),
             );
             self.advance(written);
             metrics.add(written);
@@ -2782,9 +2942,24 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         // boundary offset is now occupied by a later character's glyph.
         let glyphs = &self.writer.row.glyphs[self.writer.area_index()];
         for slot in &mut slots[slot_start..] {
+            if let Some(DisplayRowCursorAdmission::Existing { text_glyph, .. }) =
+                slot.cursor_primitive_admission
+            {
+                slot.cursor_primitive_admission = glyphs
+                    .get(text_glyph)
+                    .and_then(DisplayRowCursorPrimitive::from_glyph)
+                    .map(|primitive| DisplayRowCursorAdmission::Existing {
+                        text_glyph,
+                        primitive,
+                    });
+            }
             if slot.selected_primitive_dimensions.is_some()
                 && let Some(offset) = slot.text_glyph_offset
             {
+                slot.cursor_primitive_admission = glyphs
+                    .get(glyph_start + offset)
+                    .and_then(DisplayRowCursorPrimitive::from_glyph)
+                    .map(DisplayRowCursorAdmission::Emitted);
                 slot.selected_primitive_dimensions =
                     glyphs.get(glyph_start + offset).and_then(|glyph| {
                         crate::display_cursor::measured_logical_cursor_dimensions(
@@ -2876,6 +3051,15 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             if char_offset == 0 {
                 slot = slot
                     .with_selected_primitive(self.writer.row.glyphs[area_index].get(before_len));
+            }
+            if char_offset != 0 {
+                slot.cursor_primitive_admission = self.writer.row.glyphs[area_index]
+                    .get(before_len)
+                    .and_then(DisplayRowCursorPrimitive::from_glyph)
+                    .map(|primitive| DisplayRowCursorAdmission::Existing {
+                        text_glyph: before_len,
+                        primitive,
+                    });
             }
             slot.coverage = if char_offset == 0 {
                 DisplayRowGlyphCoverage::Primitive { source_chars }
@@ -3535,7 +3719,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         }
 
         let origin_x = self.layout.tab_policy.origin_x_px;
-        if requested.x_px() >= origin_x {
+        if requested.x_px() >= origin_x || requested.is_hscrolled_source() {
             self.row.pixel_x = requested.x_px() - origin_x;
         }
         self.row.start_col = requested.col().min(usize::from(u16::MAX)) as u16;

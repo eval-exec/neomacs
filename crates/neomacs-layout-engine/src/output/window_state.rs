@@ -246,6 +246,28 @@ impl OutputWindowBuildState {
         Some(f(row))
     }
 
+    pub(crate) fn resolve_current_row_paragraph_direction(
+        &mut self,
+    ) -> Option<crate::glyph_row_writer::ResolvedRowParagraphDirection> {
+        let row = self.current_row;
+        let grid = self.current_row_grid.as_mut()?;
+        if let Some(resolved) = grid
+            .pending_paragraph_directions
+            .get(row)
+            .copied()
+            .flatten()
+        {
+            return Some(resolved);
+        }
+        let glyph_row = grid.row(row)?;
+        let resolved = crate::glyph_row_writer::resolve_row_paragraph_direction(
+            glyph_row,
+            self.current_bidi_paragraph_directions.text,
+        );
+        *grid.pending_paragraph_directions.get_mut(row)? = Some(resolved);
+        Some(resolved)
+    }
+
     pub(crate) fn current_row_for_render(&self) -> Option<&GlyphRow> {
         self.current_row_grid.as_ref()?.row(self.current_row)
     }
@@ -502,6 +524,10 @@ pub(crate) struct OutputWindowRowGrid {
     /// `Finalize` a true no-op instead of a double-reorder. Cleared whenever a
     /// row's contents are (re)installed via `begin_row` / `replace_row`.
     finalized_rows: Vec<bool>,
+    /// A source row can freeze Auto before installing neutral truncation glyphs.
+    /// This is pending finalization input, never an already-reordered row flag.
+    pending_paragraph_directions:
+        Vec<Option<crate::glyph_row_writer::ResolvedRowParagraphDirection>>,
     row_capacity: OutputWindowRowCapacity,
     automatic_mini_tail_height: AutomaticMiniTailHeight,
 }
@@ -573,6 +599,7 @@ impl OutputWindowRowGrid {
         Self {
             matrix: GlyphMatrix::new(nrows, ncols),
             finalized_rows: vec![false; nrows],
+            pending_paragraph_directions: vec![None; nrows],
             row_capacity: OutputWindowRowCapacity::Fixed,
             automatic_mini_tail_height: AutomaticMiniTailHeight::CurrentRow,
         }
@@ -584,6 +611,9 @@ impl OutputWindowRowGrid {
     }
 
     fn clear_finalized(&mut self, row: usize) {
+        if let Some(pending) = self.pending_paragraph_directions.get_mut(row) {
+            *pending = None;
+        }
         if let Some(flag) = self.finalized_rows.get_mut(row) {
             *flag = false;
         }
@@ -749,6 +779,9 @@ impl OutputWindowRowGrid {
     /// (which clears the finalized flag for the normal install→finalize flow),
     /// this sets it.
     pub(crate) fn install_finalized_row(&mut self, row: usize, source: MatrixRow) {
+        if let Some(pending) = self.pending_paragraph_directions.get_mut(row) {
+            *pending = None;
+        }
         // Store the shared row directly — verbatim replay never copies.
         let Some(slot) = self.matrix.rows.get_mut(row) else {
             return;
@@ -764,6 +797,7 @@ impl OutputWindowRowGrid {
             let rows = begin.row.saturating_add(1);
             self.matrix.resize(rows, self.matrix.ncols);
             self.finalized_rows.resize(rows, false);
+            self.pending_paragraph_directions.resize(rows, None);
         }
         self.clear_finalized(begin.row);
         let Some(row) = self.row_mut(begin.row) else {
@@ -806,6 +840,13 @@ impl OutputWindowRowGrid {
         if !self.take_unfinalized(row) {
             return;
         }
+        let paragraph_direction = self
+            .pending_paragraph_directions
+            .get_mut(row)
+            .and_then(Option::take)
+            .map_or(paragraph_direction, |resolved| {
+                resolved.paragraph_direction()
+            });
         let matrix_ncols = self.matrix.ncols;
         let Some(matrix_row) = self.row_mut(row) else {
             return;

@@ -116,6 +116,47 @@ fn assert_text_marker(row: &GlyphRow, expected: bool, physical_left: bool, case:
 }
 
 #[test]
+fn hscroll_marker_uses_the_resolved_paragraphs_corresponding_fringe() {
+    // GNU xdisp.c26717-26728: for logical left hscroll truncation, reversed
+    // rows consult the physical RIGHT fringe; LTR/Off consult LEFT.
+    for direction in [
+        MarkerDirection::Auto,
+        MarkerDirection::RightToLeft,
+        MarkerDirection::LeftToRight,
+        MarkerDirection::Off,
+    ] {
+        for (left, right) in [(8, 8), (0, 0), (8, 0), (0, 8)] {
+            let case = format!("hscroll180 {direction:?} fringes{left}/{right}");
+            let rows = marker_direction_rows(200, 180, 640, left, right, direction);
+            let row = rows.first().expect("hscrolled content row");
+            assert_eq!(
+                row.reversed_p,
+                direction.reversed(),
+                "{case}: resolved direction"
+            );
+            assert!(
+                row.truncated_left,
+                "{case}: fixture must hscroll actual glyphs"
+            );
+            let text = marker_row_text(row);
+            let visible = text.chars().filter(|ch| *ch == 'א').count();
+            assert!(
+                (2..200).contains(&visible),
+                "{case}: short retained tail, {text:?}"
+            );
+            assert!(
+                row.glyphs[GlyphArea::Text.index()]
+                    .iter()
+                    .any(|glyph| glyph.provenance.buffer_charpos() == Some(199)),
+                "{case}: final Alef must fit, excluding logical right truncation"
+            );
+            let corresponding = if direction.reversed() { right } else { left };
+            assert_text_marker(row, corresponding == 0, !direction.reversed(), &case);
+        }
+    }
+}
+
+#[test]
 fn right_truncation_marker_uses_the_resolved_paragraphs_corresponding_fringe() {
     // GNU xdisp.c26598-26608: for logical RIGHT truncation, reversed rows
     // consult physical LEFT fringe and put a text marker on physical LEFT.

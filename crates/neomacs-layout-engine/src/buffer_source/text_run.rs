@@ -4,7 +4,7 @@ use crate::buffer_source::item_append::BufferSourceRowAppendContext;
 use crate::buffer_source::item_render::BufferSourceItemRenderOutcome;
 use crate::display_cursor::{
     CapturedCursorInfo, CapturedCursorPlacement, CapturedCursorSlotWidth, CursorCaptureState,
-    capture_cursor_info,
+    capture_cursor_approximation, capture_cursor_info,
 };
 use crate::display_item::DisplaySourcePosition;
 use crate::display_row::append_context::DisplayRowAppendKind;
@@ -144,6 +144,7 @@ impl BufferSourceTextRunRenderRequest {
             &self.geometry,
             self.point_charpos,
             &append_progress,
+            source_render,
         );
         // The slot zip below covers exactly the characters the row kept, so a
         // clipped append tracks (and records word-wrap candidates for) its
@@ -239,22 +240,32 @@ fn whole_run_clip(
     }
 }
 
-fn capture_whole_text_run_cursor_if_point(
+fn capture_whole_text_run_cursor_if_point<FS: crate::neovm_bridge::FaceServices>(
     cursor_info: &mut CursorCaptureState,
     active_face_state: &DisplayRowActiveFaceState,
     geometry: &DisplayRowGeometryState,
     point_charpos: i64,
     append_progress: &DisplayRowAppendProgress,
+    source_render: &mut TextRowSourceRenderState<'_, FS>,
 ) {
     let slot = append_progress.slots().iter().find(|slot| {
         let DisplaySourcePosition::Buffer { char_pos, .. } = slot.source() else {
             return false;
         };
         cursor_info.should_capture_visible_glyph_at(char_pos.get() as i64, point_charpos)
+            && (!slot.is_left_hscroll_hidden()
+                || (char_pos.get() as i64 == point_charpos
+                    && slot.cursor_primitive_admission().is_some()))
     });
     let Some(slot) = slot else {
         return;
     };
+    if slot.is_left_hscroll_hidden() {
+        if let Some(cursor) = source_render.hidden_hscroll_cursor_for_slot(slot, geometry) {
+            capture_cursor_approximation(cursor_info, cursor);
+        }
+        return;
+    }
     let DisplaySourcePosition::Buffer { byte_pos, .. } = slot.source() else {
         return;
     };

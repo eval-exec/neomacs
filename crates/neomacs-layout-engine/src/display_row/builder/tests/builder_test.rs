@@ -1401,6 +1401,34 @@ fn tab_advance_targets_gnu_pixel_grid_without_rounding_the_renderer_pen() {
 }
 
 #[test]
+fn hscrolled_working_row_keeps_logical_tab_stops_and_negative_origin() {
+    // GNU's hidden-prefix walk produces the whole TAB at logical x=0.
+    // A three-column viewport shift leaves five of its eight columns visible.
+    let mut layout = layout();
+    layout.tab_policy = DisplayTabPolicy::every(8);
+    let mut physical_line = DisplayPhysicalLineTabState::default();
+    physical_line.set_hscroll_offset(24.0);
+    let position =
+        DisplayRowPosition::new(-24.0, 0).with_tab_coordinates(physical_line.coordinates());
+    assert!(position.is_hscrolled_source());
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    let progress = DisplayRowProgressWriter::new(&layout, &mut row, position, 240.0)
+        .push_item(text_item("\tx"));
+    assert_eq!(progress.end().x_px(), 48.0);
+    assert_eq!(progress.end().col(), 9);
+    assert_eq!(row.pixel_x, -24.0);
+    assert!(progress.slots()[0].is_tab());
+    assert!(!progress.slots()[1].is_tab());
+    assert_eq!(progress.slots()[1].x_px(), 40.0);
+    assert_eq!(progress.slots()[1].col(), 8);
+    physical_line.reset_for_physical_line();
+    assert_eq!(
+        physical_line.coordinates(),
+        DisplayTabCoordinates::ScreenLine
+    );
+}
+
+#[test]
 fn tab_advance_has_typed_screen_and_continued_physical_line_coordinates() {
     let policy = DisplayTabPolicy::every(8);
     let mut physical_line = DisplayPhysicalLineTabState::default();
@@ -2803,3 +2831,44 @@ fn owned_spacing_matches_canonical_metrics_and_clipping_on_a_worker() {
 #[cfg(test)]
 #[path = "fixed_terminal_advance_test.rs"]
 mod fixed_terminal_advance;
+
+#[test]
+fn hscroll_cursor_admission_distinguishes_inherited_height_from_no_emission() {
+    for explicit_zero in [false, true] {
+        let row_layout = layout();
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        let mut item = stretch_item(DisplayLength::Pixels(8.0));
+        if explicit_zero {
+            let DisplayItemKind::Stretch(stretch) = &mut item.kind else {
+                unreachable!();
+            };
+            stretch.height = Some(DisplayLength::Pixels(0.0));
+        }
+        let progress = DisplayRowProgressWriter::new(
+            &row_layout,
+            &mut row,
+            DisplayRowPosition::new(0.0, 0),
+            80.0,
+        )
+        .push_item(item);
+        assert_eq!(progress.status(), DisplayRowAppendStatus::Complete);
+        assert_eq!(progress.metrics().width_px(), 8.0);
+        if explicit_zero {
+            assert!(row.glyphs[GlyphArea::Text.index()].is_empty());
+            assert!(progress.slots().is_empty());
+        } else {
+            assert_eq!(row.glyphs[GlyphArea::Text.index()].len(), 1);
+            let slot = &progress.slots()[0];
+            assert!(slot.selected_primitive_dimensions().is_none());
+            let Some(DisplayRowCursorAdmission::Emitted(primitive)) =
+                slot.cursor_primitive_admission()
+            else {
+                panic!("inherited-height stretch is an admitted primitive");
+            };
+            assert_eq!(primitive.face_id, FaceId::new(2));
+            assert_eq!(primitive.width_px, 8.0);
+            assert_eq!(primitive.height_px, 0.0);
+            assert!(primitive.stretch_like);
+        }
+    }
+}
