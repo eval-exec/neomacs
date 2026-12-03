@@ -2556,10 +2556,29 @@ pub mod authority {
         ));
     }
 
-    /// Test-only helper (S3b.3 S1): fail the `n`-th subsequent call to
-    /// `prepare_parked_root_retirement()` (`0` disables).
-    pub fn fail_nth_retire_preflight_for_test(n: usize) {
-        Context::fail_nth_retire_preflight_for_test(n);
+    /// Test-only helper (S3b.3 N-c): return the numeric `ThreadKey` id of the
+    /// thread stored in Lisp variable `var`.
+    pub fn thread_id_of_for_test(ctx: &Context, var: &str) -> u64 {
+        let value = ctx
+            .eval_symbol(var)
+            .unwrap_or_else(|_| panic!("expected thread variable {var}"));
+        crate::emacs_core::threads::expect_thread_id(&ctx.threads, &value)
+            .unwrap_or_else(|_| panic!("expected thread value in {var}"))
+    }
+
+    /// Test-only helper (S3b.3 S1 / N-c): fail the next `retire_parked_roots`
+    /// call for `thread_id` (`None` disables). Key-scoped so other threads'
+    /// retirements (main, sibling workers) are unaffected.
+    pub fn fail_next_parked_root_retirement_for_thread_for_test(thread_id: Option<u64>) {
+        Context::fail_next_parked_root_retirement_for_thread_for_test(thread_id);
+    }
+
+    /// Test-only helper (S3b.3 R1): defer `MainJob` dispatch until at least
+    /// `min_queued` `MainJob` requests are concurrently queued in `Reserved`
+    /// (`0` disables), so a multi-worker test can deterministically prove two
+    /// workers entered their pre-hop path before main drained either job.
+    pub fn defer_main_job_until_queued_for_test(ctx: &Context, min_queued: usize) {
+        ctx.defer_main_job_until_queued_for_test(min_queued);
     }
 
     /// FENCE: install the fixture GC handshake. The private completion

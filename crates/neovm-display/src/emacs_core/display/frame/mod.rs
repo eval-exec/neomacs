@@ -1637,27 +1637,49 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
 ///
 /// Leaves main's dynamic bindings untouched (F9): returns `erase_char` in
 /// `OpenTtyMainJobOutcome::Opened` so the requesting thread publishes
-/// `tty-erase-char` on its own Context.
+/// `tty-erase-char` on its own Context. Allocates `terminal_id` monotonically
+/// on main (matching GNU `create_terminal` under the lock, S3b.3 R1) and binds
+/// the draft frame to that ID once installed.
 #[doc(hidden)]
 pub fn open_tty_main_job_on_main(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    request: super::terminal::pure::TtyFrameOpenRequest,
+    frame_id: FrameId,
+    device: String,
+    terminal_type: String,
 ) -> Result<neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome, String> {
-    if let Some(terminal_id) =
-        super::terminal::pure::active_tty_terminal_id_by_name(request.device())
-    {
+    if device.is_empty() {
+        return Err("Invalid terminal device".to_string());
+    }
+    if terminal_type.is_empty() {
+        return Err("Invalid terminal type".to_string());
+    }
+    if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
         return Ok(
             neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
                 terminal_id,
             },
         );
     }
-    let opened = match eval.tty_frame_host_factory.as_mut() {
-        Some(factory) => factory.open_tty(request.clone())?,
-        None => return Err("TTY frame host unavailable".to_string()),
-    };
+    if eval.tty_frame_host_factory.is_none() {
+        return Err("TTY frame host unavailable".to_string());
+    }
+    let terminal_id = super::terminal::pure::allocate_terminal_id();
+    let request = super::terminal::pure::TtyFrameOpenRequest::new(
+        terminal_id,
+        frame_id,
+        device,
+        terminal_type,
+    )?;
+    let opened = eval
+        .tty_frame_host_factory
+        .as_mut()
+        .expect("tty_frame_host_factory presence checked above")
+        .open_tty(request.clone())?;
     let erase_char = opened.erase_char();
-    let size = super::terminal::pure::install_opened_tty(&request, opened);
+    let size = super::terminal::pure::install_opened_tty(&request, opened)?;
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.terminal_id = terminal_id;
+    }
     // The host is open. Arm batch redisplay only now: doing it at startup
     // built the display runtime (and its font database) for every batch
     // process, including ones that never call make-terminal-frame.
@@ -1670,12 +1692,17 @@ pub fn open_tty_main_job_on_main(
     }
     Ok(
         neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+            terminal_id,
             columns: size.columns(),
             rows: size.rows(),
             erase_char,
         },
     )
 }
+
+/// Sentinel terminal ID placed on a draft TTY frame before main allocates its
+/// real monotonic terminal ID inside `open_tty_main_job_on_main` (S3b.3 R1).
+const DRAFT_TERMINAL_ID: u64 = u64::MAX;
 
 /// `(make-terminal-frame PARMS)` -> frame.
 #[doc(hidden)]
@@ -1700,14 +1727,14 @@ pub fn builtin_make_terminal_frame(
         if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
             return make_terminal_frame_on_existing_terminal(eval, args, terminal_id);
         }
-        let terminal_id = super::terminal::pure::next_terminal_id();
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        let frame = make_frame_plain_on_terminal(frames, &mut buffers, args, terminal_id, 80, 25)?;
+        let frame =
+            make_frame_plain_on_terminal(frames, &mut buffers, args, DRAFT_TERMINAL_ID, 80, 25)?;
         let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
         if eval
             .frame_manager()
             .get(frame_id)
-            .is_none_or(|frame| frame.terminal_id != terminal_id)
+            .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
         {
             let _ = eval.frame_manager_mut().delete_frame(frame_id);
             return Err(signal(
@@ -1717,52 +1744,55 @@ pub fn builtin_make_terminal_frame(
                 )],
             ));
         }
-        let request = match super::terminal::pure::TtyFrameOpenRequest::new(
-            terminal_id,
-            frame_id,
-            device,
-            terminal_type,
-        ) {
-            Ok(request) => request,
-            Err(message) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
-                return Err(signal("error", vec![Value::string(message)]));
-            }
-        };
-        let routed = eval.routes_host_calls_to_main();
+        if device.is_empty() {
+            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid terminal device")],
+            ));
+        }
+        if terminal_type.is_empty() {
+            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid terminal type")],
+            ));
+        }
+        let routed = eval.is_hosted_green_worker();
         let outcome = if routed {
             // S3b.3 case 3c: open and install the native TTY host on main's
             // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
             // (`args[0]` alist) and `frame` across the worker's park so main's
             // GC cannot collect them while serving the job (S3b.3 §2.5).
             match eval.with_host_hop_roots(&[parameters, frame], |eval| {
-                eval.open_tty_via_main_job(&request)
+                eval.open_tty_via_main_job(frame_id, &device, &terminal_type)
             }) {
                 Ok(outcome) => outcome,
                 Err(flow) => {
                     let _ = eval.frame_manager_mut().delete_frame(frame_id);
-                    // S1: if main already installed `terminal_id` before the
-                    // worker failed on reply decode or parked-root retirement,
-                    // roll back the orphaned terminal (closing its fd and
-                    // restoring raw modes). No-op if `terminal_id` was never
-                    // installed.
-                    super::terminal::pure::rollback_opened_tty(eval, terminal_id);
+                    // S1 / R1: if main already installed a terminal for
+                    // `frame_id` before the worker failed on reply decode or
+                    // parked-root retirement, roll back that exact terminal
+                    // (closing its fd and restoring raw modes) without touching
+                    // any sibling worker's terminal.
+                    super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
                     return Err(flow);
                 }
             }
         } else {
-            open_tty_main_job_on_main(eval, request)
+            open_tty_main_job_on_main(eval, frame_id, device, terminal_type)
         };
-        let (size, erase_char) = match outcome {
+        let (terminal_id, size, erase_char) = match outcome {
             Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+                terminal_id,
                 columns,
                 rows,
                 erase_char,
             }) => match super::terminal::pure::TtyFrameSize::new(columns, rows) {
-                Some(size) => (size, erase_char),
+                Some(size) => (terminal_id, size, erase_char),
                 None => {
                     let _ = eval.frame_manager_mut().delete_frame(frame_id);
-                    super::terminal::pure::rollback_opened_tty(eval, terminal_id);
+                    super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
                     return Err(signal(
                         "error",
                         vec![Value::string("Screen size is too small")],
@@ -1793,6 +1823,7 @@ pub fn builtin_make_terminal_frame(
         let displays_chrome = !eval.noninteractive();
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
         if let Some(frame) = frames.get_mut(frame_id) {
+            frame.terminal_id = terminal_id;
             apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
         }
         // GNU frame.c:1822-1823 initializes basic faces eagerly only outside batch.

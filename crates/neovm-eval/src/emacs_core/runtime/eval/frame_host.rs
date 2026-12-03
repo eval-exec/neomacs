@@ -564,7 +564,7 @@ impl Context {
         values: &[Value],
         f: impl FnOnce(&mut Self) -> Result<T, Flow>,
     ) -> Result<T, Flow> {
-        if !self.routes_host_calls_to_main() {
+        if !self.is_hosted_green_worker() {
             return f(self);
         }
         let scope = self.save_specpdl_roots();
@@ -593,7 +593,7 @@ impl Context {
                 Err(reason) => ConnectionAdmission::Refused(reason),
             });
         }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+        if !self.is_hosted_green_worker() {
             return Ok(ConnectionAdmission::NoHost);
         }
         Ok(
@@ -623,20 +623,10 @@ impl Context {
         )
     }
 
-    /// Whether this owner routes host calls and `MainJob`s to main over the
-    /// Green host-service hop (a non-main Green worker inside a hosted session).
-    ///
-    /// Shared by routing (`builtin_make_terminal_frame`, `has_frame_host_route`)
-    /// and GC hop-rooting (`with_host_hop_roots`) so route and root decisions
-    /// can never disagree (S3b.3 S2).
-    pub fn routes_host_calls_to_main(&self) -> bool {
-        self.is_green_worker_owner() && self.in_hosted_green_session()
-    }
-
     /// Whether a frame host call from this owner reaches a native window
     /// (directly or routed). Callers that build a request only to discard
     /// it can skip the work when this is false.
     pub fn has_frame_host_route(&self) -> bool {
-        self.display_host.is_some() || self.routes_host_calls_to_main()
+        self.display_host.is_some() || self.is_hosted_green_worker()
     }
 }

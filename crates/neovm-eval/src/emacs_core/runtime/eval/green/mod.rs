@@ -697,6 +697,16 @@ impl Context {
         self.with_green_runtime(|runtime| runtime.control.hold_next_served_requester_for_test())
     }
 
+    /// Defer `MainJob` dispatch until at least `min_queued` `MainJob` requests
+    /// are concurrently queued in `Reserved` (test-only, S3b.3 R1).
+    pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
+        self.with_green_runtime(|runtime| {
+            runtime
+                .control
+                .defer_main_job_until_queued_for_test(min_queued)
+        })
+    }
+
     /// Host requests main has started to serve in this World (test-only).
     pub(crate) fn served_host_calls_for_test(&self) -> u64 {
         self.with_green_runtime(|runtime| runtime.parked.borrow_mut().services.served_host_calls())

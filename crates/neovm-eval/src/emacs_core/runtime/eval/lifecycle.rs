@@ -268,7 +268,9 @@ pub struct TerminalHooks {
     /// S3b.3 case 3c: open and install a new TTY host on main's restored Context.
     open_tty_main_job: fn(
         &mut Context,
-        super::protocol::tty_host::TtyFrameOpenRequest,
+        neovm_value::display_vocab::FrameId,
+        String,
+        String,
     )
         -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String>,
 }
@@ -296,7 +298,9 @@ impl TerminalHooks {
         detach_registry: Option<TerminalRegistryDetach>,
         open_tty_main_job: fn(
             &mut Context,
-            super::protocol::tty_host::TtyFrameOpenRequest,
+            neovm_value::display_vocab::FrameId,
+            String,
+            String,
         ) -> Result<
             crate::host_effect::contracts::OpenTtyMainJobOutcome,
             String,
@@ -769,7 +773,9 @@ impl TerminalHooks {
         &self,
     ) -> fn(
         &mut Context,
-        super::protocol::tty_host::TtyFrameOpenRequest,
+        neovm_value::display_vocab::FrameId,
+        String,
+        String,
     ) -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
         self.open_tty_main_job
     }
@@ -1475,9 +1481,11 @@ pub fn install_owner_terminal_registry_handle(handle: &TerminalRegistryHandle) {
 /// S3b.3 case 3c: open and install a new TTY host on main's restored Context.
 pub(crate) fn open_tty_main_job(
     ctx: &mut Context,
-    request: super::protocol::tty_host::TtyFrameOpenRequest,
+    frame_id: neovm_value::display_vocab::FrameId,
+    device: String,
+    terminal_type: String,
 ) -> Result<crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
-    (lifecycle_hooks().terminal().open_tty_main_job())(ctx, request)
+    (lifecycle_hooks().terminal().open_tty_main_job())(ctx, frame_id, device, terminal_type)
 }
 
 /// Park the face-attribute registry handle on a green carrier park.

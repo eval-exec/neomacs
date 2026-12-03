@@ -40,8 +40,8 @@ static PIN_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(any(test, feature = "test-support"))]
-static FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static FAIL_RETIRE_PARKED_ROOTS_FOR_KEY: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
 
 /// A selection request's terminal, decoded on the requesting owner.
 enum SelectionTerminal {
@@ -756,14 +756,16 @@ impl Context {
         PIN_RETIRE_PREFLIGHT_FOR_TEST.store(pinned, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Test-only helper (S3b.3 S1): fail the `n`-th subsequent call to
-    /// `prepare_parked_root_retirement()` (`0` disables, `1` fails the next
-    /// call, `2` succeeds once then fails the second call — e.g. letting
-    /// `finish_owner_reply` acknowledge/retire a host record and failing
-    /// `green_park_impl`'s parked-root retirement right after).
+    /// Test-only helper (S3b.3 S1 / N-c): fail the next `retire_parked_roots`
+    /// call for `thread_id` (`None` disables). Key-scoped so other threads'
+    /// retirements (main, sibling workers) and `finish_owner_reply`'s
+    /// `prepare_parked_root_retirement` preflight are unaffected.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn fail_nth_retire_preflight_for_test(n: usize) {
-        FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.store(n, std::sync::atomic::Ordering::SeqCst);
+    pub(crate) fn fail_next_parked_root_retirement_for_thread_for_test(thread_id: Option<u64>) {
+        FAIL_RETIRE_PARKED_ROOTS_FOR_KEY.store(
+            thread_id.unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// Test-only helper for S3b.3 D8: exercise `ActiveWorldSeat::from_active_green_seat`
@@ -2663,6 +2665,23 @@ impl Context {
 
     /// KEY runs again: its roots are its own Context's once more.
     pub(crate) fn retire_parked_roots(&mut self, key: ThreadKey) -> Result<(), Flow> {
+        #[cfg(any(test, feature = "test-support"))]
+        if FAIL_RETIRE_PARKED_ROOTS_FOR_KEY
+            .compare_exchange(
+                key.id(),
+                u64::MAX,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+        {
+            return Err(signal(
+                "error",
+                vec![Value::string(
+                    "Cannot retire parked roots: test retirement failed for thread",
+                )],
+            ));
+        }
         self.prepare_parked_root_retirement()?;
         let publication = self
             .with_green_runtime(|runtime| runtime.parked.borrow_mut().remove(&key))
@@ -2749,30 +2768,6 @@ impl Context {
                     "Cannot retire parked roots: test preflight pinned",
                 )],
             ));
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            let mut current =
-                FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.load(std::sync::atomic::Ordering::SeqCst);
-            while current > 0 {
-                match FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.compare_exchange_weak(
-                    current,
-                    current - 1,
-                    std::sync::atomic::Ordering::SeqCst,
-                    std::sync::atomic::Ordering::SeqCst,
-                ) {
-                    Ok(1) => {
-                        return Err(signal(
-                            "error",
-                            vec![Value::string(
-                                "Cannot retire parked roots: test nth preflight failed",
-                            )],
-                        ));
-                    }
-                    Ok(_) => break,
-                    Err(observed) => current = observed,
-                }
-            }
         }
         // switch_refusal prevents any owner from parking a synchronous driver
         // extent. Defend that proof here too, before retirement or a drain.

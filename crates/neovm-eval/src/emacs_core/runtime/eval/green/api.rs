@@ -121,6 +121,13 @@ impl Context {
             Some(Wait::HostRequest(host_key)) => {
                 if let Some(baton) = self.green_seat().and_then(|seat| seat.baton_ref()) {
                     super::host_service::cancel_host_request_for_signal(baton, key, host_key);
+                } else {
+                    tracing::debug!(
+                        target_thread = key.id(),
+                        ?host_key,
+                        "thread-signal target in Wait::HostRequest without active Baton; \
+                         skipping immediate host-request cancel (signal will be raised on next yield)"
+                    );
                 }
             }
             Some(

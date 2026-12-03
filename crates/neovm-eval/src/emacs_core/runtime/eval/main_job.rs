@@ -32,7 +32,6 @@
 //!   `match-data`, etc.).
 
 use super::Context;
-use super::protocol::tty_host::TtyFrameOpenRequest;
 use crate::host_effect::contracts::HostRequestKey;
 pub use crate::host_effect::contracts::{
     MainJobReply, MainJobRequest, OpenTtyMainJobOutcome, RootedMainJobResult,
@@ -54,15 +53,13 @@ pub(crate) fn perform_main_job(
 ) -> MainJobReply {
     match request {
         MainJobRequest::OpenTty {
-            terminal_id,
             frame_id,
             device,
             terminal_type,
         } => {
             let _ = key;
             let outcome =
-                TtyFrameOpenRequest::new(terminal_id, FrameId(frame_id), device, terminal_type)
-                    .and_then(|req| super::lifecycle::open_tty_main_job(ctx, req));
+                super::lifecycle::open_tty_main_job(ctx, FrameId(frame_id), device, terminal_type);
             MainJobReply::OpenTty(outcome)
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -74,18 +71,20 @@ pub(crate) fn perform_main_job(
 
 impl Context {
     /// S3b.3 case 3c: open and install a new TTY host on main's restored
-    /// Context from a non-main Green worker.
+    /// Context from a non-main Green worker. Main allocates the monotonic
+    /// terminal ID inside the job and returns it in `OpenTtyMainJobOutcome`.
     #[doc(hidden)]
     pub fn open_tty_via_main_job(
         &mut self,
-        request: &TtyFrameOpenRequest,
+        frame_id: FrameId,
+        device: &str,
+        terminal_type: &str,
     ) -> Result<Result<OpenTtyMainJobOutcome, String>, Flow> {
         self.green_main_job_with(
             MainJobRequest::OpenTty {
-                terminal_id: request.terminal_id(),
-                frame_id: request.frame_id().0,
-                device: request.device().to_owned(),
-                terminal_type: request.terminal_type().to_owned(),
+                frame_id: frame_id.0,
+                device: device.to_owned(),
+                terminal_type: terminal_type.to_owned(),
             },
             |_reader, reply| match reply {
                 MainJobReply::OpenTty(outcome) => Ok(outcome.clone()),

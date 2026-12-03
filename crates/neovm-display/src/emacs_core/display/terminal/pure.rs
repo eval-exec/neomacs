@@ -67,7 +67,7 @@ pub fn install_terminal_registry_handle(handle: &TerminalRegistryHandle) {
         let mut manager = slot.borrow_mut();
         // A reset or another Context can leave native records absent from this
         // registry, including the default initial terminal after its deletion.
-        // Keep their tombstones so next_terminal_id does not reuse their ids.
+        // Keep their tombstones so allocate_terminal_id does not reuse their ids.
         for terminal in &mut manager.terminals {
             if !ids.contains(&terminal.id) {
                 terminal.mark_deleted();
@@ -258,6 +258,10 @@ struct TerminalRecord {
     /// Cells reported when this terminal was opened. Used only when it has
     /// no live query and its host has no input fd.
     opened_cells: Option<(u32, u32)>,
+    /// Draft frame that initiated opening this TTY terminal (S3b.3 R1/S1),
+    /// used to identify the exact terminal to roll back if `make-terminal-frame`
+    /// fails after main installed it (without colliding with sibling workers).
+    opening_frame_id: Option<neovm_value::display_vocab::FrameId>,
 }
 
 impl TerminalRecord {
@@ -274,6 +278,7 @@ impl TerminalRecord {
             host: None,
             winsize_query: None,
             opened_cells: None,
+            opening_frame_id: None,
         }
     }
 
@@ -285,6 +290,7 @@ impl TerminalRecord {
         self.deleted = true;
         self.runtime = TerminalRuntime::inactive();
         self.host = None;
+        self.opening_frame_id = None;
     }
 
     fn is_active(&self) -> bool {
@@ -301,18 +307,45 @@ impl TerminalRecord {
 
 struct TerminalManager {
     terminals: Vec<TerminalRecord>,
+    /// Strictly monotonic next terminal ID (GNU `next_terminal_id` in
+    /// `src/terminal.c:create_terminal`, S3b.3 R1 / N-a). Never decreases
+    /// across deletions or rollbacks.
+    next_terminal_id: u64,
 }
 
 impl TerminalManager {
     fn new() -> Self {
         let mut this = Self {
             terminals: Vec::new(),
+            next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
         };
         this.ensure_initial_terminal();
         this
     }
 
+    fn note_observed_id(&mut self, id: u64) {
+        let next = id.checked_add(1).expect("terminal id exhausted");
+        if next > self.next_terminal_id {
+            self.next_terminal_id = next;
+        }
+    }
+
+    fn allocate_terminal_id(&mut self) -> u64 {
+        let min_next = self
+            .terminals
+            .iter()
+            .map(|terminal| terminal.id)
+            .max()
+            .unwrap_or(TERMINAL_ID)
+            .checked_add(1)
+            .expect("terminal id exhausted");
+        let id = self.next_terminal_id.max(min_next);
+        self.next_terminal_id = id.checked_add(1).expect("terminal id exhausted");
+        id
+    }
+
     fn ensure_lisp_terminal_record(&mut self, id: u64) {
+        self.note_observed_id(id);
         if self.get(id).is_some_and(TerminalRecord::is_live) {
             return;
         }
@@ -386,6 +419,7 @@ impl TerminalManager {
         output_method: TerminalOutputMethod,
         window_system: Option<neovm_value::display_vocab::WindowSystemKind>,
     ) -> &mut TerminalRecord {
+        self.note_observed_id(id);
         if let Some(idx) = self.terminals.iter().position(|terminal| terminal.id == id) {
             let terminal = &mut self.terminals[idx];
             terminal.name = name;
@@ -405,6 +439,7 @@ impl TerminalManager {
             host: None,
             winsize_query: None,
             opened_cells: None,
+            opening_frame_id: None,
         });
         self.terminals.last_mut().expect("terminal present")
     }
@@ -596,17 +631,10 @@ fn terminal_window_system_kind(id: u64) -> Option<neovm_value::display_vocab::Wi
     })
 }
 
-pub(crate) fn next_terminal_id() -> u64 {
-    with_terminal_manager(|slot| {
-        slot.borrow()
-            .terminals
-            .iter()
-            .map(|terminal| terminal.id)
-            .max()
-            .unwrap_or(TERMINAL_ID)
-            .checked_add(1)
-            .expect("terminal id exhausted")
-    })
+/// Allocate the next strictly monotonic terminal ID on main inside the TTY
+/// open path (GNU `create_terminal` in `src/terminal.c`, S3b.3 R1 / N-a).
+pub(crate) fn allocate_terminal_id() -> u64 {
+    with_terminal_manager(|slot| slot.borrow_mut().allocate_terminal_id())
 }
 
 /// GNU `get_named_terminal`: find an active termcap terminal already owning
@@ -626,13 +654,22 @@ pub(crate) fn active_tty_terminal_id_by_name(device: &str) -> Option<u64> {
     })
 }
 
+/// Install a freshly opened TTY host under `request.terminal_id`.
+///
+/// Refuses any `terminal_id` already present in `TerminalManager` (live or
+/// tombstone, S3b.3 R1) so an existing terminal's host can never be overwritten
+/// or dropped without `delete_terminal`. On refusal, closes the newly opened
+/// host outside the manager borrow before returning `Err`.
 pub(crate) fn install_opened_tty(
     request: &TtyFrameOpenRequest,
     opened: OpenedTtyFrameHost,
-) -> TtyFrameSize {
+) -> Result<TtyFrameSize, String> {
     let size = opened.size;
-    with_terminal_manager(|slot| {
+    let installed = with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
+        if manager.get(request.terminal_id).is_some() {
+            return Err(opened);
+        }
         let runtime = TerminalRuntime {
             active: true,
             tty_type: Some(request.terminal_type.clone()),
@@ -650,13 +687,27 @@ pub(crate) fn install_opened_tty(
         );
         terminal.host = Some(opened.host);
         terminal.opened_cells = Some((size.columns(), size.rows()));
+        terminal.opening_frame_id = Some(request.frame_id);
+        Ok(())
     });
+    if let Err(mut rejected) = installed {
+        if let Err(message) = rejected.host.delete_terminal(&[]) {
+            tracing::warn!(
+                terminal_id = request.terminal_id,
+                "refusing duplicate terminal id: host delete_terminal failed: {message}"
+            );
+        }
+        return Err(format!(
+            "Terminal id {} is already registered",
+            request.terminal_id
+        ));
+    }
     if crate::face::realization::enabled() {
         // Color callbacks can reactivate the Context. Publish the opened
         // terminal before registry reconciliation can treat it as absent.
         terminal_handle_for_id(request.terminal_id);
     }
-    size
+    Ok(size)
 }
 
 pub fn reset_terminal_runtime() {
@@ -2039,25 +2090,31 @@ pub fn delete_terminal_noelisp_owned(
 }
 
 /// Roll back a freshly opened TTY terminal if `make-terminal-frame` fails
-/// after `open_tty_main_job_on_main` already installed `terminal_id` (S3b.3 S1).
+/// after `open_tty_main_job_on_main` already installed it for `frame_id`
+/// (S3b.3 S1 / R1 / N-a).
 ///
-/// No-op if `terminal_id` was never installed or is already inactive. Closes
-/// the opened host (restoring raw modes and fd), clears any unpublished Lisp
-/// registry state and keyboard bindings, and removes the unpublished record so
-/// neither the fd nor a terminal ID slot is leaked (no `delete-terminal-functions`
-/// hook is queued because the terminal never became live in Lisp).
-pub(crate) fn rollback_opened_tty(
+/// Keyed by `frame_id` (`TerminalRecord::opening_frame_id`) rather than a
+/// pre-allocated terminal ID so a worker whose `green_park_impl` discarded
+/// `Ok(Opened)` can still find and roll back its own terminal, and can never
+/// touch another worker's terminal. No-op if no active terminal was opened for
+/// `frame_id`. Closes the opened host (restoring raw modes and fd), marks the
+/// terminal deleted via `delete_terminal_record` (preserving its tombstone and
+/// GNU's strictly monotonic terminal numbering), and cleans up keyboard state
+/// (no `delete-terminal-functions` hook is queued because the terminal never
+/// became live in Lisp).
+pub(crate) fn rollback_opened_tty_for_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
-    terminal_id: u64,
+    frame_id: neovm_value::display_vocab::FrameId,
 ) {
-    let is_active = with_terminal_manager(|slot| {
+    let Some(terminal_id) = with_terminal_manager(|slot| {
         slot.borrow()
-            .get(terminal_id)
-            .is_some_and(TerminalRecord::is_active)
-    });
-    if !is_active {
+            .terminals
+            .iter()
+            .find(|terminal| terminal.is_active() && terminal.opening_frame_id == Some(frame_id))
+            .map(|terminal| terminal.id)
+    }) else {
         return;
-    }
+    };
     let reset_strings = terminal_mode_strings_bytes(terminal_id, "tty-mode-reset-strings");
     let host_delete = with_terminal_manager(|slot| {
         let mut manager = slot.borrow_mut();
@@ -2075,19 +2132,7 @@ pub(crate) fn rollback_opened_tty(
             "terminal rollback: ignoring host delete failure after failed make-terminal-frame: {message}"
         );
     }
-    TERMINAL_LISP_STATE.with(|slot| {
-        let mut registry = slot.borrow_mut();
-        registry.terminals.remove(&terminal_id);
-        registry
-            .creation_order
-            .retain(|existing| *existing != terminal_id);
-    });
-    with_terminal_manager(|slot| {
-        let mut manager = slot.borrow_mut();
-        manager
-            .terminals
-            .retain(|terminal| terminal.id != terminal_id);
-    });
+    delete_terminal_record(terminal_id);
     eval.forget_terminal_keyboards(terminal_id);
     eval.command_loop_mut()
         .keyboard
@@ -2139,6 +2184,7 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
         Some(manager) => {
             let incoming = slot.take().unwrap_or(TerminalManager {
                 terminals: Vec::new(),
+                next_terminal_id: TERMINAL_ID.checked_add(1).expect("terminal id exhausted"),
             });
             *slot = Some(std::mem::replace(&mut *manager.borrow_mut(), incoming));
         }

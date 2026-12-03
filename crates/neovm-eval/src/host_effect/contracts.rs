@@ -897,10 +897,10 @@ pub enum XwidgetHostReply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainJobRequest {
     /// S3b.3 case 3c: open a new TTY terminal host on main with its restored
-    /// Context, install the terminal into the World-carried terminal manager,
-    /// and run any deferred batch redisplay installer.
+    /// Context, allocate a fresh monotonic terminal ID, install the terminal
+    /// into the World-carried terminal manager, and run any deferred batch
+    /// redisplay installer.
     OpenTty {
-        terminal_id: u64,
         frame_id: u64,
         device: String,
         terminal_type: String,
@@ -914,12 +914,14 @@ pub enum MainJobRequest {
 /// Outcome of [`MainJobRequest::OpenTty`] on main's restored Context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenTtyMainJobOutcome {
-    /// Opened and installed a new TTY host on `terminal_id`.
+    /// Opened and installed a new TTY host on `terminal_id` (allocated
+    /// monotonically on main inside the job, matching GNU `create_terminal`).
     ///
     /// Carries `erase_char` back so the requesting thread publishes
     /// `tty-erase-char` in its own dynamic binding environment (F9: never
     /// mutates main's active `let` bindings while serving a worker's job).
     Opened {
+        terminal_id: u64,
         columns: u32,
         rows: u32,
         erase_char: u8,

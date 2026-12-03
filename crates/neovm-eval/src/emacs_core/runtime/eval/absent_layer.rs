@@ -500,7 +500,9 @@ macro_rules! eval_absent_layer_slots {
 
             pub(crate) fn terminal_open_tty_main_job(
                 _ctx: &mut $crate::emacs_core::eval::Context,
-                _request: $crate::emacs_core::eval::protocol::tty_host::TtyFrameOpenRequest,
+                _frame_id: neovm_value::display_vocab::FrameId,
+                _device: String,
+                _terminal_type: String,
             ) -> Result<$crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
                 absent_layer_panic("ABSENT-LAYER display::terminal.open_tty_main_job");
             }

@@ -1367,6 +1367,11 @@ struct ControlState {
     /// runs first while the requester is parked at its call's return.
     #[cfg(any(test, feature = "test-support"))]
     hold_next_served_requester: bool,
+    /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least this many
+    /// `MainJob` requests are concurrently queued in `Reserved`, then clear to
+    /// `0` so all queued jobs drain normally.
+    #[cfg(any(test, feature = "test-support"))]
+    defer_main_job_until_queued: usize,
     /// The request epoch (see `QuitRequest::observe`) whose pending presses
     /// were last offered to a runnable peer by an idle reader's
     /// [`Control::claim_quit_for_idle_reader`]. One offer per epoch: once the
@@ -1897,6 +1902,14 @@ impl Control {
         self.state().hold_next_served_requester = true;
     }
 
+    /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least
+    /// `min_queued` `MainJob` requests are concurrently queued in `Reserved`
+    /// (`0` disables).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
+        self.state().defer_main_job_until_queued = min_queued;
+    }
+
     #[cfg(test)]
     pub(crate) fn active_service_count_for_test(&self) -> usize {
         self.state().services.len()
@@ -1990,6 +2003,20 @@ impl Control {
                 phase: ServicePhase::Reserved,
             },
         );
+        #[cfg(any(test, feature = "test-support"))]
+        if kind == ServiceKind::MainJob && state.defer_main_job_until_queued > 0 {
+            let queued = state
+                .services
+                .values()
+                .filter(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.phase == ServicePhase::Reserved
+                })
+                .count();
+            if queued >= state.defer_main_job_until_queued {
+                state.defer_main_job_until_queued = 0;
+            }
+        }
         Ok(ReservedServiceSlice {
             key: registration.key(),
             requester: registration.owner(),
@@ -4871,6 +4898,10 @@ impl Control {
     /// `pick_service` ordering (`Pump` before `Resume`); abort paths cancel
     /// any unfinished local call via `abort_pending_owner_resume` (N1).
     fn main_job_dispatch_eligible(state: &ControlState) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if state.defer_main_job_until_queued > 0 {
+            return false;
+        }
         !state.services.values().any(|metadata| match metadata.kind {
             ServiceKind::NativeHost => matches!(
                 metadata.phase,
