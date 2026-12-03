@@ -491,8 +491,15 @@ fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
               (let ((buf (generate-new-buffer "rel-start-out")))
                 (unwind-protect
                     (let ((p (start-process "rel-start" buf "neo-rel-script")))
+                      ;; Drain explicitly after the liveness loop (same
+                      ;; GNU-inherited window documented in the sibling
+                      ;; `async_process_lookup_expands_home_relative_program_like_gnu`
+                      ;; test below): if the short-lived child exits before the
+                      ;; first `(process-live-p p)` check, the first loop runs
+                      ;; zero times and never drains the buffered `"rel-ok"`.
                       (while (process-live-p p)
                         (accept-process-output p 0.1))
+                      (while (accept-process-output p 0.1))
                       (list (process-status p)
                             (with-current-buffer buf
                               (not (null (string-match-p "rel-ok" (buffer-string)))))))
@@ -504,6 +511,7 @@ fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
                                            :command '("neo-rel-script"))))
                       (while (process-live-p p)
                         (accept-process-output p 0.1))
+                      (while (accept-process-output p 0.1))
                       (list (process-status p)
                             (with-current-buffer buf
                               (not (null (string-match-p "rel-ok" (buffer-string)))))))
@@ -513,6 +521,7 @@ fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
                     (let ((p (start-file-process "rel-file" buf "neo-rel-script")))
                       (while (process-live-p p)
                         (accept-process-output p 0.1))
+                      (while (accept-process-output p 0.1))
                       (list (process-status p)
                             (with-current-buffer buf
                               (not (null (string-match-p "rel-ok" (buffer-string)))))))
