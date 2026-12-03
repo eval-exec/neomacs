@@ -81,7 +81,6 @@ pub(crate) struct LayoutBufferSnapshot {
     accessible_start_emacs_byte: EmacsBytePos,
     accessible_end_emacs_byte: EmacsBytePos,
     accessible_end_char: CharPos0,
-    source_context_end: CharPos0,
     /// GNU `long_line_optimizations_p` at capture (`src/xdisp.c:20646`).
     long_line_optimizations: bool,
     overlays: SnapshotOverlays,
@@ -128,17 +127,6 @@ impl LayoutBufferSnapshot {
     #[cfg(test)]
     pub fn from_buffer(buffer: &Buffer) -> Self {
         Self::capture_buffer(buffer, None, None, None, None, overlay_source_mode())
-    }
-
-    /// Project a query's source boundary without narrowing the live buffer.
-    /// Ordinary runs stop here, while complete composed elements retain the
-    /// original narrowed buffer as their readable context.
-    pub(crate) fn with_accessible_end(mut self, end: CharPos0) -> Self {
-        self.accessible_end_char = end.min(self.accessible_end_char);
-        self.accessible_end_emacs_byte = self
-            .text_snapshot
-            .char_pos_to_emacs_byte_pos(self.accessible_end_char);
-        self
     }
 
     /// Exclusive character end of the window-range overlay view, or `None` for
@@ -220,7 +208,6 @@ impl LayoutBufferSnapshot {
             accessible_start_emacs_byte: buffer.point_min_emacs_byte_pos(),
             accessible_end_emacs_byte: buffer.point_max_emacs_byte_pos(),
             accessible_end_char: buffer.point_max_char_pos(),
-            source_context_end: buffer.point_max_char_pos(),
             long_line_optimizations: buffer.long_line_optimizations_p(),
             vars: resolve_layout_vars(buffer, variables),
             overlays,
@@ -957,26 +944,18 @@ impl LayoutBufferView for LayoutBufferSnapshot {
         self.long_line_optimizations
     }
 
-    fn layout_measurement_context_end(&self) -> Option<CharPos0> {
-        (self.accessible_end_char < self.source_context_end).then_some(self.source_context_end)
-    }
-
     fn layout_total_emacs_byte_len(&self) -> EmacsByteLen {
         self.text_snapshot.emacs_byte_len()
     }
 
     fn layout_char_pos_to_emacs_byte_pos(&self, charpos: CharPos0) -> EmacsBytePos {
         self.text_snapshot
-            .char_pos_to_emacs_byte_pos(charpos.min(self.source_context_end))
+            .char_pos_to_emacs_byte_pos(charpos.min(self.accessible_end_char))
     }
 
     fn layout_emacs_byte_pos_to_char_pos(&self, bytepos: EmacsBytePos) -> CharPos0 {
-        self.text_snapshot.emacs_byte_pos_to_char_pos(
-            bytepos.min(
-                self.text_snapshot
-                    .char_pos_to_emacs_byte_pos(self.source_context_end),
-            ),
-        )
+        self.text_snapshot
+            .emacs_byte_pos_to_char_pos(bytepos.min(self.accessible_end_emacs_byte))
     }
 
     fn layout_copy_emacs_byte_range_to(&self, range: EmacsByteRange, out: &mut Vec<u8>) {

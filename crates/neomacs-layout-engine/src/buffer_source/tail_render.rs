@@ -298,7 +298,7 @@ impl<'a> BufferSourceTailRequestContext<'a> {
     ) -> TextWindowBodyInstallRequest<'request> {
         self.body_install_context.request(
             self.window_start,
-            self.params.accessible_end_charpos().get(),
+            self.params.walk_end_charpos().get(),
             self.reserve_right_special_col,
             self.reserve_right_border_col,
             row_flags,

@@ -78,6 +78,7 @@ pub(crate) struct BufferSourceEndOfBufferTailRenderContext<'a> {
     byte_idx: usize,
     charpos: i64,
     accessible_end: i64,
+    walk_end: i64,
     point_charpos: i64,
     overlay_context: BufferOverlayStringTextRowRenderContext<'a>,
     active_face_state: &'a DisplayRowActiveFaceState,
@@ -539,11 +540,17 @@ impl<'a> BufferSourceEndOfBufferTailRenderContext<'a> {
             byte_idx,
             charpos,
             accessible_end,
+            walk_end: accessible_end,
             point_charpos,
             overlay_context,
             active_face_state,
             overlay_policy: BufferSourceEobOverlayPolicy::Render,
         }
+    }
+
+    pub(crate) fn with_walk_end(mut self, walk_end: i64) -> Self {
+        self.walk_end = walk_end;
+        self
     }
 
     pub(crate) fn with_overlay_policy(mut self, policy: BufferSourceEobOverlayPolicy) -> Self {
@@ -584,7 +591,8 @@ impl<'a> BufferSourceEndOfBufferTailRenderContext<'a> {
             row_progress.col().get(),
         );
 
-        if tail.is_at_accessible_end() {
+        let is_at_walk_end = self.charpos == self.walk_end;
+        if is_at_walk_end {
             let face_metrics = self.active_face_state.metrics();
             source_render.output_emitter().push_text_insertion_boundary(
                 layout_i64_char_pos_to_lisp_char_pos(self.charpos),
@@ -625,10 +633,13 @@ impl<'a> BufferSourceEndOfBufferTailRenderContext<'a> {
         };
 
         // The END-OF-BUFFER anchor keeps its own call: the producer stops at
-        // point-max, so an overlay string anchored there (the shape completion
-        // UIs use) has no element to ride on. Folding it in needs the producer
-        // to emit at its end position, which is P4.7/P4.8 territory.
-        if self.overlay_policy == BufferSourceEobOverlayPolicy::Render
+        // point-max (or a `TextExtent` walk stop `TO`), so an overlay string
+        // anchored there (completion UIs, or GNU `window-text-pixel-size`
+        // stopping at `TO`) has no following element to ride on. When a
+        // composition or display replacement overshot `walk_end` (`charpos >
+        // walk_end`), do not render overlay strings anchored past `TO`.
+        if is_at_walk_end
+            && self.overlay_policy == BufferSourceEobOverlayPolicy::Render
             && self.overlay_context.should_render(row_geometry)
         {
             let continuation = self.overlay_context.render_eob_anchor_strings_at_text_row(

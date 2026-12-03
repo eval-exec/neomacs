@@ -85,15 +85,15 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 ..
             } => {
                 // `TextExtent` (`window-text-pixel-size`, GNU `src/xdisp.c:11724-12055`)
-                // projects `buffer_size` to the `TO` stop limit without altering
-                // `PT`. Clamping `params.point` into `TO` would fabricate a point
-                // strictly inside a static composition `[start, end)` when `TO`
-                // lands inside it while real `PT >= end`, falsely failing GNU's
-                // `PT <= start || PT >= end` check (`src/xdisp.c:6868`).
-                params.buffer_size = end
+                // records its `TO` stop limit separately in `measurement_end_charpos`
+                // (GNU `move_it_to`'s `to_charpos`, `src/xdisp.c:11798, 11936`), leaving
+                // `buffer_size` as real `ZV` (GNU `it->end_charpos`) and `point` as real
+                // `PT` (tested by `handle_composition_prop`, `src/xdisp.c:6868`).
+                let stop = end
                     .as_i64()
                     .saturating_sub(1)
                     .clamp(params.buffer_begv, params.buffer_size);
+                params.measurement_end_charpos = Some(crate::types::LayoutCharPos0::new(stop));
                 params.source_extent = crate::types::WindowSourceExtent::AccessibleEnd;
                 params.measurement_width =
                     Some(width.unwrap_or(i32::MAX as usize).min(i32::MAX as usize));
@@ -137,7 +137,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
             params.window_start = start
                 .as_i64()
                 .saturating_sub(1)
-                .clamp(params.buffer_begv, params.buffer_size);
+                .clamp(params.buffer_begv, params.walk_end_charpos().get());
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
@@ -242,15 +242,15 @@ pub(super) fn resolve_window_display_source_params(
                 ..
             } => {
                 // `TextExtent` (`window-text-pixel-size`, GNU `src/xdisp.c:11724-12055`)
-                // projects `buffer_size` to the `TO` stop limit without altering
-                // `PT`. Clamping `params.point` into `TO` would fabricate a point
-                // strictly inside a static composition `[start, end)` when `TO`
-                // lands inside it while real `PT >= end`, falsely failing GNU's
-                // `PT <= start || PT >= end` check (`src/xdisp.c:6868`).
-                params.buffer_size = end
+                // records its `TO` stop limit separately in `measurement_end_charpos`
+                // (GNU `move_it_to`'s `to_charpos`, `src/xdisp.c:11798, 11936`), leaving
+                // `buffer_size` as real `ZV` (GNU `it->end_charpos`) and `point` as real
+                // `PT` (tested by `handle_composition_prop`, `src/xdisp.c:6868`).
+                let stop = end
                     .as_i64()
                     .saturating_sub(1)
                     .clamp(params.buffer_begv, params.buffer_size);
+                params.measurement_end_charpos = Some(crate::types::LayoutCharPos0::new(stop));
                 params.source_extent = crate::types::WindowSourceExtent::AccessibleEnd;
                 params.measurement_width =
                     Some(width.unwrap_or(i32::MAX as usize).min(i32::MAX as usize));
@@ -294,7 +294,7 @@ pub(super) fn resolve_window_display_source_params(
             params.window_start = start
                 .as_i64()
                 .saturating_sub(1)
-                .clamp(params.buffer_begv, params.buffer_size);
+                .clamp(params.buffer_begv, params.walk_end_charpos().get());
             params.vscroll = 0;
             params.previous_visible_end = None;
         }

@@ -43,6 +43,10 @@ enum BufferWindowReadBudget {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BufferWindowReadBoundary {
     AccessibleEnd,
+    /// Explicit `TextExtent` measurement stop (`TO < ZV`), distinct from the
+    /// buffer's real narrowed `ZV`. Ordinary runs stop here while complete
+    /// compositions/display elements still read up to real `ZV`.
+    MeasurementEnd(CharPos0),
     #[default]
     WindowRows,
     WindowChars(CharPos0),
@@ -53,7 +57,7 @@ impl BufferWindowReadBoundary {
     /// Exclusive copied-source end; this is never the buffer's semantic ZV.
     pub(crate) const fn acquisition_end(self) -> Option<CharPos0> {
         match self {
-            Self::WindowChars(end) => Some(end),
+            Self::WindowChars(end) | Self::MeasurementEnd(end) => Some(end),
             Self::AccessibleEnd | Self::WindowRows | Self::SyncHorizon => None,
         }
     }
@@ -184,6 +188,7 @@ pub(crate) struct BufferWindowSource {
     point_charpos: i64,
     accessible_start: i64,
     accessible_end: TextPositionAnchor,
+    walk_end: i64,
     read_boundary: BufferWindowReadBoundary,
 }
 
@@ -216,6 +221,10 @@ impl BufferWindowSource {
         self.accessible_end.char_pos().get() as i64
     }
 
+    pub(crate) const fn walk_end(self) -> i64 {
+        self.walk_end
+    }
+
     pub(crate) const fn accessible_end_position(self) -> TextPositionAnchor {
         self.accessible_end
     }
@@ -228,6 +237,7 @@ pub(crate) struct BufferWindowSourceRequest {
     point_charpos: i64,
     accessible_start: i64,
     accessible_end: i64,
+    measurement_end: Option<i64>,
     max_rows: usize,
     /// Physical lines the viewport copy may include. Scroll margin stays on
     /// `max_rows` (the frame font). A shorter face needs more lines to reach
@@ -297,6 +307,9 @@ impl BufferWindowSourceRequest {
             params.scroll_margin,
         );
         request.wrap_mode = params.wrap_mode;
+        request.measurement_end = params
+            .measurement_end_charpos
+            .map(|end| end.get().clamp(params.buffer_begv, params.buffer_size));
         if params.source_extent == crate::types::WindowSourceExtent::AccessibleEnd {
             request.read_budget = BufferWindowReadBudget::AccessibleEnd;
         }
@@ -339,6 +352,7 @@ impl BufferWindowSourceRequest {
             point_charpos,
             accessible_start,
             accessible_end,
+            measurement_end: None,
             max_rows,
             body_read_rows: max_rows,
             read_budget: BufferWindowReadBudget::WindowRows,
@@ -437,13 +451,23 @@ impl BufferWindowSourceRequest {
         access.forward_scroll_measurement(scan_start, self.point_charpos)
     }
 
+    /// Exclusive walk end: `measurement_end` when a `TextExtent` query bounds
+    /// the walk before `ZV`, otherwise real `accessible_end` (`ZV`).
+    const fn walk_end(self) -> i64 {
+        match self.measurement_end {
+            Some(end) => end,
+            None => self.accessible_end,
+        }
+    }
+
     /// Treat the requested start as authoritative, clamped only to the live
-    /// accessible range. Used by synchronous queries, incremental partial
-    /// walks, and GNU's explicit `force_start` branch.
+    /// accessible range (or explicit `TextExtent` measurement stop). Used by
+    /// synchronous queries, incremental partial walks, and GNU's explicit
+    /// `force_start` branch.
     pub(crate) fn resolve_exact(self) -> ResolvedWindowStart {
         ResolvedWindowStart(
             self.requested_window_start
-                .clamp(self.accessible_start, self.accessible_end),
+                .clamp(self.accessible_start, self.walk_end()),
         )
     }
 
@@ -476,14 +500,20 @@ impl BufferWindowSourceRequest {
         access: &RustBufferAccess<'_, B>,
         out: &mut Vec<u8>,
     ) -> BufferWindowSource {
+        let walk_end = self.walk_end();
         let text_start_byte = access.charpos_to_bytepos(window_start) as usize;
-        let read_chars = self.accessible_end - window_start + 1;
-        let mut read_boundary = BufferWindowReadBoundary::AccessibleEnd;
+        let read_chars = walk_end - window_start + 1;
+        let mut read_boundary = match self.measurement_end {
+            Some(end) if end < self.accessible_end => {
+                BufferWindowReadBoundary::MeasurementEnd(CharPos0::new(end.max(0) as usize))
+            }
+            _ => BufferWindowReadBoundary::AccessibleEnd,
+        };
         let bytes_read = if read_chars <= 0 {
             out.clear();
             0
         } else {
-            let text_end = (window_start + read_chars).min(self.accessible_end);
+            let text_end = (window_start + read_chars).min(walk_end);
             let byte_to = access.charpos_to_bytepos(text_end);
             let (bounded_to, boundary) =
                 self.bounded_read_end(window_start, text_start_byte, byte_to, access);
@@ -509,6 +539,7 @@ impl BufferWindowSourceRequest {
                 CharPos0::new(self.accessible_end.max(0) as usize),
                 EmacsBytePos::new(access.zv().max(0) as usize),
             ),
+            walk_end,
             read_boundary,
         }
     }

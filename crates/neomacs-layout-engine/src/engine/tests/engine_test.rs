@@ -1945,6 +1945,7 @@ fn test_window_params() -> WindowParams {
         measurement_width: None,
         source_extent: crate::types::WindowSourceExtent::Viewport,
         measurement_pixels: None,
+        measurement_end_charpos: None,
         measurement_stop_after_charpos: None,
         query_target: None,
         force_start: false,
@@ -41547,5 +41548,136 @@ fn text_extent_partial_static_composition_preserves_real_point_like_gnu() {
     assert!(
         w_pt_inside > w_pt_start,
         "real PT strictly inside 3-char composition must decompose (3 ASCII chars > 1 wide glyph): inside={w_pt_inside}, start={w_pt_start}"
+    );
+}
+
+/// Regression test for the typed `measurement_end_charpos` vs `buffer_size` (`ZV`)
+/// split in `WindowLayoutQueryScope::TextExtent` (#18154):
+/// 1. Overlay `after-string` / `before-string` anchored AT `TO` is included when
+///    the walk lands at `charpos == measurement_end` (matching GNU `window_text_pixel_size`).
+/// 2. When a static composition starting before `TO` overshoots `TO` (`charpos >
+///    measurement_end`), an overlay `before-string` anchored past `TO` at the
+///    composition's end is NOT included.
+/// 3. An empty `TextExtent` (`start == end < ZV`) still publishes the text
+///    insertion boundary at `TO` so `point_for_buffer_pos(TO)` resolves.
+/// 4. Trailing whitespace inspection (`buffer_trailing_whitespace_p`) uses real
+///    `ZV`, not `TO`, so `"   x"` measured over `1..4` is NOT treated as
+///    trailing whitespace at EOB.
+#[test]
+fn text_extent_keeps_real_zv_separate_from_measurement_end() {
+    use neovm_core::buffer::{CharPos0, LispCharPos1};
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("wtps-zv-split", 640, 240, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    assert!(eval.frame_manager_mut().select_frame(frame_id));
+    let win_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let run_query = |engine: &mut LayoutEngine,
+                     eval: &mut neovm_core::emacs_core::Context,
+                     start: i64,
+                     end: i64| {
+        engine
+            .query_window_layout(
+                eval,
+                frame_id,
+                win_id,
+                WindowLayoutQueryScope::TextExtent {
+                    buffer: buf_id,
+                    start: LispCharPos1::new(start),
+                    end: LispCharPos1::new(end),
+                    width: None,
+                    height: None,
+                },
+            )
+            .expect("TextExtent query")
+            .into_geometry()
+            .expect("geometry")
+    };
+
+    let mut engine = LayoutEngine::new_without_font_metrics();
+
+    // Case 1: overlay after-string anchored at TO = 3 in "abcd" IS included.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcd")
+             (let ((ov (make-overlay 1 3)))
+               (overlay-put ov 'after-string "ZZZZZ"))
+             (goto-char 1))"#,
+    )
+    .expect("setup overlay after-string at TO");
+    let g_after_1_3 = run_query(&mut engine, &mut eval, 1, 3);
+    let g_after_1_5 = run_query(&mut engine, &mut eval, 1, 5);
+    assert_eq!(
+        g_after_1_3.rows[0].end_x,
+        7 * 8,
+        "after-string anchored at TO=3 must be included (2 + 5 chars)"
+    );
+    assert_eq!(
+        g_after_1_5.rows[0].end_x,
+        9 * 8,
+        "full 1..5 extent must include all 4 + 5 chars"
+    );
+
+    // Case 2: composition [1,4) -> "界" overshoots TO=2 to pos 4; an overlay
+    // before-string anchored at pos 4 (past TO) must NOT be included in 1..2,
+    // while 1..4 (where TO == 4) DOES include it.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcd")
+             (put-text-property 1 4 'composition '((3 . "界")))
+             (let ((ov (make-overlay 4 5)))
+               (overlay-put ov 'before-string "ZZZZZ"))
+             (goto-char 5))"#,
+    )
+    .expect("setup composition overshoot + overlay at pos 4");
+    let g_comp_1_2 = run_query(&mut engine, &mut eval, 1, 2);
+    let g_comp_1_4 = run_query(&mut engine, &mut eval, 1, 4);
+    assert!(
+        g_comp_1_4.rows[0].end_x > g_comp_1_2.rows[0].end_x + 30,
+        "overlay anchored past TO (at pos 4) must be excluded when composition overshoots TO=2: 1..2={}, 1..4={}",
+        g_comp_1_2.rows[0].end_x,
+        g_comp_1_4.rows[0].end_x
+    );
+
+    // Case 3: empty TextExtent [3, 3) with TO < ZV still publishes insertion boundary at pos 3.
+    eval.eval_str(r#"(progn (erase-buffer) (insert "abcd") (goto-char 1))"#)
+        .expect("setup empty TextExtent");
+    let g_empty = run_query(&mut engine, &mut eval, 3, 3);
+    assert!(
+        g_empty.point_for_buffer_pos(LispCharPos1::new(3)).is_some(),
+        "empty TextExtent [3, 3) must publish insertion boundary at TO=3"
+    );
+
+    // Case 4: trailing-whitespace check on snapshot keeps real ZV ("   x" is not trailing).
+    eval.eval_str(r#"(progn (erase-buffer) (insert "   x") (goto-char 1))"#)
+        .expect("setup trailing whitespace check");
+    let snapshot = crate::neovm_bridge::LayoutBufferSnapshot::from_buffer(
+        eval.buffer_manager().get(buf_id).expect("buffer"),
+    );
+    assert!(
+        !crate::display_row::trailing_whitespace::buffer_trailing_whitespace_p(
+            &snapshot,
+            0,
+            CharPos0::ZERO,
+        ),
+        "spaces before 'x' must not be classified as trailing whitespace"
     );
 }

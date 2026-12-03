@@ -986,12 +986,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 true,
             )
         {
-            let context_end = self
-                .buffer
-                .layout_measurement_context_end()
-                .unwrap_or(self.end)
-                .min(self.end);
-            let consumed_end = composition.end_char.min(context_end);
+            let consumed_end = composition.end_char.min(self.end);
             if consumed_end > start {
                 self.char_pos = consumed_end;
                 return Some(
@@ -1028,14 +1023,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             // aborted and the row was committed blank (issue #445: ibuffer
             // group headers like "🛠\u{FE0F}\u{FE0F} …" with an underline face
             // starting on the selector blanked every row below).
-            // Actual narrowing bounds the complete element. A measurement
-            // stop inside it bounds ordinary runs, but must not decompose it.
-            if end
-                <= self
-                    .buffer
-                    .layout_measurement_context_end()
-                    .unwrap_or(self.end)
-            {
+            // Actual narrowing (`self.end` = real `ZV`) bounds the complete
+            // element. A `TextExtent` measurement stop (`ordinary_run_horizon`)
+            // bounds ordinary runs, never decomposing a complete composition.
+            if end <= self.end {
                 self.char_pos = end;
                 return Some(
                     self.bind_box_run_topology(

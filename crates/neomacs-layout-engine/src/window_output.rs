@@ -766,8 +766,8 @@ impl RowOutputProgressCheckpoint {
 pub(crate) struct TextWindowBodyOutputInstall<'a> {
     pub(crate) window_id: u64,
     pub(crate) window_start: i64,
-    /// The walk's ZV (layout 0-based), see
-    /// [`TextWindowRedisplayPositions::from_output_rows`].
+    /// The walk's stop limit (`walk_end`, layout 0-based: `TO` for `TextExtent`,
+    /// otherwise `ZV`), see [`TextWindowRedisplayPositions::from_output_rows`].
     pub(crate) accessible_end: i64,
     pub(crate) right_edge_markers: Option<TextWindowRightEdgeMarkers<'a>>,
 }
@@ -1063,8 +1063,10 @@ pub(crate) struct DisplayTextRowFinish {
 pub(crate) type DisplayTextRowStoredMetrics = DisplayOutputRowStoredMetrics;
 
 impl TextWindowRedisplayPositions {
-    /// `accessible_end` is the walk's ZV as a layout (0-based) position: the
-    /// end a right-truncated last row reports is clamped to it.
+    /// `walk_end` is the walk's stop limit as a layout (0-based) position (`TO`
+    /// for a bounded `TextExtent` query, otherwise `ZV`): both a right-truncated
+    /// last row and an artificial insertion boundary emitted at `walk_end` are
+    /// clamped to it so the exclusive end never leaks `walk_end + 1`.
     ///
     /// Derives the published byte companion directly from the chosen
     /// `window_end_char` via `char_to_byte` (matching GNU `adjust_window_ends`,
@@ -1073,7 +1075,7 @@ impl TextWindowRedisplayPositions {
     pub(crate) fn from_output_rows(
         output_emitter: &WindowOutputEmitter,
         window_start: i64,
-        accessible_end: i64,
+        walk_end: i64,
         char_to_byte: impl FnOnce(CharPos0) -> EmacsBytePos,
     ) -> Self {
         let window_start = layout_i64_char_pos_to_lisp_char_pos(window_start);
@@ -1086,15 +1088,19 @@ impl TextWindowRedisplayPositions {
         // truncated line ends the buffer; not the position after its last
         // drawn glyph.  The skipped tail is on the row as
         // `truncated_end_buffer_pos` (its last position, the terminator or
-        // ZV), so one position past it, clamped to ZV, is GNU's end.
+        // ZV), so one position past it, clamped to `walk_end`, is GNU's end.
+        // Likewise, a row that reached `walk_end` records an insertion boundary
+        // at 1-based `walk_end + 1` in `end_buffer_pos`; clamping to `walk_end`
+        // before converting back to 1-based keeps the exclusive end at
+        // `walk_end` (`TO` for `TextExtent`, `ZV` for full walks).
         let window_end_char = output_emitter
             .rows()
             .iter()
             .rev()
             .find_map(|row| {
                 row.truncated_end_buffer_pos
-                    .map(|tail| tail.as_i64().min(accessible_end))
-                    .or_else(|| row.end_buffer_pos.map(|pos| pos.as_i64()))
+                    .map(|tail| tail.as_i64().min(walk_end))
+                    .or_else(|| row.end_buffer_pos.map(|pos| pos.as_i64().min(walk_end)))
             })
             .map(layout_i64_char_pos_to_lisp_char_pos)
             .unwrap_or_else(|| LispCharPos1::from_one_based_usize(1));
@@ -1111,7 +1117,7 @@ impl TextWindowRedisplayPositions {
                 anchor: TextPositionAnchor::new(end_char, char_to_byte(end_char)),
                 matrix_row: MatrixRow0::new(window_end_row),
             },
-            accessible_end: layout_i64_char_pos_to_lisp_char_pos(accessible_end),
+            accessible_end: layout_i64_char_pos_to_lisp_char_pos(walk_end),
         }
     }
 

@@ -417,11 +417,6 @@ pub(crate) trait LayoutBufferView {
     fn layout_long_line_optimizations_p(&self) -> bool {
         false
     }
-    /// Readable context for complete display elements. A measurement stop can
-    /// fall inside a composition; actual buffer narrowing still bounds it.
-    fn layout_measurement_context_end(&self) -> Option<CharPos0> {
-        None
-    }
     fn layout_total_emacs_byte_len(&self) -> EmacsByteLen;
     fn layout_char_pos_to_emacs_byte_pos(&self, charpos: CharPos0) -> EmacsBytePos;
     fn layout_emacs_byte_pos_to_char_pos(&self, bytepos: EmacsBytePos) -> CharPos0;
@@ -2726,6 +2721,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         measurement_width: None,
         source_extent: crate::types::WindowSourceExtent::Viewport,
         measurement_pixels: None,
+        measurement_end_charpos: None,
         measurement_stop_after_charpos: None,
         query_target: None,
         force_start,
