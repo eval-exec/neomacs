@@ -114,7 +114,8 @@ pub enum DisplayLineNumbersMode {
 pub enum PointMotionBodyDependency {
     /// No retained body glyph depends on point.
     Independent,
-    /// Only decoration of the display row containing point can change.
+    /// Absolute-number decoration follows the current buffer line. Detached
+    /// replay conservatively requires point to stay on the same display row.
     CurrentDisplayRow,
     /// Point contributes to values throughout the visible window.
     EntireWindow,
