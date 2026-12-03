@@ -43,6 +43,18 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-loop-expt (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 expt 0] 7))
   ;; (lambda (n) (if (= n 0) 0 (1+ (p4-rec (1- n)))))
   (fset 'p4-rec (p4-bc 257 '(137 192 85 131 8 0 192 135 193 1 83 33 84 135) [0 p4-rec] 3))
+  ;; (lambda (n) (let ((x (+ 1.0 1.5))) (while (> n 0) (setq n (1- n))) x))
+  (fset 'p4-float-then-loop (p4-bc 257 '(192 193 92 1 194 87 131 16 0 1 83 178 2 130 3 0 135) [1.0 1.5 0] 4))
+  ;; (lambda (n) (let ((i n)) (while (> i 0) (setq i (1- i))) (p4-prim n n)))  -- p4-prim = cons, through the Call escape
+  (fset 'p4-cons-loop (p4-bc 257 '(137 137 192 87 131 11 0 83 130 1 0 136 193 1 2 34 135) [0 p4-prim] 5))
+  ;; (lambda () (let ((x (+ 1.0 1.5)) (y (+ 2.0 3.5))) (+ x y)))  -- two live locals across two `+` escapes
+  (fset 'p4-two-floats (p4-bc 0 '(192 193 92 194 195 92 92 135) [1.0 1.5 2.0 3.5] 4))
+  ;; (lambda () (let ((x (+ 1.0 1.5))) (garbage-collect) (sleep-for 0.05) x))  -- a value across a collect and a 50 ms park inside the escape
+  (fset 'p4-gc-sleep-keep (p4-bc 0 '(192 193 92 194 32 136 195 196 33 136 135) [1.0 1.5 garbage-collect sleep-for 0.05] 3))
+  ;; (lambda () (+ (p4-prim 1 2) 1))  -- p4-prim = cons: a fresh cons as the datum of a signal built while detached
+  (fset 'p4-signal-fresh (p4-bc 0 '(192 193 194 34 193 92 135) [p4-prim 1 2] 3))
+  ;; (lambda (n) (let ((acc 0.0)) (while (> n 0) (setq acc (+ acc 1.5) n (1- n))) acc))
+  (fset 'p4-float-loop (p4-bc 257 '(192 1 193 86 131 19 0 137 194 92 178 1 1 83 178 2 130 1 0 135) [0.0 0 1.5] 4))
   ;; (lambda () (let ((i 0)) (while t (setq i (1+ i)))))
   (fset 'p4-spin (p4-bc 0 '(192 84 130 1 0) [0] 2))
   ;; (lambda (n) (let ((i 0)) (while (< i n) (setq i (1+ i))) "p4-kept"))
@@ -787,4 +799,281 @@ fn p4s1b_row_g_kill_emacs_terminates_a_turn_free_loop() {
         "teardown waited {:?} for a spinning owner",
         begin.elapsed()
     );
+}
+
+/// A value an owner's ticketed escape returns must survive the give-back: the
+/// owner is `NativeStopped` from the give-back until it leaves native, and a
+/// keeper collection in that window reads the owner's published root set. On
+/// 80b49f576a that set was the one published with the ticket's REQUEST,
+/// before the arm ran, so the escape's fresh value was swept and its slot
+/// reused (15 and 16 of 16 owners corrupted per run). Sixteen owners
+/// accumulate `1.5` through the `+` escape for staggered counts while Main
+/// parks 2 ms, collects and allocates floats, 40 times; Main's sums are the
+/// expectation.
+#[test]
+fn owner_escape_fresh_float_survives_main_collections() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (i) (neomacs-make-parallel-thread (p4-thunk 'p4-float-loop (* 2000 i)) \"p4-float\"))
+                            '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002)
+             (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)
+                 (mapcar (lambda (i) (p4-float-loop (* 2000 i))) '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16))))",
+    );
+    let sums: Vec<String> = (1..=16)
+        .map(|i| format!("{:.1}", 3000.0 * i as f64))
+        .collect();
+    let sums = sums.join(" ");
+    assert_eq!(
+        out,
+        format!("(({sums}) (t t t t t t t t t t t t t t t t) ({sums}))")
+    );
+    ctx.green_teardown();
+}
+
+/// One fresh float per owner from a single `+` escape, then a long detached
+/// loop while Main parks, collects and allocates floats: the single give-back
+/// window after that escape is the only place the value can die (1 of 8 in 2
+/// of 3 runs on 80b49f576a without any hold).
+#[test]
+fn owner_escape_single_fresh_float_survives_main_collections() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-float-then-loop 300000) \"p4-float-one\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002) (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    assert_eq!(out, "((2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// The same window for a cons returned by the `Call` escape (`cons` is not an
+/// owner-local arm): sixteen owners loop for staggered lengths and return a
+/// fresh cons while Main parks, collects and allocates conses; a dead cons is
+/// relinked at sweep and overwritten by the next allocation, so an unrooted
+/// result comes back with `car` /= `cdr`.
+#[test]
+fn owner_escape_fresh_cons_survives_main_collections() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-prim #'cons)
+           (let* ((ths (mapcar (lambda (i) (neomacs-make-parallel-thread (p4-thunk 'p4-cons-loop (* 20000 i)) \"p4-cons\"))
+                               '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)))
+                  (collected 0) (junk nil))
+             (while (< collected 40)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons 0 junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (list (mapcar (lambda (th) (let ((v (thread-join th))) (and (consp v) (eq (car v) (cdr v)) (cdr v)))) ths)
+                   (mapcar #'neomacs-thread-parallel-p ths))))",
+    );
+    assert_eq!(
+        out,
+        "((20000 40000 60000 80000 100000 120000 140000 160000 180000 200000 220000 240000 260000 280000 300000 320000) (t t t t t t t t t t t t t t t t))"
+    );
+    ctx.green_teardown();
+}
+
+/// The window forced: each owner is held 20 ms between its give-back and
+/// leaving native, so Main's collections (every 2 ms) run while the owner is
+/// `NativeStopped` and covered only by what its ticket carried. On
+/// 80b49f576a this killed 4 to 7 of 8 floats per run; with the ticket
+/// carrying the escape's roots (`CarriedRoots::Roots`, installed by
+/// `retire_serial_grant_with_roots`) none dies.
+#[test]
+fn owner_escape_value_survives_a_collection_in_the_give_back_window() {
+    let mut ctx = with_prelude();
+    let _hold = GiveBackHold::arm(20);
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-float-then-loop 300000) \"p4-float-hold\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002) (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    assert_eq!(out, "((2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// Arms the give-back hold for a row and disarms it on every exit, so a
+/// panicking row cannot leave the process-global hold set for a runner that
+/// shares the process.
+struct GiveBackHold;
+
+impl GiveBackHold {
+    fn arm(millis: u64) -> Self {
+        super::owner_local::arm_owner_giveback_hold_for_test(std::time::Duration::from_millis(
+            millis,
+        ));
+        Self
+    }
+}
+
+impl Drop for GiveBackHold {
+    fn drop(&mut self) {
+        super::owner_local::arm_owner_giveback_hold_for_test(std::time::Duration::ZERO);
+    }
+}
+
+/// gcfix B1: two live locals across two `+` escapes. At the second escape `x`
+/// is a live value in the VmExec arena, not in the Context; the give-back's
+/// carried roots must include the arena, or the keeper's new image drops `x`
+/// and a collection in the held window sweeps it (`(+ x y)` then reads a
+/// reused slot). Expected: 8.0 (2.5 + 5.5) on every owner.
+#[test]
+fn owner_escape_live_arena_local_survives_a_second_escape_in_the_window() {
+    let mut ctx = with_prelude();
+    let _hold = GiveBackHold::arm(20);
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (symbol-function 'p4-two-floats) \"p4-two\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002) (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    assert_eq!(out, "((8.0 8.0 8.0 8.0 8.0 8.0 8.0 8.0) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// gcfix B1, the interrupt path: a quit is pending while `inhibit-quit` is
+/// non-nil, so every owner poll delivers the interrupt under a ticket and
+/// returns `Ok(())` with nothing to carry — and the owner's live arena float
+/// must still be in the roots the give-back carries. Main sets
+/// `inhibit-quit` so its own safe points do not consume the quit.
+#[test]
+fn owner_interrupt_delivery_keeps_the_live_arena_value_rooted() {
+    let mut ctx = with_prelude();
+    let _hold = GiveBackHold::arm(20);
+    eval_printed(&mut ctx, "(setq inhibit-quit t)");
+    ctx.quit_requested.request_n(1);
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-float-then-loop 20000) \"p4-float-irq\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002) (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    while ctx.quit_requested.is_requested() && ctx.quit_requested.consume_one() {}
+    eval_printed(&mut ctx, "(setq inhibit-quit nil)");
+    assert_eq!(out, "((2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// gcfix B2: a value held across a `(garbage-collect)` and a `(sleep-for
+/// 0.05)` inside the Call escape (some twenty-five Main collections). Both park the ticket from inside
+/// `serial` (`with_world_collectible`, `with_world_parkable`); the detach
+/// there publishes the Context's roots, and the resume re-requests with no
+/// roots, so the arena's `x` must be reachable from the Context while the
+/// escape runs. Expected: 2.5 on every owner.
+#[test]
+fn owner_escape_value_survives_a_collect_and_a_park_inside_the_escape() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (symbol-function 'p4-gc-sleep-keep) \"p4-gc-sleep\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 40)
+             (sleep-for 0.002) (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    assert_eq!(out, "((2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// gcfix B3: a signal built while detached (`Phase::Local`, the arithmetic
+/// refusal of `(+ <cons> 1)`) whose datum is a fresh heap value, the cons the
+/// Call escape just returned. Its in-flight pin lands in an orphan registry
+/// the Context does not walk, so the thread function's `Signaled` outcome
+/// must carry the payload into the final request's roots. The owners signal
+/// at once and wait for their final ticket while Main collects three times
+/// and allocates conses without parking (the requests stay pending across
+/// those collections); `thread-last-error` is one global slot, so the row
+/// reads the last owner's datum, which must still be `(1 . 2)`.
+#[test]
+fn owner_detached_signal_payload_survives_the_final_request() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-prim #'cons) (thread-last-error t)
+           (let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (symbol-function 'p4-signal-fresh) \"p4-sig\"))
+                               '(1 2 3 4 5 6 7 8)))
+                  (junk nil) (rounds 0))
+             (while (< rounds 3)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons k k) k (1+ k))))
+               (setq rounds (1+ rounds)))
+             (mapc #'thread-join ths)
+             (list (thread-last-error t) (mapcar #'neomacs-thread-parallel-p ths))))",
+    );
+    assert_eq!(
+        out,
+        "((wrong-type-argument number-or-marker-p (1 . 2)) (t t t t t t t t))"
+    );
+    ctx.green_teardown();
+}
+
+/// The TSan-sized shape of `owner_escape_fresh_float_survives_main_collections`
+/// (the heavy shape takes about 400 s under ThreadSanitizer and stays out of
+/// the TSan script; see `scripts/ci/run-tsan-parallel-rows.sh`): eight owners
+/// accumulate `1.5` through the `+` escape for staggered counts while Main
+/// parks, collects and allocates floats twenty times. Main's sums are the
+/// expectation.
+#[test]
+fn owner_escape_fresh_float_survives_main_collections_small() {
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (i) (neomacs-make-parallel-thread (p4-thunk 'p4-float-loop (* 1000 i)) \"p4-float-small\"))
+                            '(1 2 3 4 5 6 7 8)))
+               (collected 0) (junk nil))
+           (while (< collected 20)
+             (sleep-for 0.002)
+             (garbage-collect)
+             (setq junk nil)
+             (let ((k 0)) (while (< k 2000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+             (setq collected (1+ collected)))
+           (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))",
+    );
+    let sums: Vec<String> = (1..=8)
+        .map(|i| format!("{:.1}", 1500.0 * i as f64))
+        .collect();
+    assert_eq!(out, format!("(({}) (t t t t t t t t))", sums.join(" ")));
+    ctx.green_teardown();
 }

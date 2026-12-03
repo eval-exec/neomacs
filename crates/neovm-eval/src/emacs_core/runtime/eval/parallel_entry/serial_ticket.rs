@@ -268,8 +268,11 @@ impl ReturnableSerialOwner {
     }
 
     /// The production return envelope. Consumes this owner.
-    pub(crate) fn return_ticket(self) -> super::keeper_custody::ReturnedSerialTicket {
-        super::keeper_custody::ReturnedSerialTicket::from_end(self)
+    pub(crate) fn return_ticket(
+        self,
+        carried: super::keeper_custody::CarriedRoots,
+    ) -> super::keeper_custody::ReturnedSerialTicket {
+        super::keeper_custody::ReturnedSerialTicket::from_end(self, carried)
     }
 }
 
@@ -471,7 +474,9 @@ mod tests {
         };
         let returned = local.finish(&mut seat).expect("re-arm this seat");
         assert_eq!(returned.identity(), expected);
-        let _envelope = returned.return_ticket();
+        let _envelope = returned.return_ticket(
+            crate::emacs_core::eval::parallel_entry::keeper_custody::CarriedRoots::TurnRefused,
+        );
         let again = seat
             .receive_serial(StoppedSerialTicket::transport(expected))
             .expect("the seat is empty again");

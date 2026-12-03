@@ -100,6 +100,17 @@ pub mod pentry_e2_custody {
     };
 }
 
+/// Contract-fixture name for the owner-escape root boundary: the trait a
+/// ticketed escape's return type must implement so the returned ticket carries
+/// its values (`escape_roots_requires_an_impl` holds that it has no fallback).
+/// Production builds keep the module crate-private; the item stays
+/// `#[doc(hidden)]`.
+#[cfg(feature = "contract-fixtures")]
+#[doc(hidden)]
+pub mod owner_escape_contract {
+    pub use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
+}
+
 /// Contract-fixture names for the dormant E4-P2 C1 owner-slab lease.
 /// Production builds keep these types crate-private; items stay `#[doc(hidden)]`.
 #[cfg(feature = "contract-fixtures")]

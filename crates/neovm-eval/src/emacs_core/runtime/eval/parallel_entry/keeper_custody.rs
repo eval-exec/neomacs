@@ -16,6 +16,8 @@ use neovm_value::tagged::gc::{
 };
 use std::cell::Cell;
 use std::marker::PhantomData;
+
+use neovm_value::tagged::transport::SharedRoot;
 use std::rc::Rc;
 
 type KeeperStop<'s> = PhantomData<fn(&'s mut ()) -> &'s mut ()>;
@@ -64,6 +66,8 @@ pub struct RestoredKeeper<'s, 'era> {
     request: KeeperReadyRequest<'s>,
     stop: KeeperStop<'s>,
     local: Local,
+    /// What the returned ticket carried; [`Self::retire`] installs it.
+    carried: CarriedRoots,
 }
 
 /// Distinct from [`ReturnedSerialTicket`]. Accepting it is the S11 mismatch.
@@ -80,18 +84,53 @@ pub enum CustodyFailureNotice {
 #[must_use]
 pub struct ReturnedSerialTicket {
     identity: super::serial_ticket::TicketIdentity,
+    carried: CarriedRoots,
     _not_sync: PhantomData<Cell<()>>,
+}
+
+/// What a returned ticket carries for the owner's root set at the give-back.
+///
+/// From the give-back until the owner leaves native it is `NativeStopped`,
+/// and a keeper collection in that window does not wait for it: it reads the
+/// owner's published root set, which until this type was the set published
+/// with the REQUEST, before the ticket's work ran. A value the ticket produced
+/// and the owner still holds was therefore unrooted exactly there (the
+/// parallel-owner float and cons rows in `tests/owner_local_test.rs`). The
+/// ticket cannot be returned without saying what it carries; the keeper
+/// installs `Roots` before it retires the grant
+/// (`AllStopped::retire_serial_grant_with_roots`).
+#[derive(Debug)]
+pub(crate) enum CarriedRoots {
+    /// The owner's roots as of the give-back: its Context's private roots plus
+    /// every value the ticket's work returns into Rust locals (the escape's
+    /// result; see `owner_local::EscapeRoots`).
+    Roots(Vec<SharedRoot>),
+    /// The owner's Context detached through `detach_serial_owner_for_collect`
+    /// and holds every value it keeps: that detach published the Context's
+    /// private roots to the `TransportRootTable`, which every collection
+    /// seeds, and no value of the turn lives outside the Context.
+    ContextPublished,
+    /// The owner's Context is gone (retired, or dropped under the ticket by a
+    /// refused bootstrap): nothing of it survives the give-back.
+    ContextRetired,
+    /// The turn never started (the seat or the host refused): no work ran
+    /// under the ticket, so the request-time publication is current.
+    TurnRefused,
 }
 
 impl ReturnedSerialTicket {
     /// Production return. Consumes the owner `end_serial` yielded, so the
     /// envelope is that lend's received ticket and not a copied blank.
     #[allow(dead_code)] // the L6.4 row is the caller until activation lands.
-    pub(crate) fn from_end(owner: super::serial_ticket::ReturnableSerialOwner) -> Self {
+    pub(crate) fn from_end(
+        owner: super::serial_ticket::ReturnableSerialOwner,
+        carried: CarriedRoots,
+    ) -> Self {
         let identity = owner.identity();
         drop(owner);
         Self {
             identity,
+            carried,
             _not_sync: PhantomData,
         }
     }
@@ -107,6 +146,7 @@ impl ReturnedSerialTicket {
     pub(crate) fn for_test(identity: super::serial_ticket::TicketIdentity) -> Self {
         Self {
             identity,
+            carried: CarriedRoots::TurnRefused,
             _not_sync: PhantomData,
         }
     }
@@ -257,6 +297,7 @@ impl<'s, 'era> SuspendedKeeper<'s, 'era> {
     ) -> Result<RestoredKeeper<'s, 'era>, KeeperCustodyFailure<'s, 'era>> {
         let ReturnedSerialTicket {
             identity: _,
+            carried,
             _not_sync: _,
         } = returned;
         Ok(RestoredKeeper {
@@ -264,6 +305,7 @@ impl<'s, 'era> SuspendedKeeper<'s, 'era> {
             request: self.request,
             stop: PhantomData,
             local: PhantomData,
+            carried,
         })
     }
 }
@@ -301,9 +343,20 @@ impl<'s, 'era> RestoredKeeper<'s, 'era> {
             .grant_serial_head(|key, queued| key.owner() == owner && queued == generation)
     }
 
-    /// Retire the grant whose ticket came back, exactly once.
+    /// Retire the grant whose ticket came back, exactly once. A ticket that
+    /// carried the owner's roots has them installed as the owner's published
+    /// root set first, so the collection this stop runs covers the ticket's
+    /// values ([`CarriedRoots`]).
     pub(crate) fn retire(&mut self, grant: SerialGrant) -> Result<(), RendezvousError> {
-        self.export.reservation.retire_serial_grant(grant)
+        match std::mem::replace(&mut self.carried, CarriedRoots::TurnRefused) {
+            CarriedRoots::Roots(roots) => self
+                .export
+                .reservation
+                .retire_serial_grant_with_roots(grant, &roots),
+            CarriedRoots::ContextPublished
+            | CarriedRoots::ContextRetired
+            | CarriedRoots::TurnRefused => self.export.reservation.retire_serial_grant(grant),
+        }
     }
 
     /// L6.7b b3: grant a Baton-group head, as on

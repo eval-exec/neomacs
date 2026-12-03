@@ -419,7 +419,9 @@ fn pentry_l62_live_lend_refuses_a_stale_owner_a_wrong_generation_and_a_second_st
                         .guard()
                         .finish(&mut seat)
                         .expect("end the turn")
-                        .return_ticket();
+                        .return_ticket(
+                            crate::emacs_core::eval::parallel_entry::keeper_custody::CarriedRoots::TurnRefused,
+                        );
                     // The export reservation is held and inert. Cutting the
                     // ticket consumed the lend typestate and did not drop the
                     // stop. A second stop cannot mint another lend.

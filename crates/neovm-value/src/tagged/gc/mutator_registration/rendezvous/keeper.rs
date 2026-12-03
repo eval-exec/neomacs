@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use super::super::a8_probes;
 use super::super::image::PublishedGcImage;
 use super::super::{
-    EraCore, EraKeeper, MutatorEntry, MutatorKey, RegistrationError, Registry, RegistryGuard,
-    RegistryState,
+    EntryPhase, EraCore, EraKeeper, MutatorEntry, MutatorKey, RegistrationError, Registry,
+    RegistryGuard, RegistryState,
 };
 use super::control::{Mode, Phase, RequestId, RingClient, SerialClient};
 use super::{
@@ -22,7 +22,9 @@ use super::{
     verify_stopped, wait, wait_timeout,
 };
 use crate::tagged::gc::scan_contract::ParallelStoppedMutatorsProof;
-use crate::tagged::transport::ParallelRootBatchReader;
+use crate::tagged::transport::{
+    ParallelRootBatchReader, ParallelRootIdentity, PreparedParallelRootBatch, SharedRoot,
+};
 
 fn registration_error(error: RegistrationError) -> RendezvousError {
     error.into()
@@ -737,6 +739,156 @@ impl<'era> AllStopped<'era> {
             .registry
             .lock_for_keeper()
             .map_err(registration_error)?;
+        gate.rendezvous.retire_serial(grant.id)
+    }
+
+    /// [`Self::retire_serial_grant`] for an OWNER whose ticket came back
+    /// carrying its roots as of the give-back: install ROOTS as the owner's
+    /// published root set and retire the grant under the same gate hold.
+    ///
+    /// Why: an owner that gives its ticket back is `NativeStopped` from the
+    /// give-back until it leaves native, and the image it is covered by is the
+    /// one it published with its REQUEST, before the ticket's work ran. A
+    /// collection this stop runs in that window (a `(garbage-collect)` pending
+    /// on Main is served exactly there) read that stale set, so every fresh
+    /// value of the ticket was swept and its slot reused (the parallel-owner
+    /// float and cons rows in `parallel_entry/tests/owner_local_test.rs`).
+    ///
+    /// Keeper thread only, during `Phase::Tracing(self.epoch)`. The owner is
+    /// `NativeStopped`, published, with an image installed and no reader on
+    /// its roots. Its image is untouched: it ran on the World's heap under the
+    /// ticket, not on its `MutatorLocal`. Only the root publication is
+    /// replaced; the superseded one is retained and retired at the end of this
+    /// stop by `retire_superseded_roots`. Two gate holds with the root-table
+    /// work unlocked between them (the root-table lock never nests under the
+    /// gate). `publication_generation` and `epoch` advance; `image_epoch` does
+    /// not (`prepare_restore` and `ResumeGcImage::try_apply` check it against
+    /// the image, which did not change). A Baton group has no owner entry and
+    /// keeps [`Self::retire_serial_grant`].
+    pub fn retire_serial_grant_with_roots(
+        &mut self,
+        grant: SerialGrant,
+        roots: &[SharedRoot],
+    ) -> Result<(), RendezvousError> {
+        keeper(self.registry)?;
+        let SerialClient::Owner(key) = grant.client() else {
+            return Err(RendezvousError::Identity);
+        };
+        if roots
+            .iter()
+            .any(|root| root.heap_identity() != self.registry.heap)
+        {
+            return Err(RendezvousError::Identity);
+        }
+        let (entry, next_generation, epoch) = {
+            let gate = self
+                .registry
+                .lock_for_keeper()
+                .map_err(registration_error)?;
+            self.validate(&gate)?;
+            if !gate.rendezvous.frozen.contains(&key) {
+                return Err(RendezvousError::Identity);
+            }
+            if !gate
+                .rendezvous
+                .serial_ring
+                .iter()
+                .any(|entry| entry.id() == grant.id)
+            {
+                return Err(RendezvousError::Identity);
+            }
+            let entry = self
+                .registry
+                .validate(&gate, key)
+                .map_err(registration_error)?;
+            let mut e = entry_state(&entry)?;
+            if e.phase != EntryPhase::Published
+                || e.rendezvous.mode != Mode::NativeStopped
+                || e.rendezvous.retiring
+                || e.image.is_none()
+                || e.readers != 0
+            {
+                return Err(RendezvousError::Publication);
+            }
+            if e.run_loan || e.worker_loan || entry.admitted() {
+                return Err(RendezvousError::Loan);
+            }
+            e.retained_roots
+                .try_reserve(1)
+                .map_err(|_| RendezvousError::Capacity)?;
+            let next_generation = e
+                .publication_generation
+                .checked_add(1)
+                .and_then(NonZeroU64::new)
+                .ok_or(RendezvousError::Generation)?;
+            drop(e);
+            (entry, next_generation, self.epoch.get())
+        };
+        let identity = ParallelRootIdentity::new(key, next_generation, epoch);
+        let retention = self
+            .registry
+            .root_epoch
+            .retain()
+            .map_err(|_| RendezvousError::Generation)?;
+        let prepared = PreparedParallelRootBatch::reserve(identity, retention, roots.len())?;
+        let witness = super::OwnerRootAdmission::keeper_witness(identity, roots);
+        let publication = match prepared.publish(&witness) {
+            Ok(lease) => lease,
+            Err(failure) => {
+                let (_, error) = failure.into_parts();
+                self.registry.poison();
+                return Err(error.into());
+            }
+        };
+        let mut gate = match self.registry.lock_for_keeper().map_err(registration_error) {
+            Ok(gate) => gate,
+            Err(error) => {
+                std::mem::forget(publication);
+                self.registry.poison();
+                return Err(error);
+            }
+        };
+        let committed = (|| {
+            self.validate(&gate)?;
+            if !gate.rendezvous.frozen.contains(&key)
+                || !gate
+                    .rendezvous
+                    .serial_ring
+                    .iter()
+                    .any(|entry| entry.id() == grant.id)
+            {
+                return Err(RendezvousError::Identity);
+            }
+            let e = entry_state(&entry)?;
+            if e.phase != EntryPhase::Published
+                || e.rendezvous.mode != Mode::NativeStopped
+                || e.rendezvous.retiring
+                || e.image.is_none()
+                || e.readers != 0
+                || e.publication_generation.checked_add(1) != Some(next_generation.get())
+            {
+                return Err(RendezvousError::Publication);
+            }
+            if e.run_loan || e.worker_loan || entry.admitted() {
+                return Err(RendezvousError::Loan);
+            }
+            Ok(e)
+        })();
+        let mut e = match committed {
+            Ok(e) => e,
+            Err(error) => {
+                drop(gate);
+                std::mem::forget(publication);
+                self.registry.poison();
+                return Err(error);
+            }
+        };
+        if let Some(old) = e.roots.replace(publication) {
+            e.retained_roots.push(old);
+        }
+        e.publication_generation = next_generation.get();
+        e.epoch = epoch;
+        drop(e);
         gate.rendezvous.retire_serial(grant.id)
     }
 

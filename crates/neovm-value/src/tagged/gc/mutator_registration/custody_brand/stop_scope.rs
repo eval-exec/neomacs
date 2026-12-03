@@ -117,6 +117,17 @@ impl<'s, 'era> StoppedInterval<'s, 'era> {
         self.stopped.retire_serial_grant(grant)
     }
 
+    /// [`Self::retire_serial_grant`] installing the owner's give-back roots
+    /// first (`AllStopped::retire_serial_grant_with_roots`).
+    #[doc(hidden)]
+    pub fn retire_serial_grant_with_roots(
+        &mut self,
+        grant: super::super::rendezvous::SerialGrant,
+        roots: &[crate::tagged::transport::SharedRoot],
+    ) -> Result<(), RendezvousError> {
+        self.stopped.retire_serial_grant_with_roots(grant, roots)
+    }
+
     /// Move this proof into the dormant reservation. Not a second mint.
     #[doc(hidden)]
     pub fn into_unentered(self) -> super::reservation::UnenteredReservation<'s, 'era> {

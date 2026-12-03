@@ -53,7 +53,12 @@ Environment overrides:
 EOF
 }
 
-DEFAULT_FILTER='test(/::parallel_entry::|::parallel_exec::|::jit::parallel::|::green::/)'
+# Deny list (TSan only; the ordinary suite runs these rows):
+#   owner_escape_fresh_float_survives_main_collections -- the heavy 16-owner
+#     shape proving the give-back use-after-free takes ~400 s under TSan on a
+#     32-thread host and exceeds the 600 s slow-timeout on a 12-thread one; its
+#     `_small` sibling is the TSan row for the same path.
+DEFAULT_FILTER='test(/::parallel_entry::|::parallel_exec::|::jit::parallel::|::green::/) and not test(=emacs_core::eval::parallel_entry::owner_local_tests::owner_escape_fresh_float_survives_main_collections)'
 MULTI_OWNER_SUBSET='test(p4s1b_row_b) | test(p4s2_race_owner_retirement_overlaps_another_owners_tickets) | test(e53b_row4f) | test(e53b_row4a) | test(e53b_row4g) | test(e8p4_parallel_owner_gc) | test(slice_3_1_tests)'
 
 if [[ $# -eq 1 && $1 == "--print-toolchain" ]]; then

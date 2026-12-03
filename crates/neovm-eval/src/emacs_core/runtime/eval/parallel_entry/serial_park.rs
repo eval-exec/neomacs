@@ -23,7 +23,7 @@
 //!
 //! The keeper side is L6.7's service; the rows drive it with a test keeper.
 
-use super::keeper_custody::ReturnedSerialTicket;
+use super::keeper_custody::{CarriedRoots, ReturnedSerialTicket};
 use super::serial_ticket::{
     LocalSerialOwner, ReceiveReason, SerialDestination, StoppedSerialTicket, TicketIdentity,
 };
@@ -207,7 +207,7 @@ pub(super) fn receive<P: KeeperPort, R, A>(
     match activate(&mut local) {
         Ok(()) => Ok((seat, local, guard)),
         Err(refusal) => {
-            give_back(seat, local, port);
+            give_back(seat, local, port, CarriedRoots::TurnRefused);
             guard.disarm();
             Err(TurnStartRefusal::Activate(refusal))
         }
@@ -219,9 +219,13 @@ pub(super) fn receive<P: KeeperPort, R, A>(
 /// the turn whose owner that seat received, and E5.1 hands back the same
 /// owner. A mismatch would leave the keeper's stop open forever, so it fails
 /// loudly.
-fn returned(mut seat: SerialDestination, local: LocalSerialOwner) -> ReturnedSerialTicket {
+fn returned(
+    mut seat: SerialDestination,
+    local: LocalSerialOwner,
+    carried: CarriedRoots,
+) -> ReturnedSerialTicket {
     match local.finish(&mut seat) {
-        Ok(returnable) => returnable.return_ticket(),
+        Ok(returnable) => returnable.return_ticket(carried),
         Err(local) => panic!(
             "a serial seat refused the owner it received: {:?}",
             local.identity()
@@ -230,12 +234,15 @@ fn returned(mut seat: SerialDestination, local: LocalSerialOwner) -> ReturnedSer
 }
 
 /// Finish a local owner and give its ticket back.
+/// Finish a local owner and give its ticket back, saying what the ticket
+/// carries for the owner's root set at the give-back ([`CarriedRoots`]).
 pub(super) fn give_back(
     seat: SerialDestination,
     local: LocalSerialOwner,
     port: &mut impl KeeperPort,
+    carried: CarriedRoots,
 ) {
-    port.give_back(returned(seat, local));
+    port.give_back(returned(seat, local, carried));
 }
 
 /// Give a collecting turn's ticket back asking for a keeper collection and
@@ -249,7 +256,7 @@ fn park_ticket_to_collect<P: KeeperPort>(
     reply: P::CollectReply,
     port: &mut P,
 ) {
-    port.give_back_to_collect(returned(seat, local), reply);
+    port.give_back_to_collect(returned(seat, local, CarriedRoots::ContextPublished), reply);
     guard.disarm();
 }
 
@@ -377,7 +384,7 @@ pub(crate) fn begin_turn<'t, C: SerialHost, P: KeeperPort, A>(
             home,
         }),
         Err((local, refusal)) => {
-            give_back(seat, local, port);
+            give_back(seat, local, port, CarriedRoots::TurnRefused);
             guard.disarm();
             Err(TurnStartRefusal::Turn(refusal))
         }
@@ -431,7 +438,7 @@ pub(crate) fn give_back_initial_seat_releasing<P: KeeperPort, T>(
 ) {
     drop(dying);
     clear_thread_observations_under_ticket(&local);
-    give_back(seat, local, port);
+    give_back(seat, local, port, CarriedRoots::ContextRetired);
     guard.disarm();
 }
 
@@ -483,7 +490,7 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         let (seat, guard) = active.expect("live serial turn holds active seat and guard");
         match turn.end() {
             Ok(local) => {
-                give_back(seat, local, port);
+                give_back(seat, local, port, CarriedRoots::ContextPublished);
                 guard.disarm();
                 Ok(())
             }
@@ -513,7 +520,7 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         let (seat, guard) = active.expect("live serial turn holds active seat and guard");
         match turn.park(wait) {
             Ok((parked, local)) => {
-                give_back(seat, local, port);
+                give_back(seat, local, port, CarriedRoots::ContextPublished);
                 guard.disarm();
                 Ok(ParkedSerial { parked, home })
             }
@@ -975,7 +982,7 @@ impl<'t, C: SerialHost, W> ParkedSerial<'t, C, W> {
                 home,
             }),
             Err((parked, local, refusal)) => {
-                give_back(seat, local, port);
+                give_back(seat, local, port, CarriedRoots::TurnRefused);
                 guard.disarm();
                 Err((
                     ParkedSerial { parked, home },

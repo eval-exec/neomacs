@@ -23,6 +23,7 @@ use super::super::green::{
     ThreadKey, Wait, mutex_depth_exhausted,
 };
 use super::super::owner_bindings::OwnerSlabHandle;
+use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::ChannelPort;
 use super::serial_detach::{ActiveSerialTurn, HostRefusal};
 #[cfg(test)]
@@ -598,7 +599,7 @@ where
             .active_slot
             .take()
             .expect("live serial turn holds its seat and guard before park");
-        give_back(seat, local, state.port);
+        give_back(seat, local, state.port, CarriedRoots::ContextPublished);
         guard.disarm();
 
         // 4. Block outside the ticket (holding zero World/Context views,
@@ -1384,7 +1385,7 @@ pub(super) fn complete_parallel_owner_retirement<'era>(
 
     // G5 Step 3b: return the final serial ticket so the keeper can leave the
     // stop and process `KeeperMsg::Exit` + `Mutator::retire_rooted`.
-    give_back(seat, local, &mut port);
+    give_back(seat, local, &mut port, CarriedRoots::ContextRetired);
     guard.disarm();
 
     // G5 Step 4: send `KeeperMsg::Exit` (shrinks `Driver::owners`) and retire

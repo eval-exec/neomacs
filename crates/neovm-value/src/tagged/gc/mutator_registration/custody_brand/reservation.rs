@@ -90,6 +90,17 @@ impl<'s, 'era> UnenteredReservation<'s, 'era> {
         self.interval.retire_serial_grant(grant)
     }
 
+    /// [`Self::retire_serial_grant`] installing the owner's give-back roots
+    /// first (`AllStopped::retire_serial_grant_with_roots`).
+    #[doc(hidden)]
+    pub fn retire_serial_grant_with_roots(
+        &mut self,
+        grant: super::super::rendezvous::SerialGrant,
+        roots: &[crate::tagged::transport::SharedRoot],
+    ) -> Result<(), super::super::RendezvousError> {
+        self.interval.retire_serial_grant_with_roots(grant, roots)
+    }
+
     /// Finish the already-traced epoch. This reservation does not collect,
     /// loan the heap, or hand out the stopped proof.
     #[doc(hidden)]

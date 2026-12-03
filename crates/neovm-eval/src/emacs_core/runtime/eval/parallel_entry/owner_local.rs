@@ -33,6 +33,7 @@ use super::super::parallel_exec::owner_ports::{
 };
 use super::super::parallel_exec::vm::{CallEnv, VmEntry, VmExec, VmOutcome};
 use super::driver_core::{EscapePhase, TurnStats};
+use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
 use super::serial_park::{
     KeeperPort, LendGuard, PortRefusal, SerialRebindFrame, SerialRebindState, TurnStartRefusal,
@@ -43,7 +44,7 @@ use super::thread_control::{PostDetachParkError, PreDetachParkError};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::bytecode_frame_bytes;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Vm};
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow, FlowRef, signal};
 use neovm_value::intern::SymId;
 use neovm_value::symbol::Obarray;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
@@ -123,7 +124,9 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             polls_since_lifecycle_check: 0,
             stats,
         };
-        match section.detach_and_give_back(ev, Box::new(state)) {
+        // The owner's first detach: no ticketed work has run, nothing is
+        // held outside the Context.
+        match section.detach_and_give_back(ev, Box::new(state), &[]) {
             Ok(()) => Ok(section),
             Err((state, error)) => {
                 frame.put_state(*state);
@@ -138,8 +141,22 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         &mut self,
         ev: &mut Context,
         mut state: Box<State<'g, 'p, 'era, A>>,
+        carried: &[Value],
     ) -> Result<(), (Box<State<'g, 'p, 'era, A>>, PreDetachParkError)> {
         let started = Instant::now();
+        // The owner's roots as of the give-back: the Context's private roots
+        // (walked here, before the detach parks the Context) plus the values
+        // the ticket's work returned into Rust locals (`EscapeRoots`). The
+        // ticket carries them; the keeper installs them as this owner's
+        // published root set before it retires the grant, so a collection in
+        // the give-back..leave-native window covers them.
+        let heap = self.heap;
+        let mut roots = context_roots(ev, heap);
+        roots.extend(carried.iter().map(|value| {
+            // SAFETY: the owner is this heap's mutator, attached under its
+            // ticket; `value` was produced under that ticket and is live.
+            unsafe { SharedRoot::in_heap_identity(heap, *value) }
+        }));
         let Some(epoch) = state.port.collect_root_epoch() else {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
@@ -157,8 +174,15 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             .active_slot
             .take()
             .expect("live serial turn holds its seat and guard before the owner-local section");
-        give_back(seat, local, state.port);
+        give_back(seat, local, state.port, CarriedRoots::Roots(roots));
         guard.disarm();
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let hold = OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST.load(Ordering::Relaxed);
+            if hold != 0 {
+                std::thread::sleep(std::time::Duration::from_millis(hold));
+            }
+        }
         self.record(EscapePhase::DetachGiveBack, started.elapsed());
         let started = Instant::now();
         loop {
@@ -232,12 +256,14 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// Back to owner-local after a ticket. A pre-detach refusal here leaves
     /// the owner attached: the section stays `Serial` and reports the
     /// refusal as a Lisp error so the run ends on the ticket path.
-    fn detach_again(&mut self, ev: &mut Context) -> Result<(), Flow> {
+    fn detach_again<R: EscapeRoots>(&mut self, ev: &mut Context, result: &R) -> Result<(), Flow> {
         let state = self
             .frame
             .take_state()
             .ok_or_else(|| PreDetachParkError::RebindBusy.into_flow())?;
-        self.detach_and_give_back(ev, Box::new(state))
+        let mut carried = Vec::new();
+        result.escape_roots(&mut carried);
+        self.detach_and_give_back(ev, Box::new(state), &carried)
             .map_err(|(state, error)| {
                 self.frame.put_state(*state);
                 error.into_flow()
@@ -246,9 +272,23 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
 
     /// The final transition: attached under a ticket with the rebind state
     /// in the frame, as the body's caller expects. Idempotent.
-    pub(super) fn leave(&mut self, ev: &mut Context, roots: &[SharedRoot]) {
+    pub(super) fn leave<R: EscapeRoots>(
+        &mut self,
+        ev: &mut Context,
+        roots: &[SharedRoot],
+        outcome: &R,
+    ) {
         if matches!(self.phase, Phase::Local(_)) {
-            self.request_and_reattach(ev, roots);
+            let heap = self.heap;
+            let mut carried = Vec::new();
+            outcome.escape_roots(&mut carried);
+            let mut roots = roots.to_vec();
+            roots.extend(carried.iter().map(|value| {
+                // SAFETY: the owner is this heap's mutator; the outcome's
+                // values are live until the request is granted.
+                unsafe { SharedRoot::in_heap_identity(heap, *value) }
+            }));
+            self.request_and_reattach(ev, &roots);
         }
     }
 
@@ -295,7 +335,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         }
     }
 
-    fn serial<R>(
+    fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
@@ -312,7 +352,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         self.request_and_reattach(ctx, roots);
         let result = f(ctx);
         let env = call_env_now(ctx);
-        self.detach_again(ctx)?;
+        self.detach_again(ctx, &result)?;
         Ok((result, env))
     }
 
@@ -338,7 +378,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         let env = call_env_now(ctx);
         match delivered {
             Ok(()) => {
-                self.detach_again(ctx)?;
+                self.detach_again(ctx, &())?;
                 Ok(env)
             }
             // The signal ends the run: stay attached, the caller's `leave`
@@ -418,6 +458,122 @@ pub(super) fn take_call_escapes_for_test() -> Vec<super::super::parallel_exec::v
 /// [`VmExec`] when [`admitted_entry`] admits it, else today's `ev.apply`
 /// under the ticket. Called attached under the owner's ticket; returns
 /// attached under a ticket.
+/// What a ticketed escape returns into Rust locals and must publish before the
+/// ticket goes back: the boundary a value may not cross unrooted.
+///
+/// The owner is `NativeStopped` from the give-back until it leaves native, and
+/// a keeper collection in that window reads the owner's published root set
+/// without waiting for it. Every type an escape can return therefore says,
+/// here, which `Value`s it holds outside the Context; `detach_again` carries
+/// them into the returned ticket (`CarriedRoots::Roots`) and the keeper
+/// installs them as the owner's roots before the grant is retired.
+///
+/// No blanket impl, no default method body, never reached through a generic
+/// helper that could pick a fallback: a new escape arm with a new return type
+/// does not compile until it says what it roots (the contract fixture
+/// `escape_roots_requires_an_impl` holds that line). A `Flow` carries its
+/// payload too: its in-flight pin roots it only while the pin's registry is
+/// the Context's, which a `Flow` built while detached does not have.
+#[doc(hidden)]
+pub trait EscapeRoots {
+    fn escape_roots(&self, out: &mut Vec<Value>);
+}
+
+/// A delivered interrupt returns no value: `deliver` ran `maybe_quit` and the
+/// pending `thread-signal` under the ticket, and a `Flow` it raised is pinned.
+impl EscapeRoots for () {
+    fn escape_roots(&self, _out: &mut Vec<Value>) {}
+}
+
+impl EscapeRoots for Value {
+    fn escape_roots(&self, out: &mut Vec<Value>) {
+        out.push(*self);
+    }
+}
+
+/// A `Flow`'s Lisp payload. Its in-flight pin roots it only while the pin's
+/// registry is the Context's; a `Flow` built while the owner is detached
+/// (`Phase::Local`, the carrier TLS parked) pins into an orphan registry no
+/// walk reaches (gcfix #18157 B3), so the payload is carried explicitly.
+impl EscapeRoots for Flow {
+    fn escape_roots(&self, out: &mut Vec<Value>) {
+        match self.kind() {
+            FlowRef::Signal(signal) => {
+                out.extend(signal.data.iter().copied());
+                if let Some(raw) = signal.raw_data {
+                    out.push(raw);
+                }
+            }
+            FlowRef::Throw(throw) => {
+                out.push(throw.tag);
+                out.push(throw.value);
+            }
+            FlowRef::ThreadBlocked(blocked) => {
+                out.push(blocked.blocker);
+                out.push(blocked.remaining_forms);
+            }
+            FlowRef::Shutdown(_) => {}
+        }
+    }
+}
+
+impl EscapeRoots for EvalResult {
+    fn escape_roots(&self, out: &mut Vec<Value>) {
+        match self {
+            Ok(value) => out.push(*value),
+            Err(flow) => flow.escape_roots(out),
+        }
+    }
+}
+
+impl EscapeRoots for VmOutcome {
+    fn escape_roots(&self, out: &mut Vec<Value>) {
+        match self {
+            // `pending` is a root handle inside the arena, which the final
+            // ticket's roots scan.
+            VmOutcome::Done { .. } => {}
+            VmOutcome::Signaled(flow) => flow.escape_roots(out),
+            VmOutcome::VoidVariable { symbol } => out.push(*symbol),
+            VmOutcome::MissingCore { .. } => {}
+            // An engine fault names a contract, not a Lisp value.
+            VmOutcome::Fault(_) => {}
+        }
+    }
+}
+
+/// The owner Context's private roots as shared roots of HEAP: every word of
+/// `trace_private_roots` (a bare symbol is not `is_heap_object`, an uninterned
+/// one is a heap root; the collector ignores immediates).
+fn context_roots(ctx: &Context, heap: HeapIdentity) -> Vec<SharedRoot> {
+    let mut values = Vec::new();
+    ctx.trace_private_roots(&mut values);
+    values
+        .into_iter()
+        // SAFETY: `SharedRoot::in_heap_identity` requires a mutator of `heap`
+        // and a live value whose traced objects belong to that heap. The owner
+        // is that mutator and its Context holds every value until the
+        // publication completes.
+        .map(|value| unsafe { SharedRoot::in_heap_identity(heap, value) })
+        .collect()
+}
+
+/// Test-only stimulus for the give-back window: hold the owner between the
+/// give-back and leaving native for this long, so Main's next collection runs
+/// while the owner is `NativeStopped` and covered by the roots its ticket
+/// carried. Forces the interleaving the parallel-owner rows describe instead
+/// of waiting for it.
+#[cfg(any(test, feature = "test-support"))]
+static OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn arm_owner_giveback_hold_for_test(hold: std::time::Duration) {
+    OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST.store(
+        u64::try_from(hold.as_millis()).unwrap_or(u64::MAX),
+        Ordering::Relaxed,
+    );
+}
+
 pub(super) fn run_owner_thread_function<A>(
     ev: &mut Context,
     frame: &Frame<'_, '_, '_, A>,
@@ -486,7 +642,7 @@ pub(super) fn run_owner_thread_function<A>(
         }
         out
     };
-    section.borrow_mut().leave(ev, &roots);
+    section.borrow_mut().leave(ev, &roots, &outcome);
     match outcome {
         VmOutcome::Done { pending } => vm.take(pending).map_err(|error| {
             signal(

@@ -2958,7 +2958,12 @@ fn e54a_r3_identity_path4_with_world_collectible_restores_saved_thread_id() {
                 .guard();
             let returnable = local.finish(&mut seat).ok().expect("finish");
             self.inner
-                .give_back_to_collect(returnable.return_ticket(), reply);
+                .give_back_to_collect(
+                    returnable.return_ticket(
+                        crate::emacs_core::eval::parallel_entry::keeper_custody::CarriedRoots::TurnRefused,
+                    ),
+                    reply,
+                );
             guard.disarm();
         }
 

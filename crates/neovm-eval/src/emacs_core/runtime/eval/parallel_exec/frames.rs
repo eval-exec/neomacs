@@ -1800,6 +1800,17 @@ impl FrameArena {
     /// destructure names every arena field, and [`ArenaScan`] names every
     /// [`RootGroup`], so a new source or group fails to compile until this
     /// scan publishes it.
+    /// Every live value of this arena, for pinning into a Context-traced
+    /// root slot while an escape holds a ticket (`OwnerEscape::serial`): the
+    /// arena is on the owner's Rust stack, outside `trace_private_roots`, so a
+    /// detach inside the escape (a park, a collect) and the give-back's
+    /// carried roots see it only through that pin.
+    pub(crate) fn owner_root_values(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        self.for_each_owner_root(&mut |_, value| out.push(value));
+        out
+    }
+
     fn for_each_owner_root(&self, visit: &mut dyn FnMut(RootGroup, Value)) {
         let Self {
             frames,

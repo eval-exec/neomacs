@@ -38,6 +38,9 @@ fn thread_safety_compile_contracts() {
     cases.pass("tests/thread_safety_pass/host_input_publisher.rs");
     // Context's diagnostics reflect the platform's field bounds.
     cases.compile_fail(context_cases(target));
+    // A ticketed owner escape may return only a type that names the Lisp
+    // values it holds outside the Context (`EscapeRoots`, no fallback impl).
+    cases.compile_fail("tests/thread_safety_ui/escape_roots_requires_an_impl.rs");
 }
 
 // RB-B1: the non-swappable obarray-view capability. Kept in its own runner so

@@ -49,6 +49,7 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::ResolvedBuiltinCallee;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op, Vm};
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
 use crate::emacs_core::eval::world::poll::{
     PollOutcome, poll_serial_request, poll_vm_back_edge, poll_vm_call,
 };
@@ -86,7 +87,7 @@ pub(crate) trait OwnerSerial {
     /// `Err` is the typed refusal of the protocol, already a Lisp `Flow`; the
     /// section is attached and holds its ticket afterwards (the owner-local
     /// run must end).
-    fn serial<R>(
+    fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
@@ -108,6 +109,26 @@ pub(crate) trait OwnerSerial {
 }
 
 /// The arena's published scan for one stop.
+/// The arena's live values pushed into a fresh Context root frame
+/// (`vm_root_frames`, walked by `trace_private_roots`) for the span of a
+/// ticket; `release` pops that frame. A plain pair rather than a `Drop` guard:
+/// the escape needs `ctx` back for the call in between.
+struct ArenaPin;
+
+impl ArenaPin {
+    fn pin(ctx: &mut Context, arena: &FrameArena) -> Self {
+        ctx.push_vm_root_frame();
+        for value in arena.owner_root_values() {
+            ctx.push_vm_frame_root(value);
+        }
+        Self
+    }
+
+    fn release(self, ctx: &mut Context) {
+        ctx.pop_vm_root_frame();
+    }
+}
+
 fn arena_roots(arena: &FrameArena, heap: HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError> {
     let mut out = Vec::new();
     arena.publish_scan_in(heap, &mut out)?;
@@ -207,7 +228,7 @@ impl<S: OwnerSerial> OwnerEscape<S> {
     }
 
     /// Run `f` under a ticket and record the `CallEnv` it leaves behind.
-    fn serial<R>(
+    fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         arena: &FrameArena,
@@ -215,7 +236,15 @@ impl<S: OwnerSerial> OwnerEscape<S> {
     ) -> Result<R, Flow> {
         let mut section = self.section.borrow_mut();
         let roots = Self::roots_or_flow(&*section, arena)?;
-        let (result, env) = section.serial(ctx, &roots, f)?;
+        // The arena's live values are pinned in a Context-traced root frame
+        // for the ticket's whole span: every detach inside `f` (a park, a
+        // collect, a nested collection) publishes the Context's roots and
+        // would otherwise miss them, and the give-back carries them in
+        // `CarriedRoots::Roots` by the same walk (gcfix #18157 B1/B2).
+        let pinned = ArenaPin::pin(ctx, arena);
+        let outcome = section.serial(ctx, &roots, f);
+        pinned.release(ctx);
+        let (result, env) = outcome?;
         self.pending_env = Some(env);
         Ok(result)
     }
@@ -351,7 +380,12 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
             Ok(roots) => roots,
             Err(flow) => return Some(flow),
         };
-        match section.deliver_interrupt(ctx, &roots) {
+        // As in `serial`: the arena stays reachable from the Context while the
+        // interrupt is delivered under the ticket and given back.
+        let pinned = ArenaPin::pin(ctx, arena);
+        let delivered = section.deliver_interrupt(ctx, &roots);
+        pinned.release(ctx);
+        match delivered {
             Ok(env) => {
                 self.pending_env = Some(env);
                 None
@@ -364,6 +398,15 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
 enum CallOutcome {
     Retry,
     Done(Result<Value, Flow>),
+}
+
+impl EscapeRoots for CallOutcome {
+    fn escape_roots(&self, out: &mut Vec<Value>) {
+        match self {
+            CallOutcome::Retry => {}
+            CallOutcome::Done(result) => result.escape_roots(out),
+        }
+    }
 }
 
 /// A `Call(nargs)` that escaped because the callee's lazy admission cell was

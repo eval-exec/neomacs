@@ -102,6 +102,21 @@ pub(crate) struct OwnerRootAdmission<'a> {
     _thread: PhantomData<Rc<()>>,
 }
 impl<'a> OwnerRootAdmission<'a> {
+    /// The keeper's witness for installing an owner's give-back roots under
+    /// its stop (`AllStopped::retire_serial_grant_with_roots`): minted only
+    /// there, on the keeper thread, for an owner that is `NativeStopped` with
+    /// no reader on its roots. The owner's own witness is minted in
+    /// `Mutator::publish_roots`; the two never coexist for one entry because
+    /// the owner cannot publish while NativeStopped.
+    pub(super) fn keeper_witness(identity: ParallelRootIdentity, roots: &'a [SharedRoot]) -> Self {
+        Self {
+            identity,
+            roots,
+            _owner: PhantomData,
+            _thread: PhantomData,
+        }
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn for_test(identity: ParallelRootIdentity, roots: &'a [SharedRoot]) -> Self {
         Self {
@@ -420,6 +435,13 @@ pub(super) fn readers_finished_waiting(
 /// CURRENT batch), so it is retired here, newest first as the era's finish
 /// does. A refusal keeps the batch for the next stop: the table lock is the
 /// only transient refusal and nothing has changed yet.
+///
+/// Nothing may rely on a superseded batch for liveness. It stays seeded until
+/// this retirement only as a matter of timing; an owner's values are live
+/// because its CURRENT publication carries them (`retire_serial_grant_with_roots`
+/// installs the roots a returned ticket carries, and the owner-local escape
+/// pins its arena in a Context root frame for the ticket's span). Changing
+/// when this runs must not be what keeps a value alive.
 pub(super) fn retire_superseded_roots(
     entries: &[Arc<MutatorEntry>],
 ) -> Result<(), RendezvousError> {
