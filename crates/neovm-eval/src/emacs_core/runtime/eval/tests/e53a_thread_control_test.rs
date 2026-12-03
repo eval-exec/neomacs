@@ -138,6 +138,7 @@ where
                 let peer_inbox = inbox.clone();
                 let peer_control = Arc::clone(&control);
                 let (peer_idle_tx, peer_idle_rx) = mpsc::sync_channel::<()>(1);
+                let (peer_drop_tx, peer_drop_rx) = mpsc::sync_channel::<()>(1);
                 let peer_handle = scope.spawn(move || {
                     let mutator = activate(permit, heap, PEER_OWNER_ID);
                     let mut port = ChannelPort::new(
@@ -182,6 +183,11 @@ where
                     .err();
                     let mutator = port.exit();
                     retire(mutator);
+                    // Wait until `main_handle` has exited before dropping `state`
+                    // (`Context::drop` detaches the World's non-atomic
+                    // `ObservationWorld` block, which races Main's
+                    // `unstow_carried_state` if dropped concurrently).
+                    let _ = peer_drop_rx.recv_timeout(BOUND);
                     drop(state);
                     peer_panic
                 });
@@ -216,8 +222,9 @@ where
                 });
 
                 let end = driver.run();
-                let peer_panic = peer_handle.join().expect("parallel owner thread");
                 let body_panic = main_handle.join().expect("main Baton thread");
+                let _ = peer_drop_tx.send(());
+                let peer_panic = peer_handle.join().expect("parallel owner thread");
                 (end, body_panic, peer_panic)
             });
 
@@ -1231,27 +1238,26 @@ fn e53a_row6_mixed_deadlock_baton_and_parallel_both_parked_signals_deadlock() {
                 let _ = ev.threads.mutex_unlock(mx2_id);
                 control.wake_waiting_for(Wait::Mutex(MutexId::new(mx2_id.native_key())));
                 let _ = ev.threads.finish_thread(key.id(), Value::NIL);
-                outcome
+                // Format the deadlock Flow under the serial ticket (while the
+                // heap is attached; `Value::string` requires an attached heap).
+                if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
+                    let flow = parallel_deadlock_flow(invariant);
+                    let (_sym, data) = format_signal_data(&flow);
+                    assert!(
+                        data.contains("All threads are blocked"),
+                        "D8 parallel deadlock must match Baton message, got: {data}"
+                    );
+                    true
+                } else {
+                    false
+                }
             });
             turn.end(port).ok().expect("end");
             owner.unregister();
             peer_done.store(true, Ordering::Release);
 
             // Either the parallel owner OR Main must have detected the D8 deadlock!
-            let peer_detected = matches!(peer_outcome, ParallelWaitOutcome::Deadlock { .. });
-            if peer_detected {
-                let flow = match peer_outcome {
-                    ParallelWaitOutcome::Deadlock { invariant } => {
-                        parallel_deadlock_flow(invariant)
-                    }
-                    _ => unreachable!(),
-                };
-                let (_sym, data) = format_signal_data(&flow);
-                assert!(
-                    data.contains("All threads are blocked"),
-                    "D8 parallel deadlock must match Baton message, got: {data}"
-                );
-            } else {
+            if !peer_outcome {
                 assert!(
                     main_deadlocked_p.load(Ordering::Acquire),
                     "mixed deadlock must be detected by either Baton or Parallel participant"

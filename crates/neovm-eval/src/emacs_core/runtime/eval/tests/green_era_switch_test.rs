@@ -124,6 +124,7 @@ fn run_in_live_green_era<S, M, P>(
             let (peer_right_back_tx, peer_right_back_rx) = mpsc::sync_channel::<TurnRight>(1);
 
             let (end, body_panic) = std::thread::scope(|scope| {
+                let (peer_drop_tx, peer_drop_rx) = mpsc::sync_channel::<()>(1);
                 let peer_handle = if with_peer {
                     let permit = keeper
                         .register(PEER_OWNER_ID, 0)
@@ -174,6 +175,10 @@ fn run_in_live_green_era<S, M, P>(
                         peer_body(&mut state, &mut port, home, idle_receipt);
                         let mutator = port.exit();
                         retire(mutator);
+                        // Wait until `main_handle` has exited before dropping
+                        // `state` (`Context::drop` detaches the World's
+                        // non-atomic `ObservationWorld` block).
+                        let _ = peer_drop_rx.recv_timeout(BOUND);
                         drop(state);
                     });
                     peer_idle_rx.recv_timeout(BOUND).expect("peer idle");
@@ -218,10 +223,11 @@ fn run_in_live_green_era<S, M, P>(
                 });
 
                 let end = driver.run();
+                let body_panic = main_handle.join().expect("main Baton thread");
+                let _ = peer_drop_tx.send(());
                 if let Some(peer_handle) = peer_handle {
                     peer_handle.join().expect("parallel owner thread");
                 }
-                let body_panic = main_handle.join().expect("main Baton thread");
                 (end, body_panic)
             });
 

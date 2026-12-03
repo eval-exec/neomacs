@@ -4017,8 +4017,8 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
 
                 assert_eq!(driver.run(), DriverEnd::Drained);
                 retire_o_tx.send(()).expect("allow O drop");
-                retire_b_tx.send(()).expect("allow B drop");
                 let (grants, calls) = owner_o.join().expect("O joined");
+                retire_b_tx.send(()).expect("allow B drop");
                 owner_b.join().expect("B joined");
                 assert_eq!(
                     *log.lock().expect("log"),
@@ -4680,9 +4680,9 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
 
                 assert_eq!(driver.run(), DriverEnd::Drained);
                 retire_o_tx.send(()).expect("allow O drop");
-                retire_b_tx.send(()).expect("allow B drop");
                 let (unwound_err, saw_gb, abandoned, tls_down, dormant_detached) =
                     owner_o.join().expect("O joined");
+                retire_b_tx.send(()).expect("allow B drop");
                 let gc_seen_by_b = owner_b.join().expect("B joined");
                 assert!(unwound_err, "Row 6 must unwind during head_hold window");
                 assert!(saw_gb, "O must have sent GiveBackToCollect");
@@ -5013,9 +5013,9 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
 
                 assert_eq!(driver.run(), DriverEnd::Drained);
                 retire_o_tx.send(()).expect("allow O drop");
-                retire_b_tx.send(()).expect("allow B drop");
                 let (unwound_err, attempts, abandoned, tls_down, dormant_detached) =
                     owner_o.join().expect("O joined");
+                retire_b_tx.send(()).expect("allow B drop");
                 let gc_seen_by_b = owner_b.join().expect("B joined");
                 assert!(unwound_err, "F2: permanent port failure must fail closed");
                 assert_eq!(

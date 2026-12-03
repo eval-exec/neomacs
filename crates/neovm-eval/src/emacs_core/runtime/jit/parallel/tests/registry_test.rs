@@ -295,7 +295,15 @@ fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_re
                 }
                 registry.retire(leaf_const).unwrap();
                 assert_eq!(registry.stats().unwrap().retired, 1);
-                let mut stop1 = era.stop().unwrap();
+                let mut stop1 = loop {
+                    match era.stop() {
+                        Ok(stopped) => break stopped,
+                        Err(neovm_value::tagged::gc::RendezvousError::Busy) => {
+                            std::thread::yield_now()
+                        }
+                        Err(other) => panic!("stop 1 failed: {other:?}"),
+                    }
+                };
                 let mut receipt1 = stop1.mint_grace_receipt().unwrap();
                 let r1 = registry.reclaim_with_grace(&mut receipt1).unwrap();
                 let _sym1 = receipt1.reclaim_symbol_tables().unwrap();
@@ -310,7 +318,15 @@ fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_re
                         .expect("phase 2 worker signal");
                 }
                 registry.retire(leaf_cell).unwrap();
-                let mut stop2 = era.stop().unwrap();
+                let mut stop2 = loop {
+                    match era.stop() {
+                        Ok(stopped) => break stopped,
+                        Err(neovm_value::tagged::gc::RendezvousError::Busy) => {
+                            std::thread::yield_now()
+                        }
+                        Err(other) => panic!("stop 2 failed: {other:?}"),
+                    }
+                };
                 let mut receipt2 = stop2.mint_grace_receipt().unwrap();
                 let r2 = registry.reclaim_with_grace(&mut receipt2).unwrap();
                 let r2_again = registry.reclaim_with_grace(&mut receipt2).unwrap();
