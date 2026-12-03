@@ -991,6 +991,31 @@ impl CanonicalDispatchCells {
         self.function_epoch.load(Ordering::Acquire)
     }
 
+    /// Compute the read-only raw pointer to the canonical atomic
+    /// `function_epoch` word from a raw pointer to [`CanonicalDispatchCells`]
+    /// without forming an intermediate `&Obarray` or `&CanonicalDispatchCells`
+    /// shared reference (preserving provenance across later `&mut Obarray`
+    /// writes).
+    ///
+    /// # Safety
+    /// - `ptr` must point to a live, properly aligned `CanonicalDispatchCells`
+    ///   embedded in a pinned `Obarray` (such as `World`'s pinned
+    ///   `Box<UnsafeCell<Obarray>>` projection via
+    ///   `OBARRAY_DISPATCH_CELLS_OFFSET`) that will neither move nor drop while
+    ///   the returned pointer is dereferenced.
+    /// - Rust-side readers MUST access the returned address only through
+    ///   `AtomicU64::from_ptr(addr.cast_mut())` (`Acquire`), never a plain or
+    ///   volatile non-atomic read; only JIT-emitted machine code may issue an
+    ///   aligned 64-bit load synchronized with the runtime's `Acquire` edge.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn function_epoch_word_ptr_from_raw(ptr: *const Self) -> *const u64 {
+        // SAFETY: caller guarantees `ptr` points to a live, pinned
+        // `CanonicalDispatchCells`; `addr_of!` projects the inline atomic field
+        // without creating a shared reference.
+        unsafe { std::ptr::addr_of!((*ptr).function_epoch).cast::<u64>() }
+    }
+
     /// Detached clock domain for the current owner's admission mirror.
     #[inline(always)]
     #[doc(hidden)]

@@ -18,6 +18,21 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
+// All shipped Neomacs targets (`x86_64` and `aarch64` on Linux/macOS/Windows)
+// are 64-bit little-endian; this compile-time check guards the low32 alias.
+const _: () = assert!(
+    cfg!(target_has_atomic = "64") && cfg!(target_endian = "little"),
+    "AsyncAttention assumes 64-bit little-endian atomics so low32_addr() aliases the low half"
+);
+
+mod sync {
+    pub(super) use std::sync::atomic::{AtomicU64, Ordering};
+}
+
+mod main_poll_protocol;
+
+use main_poll_protocol::{AsyncAttentionWord, QuitPendingProtocol, count_of, epoch_of};
+
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
 /// (src/keyboard.c:105) generalized to the things that arrive from other
 /// threads or from signal context.  Each owns one bit of [`ASYNC_ATTENTION`].
@@ -32,32 +47,56 @@ pub enum AsyncSource {
     OsSignal = 1 << 1,
 }
 
-/// Bits 8..32 of [`ASYNC_ATTENTION`] count the raised [`QuitRequest`]s of the
-/// process. Only a lowered-to-raised transition adds a unit and only a
-/// raised-to-lowered one removes it, so the count never drifts.
-const QUIT_REQUEST_UNIT: u32 = 1 << 8;
-
 /// The word behind [`ASYNC_ATTENTION`], on a cache line of its own: other
 /// threads and signal handlers write it, the evaluator reads it at every
 /// safe point.
+///
+/// The low 32 bits carry `ProfilerTick`, `OsSignal`, and raised
+/// `QuitRequest` units (matching legacy 32-bit `load()` / `addr()` reads on
+/// little-endian targets). The high 32 bits carry open-era `RingWaiter`
+/// attention units so Main's compiled `nmjit` loops poll every async source
+/// with a single 64-bit load (`main_poll_word_ptr`).
 #[repr(C, align(64))]
 #[doc(hidden)]
 pub struct AsyncAttention {
-    word: AtomicU32,
+    word: AsyncAttentionWord,
 }
 
 /// Nonzero while any asynchronous source may need a safe point's attention.
 /// A set bit is a hint: the slow path re-derives the exact answer from each
 /// source's own state, so a stale bit costs one cold trip, never a lost event.
 pub static ASYNC_ATTENTION: AsyncAttention = AsyncAttention {
-    word: AtomicU32::new(0),
+    word: AsyncAttentionWord::from_raw(AtomicU64::new(0)),
 };
 
 impl AsyncAttention {
-    /// The safe point's fast test: zero means nothing asynchronous is due.
+    /// The safe point's fast test: zero means nothing asynchronous is due in
+    /// the low 32 bits (`ProfilerTick`, `OsSignal`, raised `QuitRequest`s).
     #[inline(always)]
     pub fn load(&self) -> u32 {
-        self.word.load(Ordering::Relaxed)
+        self.word.load_low32()
+    }
+
+    /// Full 64-bit Main poll view (low 32 bits + high-32 open-era
+    /// `RingWaiter` units).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn load_main_poll(&self) -> u64 {
+        self.word.load_full()
+    }
+
+    /// Read-only raw pointer to the cacheline-isolated 64-bit unified Main
+    /// poll word (`*const u64`, never `&AtomicU64`) for compiled `nmjit`
+    /// safepoints on Main.
+    ///
+    /// Covers every async source in one 64-bit load: `C-g` / triple-`C-g`
+    /// (`QuitRequest`), `ProfilerTick`, handled `OsSignal` and fatal
+    /// termination signals (`SIGTERM` -> `kill-emacs`), and open-era
+    /// `RingWaiter` wakes.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn main_poll_word_ptr(&self) -> *const u64 {
+        self.word.main_poll_word_ptr()
     }
 
     /// Raise SOURCE.  One lock-free atomic RMW (`lock or`), so it is
@@ -68,7 +107,7 @@ impl AsyncAttention {
     #[doc(hidden)]
     #[inline(always)]
     pub fn raise(&self, source: AsyncSource) {
-        self.word.fetch_or(source as u32, Ordering::Release);
+        self.word.raise_bit(source as u32);
     }
 
     /// Lower SOURCE; true when it was raised.
@@ -77,30 +116,48 @@ impl AsyncAttention {
     #[doc(hidden)]
     #[inline]
     pub fn take(&self, source: AsyncSource) -> bool {
-        self.word.fetch_and(!(source as u32), Ordering::AcqRel) & source as u32 != 0
+        self.word.take_bit(source as u32)
     }
 
     /// Whether SOURCE is raised, without consuming it.
     #[inline(always)]
     pub fn is_raised(&self, source: AsyncSource) -> bool {
-        self.load() & source as u32 != 0
+        self.word.is_bit_raised(source as u32)
+    }
+
+    /// Raise one open-era `RingWaiter` attention unit in bits `32..64`.
+    /// Called only on a lowered-to-raised transition of a `RingWaiter`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn raise_ring_waiter(&self) {
+        self.word.raise_ring_waiter();
+    }
+
+    /// Lower one open-era `RingWaiter` attention unit in bits `32..64`.
+    /// Called only on a raised-to-lowered transition (or `Drop` while raised)
+    /// of a `RingWaiter`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn clear_ring_waiter(&self) {
+        self.word.clear_ring_waiter();
     }
 
     /// The word's address, for compiled code that inlines the safe point's
-    /// fast test.  Only JIT code may bake it (an AOT artifact outlives the
-    /// process whose address it would carry).
+    /// fast test (`uload32` of the low 32 bits on little-endian targets).
+    /// Only JIT code may bake it (an AOT artifact outlives the process whose
+    /// address it would carry).
     ///
     /// Signed exact-caller row: the JIT lowering paths.
     #[doc(hidden)]
     pub fn addr(&self) -> usize {
-        std::ptr::from_ref(&self.word) as usize
+        self.word.low32_addr()
     }
 
     /// How many raised quit requests the word counts.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-support"))]
     pub fn raised_quit_requests_for_test(&self) -> u32 {
-        self.load() / QUIT_REQUEST_UNIT
+        self.word.raised_quit_requests()
     }
 }
 
@@ -128,7 +185,7 @@ struct QuitRequestCell {
     /// ([`QuitRequest::take_if_epoch`]). GNU has one global `Vquit_flag`; the
     /// epoch is what lets several threads share it without a window between
     /// observing it and consuming it.
-    pending: AtomicU64,
+    protocol: QuitPendingProtocol,
     /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
     /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
     /// `inhibit-quit`.
@@ -143,7 +200,7 @@ impl QuitRequest {
     /// A lowered request with GNU's default quit character (`C-g` = 7).
     pub fn new() -> Self {
         Self(Arc::new(QuitRequestCell {
-            pending: AtomicU64::new(0),
+            protocol: QuitPendingProtocol::new(),
             force_quit_count: AtomicU32::new(0),
             quit_char: AtomicI64::new(7),
         }))
@@ -172,24 +229,7 @@ impl QuitRequest {
     /// `force_quit_count == 3` rule, while adding at most one
     /// `QUIT_REQUEST_UNIT` per raised cell in [`ASYNC_ATTENTION`].
     pub fn request_n(&self, count: u32) {
-        if count == 0 {
-            return;
-        }
-        let prev = self
-            .0
-            .pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
-                Some(pack(
-                    epoch_of(word).wrapping_add(1),
-                    count_of(word).saturating_add(count),
-                ))
-            })
-            .unwrap_or_else(|word| word);
-        if count_of(prev) == 0 {
-            ASYNC_ATTENTION
-                .word
-                .fetch_add(QUIT_REQUEST_UNIT, Ordering::Release);
-        }
+        self.0.protocol.request_n(count, &ASYNC_ATTENTION.word);
     }
 
     /// Raise the request once (the input-bridge threads, on a C-g).
@@ -204,7 +244,7 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline(always)]
     pub fn is_requested(&self) -> bool {
-        count_of(self.0.pending.load(Ordering::Relaxed)) != 0
+        count_of(self.0.protocol.pending.load(Ordering::Relaxed)) != 0
     }
 
     /// One load of the epoch and the pending count together.
@@ -216,7 +256,7 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn observe(&self) -> QuitObservation {
-        let word = self.0.pending.load(Ordering::Acquire);
+        let word = self.0.protocol.pending.load(Ordering::Acquire);
         QuitObservation {
             epoch: epoch_of(word),
             pending: count_of(word),
@@ -230,20 +270,7 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn take_if_epoch(&self, epoch: u32) -> Option<u32> {
-        let prev = self
-            .0
-            .pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
-                (epoch_of(word) == epoch).then_some(pack(epoch, 0))
-            })
-            .ok()?;
-        let count = count_of(prev);
-        if count != 0 {
-            ASYNC_ATTENTION
-                .word
-                .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
-        }
-        Some(count)
+        self.0.protocol.take_if_epoch(epoch, &ASYNC_ATTENTION.word)
     }
 
     /// Consume one pending cross-thread quit press when `read_char` reads the
@@ -255,23 +282,7 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn consume_one(&self) -> bool {
-        match self
-            .0
-            .pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
-                count_of(word)
-                    .checked_sub(1)
-                    .map(|count| pack(epoch_of(word), count))
-            }) {
-            Ok(prev) if count_of(prev) == 1 => {
-                ASYNC_ATTENTION
-                    .word
-                    .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
-                true
-            }
-            Ok(_) => true,
-            Err(_) => false,
-        }
+        self.0.protocol.consume_one(&ASYNC_ATTENTION.word)
     }
 
     /// Current GNU `force_quit_count` value for tests.
@@ -288,20 +299,7 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn take_count(&self) -> u32 {
-        let prev = self
-            .0
-            .pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |word| {
-                Some(pack(epoch_of(word), 0))
-            })
-            .unwrap_or_else(|word| word);
-        let count = count_of(prev);
-        if count != 0 {
-            ASYNC_ATTENTION
-                .word
-                .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
-        }
-        count
+        self.0.protocol.take_count(&ASYNC_ATTENTION.word)
     }
 
     /// Consume the request on the evaluator thread: true when it was raised.
@@ -352,21 +350,6 @@ pub struct QuitObservation {
     pub pending: u32,
 }
 
-#[inline(always)]
-fn epoch_of(word: u64) -> u32 {
-    (word >> 32) as u32
-}
-
-#[inline(always)]
-fn count_of(word: u64) -> u32 {
-    word as u32
-}
-
-#[inline(always)]
-fn pack(epoch: u32, count: u32) -> u64 {
-    (u64::from(epoch) << 32) | u64::from(count)
-}
-
 impl Default for QuitRequest {
     fn default() -> Self {
         Self::new()
@@ -377,10 +360,8 @@ impl Drop for QuitRequestCell {
     /// The last handle is gone while the request is raised: nobody can take
     /// it any more, so release its unit of [`ASYNC_ATTENTION`].
     fn drop(&mut self) {
-        if count_of(*self.pending.get_mut()) != 0 {
-            ASYNC_ATTENTION
-                .word
-                .fetch_sub(QUIT_REQUEST_UNIT, Ordering::Release);
+        if count_of(*self.protocol.pending.get_mut()) != 0 {
+            ASYNC_ATTENTION.word.sub_quit_unit();
         }
     }
 }
@@ -537,5 +518,62 @@ mod epoch_tests {
         // A fresh observation takes.
         assert_eq!(request.take_if_epoch(after.epoch), Some(2));
         assert!(!request.is_requested());
+    }
+
+    #[test]
+    fn unified_async_attention_word_covers_all_sources_and_preserves_low32_layout() {
+        let word = AsyncAttentionWord::new();
+        let quit = QuitPendingProtocol::new();
+        let ptr = word.main_poll_word_ptr();
+        let load_64 = || unsafe { AtomicU64::from_ptr(ptr.cast_mut()).load(Ordering::Acquire) };
+
+        assert_eq!(ptr as usize % 64, 0);
+        assert_eq!(word.low32_addr(), ptr as usize);
+        assert_eq!(load_64(), 0);
+        assert_eq!(word.load_low32(), 0);
+
+        // High-32 RingWaiter unit is visible to Main's 64-bit poll word without
+        // disturbing the legacy low-32 view.
+        word.raise_ring_waiter();
+        assert_eq!(word.load_low32(), 0);
+        assert_eq!(load_64(), main_poll_protocol::MAIN_RING_WAITER_UNIT);
+
+        // Low-32 QuitRequest unit, ProfilerTick, and OsSignal compose cleanly
+        // with high-32 RingWaiter units.
+        quit.request_n(2, &word);
+        word.raise_bit(AsyncSource::ProfilerTick as u32);
+        word.raise_bit(AsyncSource::OsSignal as u32);
+        assert_eq!(
+            word.load_low32(),
+            (AsyncSource::ProfilerTick as u32)
+                | (AsyncSource::OsSignal as u32)
+                | (main_poll_protocol::QUIT_REQUEST_UNIT as u32)
+        );
+        assert_eq!(
+            load_64(),
+            u64::from(word.load_low32()) | main_poll_protocol::MAIN_RING_WAITER_UNIT
+        );
+
+        // consume_one leaves pending == 1, so the quit unit stays raised.
+        assert!(quit.consume_one(&word));
+        assert_eq!(word.raised_quit_requests(), 1);
+
+        // Taking the last press, low-32 bits, and RingWaiter unit returns the
+        // word to exactly zero.
+        assert_eq!(quit.take_count(&word), 1);
+        assert!(word.take_bit(AsyncSource::ProfilerTick as u32));
+        assert!(word.take_bit(AsyncSource::OsSignal as u32));
+        assert_eq!(word.load_low32(), 0);
+        assert_eq!(load_64(), main_poll_protocol::MAIN_RING_WAITER_UNIT);
+        word.clear_ring_waiter();
+        assert_eq!(load_64(), 0);
+
+        // Process-wide ASYNC_ATTENTION static layout pin: 64-byte aligned and
+        // low32 addr matches 64-bit main_poll_word_ptr on little-endian.
+        assert_eq!(ASYNC_ATTENTION.addr() % 64, 0);
+        assert_eq!(
+            ASYNC_ATTENTION.addr(),
+            ASYNC_ATTENTION.main_poll_word_ptr() as usize
+        );
     }
 }

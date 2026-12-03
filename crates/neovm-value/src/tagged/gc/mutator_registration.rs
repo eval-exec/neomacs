@@ -331,6 +331,11 @@ pub struct MutatorEntry {
     ///   registry gate after `request_epoch.store(Release)` for frozen entries,
     ///   or on era poison (`poison_with_gate`); cleared by the owning mutator
     ///   under the registry gate + entry lock on resume (`resume.rs`).
+    /// - Bit 1 ([`Self::POLL_SIGNAL_PENDING`]): set/cleared under the
+    ///   scheduler's `Control.state` lock alongside the per-owner `SignalHint`
+    ///   (`thread-signal` delivery, independent of keyboard `C-g`).
+    /// - Bit 2 ([`Self::POLL_CLOSING`]): monotonic era-shutdown latch set when
+    ///   the open parallel era closes; never cleared.
     poll_word: PollWordLine,
     /// Set while the stopped keeper holds `state` across a body it runs
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
@@ -359,6 +364,13 @@ impl MutatorEntry {
     /// entries) or era poisoned. Cleared by the owner under the registry gate
     /// when resuming to `Mode::Running`.
     pub const POLL_STOP_REQUESTED: u64 = 1 << 0;
+    /// Bit 1 of [`Self::poll_word`]: a targeted `thread-signal` is pending on
+    /// this owner (`Control.state` lock pairs this bit with the per-owner
+    /// `SignalHint`).
+    pub const POLL_SIGNAL_PENDING: u64 = 1 << 1;
+    /// Bit 2 of [`Self::poll_word`]: the open parallel era is closing
+    /// (monotonic shutdown latch; never cleared).
+    pub const POLL_CLOSING: u64 = 1 << 2;
 
     pub fn key(&self) -> MutatorKey {
         self.key
@@ -410,6 +422,37 @@ impl MutatorEntry {
         self.poll_word
             .0
             .fetch_and(!Self::POLL_STOP_REQUESTED, Ordering::AcqRel);
+    }
+
+    /// Mirror a targeted `thread-signal` pending on this owner into bit 1 of
+    /// [`Self::poll_word`]. Called under `Control.state` lock alongside the
+    /// owner's `SignalHint`.
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_signal_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_SIGNAL_PENDING, Ordering::SeqCst);
+    }
+
+    /// Clear bit 1 of [`Self::poll_word`] once the targeted `thread-signal`
+    /// hint has been cleared under `Control.state` lock.
+    #[inline]
+    #[doc(hidden)]
+    pub fn clear_signal_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_and(!Self::POLL_SIGNAL_PENDING, Ordering::SeqCst);
+    }
+
+    /// Latch bit 2 of [`Self::poll_word`] when the open parallel era begins
+    /// closing so compiled loops exit promptly. Monotonic; never cleared.
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_closing(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_CLOSING, Ordering::Release);
     }
 
     /// Test-only helper verifying the documented `AtomicU64::from_ptr` Rust
