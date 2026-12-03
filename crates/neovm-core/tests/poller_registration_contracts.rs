@@ -10,12 +10,13 @@
 fn poller_registration_compile_contracts() {
     use super::fixture_target::FixtureTarget;
 
-    let cases = trybuild::TestCases::new();
-    cases.pass("../neovm-system/tests/poller_registration_pass/*.rs");
-    for fixture in FixtureTarget::current().fixtures(
-        "../neovm-system/tests/poller_registration_ui",
-        "../neovm-system/tests/poller_registration_ui/arm64_macos",
-    ) {
-        cases.compile_fail(fixture);
-    }
+    super::trybuild_lock::with_cases(|cases| {
+        cases.pass("../neovm-system/tests/poller_registration_pass/*.rs");
+        for fixture in FixtureTarget::current().fixtures(
+            "../neovm-system/tests/poller_registration_ui",
+            "../neovm-system/tests/poller_registration_ui/arm64_macos",
+        ) {
+            cases.compile_fail(fixture);
+        }
+    });
 }

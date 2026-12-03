@@ -9,6 +9,7 @@
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn jit_grace_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.compile_fail("../neovm-eval/tests/jit_grace_ui/*.rs");
+    super::trybuild_lock::with_cases(|cases| {
+        cases.compile_fail("../neovm-eval/tests/jit_grace_ui/*.rs");
+    });
 }
