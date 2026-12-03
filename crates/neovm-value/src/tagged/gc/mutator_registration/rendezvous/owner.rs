@@ -62,7 +62,43 @@ fn classify_poll_target(
     }
 }
 
+/// The registry's phase word borrowed for the era (`Mutator::phase_poll_word`):
+/// one `Acquire` load per poll, decoded by [`Self::admissible`].
+#[derive(Clone, Copy, Debug)]
+pub struct PhasePollWord<'era>(&'era AtomicU64);
+
+impl<'era> PhasePollWord<'era> {
+    /// Whether the owner may keep running: exactly `Mutator::poll`'s
+    /// fast-path test.
+    #[inline(always)]
+    pub fn admissible(&self) -> bool {
+        super::super::admission::PhaseLine::admissible(self.0.load(Ordering::Acquire))
+    }
+
+    /// The word itself, for a poll site that keeps it beside other words.
+    #[inline(always)]
+    pub fn as_atomic(&self) -> &'era AtomicU64 {
+        self.0
+    }
+}
+
 impl<'era> Mutator<'era> {
+    /// The registry's phase word, for an owner that polls it inline between
+    /// its own instructions (the serial VM's owner mode, INTERPRETER-r0 §1
+    /// item 1): a borrow of the era registry's word for the era. An
+    /// inadmissible word is the slow path: [`Self::poll`] with the owner's
+    /// roots.
+    pub fn phase_poll_word(&self) -> PhasePollWord<'era> {
+        PhasePollWord(self.registry.phase.as_atomic())
+    }
+
+    /// Whether a word read from [`Self::phase_poll_word`] lets the owner
+    /// keep running: exactly [`Self::poll`]'s fast-path test.
+    #[inline(always)]
+    pub fn phase_word_admissible(word: u64) -> bool {
+        super::super::admission::PhaseLine::admissible(word)
+    }
+
     /// Acquire the real request, never a relaxed attention hint. No wait here.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

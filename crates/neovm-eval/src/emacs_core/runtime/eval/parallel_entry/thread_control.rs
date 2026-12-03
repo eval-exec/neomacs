@@ -581,7 +581,8 @@ where
         //    registration (Blocker 2) while still attached under the ticket.
         if let Err(refusal) = state
             .ops
-            .detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))
+            .detach_owner_for_collect(ev, epoch)
+            .map(|_snapshot| ())
         {
             if registered_wait {
                 control.end_parallel_wait(owner_key);

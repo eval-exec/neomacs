@@ -16,6 +16,7 @@ pub mod chunk;
 pub mod decode;
 pub mod function_slots;
 pub mod opcode;
+pub(crate) mod owner_mode;
 pub(crate) mod semantics;
 #[doc(hidden)]
 pub mod value_api;

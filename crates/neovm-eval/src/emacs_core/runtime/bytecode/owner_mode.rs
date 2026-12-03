@@ -1,0 +1,151 @@
+//! The serial VM's owner mode (PARALLEL-DEFAULT phase 4 slice 2 item 3,
+//! INTERPRETER-r0 §1/§3, step (1)).
+//!
+//! One byte-code interpreter runs Main, the Baton workers and a parallel
+//! owner between its tickets. The mode is a const generic beside `VERIFIED`
+//! on `Vm::run_interpreter_driver`, so Main's dispatch loop is the same
+//! instructions; the owner monomorph adds three things, all through the
+//! [`OwnerVmPort`] the owner thread installs on its `Vm`:
+//!
+//! 1. **Poll edges.** Every backward branch and every `Call` loads the two
+//!    words of [`OwnerPollWords`] (the era registry's phase word, the
+//!    owner's signal hint) and the Context's attention word. Inadmissible
+//!    means the slow path: the cursor is written back to `bc_buf` and the
+//!    frame record (INTERPRETER-r0 §2: the frame is readable at the poll
+//!    because the poll site writes it back), the owner's roots are
+//!    enumerated from the Context, and the owner parks in `Mutator::poll` or
+//!    takes a ticket to deliver the interrupt.
+//! 2. **The ticket bracket.** The driver already publishes its cursor before
+//!    every operation that may allocate, collect or run Lisp (`vm_try!`,
+//!    the non-iterative call, nonlocal flow) and rejoins after. In owner
+//!    mode the bracket around that pair takes a ticket before the operation
+//!    and gives it back after: the World arm is the serial path itself, run
+//!    attached, with nothing to reconcile because it operated on the same
+//!    `bc_buf`. A fixnum fast path never publishes, so it never pays.
+//! 3. **Call admission.** A byte-code callee the owner may run (the lazy
+//!    admission cell already warm, every opcode in the owner-local set) is
+//!    installed as an iterative frame, as Main does; a subr with a catalog
+//!    arm (`PrimitiveArm`, items 2 and 2b) runs with the cursor published
+//!    and no ticket; everything else is the serial call under a ticket.
+//!
+//! What runs without a ticket in owner mode touches, outside the frame: the
+//! phase word and the hint (atomic loads by design), the attention word, a
+//! `Call` designator's function cell and the function epoch (World reads
+//! resting on the standing stop until 1b), `debug-on-next-call` through the
+//! port's snapshot taken under the last ticket (never the World's forwarded
+//! Boolean), the callee's admission cell
+//! (peeked, never written), the Context's own `bc_buf`, `bc_frames`,
+//! specpdl, backtrace and `symbol_bytecode_call_cache` (owner-private), and
+//! the arguments of an admitted subr (immediates, or a header word / cons
+//! field of a rooted object). The audit per arm is in the step (1) READY.
+
+use super::chunk::ByteCodeFunction;
+use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
+use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+use neovm_value::error::Flow;
+use neovm_value::intern::SymId;
+use neovm_value::tagged::gc::Mutator;
+use neovm_value::value::Value;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// The two shared words an owner's dispatch loop loads at every poll edge.
+/// Both are read-mostly lines written only by another thread's slow path (a
+/// stop request, a `thread-signal`), so the loads cost one cache hit each
+/// between events.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OwnerPollWords {
+    phase: *const AtomicU64,
+    hint: *const AtomicBool,
+}
+
+impl OwnerPollWords {
+    /// # Safety
+    /// `phase` is the owner registration's phase word
+    /// (`PhasePollWord::as_atomic` of `Mutator::phase_poll_word`; the era
+    /// registry outlives every registered owner) and `hint` is the owner's
+    /// `SignalHint` pending flag, which the installing port keeps alive for
+    /// as long as the `Vm` holding these words runs. The borrow is erased
+    /// here because the words outlive the port's `RefCell` borrow that
+    /// produced them.
+    pub(crate) unsafe fn new(phase: *const AtomicU64, hint: *const AtomicBool) -> Self {
+        Self { phase, hint }
+    }
+
+    /// The fast path: a stop is requested or a signal is pending.
+    #[inline(always)]
+    pub(crate) fn pending(&self) -> bool {
+        // SAFETY: the pointees are live for the run (see `new`).
+        let phase = unsafe { (*self.phase).load(Ordering::Acquire) };
+        if !Mutator::phase_word_admissible(phase) {
+            return true;
+        }
+        // SAFETY: as above.
+        unsafe { (*self.hint).load(Ordering::Relaxed) }
+    }
+}
+
+/// Why the owner poll took its slow path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerPollCause {
+    /// A poll word, the hint or the Context's attention word was set.
+    Pending,
+    /// The driver's periodic lifecycle sample saw `Lifecycle::Closing`, which
+    /// raises no word: the slow path delivers it.
+    Closing,
+}
+
+/// The owner side of the serial VM's owner mode: the protocol VmExec
+/// contributed (INTERPRETER-r0 §1 items 1, 3, 4, 5, 6), re-pointed at the
+/// serial VM's hooks. `OwnerLocalSection` implements it.
+pub(crate) trait OwnerVmPort {
+    /// The words the dispatch loop polls (captured once per driver entry).
+    fn poll_words(&self) -> OwnerPollWords;
+
+    /// The poll's slow path, at an instruction boundary with the cursor and
+    /// the frame record written back: park for the requested stop with the
+    /// Context's roots published, then deliver a pending interrupt under a
+    /// ticket (always, when CAUSE is the lifecycle sample's Closing). `Err`
+    /// is the delivered signal; the owner then stays attached and the run
+    /// ends through the driver's nonlocal flow.
+    fn stop_or_interrupt(&mut self, ctx: &mut Context, cause: OwnerPollCause) -> Result<(), Flow>;
+
+    /// Take a ticket with the Context's roots published plus CARRIED: the
+    /// values the driver holds outside the published operand prefix across
+    /// the request (a popped return value, an in-flight `Flow`'s data, a
+    /// prepared callee). The owner is collected against the request's roots
+    /// until the grant. The VM fills it through `EscapeRoots`
+    /// (`Vm::owner_ticket_begin`). The next operation runs attached.
+    fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]);
+
+    /// Give the ticket back and detach again, carrying CARRIED: the values
+    /// the ticket's work returned into Rust locals, which the returned ticket
+    /// publishes as part of the owner's roots (`CarriedRoots::Roots`). The VM
+    /// fills it through `EscapeRoots` (`Vm::owner_ticket_end`). `Err` is a
+    /// detach refusal, which ends the run as a signal.
+    fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow>;
+
+    /// `debug-on-next-call` as of the owner's last ticket: an owner-private
+    /// snapshot (VmExec's `CallEnv`), never a detached read of the World's
+    /// forwarded Boolean.
+    fn debug_on_next_call(&self) -> bool;
+
+    /// The owner-local arm of the subr named `sym`, if the catalog admits one
+    /// (items 2 and 2b).
+    fn primitive_arm(&mut self, sym: SymId) -> Option<PrimitiveArm>;
+
+    /// Whether the runtime is closing (`Control::lifecycle`), sampled by the
+    /// fast path once per 1024 polls because closing raises no hint.
+    fn lifecycle_closing(&mut self) -> bool;
+
+    /// Whether a byte-code callee whose iterative admission is already known
+    /// may run owner-locally: every opcode in the owner-local set, no
+    /// captured environment.
+    fn admits_callee(&mut self, code: &ByteCodeFunction) -> bool;
+
+    /// A `Call` took the ticket path, for this reason.
+    fn note_call_escape(&mut self, escape: CallEscape);
+
+    /// The run's dispatch and ticket counts, flushed once per driver entry.
+    fn note_run(&mut self, dispatches: u64, escapes: u64);
+}

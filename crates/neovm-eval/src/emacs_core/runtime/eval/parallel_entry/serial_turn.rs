@@ -345,6 +345,11 @@ impl<C: SerialHost> TurnHostOps<'_, C> {
     /// Mint a [`HostTransition`] while asserting this turn's host is currently
     /// attached (`DormantContext::detached == None`), then store the resulting
     /// detached proof directly inside `DormantContext::detached`.
+    /// The stored detached proof, while the host is detached.
+    pub(crate) fn detached(&self) -> Option<&C::Detached> {
+        self.detached.as_ref()
+    }
+
     pub(crate) fn detach_with<E>(
         &mut self,
         f: impl FnOnce(HostTransition) -> Result<C::Detached, E>,

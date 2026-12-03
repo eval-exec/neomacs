@@ -131,6 +131,13 @@ const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
         "nmjit_safepoint",
         "poll_nmjit_safepoint",
     ),
+    // INTERPRETER-r0 step 1: the serial VM's owner mode polls at its back
+    // edges and calls through the section's port.
+    (
+        "emacs_core/runtime/eval/parallel_entry/owner_local.rs",
+        "stop_or_interrupt",
+        "poll_vm_back_edge",
+    ),
 ];
 
 fn cfg_is_test(meta: &syn::Meta) -> bool {

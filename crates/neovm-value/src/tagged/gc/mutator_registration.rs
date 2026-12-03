@@ -153,6 +153,7 @@ pub use rendezvous::{RetireOutcome, max_retained_root_batches_for_test, retire_o
 pub use rendezvous::{RingClient, SerialClient};
 pub use rendezvous::{StopAttempt, StopPending};
 
+pub use rendezvous::PhasePollWord;
 pub use summaries::{RegistrationCensus, StoppedSummaries};
 pub use table_authority::KeeperTableMut;
 pub use table_authority::SealedTableAccess;

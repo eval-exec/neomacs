@@ -360,9 +360,10 @@ impl WorldLease {
     pub(in crate::emacs_core::eval) fn frontend_seams(
         &self,
     ) -> &RefCell<super::frontend_seams::FrontendSeams> {
-        // Same debug invariant as the display authority: a Green owner
-        // reaches the seams only while it holds the Baton.
-        debug_assert!(self.baton_held_here() != Some(false));
+        // Same debug invariant as the display authority: an owner reaches
+        // the seams only while it holds the World (the Baton, or the serial
+        // World under a parallel owner's ticket).
+        debug_assert!(self.world_held_here());
         &self.0.frontend_seams
     }
 
@@ -405,6 +406,32 @@ impl WorldLease {
             .baton_holder
             .get()
             .map(|holder| holder == std::thread::current().id())
+    }
+
+    /// Whether this OS thread may touch the World's Baton-guarded slots (the
+    /// display authority, the frontend seams): it holds the Baton (a Green
+    /// owner), the World is a single-owner Sim World, or it is a parallel
+    /// owner holding the serial World under a ticket. A ticket lends the
+    /// World exclusively, like the Baton, but does not move `baton_holder`
+    /// (that names the era's escrowing holder until the lend returns,
+    /// `KeeperHolderRestore`); the attach records the holder in the Green
+    /// runtime's `CarriedHolder::Held` instead (`unstow_serial_world_state`).
+    pub(in crate::emacs_core::eval) fn world_held_here(&self) -> bool {
+        self.baton_held_here() != Some(false) || self.serial_world_held_here()
+    }
+
+    fn serial_world_held_here(&self) -> bool {
+        // A runtime mid-mutation is never a ticket holder's state.
+        let Ok(green) = self.0.green.try_borrow() else {
+            return false;
+        };
+        green.as_ref().is_some_and(|runtime| {
+            matches!(
+                runtime.carried_holder.get(),
+                super::green::CarriedHolder::Held { thread, .. }
+                    if thread == std::thread::current().id()
+            )
+        })
     }
 }
 
@@ -1971,7 +1998,7 @@ impl Context {
     }
 
     fn display_authority_baton_ok(&self) -> bool {
-        self.obarray.lease.baton_held_here() != Some(false)
+        self.obarray.lease.world_held_here()
     }
 
     /// Fix the World's threading mode. Only construction calls this, before

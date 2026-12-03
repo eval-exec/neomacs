@@ -236,12 +236,60 @@ pub(crate) struct DetachedOwner {
     /// Worlds, which restore directly from `GreenRuntime::bootstrap`.
     sim_native_tables: Option<SavedNativeTables>,
     drop_guard: SharedOwnerDropGuard,
+    /// What the owner may read of World variables while detached, minted
+    /// here while still attached (lead #18524: every detach mints it).
+    snapshot: DetachedSnapshot,
 }
 
 impl DetachedOwner {
     #[cfg(test)]
     pub(crate) fn world_carriers(&self) -> DetachedWorldCarriers {
         self.world
+    }
+
+    /// The World variables a detached owner consults, as of this detach.
+    pub(crate) fn snapshot(&self) -> DetachedSnapshot {
+        self.snapshot
+    }
+}
+
+/// The World variables a detached owner consults, as of its last detach.
+/// Every detach mints one: [`Context::detach_serial_owner`] and
+/// [`Context::detach_serial_owner_for_collect`] take it while the owner is
+/// still attached, before anything is parked. So between tickets an owner
+/// never reads the World's forwarded cells, which Main may be writing.
+/// VmExec's `CallEnv` is the same contract for its engine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DetachedSnapshot {
+    /// `debug-on-next-call` (GNU `Bcall` tests it, bytecode.c:795-799): an
+    /// armed flag steers a `Call` onto the ticket path.
+    pub(crate) debug_on_next_call: bool,
+}
+
+impl DetachedSnapshot {
+    fn take(ev: &Context) -> Self {
+        Self {
+            debug_on_next_call: ev.obarray.debug_on_next_call_armed_fast(),
+        }
+    }
+}
+
+impl super::serial_turn::TurnHostOps<'_, Context> {
+    /// The one way an owner's Context leaves its OS thread for a keeper
+    /// collection or a park inside a ticket: the detach mints the owner's
+    /// [`DetachedSnapshot`] and this returns it. The architecture guard
+    /// `detached_snapshot_funnel_guard_test` keeps this the only caller of
+    /// `detach_serial_owner_for_collect`.
+    pub(crate) fn detach_owner_for_collect(
+        &mut self,
+        ev: &mut Context,
+        epoch: neovm_value::tagged::gc::FacadeEpochRetention,
+    ) -> Result<DetachedSnapshot, HostRefusal> {
+        self.detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))?;
+        Ok(self
+            .detached()
+            .map(DetachedOwner::snapshot)
+            .expect("a successful detach stores its proof"))
     }
 }
 
@@ -300,6 +348,9 @@ impl Context {
         if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
             return Err(HostRefusal::NotInstalled);
         }
+        // Still attached: what the owner may read of the World until it
+        // is attached again.
+        let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("detach");
         let saved_thread_id = self.threads.current_thread_id();
@@ -338,6 +389,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
+            snapshot,
         })
     }
 
@@ -360,6 +412,9 @@ impl Context {
         if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
             return Err(HostRefusal::NotInstalled);
         }
+        // Still attached: what the owner may read of the World until it
+        // is attached again.
+        let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
         let _abort = AbortOnPanic("serial-collect-detach");
         let saved_thread_id = self.threads.current_thread_id();
@@ -450,6 +505,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
+            snapshot,
         })
     }
 
@@ -539,6 +595,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard,
+            snapshot: _,
         } = detached;
         drop_guard.disarm();
         match world {

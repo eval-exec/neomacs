@@ -297,6 +297,29 @@ impl Flow {
 }
 
 impl Flow {
+    /// Append every Lisp value this flow pins in flight to OUT: exactly the
+    /// set its [`InFlightRoots`] pin holds (each payload's `pinned_values`,
+    /// which the pin's constructor also uses). A root walk of an in-flight
+    /// `Flow` outside the registry (an owner carrying it across a detach)
+    /// takes this, so it cannot drift from the pin.
+    #[doc(hidden)]
+    pub fn extend_in_flight_values(&self, out: &mut Vec<Value>) {
+        match self.kind() {
+            FlowRef::Signal(signal) => out.extend(SignalData::pinned_values(
+                signal.symbol,
+                &signal.data,
+                signal.raw_data,
+                signal.delivery,
+            )),
+            FlowRef::Throw(throw) => out.extend(ThrowData::pinned_values(throw.tag, throw.value)),
+            FlowRef::ThreadBlocked(blocked) => out.extend(ThreadBlockedData::pinned_values(
+                blocked.blocker,
+                blocked.remaining_forms,
+            )),
+            FlowRef::Shutdown(_) => {}
+        }
+    }
+
     /// Pin the throw payload for the entire carrier lifetime.
     #[doc(hidden)]
     pub fn throw(tag: Value, value: Value) -> Self {
@@ -371,6 +394,13 @@ pub struct ThrowData {
 }
 
 impl ThrowData {
+    /// The values a throw pins in flight.
+    fn pinned_values(tag: Value, value: Value) -> [Value; 2] {
+        [tag, value]
+    }
+}
+
+impl ThrowData {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn new(tag: Value, value: Value) -> Self {
         Self::new_with_symbols(tag, value, crate::tagged::SymbolMode::Bare)
@@ -378,7 +408,7 @@ impl ThrowData {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn new_with_symbols(tag: Value, value: Value, symbol_mode: crate::tagged::SymbolMode) -> Self {
-        let pin = InFlightRoots::pin([tag, value]);
+        let pin = InFlightRoots::pin(Self::pinned_values(tag, value));
         Self {
             tag,
             value,
@@ -420,9 +450,14 @@ pub struct ThreadBlockedData {
 }
 
 impl ThreadBlockedData {
+    /// The values a cooperative yield pins in flight.
+    fn pinned_values(blocker: Value, remaining_forms: Value) -> [Value; 2] {
+        [blocker, remaining_forms]
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn new(blocker: Value, remaining_forms: Value) -> Self {
-        let pin = InFlightRoots::pin([blocker, remaining_forms]);
+        let pin = InFlightRoots::pin(Self::pinned_values(blocker, remaining_forms));
         Self {
             blocker,
             remaining_forms,
@@ -525,6 +560,26 @@ pub struct SignalData {
 }
 
 impl SignalData {
+    /// The values a signal pins in flight: the condition symbol (it may be
+    /// uninterned), the data, the raw data and a memory-exhaustion binding.
+    fn pinned_values(
+        symbol: SymId,
+        data: &[Value],
+        raw_data: Option<Value>,
+        delivery: SignalDelivery,
+    ) -> impl Iterator<Item = Value> + '_ {
+        let binding = match delivery {
+            SignalDelivery::Ordinary | SignalDelivery::HookSuppressed => None,
+            SignalDelivery::MemoryExhausted(binding) => Some(binding.original()),
+        };
+        std::iter::once(Value::from_sym_id(symbol))
+            .chain(data.iter().copied())
+            .chain(raw_data)
+            .chain(binding)
+    }
+}
+
+impl SignalData {
     /// Compatibility constructor for ordinary or hook-suppressed signals.
     /// Every constructor pins its payload for the lifetime of this value.
     #[doc(hidden)]
@@ -551,16 +606,7 @@ impl SignalData {
         raw_data: Option<Value>,
         delivery: SignalDelivery,
     ) -> Self {
-        let binding = match delivery {
-            SignalDelivery::Ordinary | SignalDelivery::HookSuppressed => None,
-            SignalDelivery::MemoryExhausted(binding) => Some(binding.original()),
-        };
-        let pin = InFlightRoots::pin(
-            std::iter::once(Value::from_sym_id(symbol))
-                .chain(data.iter().copied())
-                .chain(raw_data)
-                .chain(binding),
-        );
+        let pin = InFlightRoots::pin(Self::pinned_values(symbol, &data, raw_data, delivery));
         Self {
             symbol,
             data,

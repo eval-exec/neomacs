@@ -684,7 +684,7 @@ impl<F: FunctionCellRead> OwnerCode<F> {
     /// one: a Scalar or Sealed-read row runs the subr directly; a row with
     /// the numeric arithmetic split runs the owner's integer kernel for that
     /// name (phase 4 slice 2 item 2b), and only when a kernel exists for it.
-    fn admitted_primitive_arm(&self, sym: SymId) -> Option<PrimitiveArm> {
+    pub(crate) fn admitted_primitive_arm(&self, sym: SymId) -> Option<PrimitiveArm> {
         *self
             .primitive_arms
             .borrow_mut()

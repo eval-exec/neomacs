@@ -579,3 +579,7 @@ mod architecture_legacy_jit_withdrawal_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/parallel_poll_seam_guard_test.rs"]
 mod architecture_parallel_poll_seam_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/detached_snapshot_funnel_guard_test.rs"]
+mod architecture_detached_snapshot_funnel_guard_test;

@@ -827,7 +827,8 @@ where
             };
             if let Err(refusal) = state
                 .ops
-                .detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))
+                .detach_owner_for_collect(ev, epoch)
+                .map(|_snapshot| ())
             {
                 self.put_state(state);
                 return Err(SerialCollectError::Detach(refusal));
