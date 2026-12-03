@@ -30,6 +30,7 @@ mod retained_face_gather;
 #[cfg(test)]
 #[path = "engine/tests/retained_face_gather_support.rs"]
 pub(crate) mod retained_face_gather_test_support;
+mod retained_rows_query;
 mod rows_face_services;
 use rows_face_services::{BoundFaceServices, FaceServiceFactory};
 mod rows_fontification;
@@ -6027,6 +6028,11 @@ impl LayoutEngine {
                 && let Some(query) = self
                     .prepared_viewports
                     .measure_rows(evaluator, frame_id, window_id, scope)
+            {
+                return Ok(query);
+            }
+            if let Some(query) =
+                self.query_published_gui_rows(evaluator, frame_id, window_id, scope)
             {
                 return Ok(query);
             }

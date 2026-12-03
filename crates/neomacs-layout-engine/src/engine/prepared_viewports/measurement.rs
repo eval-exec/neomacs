@@ -82,124 +82,130 @@ impl PreparedViewports {
             {
                 return None;
             }
-            let retained = &entry.retained;
-            let original = &retained.display_snapshot;
-            let first = original
-                .rows
-                .iter()
-                .position(|row| row.start_buffer_pos == Some(start))?;
-            let available = original.rows.get(first..)?;
-            let pixel_bottom = match scope {
-                WindowLayoutQueryScope::Pixels { height, .. }
-                | WindowLayoutQueryScope::PixelsUntil { height, .. } => Some(
-                    available
-                        .first()?
-                        .y
-                        .checked_add(i64::try_from(height.get()).ok()?)?,
-                ),
-                _ => None,
-            };
-            let count = match scope {
-                WindowLayoutQueryScope::Rows { count, .. } => count.get(),
-                WindowLayoutQueryScope::Pixels { .. } => available
-                    .iter()
-                    .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
-                    .count(),
-                WindowLayoutQueryScope::PixelsUntil { stop_after, .. } => available
-                    .iter()
-                    .take_while(|row| {
-                        row.y < pixel_bottom.expect("pixel extent")
-                            && row.start_buffer_pos.is_none_or(|pos| pos <= stop_after)
-                    })
-                    .count(),
-                WindowLayoutQueryScope::Viewport
-                | WindowLayoutQueryScope::Position { .. }
-                | WindowLayoutQueryScope::TextExtent { .. } => {
-                    return None;
-                }
-            };
-            let selected = available.get(..count)?;
-            let first_row = selected.first()?;
-            let last_row = selected.last()?;
-            // Starting in a continuation can change prefix/tab/bidi context.
-            // Leave that case to the canonical source walker.
-            if start != buffer.accessible_char_region().start_lisp()
-                && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start))
-                    != Some('\n')
-            {
-                return None;
-            }
-            if selected
-                .windows(2)
-                .any(|pair| pair[0].y + pair[0].height != pair[1].y)
-                || selected.iter().any(|row| {
-                    row.height <= 0
-                        || row.start_buffer_pos.is_none()
-                        || row.end_buffer_pos.is_none()
-                })
-            {
-                return None;
-            }
-            let last_glyph = retained
-                .matrix
-                .rows
-                .get(usize::try_from(last_row.row).ok()?)?;
-            let end = LispCharPos1::from_one_based_usize(
-                last_glyph.next_buffer_row_start()?.checked_add(1)?,
-            )
-            .min(buffer.accessible_char_region().end_lisp());
-            // Worker admission can hold only a prefix of the requested
-            // extent. Never confuse that storage boundary with buffer EOB.
-            if let Some(bottom) = pixel_bottom
-                && last_row.y.checked_add(last_row.height)? < bottom
-                && end != buffer.accessible_char_region().end_lisp()
-            {
-                return None;
-            }
-            let top = (original.regions.text_body.y - original.regions.outer.y).round() as i64;
-            let dy = top.checked_sub(first_row.y)?;
-            let base = original.rows.first()?.row;
-            let dr = base.checked_sub(first_row.row)?;
-            // An owned copy: the query takes the snapshot by value.
-            let mut snapshot = neovm_core::window::WindowDisplaySnapshot::clone(original);
-            snapshot.rows = selected.to_vec();
-            for row in &mut snapshot.rows {
-                row.row += dr;
-                row.y += dy;
-            }
-            snapshot.materialize_points_mut();
-            snapshot
-                .points
-                .retain(|point| point.row >= first_row.row && point.row <= last_row.row);
-            for point in &mut snapshot.points {
-                point.row += dr;
-                point.y += dy;
-            }
-            snapshot.body_rows = snapshot
-                .rows
-                .iter()
-                .map(|row| PresentedBodyRowSnapshot {
-                    output_row: row.row,
-                    body_row: row.row - base,
-                    body_y: row.y - top,
-                })
-                .collect();
-            snapshot.logical_cursor = None;
-            snapshot.logical_cursor_dimensions = None;
-            snapshot.phys_cursor = None;
-            snapshot.chrome_strings = Default::default();
-            snapshot.display_strings = original.display_strings.filter_map_glyphs(|mut glyph| {
-                if glyph.row < first_row.row || glyph.row > last_row.row {
-                    return None;
-                }
-                glyph.row += dr;
-                Some(glyph)
-            });
-            snapshot.regions_materialized = true;
-            snapshot.layout_freshness = Some(current.clone());
-            snapshot.window_end_record = None;
-            snapshot.buffer_modiff = Some(buffer.modified_tick() as i64);
-            Some(WindowLayoutQuery::new(end, Some(snapshot)))
+            measure_retained_rows(&entry.retained, buffer, &current, scope, start)
         })
     }
+}
+
+/// Project a validated viewport's covered rows into the query's coordinate space.
+pub(in crate::engine) fn measure_retained_rows(
+    retained: &RetainedWindowMatrix,
+    buffer: &neovm_core::buffer::Buffer,
+    current: &neovm_core::window::WindowDisplaySnapshotFreshness,
+    scope: WindowLayoutQueryScope,
+    start: LispCharPos1,
+) -> Option<WindowLayoutQuery> {
+    let original = &retained.display_snapshot;
+    let first = original
+        .rows
+        .iter()
+        .position(|row| row.start_buffer_pos == Some(start))?;
+    let available = original.rows.get(first..)?;
+    let pixel_bottom = match scope {
+        WindowLayoutQueryScope::Pixels { height, .. }
+        | WindowLayoutQueryScope::PixelsUntil { height, .. } => Some(
+            available
+                .first()?
+                .y
+                .checked_add(i64::try_from(height.get()).ok()?)?,
+        ),
+        _ => None,
+    };
+    let count = match scope {
+        WindowLayoutQueryScope::Rows { count, .. } => count.get(),
+        WindowLayoutQueryScope::Pixels { .. } => available
+            .iter()
+            .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
+            .count(),
+        WindowLayoutQueryScope::PixelsUntil { stop_after, .. } => available
+            .iter()
+            .take_while(|row| {
+                row.y < pixel_bottom.expect("pixel extent")
+                    && row.start_buffer_pos.is_none_or(|pos| pos <= stop_after)
+            })
+            .count(),
+        WindowLayoutQueryScope::Viewport
+        | WindowLayoutQueryScope::Position { .. }
+        | WindowLayoutQueryScope::TextExtent { .. } => {
+            return None;
+        }
+    };
+    let selected = available.get(..count)?;
+    let first_row = selected.first()?;
+    let last_row = selected.last()?;
+    // Starting in a continuation can change prefix/tab/bidi context.
+    // Leave that case to the canonical source walker.
+    if start != buffer.accessible_char_region().start_lisp()
+        && buffer.char_before_emacs_byte_pos(buffer.lisp_pos_to_emacs_byte_pos(start)) != Some('\n')
+    {
+        return None;
+    }
+    if selected
+        .windows(2)
+        .any(|pair| pair[0].y + pair[0].height != pair[1].y)
+        || selected.iter().any(|row| {
+            row.height <= 0 || row.start_buffer_pos.is_none() || row.end_buffer_pos.is_none()
+        })
+    {
+        return None;
+    }
+    let last_glyph = retained
+        .matrix
+        .rows
+        .get(usize::try_from(last_row.row).ok()?)?;
+    let end =
+        LispCharPos1::from_one_based_usize(last_glyph.next_buffer_row_start()?.checked_add(1)?)
+            .min(buffer.accessible_char_region().end_lisp());
+    // Worker admission can hold only a prefix of the requested
+    // extent. Never confuse that storage boundary with buffer EOB.
+    if let Some(bottom) = pixel_bottom
+        && last_row.y.checked_add(last_row.height)? < bottom
+        && end != buffer.accessible_char_region().end_lisp()
+    {
+        return None;
+    }
+    let top = (original.regions.text_body.y - original.regions.outer.y).round() as i64;
+    let dy = top.checked_sub(first_row.y)?;
+    let base = original.rows.first()?.row;
+    let dr = base.checked_sub(first_row.row)?;
+    // An owned copy: the query takes the snapshot by value.
+    let mut snapshot = neovm_core::window::WindowDisplaySnapshot::clone(original);
+    snapshot.rows = selected.to_vec();
+    for row in &mut snapshot.rows {
+        row.row += dr;
+        row.y += dy;
+    }
+    snapshot.materialize_points_mut();
+    snapshot
+        .points
+        .retain(|point| point.row >= first_row.row && point.row <= last_row.row);
+    for point in &mut snapshot.points {
+        point.row += dr;
+        point.y += dy;
+    }
+    snapshot.body_rows = snapshot
+        .rows
+        .iter()
+        .map(|row| PresentedBodyRowSnapshot {
+            output_row: row.row,
+            body_row: row.row - base,
+            body_y: row.y - top,
+        })
+        .collect();
+    snapshot.logical_cursor = None;
+    snapshot.logical_cursor_dimensions = None;
+    snapshot.phys_cursor = None;
+    snapshot.chrome_strings = Default::default();
+    snapshot.display_strings = original.display_strings.filter_map_glyphs(|mut glyph| {
+        if glyph.row < first_row.row || glyph.row > last_row.row {
+            return None;
+        }
+        glyph.row += dr;
+        Some(glyph)
+    });
+    snapshot.regions_materialized = true;
+    snapshot.layout_freshness = Some(current.clone());
+    snapshot.window_end_record = None;
+    snapshot.buffer_modiff = Some(buffer.modified_tick() as i64);
+    Some(WindowLayoutQuery::new(end, Some(snapshot)))
 }

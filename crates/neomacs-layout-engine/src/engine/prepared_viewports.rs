@@ -7,6 +7,7 @@
 
 mod export;
 mod measurement;
+pub(super) use measurement::measure_retained_rows;
 
 pub(in crate::engine) use export::{ContiguousHeadroom, StagedAuxiliaryLastExport};
 
