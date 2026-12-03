@@ -658,16 +658,14 @@ impl DisplayFrameExt for Frame {
     }
 
     fn sync_window_area_bounds(&mut self) {
+        // Invariant (GNU `adjust_frame_size`, `src/frame.c:1014-1026`):
+        // geometry sync invalidates published display state only when window
+        // geometry actually changes.
         let root_bounds = self.window_text_area_bounds();
-        // Copy the cell metrics out first: the calls below borrow the tree
-        // mutably, and reading `self.char_*` through that borrow is what the
-        // old direct field access did not have to worry about.
-        let (char_width, char_height) = (self.char_width, self.char_height);
-        let root = self.tree.root_id();
-        resize_window_subtree(&mut self.tree, root, root_bounds);
-        sync_window_character_edges_from_bounds(&mut self.tree, root, char_width, char_height);
-
-        self.reposition_minibuffer_below_root();
+        if window_area_geometry_matches(self, root_bounds) {
+            return;
+        }
+        apply_window_area_bounds(self, root_bounds);
     }
 
     /// Lay this frame's windows out to an explicit TEXT size in characters.
@@ -1260,172 +1258,41 @@ impl DisplayFrameExt for Frame {
     }
 
     /// Resize the frame and window tree to new pixel dimensions.
+    ///
+    /// Mirrors GNU `adjust_frame_size` (`src/frame.c:1014-1026`): compute the
+    /// target window and frame-parameter geometry once, return early without
+    /// invalidating published display state if nothing changed, and apply the
+    /// exact planned values otherwise.
     fn resize_pixelwise(&mut self, width: u32, height: u32) {
-        // GNU `adjust_frame_size` (`src/frame.c:1014-1026`) returns early
-        // without resizing windows or invalidating glyph matrices when native,
-        // inner, text, and top-margin geometry are unchanged (e.g. an echoed
-        // native `SurfaceResized` notification matching the frame's already-
-        // committed size).
-        if self.width == width && self.height == height {
-            let root_bounds = self.window_text_area_bounds();
-            let char_h = self.char_height.max(1.0);
-            let root_left_col = self.root_window().left_col();
-            let mini_top_line = ((root_bounds.y + root_bounds.height) / char_h).round() as i64;
-            let minibuffer_unchanged = self.minibuffer_leaf.as_ref().is_none_or(|mini| {
-                let mini_h = mini.bounds().height.max(0.0);
-                *mini.bounds()
-                    == Rect::new(
-                        root_bounds.x,
-                        root_bounds.y + root_bounds.height,
-                        root_bounds.width,
-                        mini_h,
-                    )
-                    && mini.top_line() == mini_top_line
-                    && mini.left_col() == root_left_col
-            });
-            let char_width = self.char_width.max(1.0).round();
-            let char_height = self.char_height.max(1.0).round();
-            let text_width = (i64::from(width) - self.horizontal_non_text_width()).max(1) as f32;
-            let cols = (text_width / char_width).floor().max(1.0) as i64;
-            let params_unchanged = if self.effective_window_system().is_none()
-                && self.parent_frame.as_frame_id().is_none()
-            {
-                let total_terminal_lines = (height as f32 / char_height).floor().max(1.0) as i64;
-                let top_margin = if self.displays_chrome {
-                    self.frame_top_margin()
-                } else {
-                    0
-                };
-                let frame_lines = (total_terminal_lines - top_margin).max(1);
-                let minibuffer_lines = i64::from(self.minibuffer_leaf.is_some());
-                let text_lines = (frame_lines - minibuffer_lines).max(1);
-                self.parameter("width") == Some(Value::fixnum(cols))
-                    && self.parameter("height") == Some(Value::fixnum(frame_lines))
-                    && self.parameter("neovm--frame-total-cols") == Some(Value::fixnum(cols))
-                    && self.parameter("neovm--frame-total-lines")
-                        == Some(Value::fixnum(total_terminal_lines))
-                    && self.parameter("neovm--frame-text-lines") == Some(Value::fixnum(text_lines))
-            } else {
-                let root_height = root_bounds.height;
-                let mini_height = self
-                    .minibuffer_leaf
-                    .as_ref()
-                    .map_or(0.0, |mini| mini.bounds().height);
-                let total_lines =
-                    ((root_height + mini_height) / char_height).floor().max(1.0) as i64;
-                self.parameter("width") == Some(Value::fixnum(cols))
-                    && self.parameter("height") == Some(Value::fixnum(total_lines))
-            };
-            if root_bounds == *self.root_window().bounds()
-                && minibuffer_unchanged
-                && params_unchanged
-            {
-                self.clear_pending_gui_resize();
-                self.tty_device_size = None;
-                return;
-            }
+        let plan = FramePixelwiseResizePlan::compute(self, width, height);
+        if plan.is_noop(self) {
+            self.clear_pending_gui_resize();
+            self.tty_device_size = None;
+            return;
         }
-        if self.posn_object_extent_mode().enabled()
-            && (self.width != width || self.height != height)
-        {
+        if self.posn_object_extent_mode().enabled() && plan.native_size_changed {
             self.tty_posn_pool = None;
             self.tty_posn_pool_can_repartition = false;
         }
-        let horizontal_geometry_changed = self.width != width;
-        // GNU resize_frame_windows resets the ordinary minibuffer's text
-        // body to one line on a vertical frame resize, before redisplay
-        // regrows it through window.el's root minimum policy. Preserve the
-        // nontext geometry published by its current matrix.
-        let resized_mini_height = (self.height != height)
-            .then(|| {
-                self.minibuffer_leaf.as_ref().map(|mini| {
-                    let nontext = self.redisplay_snapshot(mini.id()).map_or(0.0, |snapshot| {
-                        if snapshot.regions_materialized {
-                            (snapshot.regions.outer.height - snapshot.regions.text_body.height)
-                                .max(0.0)
-                        } else {
-                            (snapshot.tab_line_height.max(0)
-                                + snapshot.header_line_height.max(0)
-                                + snapshot.mode_line_height.max(0))
-                                as f32
-                        }
-                    });
-                    self.char_height.max(1.0) + nontext
-                })
-            })
-            .flatten();
         self.clear_pending_gui_resize();
         self.tty_device_size = None;
-        self.width = width;
-        self.height = height;
-        if let (Some(mini), Some(height)) = (self.minibuffer_leaf.as_mut(), resized_mini_height) {
+        self.width = plan.width;
+        self.height = plan.height;
+        if let (Some(mini), Some(mini_height)) =
+            (self.minibuffer_leaf.as_mut(), plan.resized_mini_height)
+        {
             let mut bounds = *mini.bounds();
-            bounds.height = height;
+            bounds.height = mini_height;
             mini.set_bounds(bounds);
         }
-        self.sync_window_area_bounds();
-        if horizontal_geometry_changed {
+        apply_window_area_bounds(self, plan.root_bounds);
+        if plan.horizontal_geometry_changed {
             self.tree.invalidate_automatic_hscroll_for_geometry_change();
             if let Some(minibuffer) = self.minibuffer_leaf.as_mut() {
                 minibuffer.invalidate_automatic_hscroll_for_geometry_change();
             }
         }
-
-        let char_width = self.char_width.max(1.0).round();
-        let char_height = self.char_height.max(1.0).round();
-        let text_width = (i64::from(width) - self.horizontal_non_text_width()).max(1) as f32;
-        let cols = (text_width / char_width).floor().max(1.0) as i64;
-        self.set_parameter(Value::symbol("width"), Value::fixnum(cols));
-
-        if self.effective_window_system().is_none() && self.parent_frame.as_frame_id().is_none() {
-            // Top-level terminal frame. Mirror GNU frame.c line accounting:
-            // FRAME_TOTAL_LINES is the whole terminal, and the 'height'
-            // parameter is FRAME_LINES = FRAME_TOTAL_LINES - FRAME_MENU_BAR_LINES
-            // - FRAME_TAB_BAR_LINES (the minibuffer is INCLUDED in FRAME_LINES).
-            // Derive the menu/tab reservation from the LINE parameters
-            // (`frame_top_margin`) rather than the transient `menu_bar_height`
-            // pixel cache, which may still be 0 when a resize event lands before
-            // the next redisplay syncs it. Only realized (displayed) chrome
-            // reduces FRAME_LINES; a non-displayed frame (--batch) keeps
-            // FRAME_TOTAL_LINES == FRAME_LINES, matching GNU's batch geometry.
-            let total_terminal_lines = (self.height as f32 / char_height).floor().max(1.0) as i64;
-            let top_margin = if self.displays_chrome {
-                self.frame_top_margin()
-            } else {
-                0
-            };
-            let frame_lines = (total_terminal_lines - top_margin).max(1);
-            let minibuffer_lines = i64::from(self.minibuffer_leaf.is_some());
-            let text_lines = (frame_lines - minibuffer_lines).max(1);
-            self.set_parameter(Value::symbol("height"), Value::fixnum(frame_lines));
-            self.set_parameter(
-                Value::symbol("neovm--frame-total-cols"),
-                Value::fixnum(cols),
-            );
-            self.set_parameter(
-                Value::symbol("neovm--frame-total-lines"),
-                Value::fixnum(total_terminal_lines),
-            );
-            self.set_parameter(
-                Value::symbol("neovm--frame-text-lines"),
-                Value::fixnum(text_lines),
-            );
-        } else {
-            let root_height = self.root_window().bounds().height;
-            let text_lines = (root_height / char_height).floor().max(1.0) as i64;
-            // GNU FRAME_LINES includes the entire minibuffer allocation. A
-            // grown minibuffer redistributes the text area without losing rows.
-            let mini_height = self
-                .minibuffer_leaf
-                .as_ref()
-                .map_or(0.0, |mini| mini.bounds().height);
-            let total_lines = ((root_height + mini_height) / char_height).floor().max(1.0) as i64;
-            self.set_parameter(Value::symbol("height"), Value::fixnum(total_lines));
-            self.set_parameter(
-                Value::symbol("neovm--frame-text-lines"),
-                Value::fixnum(text_lines),
-            );
-        }
+        plan.params.apply(self);
     }
 
     /// Refresh fixed-size constraints from buffers currently displayed in the
@@ -2422,6 +2289,7 @@ impl DisplayFrameManagerExt for FrameManager {
             return;
         };
         let unit = frame.char_height.max(1.0);
+        let mut reset_mini_vscroll_window = None;
         if let Some(mini) = frame.minibuffer_leaf.as_mut() {
             let mut bounds = *mini.bounds();
             bounds.height = unit;
@@ -2436,14 +2304,21 @@ impl DisplayFrameManagerExt for FrameManager {
             // resets the window's scroll on unwind; mirror that here, matching
             // the split-reset path elsewhere in this file.
             if let Window::Leaf {
+                id: mini_id,
                 vscroll,
                 preserve_vscroll_p,
                 ..
             } = mini
             {
+                if *vscroll != 0 {
+                    reset_mini_vscroll_window = Some(*mini_id);
+                }
                 *vscroll = 0;
                 *preserve_vscroll_p = false;
             }
+        }
+        if let Some(mini_id) = reset_mini_vscroll_window {
+            frame.remove_redisplay_snapshot(mini_id);
         }
         // Hand the freed rows back to the root window and reposition the
         // mini-window below it, exactly like `shrink_mini_window`.
@@ -3989,6 +3864,279 @@ pub(crate) fn replace_redisplay_cache_for_test(
         .map(|snapshot| (snapshot.window_id, std::sync::Arc::new(snapshot)))
         .collect();
     frame.scroll_carried_cache.clear();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MinibufferPlacement {
+    bounds: Rect,
+    top_line: i64,
+    left_col: i64,
+}
+
+fn expected_minibuffer_below_root(
+    frame: &Frame,
+    root_bounds: Rect,
+    mini_height: f32,
+) -> MinibufferPlacement {
+    let char_h = frame.char_height.max(1.0);
+    let mini_h = mini_height.max(0.0);
+    MinibufferPlacement {
+        bounds: Rect::new(
+            root_bounds.x,
+            root_bounds.y + root_bounds.height,
+            root_bounds.width,
+            mini_h,
+        ),
+        top_line: ((root_bounds.y + root_bounds.height) / char_h).round() as i64,
+        left_col: frame.root_window().left_col(),
+    }
+}
+
+fn minibuffer_matches_placement(frame: &Frame, expected: Option<MinibufferPlacement>) -> bool {
+    match (&frame.minibuffer_leaf, expected) {
+        (None, None) => true,
+        (Some(mini), Some(expected)) => {
+            *mini.bounds() == expected.bounds
+                && mini.top_line() == expected.top_line
+                && mini.left_col() == expected.left_col
+        }
+        _ => false,
+    }
+}
+
+fn window_area_geometry_matches(frame: &Frame, root_bounds: Rect) -> bool {
+    if !window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), root_bounds) {
+        return false;
+    }
+    let expected_mini = frame
+        .minibuffer_leaf
+        .as_ref()
+        .map(|mini| expected_minibuffer_below_root(frame, root_bounds, mini.bounds().height));
+    if !minibuffer_matches_placement(frame, expected_mini) {
+        return false;
+    }
+    window_character_edges_match_bounds(
+        &frame.tree,
+        frame.tree.root_id(),
+        frame.char_width,
+        frame.char_height,
+    )
+}
+
+fn apply_window_area_bounds(frame: &mut Frame, root_bounds: Rect) {
+    // Copy the cell metrics out first: the calls below borrow the tree
+    // mutably, and reading `frame.char_*` through that borrow is what the
+    // old direct field access did not have to worry about.
+    let (char_width, char_height) = (frame.char_width, frame.char_height);
+    let root = frame.tree.root_id();
+    resize_window_subtree(&mut frame.tree, root, root_bounds);
+    sync_window_character_edges_from_bounds(&mut frame.tree, root, char_width, char_height);
+    frame.reposition_minibuffer_below_root();
+}
+
+enum FrameSizeParamPlan {
+    TtyTopLevel {
+        cols: i64,
+        frame_lines: i64,
+        total_terminal_lines: i64,
+        text_lines: i64,
+    },
+    GraphicalOrChild {
+        cols: i64,
+        total_lines: i64,
+        text_lines: i64,
+    },
+}
+
+impl FrameSizeParamPlan {
+    fn matches_frame(&self, frame: &Frame) -> bool {
+        match *self {
+            Self::TtyTopLevel {
+                cols,
+                frame_lines,
+                total_terminal_lines,
+                text_lines,
+            } => {
+                frame.parameter("width") == Some(Value::fixnum(cols))
+                    && frame.parameter("height") == Some(Value::fixnum(frame_lines))
+                    && frame.parameter("neovm--frame-total-cols") == Some(Value::fixnum(cols))
+                    && frame.parameter("neovm--frame-total-lines")
+                        == Some(Value::fixnum(total_terminal_lines))
+                    && frame.parameter("neovm--frame-text-lines") == Some(Value::fixnum(text_lines))
+            }
+            // Mirror GNU `adjust_frame_size` (`src/frame.c:1023-1024`):
+            // compare `width` (`cols`) and `height` (`total_lines`), not the
+            // internal `neovm--frame-text-lines` override set by
+            // `resize_live_gui_frame(..., include_tool_bar = true)`.
+            Self::GraphicalOrChild {
+                cols, total_lines, ..
+            } => {
+                frame.parameter("width") == Some(Value::fixnum(cols))
+                    && frame.parameter("height") == Some(Value::fixnum(total_lines))
+            }
+        }
+    }
+
+    fn apply(&self, frame: &mut Frame) {
+        match *self {
+            Self::TtyTopLevel {
+                cols,
+                frame_lines,
+                total_terminal_lines,
+                text_lines,
+            } => {
+                frame.set_parameter(Value::symbol("width"), Value::fixnum(cols));
+                frame.set_parameter(Value::symbol("height"), Value::fixnum(frame_lines));
+                frame.set_parameter(
+                    Value::symbol("neovm--frame-total-cols"),
+                    Value::fixnum(cols),
+                );
+                frame.set_parameter(
+                    Value::symbol("neovm--frame-total-lines"),
+                    Value::fixnum(total_terminal_lines),
+                );
+                frame.set_parameter(
+                    Value::symbol("neovm--frame-text-lines"),
+                    Value::fixnum(text_lines),
+                );
+            }
+            Self::GraphicalOrChild {
+                cols,
+                total_lines,
+                text_lines,
+            } => {
+                frame.set_parameter(Value::symbol("width"), Value::fixnum(cols));
+                frame.set_parameter(Value::symbol("height"), Value::fixnum(total_lines));
+                frame.set_parameter(
+                    Value::symbol("neovm--frame-text-lines"),
+                    Value::fixnum(text_lines),
+                );
+            }
+        }
+    }
+}
+
+struct FramePixelwiseResizePlan {
+    width: u32,
+    height: u32,
+    native_size_changed: bool,
+    horizontal_geometry_changed: bool,
+    resized_mini_height: Option<f32>,
+    root_bounds: Rect,
+    minibuffer_target: Option<MinibufferPlacement>,
+    params: FrameSizeParamPlan,
+}
+
+impl FramePixelwiseResizePlan {
+    fn compute(frame: &Frame, width: u32, height: u32) -> Self {
+        let horizontal_geometry_changed = frame.width != width;
+        let vertical_geometry_changed = frame.height != height;
+        let native_size_changed = horizontal_geometry_changed || vertical_geometry_changed;
+        // GNU resize_frame_windows resets the ordinary minibuffer's text
+        // body to one line on a vertical frame resize, before redisplay
+        // regrows it through window.el's root minimum policy. Preserve the
+        // nontext geometry published by its current matrix.
+        let resized_mini_height = vertical_geometry_changed
+            .then(|| {
+                frame.minibuffer_leaf.as_ref().map(|mini| {
+                    let nontext = frame.redisplay_snapshot(mini.id()).map_or(0.0, |snapshot| {
+                        if snapshot.regions_materialized {
+                            (snapshot.regions.outer.height - snapshot.regions.text_body.height)
+                                .max(0.0)
+                        } else {
+                            (snapshot.tab_line_height.max(0)
+                                + snapshot.header_line_height.max(0)
+                                + snapshot.mode_line_height.max(0))
+                                as f32
+                        }
+                    });
+                    frame.char_height.max(1.0) + nontext
+                })
+            })
+            .flatten();
+
+        let area_bounds = frame.window_area_bounds_for_size(width, height, frame.displays_chrome);
+        let target_mini_height = frame
+            .minibuffer_leaf
+            .as_ref()
+            .map(|mini| resized_mini_height.unwrap_or_else(|| mini.bounds().height));
+        let mut root_bounds = area_bounds;
+        if let Some(mini_height) = target_mini_height {
+            root_bounds.height -= mini_height.max(0.0).min(area_bounds.height);
+        }
+        let minibuffer_target = target_mini_height
+            .map(|mini_height| expected_minibuffer_below_root(frame, root_bounds, mini_height));
+
+        let char_width = frame.char_width.max(1.0).round();
+        let char_height = frame.char_height.max(1.0).round();
+        let text_width = (i64::from(width) - frame.horizontal_non_text_width()).max(1) as f32;
+        let cols = (text_width / char_width).floor().max(1.0) as i64;
+        let params = if frame.effective_window_system().is_none()
+            && frame.parent_frame.as_frame_id().is_none()
+        {
+            // Top-level terminal frame. Mirror GNU frame.c line accounting:
+            // FRAME_TOTAL_LINES is the whole terminal, and the 'height'
+            // parameter is FRAME_LINES = FRAME_TOTAL_LINES - FRAME_MENU_BAR_LINES
+            // - FRAME_TAB_BAR_LINES (the minibuffer is INCLUDED in FRAME_LINES).
+            // Derive the menu/tab reservation from the LINE parameters
+            // (`frame_top_margin`) rather than the transient `menu_bar_height`
+            // pixel cache, which may still be 0 when a resize event lands before
+            // the next redisplay syncs it. Only realized (displayed) chrome
+            // reduces FRAME_LINES; a non-displayed frame (--batch) keeps
+            // FRAME_TOTAL_LINES == FRAME_LINES, matching GNU's batch geometry.
+            let total_terminal_lines = (height as f32 / char_height).floor().max(1.0) as i64;
+            let top_margin = if frame.displays_chrome {
+                frame.frame_top_margin()
+            } else {
+                0
+            };
+            let frame_lines = (total_terminal_lines - top_margin).max(1);
+            let minibuffer_lines = i64::from(frame.minibuffer_leaf.is_some());
+            let text_lines = (frame_lines - minibuffer_lines).max(1);
+            FrameSizeParamPlan::TtyTopLevel {
+                cols,
+                frame_lines,
+                total_terminal_lines,
+                text_lines,
+            }
+        } else {
+            let root_height = root_bounds.height;
+            let text_lines = (root_height / char_height).floor().max(1.0) as i64;
+            // GNU FRAME_LINES includes the entire minibuffer allocation. A
+            // grown minibuffer redistributes the text area without losing rows.
+            let mini_height = target_mini_height.unwrap_or(0.0);
+            let total_lines = ((root_height + mini_height) / char_height).floor().max(1.0) as i64;
+            FrameSizeParamPlan::GraphicalOrChild {
+                cols,
+                total_lines,
+                text_lines,
+            }
+        };
+
+        Self {
+            width,
+            height,
+            native_size_changed,
+            horizontal_geometry_changed,
+            resized_mini_height,
+            root_bounds,
+            minibuffer_target,
+            params,
+        }
+    }
+
+    fn is_noop(&self, frame: &Frame) -> bool {
+        !self.native_size_changed
+            && window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), self.root_bounds)
+            && minibuffer_matches_placement(frame, self.minibuffer_target)
+            && window_character_edges_match_bounds(
+                &frame.tree,
+                frame.tree.root_id(),
+                frame.char_width,
+                frame.char_height,
+            )
+            && self.params.matches_frame(frame)
+    }
 }
 
 /// Crate-private test convenience: keeps display's own test call sites on

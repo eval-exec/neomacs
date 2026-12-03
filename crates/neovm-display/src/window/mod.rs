@@ -1651,6 +1651,24 @@ pub(crate) fn window_resize_apply_total(
     }
 }
 
+fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect) -> bool {
+    let Some(node) = tree.find(window) else {
+        return true;
+    };
+    if *node.bounds() != bounds {
+        return false;
+    }
+    let children = node.children();
+    if children.is_empty() {
+        return true;
+    }
+    children
+        .iter()
+        .copied()
+        .zip(tree.sibling_bounds_of(window, bounds))
+        .all(|(child, child_bounds)| window_subtree_bounds_match(tree, child, child_bounds))
+}
+
 fn resize_window_subtree(tree: &mut WindowTree, window: WindowId, bounds: Rect) {
     let Some(node) = tree.find_mut(window) else {
         return;
@@ -1686,6 +1704,76 @@ fn sync_window_character_edges_from_bounds(
         char_width,
         char_height,
     );
+}
+
+fn window_character_edges_match_bounds(
+    tree: &WindowTree,
+    window: WindowId,
+    char_width: f32,
+    char_height: f32,
+) -> bool {
+    let Some(node) = tree.find(window) else {
+        return true;
+    };
+    window_character_edges_match_bounds_at(
+        tree,
+        window,
+        node.left_col(),
+        node.top_line(),
+        char_width,
+        char_height,
+    )
+}
+
+fn window_character_edges_match_bounds_at(
+    tree: &WindowTree,
+    window: WindowId,
+    left_col: i64,
+    top_line: i64,
+    char_width: f32,
+    char_height: f32,
+) -> bool {
+    let Some(node) = tree.find(window) else {
+        return true;
+    };
+    let cell_dimensions = match node {
+        Window::Leaf {
+            cell_dimensions, ..
+        }
+        | Window::Internal {
+            cell_dimensions, ..
+        } => cell_dimensions,
+    };
+    if *cell_dimensions != WindowCellDimensions::default()
+        || node.left_col() != left_col
+        || node.top_line() != top_line
+    {
+        return false;
+    }
+    let parent_bounds = *node.bounds();
+    let char_width = char_width.max(1.0);
+    let char_height = char_height.max(1.0);
+    for &child in node.children() {
+        let Some(child_node) = tree.find(child) else {
+            continue;
+        };
+        let child_bounds = *child_node.bounds();
+        let child_left_col =
+            left_col + ((child_bounds.x - parent_bounds.x) / char_width).round() as i64;
+        let child_top_line =
+            top_line + ((child_bounds.y - parent_bounds.y) / char_height).round() as i64;
+        if !window_character_edges_match_bounds_at(
+            tree,
+            child,
+            child_left_col,
+            child_top_line,
+            char_width,
+            char_height,
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 fn sync_window_character_edges_from_bounds_at(

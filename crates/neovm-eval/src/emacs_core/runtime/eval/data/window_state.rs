@@ -651,7 +651,7 @@ impl WindowStartCommit {
 /// Character-grid dimensions assigned by GNU's pixel-to-total pass.
 /// Pixel mutations invalidate only the affected axis; until the next grid
 /// assignment, callers derive its initial extent from the frame's metrics.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowCellDimensions {
     pub(crate) columns: Option<i64>,
     pub(crate) lines: Option<i64>,
@@ -7747,6 +7747,15 @@ impl Frame {
         )
     }
 
+    pub fn invalidate_display_state(&mut self) {
+        if let Some(mini) = self.minibuffer_leaf.as_mut() {
+            mini.invalidate_display_state();
+        }
+        self.tree.invalidate_display_state();
+        self.redisplay_cache.clear();
+        self.scroll_carried_cache.clear();
+    }
+
     pub fn reposition_minibuffer_below_root(&mut self) {
         let root_bounds = *self.root_window().bounds();
         // The minibuffer's character row follows its PIXEL row here.
@@ -7785,12 +7794,9 @@ impl Frame {
             ));
             mini.set_top_line(mini_top_line);
             mini.set_left_col(root_left_col);
-            mini.invalidate_display_state();
         }
 
-        self.tree.invalidate_display_state();
-        self.redisplay_cache.clear();
-        self.scroll_carried_cache.clear();
+        self.invalidate_display_state();
     }
 
     pub fn live_window_ids_with_minibuffer(&self) -> Vec<WindowId> {

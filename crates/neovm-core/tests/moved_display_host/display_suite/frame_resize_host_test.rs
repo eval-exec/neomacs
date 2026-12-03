@@ -2527,3 +2527,90 @@ fn set_frame_size_uses_safety_bound_when_x_wait_for_event_timeout_is_unbound() {
     );
     handle.join().unwrap();
 }
+
+#[test]
+fn same_pixel_size_font_change_on_single_window_frame_without_minibuffer_invalidates_display_state()
+{
+    let mut fixture = ChromeResizeFixture::new();
+    let root_id = {
+        let frame = fixture
+            .eval
+            .frame_manager_mut()
+            .get_mut(fixture.frame_id)
+            .unwrap();
+        frame.minibuffer_leaf = None;
+        frame.minibuffer_window = None;
+        let root_id = frame.tree.root_id();
+        let snapshot = std::sync::Arc::new(neovm_core::window::WindowDisplaySnapshot {
+            window_id: root_id,
+            ..Default::default()
+        });
+        frame.redisplay_cache.insert(root_id, snapshot.clone());
+        frame.scroll_carried_cache.insert(root_id, snapshot);
+        if let Some(root) = frame.find_window_mut(root_id) {
+            root.set_window_end_from_positions(
+                neovm_edit::buffer::LispCharPos1::ONE,
+                neovm_core::buffer::EmacsBytePos::new(1),
+                neovm_edit::buffer::LispCharPos1::ONE,
+                neovm_core::buffer::EmacsBytePos::new(1),
+                0,
+            );
+            if let neovm_core::window::Window::Leaf { display, .. } = root {
+                display.apply_physical_cursor_snapshot(Some(
+                    neovm_core::window::WindowCursorSnapshot {
+                        kind: neovm_core::window::WindowCursorKind::FilledBox,
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 16,
+                        ascent: 12,
+                        col: 0,
+                        row: 0,
+                    },
+                ));
+            }
+        }
+        root_id
+    };
+    let old_size = {
+        let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+        (frame.width, frame.height)
+    };
+
+    let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
+    fixture.eval.set_display_host(Box::new(host));
+    fixture
+        .eval
+        .eval_str(
+            r#"(let ((frame-inhibit-implied-resize t))
+                 (internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil))"#,
+        )
+        .unwrap();
+
+    let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+    assert_eq!(
+        (frame.width, frame.height),
+        old_size,
+        "inhibited font change must preserve frame pixel allocation"
+    );
+    assert!(
+        frame.redisplay_cache.get(&root_id).is_none(),
+        "font change at unchanged pixel size must clear redisplay_cache"
+    );
+    assert!(
+        frame.scroll_carried_cache.get(&root_id).is_none(),
+        "font change at unchanged pixel size must clear scroll_carried_cache"
+    );
+    let root = frame.find_window(root_id).expect("root window");
+    assert_eq!(
+        root.window_end_valid(),
+        Some(false),
+        "font change at unchanged pixel size must invalidate window_end"
+    );
+    assert!(
+        root.display()
+            .and_then(|d| d.phys_cursor.as_ref())
+            .is_none(),
+        "font change at unchanged pixel size must clear phys_cursor"
+    );
+}

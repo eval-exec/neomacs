@@ -2833,73 +2833,184 @@ fn frame_resize_pixelwise_updates_window_tree_and_invalidates_display_state() {
 }
 
 #[test]
-fn frame_resize_pixelwise_noop_preserves_display_state_like_gnu() {
+fn frame_resize_pixelwise_noop_matrix_preserves_display_state_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let mut mgr = FrameManager::new();
-    let fid = mgr.create_frame("F1", 640, 459, BufferId(1));
-    let w1 = mgr.get(fid).unwrap().window_list()[0];
 
-    let frame = mgr.get_mut(fid).unwrap();
-    frame.set_window_system(Some(Value::symbol("neo")));
-    frame.char_width = 8.0;
-    frame.char_height = 17.0;
-    frame.resize_pixelwise(640, 459);
-    // Mirror `resize_live_gui_frame(..., include_tool_bar = true)` setting
-    // `neovm--frame-text-lines` to the frame text-line count (including
-    // minibuffer): a subsequent echoed no-op `SurfaceResized` of the same
-    // dimensions must still take the GNU `adjust_frame_size` no-change early
-    // return without wiping display state.
-    frame.set_parameter(Value::symbol("neovm--frame-text-lines"), Value::fixnum(27));
+    #[derive(Clone, Copy, Debug)]
+    enum FrameCase {
+        GuiDefault,
+        GuiWithChromeBars,
+        GuiAfterLiveResizeTextLinesOverride,
+        TtyBatchNoChrome,
+        TtyInteractiveWithBars,
+        ChildFrame,
+        NoMinibuffer,
+        MinibufferOnly,
+    }
 
-    frame.commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
-        point_rows: None,
-        window_id: w1,
-        phys_cursor: Some(WindowCursorSnapshot {
-            kind: WindowCursorKind::FilledBox,
-            x: 0,
-            y: 0,
-            width: 8,
-            height: 17,
-            ascent: 13,
-            row: 0,
-            col: 0,
-        }),
-        ..WindowDisplaySnapshot::default()
-    }]);
-    frame
-        .find_window_mut(w1)
-        .unwrap()
-        .set_window_end_from_positions(
-            LispCharPos1::from_one_based_usize(16),
-            EmacsBytePos::new(16),
-            LispCharPos1::from_one_based_usize(16),
-            EmacsBytePos::new(16),
-            2,
+    let cases = [
+        (FrameCase::GuiDefault, 640u32, 459u32),
+        (FrameCase::GuiWithChromeBars, 640, 459),
+        (FrameCase::GuiAfterLiveResizeTextLinesOverride, 640, 459),
+        (FrameCase::TtyBatchNoChrome, 80, 24),
+        (FrameCase::TtyInteractiveWithBars, 80, 24),
+        (FrameCase::ChildFrame, 320, 204),
+        (FrameCase::NoMinibuffer, 400, 255),
+        (FrameCase::MinibufferOnly, 400, 17),
+    ];
+
+    for (case, width, height) in cases {
+        let mut mgr = FrameManager::new();
+        let parent_fid = mgr.create_frame("parent", 800, 600, BufferId(1));
+        let fid = mgr.create_frame(
+            "target",
+            width.saturating_add(16),
+            height.saturating_add(17),
+            BufferId(1),
         );
 
-    // GNU `adjust_frame_size` (`src/frame.c:1014-1026`) returns early without
-    // resizing windows or invalidating display matrices when native, inner,
-    // text, and top-margin geometry are unchanged (e.g. an echoed
-    // SurfaceResized matching the frame's already-committed size).
-    frame.resize_pixelwise(640, 459);
+        let w1 = mgr.get(fid).unwrap().window_list()[0];
+        let frame = mgr.get_mut(fid).unwrap();
+        match case {
+            FrameCase::MinibufferOnly => {
+                let root_id = frame.root_window().id();
+                frame.minibuffer_leaf = None;
+                frame.minibuffer_window = Some(root_id);
+            }
+            FrameCase::NoMinibuffer => {
+                frame.minibuffer_leaf = None;
+                frame.minibuffer_window = None;
+            }
+            _ => {}
+        }
+        match case {
+            FrameCase::GuiDefault
+            | FrameCase::GuiWithChromeBars
+            | FrameCase::GuiAfterLiveResizeTextLinesOverride
+            | FrameCase::NoMinibuffer
+            | FrameCase::MinibufferOnly => {
+                frame.set_window_system(Some(Value::symbol("neo")));
+                frame.char_width = 8.0;
+                frame.char_height = 17.0;
+                if matches!(
+                    case,
+                    FrameCase::GuiWithChromeBars | FrameCase::GuiAfterLiveResizeTextLinesOverride
+                ) {
+                    frame.displays_chrome = true;
+                    frame.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+                    frame.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(1));
+                    frame.set_parameter(Value::symbol("tab-bar-lines"), Value::fixnum(1));
+                    frame.sync_tab_bar_height_from_parameters();
+                    frame.sync_bar_heights_from_parameters();
+                }
+            }
+            FrameCase::TtyBatchNoChrome => {
+                frame.char_width = 1.0;
+                frame.char_height = 1.0;
+                frame.displays_chrome = false;
+                frame.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+            }
+            FrameCase::TtyInteractiveWithBars => {
+                frame.char_width = 1.0;
+                frame.char_height = 1.0;
+                frame.displays_chrome = true;
+                frame.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+                frame.set_parameter(Value::symbol("tab-bar-lines"), Value::fixnum(1));
+                frame.sync_tab_bar_height_from_parameters();
+                frame.sync_bar_heights_from_parameters();
+            }
+            FrameCase::ChildFrame => {
+                frame.set_window_system(Some(Value::symbol("neo")));
+                frame.char_width = 8.0;
+                frame.char_height = 17.0;
+                frame.parent_frame = Value::make_frame(parent_fid.0);
+                frame.set_known_parameter(FrameParam::ParentFrame, frame.parent_frame);
+            }
+        }
 
-    assert!(
-        frame.redisplay_snapshot(w1).is_some(),
-        "no-op resize_pixelwise must preserve redisplay_snapshot"
-    );
-    assert_eq!(
-        frame.find_window(w1).unwrap().window_end_valid(),
-        Some(true),
-        "no-op resize_pixelwise must preserve window_end_valid"
-    );
-    assert!(
+        // 1. Perform a real resize to establish target geometry and parameters.
+        frame.resize_pixelwise(width, height);
+        if matches!(case, FrameCase::GuiAfterLiveResizeTextLinesOverride) {
+            // Mirror `resize_live_gui_frame(..., include_tool_bar = true)` setting
+            // `neovm--frame-text-lines` to the frame text-line count (including
+            // minibuffer).
+            frame.set_parameter(Value::symbol("neovm--frame-text-lines"), Value::fixnum(24));
+        }
+
+        // 2. Commit a published display snapshot + valid window-end + phys cursor.
+        frame.commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+            point_rows: None,
+            window_id: w1,
+            phys_cursor: Some(WindowCursorSnapshot {
+                kind: WindowCursorKind::FilledBox,
+                x: 0,
+                y: 0,
+                width: 8,
+                height: 17,
+                ascent: 13,
+                row: 0,
+                col: 0,
+            }),
+            ..WindowDisplaySnapshot::default()
+        }]);
         frame
-            .find_window(w1)
-            .and_then(|window| window.display())
-            .and_then(|display| display.phys_cursor.as_ref())
-            .is_some(),
-        "no-op resize_pixelwise must preserve phys_cursor"
-    );
+            .find_window_mut(w1)
+            .unwrap()
+            .set_window_end_from_positions(
+                LispCharPos1::from_one_based_usize(16),
+                EmacsBytePos::new(16),
+                LispCharPos1::from_one_based_usize(16),
+                EmacsBytePos::new(16),
+                2,
+            );
+
+        // 3. No-op resize_pixelwise(w, h) + unchanged bar-height/area syncs must
+        //    preserve published display state (GNU `adjust_frame_size`,
+        //    `src/frame.c:1014-1026`).
+        frame.resize_pixelwise(width, height);
+        assert!(
+            frame.redisplay_snapshot(w1).is_some(),
+            "{case:?}: no-op resize_pixelwise must preserve redisplay_snapshot"
+        );
+        assert_eq!(
+            frame.find_window(w1).unwrap().window_end_valid(),
+            Some(true),
+            "{case:?}: no-op resize_pixelwise must preserve window_end_valid"
+        );
+        assert!(
+            frame
+                .find_window(w1)
+                .and_then(|window| window.display())
+                .and_then(|display| display.phys_cursor.as_ref())
+                .is_some(),
+            "{case:?}: no-op resize_pixelwise must preserve phys_cursor"
+        );
+
+        frame.sync_tab_bar_height_from_parameters();
+        frame.sync_bar_heights_from_parameters();
+        frame.sync_window_area_bounds();
+        assert!(
+            frame.redisplay_snapshot(w1).is_some(),
+            "{case:?}: unchanged bar/area sync must preserve redisplay_snapshot"
+        );
+        assert_eq!(
+            frame.find_window(w1).unwrap().window_end_valid(),
+            Some(true),
+            "{case:?}: unchanged bar/area sync must preserve window_end_valid"
+        );
+
+        // 4. Control: a real size change still invalidates published display state.
+        frame.resize_pixelwise(width + 16, height + 17);
+        assert!(
+            frame.redisplay_snapshot(w1).is_none(),
+            "{case:?}: real resize_pixelwise must clear redisplay_snapshot"
+        );
+        assert_eq!(
+            frame.find_window(w1).unwrap().window_end_valid(),
+            Some(false),
+            "{case:?}: real resize_pixelwise must invalidate window_end_valid"
+        );
+    }
 }
 
 #[test]
