@@ -14,6 +14,7 @@
 
 use crate::display_cursor::ResolvedCursorCoordinatePair;
 use crate::frame_face_arena::FrameFaceGeneration;
+use crate::neovm_bridge::RustBufferAccess;
 use crate::types::{
     DisplayLineNumbersMode, LineWrapMode, NobreakDisplayMode, PartialBodyWalkStart,
     PointMotionBodyDependency, WindowParams,
@@ -28,7 +29,7 @@ use neomacs_display_protocol::glyph_matrix::{
 use neomacs_display_protocol::types::FaceId;
 #[cfg(test)]
 use neomacs_display_protocol::types::Rect;
-use neovm_core::buffer::position::LispCharPos1;
+use neovm_core::buffer::{Buffer, position::LispCharPos1};
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot};
 
@@ -1500,7 +1501,7 @@ impl RetainedWindowMatrix {
         &self,
         curr: &RetainedWindowKey,
     ) -> Result<CursorOnlyReplay, CursorOnlyDecline> {
-        self.cursor_only_replay_with_forced_start(curr, false)
+        self.cursor_only_replay_with_forced_start(curr, false, None)
     }
 
     /// Whether only point changed since this valid retained matrix was built
@@ -1524,6 +1525,7 @@ impl RetainedWindowMatrix {
         &self,
         curr: &RetainedWindowKey,
         force_start: bool,
+        live_buffer: Option<&Buffer>,
     ) -> Result<CursorOnlyReplay, CursorOnlyDecline> {
         if self.validity != MatrixValidity::Valid {
             return Err(CursorOnlyDecline::MatrixNotValid);
@@ -1582,10 +1584,18 @@ impl RetainedWindowMatrix {
             && point_dependency == PointMotionBodyDependency::CurrentDisplayRow
             && retained_cursor_row_index != Some(new_cursor_row_index)
         {
-            // Absolute line numbers bake the current-line face into the left
-            // margin. Moving to another display row changes body decoration
-            // even though the underlying number stays absolute.
-            return Err(CursorOnlyDecline::LineNumberedCursorRowChanged);
+            // The number face follows the buffer line across its wrapped rows.
+            // Use the same line count as the number producer. A detached replay
+            // has no live buffer and must keep the same-display-row fallback.
+            let same_buffer_line = live_buffer.is_some_and(|buffer| {
+                let access = RustBufferAccess::new(buffer);
+                let old_byte = access.charpos_to_bytepos(self.key.point);
+                let new_byte = access.charpos_to_bytepos(new_point);
+                access.count_lines(old_byte.min(new_byte), old_byte.max(new_byte)) == 0
+            });
+            if !same_buffer_line {
+                return Err(CursorOnlyDecline::LineNumberedCursorRowChanged);
+            }
         }
         let retained_cursor = (self.key.point == curr.point)
             .then(|| {

@@ -7016,6 +7016,67 @@ fn a_cursor_only_replay_publishes_the_same_line_number_field_as_the_walk_it_reus
 }
 
 #[test]
+fn absolute_line_numbers_reuse_wrapped_rows_within_the_current_buffer_line() {
+    let long_line = "wrapped text ".repeat(12);
+    let text = format!("before\n{long_line}\n{}", "after\n".repeat(20));
+    let setup = || {
+        let (mut eval, frame, buffer, _) = incr_editing_frame(&text, 360, 320);
+        realize_test_gui_frame(&mut eval, frame);
+        install_test_gnu_line_number_face_inheritance(&mut eval);
+        eval.eval_str(
+            "(internal-set-lisp-face-attribute
+               'line-number-current-line :weight 'bold (selected-frame))",
+        )
+        .expect("set the current line number apart from the rest");
+        eval.buffer_manager_mut()
+            .get_mut(buffer)
+            .expect("buffer")
+            .set_buffer_local("display-line-numbers", Value::T);
+        (eval, frame, buffer)
+    };
+    let move_point = |eval: &mut Context, buffer, byte| {
+        eval.buffer_manager_mut()
+            .get_mut(buffer)
+            .expect("buffer")
+            .goto_emacs_byte_pos(EmacsBytePos::new(byte))
+    };
+    let next_line = 8 + long_line.len();
+    let expected = [72, 10, next_line].map(|point| {
+        let (mut eval, frame, buffer) = setup();
+        move_point(&mut eval, buffer, point);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        selected_window_layout_trace(&eval, &engine, frame)
+    });
+
+    let (mut eval, frame, buffer) = setup();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    move_point(&mut eval, buffer, 10);
+    engine.layout_frame_rust(&mut eval, frame);
+    // Let the character tables initialized on the first walk settle.
+    engine.layout_frame_rust(&mut eval, frame);
+    let mut previous_row = selected_window_layout_trace(&eval, &engine, frame)
+        .phys_cursor
+        .expect("initial cursor")
+        .row;
+
+    for ((point, cursor_only), reference) in
+        [(72, 1), (10, 1), (next_line, 0)].into_iter().zip(expected)
+    {
+        move_point(&mut eval, buffer, point);
+        engine.layout_frame_rust(&mut eval, frame);
+        assert_eq!(engine.last_layout_stats().cursor_only_windows, cursor_only);
+        let trace = selected_window_layout_trace(&eval, &engine, frame);
+        let row = trace.phys_cursor.as_ref().expect("moved cursor").row;
+        if cursor_only == 1 {
+            assert_ne!(row, previous_row);
+        }
+        assert_eq!(trace, reference);
+        previous_row = row;
+    }
+}
+
+#[test]
 fn layout_frame_rust_fills_rows_beyond_eob_with_line_number_text_prefix() {
     let (mut eval, frame_id, buffer_id, selected_window) = incr_editing_frame("hello\n", 640, 400);
     realize_test_gui_frame(&mut eval, frame_id);

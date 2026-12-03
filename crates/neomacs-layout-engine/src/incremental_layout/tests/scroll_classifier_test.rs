@@ -176,13 +176,13 @@ fn forced_start_reuse_still_rejects_a_point_move_into_a_clipped_bottom_row() {
     current.point = 46;
     assert!(
         retained
-            .cursor_only_replay_with_forced_start(&current, true)
+            .cursor_only_replay_with_forced_start(&current, true, None)
             .is_ok()
     );
     MatrixRow::make_mut(&mut retained.matrix.rows[4]).pixel_y = 590.0;
     assert_eq!(
         retained
-            .cursor_only_replay_with_forced_start(&current, true)
+            .cursor_only_replay_with_forced_start(&current, true, None)
             .err(),
         Some(CursorOnlyDecline::PointMoveMayScrollDown)
     );
