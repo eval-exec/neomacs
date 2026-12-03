@@ -252,6 +252,14 @@ impl<'owner> RestoredHostOwner<'owner> {
             .with_green_runtime(|runtime| use_registry(runtime.parked.borrow_mut().hosts(), self))
     }
 
+    pub(crate) fn with_parked<R>(
+        &self,
+        use_parked: impl FnOnce(&mut WorldRootRegistry, &Self) -> R,
+    ) -> R {
+        self.context
+            .with_green_runtime(|runtime| use_parked(&mut runtime.parked.borrow_mut(), self))
+    }
+
     /// Read Value result(s) rooted by main during a `MainJob` before
     /// `finish_owner_reply` acknowledges and retires the slot.
     pub(crate) fn read_main_job_result(
@@ -542,6 +550,36 @@ impl WorldRootRegistry {
                 self.retained.push(still_live);
             }
         }
+    }
+
+    /// N2 abort seam: retire an acknowledged host record immediately when
+    /// `allow_finish` holds (`prepare_parked_root_retirement()` succeeded), or
+    /// — when root retirement preflight is blocked — move its `RootBatchLease`s
+    /// (every prepared host record carries at least one lease) into
+    /// `self.retained` (kept traced by GC and drained at the next safe
+    /// retirement point) so the `HostRegistry` record itself never leaks.
+    pub(crate) fn retire_aborted_host_record<'owner>(
+        &mut self,
+        ack: OwnerAcknowledged<'owner>,
+        allow_finish: bool,
+    ) -> Result<RootsRetired, RetirementBlocked<'owner>> {
+        if allow_finish {
+            return self.hosts.retire(ack);
+        }
+        let result = (|| {
+            self.hosts
+                .validate_access(ack.restored.baton, &ack.restored.context.tagged_heap)?;
+            let record = self.hosts.record_mut(ack.key)?;
+            if !matches!(record.state, RecordState::OwnerAcknowledged) {
+                return Err(HostRootError::WrongStage);
+            }
+            while let Some(lease) = record.roots.pop() {
+                self.retained.push(lease);
+            }
+            self.hosts.records.remove(&ack.key);
+            Ok(RootsRetired { key: ack.key })
+        })();
+        result.map_err(|error| RetirementBlocked { ack, error })
     }
     #[cfg(test)]
     pub(crate) fn owner_lease_for_test(&self, key: &ThreadKey) -> Option<&RootBatchLease> {
@@ -1106,6 +1144,37 @@ impl HostRegistry {
         }
     }
 
+    /// N1 abort seam: settle an unfinished main-local host record when main
+    /// aborts out of `green_park_impl` before the local host call completes.
+    pub(crate) fn settle_aborted_local(
+        &mut self,
+        key: HostRequestKey,
+    ) -> Result<SettledHostCall, HostRootError> {
+        let record = self.record_mut(key)?;
+        if record.owner != ThreadKey::Main {
+            return Err(HostRootError::ForeignOwner);
+        }
+        record.steps.abort_for_owner_cleanup();
+        match record.state {
+            RecordState::Published(_) => {
+                record.state = RecordState::TerminalAwaitingOwner;
+                Ok(SettledHostCall {
+                    key,
+                    requester: HostRequester::green(record.owner),
+                    _confined: PhantomData,
+                })
+            }
+            RecordState::TerminalAwaitingOwner => Ok(SettledHostCall {
+                key,
+                requester: HostRequester::green(record.owner),
+                _confined: PhantomData,
+            }),
+            RecordState::Prepared | RecordState::OwnerAcknowledged | RecordState::Abandoned => {
+                Err(HostRootError::WrongStage)
+            }
+        }
+    }
+
     /// Called by the original owner's restore path, never by native service.
     #[doc(hidden)]
     pub fn acknowledge<'owner>(
@@ -1391,6 +1460,121 @@ pub(super) fn finish_owner_reply<R>(
         }
     }
     decoded
+}
+
+/// Unified N1 + N2 abort seam for `green_park_impl` (`exit`, `retirement`, and
+/// `abort_main_job_repark!`): cleans up any pending main-local `HostResume`
+/// before unwinding out of `green_park_impl`:
+/// - For an already-terminal `Refused`, `NestedMainJob`, or settled `Actor`
+///   resume, acknowledges and retires its `HostRegistry` record even if
+///   `prepare_parked_root_retirement()` is currently blocked (N2: moves the
+///   record's `RootBatchLease`s into `WorldRootRegistry::retained`, kept traced
+///   by GC and drained at the next safe retirement point).
+/// - For an UNFINISHED `HostResume::Actor(key)` (`PendingNative`, pump
+///   `RealWait`, `Continuing`, `Resuming`, or `Reserved`), extracts and drops
+///   any pending pump operation (so a late `producer.complete(...)` observes
+///   `NativePublication::ReceiverClosed`; its `wake.notify()` is a harmless
+///   re-check and never delivers `return_from_local_service` / `ResumeMain`),
+///   settles transport + `HostRegistry`, removes `key` from `Control::services`
+///   / `pending_acquires`, and retires its host record and transport receipt (N1).
+pub(super) fn abort_pending_owner_resume(
+    context: &mut super::super::Context,
+    baton: &TurnRight,
+    resume: HostResume,
+) {
+    let (key, terminal) = match resume {
+        HostResume::Refused { key, .. } | HostResume::NestedMainJob { key } => (key, None),
+        HostResume::Actor(key) => {
+            let existing_terminal = context.with_green_runtime(|runtime| {
+                runtime.parked.borrow_mut().services.take_terminal(key).ok()
+            });
+            let terminal = if let Some(terminal) = existing_terminal {
+                Some(terminal)
+            } else {
+                // Unfinished main-local host call (N1): extract linear authority
+                // from main's pump (`pending` / `ready`), `owner_continuations`,
+                // or `suppress_before_transfer`.
+                let from_pump = context
+                    .green_seat()
+                    .and_then(|seat| seat.receiver_mut())
+                    .and_then(|receiver| receiver.abort_local_native_request(key));
+                let active_authority = if let Some(pair) = from_pump {
+                    Some(pair)
+                } else {
+                    context.with_green_runtime(|runtime| {
+                        runtime
+                            .parked
+                            .borrow_mut()
+                            .services
+                            .take_owner_continuation(key)
+                            .ok()
+                            .map(|saved| (saved.slice, saved.ticket))
+                    })
+                };
+                if let Some((slice, ticket)) = active_authority {
+                    let (settled, terminal, control) = context.with_green_runtime(|runtime| {
+                        let mut parked = runtime.parked.borrow_mut();
+                        let terminal = parked.services.settle_aborted_local_actor(key, ticket).ok();
+                        let settled = parked.hosts().settle_aborted_local(key).ok();
+                        (settled, terminal, std::sync::Arc::clone(&runtime.control))
+                    });
+                    if let Some(settled) = settled {
+                        control.abort_local_native_service(slice, settled, baton);
+                    }
+                    terminal
+                } else {
+                    let (slice, settled, terminal, control) =
+                        context.with_green_runtime(|runtime| {
+                            let mut parked = runtime.parked.borrow_mut();
+                            let slice = parked.services.suppress_before_transfer(key).ok();
+                            let terminal = parked.services.take_terminal(key).ok();
+                            let settled = parked.hosts().settle_aborted_local(key).ok();
+                            (
+                                slice,
+                                settled,
+                                terminal,
+                                std::sync::Arc::clone(&runtime.control),
+                            )
+                        });
+                    if let (Some(slice), Some(settled)) = (slice, settled) {
+                        control.abort_local_native_service(slice, settled, baton);
+                    }
+                    terminal
+                }
+            };
+            (key, terminal)
+        }
+    };
+
+    let allow_finish = context.prepare_parked_root_retirement().is_ok();
+    let Ok(restored) = RestoredHostOwner::after_restore(context, baton) else {
+        tracing::error!("abort_pending_owner_resume could not construct RestoredHostOwner");
+        return;
+    };
+    let roots = restored.with_parked(|parked, owner| {
+        let ack = match parked.hosts().acknowledge(owner, key) {
+            Ok(ack) => ack,
+            Err(error) => {
+                tracing::error!(%error, "abort_pending_owner_resume failed to acknowledge host record");
+                return None;
+            }
+        };
+        match parked.retire_aborted_host_record(ack, allow_finish) {
+            Ok(roots) => Some(roots),
+            Err(blocked) => {
+                let (_ack, error) = blocked.into_parts();
+                tracing::error!(%error, "abort_pending_owner_resume failed to retire host record");
+                None
+            }
+        }
+    });
+    if let (Some(roots), Some(terminal)) = (roots, terminal) {
+        restored.with_parked(|parked, _| {
+            if let Err(refusal) = parked.services.retire(roots, terminal) {
+                tracing::error!(error = %refusal.error, "abort_pending_owner_resume transport retire rejected");
+            }
+        });
+    }
 }
 
 static_assertions::assert_not_impl_any!(SettledHostCall: Send, Sync, Clone, Copy);

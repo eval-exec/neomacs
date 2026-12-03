@@ -5,6 +5,31 @@
 //! wakes main via `Wake::MainJob`, restores main's owner (`&mut Context`) in
 //! `green_park_impl`, runs one fixed closed-enum handler, settles the worker,
 //! and re-parks main for its original wait without consuming it.
+//!
+//! ## Step 2 Design Decision (N6): Nesting Inside Main's Own Host Calls
+//!
+//! A worker's `MainJob` is permitted to run while main has an in-flight
+//! main-local `NativeHost` service in any non-stack-pinning phase
+//! (`PendingNative`, pump `RealWait`, `Continuing`, `Resuming`). Refusing
+//! `MainJob` during main's own `Continuing` owner step would reintroduce F2
+//! deadlocks (main's owner step joining a worker requesting a `MainJob`), and
+//! refusing during main's own `PendingNative` / pump `RealWait` would starve
+//! workers behind slow external host waits (F3).
+//!
+//! Safety invariants under this policy:
+//! - Normal return: `choose_native_metadata`'s `local_native` guard keeps main
+//!   in the pump until its local host call completes, and `pick_service`
+//!   prioritizes `Pump` before `Resume`.
+//! - Abort paths (N1/N2): `abort_pending_owner_resume` cancels and cleans up
+//!   any unfinished main-local `HostResume::Actor` (dropping its pending pump
+//!   receiver so a late `producer.complete(...)` reports `ReceiverClosed` after
+//!   a harmless `wake.notify()` re-check, settling transport + `HostRegistry`,
+//!   and removing its `Control::services` entry) and retires/retains `Refused`
+//!   records even when `prepare_parked_root_retirement()` is blocked.
+//! - Dynamic extent (F9): `run_within_main_job_guard` binds `inhibit-quit = t`
+//!   and refuses reentrant parks; every concrete Step 2+ `MainJob` handler must
+//!   save/restore any ambient Lisp state it mutates (`current-buffer`,
+//!   `match-data`, etc.).
 
 use super::Context;
 use crate::host_effect::contracts::HostRequestKey;
@@ -172,6 +197,11 @@ fn perform_test_probe(
                 .register_main_job_result(foreign_key, &[Value::T])
                 .is_err();
             MainJobTestReply::ForeignKeyRegistrationProbed { foreign_refused }
+        }
+        MainJobTestProbe::FailRepark => {
+            #[cfg(test)]
+            ctx.pin_main_repark_failure_for_test();
+            MainJobTestReply::ReparkPinned
         }
     }
 }

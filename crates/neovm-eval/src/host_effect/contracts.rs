@@ -929,6 +929,9 @@ pub enum MainJobTestProbe {
     /// Attempt `Context::register_main_job_result` against another owner's live
     /// `Published` host record key while this `MainJob` is active (F7).
     ProbeForeignKeyRegistration { foreign_key: HostRequestKey },
+    /// Pin main's `ReturnMainJob` re-park (`finish_retained_parked_roots`) so
+    /// `green_park_impl` hits `abort_main_job_repark!` cleanly (F6 / N1).
+    FailRepark,
 }
 
 /// Closed reply to a [`MainJobRequest`] (S3b.3).
@@ -975,6 +978,7 @@ pub enum MainJobTestReply {
     ForeignKeyRegistrationProbed {
         foreign_refused: bool,
     },
+    ReparkPinned,
 }
 
 /// Small closed native-owned vocabulary, without a generic Send escape hatch.

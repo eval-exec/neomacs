@@ -257,6 +257,17 @@ impl<R: PendingReservation> NativePendingCalls<R> {
         }
     }
 
+    /// Remove an aborted pending operation immediately, signalling cancellation
+    /// and dropping its completion receiver so a later `producer.complete(...)`
+    /// observes `NativePublication::ReceiverClosed` (after its harmless
+    /// `wake.notify()`, which only causes a re-check with no pending entry).
+    pub(crate) fn remove(&mut self, key: HostRequestKey) -> Option<R> {
+        let mut entry = self.entries.remove(&key)?;
+        let _ = entry.operation.request_cancel(CancelReason::SessionClosing);
+        drop(entry.operation);
+        Some(entry.reservation)
+    }
+
     pub(crate) fn expire_deadlines(
         &mut self,
         now: Instant,

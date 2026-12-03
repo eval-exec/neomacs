@@ -2948,6 +2948,50 @@ impl Control {
         self.notify_select();
     }
 
+    /// N1 abort seam: remove an aborted unfinished main-local `NativeHost`
+    /// service (`PendingNative`, pump `RealWait`, `Continuing`, `Resuming`, or
+    /// `Reserved`) when main exits `green_park_impl` via an abort arm while a
+    /// nested `MainJob` was draining inside main's local host-call park.
+    pub(super) fn abort_local_native_service(
+        &self,
+        slice: ReservedServiceSlice,
+        settled: SettledHostCall,
+        baton: &TurnRight,
+    ) {
+        let mut state = self.state();
+        let valid = baton.held_here()
+            && state.main_os_thread == Some(std::thread::current().id())
+            && slice.requester == ThreadKey::Main
+            && settled.key() == slice.key
+            && settled.owner() == ThreadKey::Main
+            && state.services.get(&slice.key).is_some_and(|metadata| {
+                metadata.kind == ServiceKind::NativeHost && metadata.requester == ThreadKey::Main
+            });
+        if !valid {
+            tracing::error!("abort_local_native_service invariant failed");
+            std::process::abort();
+        }
+        state.services.remove(&slice.key);
+        state.pending_services.retain(|key| *key != slice.key);
+        let has_other_native_host = state
+            .services
+            .values()
+            .any(|metadata| metadata.kind == ServiceKind::NativeHost);
+        state.pending_acquires.retain(|acquire| match acquire {
+            NativeAcquire::Service(key) => *key != slice.key,
+            NativeAcquire::Pump => has_other_native_host,
+        });
+        Self::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
+        state.ready.discard(ThreadKey::Main);
+        state
+            .physical
+            .insert(ThreadKey::Main, OwnerLocation::Running);
+        Self::check_invariants(&state);
+        drop(state);
+        self.metadata_changed.notify_all();
+        self.notify_select();
+    }
+
     pub(crate) fn is_closing(&self) -> bool {
         self.state().closing
     }
@@ -4745,6 +4789,17 @@ impl Control {
     /// can safely restore, run the `MainJob`, and return — closing both
     /// cross-thread owner-step cycles (F2) and pending-op starvation (F3) as
     /// one class.
+    ///
+    /// N6 design decision: nesting a worker's `MainJob` inside main's own
+    /// non-stack-pinning `NativeHost` call (`PendingNative`, pump `RealWait`,
+    /// `Continuing`, `Resuming`) is explicitly intended. Refusing `MainJob`
+    /// during main's own `Continuing` owner step would reintroduce F2 deadlock
+    /// (main's owner step joining a worker requesting a `MainJob`), and
+    /// refusing during main's own `PendingNative`/pump `RealWait` would starve
+    /// workers behind slow external host waits (F3). Normal completion is
+    /// protected by `choose_native_metadata`'s `local_native` guard and
+    /// `pick_service` ordering (`Pump` before `Resume`); abort paths cancel
+    /// any unfinished local call via `abort_pending_owner_resume` (N1).
     fn main_job_dispatch_eligible(state: &ControlState) -> bool {
         !state.services.values().any(|metadata| match metadata.kind {
             ServiceKind::NativeHost => matches!(
@@ -10028,5 +10083,141 @@ mod tests {
             runtime.carried_holder.set(prev_holder);
         });
         let (_restored, _handle, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// N5 / F4 regression: both `return_from_local_service` and
+    /// `finish_native_release` MUST re-announce (`metadata_changed.notify_all` /
+    /// `notify_select`) when a `Reserved` `MainJob` is queued and dispatch-eligible.
+    #[test]
+    fn s3b3_f4_return_from_local_service_and_finish_native_release_notify_queued_main_job() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        use crate::host_effect::contracts::{HostRequestGeneration, HostRequestId, HostSessionId};
+
+        // Part 1: `return_from_local_service` with a queued Reserved MainJob wakes
+        // a thread waiting on `control.metadata_changed`.
+        {
+            let mut owner = Context::new_with_threading(
+                ThreadingMode::Green,
+                crate::test_utils::unit_runtime(),
+            );
+            let baton = TurnRight::from(owner.start_green_runtime().unwrap());
+            let control =
+                owner.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+            let _main_rx = control.register_main();
+            let worker = ThreadKey::Worker(NonZeroU64::new(51).unwrap());
+            let _worker_rx = control.register_worker(worker);
+
+            let local_key = HostRequestKey::from_owner_identity(
+                HostSessionId::from_owner_id(NonZeroU64::new(1).unwrap()),
+                HostRequestId::from_owner_id(NonZeroU64::new(1).unwrap()),
+                HostRequestGeneration::from_owner_id(NonZeroU64::new(1).unwrap()),
+            );
+            let job_key = HostRequestKey::from_owner_identity(
+                HostSessionId::from_owner_id(NonZeroU64::new(1).unwrap()),
+                HostRequestId::from_owner_id(NonZeroU64::new(2).unwrap()),
+                HostRequestGeneration::from_owner_id(NonZeroU64::new(1).unwrap()),
+            );
+            {
+                let mut state = control.state();
+                state
+                    .physical
+                    .insert(ThreadKey::Main, OwnerLocation::Serving(local_key));
+                state.services.insert(
+                    local_key,
+                    ServiceMetadata {
+                        requester: ThreadKey::Main,
+                        kind: ServiceKind::NativeHost,
+                        phase: ServicePhase::Serving,
+                    },
+                );
+                state.waits.insert(worker, Wait::HostRequest(job_key));
+                state.services.insert(
+                    job_key,
+                    ServiceMetadata {
+                        requester: worker,
+                        kind: ServiceKind::MainJob,
+                        phase: ServicePhase::Reserved,
+                    },
+                );
+                state.pending_services.push_back(job_key);
+            }
+
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<()>(1);
+            let ctrl_wait = Arc::clone(&control);
+            let waiter = std::thread::spawn(move || {
+                let state = ctrl_wait.state();
+                ready_tx.send(()).expect("waiter holds Control.state lock");
+                let (_guard, wait_res) = ctrl_wait
+                    .metadata_changed
+                    .wait_timeout(state, Duration::from_secs(3))
+                    .unwrap_or_else(PoisonError::into_inner);
+                !wait_res.timed_out()
+            });
+            ready_rx.recv().expect("waiter armed on metadata_changed");
+
+            let local_slice = continuation_slice(local_key, ThreadKey::Main);
+            let ret = control
+                .return_from_local_service(local_slice, baton)
+                .expect("return_from_local_service succeeds");
+            assert!(matches!(ret, ServiceReturn::ResumeMain(_)));
+            assert!(
+                waiter.join().expect("waiter joined"),
+                "return_from_local_service must notify metadata_changed when a MainJob is queued"
+            );
+        }
+
+        // Part 2: `finish_native_release` with a queued Reserved MainJob wakes
+        // a thread waiting on `control.metadata_changed` (via `notify_select`).
+        {
+            let mut owner = Context::new_with_threading(
+                ThreadingMode::Green,
+                crate::test_utils::unit_runtime(),
+            );
+            let baton = TurnRight::from(owner.start_green_runtime().unwrap());
+            let control =
+                owner.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+            let _main_rx = control.register_main();
+            let worker = ThreadKey::Worker(NonZeroU64::new(52).unwrap());
+            let _worker_rx = control.register_worker(worker);
+
+            let job_key = host_key();
+            {
+                let mut state = control.state();
+                state
+                    .physical
+                    .insert(ThreadKey::Main, OwnerLocation::NativeReleased);
+                Control::set_wait(&mut state, ThreadKey::Main, Wait::HostRequest(job_key));
+                state.waits.insert(worker, Wait::HostRequest(job_key));
+                state.services.insert(
+                    job_key,
+                    ServiceMetadata {
+                        requester: worker,
+                        kind: ServiceKind::MainJob,
+                        phase: ServicePhase::Reserved,
+                    },
+                );
+                state.pending_services.push_back(job_key);
+            }
+
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<()>(1);
+            let ctrl_wait = Arc::clone(&control);
+            let waiter = std::thread::spawn(move || {
+                let state = ctrl_wait.state();
+                ready_tx.send(()).expect("waiter holds Control.state lock");
+                let (_guard, wait_res) = ctrl_wait
+                    .metadata_changed
+                    .wait_timeout(state, Duration::from_secs(3))
+                    .unwrap_or_else(PoisonError::into_inner);
+                !wait_res.timed_out()
+            });
+            ready_rx.recv().expect("waiter armed on metadata_changed");
+
+            let state = control.state();
+            let _released = control.finish_native_release(state, baton, || {});
+            assert!(
+                waiter.join().expect("waiter joined"),
+                "finish_native_release must notify_select/metadata_changed when a MainJob is queued"
+            );
+        }
     }
 }

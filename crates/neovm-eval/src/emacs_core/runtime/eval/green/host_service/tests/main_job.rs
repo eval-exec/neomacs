@@ -372,6 +372,21 @@ fn subr_main_job_pending_count(ctx: &mut Context) -> EvalResult {
     Ok(Value::fixnum(count))
 }
 
+fn subr_main_job_fail_repark(ctx: &mut Context) -> EvalResult {
+    ctx.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::FailRepark),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::ReparkPinned) => Ok(Value::T),
+            _ => unreachable!(),
+        },
+    )
+}
+
+fn subr_main_job_set_pin_retire_preflight(_ctx: &mut Context, arg: Value) -> EvalResult {
+    Context::set_pin_retire_preflight_for_test(arg.is_truthy());
+    Ok(Value::T)
+}
+
 fn subr_main_job_try_register_pending_foreign(ctx: &mut Context) -> EvalResult {
     let foreign_key = ctx.with_green_runtime(|runtime| {
         runtime
@@ -470,6 +485,19 @@ fn hosted() -> Context {
         crate::emacs_core::subr::SubrSpec::fixed0(
             "main-job-try-register-pending-foreign",
             subr_main_job_try_register_pending_foreign,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-fail-repark",
+            subr_main_job_fail_repark
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "main-job-set-pin-retire-preflight",
+            subr_main_job_set_pin_retire_preflight,
+            crate::emacs_core::subr::FixedMin1::One,
         )
     ));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(
@@ -1066,10 +1094,17 @@ fn f1_main_job_body_runs_gc_under_open_parallel_era() {
     assert_eq!(
         eval(
             &mut ctx,
-            "(let ((w (make-thread (lambda () (main-job-probe-era-gc)))))
-               (thread-join w))"
+            "(let ((main-live (concat \"main-era-gc-\" (number-to-string 12345))))
+               (let ((w (make-thread
+                         (lambda ()
+                           (let ((worker-live (concat \"worker-era-gc-\" (number-to-string 67890))))
+                             (list (main-job-probe-era-gc) worker-live))))))
+                 (let ((res (thread-join w)))
+                   (list (car res)
+                         (equal (car (cdr res)) \"worker-era-gc-67890\")
+                         (equal main-live \"main-era-gc-12345\")))))"
         ),
-        "(t t t)"
+        "((t t t) t t)"
     );
 }
 
@@ -1642,6 +1677,254 @@ fn d1_continuing_worker_requesting_main_job_with_runnable_peer_refuses_without_d
             runtime.parked.borrow().host_record_count_for_test(),
             0,
             "refused nested MainJob must leave zero host records"
+        );
+    });
+}
+
+/// N5 / F6 regression: when `green_park_impl`'s `ParkDispatch::ReturnMainJob`
+/// re-park fails in `finish_retained_parked_roots`, `abort_main_job_repark!`
+/// returns a Lisp error cleanly (never aborting the process), settles the
+/// `MainJob` reservation in `Control`, restores `Main` to `Running`, and
+/// allows main to join the worker cleanly with zero leaked host records.
+#[test]
+fn f6_abort_main_job_repark_returns_lisp_error_and_settles_worker() {
+    let _watchdog = Watchdog::arm("S3b.3 F6 abort_main_job_repark!");
+    let mut ctx = hosted();
+
+    let caught = eval(
+        &mut ctx,
+        "(progn
+           (setq neovm--f6-worker (make-thread (lambda () (main-job-fail-repark))))
+           (condition-case err
+               (thread-join neovm--f6-worker)
+             (error (list 'main-err (car err)))))",
+    );
+    assert_eq!(caught, "(main-err error)");
+
+    Context::release_pinned_main_repark_reader_for_test();
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "abort_main_job_repark! must remove MainJob from Control::services"
+        );
+        assert!(
+            runtime.control.main_is_running_for_test(),
+            "Main must be restored to OwnerLocation::Running after abort_main_job_repark!"
+        );
+    });
+    assert_eq!(eval(&mut ctx, "(thread-join neovm--f6-worker)"), "t");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "F6 abort_main_job_repark! must leave zero leaked host records"
+        );
+    });
+}
+
+/// N1 RED-first regression: main is inside an UNFINISHED main-local
+/// `Fixture-Pending` `NativeHost` call (`host_resume = Some(HostResume::Actor(local))`,
+/// `PendingNative` / `RealWait`). A worker's `MainJob` dispatches inside main's
+/// host-call park and hits `abort_main_job_repark!`.
+///
+/// The abort path MUST cancel the unfinished local host call cleanly:
+/// - `host_record_count == 0` (no leaked `Published` host record)
+/// - `active_service_count == 0` (no leaked `Control::services` entry)
+/// - late `producer.complete(...)` observes `NativePublication::ReceiverClosed`
+/// - main's next unrelated park (`(thread-join peer)`) is NOT falsely resumed
+///   by `return_from_local_service` and observes `peer`'s real return value.
+#[test]
+fn n1_abort_main_job_repark_cancels_unfinished_main_local_pending_host_call() {
+    use crate::host_effect::contracts::ReadDeadline;
+    use crate::host_effect::native_pending::{self, NativePublication};
+
+    let _watchdog = Watchdog::arm("S3b.3 N1 abort unfinished main-local PendingNative host call");
+    let mut ctx = hosted();
+
+    let (pub_tx, pub_rx) = mpsc::sync_channel(1);
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_semantic_fixture_driver(Box::new(move |event, route| match event {
+                FixtureSemanticEvent::Start { key, .. } => {
+                    let (operation, producer) =
+                        native_pending::pair(key, ReadDeadline::Unbounded, route);
+                    pub_tx.send(producer).expect("send local pending producer");
+                    NativeAdapterStep::Pending(operation)
+                }
+                FixtureSemanticEvent::Native { outcome, .. } => {
+                    NativeAdapterStep::Complete(outcome)
+                }
+                FixtureSemanticEvent::Owner { .. } => unreachable!(),
+            }));
+    });
+
+    // Main spawns worker `w` (which submits `main-job-fail-repark`), then main
+    // invokes its own `Fixture-Pending` local host call `(main-job-native-probe)`.
+    // Pump enters `PendingNative`, releases to `w`, `w` submits `FailRepark`,
+    // `choose_native_metadata` dispatches `w`'s MainJob inside main's host-call
+    // park (`host_resume = Some(Actor(local))`), and `ReturnMainJob` hits
+    // `abort_main_job_repark!`.
+    let caught = eval(
+        &mut ctx,
+        "(progn
+           (setq neovm--n1-worker (make-thread (lambda () (main-job-fail-repark))))
+           (condition-case err
+               (main-job-native-probe)
+             (error (list 'main-err (car err)))))",
+    );
+    assert_eq!(caught, "(main-err error)");
+
+    Context::release_pinned_main_repark_reader_for_test();
+    let producer = pub_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("main local host call entered PendingNative");
+
+    // 1. Zero leaked `Control::services` entries and zero leaked `HostRegistry`
+    //    records immediately after unwinding out of `green_park_impl`.
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "N1: unfinished main-local PendingNative service must be removed from Control::services on abort"
+        );
+        assert!(
+            runtime.control.main_is_running_for_test(),
+            "N1: Main must be OwnerLocation::Running after abort"
+        );
+    });
+    // Drain the worker first so its own settled MainJob record is retired too.
+    assert_eq!(eval(&mut ctx, "(thread-join neovm--n1-worker)"), "t");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "N1: aborted unfinished main-local host call must not leak a Published HostRegistry record"
+        );
+    });
+
+    // 2. Late external completion of the cancelled local PendingNative op must
+    //    see `ReceiverClosed` (the pump dropped its pending receiver).
+    assert!(
+        matches!(
+            producer.complete(NativeOutcome::Reply(NativeReply::Returned(
+                OwnedNativeData::SelectionReply(SelectionHostReply::Clipboard(None)),
+            ))),
+            NativePublication::ReceiverClosed { .. }
+        ),
+        "N1: late producer completion for aborted main-local PendingNative op must see ReceiverClosed"
+    );
+
+    // 3. Main's next unrelated park (`thread-join` on a yielding peer) must NOT
+    //    be spuriously resumed by the pump and must return the peer's value.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((peer (make-thread (lambda () (thread-yield) (thread-yield) 'peer-ok))))
+               (thread-join peer))"
+        ),
+        "peer-ok"
+    );
+}
+
+/// N2 RED-first regression: when `retire_parked_roots` fails inside
+/// `prepare_parked_root_retirement()` right as main's refused main-local host
+/// call (`HostResume::Refused`) is intercepted by a queued `MainJob`, the
+/// retirement failure arm MUST still acknowledge and retire the refused
+/// main-local host record so `host_record_count_for_test() == 0` (the old
+/// `finish_owner_reply` failed early at `prepare_parked_root_retirement()?`
+/// before calling `acknowledge`, leaking the `Refused` record).
+#[test]
+fn n2_retirement_failure_acknowledges_intercepted_refused_main_local_call() {
+    let _watchdog =
+        Watchdog::arm("S3b.3 N2 retirement failure acknowledges intercepted Refused call");
+    let mut ctx = hosted();
+
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx
+            .recv()
+            .expect("main local host call entered");
+        while control.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    // Main runs modal local wait so `w` parks with its MainJob Reserved. Then
+    // main pins `prepare_parked_root_retirement()` and calls `(main-job-set-flag 62)`
+    // (refused -> `HostResume::Refused`), which is intercepted by `w`'s queued
+    // MainJob and hits `retire_parked_roots` failure in `prepare_parked_root_retirement()`.
+    let result = eval(
+        &mut ctx,
+        "(progn
+           (setq neovm--n2-worker
+                 (make-thread (lambda ()
+                                (condition-case err
+                                    (main-job-set-flag 65)
+                                  (error (list 'worker-err (car err)))))))
+           (main-job-native-probe)
+           (let ((pending-before (main-job-pending-count)))
+             (main-job-set-pin-retire-preflight t)
+             (let ((caught (condition-case err
+                               (main-job-set-flag 66)
+                             (error (list 'main-err (car err))))))
+               (main-job-set-pin-retire-preflight nil)
+               (list pending-before caught neovm--main-job-run-count))))",
+    );
+    releaser.join().expect("releaser joined");
+
+    assert_eq!(result, "(1 (main-err error) 0)");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "N2: aborted MainJob must be removed from Control::services"
+        );
+        assert!(
+            runtime.control.main_is_running_for_test(),
+            "N2: Main must be OwnerLocation::Running after retirement abort"
+        );
+        assert!(
+            runtime.parked.borrow().has_retained(),
+            "N2: blocked-preflight retirement must retain the refused host call's lease until next safe drain"
+        );
+    });
+    assert_eq!(
+        eval(&mut ctx, "(thread-join neovm--n2-worker)"),
+        "(worker-err error)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "N2: intercepted Refused main-local host record must be acknowledged and retired even when prepare_parked_root_retirement() fails"
+        );
+        assert!(
+            !runtime.parked.borrow().has_retained(),
+            "N2: retained lease must be drained once main parks cleanly in thread-join"
         );
     });
 }

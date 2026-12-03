@@ -205,6 +205,12 @@ impl OwnerSteps {
         }
         self.interruption
     }
+
+    /// N1 abort seam: clear any in-flight owner-step state when main aborts
+    /// its own unfinished main-local host call out of `green_park_impl`.
+    pub(crate) fn abort_for_owner_cleanup(&mut self) {
+        self.state = OwnerStepState::Idle;
+    }
 }
 
 /// Registration/read authority for an already-admitted continuation during

@@ -30,6 +30,15 @@ use std::time::{Duration, Instant};
 #[doc(hidden)]
 pub use crate::host_effect::wake::SelectTurn;
 
+#[cfg(test)]
+static REPARK_PINNED_READER_FOR_TEST: std::sync::Mutex<
+    Option<neovm_value::tagged::transport::HeldRootBatchReaderForTest>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+static PIN_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A selection request's terminal, decoded on the requesting owner.
 enum SelectionTerminal {
     Reply(SelectionReply),
@@ -489,6 +498,10 @@ impl GreenSeat {
             .as_mut()
             .ok_or(host_service::HostRootError::OwnerNotParked)
     }
+
+    pub(super) fn receiver_mut(&mut self) -> Option<&mut OwnerReceive> {
+        self.receiver.as_mut()
+    }
 }
 
 // Wake envelopes change only the cold channel payload, never the owner slot.
@@ -647,6 +660,60 @@ impl Context {
                 .register_main_job_result(baton, &self.tagged_heap, key, roots)
                 .map_err(|error| error.to_string())
         }
+    }
+
+    /// Test-only helper for S3b.3 F6/N1: publish a detached-reader-pinned empty
+    /// `RootBatchLease` for `ThreadKey::Main` while main is running a `MainJob`
+    /// body, so the subsequent `ParkDispatch::ReturnMainJob` loop iteration's
+    /// `finish_retained_parked_roots(Main)` fails in `finish_restored_publication`
+    /// (while `prepare_parked_root_retirement()` succeeds!) and executes
+    /// `abort_main_job_repark!`.
+    #[cfg(test)]
+    pub(crate) fn pin_main_repark_failure_for_test(&mut self) {
+        let baton = self
+            .green_seat()
+            .expect("restored main is seated")
+            .baton
+            .take()
+            .expect("restored main holds the Baton");
+        let prepared = baton
+            .prepare_parked_batch(&self.tagged_heap, 0)
+            .expect("prepare empty parked batch for test");
+        // SAFETY: empty root slice under the Baton; no GC or handoff occurs.
+        let lease = unsafe { prepared.finalize(&[]) }
+            .expect("finalize empty parked batch")
+            .publish_finalized_root_batch()
+            .expect("publish empty parked batch");
+        self.green_seat().expect("restored main is seated").baton = Some(baton);
+        let reader = lease
+            .admit_detached_reader_for_test(&self.tagged_heap)
+            .expect("admit detached test reader on pinned Main lease");
+        *REPARK_PINNED_READER_FOR_TEST.lock().unwrap() = Some(reader);
+        self.with_green_runtime(|runtime| {
+            let prev = runtime.parked.borrow_mut().insert(
+                ThreadKey::Main,
+                lease,
+                host_service::ParkedNativeJitState::OutsideNative,
+            );
+            assert!(
+                prev.is_none(),
+                "Main parked slot must be empty during MainJob"
+            );
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_pinned_main_repark_reader_for_test() {
+        if let Some(reader) = REPARK_PINNED_READER_FOR_TEST.lock().unwrap().take() {
+            reader
+                .finish()
+                .expect("finish detached test reader from pin_main_repark_failure_for_test");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pin_retire_preflight_for_test(pinned: bool) {
+        PIN_RETIRE_PREFLIGHT_FOR_TEST.store(pinned, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Test-only helper for S3b.3 D8: exercise `ActiveWorldSeat::from_active_green_seat`
@@ -1466,8 +1533,7 @@ impl Context {
                         .expect("restored main holds the Baton");
                     control.abort_serving_main_job($slice, &baton);
                     if let Some(resume) = host_resume.take() {
-                        let _ =
-                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                        host_service::abort_pending_owner_resume(self, &baton, resume);
                     }
                     self.green_seat()
                         .expect("restored main holds the Baton")
@@ -1871,9 +1937,8 @@ impl Context {
                         job_key,
                         host_service::MainJobAbortReason::SessionClosing,
                     );
-                    // F5: acknowledge any pending local host_resume (e.g. a
-                    // refused main-local host call that was intercepted by this
-                    // MainJob) before returning shutdown.
+                    // F5 / N1 / N2: clean up any pending local host_resume
+                    // (terminal Refused or unfinished Actor) before shutdown.
                     if let Some(resume) = host_resume.take() {
                         let baton = self
                             .green_seat()
@@ -1881,8 +1946,7 @@ impl Context {
                             .baton
                             .take()
                             .expect("restored owner holds the Baton");
-                        let _ =
-                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                        host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
                             .baton = Some(baton);
@@ -1904,8 +1968,7 @@ impl Context {
                             .baton
                             .take()
                             .expect("restored owner holds the Baton");
-                        let _ =
-                            host_service::finish_owner_reply(self, &baton, resume, |_, _| Ok(()));
+                        host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
                             .baton = Some(baton);
@@ -2615,6 +2678,15 @@ impl Context {
     /// sweep: marking has finished, and sweep never reads root tables. Keep
     /// every other collector state on the complete drain and validation path.
     pub(crate) fn prepare_parked_root_retirement(&mut self) -> Result<(), Flow> {
+        #[cfg(test)]
+        if PIN_RETIRE_PREFLIGHT_FOR_TEST.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(signal(
+                "error",
+                vec![Value::string(
+                    "Cannot retire parked roots: test preflight pinned",
+                )],
+            ));
+        }
         // switch_refusal prevents any owner from parking a synchronous driver
         // extent. Defend that proof here too, before retirement or a drain.
         if self.gc_driver_active {

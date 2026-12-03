@@ -455,6 +455,38 @@ impl ServiceRuntime {
         observations
     }
 
+    pub(crate) fn settle_aborted_local_actor(
+        &mut self,
+        key: HostRequestKey,
+        ticket: DispatchTicket,
+    ) -> Result<HostTerminal, HostRootError> {
+        let Self::Open(session) = self else {
+            return Err(HostRootError::UnknownRequest);
+        };
+        match session
+            .transport
+            .complete(ticket.settle(NativeOutcome::HostClosed))
+        {
+            CompletionDisposition::Settled(_) => {}
+            CompletionDisposition::Rejected { .. } => return Err(HostRootError::WrongStage),
+        }
+        if let Some(terminal) = session.deferred_terminals.remove(&key) {
+            return Ok(terminal);
+        }
+        match session.transport.take_terminal(key) {
+            TerminalRead::Ready {
+                receipt,
+                settlement,
+            } => Ok(HostTerminal {
+                key,
+                receipt,
+                settlement,
+            }),
+            TerminalRead::Pending | TerminalRead::AlreadyObserved => Err(HostRootError::WrongStage),
+            TerminalRead::UnknownRequest => Err(HostRootError::UnknownRequest),
+        }
+    }
+
     pub(crate) fn take_terminal(
         &mut self,
         key: HostRequestKey,

@@ -441,6 +441,27 @@ impl MainNativePump {
         }
     }
 
+    /// N1 abort seam: remove an unfinished main-local host call from `pending`
+    /// or `ready` (dropping its `PendingNativeOperation` receiver so a late
+    /// `producer.complete(...)` sees `ReceiverClosed` after its harmless
+    /// `wake.notify()` re-check) and clear any retained `owner_attempts` entry,
+    /// returning its linear `(slice, ticket)` authority.
+    pub(crate) fn abort_local_request(
+        &mut self,
+        key: HostRequestKey,
+    ) -> Option<(ReservedServiceSlice, DispatchTicket)> {
+        self.owner_attempts.remove(&key);
+        if let Some(reservation) = self.pending.remove(key) {
+            return Some((reservation.slice, reservation.ticket));
+        }
+        if let Some(idx) = self.ready.iter().position(|ready| ready.key() == key) {
+            let ready = self.ready.remove(idx)?;
+            let (_key, _outcome, reservation) = ready.into_parts();
+            return Some((reservation.slice, reservation.ticket));
+        }
+        None
+    }
+
     pub(crate) fn close_admission(&mut self, baton: &TurnRight) {
         if self.lifecycle == PumpLifecycle::CloseRequested {
             let runtime = baton.green_runtime();
@@ -1201,6 +1222,18 @@ impl OwnerReceive {
         match &self.state {
             ReceiveState::Main { pump, .. } => pump.drain_progress(),
             ReceiveState::Worker(_) => MainNativeDrain::Drained,
+        }
+    }
+
+    /// N1 abort seam: extract an unfinished main-local host call from main's
+    /// pump (`pending` / `ready` / `owner_attempts`).
+    pub(crate) fn abort_local_native_request(
+        &mut self,
+        key: HostRequestKey,
+    ) -> Option<(ReservedServiceSlice, DispatchTicket)> {
+        match &mut self.state {
+            ReceiveState::Main { pump, .. } => pump.abort_local_request(key),
+            ReceiveState::Worker(_) => None,
         }
     }
 }
