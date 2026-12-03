@@ -291,6 +291,11 @@ impl<'owner, 'era> ResumeGcImage<'owner, 'era> {
         if completion.is_ok() {
             state.phase = EntryPhase::Running;
             self.owner.protocol.stopped = false;
+            // Clear `POLL_STOP_REQUESTED` while holding both `gate` and
+            // `entry.state` BEFORE `finish_debt` opens `Phase::Idle` so a
+            // subsequent epoch's `request()` can never be overwritten by a
+            // late clear.
+            self.owner.entry.clear_stop_requested();
             #[cfg(any(test, feature = "test-support"))]
             a8_probes::mark(
                 a8_probes::OWNER_RUNNING,
@@ -304,7 +309,7 @@ impl<'owner, 'era> ResumeGcImage<'owner, 'era> {
             // The payload is now resident in the owner. Never return it to a
             // publication shell or let a new request activate after failure.
             gate.rendezvous.poison();
-            registry.poison();
+            registry.poison_with_gate(&gate);
         }
         registry.park.wake.notify_all();
         completion

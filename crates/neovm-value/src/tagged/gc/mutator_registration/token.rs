@@ -302,6 +302,30 @@ impl<'era> Mutator<'era> {
         Arc::clone(&self.entry)
     }
 
+    /// Read-only raw pointer to this owner's cacheline-isolated safepoint poll
+    /// word (`*const u64`, never `&AtomicU64`).
+    ///
+    /// # Validity & Ordering
+    /// - Pointee lives inside `Arc<MutatorEntry>`, held alive by `self` for
+    ///   `'era` (or any cloned `Arc<MutatorEntry>`).
+    /// - Rust callers (including the owner-local bytecode interpreter's STOP
+    ///   poll) MUST read via [`Self::poll_word_load`] or
+    ///   `AtomicU64::from_ptr(ptr.cast_mut()).load(Ordering::Acquire)` — never
+    ///   a plain Rust read or `read_volatile`.
+    /// - JIT machine code may plain-load the aligned 64-bit word and branch on
+    ///   nonzero to the synchronizing slow path.
+    #[inline(always)]
+    pub fn poll_word_ptr(&self) -> *const u64 {
+        self.entry.poll_word_ptr()
+    }
+
+    /// Acquire load of this owner's safepoint poll word
+    /// ([`MutatorEntry::POLL_STOP_REQUESTED`]).
+    #[inline(always)]
+    pub fn poll_word_load(&self) -> u64 {
+        self.entry.poll_word_load()
+    }
+
     /// Retain the era's facade-mark exclusion epoch so a parallel owner
     /// parking its serial turn for a keeper collection can publish its
     /// private roots in the heap's transport root table (L6.7c (c)).

@@ -6,10 +6,10 @@ use crate::tagged::transport::PreparedParallelRootBatch;
 
 /// What the engine does after one poll.
 ///
-/// `Continue` did not park: the phase word was admissible, this owner is the
-/// keeper, or a non-admissible phase word (`Phase::DrainingResumes`, a
-/// transient catalog `BLOCKED_BIT`, or a raced `Phase::Idle`) had no active
-/// stop targeting this owner under the canonical gate. `Resumed` is only
+/// `Continue` did not park: this owner's cacheline-isolated per-owner poll word
+/// had [`MutatorEntry::POLL_STOP_REQUESTED`] clear, this owner is the keeper,
+/// or the canonical gate had no active stop targeting this owner (`Phase::Idle`,
+/// `Phase::DrainingResumes`, or `Mode::StartingStopped`). `Resumed` is only
 /// returned after image restore. Parking stays inside the poll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a resumed owner has a restored image; continuing does not"]
@@ -60,11 +60,6 @@ fn classify_poll_target(
             Mode::NativeStopped | Mode::Publishing | Mode::Stopped | Mode::Resuming | Mode::Retired,
         ) => Err(RendezvousError::Busy),
     }
-}
-
-#[inline(always)]
-fn phase_admissible(registry: &super::super::Registry) -> bool {
-    super::super::admission::PhaseLine::admissible(registry.phase.load())
 }
 
 impl<'era> Mutator<'era> {
@@ -209,25 +204,29 @@ impl<'era> Mutator<'era> {
         self.restore_wait(false)
     }
 
-    /// Safepoint poll. The admissible path is one Acquire load of the phase
-    /// word and does not call `roots`, take the gate, or allocate.
+    /// Safepoint poll. The fast path is a single Acquire load of this owner's
+    /// cacheline-isolated per-owner `poll_word` (`POLL_STOP_REQUESTED`) and
+    /// does not touch any shared phase line, call `roots`, take the gate, or
+    /// allocate.
     ///
-    /// When the phase word is not admissible and this owner is not the keeper,
+    /// When `POLL_STOP_REQUESTED` is raised and this owner is not the keeper,
     /// `poll_stopped` checks under the canonical gate (`poll_target_epoch`)
-    /// whether a `Phase::Stopping(epoch)` actually targets this owner. A
-    /// non-targeting word (`Phase::DrainingResumes`, a transient catalog
-    /// `BLOCKED_BIT`, or a raced `Phase::Idle`) returns `Ok(PollOutcome::Continue)`
-    /// without calling `roots`. Otherwise `roots` runs once after the targeting
-    /// epoch is confirmed; `Busy` retries on `acknowledge` reuse that batch,
-    /// and a closure error returns before `acknowledge`.
+    /// whether a `Phase::Stopping(epoch)` actually targets this owner (or the
+    /// era is poisoned). A non-targeting state returns
+    /// `Ok(PollOutcome::Continue)` without calling `roots`. Otherwise `roots`
+    /// runs once after the targeting epoch is confirmed; `Busy` retries on
+    /// `acknowledge` reuse that batch, and a closure error returns before
+    /// `acknowledge`.
     #[inline(never)]
     pub fn poll(
         &mut self,
         roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
     ) -> Result<PollOutcome, RendezvousError> {
-        // Poison and the wrong thread stay on the park line. This load is the
-        // only shared line the fast path touches; the slow path reports them.
-        if phase_admissible(self.registry) {
+        // Per-owner cacheline-isolated poll word: keeper sets
+        // `POLL_STOP_REQUESTED` for frozen entries after `request_epoch` store
+        // (and on every entry on poison); owner clears it under the gate on
+        // resume. The fast path touches no shared cacheline.
+        if !self.entry.stop_requested() {
             return Ok(PollOutcome::Continue);
         }
         self.poll_stopped(roots)
@@ -269,12 +268,10 @@ impl<'era> Mutator<'era> {
         if self.thread == self.registry.keeper_thread {
             return Ok(PollOutcome::Continue);
         }
-        // `!phase_admissible` also fires during `Phase::DrainingResumes`
-        // (after `end_epoch` while a peer is still exiting `restore_wait`) or
-        // a transient catalog `BLOCKED_BIT`. Verify under the gate that a stop
-        // epoch actually targets this owner before building roots or parking:
-        // otherwise a resumed owner polling during `DrainingResumes` would
-        // enter `wait_request()` and deadlock once the era returns to `Idle`.
+        // Verify under the canonical gate that a stop epoch actually targets
+        // this owner before building roots or parking (e.g. a `NativeStopped`
+        // owner retaining `POLL_STOP_REQUESTED` in `Phase::Idle` fails closed
+        // with `Busy`, and a poisoned era reports `Poisoned`).
         let epoch = loop {
             match self.poll_target_epoch()? {
                 PollTarget::Stop(epoch) => break epoch,

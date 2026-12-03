@@ -1882,5 +1882,14 @@ pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
         RootedRendezvousCase::KeeperRoutesABatonGroupHeadAndGrantsItAlone => {
             keeper_routes_a_baton_group_head_and_grants_it_alone_body(rooted_era)
         }
+        RootedRendezvousCase::RequestConcurrentEntryContentionNeverPartiallyActivates => {
+            failure::request_concurrent_entry_contention_never_partially_activates_body(rooted_era)
+        }
+        RootedRendezvousCase::PollWordStopResumePoisonAndRawPtrContract => {
+            failure::poll_word_stop_resume_poison_and_raw_ptr_contract_body(rooted_era)
+        }
+        RootedRendezvousCase::PollWordBehaviorDeltasAndVerifyStoppedFailClosed => {
+            failure::poll_word_behavior_deltas_and_verify_stopped_fail_closed_body(rooted_era)
+        }
     }
 }

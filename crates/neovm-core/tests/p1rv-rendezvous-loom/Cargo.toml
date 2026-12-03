@@ -47,3 +47,7 @@ path = "tests/cons_tails.rs"
 [[test]]
 name = "admission"
 path = "tests/admission.rs"
+
+[[test]]
+name = "poll_word"
+path = "tests/poll_word.rs"

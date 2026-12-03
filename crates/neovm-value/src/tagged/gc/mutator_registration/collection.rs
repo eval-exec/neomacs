@@ -1391,6 +1391,7 @@ mod post_swap_tests {
             young,
             cancelled_start: AtomicBool::new(false),
             admission: AtomicU64::new(AdmissionWord::OUT),
+            poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Published,

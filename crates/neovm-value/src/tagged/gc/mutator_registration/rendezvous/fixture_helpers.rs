@@ -74,6 +74,9 @@ pub enum RootedRendezvousCase {
     KeeperGrantsTheSerialHeadOnlyInsideItsTracedStop,
     KeeperBoundedStopPendsAndKeepsItsEpoch,
     KeeperRoutesABatonGroupHeadAndGrantsItAlone,
+    RequestConcurrentEntryContentionNeverPartiallyActivates,
+    PollWordStopResumePoisonAndRawPtrContract,
+    PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
 }
 
 impl RootedRendezvousCase {
@@ -127,6 +130,9 @@ impl RootedRendezvousCase {
         Self::KeeperGrantsTheSerialHeadOnlyInsideItsTracedStop,
         Self::KeeperBoundedStopPendsAndKeepsItsEpoch,
         Self::KeeperRoutesABatonGroupHeadAndGrantsItAlone,
+        Self::RequestConcurrentEntryContentionNeverPartiallyActivates,
+        Self::PollWordStopResumePoisonAndRawPtrContract,
+        Self::PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
     ];
 }
 

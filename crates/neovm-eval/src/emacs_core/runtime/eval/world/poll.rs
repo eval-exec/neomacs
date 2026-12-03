@@ -1,8 +1,9 @@
 //! Production safepoint polls (E4-DESIGN §5).
 //!
 //! Each name is one call. The batch closure runs only inside [`Mutator::poll`]
-//! after the phase word is not admissible. `poll_region_refill` is the only
-//! one that requests a stop, and only the keeper collects.
+//! after this owner's per-owner poll word has `POLL_STOP_REQUESTED` set and
+//! the canonical gate confirms a targeting stop. `poll_region_refill` is the
+//! only one that requests a stop, and only the keeper collects.
 
 #![forbid(unsafe_code)]
 

@@ -37,6 +37,9 @@ impl<'a> RegistryGuard<'a> {
     }
     fn take_for_wait(mut self) -> MutexGuard<'a, RegistryState> {
         if let Some(state) = self.guard.as_ref() {
+            if self.registry.park.poisoned.load(Ordering::Acquire) {
+                mark_all_entries_stop_requested(state);
+            }
             self.registry.phase.publish(state);
         }
         self.registry.gate.gate_owner.store(0, Ordering::Release);
@@ -57,10 +60,19 @@ impl DerefMut for RegistryGuard<'_> {
 impl Drop for RegistryGuard<'_> {
     fn drop(&mut self) {
         if let Some(state) = self.guard.take() {
+            if self.registry.park.poisoned.load(Ordering::Acquire) {
+                mark_all_entries_stop_requested(&state);
+            }
             self.registry.phase.publish(&state);
             self.registry.gate.gate_owner.store(0, Ordering::Release);
             drop(state);
         }
+    }
+}
+
+pub(super) fn mark_all_entries_stop_requested(state: &RegistryState) {
+    for entry in state.entries.iter().skip(1) {
+        entry.set_stop_requested();
     }
 }
 
@@ -125,8 +137,8 @@ impl Registry {
                 }
             }
             Err(error) => {
-                let _guard = RegistryGuard::new(self, error.into_inner());
-                self.poison();
+                let guard = RegistryGuard::new(self, error.into_inner());
+                self.poison_with_gate(&guard);
                 Err(RegistrationError::Poisoned)
             }
         }
@@ -166,11 +178,19 @@ impl Registry {
             Err(std::sync::TryLockError::Poisoned(error)) => {
                 // Install ownership BEFORE poison, avoiding recursive locking
                 // while a recovered PoisonError still owns the real mutex.
-                let _guard = RegistryGuard::new(self, error.into_inner());
-                self.poison();
+                let guard = RegistryGuard::new(self, error.into_inner());
+                self.poison_with_gate(&guard);
                 Err(RegistrationError::Poisoned)
             }
         }
+    }
+
+    /// Poison the registry while already holding the canonical gate mutex,
+    /// raising [`MutatorEntry::POLL_STOP_REQUESTED`] on every peer entry BEFORE
+    /// publishing `park.poisoned = true` and waking parked waiters.
+    pub(super) fn poison_with_gate(&self, state: &RegistryState) {
+        mark_all_entries_stop_requested(state);
+        self.publish_poison();
     }
 
     pub(super) fn poison(&self) {
@@ -184,8 +204,8 @@ impl Registry {
                 .state
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            let _guard = RegistryGuard::new(self, guard);
-            self.publish_poison();
+            let guard = RegistryGuard::new(self, guard);
+            self.poison_with_gate(&guard);
         }
     }
     fn publish_poison(&self) {
@@ -214,8 +234,8 @@ impl Registry {
                 }
             }
             Err(error) => {
-                let _guard = RegistryGuard::new(self, error.into_inner());
-                self.poison();
+                let guard = RegistryGuard::new(self, error.into_inner());
+                self.poison_with_gate(&guard);
                 Err(RegistrationError::Poisoned)
             }
         }
@@ -245,8 +265,8 @@ impl Registry {
             }
             Err(error) => {
                 let (guard, _timed) = error.into_inner();
-                let _guard = RegistryGuard::new(self, guard);
-                self.poison();
+                let guard = RegistryGuard::new(self, guard);
+                self.poison_with_gate(&guard);
                 Err(RegistrationError::Poisoned)
             }
         }

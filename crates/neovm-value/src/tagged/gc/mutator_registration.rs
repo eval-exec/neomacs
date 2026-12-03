@@ -300,6 +300,20 @@ struct EntryState {
     retained_roots: Vec<crate::tagged::transport::ParallelRootBatchLease>,
 }
 
+/// Cacheline-isolated per-owner safepoint poll word (`F9`).
+///
+/// Kept on its own 64-byte cacheline inside [`MutatorEntry`] so hot owner
+/// safepoint polls never false-share with `admission`, `keeper_held`, or the
+/// entry `state` mutex.
+#[repr(align(64))]
+struct PollWordLine(AtomicU64);
+
+impl PollWordLine {
+    const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+}
+
 /// Stable Send + Sync metadata. It never contains a Context, heap reference,
 /// owner-state borrow, or owner-confined SATB buffer.
 /// Line-padded so adjacent entries' admission words and the entry mutex
@@ -311,6 +325,13 @@ pub struct MutatorEntry {
     cancelled_start: AtomicBool,
     /// Owner-written slice admission word (single writer: the owner thread).
     admission: AtomicU64,
+    /// Per-owner cacheline-isolated safepoint poll word.
+    ///
+    /// - Bit 0 ([`Self::POLL_STOP_REQUESTED`]): set by keeper under the
+    ///   registry gate after `request_epoch.store(Release)` for frozen entries,
+    ///   or on era poison (`poison_with_gate`); cleared by the owning mutator
+    ///   under the registry gate + entry lock on resume (`resume.rs`).
+    poll_word: PollWordLine,
     /// Set while the stopped keeper holds `state` across a body it runs
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
     /// it, so a set flag is exactly the keeper's own guard.
@@ -334,8 +355,72 @@ fn entry_lock_error<T>(error: std::sync::TryLockError<T>) -> RegistrationError {
 }
 
 impl MutatorEntry {
+    /// Bit 0 of [`Self::poll_word`]: stop requested by the keeper (for frozen
+    /// entries) or era poisoned. Cleared by the owner under the registry gate
+    /// when resuming to `Mode::Running`.
+    pub const POLL_STOP_REQUESTED: u64 = 1 << 0;
+
     pub fn key(&self) -> MutatorKey {
         self.key
+    }
+
+    /// Read-only raw pointer to this owner's cacheline-isolated safepoint poll
+    /// word (`*const u64`, never `&AtomicU64`).
+    ///
+    /// # Validity & Ordering
+    /// - `MutatorEntry` is always heap-allocated inside `Arc<MutatorEntry>`, so
+    ///   the address is stable and valid for as long as any strong
+    ///   `Arc<MutatorEntry>` lives (the owner's [`Mutator`] holds one for
+    ///   `'era`).
+    /// - **Rust callers** MUST read via [`Self::poll_word_load`] or
+    ///   `AtomicU64::from_ptr(ptr.cast_mut()).load(Ordering::Acquire)` — NEVER
+    ///   a plain Rust read or `read_volatile` racing concurrent atomic writes.
+    /// - **JIT-compiled machine code** may perform a plain aligned 64-bit load
+    ///   of this address and MUST follow any nonzero observation with a
+    ///   synchronizing slow-path call (e.g. [`Mutator::poll`]).
+    #[inline(always)]
+    pub fn poll_word_ptr(&self) -> *const u64 {
+        std::ptr::from_ref(&self.poll_word.0).cast::<u64>()
+    }
+
+    /// Acquire load of this owner's safepoint poll word.
+    ///
+    /// A zero result means no stop or poison has been mirrored for this owner;
+    /// any nonzero result directs the caller to the canonical slow path
+    /// ([`Mutator::poll`]) under the registry gate.
+    #[inline(always)]
+    pub fn poll_word_load(&self) -> u64 {
+        self.poll_word.0.load(Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(super) fn stop_requested(&self) -> bool {
+        self.poll_word_load() & Self::POLL_STOP_REQUESTED != 0
+    }
+
+    #[inline]
+    pub(super) fn set_stop_requested(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_STOP_REQUESTED, Ordering::Release);
+    }
+
+    #[inline]
+    pub(super) fn clear_stop_requested(&self) {
+        self.poll_word
+            .0
+            .fetch_and(!Self::POLL_STOP_REQUESTED, Ordering::AcqRel);
+    }
+
+    /// Test-only helper verifying the documented `AtomicU64::from_ptr` Rust
+    /// reader contract on a live [`Self::poll_word_ptr`] (never `read_volatile`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn atomic_load_poll_word_ptr_for_test(&self) -> u64 {
+        let ptr = self.poll_word_ptr();
+        // SAFETY: `self` is borrowed live for this call, so the `AtomicU64`
+        // inside `self.poll_word` is valid and properly aligned for an atomic
+        // `Acquire` load.
+        unsafe { AtomicU64::from_ptr(ptr.cast_mut()).load(Ordering::Acquire) }
     }
 
     /// Copied cancellation fact for the re-homed lifecycle tests (C4 VIS).
@@ -802,6 +887,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             young,
             cancelled_start: AtomicBool::new(false),
             admission: AtomicU64::new(AdmissionWord::OUT),
+            poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Frozen,
@@ -923,6 +1009,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             young,
             cancelled_start: AtomicBool::new(false),
             admission: AtomicU64::new(AdmissionWord::OUT),
+            poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Starting,

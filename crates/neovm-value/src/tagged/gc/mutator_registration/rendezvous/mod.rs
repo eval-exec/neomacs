@@ -517,32 +517,68 @@ pub(super) fn membership(gate: &RegistryState) -> Result<Vec<(MutatorKey, Mode)>
 }
 pub(super) fn request(registry: &Registry) -> Result<Request, RendezvousError> {
     let mut gate = registry.lock()?;
-    let members = membership(&gate)?;
-    for entry in gate.entries.iter().skip(1) {
+    let RegistryState {
+        entries,
+        rendezvous,
+        ..
+    } = &mut *gate;
+    // Pass 1: pre-acquire every non-cancelled peer entry mutex in `entries`
+    // order BEFORE `rendezvous.request(&members)` mutates epoch/phase.
+    // Skipping `cancelled_start` first and collecting all locks before the
+    // publication check preserves the exact refusal precedence (`Busy` before
+    // `Publication`) while closing the post-activation contention window: a
+    // concurrent thread taking an entry mutex can never cause `Busy` after
+    // `gate.rendezvous` has already entered `Phase::Stopping(ep)`.
+    let mut locked = Vec::new();
+    let mut members = Vec::new();
+    for entry in entries.iter().skip(1) {
         if entry.cancelled_start.load(Ordering::Acquire) {
             continue;
         }
-        let e = entry_state(entry)?;
+        let guard = entry_state(entry)?;
+        members.push((entry.key, guard.rendezvous.mode));
+        locked.push((entry, guard));
+    }
+    // Pass 2: validate exact-root publication invariants while holding every
+    // peer entry lock.
+    for (_entry, e) in &locked {
         // A serial-only publication has no parallel exact-root admission.
         if matches!(e.phase, EntryPhase::Published | EntryPhase::Retiring) && e.roots.is_none() {
             return Err(RendezvousError::Publication);
         }
     }
-    let old = gate.rendezvous.epoch;
-    let request = gate.rendezvous.request(&members)?;
-    if gate.rendezvous.epoch != old {
-        for entry in gate.entries.iter().skip(1) {
-            let mut e = entry_state(entry)?;
+    let old = rendezvous.epoch;
+    let request = rendezvous.request(&members)?;
+    if rendezvous.epoch != old {
+        let new_epoch = rendezvous.epoch;
+        for (_entry, e) in &mut locked {
             if e.rendezvous.mode == Mode::NativeStopped {
-                e.rendezvous.coverage_epoch = gate.rendezvous.epoch;
+                e.rendezvous.coverage_epoch = new_epoch;
             }
         }
-        registry
-            .request_epoch
-            .store(gate.rendezvous.epoch, Ordering::Release);
+        // Publish `request_epoch` (Release) BEFORE raising per-owner
+        // `POLL_STOP_REQUESTED` bits so any owner whose Acquire load observes
+        // the bit is guaranteed to observe the matching `request_epoch`.
+        registry.request_epoch.store(new_epoch, Ordering::Release);
+        // `frozen` preserves `members` (and thus `locked`) order, so a linear
+        // two-pointer walk marks every frozen entry in O(owners) with zero
+        // extra allocation (`F8`).
+        let mut frozen_iter = rendezvous.frozen.iter().copied().peekable();
+        for (entry, _e) in &locked {
+            if frozen_iter.peek() == Some(&entry.key) {
+                entry.set_stop_requested();
+                frozen_iter.next();
+            }
+        }
+        let all_frozen_marked = frozen_iter.next().is_none();
+        debug_assert!(
+            all_frozen_marked,
+            "every frozen key must match a pre-acquired non-cancelled entry"
+        );
         #[cfg(any(test, feature = "test-support"))]
-        a8_probes::mark(a8_probes::REQUEST_PUBLISHED, gate.rendezvous.epoch, 0);
+        a8_probes::mark(a8_probes::REQUEST_PUBLISHED, new_epoch, 0);
     }
+    drop(locked);
     registry.park.wake.notify_all();
     Ok(request)
 }
@@ -701,6 +737,21 @@ pub(super) fn verify_stopped(
     }
     if !gate.rendezvous.debt.is_empty() {
         return Err(RendezvousError::Busy);
+    }
+    // Fail-closed census check (`F4`): because `Mutator::poll` fast path reads
+    // per-owner `poll_word` (which is raised only for `frozen` entries during
+    // `Stopping`), a `Running` owner missing from `frozen` would remain on the
+    // fast path and never enter `classify_poll_target`. Reject any non-cancelled
+    // `Running` entry outside `frozen` before `AllStopped` / `Tracing` can be
+    // entered.
+    for entry in gate.entries.iter().skip(1) {
+        if entry.cancelled_start.load(Ordering::Acquire) {
+            continue;
+        }
+        let e = entry_state(entry)?;
+        if e.rendezvous.mode == Mode::Running && !gate.rendezvous.frozen.contains(&entry.key) {
+            return Err(RendezvousError::Identity);
+        }
     }
     for key in &gate.rendezvous.frozen {
         let entry = registry.validate(gate, *key)?;

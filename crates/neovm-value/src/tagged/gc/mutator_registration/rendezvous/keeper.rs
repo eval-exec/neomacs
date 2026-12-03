@@ -972,7 +972,7 @@ impl<'era> AllStopped<'era> {
             // lock/census failure must become terminal before releasing its
             // predicate mutex; no owner may observe a partial image update.
             gate.rendezvous.poison();
-            self.registry.poison();
+            self.registry.poison_with_gate(&gate);
         }
         #[cfg(any(test, feature = "test-support"))]
         if completion.is_ok() {
