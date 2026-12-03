@@ -11,7 +11,10 @@ fn gde_overlay_restored_live_identity_preserves_the_creation_serial() {
     let original_serial = overlay_identity_key(original);
     let proof = eval.hooks_installed();
     let snapshot = crate::emacs_core::pdump::snapshot_evaluator(&eval);
-    drop(eval);
+    // Keep `eval` parked (not dropped) while `restored` is created so both
+    // heaps genuinely coexist and the allocator cannot hand back `original`'s
+    // freed address for `relocated`.
+    let parked_eval = eval.park_for_test();
     let mut restored = crate::emacs_core::pdump::restore_snapshot(&snapshot, proof)
         .expect("restore context containing a live overlay");
     let relocated = restored
@@ -33,4 +36,6 @@ fn gde_overlay_restored_live_identity_preserves_the_creation_serial() {
             .any(|overlay| overlay_identity_key(overlay) == original_serial),
         "the restored buffer must still hold the overlay under its preserved serial"
     );
+    drop(restored);
+    drop(parked_eval);
 }
