@@ -12,6 +12,7 @@ mod find_coding_systems;
 mod metadata;
 mod null_detection;
 mod process_decode_context;
+mod registry_identity;
 mod sjis_big5_char;
 mod string;
 mod string_advanced;
