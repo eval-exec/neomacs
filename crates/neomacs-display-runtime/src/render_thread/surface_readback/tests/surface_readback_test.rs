@@ -71,3 +71,19 @@ fn readback_usage_disables_unsupported_captures_and_retains_supported_requests()
         }
     }
 }
+
+#[test]
+fn published_readback_serial_replaces_atomically() {
+    let root = neomacs_infra::crate_root!().join("../../tmp");
+    std::fs::create_dir_all(&root).unwrap();
+    let directory = tempfile::tempdir_in(root).unwrap();
+    let serial_path = directory.path().join("readback.serial");
+
+    write_surface_readback_serial(&serial_path, 41).unwrap();
+    let previous = std::fs::read_to_string(&serial_path).unwrap();
+    assert_eq!(previous.trim(), "41");
+
+    write_surface_readback_serial(&serial_path, 42).unwrap();
+    let latest = std::fs::read_to_string(&serial_path).unwrap();
+    assert_eq!(latest.trim(), "42");
+}
