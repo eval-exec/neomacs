@@ -1108,7 +1108,7 @@ impl CursorGeometrySource {
                 col: cursor.col as u16,
             },
             x: cursor.x,
-            y: cursor.y,
+            y: row_metric.pixel_y(),
             slot_width: context.slot_width.max(1.0),
             face_height: match cursor.vertical_source {
                 CursorVerticalSource::PointGlyph | CursorVerticalSource::ActiveFace => {

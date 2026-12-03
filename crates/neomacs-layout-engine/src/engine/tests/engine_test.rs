@@ -1644,7 +1644,7 @@ fn cursor_geometry_source_builds_from_captured_cursor_and_row_metrics() {
         }
     );
     assert_eq!(source.x, 21.0);
-    assert_eq!(source.y, 34.0);
+    assert_eq!(source.y, 32.0);
     assert_eq!(source.slot_width, 18.0);
     assert_eq!(source.face_height, 22.0);
     assert_eq!(source.face_ascent, 17.0);

@@ -2488,15 +2488,12 @@ impl FrameGlyphBuffer {
         &self,
         slot_id: DisplaySlotId,
         style: CursorStyle,
-        ascent: f32,
+        _ascent: f32,
         fallback: (f32, f32, f32, f32),
     ) -> (f32, f32, f32, f32) {
         let mut x = fallback.0;
-        // Position is derived from the matrix glyph at draw, like GNU draws the
-        // cursor over the glyph at (vpos, hpos): x = the glyph cell's x, and the
-        // cursor top y = the glyph baseline minus the cursor ascent (which
-        // already encodes the tall-glyph baseline shift). For a slot with no
-        // Char glyph (stretch, image, empty line) the layout fallback stands in.
+        // Layout has already resolved the row-relative cursor height and Y.
+        // A glyph baseline includes its ink offset, for example from raise.
         let mut y = fallback.1;
         let mut width = fallback.2.max(1.0);
         let height = fallback.3.max(1.0);
@@ -2505,12 +2502,18 @@ impl FrameGlyphBuffer {
             match slot {
                 FrameGlyph::Char {
                     x: slot_x,
-                    baseline,
+                    y: row_y,
                     width: slot_width,
+                    height: row_height,
                     ..
                 } => {
                     x = *slot_x;
-                    y = *baseline - ascent;
+                    // If the resolved slot is on another row, use that
+                    // cell's top. The cursor diagnostics can then report
+                    // the actual row mismatch without using the ink Y.
+                    if y + height <= *row_y || y >= *row_y + *row_height {
+                        y = *row_y;
+                    }
                     if !matches!(style, CursorStyle::Bar(_)) {
                         width = slot_width.max(1.0);
                     }
