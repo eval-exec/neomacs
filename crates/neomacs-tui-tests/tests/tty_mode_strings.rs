@@ -1429,7 +1429,6 @@ fn tty_mode_suspend_emacs_applies_resize_before_resume_hook_like_gnu() {
     );
     assert_eq!(gnu_size, "(100 30 1)");
 }
-
 fn check_worker_make_terminal_frame_opens_second_tty(
     program: &Path,
     label: &str,
@@ -1512,5 +1511,74 @@ fn s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu() {
     assert_eq!(
         neo_result, gnu_result,
         "S3b.3 3c worker make-terminal-frame mismatch vs GNU"
+    );
+}
+
+fn check_secondary_tty_frame_height_and_bars(program: &Path, label: &str, is_gnu: bool) -> String {
+    let temp = tempfile::tempdir().expect("tempdir for secondary tty frame-height test");
+    let result_path = temp.path().join("result.sexp");
+    let mut secondary_default = SecondaryPty::open();
+    let mut secondary_no_menu = SecondaryPty::open();
+    let mut secondary_tab_bar = SecondaryPty::open();
+    let mut session = spawn_editor_with(program, label, is_gnu, None, &[]);
+    let expr = format!(
+        "(let* ((f1 (selected-frame)) \
+                (f2 (make-terminal-frame '((tty . {:?}) (tty-type . {:?})))) \
+                (f2-info (list (frame-height f2) (frame-width f2) \
+                               (frame-parameter f2 'menu-bar-lines) \
+                               (frame-parameter f2 'tab-bar-lines))) \
+                (f3 (make-terminal-frame '((tty . {:?}) (tty-type . {:?}) (menu-bar-lines . 0)))) \
+                (f3-info (list (frame-height f3) (frame-width f3) \
+                               (frame-parameter f3 'menu-bar-lines) \
+                               (frame-parameter f3 'tab-bar-lines))) \
+                (f4 (let ((tab-bar-mode t)) \
+                      (make-terminal-frame '((tty . {:?}) (tty-type . {:?}))))) \
+                (f4-info (list (frame-height f4) (frame-width f4) \
+                               (frame-parameter f4 'menu-bar-lines) \
+                               (frame-parameter f4 'tab-bar-lines)))) \
+           (select-frame f1) \
+           (delete-terminal (frame-terminal f2)) \
+           (delete-terminal (frame-terminal f3)) \
+           (delete-terminal (frame-terminal f4)) \
+           (with-temp-file {:?} \
+             (insert (prin1-to-string (list f2-info f3-info f4-info)))))",
+        secondary_default.path,
+        TERM_TYPE,
+        secondary_no_menu.path,
+        TERM_TYPE,
+        secondary_tab_bar.path,
+        TERM_TYPE,
+        result_path.to_str().expect("UTF-8 result path"),
+    );
+    eval_expression_one(&mut session, &expr);
+    let recorded = wait_for_file(&result_path, Duration::from_secs(10));
+    let _ = secondary_default.drain(50);
+    let _ = secondary_no_menu.drain(50);
+    let _ = secondary_tab_bar.drain(50);
+
+    session.send_keys("C-x C-c");
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(15)),
+        TuiProcessOutcome::Exited,
+        "{label}: did not exit cleanly after secondary tty frame-height check"
+    );
+    recorded
+}
+
+/// GNU `make_terminal_frame` (`src/frame.c:1602-1613`) seeds `menu-bar-lines`
+/// from `menu-bar-mode` (1 under `-nw -Q`) and `tab-bar-lines` from
+/// `tab-bar-mode`, and `Fmake_terminal_frame` (`src/frame.c:1862`) subtracts
+/// `FRAME_TOP_MARGIN` so an 80x24 secondary TTY has `frame-height` 23 by
+/// default, 24 with `(menu-bar-lines . 0)`, and 22 with `tab-bar-mode` on.
+#[test]
+fn secondary_tty_frame_height_and_bars_match_gnu() {
+    let gnu = neomacs_tui_tests::oracle::gnu_oracle_program();
+    let neo = neomacs_tui_tests::neomacs_binary();
+    let gnu_result = check_secondary_tty_frame_height_and_bars(&gnu, "GNU", true);
+    let neo_result = check_secondary_tty_frame_height_and_bars(&neo, "Neomacs", false);
+    assert_eq!(gnu_result, "((23 80 1 0) (24 80 0 0) (22 80 1 1))");
+    assert_eq!(
+        neo_result, gnu_result,
+        "secondary TTY make-terminal-frame height/bars mismatch vs GNU"
     );
 }

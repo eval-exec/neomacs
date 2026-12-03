@@ -134,13 +134,16 @@ struct CellAssertionPin {
 /// After adding `tty_mode_strings.rs::s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu`
 /// (`PtyStreamOrLifecycle`):
 /// `min_total = 1181, min_text_and_cells = 1004, text_and_face = 2, text_only = 175, blocked_chrome_divergence = 0`.
+/// After adding `tty_mode_strings.rs::secondary_tty_frame_height_and_bars_match_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1182, min_text_and_cells = 1004, text_and_face = 2, text_only = 176, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1181,
+        min_total: 1182,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 175,
+        text_only: 176,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1125,6 +1128,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "secondary_tty_delete_terminal_and_exit_isolate_reset_strings_like_gnu",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "raw PTY tty-mode-reset/set-strings byte order, signals, and hooks",
+    },
+    NonCellAllowance {
+        file: "tests/tty_mode_strings.rs",
+        test: "secondary_tty_frame_height_and_bars_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 secondary TTY make-terminal-frame frame-height and menu/tab-bar-lines oracle",
     },
     NonCellAllowance {
         file: "tests/tty_mode_strings.rs",

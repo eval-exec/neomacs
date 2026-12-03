@@ -790,6 +790,11 @@ fn worker_make_terminal_frame_opens_new_tty_via_main_job() {
     let opened_on_main = std::sync::Arc::new(AtomicUsize::new(0));
     let host = RecordingDisplayHost::new();
     let mut ev = hosted_on(host);
+    // GNU `init_sys_modes` (`src/sysdep.c:1112-1115`) sets `tty-erase-char` to
+    // nil when `noninteractive` is truthy; mark this hosted GUI session
+    // interactive so the worker's `OpenTty` publishes the terminal's `0x08`
+    // VERASE byte.
+    ev.set_variable("noninteractive", Value::NIL);
     ev.set_tty_frame_host_factory(Box::new(MockFactory {
         open_count: std::sync::Arc::clone(&open_count),
         deferred_runs: std::sync::Arc::clone(&deferred_runs),

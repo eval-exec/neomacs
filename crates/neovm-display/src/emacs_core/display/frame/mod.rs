@@ -1814,17 +1814,41 @@ pub fn builtin_make_terminal_frame(
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
-        // GNU `init_sys_modes` publishes each initialized terminal's ERASE byte
-        // (src/sysdep.c:1130); `normal-erase-is-backspace-setup-frame`
-        // (lisp/simple.el) reads it to decide whether Backspace deletes or
-        // opens the help prefix. Publishing on the requesting thread preserves
-        // main's active dynamic `let` bindings when a worker opens the tty (F9).
-        eval.set_variable("tty-erase-char", Value::fixnum(i64::from(erase_char)));
+        // GNU `init_sys_modes` (`src/sysdep.c:1112-1130`) sets
+        // `Vtty_erase_char = Qnil` and returns immediately when
+        // `noninteractive` is set; otherwise it publishes the terminal's saved
+        // `VERASE` byte so `normal-erase-is-backspace-setup-frame`
+        // (`lisp/simple.el`) decides whether Backspace deletes or opens the
+        // help prefix. Publishing on the requesting thread preserves main's
+        // active dynamic `let` bindings when a worker opens the tty (F9), and
+        // replaces whatever startup left when a client attaches to a daemon.
+        let erase_value = if eval.noninteractive() {
+            Value::NIL
+        } else {
+            Value::fixnum(i64::from(erase_char))
+        };
+        eval.set_variable("tty-erase-char", erase_value);
+        let (menu, tab) = (
+            tty_root_bar_lines(eval, parameters, "menu-bar-lines", "menu-bar-mode"),
+            tty_root_bar_lines(eval, parameters, "tab-bar-lines", "tab-bar-mode"),
+        );
+        let (clamped_cols, clamped_rows) =
+            clamped_tty_root_cells(size.columns(), size.rows(), menu, tab);
+        let clamped_size = super::terminal::pure::TtyFrameSize::new(clamped_cols, clamped_rows)
+            .expect("clamped tty root cells are non-zero");
         let displays_chrome = !eval.noninteractive();
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
         if let Some(frame) = frames.get_mut(frame_id) {
             frame.terminal_id = terminal_id;
-            apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
+            configure_root_tty_frame_bars_and_viewport(
+                frame,
+                &buffers,
+                parameters,
+                clamped_size,
+                menu,
+                tab,
+                displays_chrome,
+            );
         }
         // GNU frame.c:1822-1823 initializes basic faces eagerly only outside batch.
         super::xfaces::realization::initialize_new_terminal_frame_faces(
@@ -1915,28 +1939,17 @@ fn make_terminal_frame_on_existing_terminal(
             vec![Value::string("Screen size is too small")],
         ));
     };
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    if let Some(frame) = frames.get_mut(frame_id)
-        && frame_is_top_level_non_window(frame)
-    {
-        // `make_terminal_frame` seeds the bars from the modes before
-        // `adjust_frame_size` (`frame.c:1602-1607`). An explicit alist entry
-        // already stored by `make_frame_plain_on_terminal` wins.
-        if alist_int_parameter(parameters, "menu-bar-lines").is_none() {
-            frame.set_parameter(
-                FrameParam::MenuBarLines.symbol(),
-                Value::fixnum(i64::from(menu)),
-            );
-        }
-        if alist_int_parameter(parameters, "tab-bar-lines").is_none() {
-            frame.set_parameter(
-                FrameParam::TabBarLines.symbol(),
-                Value::fixnum(i64::from(tab)),
-            );
-        }
-        frame.sync_menu_bar_height_from_parameters();
-        frame.sync_tab_bar_height_from_parameters();
-        apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
+    let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+    if let Some(frame) = frames.get_mut(frame_id) {
+        configure_root_tty_frame_bars_and_viewport(
+            frame,
+            &buffers,
+            parameters,
+            size,
+            menu,
+            tab,
+            displays_chrome,
+        );
     }
     super::xfaces::realization::initialize_new_terminal_frame_faces(eval, frame_id, parameters)?;
     Ok(frame)
@@ -2007,6 +2020,42 @@ fn live_parent_frame_parameter(
         }
     }
     None
+}
+
+/// Seed GNU `make_terminal_frame`'s root menu-bar and tab-bar line parameters
+/// (`src/frame.c:1602-1613`) and apply the clamped terminal viewport so both
+/// new-TTY and existing-TTY root frames reserve the same top margin
+/// (`frame-height = total_rows - menu_bar_lines - tab_bar_lines`).
+fn configure_root_tty_frame_bars_and_viewport(
+    frame: &mut crate::window::Frame,
+    buffers: &BufferManager,
+    parameters: Value,
+    size: super::terminal::pure::TtyFrameSize,
+    menu: u32,
+    tab: u32,
+    displays_chrome: bool,
+) {
+    if !frame_is_top_level_non_window(frame) {
+        return;
+    }
+    // `make_terminal_frame` seeds the bars from the modes before
+    // `adjust_frame_size` (`frame.c:1602-1607`). An explicit alist entry
+    // already stored by `make_frame_plain_on_terminal` wins.
+    if alist_int_parameter(parameters, "menu-bar-lines").is_none() {
+        frame.set_parameter(
+            FrameParam::MenuBarLines.symbol(),
+            Value::fixnum(i64::from(menu)),
+        );
+    }
+    if alist_int_parameter(parameters, "tab-bar-lines").is_none() {
+        frame.set_parameter(
+            FrameParam::TabBarLines.symbol(),
+            Value::fixnum(i64::from(tab)),
+        );
+    }
+    frame.sync_menu_bar_height_from_parameters();
+    frame.sync_tab_bar_height_from_parameters();
+    apply_terminal_viewport_to_tty_frame(frame, buffers, size, displays_chrome);
 }
 
 /// Apply the physical terminal viewport only to its top-level frame.
