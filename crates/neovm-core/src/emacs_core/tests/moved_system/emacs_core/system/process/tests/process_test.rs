@@ -7883,8 +7883,14 @@ fn process_live_p_loop_runs_pending_default_sentinel() {
                  ;; Rust subr since DIVERGENCES.md 149; a bare `Context' is GNU
                  ;; before `loadup.el', so the launcher here is the C primitive
                  ;; the Lisp one calls (src/process.c:1767).
+                 ;; Use `:connection-type 'pipe': this row tests `status_notify'
+                 ;; draining remaining output before the default sentinel, not
+                 ;; Darwin XNU `ptsclose' flushing unread PTY output after
+                 ;; ~605 ms under heavy CI runner preemption (observed identically
+                 ;; on attested macOS GNU Emacs 31.1 with a PTY).
                  (let ((proc (make-process
                               :name "apio-live-loop" :buffer buf
+                              :connection-type 'pipe
                               :command (list "{printf}" "X%sY" "MID"))))
                    (set-process-query-on-exit-flag proc nil)
                    (while (apio-live-p proc)
@@ -7904,6 +7910,46 @@ fn process_live_p_loop_runs_pending_default_sentinel() {
     );
 
     assert_eq!(result, "OK \"XMIDY\nProcess apio-live-loop finished\n\"");
+}
+
+/// Forced-order regression for #18043: when a pipe child writes output and
+/// exits BEFORE `accept-process-output` is ever called, `status_notify` must
+/// still drain every unread byte before running the default sentinel (matching
+/// GNU `src/process.c:7896-7945` and attested macOS GNU 31.1).
+#[test]
+fn status_notify_drains_dead_pipe_child_output_before_default_sentinel() {
+    crate::test_utils::init_test_tracing();
+    let printf = find_bin("printf");
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+
+    let result = eval_one_in_context(
+        &mut ev,
+        &format!(
+            r#"(let ((failures nil) (i 0))
+                 (while (< i 25)
+                   (let* ((buf (get-buffer-create " *apio-dead-pipe-drain*"))
+                          (proc (make-process
+                                 :name "apio-dead-pipe" :buffer buf
+                                 :connection-type 'pipe
+                                 :command (list "{printf}" "X%sY" "MID"))))
+                     (set-process-query-on-exit-flag proc nil)
+                     ;; Busy-wait in Lisp without calling `accept-process-output'
+                     ;; so the child writes XMIDY and exits before any read.
+                     (let ((deadline (+ (float-time) 0.05)))
+                       (while (and (eq (process-status proc) 'run)
+                                   (< (float-time) deadline))))
+                     (while (memq proc (process-list))
+                       (accept-process-output proc 1))
+                     (let ((got (progn (set-buffer buf) (buffer-string))))
+                       (if (null (equal got "XMIDY\nProcess apio-dead-pipe finished\n"))
+                           (setq failures (cons (list i got) failures))))
+                     (kill-buffer buf))
+                   (setq i (1+ i)))
+                 failures)"#
+        ),
+    );
+
+    assert_eq!(result, "OK nil");
 }
 
 /// `kill-buffer` hangs up an attached real process, and its sentinel sees
