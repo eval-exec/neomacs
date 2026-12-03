@@ -781,12 +781,19 @@ fn vertical_motion_on_rows(
     let mut target_idx = target_idx as usize;
     if request.rows < 0 && request.origin < accessible.end_lisp() {
         // Inserted-only rows at the origin have no new buffer landing.
-        while target_idx > 0
-            && rows[target_idx].end_source == DisplayRowEndSource::OverlayAfterString
+        while rows[target_idx].end_source == DisplayRowEndSource::OverlayAfterString
             && rows[target_idx].start_buffer_pos == Some(request.origin)
             && rows[target_idx].end_buffer_pos == Some(request.origin)
         {
-            target_idx -= 1;
+            let Some(previous_idx) = target_idx.checked_sub(1) else {
+                // A retained viewport can start in the after-string and omit
+                // the source row. Measure from an earlier position in that case.
+                if request.origin > accessible.start_lisp() {
+                    return RowMotion::NeedsMoreRows;
+                }
+                break;
+            };
+            target_idx = previous_idx;
         }
     }
     if request.rows > 0 {
