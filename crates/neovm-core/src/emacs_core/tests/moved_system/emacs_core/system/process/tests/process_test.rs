@@ -10218,31 +10218,72 @@ fn make_network_process_empty_service_string_means_port_zero_like_gnu() {
 #[test]
 fn make_network_process_numeric_service_wraps_like_gnu_getaddrinfo() {
     crate::test_utils::init_test_tracing();
-    let results = eval_all(
-        r#"(let ((a nil) (b nil) (c nil))
-             (unwind-protect
-                 (progn
-                   (setq a (make-network-process
-                            :name "svc-fixnum-wrap" :type 'datagram
-                            :host 'local :service 70000 :family 'ipv4
-                            :noquery t))
-                   (setq b (make-network-process
-                            :name "svc-string-wrap" :type 'datagram
-                            :host 'local :service " 70000" :family 'ipv4
-                            :noquery t))
-                   (setq c (make-network-process
-                            :name "svc-zero-wrap" :type 'datagram
-                            :host 'local :service 65536 :family 'ipv4
-                            :noquery t))
-                   (list (aref (process-contact a :remote) 4)
-                         (aref (process-contact b :remote) 4)
-                         (aref (process-contact c :remote) 4)))
-               (when a (delete-process a))
-               (when b (delete-process b))
-               (when c (delete-process c))))"#,
-    );
+    // GNU `Fmake_network_process` (`src/process.c:4146-4147, 4715`) formats the
+    // integer service directly and delegates to OS `getaddrinfo()`.
+    // Linux glibc wraps numeric ports mod 65536 (`70000 -> 4464`, `65536 -> 0`);
+    // macOS libSystem rejects out-of-range numeric services with EAI_NONAME
+    // (attested macOS GNU Emacs 31.1 `macos-ns`:
+    // `(error "127.0.0.1/70000 nodename nor servname provided, or not known")`).
+    #[cfg(target_os = "macos")]
+    {
+        let results = eval_all(
+            r#"(list
+                 (condition-case err
+                     (delete-process
+                      (make-network-process
+                       :name "svc-fixnum-oor" :type 'datagram
+                       :host 'local :service 70000 :family 'ipv4
+                       :noquery t))
+                   (error err))
+                 (condition-case err
+                     (delete-process
+                      (make-network-process
+                       :name "svc-string-oor" :type 'datagram
+                       :host 'local :service " 70000" :family 'ipv4
+                       :noquery t))
+                   (error err))
+                 (condition-case err
+                     (delete-process
+                      (make-network-process
+                       :name "svc-65536-oor" :type 'datagram
+                       :host 'local :service 65536 :family 'ipv4
+                       :noquery t))
+                   (error err)))"#,
+        );
+        assert_eq!(
+            results[0],
+            "OK ((error \"127.0.0.1/70000 nodename nor servname provided, or not known\") (error \"127.0.0.1/ 70000 nodename nor servname provided, or not known\") (error \"127.0.0.1/65536 nodename nor servname provided, or not known\"))"
+        );
+        return;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let results = eval_all(
+            r#"(let ((a nil) (b nil) (c nil))
+                 (unwind-protect
+                     (progn
+                       (setq a (make-network-process
+                                :name "svc-fixnum-wrap" :type 'datagram
+                                :host 'local :service 70000 :family 'ipv4
+                                :noquery t))
+                       (setq b (make-network-process
+                                :name "svc-string-wrap" :type 'datagram
+                                :host 'local :service " 70000" :family 'ipv4
+                                :noquery t))
+                       (setq c (make-network-process
+                                :name "svc-zero-wrap" :type 'datagram
+                                :host 'local :service 65536 :family 'ipv4
+                                :noquery t))
+                       (list (aref (process-contact a :remote) 4)
+                             (aref (process-contact b :remote) 4)
+                             (aref (process-contact c :remote) 4)))
+                   (when a (delete-process a))
+                   (when b (delete-process b))
+                   (when c (delete-process c))))"#,
+        );
 
-    assert_eq!(results[0], "OK (4464 4464 0)");
+        assert_eq!(results[0], "OK (4464 4464 0)");
+    }
 }
 
 #[cfg(unix)]

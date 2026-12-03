@@ -185,14 +185,25 @@ fn vm_make_frame_uses_gui_creation_path_when_display_host_is_active() {
 
     let requests = requests.borrow();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].width, 800);
+    // 80x10 text plus 2*internal-border-width. GNU NS defaults
+    // `internal-border-width' to 2 (nsfns.m:1348 -> +4 px on both axes);
+    // GTK3/other ports default to 0.
+    let expected_width = if cfg!(target_os = "macos") { 804 } else { 800 };
+    assert_eq!(requests[0].width, expected_width);
     // 25×20 text. On Linux the creation request also adds the menu bar and
     // leaves the still-empty tool bar out (`gtkutil.c:1181-1182`,
     // `:1680-1681`, `:6149-6160`). `menu-bar-mode` and `tool-bar-mode` both
     // default on (`xfns.c:5278-5289`), so this frame's `tool-bar-lines` is 1,
     // but creation has no items and that line is not in the pixel height.
-    // The menu bar is one character row here (20). Other ports keep the text box.
-    let expected_height = if cfg!(target_os = "linux") { 520 } else { 500 };
+    // The menu bar is one character row here (20). On macOS the menu bar is
+    // OS-hosted, and NS adds 2*2=4 internal-border pixels (`nsfns.m:1348`).
+    let expected_height = if cfg!(target_os = "linux") {
+        520
+    } else if cfg!(target_os = "macos") {
+        504
+    } else {
+        500
+    };
     assert_eq!(requests[0].height, expected_height);
 }
 

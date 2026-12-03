@@ -403,7 +403,7 @@ pub(crate) static PROVIDE_COUPLED_VARIABLES: &[ProvideCoupledVariable] = &[
     absent("ns-drag-motion-function", &[Ns], "nsterm.m:11733"),
     absent("ns-function-modifier", &[Ns], "nsterm.m:11630").ns_bound(NS_SURFACE),
     absent("ns-icon-type-alist", &[Ns], "nsfns.m:4208"),
-    absent("ns-input-file", &[Ns], "nsterm.m:11555"),
+    absent("ns-input-file", &[Ns], "nsterm.m:11555").ns_bound(NS_SURFACE),
     absent("ns-input-font", &[Ns], "nsterm.m:11535"),
     absent("ns-input-fontsize", &[Ns], "nsterm.m:11539"),
     absent("ns-input-line", &[Ns], "nsterm.m:11543"),
