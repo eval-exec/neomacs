@@ -56,10 +56,10 @@ use crate::emacs_core::jit::parallel::{
     NmjitDeoptOut, NmjitPollContext, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
     itu_invalidation_seq,
 };
-use neovm_value::error::{EvalResult, Flow, FlowRef, signal};
+use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::intern::SymId;
 use neovm_value::symbol::Obarray;
-use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
+use neovm_value::tagged::gc::{HeapIdentity, Mutator, MutatorEntry, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
 use std::cell::RefCell;
@@ -524,8 +524,13 @@ pub(super) fn vmexec_knob() -> bool {
 /// ticket bracket around a World arm, the `Call` admission, the counters.
 struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     section: Rc<RefCell<OwnerLocalSection<'f, 'g, 'p, 'era, A>>>,
+    /// The owner's registry entry, owned so the poll word inside it
+    /// outlives every `Vm` the port is installed on (`poll_words`).
+    entry: Arc<MutatorEntry>,
+    /// The section's `SignalHint` pending flag (the section outlives the
+    /// port, which holds it).
+    hint: *const std::sync::atomic::AtomicBool,
     code: OwnerCode<ObarrayCells>,
-    words: OwnerPollWords,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
@@ -542,24 +547,17 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
         obarray: *const Obarray,
         stats: Option<Arc<TurnStats>>,
     ) -> Option<Self> {
-        let words = {
+        let (entry, hint) = {
             let mut guard = section.borrow_mut();
-            let phase = guard
-                .with_running_mutator(|mutator| {
-                    mutator.phase_poll_word().as_atomic() as *const std::sync::atomic::AtomicU64
-                })
-                .ok()?;
-            let hint = guard.hint.pending_word();
-            // SAFETY: the phase word is the era registry's, which outlives
-            // every registered owner; the hint is the section's `SignalHint`,
-            // alive for as long as this port (which holds the section) is.
-            unsafe { OwnerPollWords::new(phase, hint) }
+            let entry = guard.with_running_mutator(|mutator| mutator.entry()).ok()?;
+            (entry, guard.hint.pending_word())
         };
         let detached = section.borrow().detached;
         Some(Self {
             section,
+            entry,
+            hint,
             code: OwnerCode::new(ObarrayCells(obarray)),
-            words,
             detached,
             stats,
             #[cfg(test)]
@@ -574,7 +572,11 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
 
 impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     fn poll_words(&self) -> OwnerPollWords {
-        self.words
+        // SAFETY: the poll word lives inside `self.entry`, owned by this
+        // port; the hint is the section's `SignalHint`, and this port holds
+        // the section. A `Vm` holds these words only while this port is
+        // installed on it (`Vm::for_owner` borrows the port mutably).
+        unsafe { OwnerPollWords::new(self.entry.poll_word_ptr(), self.hint) }
     }
 
     fn stop_or_interrupt(&mut self, ctx: &mut Context, cause: OwnerPollCause) -> Result<(), Flow> {

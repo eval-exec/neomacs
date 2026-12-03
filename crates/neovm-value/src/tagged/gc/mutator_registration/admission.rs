@@ -49,15 +49,6 @@ impl PhaseLine {
         self.word.load(Ordering::Acquire)
     }
 
-    /// The word itself, for a poll a running owner inlines into its own
-    /// dispatch loop (the serial VM's owner mode): the same load as
-    /// [`Self::load`], decoded by [`Self::admissible`] through
-    /// `Mutator::phase_word_admissible`.
-    #[inline(always)]
-    pub(super) fn as_atomic(&self) -> &AtomicU64 {
-        &self.word
-    }
-
     /// A slice may start only while no stop request, trace, resume drain or
     /// catalog transition is published.
     #[inline(always)]

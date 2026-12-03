@@ -57,7 +57,7 @@ use crate::emacs_core::eval::world::poll::PollOutcome;
 use crate::emacs_core::subr::effect_schema::{
     ArithOperands, ParallelArm, PlainVarAccess, ReturnDisposition, SealedAuthority, WorldSplit,
 };
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow};
 use neovm_value::intern::{NIL_SYM_ID, SymId};
 use neovm_value::tagged::gc::{RegistrationError, RendezvousError};
 use neovm_value::value::Value;

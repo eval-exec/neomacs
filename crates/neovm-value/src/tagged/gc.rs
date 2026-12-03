@@ -2683,7 +2683,7 @@ pub(crate) use mutator_registration::symbol_functions::boundary as function_boun
 pub use mutator_registration::{
     AllStopped, CollectionError, CollectionReport, FunctionActivation, FunctionError,
     FunctionSelection, KeeperSymbols, MinorCollectionError, Mode, Mutator, NumericAllocError,
-    NumericClass, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra, Phase, PhasePollWord,
+    NumericClass, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra, Phase,
     PlainSymbolBacking, PollOutcome, RegistrationError, RendezvousError, Request, RunAccess,
     RunSlice, Snapshot, SymbolHandle,
 };
