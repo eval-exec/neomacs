@@ -654,12 +654,13 @@ fn p4s2_race_owner_retirement_overlaps_another_owners_tickets() {
     ctx.green_teardown();
 }
 
-/// The two bootstrap refusals of `run_parallel_opt_in_owner`
-/// (`OwnerSerialState::new`, then `begin`), reached through the test-only
-/// fault: the refused Context (or state) and the thread's observations clone
-/// die under the ticket, inside the releasing give-back, while another owner
-/// takes a ticket per iteration. The faulted owner exits (its thread is no
-/// longer live), the fault is consumed exactly once, and the era is healthy
+/// The bootstrap refusal of `run_parallel_opt_in_owner` that can be reached
+/// (`OwnerSerialState::new`; a refused `begin` on a fresh owner aborts, see
+/// there), through the test-only fault: the thread object ends as GNU ends
+/// an erroring thread, the World carriers are restowed, and the refused
+/// Context with the thread's observations clone dies under the ticket,
+/// inside the releasing give-back, while another owner takes a ticket per
+/// iteration. The fault is consumed exactly once and the era is healthy
 /// afterwards: a normal owner runs and equals Main. The ordering itself is a
 /// compile-time property of `give_back_initial_seat_releasing`; under
 /// ThreadSanitizer this row is its stimulus.
@@ -681,29 +682,34 @@ fn p4s2_race_bootstrap_refusals_release_the_context_under_the_ticket() {
                 (p4-run 'p4-loop-rem 1))",
     );
     assert_eq!(started, "(0 t)");
-    for fault in [
-        OwnerBootstrapFault::RefuseState,
-        OwnerBootstrapFault::RefuseBegin,
-    ] {
+    for fault in [OwnerBootstrapFault::RefuseState] {
         arm_owner_bootstrap_fault_for_test(fault);
-        // The faulted owner unregisters (`Wait::Exited`, joiners woken), so
-        // the join returns. Neither refusal arm completes the Lisp thread
-        // object (`finish_make_thread_result` never runs on a bootstrap
-        // refusal: the owner has no result to record), so `thread-live-p`
-        // is not asserted here; it is reported in the READY as a gap of
-        // these arms, which no production input reaches.
+        // The refused owner's thread object ends as GNU 31.1 ends a thread
+        // whose function signalled (thread.c:818 `internal_condition_case
+        // (invoke_thread_function, Qt, record_thread_error)`): the join
+        // returns nil (`Fthread_join` returns `tstate->result`, never set,
+        // and re-signals only an injected `thread-signal`, thread.c:1130-1141),
+        // `thread-last-error` is the error form (`record_thread_error`), here
+        // GNU's own failure for a thread that could not start (thread.c:938
+        // `error ("Could not start a new thread")`, signalled synchronously
+        // there; detected on the new OS thread here), and the thread is no
+        // longer live.
         let out = eval_printed(
             &mut ctx,
-            "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 10) \"p4s2-race-f\")))
-               (list (condition-case e (thread-join th) (error (list 'join-error e)))
-                     (thread-live-p th)))",
+            "(progn (thread-last-error t)
+               (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 10) \"p4s2-race-f\")))
+                 (list (condition-case e (thread-join th) (error (list 'join-error e)))
+                       (thread-last-error t)
+                       (thread-live-p th))))",
         );
-        assert!(out.starts_with('('), "{fault:?}: the join returned: {out}");
+        assert_eq!(
+            out, "(nil (error \"Could not start a new thread\") nil)",
+            "{fault:?}"
+        );
         assert!(
             !owner_bootstrap_fault_armed_for_test(),
             "{fault:?}: the faulted owner took the fault"
         );
-        eprintln!("{fault:?}: (join-result live-p) = {out}");
     }
     let out = eval_printed(
         &mut ctx,

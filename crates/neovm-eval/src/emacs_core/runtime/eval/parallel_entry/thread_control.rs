@@ -25,9 +25,11 @@ use super::super::green::{
 use super::super::owner_bindings::OwnerSlabHandle;
 use super::keeper_driver::ChannelPort;
 use super::serial_detach::{ActiveSerialTurn, HostRefusal};
+#[cfg(test)]
+use super::serial_park::SerialHome;
 use super::serial_park::{
-    KeeperPort, LendGuard, LiveSerial, PortRefusal, SerialHome, SerialRebindFrame,
-    TurnStartRefusal, give_back, receive,
+    KeeperPort, LendGuard, LiveSerial, PortRefusal, SerialRebindFrame, TurnStartRefusal, give_back,
+    receive,
 };
 use super::serial_ticket::{LocalSerialOwner, ReceiveReason};
 use super::serial_turn::{OwnerSerialState, SerialHost, TurnRefusal};
@@ -1422,10 +1424,14 @@ pub(super) fn complete_parallel_owner_retirement<'era>(
 }
 
 /// G5 6-step parallel-owner retirement (`E6P-INTEGRATION-MAP.md` §4 G5,
-/// `E5.3-E5.4-THREAD-CONTROL.md` Q7 ruling).
+/// `E5.3-E5.4-THREAD-CONTROL.md` Q7 ruling), as the e53b_thread_join_retire
+/// and e54a_mutex_condvar harnesses drive it (this crate's tests). The
+/// production owner loop (`run_parallel_opt_in_owner`) retires through
+/// `finish_live_turn_for_retire` + `complete_parallel_owner_retirement`
+/// directly.
+#[cfg(test)]
 #[cold]
 #[inline(never)]
-#[allow(dead_code)] // Dormant E5.3b; E6-P parallel owner loop is the production caller.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn retire_parallel_owner<'era, A>(
     mut state: OwnerSerialState<Context, LocalSerialOwner>,
@@ -1465,17 +1471,24 @@ pub(crate) fn retire_parallel_owner<'era, A>(
         };
 
     let key = owner.key();
-    let finished = {
+    // A refused `begin` hands the ticket owner out of the block so `state`
+    // (the Context and its `ObservationWorld` clone) dies under the ticket,
+    // inside the releasing give-back, after the block's borrow of it ends.
+    let mut seat_guard = Some((seat, guard));
+    let mut refused: Option<(LocalSerialOwner, TurnRefusal<HostRefusal>)> = None;
+    let finished = 'begun: {
         let turn = match state.begin(local) {
             Ok(turn) => turn,
-            Err((local, refusal)) => {
-                give_back(seat, local, &mut port);
-                guard.disarm();
-                return Err(ParallelRetireError::Begin(refusal));
+            Err(refusal) => {
+                refused = Some(refusal);
+                break 'begun None;
             }
         };
+        let (seat, guard) = seat_guard
+            .take()
+            .expect("the seat and guard are untouched before begin");
         let live = LiveSerial::from_parts(turn, seat, guard, home);
-        finish_live_turn_for_retire(
+        Some(finish_live_turn_for_retire(
             live,
             key,
             crate::emacs_core::threads::CompletionExit::Executed,
@@ -1488,7 +1501,15 @@ pub(crate) fn retire_parallel_owner<'era, A>(
                     outcome,
                 );
             },
-        )
+        ))
+    };
+    let Some(finished) = finished else {
+        let (local, refusal) = refused.expect("a refused begin hands the ticket owner back");
+        let (seat, guard) = seat_guard
+            .take()
+            .expect("a refused begin leaves the seat and guard untouched");
+        super::serial_park::give_back_initial_seat_releasing(seat, local, guard, &mut port, state);
+        return Err(ParallelRetireError::Begin(refusal));
     };
     complete_parallel_owner_retirement(state, owner, None, port, finished, retire_mutator)
 }

@@ -1200,6 +1200,36 @@ fn standalone_serial_activate(
     Ok(())
 }
 
+/// A refused owner bootstrap ends the Lisp thread the way GNU ends a thread
+/// whose function signalled (thread.c:818 `internal_condition_case
+/// (invoke_thread_function, Qt, record_thread_error)`): the thread is no
+/// longer live, `thread-join` returns nil (`tstate->result` was never set
+/// and `Fthread_join` re-signals only an injected `thread-signal`,
+/// thread.c:1130-1141), `thread-last-error` holds the error form
+/// (`record_thread_error`, thread.c:754-758). The two records are what
+/// `finish_make_thread_result`'s signal arm does.
+///
+/// The form is GNU's own failure for a thread that could not start,
+/// thread.c:938 `error ("Could not start a new thread")`. GNU signals it in
+/// `make-thread`'s caller because its failure is synchronous; ours is
+/// detected on the new OS thread after `make-thread` returned, so the
+/// died-with-error end state is the closest GNU shape. Source contract
+/// only: a refused owner bootstrap has no GNU counterpart to run.
+///
+/// The caller builds the form on its still-attached Context, under the
+/// ticket it holds through this call: no collection can run in between, so
+/// the form needs no root of its own.
+const COULD_NOT_START_A_NEW_THREAD: &str = "Could not start a new thread";
+
+fn complete_refused_owner_thread(
+    threads: &mut crate::emacs_core::threads::ThreadManager,
+    key: ThreadKey,
+    refusal_form: Value,
+) {
+    threads.record_thread_internal_error(key.id(), refusal_form);
+    threads.record_last_error(refusal_form);
+}
+
 /// Test-only stimulus for the two bootstrap refusals of
 /// [`run_parallel_opt_in_owner`] (`OwnerSerialState::new`, `begin`), which
 /// no production input reaches: the NEXT owner thread to start takes the
@@ -1211,11 +1241,9 @@ fn standalone_serial_activate(
 pub(crate) enum OwnerBootstrapFault {
     None,
     /// `OwnerSerialState::new` refuses (the initial detach): the Context
-    /// spawned under the seat must die under the ticket.
+    /// spawned under the seat must die under the ticket, after the thread
+    /// object was completed with the refusal.
     RefuseState,
-    /// `state.begin(local)` refuses: the state (its detached Context) must
-    /// die under the ticket.
-    RefuseBegin,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1238,7 +1266,6 @@ pub(crate) fn owner_bootstrap_fault_armed_for_test() -> bool {
 fn take_owner_bootstrap_fault_for_test() -> OwnerBootstrapFault {
     match OWNER_BOOTSTRAP_FAULT_FOR_TEST.swap(0, Ordering::SeqCst) {
         1 => OwnerBootstrapFault::RefuseState,
-        2 => OwnerBootstrapFault::RefuseBegin,
         _ => OwnerBootstrapFault::None,
     }
 }
@@ -1331,16 +1358,31 @@ fn run_parallel_opt_in_owner<'era>(
     let mut state = match constructed {
         Ok(state) => state,
         Err((mut ctx, _refusal)) => {
-            // Fall back to a clean port exit without leaking the ticket. A
-            // refused initial detach returned before `stow_serial_world_state`
-            // ran, so this thread still holds the World carriers: put them
-            // back (the keeper's A-1 proof at its next lend requires them
-            // Stowed; the fault-injected row found this arm dropping them
-            // with the Context). Then the Context, which owns an
-            // `ObservationWorld` clone, dies and the thread's carrier is
-            // cleared UNDER the ticket, inside the give-back (a named `_ctx`
-            // that dropped at the end of this block, after the give-back,
-            // was the race).
+            // Fall back to a clean port exit without leaking the ticket. The
+            // Lisp thread object ends as GNU ends an erroring thread (see
+            // `complete_refused_owner_thread`). A refused initial detach
+            // returned before `stow_serial_world_state` ran, so this thread
+            // still holds the World carriers: put them back (the keeper's
+            // A-1 proof at its next lend requires them Stowed; the
+            // fault-injected row found this arm dropping them with the
+            // Context). Then the Context, which owns an `ObservationWorld`
+            // clone, dies and the thread's carrier is cleared UNDER the
+            // ticket, inside the give-back (a named `_ctx` that dropped at
+            // the end of this block, after the give-back, was the race).
+            //
+            // The Context came back ATTACHED (`DormantContext::new`: a host
+            // that refuses to detach is handed back as it was), so the error
+            // form is built here, on this thread's heap, under the ticket
+            // the owner still holds: no collection runs between the cons and
+            // the two records, which is what keeps the form live.
+            complete_refused_owner_thread(
+                &mut ctx.threads,
+                thread_key,
+                Value::list(vec![
+                    Value::symbol("error"),
+                    Value::string(COULD_NOT_START_A_NEW_THREAD),
+                ]),
+            );
             ctx.stow_serial_world_state();
             give_back_initial_seat_releasing(seat, local, guard, &mut port, ctx);
             let mutator = port.exit();
@@ -1351,27 +1393,8 @@ fn run_parallel_opt_in_owner<'era>(
         }
     };
 
-    // The seat and guard are moved into the live turn on success; on a
-    // refused `begin` they are returned with `state` (the Context) and the
-    // thread's carrier under the ticket, after the match has released its
-    // borrow of `state`.
-    let mut seat_guard = Some((seat, guard));
-    let mut refused_local: Option<LocalSerialOwner> = None;
-    #[cfg(any(test, feature = "test-support"))]
-    let refuse_begin = bootstrap_fault == OwnerBootstrapFault::RefuseBegin;
-    #[cfg(not(any(test, feature = "test-support")))]
-    let refuse_begin = false;
-    // The scrutinee is a temporary: its borrow of `state` ends with the
-    // match, so the refused arm below can move `state` into the give-back.
-    let finished = match (if refuse_begin {
-        Err((local, super::serial_turn::TurnRefusal::WrongOwner))
-    } else {
-        state.begin(local)
-    }) {
+    let finished = match state.begin(local) {
         Ok(turn) => {
-            let (seat, guard) = seat_guard
-                .take()
-                .expect("the seat and guard are untouched before begin");
             let mut live = LiveSerial::from_parts(turn, seat, guard, home);
             let exit_kind =
                 live.with_rebind_frame(&mut port, standalone_serial_activate, |ev, frame| {
@@ -1393,40 +1416,35 @@ fn run_parallel_opt_in_owner<'era>(
             // `finish_live_turn_for_retire` unwinds specpdl to depth 0, mints
             // `CompletingThread`, detaches the dynamic-module registry, and
             // runs final detach (`turn.end()`).
-            Some(finish_live_turn_for_retire(
-                live,
-                thread_key,
-                exit_kind,
-                |_| {},
-            ))
+            finish_live_turn_for_retire(live, thread_key, exit_kind, |_| {})
         }
-        Err((local, _refusal)) => {
-            refused_local = Some(local);
-            None
+        Err((_local, refusal)) => {
+            // Unreachable for a fresh owner by construction: `begin` refuses
+            // only `WrongOwner` (this function passes its own `home.owner`)
+            // or a reattach refusal, and `OwnerSerialState::new` has just
+            // detached THIS Context on THIS thread, so neither
+            // `HeapInstalled` nor `WorldHeldElsewhere` can hold. Were it
+            // reached, the thread could neither run nor record its death:
+            // the Context is detached (no heap on this thread, so the thread
+            // object's error form cannot even be stored: the fault-injected
+            // row that tried to reach this arm found the thread manager's
+            // record needing the heap) and cannot be reattached (that is the
+            // refusal). Fail closed, as the mutator-retirement refusal below
+            // does.
+            tracing::error!(
+                owner = home.owner,
+                ?refusal,
+                "a fresh parallel owner's begin refused; aborting fail-closed"
+            );
+            std::process::abort();
         }
     };
 
-    if let Some(finished) = finished {
-        let _ = complete_parallel_owner_retirement(state, owner, None, port, finished, |mutator| {
-            retire_owner_mutator(mutator, &wake_inbox)
-        });
-        drop(wake_inbox);
-        drop(world_handle);
-    } else {
-        // `begin` refused: `state` (the Context and its `ObservationWorld`
-        // clone) dies and the thread's carrier is cleared UNDER the ticket,
-        // inside the give-back; only then does the port exit.
-        let (seat, guard) = seat_guard
-            .take()
-            .expect("a refused begin leaves the seat and guard untouched");
-        let local = refused_local.expect("a refused begin hands the ticket owner back");
-        give_back_initial_seat_releasing(seat, local, guard, &mut port, state);
-        let mutator = port.exit();
-        let _ = retire_owner_mutator(mutator, &wake_inbox);
-        drop(wake_inbox);
-        drop(world_handle);
-        owner.unregister();
-    }
+    let _ = complete_parallel_owner_retirement(state, owner, None, port, finished, |mutator| {
+        retire_owner_mutator(mutator, &wake_inbox)
+    });
+    drop(wake_inbox);
+    drop(world_handle);
 }
 
 /// Execute the admitted opt-in parallel owner's Lisp function inside its live
