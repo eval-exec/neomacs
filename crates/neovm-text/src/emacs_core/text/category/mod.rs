@@ -189,19 +189,15 @@ fn category_set_bits(category_set: &Value) -> Option<u128> {
 
 #[doc(hidden)]
 pub fn category_bit_runs_in_table(table: Value) -> Option<Vec<(u32, u32, u128)>> {
-    Some(
-        super::chartable::char_table_atomic_runs_in_range(&table, 0, i64::MAX)
-            .ok()?
-            .into_iter()
-            .map(|(set, start, end)| {
-                (
-                    start as u32,
-                    end as u32,
-                    category_set_bits(&set).unwrap_or(0),
-                )
-            })
-            .collect(),
-    )
+    category_bit_runs_in_table_masked(table, u128::MAX)
+}
+
+#[doc(hidden)]
+pub fn category_bit_runs_in_table_masked(
+    table: Value,
+    bit_mask: u128,
+) -> Option<Vec<(u32, u32, u128)>> {
+    neovm_value::chartab::char_table_category_bit_runs(table, bit_mask)
 }
 
 fn make_category_set_from_bits(bits: u128) -> Value {

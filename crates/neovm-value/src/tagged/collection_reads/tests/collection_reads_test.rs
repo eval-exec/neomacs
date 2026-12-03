@@ -465,6 +465,220 @@ fn bulk_mutators_preserve_journal_before_read_capture_order() {
     );
 }
 
+#[test]
+fn capture_overflow_stats_counts_each_rejection_exactly_once() {
+    let _heap = crate::tagged::gc::TestHeap::new();
+
+    // 1. Read-limit overflow (> MAX_READS distinct owners) -> +1 read, +1 total.
+    let before = capture_overflow_stats();
+    let values: Vec<_> = (0..=MAX_READS)
+        .map(|_| Value::cons(Value::NIL, Value::NIL))
+        .collect();
+    let (_, reads) = capture(|| {
+        for value in &values {
+            let _ = value.cons_car();
+        }
+    });
+    assert!(reads.is_none());
+    let after_read = capture_overflow_stats();
+    assert_eq!(after_read.read_overflows - before.read_overflows, 1);
+    assert_eq!(after_read.total() - before.total(), 1);
+
+    // 2. Combined ReadLimit + > JOURNAL_SIZE writes -> counted ONCE (not twice!).
+    let before_both = capture_overflow_stats();
+    let cell = Value::cons(Value::NIL, Value::NIL);
+    let (_, reads) = capture(|| {
+        for value in &values {
+            let _ = value.cons_car();
+        }
+        for _ in 0..=JOURNAL_SIZE {
+            cell.set_car(Value::T);
+        }
+    });
+    assert!(reads.is_none());
+    let after_both = capture_overflow_stats();
+    assert_eq!(after_both.read_overflows - before_both.read_overflows, 1);
+    assert_eq!(
+        after_both.journal_overflows - before_both.journal_overflows,
+        0
+    );
+    assert_eq!(after_both.total() - before_both.total(), 1);
+
+    // 3. Nesting-depth overflow (> MAX_DEPTH): MAX_DEPTH + 1 nested `capture()`
+    //    calls all return None -> exactly MAX_DEPTH + 1 depth rejections (no
+    //    extra begin()+finish() double-count!).
+    fn nest(depth: usize) -> Option<CollectionReads> {
+        let (_, r) = capture(|| {
+            if depth > 0 {
+                let _ = nest(depth - 1);
+            }
+        });
+        r
+    }
+    let before_depth = capture_overflow_stats();
+    assert!(nest(MAX_DEPTH).is_none());
+    let after_depth = capture_overflow_stats();
+    assert_eq!(
+        after_depth.depth_overflows - before_depth.depth_overflows,
+        (MAX_DEPTH + 1) as u64
+    );
+    assert_eq!(
+        after_depth.total() - before_depth.total(),
+        (MAX_DEPTH + 1) as u64
+    );
+
+    // 4. Journal overflow (> JOURNAL_SIZE writes during one capture) -> +1 journal, +1 total.
+    let before_journal = capture_overflow_stats();
+    let (_, reads) = capture(|| {
+        for _ in 0..=JOURNAL_SIZE {
+            cell.set_car(Value::T);
+        }
+    });
+    assert!(reads.is_none());
+    let after_journal = capture_overflow_stats();
+    assert_eq!(
+        after_journal.journal_overflows - before_journal.journal_overflows,
+        1
+    );
+    assert_eq!(after_journal.total() - before_journal.total(), 1);
+
+    // 5. Coherence rejection (observed dependency mutated during capture) -> +1 coherence, +1 total.
+    let before_coherence = capture_overflow_stats();
+    let (_, reads) = capture(|| {
+        let _ = cell.cons_car();
+        cell.set_car(Value::NIL);
+    });
+    assert!(reads.is_none());
+    let after_coherence = capture_overflow_stats();
+    assert_eq!(
+        after_coherence.coherence_rejections - before_coherence.coherence_rejections,
+        1
+    );
+    assert_eq!(after_coherence.total() - before_coherence.total(), 1);
+}
+
+#[test]
+fn chartab_direct_writes_invalidate_top_level_table_observation_without_category_tick() {
+    let _heap = crate::tagged::gc::TestHeap::new();
+    let table = Value::make_char_table(Value::NIL, Value::NIL, 0);
+    // Pre-populate ASCII sub-table and non-ASCII sub-table chain so subsequent
+    // writes hit the existing-sub-table paths (`chartab.rs:167, 238`).
+    crate::chartab::char_table_set_char_direct(
+        table,
+        b'x' as i64,
+        Value::fixnum(1),
+        crate::tagged::SymbolMode::Bare,
+    );
+    crate::chartab::char_table_set_char_direct(
+        table,
+        0x3042,
+        Value::fixnum(1),
+        crate::tagged::SymbolMode::Bare,
+    );
+
+    // Pure top-level observation (never calls `char_table_category_bit_runs`,
+    // so `category_watched_tick` is NOT involved — directly proves lines 167 & 238!).
+    let (_, cert_ascii_char) = capture(|| {
+        let _ = table.as_char_table_obj().unwrap().defalt();
+    });
+    let cert_ascii_char = cert_ascii_char.unwrap();
+    assert!(cert_ascii_char.unchanged());
+    crate::chartab::char_table_set_char_direct(
+        table,
+        b'x' as i64,
+        Value::fixnum(2),
+        crate::tagged::SymbolMode::Bare,
+    );
+    assert!(
+        !cert_ascii_char.unchanged(),
+        "F2: char_table_set_char_direct ASCII fast path must journal top-level table"
+    );
+
+    let (_, cert_non_ascii_char) = capture(|| {
+        let _ = table.as_char_table_obj().unwrap().defalt();
+    });
+    let cert_non_ascii_char = cert_non_ascii_char.unwrap();
+    crate::chartab::char_table_set_char_direct(
+        table,
+        0x3042,
+        Value::fixnum(2),
+        crate::tagged::SymbolMode::Bare,
+    );
+    assert!(
+        !cert_non_ascii_char.unchanged(),
+        "F2: char_table_set_char_direct non-ASCII existing sub-table path must journal top-level table"
+    );
+
+    let (_, cert_range) = capture(|| {
+        let _ = table.as_char_table_obj().unwrap().defalt();
+    });
+    let cert_range = cert_range.unwrap();
+    crate::chartab::char_table_set_range_direct(
+        table,
+        0x3042,
+        0x3044,
+        Value::fixnum(3),
+        crate::tagged::SymbolMode::Bare,
+    );
+    assert!(
+        !cert_range.unchanged(),
+        "F2: char_table_set_range_direct existing sub-table path must journal top-level table"
+    );
+}
+
+#[test]
+fn capture_normalized_rebases_category_watched_tick_for_inner_scope_only() {
+    let _heap = crate::tagged::gc::TestHeap::new();
+    let table = Value::make_char_table(Value::NIL, Value::NIL, 0);
+    let bv = crate::boolvec::make_bool_vector_from_words(128, vec![0, 0]);
+    crate::chartab::char_table_set_char_direct(
+        table,
+        b'x' as i64,
+        bv,
+        crate::tagged::SymbolMode::Bare,
+    );
+
+    // 1. Standalone `capture_normalized`: normalization reads the category table
+    //    (recording category_watched_tick and marking `bv`), then mutates `bv`.
+    //    Rebasing `category_watched_tick` lets the normalized capture succeed,
+    //    and a subsequent mutation after capture invalidates it.
+    let mut state = (table, bv);
+    let (_, inner) = capture_normalized(
+        &mut state,
+        |(t, b)| {
+            let _ = crate::chartab::char_table_category_bit_runs(*t, u128::MAX);
+            b.with_bool_vector_mut(|obj| obj.words_mut()[1] |= 1u64 << (b'|' - 64))
+                .unwrap();
+        },
+        |(t, _)| crate::chartab::char_table_category_bit_runs(*t, u128::MAX),
+    );
+    let inner = inner.expect("F7: capture_normalized must rebase category_watched_tick");
+    assert!(inner.unchanged());
+    bv.with_bool_vector_mut(|obj| obj.words_mut()[1] &= !(1u64 << (b'|' - 64)))
+        .unwrap();
+    assert!(!inner.unchanged());
+
+    // 2. Inside an enclosing `capture`: the enclosing scope keeps its
+    //    pre-normalization tick and MUST reject when normalization mutates `bv`.
+    let (_, outer) = capture(|| {
+        let _ = crate::chartab::char_table_category_bit_runs(table, u128::MAX);
+        let (_, inner2) = capture_normalized(
+            &mut state,
+            |(t, b)| {
+                let _ = crate::chartab::char_table_category_bit_runs(*t, u128::MAX);
+                b.with_bool_vector_mut(|obj| obj.words_mut()[1] |= 1u64 << (b'|' - 64))
+                    .unwrap();
+            },
+            |(t, _)| crate::chartab::char_table_category_bit_runs(*t, u128::MAX),
+        );
+        assert!(inner2.is_some());
+    });
+    assert!(
+        outer.is_none(),
+        "F7: enclosing capture must still reject when inner normalization mutates a watched bool-vector"
+    );
+}
+
 #[cfg(test)]
 #[path = "fast_paths_test.rs"]
 mod fast_paths;

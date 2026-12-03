@@ -281,6 +281,28 @@ pub(crate) unsafe fn checked_veclike_type_under_guard(raw: usize) -> VecLikeType
     unsafe { (*(raw as *const VecLikeHeader)).type_tag }
 }
 
+/// Post-mutation drop guard for `CategoryWatched` bool-vectors and
+/// sub-char-tables. Bumping the owning World's `category_watched_tick` on drop
+/// ensures the invalidation is published AFTER the mutation completes (even on
+/// unwind). Mutations and layout readers are serialized by the World Baton.
+pub(super) struct CategoryWatchedBumpGuard(bool);
+
+impl CategoryWatchedBumpGuard {
+    #[inline(always)]
+    pub(super) fn new(watched: bool) -> Self {
+        Self(watched)
+    }
+}
+
+impl Drop for CategoryWatchedBumpGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.0 {
+            super::collection_reads::bump_category_watched_write_tick();
+        }
+    }
+}
+
 /// Mutate packed bits through the same collection journal as other mutable
 /// values. Bool-vectors have no Lisp children, so they need no pointer write
 /// barrier, but layout observations can depend on their contents.
@@ -303,6 +325,8 @@ pub(crate) fn with_bool_vector_mut<R>(
     let ptr = value.as_veclike_ptr().unwrap() as *mut BoolVectorObj;
     // SAFETY: the type was validated above and `_guard` excludes re-entry on
     // `ptr`. The mutation closure cannot run Lisp or collect.
+    let watched = unsafe { (*ptr).header.gc.is_category_watched() };
+    let _bump = CategoryWatchedBumpGuard::new(watched);
     Some(f(unsafe { &mut *ptr }))
 }
 

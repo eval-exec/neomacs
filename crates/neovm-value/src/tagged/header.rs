@@ -638,7 +638,14 @@ pub(crate) enum RememberedState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CollectionObservedState {
     Unobserved = 0,
-    Observed = 1,
+    /// Bit 0: sticky `collection_reads` observation (paired with
+    /// `observation_radix` noncons metadata). Compiled string/vector stores
+    /// test the whole byte for zero; bit 1 is never set on strings or vectors.
+    Observed = 1 << 0,
+    /// Bit 1: sticky mark on `BoolVectorObj` / `SubCharTableObj` visited by a
+    /// table-level category scan (`char_table_category_bit_runs`). Mutations
+    /// to marked objects bump the owning World's `category_watched_tick`.
+    CategoryWatched = 1 << 1,
 }
 
 // The header byte map (P3.0 §3.1; owner P3.1 C2.1/C2.2). P3.2 fills the
@@ -709,16 +716,44 @@ impl GcHeader {
         if self.collection_observed() {
             return false;
         }
-        self.collection_observed
+        (self
+            .collection_observed
             .fetch_or(CollectionObservedState::Observed as u8, Ordering::Release)
-            == CollectionObservedState::Unobserved as u8
+            & CollectionObservedState::Observed as u8)
+            == 0
     }
 
     #[inline]
     #[doc(hidden)]
     pub fn collection_observed(&self) -> bool {
-        self.collection_observed.load(Ordering::Acquire)
-            != CollectionObservedState::Unobserved as u8
+        (self.collection_observed.load(Ordering::Acquire) & CollectionObservedState::Observed as u8)
+            != 0
+    }
+
+    /// Sticky-mark a `BoolVectorObj` or `SubCharTableObj` that was visited by
+    /// a table-level category scan (`char_table_category_bit_runs`).
+    #[inline]
+    pub(crate) fn mark_category_watched(&self) {
+        if !self.is_category_watched() {
+            self.collection_observed.fetch_or(
+                CollectionObservedState::CategoryWatched as u8,
+                Ordering::Release,
+            );
+        }
+    }
+
+    /// Whether this `BoolVectorObj` or `SubCharTableObj` was read by a
+    /// table-level category scan and therefore must bump the owning World's
+    /// `category_watched_tick` on mutation.
+    ///
+    /// Uses `Ordering::Relaxed`: mutations and layout scans are serialized by
+    /// the World Baton on the same logical owner, and the sticky bit is only
+    /// ever cleared on dead objects during GC reclamation.
+    #[inline]
+    pub(crate) fn is_category_watched(&self) -> bool {
+        (self.collection_observed.load(Ordering::Relaxed)
+            & CollectionObservedState::CategoryWatched as u8)
+            != 0
     }
 
     /// Clear a dying object's mark under collector/mutator exclusion. No

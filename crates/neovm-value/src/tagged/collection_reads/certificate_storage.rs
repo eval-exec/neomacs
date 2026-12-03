@@ -29,6 +29,7 @@ enum ValidationState {
 struct CertificateStorage {
     reads: FxHashSet<usize>,
     revision: LispCollectionRevision,
+    category_watched_tick: Option<u64>,
     validation: Cell<ValidationState>,
     #[cfg(any(test, feature = "test-support"))]
     full_validation_invocations: Cell<usize>,
@@ -63,6 +64,7 @@ impl CertificatePool {
         &mut self,
         reads: &CaptureReads,
         revision: LispCollectionRevision,
+        category_watched_tick: Option<u64>,
     ) -> CertificateLease {
         let mut storage = self.free.pop().unwrap_or_else(|| {
             self.count += 1;
@@ -72,6 +74,7 @@ impl CertificatePool {
             Box::new(CertificateStorage {
                 reads: FxHashSet::default(),
                 revision,
+                category_watched_tick,
                 validation: Cell::new(ValidationState::Unchecked),
                 #[cfg(any(test, feature = "test-support"))]
                 full_validation_invocations: Cell::new(0),
@@ -81,6 +84,7 @@ impl CertificatePool {
         });
         storage.reads.extend(reads.keys().copied());
         storage.revision = revision;
+        storage.category_watched_tick = category_watched_tick;
         storage.validation.set(ValidationState::Unchecked);
         #[cfg(any(test, feature = "test-support"))]
         storage.full_validation_invocations.set(0);
@@ -119,10 +123,26 @@ const _: () = {
 };
 
 impl CertificateLease {
-    pub(super) fn validate(&self, store: &super::StoreState) -> bool {
+    pub(super) fn has_category_watched_dependency(&self) -> bool {
+        self.storage
+            .as_ref()
+            .is_some_and(|storage| storage.category_watched_tick.is_some())
+    }
+
+    pub(super) fn validate(
+        &self,
+        store: &super::StoreState,
+        current_category_watched_tick: u64,
+    ) -> bool {
         let Some(storage) = self.storage.as_ref() else {
             return false;
         };
+        if let Some(expected_tick) = storage.category_watched_tick
+            && current_category_watched_tick != expected_tick
+        {
+            storage.validation.set(ValidationState::Invalid);
+            return false;
+        }
         let sequence = store.sequence();
         let scan_from = match storage.validation.get() {
             ValidationState::Invalid => return false,
@@ -232,7 +252,7 @@ mod tests {
             for &bits in &expected {
                 assert!(reads.insert_first(bits, revision));
             }
-            let mut lease = pool.acquire(&reads, revision);
+            let mut lease = pool.acquire(&reads, revision, None);
             assert_eq!(lease.dependencies().unwrap().1, revision);
             assert_eq!(lease.iter().count(), count);
             for bits in 0..=((512 << 8) | generation) {
@@ -250,7 +270,7 @@ mod tests {
         let revision = LispCollectionRevision::from_sequence(0);
         assert!(reads.insert_first(7, revision));
         let mut pool = CertificatePool::default();
-        let mut lease = pool.acquire(&reads, revision);
+        let mut lease = pool.acquire(&reads, revision, None);
         assert!(lease.contains(&7));
         assert_eq!(lease.dependencies().unwrap().1, revision);
         pool.recycle(&mut lease);
@@ -269,11 +289,11 @@ mod tests {
         let mut reads = CaptureReads::default();
         let original = LispCollectionRevision::current();
         assert!(reads.insert_first(8, original));
-        let mut lease = pool.acquire(&reads, original);
+        let mut lease = pool.acquire(&reads, original, None);
         super::super::with_store(|store| {
             let revision = store.advance();
             store.record(8, revision);
-            assert!(!lease.validate(store));
+            assert!(!lease.validate(store, 0));
             assert_eq!(lease.full_validation_invocations_for_test(), 1);
             let sequence = store.sequence();
             pool.recycle(&mut lease);
@@ -281,11 +301,11 @@ mod tests {
             reads.clear();
             let current = LispCollectionRevision::from_sequence(sequence);
             assert!(reads.insert_first(16, current));
-            let mut next = pool.acquire(&reads, current);
+            let mut next = pool.acquire(&reads, current, None);
             assert_eq!(next.full_validation_invocations_for_test(), 0);
             assert_eq!(store.sequence(), sequence);
             assert!(
-                next.validate(store),
+                next.validate(store, 0),
                 "a prior rejection at this sequence belongs to the retired lease"
             );
             assert_eq!(next.full_validation_invocations_for_test(), 1);

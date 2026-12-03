@@ -103,6 +103,9 @@ struct WorldObservations {
     dump: Cell<BarrierWindow>,
     cold: OnceCell<RefCell<State>>,
     bound: Cell<bool>,
+    // Per-World monotonic tick bumped (post-mutation) when a category-watched
+    // bool-vector or sub-char-table is mutated under the World Baton.
+    category_watched_tick: Cell<u64>,
 }
 
 /// Allocation lifetime only. Executing authority is the existing World Baton
@@ -123,6 +126,7 @@ impl Default for ObservationWorld {
             dump: Cell::new(BarrierWindow::NONE),
             cold: OnceCell::new(),
             bound: Cell::new(false),
+            category_watched_tick: Cell::new(0),
         }))
     }
 }
@@ -152,6 +156,18 @@ impl ObservationWorld {
 
     pub(super) fn with_state<R>(&self, f: impl FnOnce(&RefCell<State>) -> R) -> R {
         f(self.0.cold.get_or_init(|| RefCell::new(State::default())))
+    }
+
+    #[inline(always)]
+    pub(super) fn category_watched_tick(&self) -> u64 {
+        self.0.category_watched_tick.get()
+    }
+
+    #[inline(always)]
+    pub(super) fn bump_category_watched_tick(&self) {
+        self.0
+            .category_watched_tick
+            .set(self.0.category_watched_tick.get().wrapping_add(1));
     }
 
     fn has_captures(&self) -> bool {
@@ -421,6 +437,16 @@ pub(super) fn with_state<R>(f: impl FnOnce(&RefCell<State>) -> R) -> R {
     ObservationWorld::current().with_state(f)
 }
 
+#[inline]
+pub(super) fn current_category_watched_tick() -> u64 {
+    STATE.with(|slot| slot.owner.borrow().category_watched_tick())
+}
+
+#[inline]
+pub(super) fn bump_current_category_watched_tick() {
+    let _ = STATE.try_with(|slot| slot.owner.borrow().bump_category_watched_tick());
+}
+
 /// Single-TLS-lookup fast path for `observe_new_owner`: registers the recent
 /// miss in `recent_dirty`, reads the current store revision, and borrows the
 /// active World's cold `State` without cloning/dropping `Rc<WorldObservations>`.
@@ -521,7 +547,9 @@ pub(super) fn reject_foreign_capture_reads() {
         for owner in suspended.iter() {
             if let Some(cold) = owner.0.cold.get() {
                 for capture in &mut cold.borrow_mut().captures {
-                    capture.overflow = true;
+                    if matches!(capture.overflow, super::CaptureOverflowReason::None) {
+                        capture.overflow = super::CaptureOverflowReason::ForeignRead;
+                    }
                 }
             }
         }
