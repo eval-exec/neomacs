@@ -10,3 +10,6 @@ mod make_closure_instance;
 mod slot_identity;
 
 mod source_mutation;
+
+mod optional_arguments;
+mod optional_handlers;

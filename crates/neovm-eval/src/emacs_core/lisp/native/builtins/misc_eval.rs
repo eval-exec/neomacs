@@ -7,6 +7,7 @@ use malachite::base::rounding_modes::RoundingMode;
 use neovm_edit::buffer::text_props::PropertyPlistApplication;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, LispCharPos1};
 use neovm_edit::emacs_core::edit_host::EditVariableRead;
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 #[doc(hidden)]
 pub use neovm_value::error::{
@@ -841,8 +842,18 @@ pub fn builtin_garbage_collect(eval: &mut super::eval::Context, args: Vec<Value>
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_min_args("load", &args, 1)?;
+    // GNU lread.c:1136-1139 passes every fixed slot for the original magic
+    // filename. Its later found-file handler call (lread.c:1247) is not yet
+    // implemented by our loader; that separate compatibility gap is tracked.
+    let handler_args = [
+        args[0],
+        args.optional(1).unwrap_or(Value::NIL),
+        args.optional(2).unwrap_or(Value::NIL),
+        args.optional(3).unwrap_or(Value::NIL),
+        args.optional(4).unwrap_or(Value::NIL),
+    ];
     if let Some(result) =
-        crate::emacs_core::eval::lifecycle::dispatch_file_handler(eval, "load", &args)?
+        crate::emacs_core::eval::lifecycle::dispatch_file_handler(eval, "load", &handler_args)?
     {
         return Ok(result);
     }

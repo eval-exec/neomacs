@@ -5,6 +5,7 @@
 
 use crate::emacs_core::timefns::{TimestampError, UnixTimestamp};
 use neovm_eval::emacs_core::eval::VariableView;
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
 use std::collections::{HashMap, VecDeque};
@@ -3989,12 +3990,11 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
     }
     let linkname_arg = expect_lisp_string_strict(&args[1])?;
     let linkname = expand_cp_target_lisp_for_eval(eval, &target, &linkname_arg);
-    let mut handler_args = Vec::with_capacity(args.len());
-    handler_args.push(Value::heap_string(target.clone()));
-    handler_args.push(Value::heap_string(linkname.clone()));
-    if let Some(extra) = args.get(2) {
-        handler_args.push(*extra);
-    }
+    let handler_args = vec![
+        Value::heap_string(target.clone()),
+        Value::heap_string(linkname.clone()),
+        args.optional(2).unwrap_or(Value::NIL),
+    ];
     if let Some(result) = maybe_dispatch_resolved_file_handler(
         eval,
         "make-symbolic-link",
@@ -4303,12 +4303,11 @@ pub(crate) fn builtin_add_name_to_file(eval: &mut Context, args: Vec<Value>) -> 
     let oldname = resolve_filename_lisp_for_eval(eval, &expect_lisp_string_strict(&args[0])?);
     let newname =
         expand_cp_target_lisp_for_eval(eval, &oldname, &expect_lisp_string_strict(&args[1])?);
-    let mut handler_args = Vec::with_capacity(args.len());
-    handler_args.push(Value::heap_string(oldname.clone()));
-    handler_args.push(Value::heap_string(newname.clone()));
-    if let Some(extra) = args.get(2) {
-        handler_args.push(*extra);
-    }
+    let handler_args = vec![
+        Value::heap_string(oldname.clone()),
+        Value::heap_string(newname.clone()),
+        args.optional(2).unwrap_or(Value::NIL),
+    ];
     if let Some(result) = maybe_dispatch_resolved_file_handler(
         eval,
         "add-name-to-file",
