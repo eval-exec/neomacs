@@ -64,11 +64,12 @@
   "Start burst measurement: signals armed file and busy-waits 250ms so 15 C-b
 events queue while input_was_pending is false (GNU keyboard.c:2705-2715)."
   (interactive)
-  (neo-914b-reset "slow-trigger-burst15")
-  (setq neo-914b-active t)
-  (with-temp-file (getenv "NEOMACS_914B_ARM_FILE")
-    (insert "ARMED\n"))
-  (neo-914b-busy-ms 250))
+  (unless neo-914b-active
+    (neo-914b-reset "slow-trigger-burst15")
+    (setq neo-914b-active t)
+    (with-temp-file (getenv "NEOMACS_914B_ARM_FILE")
+      (insert "ARMED\n"))
+    (neo-914b-busy-ms 250)))
 
 (defun neo-914b-scroll-down ()
   (interactive)
@@ -76,7 +77,11 @@ events queue while input_was_pending is false (GNU keyboard.c:2705-2715)."
   ;; 15ms per command (> 16.67ms when combined with layout) ensures any
   ;; 60Hz forced-redisplay hook fires on every queued command.
   (neo-914b-busy-ms 15)
-  (scroll-down nil))
+  (scroll-down nil)
+  (when (and (= neo-914b-cmds neo-914b-expected-cmds)
+             (getenv "NEOMACS_914B_DONE_FILE"))
+    (with-temp-file (getenv "NEOMACS_914B_DONE_FILE")
+      (insert "DONE\n"))))
 
 (defun neo-914b-finish ()
   (interactive)

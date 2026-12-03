@@ -146,13 +146,32 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_tty() {
 /// call (`win_scroll = 1`), and land on the exact same `window-start` and `point`.
 #[test]
 fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
+    use neomacs_tui_tests::HangCap;
+
+    struct DirGuard(std::path::PathBuf);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let arm_dir = DirGuard(std::env::temp_dir().join(format!(
+        "neomacs-914b-tty-arm-{}-{}",
+        std::process::id(),
+        neomacs_tui_tests::unique_nonce()
+    )));
+    std::fs::create_dir_all(&arm_dir.0).expect("create 914b arm dir");
+    let arm_dir_el = arm_dir
+        .0
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+
     let (mut gnu, mut neo) = boot_pair("");
     resize_both(&mut gnu, &mut neo, 40, 100);
     read_both(&mut gnu, &mut neo, Duration::from_millis(700));
 
-    eval_expression(
-        &mut gnu,
-        &mut neo,
+    let setup_form = format!(
         r##"(progn
               (when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
               (setq ring-bell-function #'ignore visible-bell nil)
@@ -169,6 +188,7 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
                 (switch-to-buffer buf)
                 (delete-other-windows)
                 (recenter -1))
+              (defvar neo-914b-arm-dir "{arm_dir_el}")
               (defvar neo-914b-active nil)
               (defvar neo-914b-cmds 0)
               (defvar neo-914b-pre0 0)
@@ -180,6 +200,8 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
               (defun neo-914b-trigger ()
                 (interactive)
                 (setq neo-914b-active t neo-914b-cmds 0 neo-914b-pre0 0 neo-914b-pre-mid 0 neo-914b-scroll 0)
+                (with-temp-file (format "%s/%d" neo-914b-arm-dir (emacs-pid))
+                  (insert "ARMED\n"))
                 (neo-914b-busy 200))
               (defun neo-914b-scroll-down ()
                 (interactive)
@@ -210,17 +232,47 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
               (global-set-key (kbd "C-b") #'neo-914b-scroll-down)
               (global-set-key (kbd "C-q") #'neo-914b-report)
               (redisplay t)
-              (message "BURST-914-TTY-READY"))"##,
+              (message "BURST-914-TTY-READY"))"##
     );
+    eval_expression(&mut gnu, &mut neo, &setup_form);
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
         grid.iter().any(|line| line.contains("BURST-914-TTY-READY"))
     });
 
     // Send C-a alone first (so both read_char calls pop C-a with empty queue
-    // -> input_was_pending = false), wait 40ms so both enter the 200ms busy
-    // trigger, then inject all 15 C-b bytes in one atomic write!
+    // -> input_was_pending = false), wait until both editors signal their arm
+    // file inside the 200ms busy trigger, then inject all 15 C-b bytes in one
+    // atomic write!
     send_both_raw(&mut gnu, &mut neo, b"\x01");
-    std::thread::sleep(Duration::from_millis(40));
+    {
+        let cap = HangCap::from_secs(15);
+        while !cap.is_expired() {
+            let ready_count = std::fs::read_dir(&arm_dir.0)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.metadata().is_ok_and(|m| m.len() > 0))
+                        .count()
+                })
+                .unwrap_or(0);
+            if ready_count >= 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            std::fs::read_dir(&arm_dir.0)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.metadata().is_ok_and(|m| m.len() > 0))
+                        .count()
+                })
+                .unwrap_or(0)
+                >= 2,
+            "timed out waiting for both editors to arm C-a busy trigger"
+        );
+    }
     send_both_raw(&mut gnu, &mut neo, &[0x02; 15]);
     read_both(&mut gnu, &mut neo, Duration::from_millis(800));
     send_both_raw(&mut gnu, &mut neo, b"\x11");

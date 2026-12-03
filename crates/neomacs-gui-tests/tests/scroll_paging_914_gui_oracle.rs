@@ -112,14 +112,15 @@ fn observe_queued_burst(
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> String {
+    use neomacs_gui_tests::HangCap;
     use std::process::{Command, Stdio};
-    use std::time::Instant;
 
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/scroll-burst-914-oracle.el");
     let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).unwrap();
     let ready_path = artifacts.join("ready.txt");
     let arm_path = artifacts.join("arm.txt");
+    let done_path = artifacts.join("done.txt");
     let result_path = artifacts.join("result.txt");
     let stderr_path = artifacts.join("stderr.txt");
 
@@ -128,6 +129,7 @@ fn observe_queued_burst(
         .arg(&fixture)
         .env("NEOMACS_914B_READY_FILE", &ready_path)
         .env("NEOMACS_914B_ARM_FILE", &arm_path)
+        .env("NEOMACS_914B_DONE_FILE", &done_path)
         .env("NEOMACS_914B_RESULT_FILE", &result_path)
         .env("RUST_LOG", "warn")
         .env("NODEVICE_SELECT", "1")
@@ -142,19 +144,18 @@ fn observe_queued_burst(
     let mut child = cmd.spawn().unwrap();
     let pid = child.id().to_string();
 
-    let wait_file = |path: &Path, timeout: Duration, child: &mut std::process::Child| {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
+    let wait_file = |path: &Path, cap: HangCap, label: &str, child: &mut std::process::Child| {
+        while !cap.is_expired() {
             if path.exists() && fs::metadata(path).is_ok_and(|m| m.len() > 0) {
-                return true;
+                return;
             }
             if let Ok(Some(status)) = child.try_wait() {
                 let err = fs::read_to_string(&stderr_path).unwrap_or_default();
-                panic!("child exited early ({status}) waiting for {path:?}:\n{err}");
+                panic!("child exited early ({status}) waiting for {label} ({path:?}):\n{err}");
             }
             std::thread::sleep(Duration::from_millis(15));
         }
-        false
+        cap.assert_not_expired(format!("waiting for {label} ({binary:?})"));
     };
 
     let xdotool = |args: &[&str]| {
@@ -167,14 +168,16 @@ fn observe_queued_burst(
     };
 
     let run = (|| -> String {
-        assert!(
-            wait_file(&ready_path, Duration::from_secs(20), &mut child),
-            "timed out waiting for ready file ({binary:?})"
+        wait_file(
+            &ready_path,
+            HangCap::from_secs(20),
+            "ready file",
+            &mut child,
         );
         let wid = {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let cap = HangCap::from_secs(15);
             let mut found = None;
-            while Instant::now() < deadline {
+            while !cap.is_expired() {
                 let out = xdotool(&["search", "--onlyvisible", "--pid", &pid]);
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 if let Some(last) = stdout.lines().rev().find(|l| !l.trim().is_empty()) {
@@ -187,27 +190,52 @@ fn observe_queued_burst(
         };
         let _ = xdotool(&["windowsize", "--sync", &wid, "900", "700"]);
         let _ = xdotool(&["windowfocus", "--sync", &wid]);
-        std::thread::sleep(Duration::from_millis(250));
 
-        // Send C-a alone so input_was_pending = false when C-a executes,
-        // wait until C-a signals arm_path inside its 250ms busy wait, then
-        // queue 15 C-b events via X11 while C-a is busy.
-        assert!(xdotool(&["key", "ctrl+a"]).status.success());
-        assert!(
-            wait_file(&arm_path, Duration::from_secs(10), &mut child),
-            "timed out waiting for arm file ({binary:?})"
-        );
+        // Focus and trigger C-a alone so `input_was_pending` is false when C-a
+        // executes; retry while X11 focus settles until the idempotent C-a
+        // trigger signals `arm_path` inside its 250ms busy wait, then queue
+        // 15 C-b events via X11 while C-a is busy.
+        {
+            let cap = HangCap::from_secs(15);
+            let mut polls = 0u32;
+            while !cap.is_expired() {
+                if arm_path.exists() && fs::metadata(&arm_path).is_ok_and(|m| m.len() > 0) {
+                    break;
+                }
+                if let Ok(Some(status)) = child.try_wait() {
+                    let err = fs::read_to_string(&stderr_path).unwrap_or_default();
+                    panic!("child exited early ({status}) waiting for arm file:\n{err}");
+                }
+                if polls % 15 == 0 {
+                    let _ = xdotool(&["windowfocus", "--sync", &wid]);
+                    assert!(xdotool(&["key", "ctrl+a"]).status.success());
+                }
+                polls += 1;
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            assert!(
+                arm_path.exists() && fs::metadata(&arm_path).is_ok_and(|m| m.len() > 0),
+                "timed out waiting for arm file ({binary:?})"
+            );
+        }
         assert!(
             xdotool(&["key", "--delay", "2", "--repeat", "15", "ctrl+b"])
                 .status
                 .success()
         );
-        std::thread::sleep(Duration::from_millis(1200));
+        wait_file(
+            &done_path,
+            HangCap::from_secs(20),
+            "burst completion",
+            &mut child,
+        );
         assert!(xdotool(&["key", "ctrl+q"]).status.success());
 
-        assert!(
-            wait_file(&result_path, Duration::from_secs(20), &mut child),
-            "timed out waiting for burst result ({binary:?})"
+        wait_file(
+            &result_path,
+            HangCap::from_secs(20),
+            "burst result",
+            &mut child,
         );
         let status = child.wait().unwrap();
         assert!(status.success(), "child failed: {status}");
