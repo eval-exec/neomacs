@@ -416,7 +416,22 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
 /// the serial VM's owner mode (INTERPRETER-r0 step 1, the default) or the
 /// VmExec harness it replaces (`NEOVM_OWNER_INTERPRETER=vmexec`, kept until
 /// step (4) deletes it). Read once per process.
+/// Test-only: run the next thread functions on VmExec whatever their
+/// verification state, for rows that pin VmExec's own behaviour.
+#[cfg(test)]
+static FORCE_VMEXEC_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(super) fn force_vmexec_for_test(on: bool) {
+    FORCE_VMEXEC_FOR_TEST.store(on, Ordering::Relaxed);
+}
+
 pub(super) fn owner_interpreter_is_serial() -> bool {
+    #[cfg(test)]
+    if FORCE_VMEXEC_FOR_TEST.load(Ordering::Relaxed) {
+        return false;
+    }
     static SERIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SERIAL.get_or_init(|| {
         !std::env::var("NEOVM_OWNER_INTERPRETER")
@@ -813,9 +828,12 @@ impl EscapeRoots for Value {
 /// registry is the Context's; a `Flow` built while the owner is detached
 /// (`Phase::Local`, the carrier TLS parked) pins into an orphan registry no
 /// walk reaches (gcfix #18157 B3), so the payload is carried explicitly.
-/// Exactly the values the Flow's in-flight pin holds (the condition symbol,
-/// data, raw data and a memory-exhaustion binding of a signal; a throw's tag
-/// and value; a yield's blocker and forms): one walk shared with the pin.
+/// The values the Flow's payload pin holds (the condition symbol, data, raw
+/// data and a memory-exhaustion binding of a signal; a throw's tag and
+/// value; a yield's blocker and forms): one walk shared with that pin. A
+/// signal's `bytecode_error_backtrace` (function and arguments) has its own
+/// in-flight pin and is not listed here; it stays rooted through the
+/// in-flight registry in the owner's published roots.
 impl EscapeRoots for Flow {
     fn escape_roots(&self, out: &mut Vec<Value>) {
         self.extend_in_flight_values(out);
@@ -860,6 +878,7 @@ impl EscapeRoots for VmOutcome {
             // ticket's roots scan.
             VmOutcome::Done { .. } => {}
             VmOutcome::Signaled(flow) => flow.escape_roots(out),
+            VmOutcome::InvalidBytecode => {}
             VmOutcome::VoidVariable { symbol } => out.push(*symbol),
             VmOutcome::MissingCore { .. } => {}
             // An engine fault names a contract, not a Lisp value.
@@ -1051,6 +1070,9 @@ pub(super) fn run_owner_thread_function<A>(
             )
         }),
         VmOutcome::Signaled(flow) => Err(flow),
+        // Attached again (after `leave`): the stepper's payload-free
+        // outcome becomes the serial VM's signal here.
+        VmOutcome::InvalidBytecode => Err(crate::emacs_core::bytecode::vm::invalid_bytecode_flow()),
         VmOutcome::VoidVariable { symbol } => Err(signal("void-variable", vec![symbol])),
         VmOutcome::MissingCore { name } => Err(signal(
             "error",

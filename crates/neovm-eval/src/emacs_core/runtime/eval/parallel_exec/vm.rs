@@ -447,6 +447,12 @@ pub(crate) enum EscapeCompletion {
     /// The serial side signaled or threw past every owner handler (V8 L7).
     /// Structurally carries no record or handler deltas.
     Flow(Flow),
+    /// The escaped operation found malformed code before it took a ticket
+    /// (an operand segment shorter than the opcode consumes). Payload-free,
+    /// so a detached owner builds no signal; it ends the run as
+    /// [`VmOutcome::InvalidBytecode`], whose caller builds GNU's
+    /// `Invalid byte-code` under the ticket.
+    InvalidBytecode,
     /// The serial side changed only shared read-only state the owner's
     /// classification depends on (phase 4: it initialized a callee's lazy
     /// admission cell on a `CallEscape::ColdAdmission`) and asks the VM to
@@ -950,6 +956,12 @@ pub(crate) enum VmOutcome {
         pending: RootHandle,
     },
     Signaled(Flow),
+    /// Malformed code (an out-of-range constant, a stack shape the verifier
+    /// should have refused): GNU's `Invalid byte-code`. A payload-free
+    /// outcome because the stepper runs detached and cannot allocate the
+    /// signal's string; the caller raises it under the ticket, as for
+    /// `VoidVariable`.
+    InvalidBytecode,
     /// A `VarRef` whose effective value is void: an owner slot that is a
     /// local void binding, or no owner binding and an unbound canonical
     /// value. GNU's bare-symbol read reaches `Fsymbol_value`, which signals
@@ -1031,12 +1043,10 @@ pub(crate) struct VmExec<'era, E, S, A, V, P> {
 }
 
 fn invalid() -> Step {
-    // The serial VM's `invalid_bytecode_flow`: the reason goes to its trace
-    // site, the signal carries the same single datum.
-    Step::Stop(VmOutcome::Signaled(signal(
-        "error",
-        vec![Value::string("Invalid byte-code")],
-    )))
+    // The stepper runs detached and must not allocate: the signal (the serial
+    // VM's `invalid_bytecode_flow`, one string datum) is built by the caller
+    // once the owner holds its ticket again.
+    Step::Stop(VmOutcome::InvalidBytecode)
 }
 
 /// The serial core's name for each sealed cons opcode, under the authority
@@ -1339,6 +1349,7 @@ where
                 | EngineFault::DispatchContract(_),
             ) => self.state = RunState::Poisoned,
             VmOutcome::Signaled(_)
+            | VmOutcome::InvalidBytecode
             | VmOutcome::VoidVariable { .. }
             | VmOutcome::MissingCore { .. }
             | VmOutcome::Fault(_) => {
@@ -2450,6 +2461,7 @@ where
         let debug_updates = self.escape.take_debug_on_exit_updates();
         let (consumed, produced, jump, records, handlers) = match completion {
             EscapeCompletion::Flow(flow) => return Step::Stop(VmOutcome::Signaled(flow)),
+            EscapeCompletion::InvalidBytecode => return Step::Stop(VmOutcome::InvalidBytecode),
             EscapeCompletion::Retry => {
                 if !debug_updates.is_empty() {
                     let mut stopped = StoppedOwnerBacktrace::from_escape_park(&mut self.arena);

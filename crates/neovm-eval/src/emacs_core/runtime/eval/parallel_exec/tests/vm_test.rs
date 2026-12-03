@@ -574,6 +574,9 @@ impl VmEscape for RecordingEscape {
                 },
                 EscapeCompletion::Flow(flow) => UnwindCompletion::Flow(flow),
                 EscapeCompletion::Retry => unreachable!("the harness scripts no Retry unwind"),
+                EscapeCompletion::InvalidBytecode => {
+                    unreachable!("the harness scripts no malformed-code unwind")
+                }
             },
             None => UnwindCompletion::Completed {
                 popped_handlers: Vec::new(),
@@ -1267,6 +1270,7 @@ where
     match outcome {
         VmOutcome::Done { pending } => engine.take(pending).expect("done root"),
         VmOutcome::Signaled(flow) => panic!("signaled {}", signal_key(&flow).0),
+        VmOutcome::InvalidBytecode => panic!("invalid byte-code"),
         VmOutcome::VoidVariable { symbol } => panic!("void-variable {symbol:?}"),
         VmOutcome::MissingCore { name } => panic!("missing core {name}"),
         VmOutcome::Fault(fault) => panic!("fault {fault:?}"),
@@ -2164,17 +2168,10 @@ fn vm_an_escape_requested_without_its_operands_signals_invalid_byte_code_before_
     for (name, ops) in cases {
         let mut engine = harness();
         let outcome = engine.run(&mut ctx, program(&ops));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!("{name}: expected a signal, got {other:?}"),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{name}"
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{name}: expected malformed code, got {outcome:?}"
         );
         assert_eq!(
             engine.escape_handler().requests.len(),
@@ -3528,17 +3525,10 @@ fn vm_malformed_scalar_programs_signal_invalid_byte_code_instead_of_panicking() 
     for (name, ops) in cases {
         let mut engine = harness();
         let outcome = engine.run(&mut ctx, program(&ops));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!("{name}: expected a signal, got {other:?}"),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{name}"
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{name}: expected malformed code, got {outcome:?}"
         );
         assert_clear(&engine);
         let outcome = engine.run(&mut ctx, program(&[Op::Nil, Op::Return]));
@@ -3750,20 +3740,10 @@ fn vm_an_arith_opcode_with_too_few_operands_signals_invalid_byte_code_before_the
         let ops = arith_program(op, &operands);
         let mut engine = arithmetic_harness();
         let outcome = engine.run(&mut ctx, program_with(&ops, &operands));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!(
-                "{kind:?} with {} operand(s): expected a signal, got {other:?}",
-                operands.len()
-            ),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{kind:?} with {} operand(s)",
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{kind:?} with {} operand(s): expected malformed code, got {outcome:?}",
             operands.len()
         );
         assert!(
@@ -4182,6 +4162,8 @@ fn outcome_result(engine: &mut Harness, outcome: VmOutcome) -> EvalResult {
     match outcome {
         VmOutcome::Done { .. } => Ok(done_value(engine, outcome)),
         VmOutcome::Signaled(flow) => Err(flow),
+        // The owner's caller builds this signal under the ticket.
+        VmOutcome::InvalidBytecode => Err(crate::emacs_core::bytecode::vm::invalid_bytecode_flow()),
         VmOutcome::VoidVariable { symbol } => {
             Err(signal(LispCondition::VoidVariable, vec![symbol]))
         }
@@ -4689,10 +4671,12 @@ fn vm_a_refused_key_escapes_once_with_zero_slot_access() {
     let mut engine = harness_with_plain(RecordingEscape::mirroring_return(), plain);
     let ops = [Op::VarSet(0), Op::Nil, Op::Return];
     let outcome = engine.run(&mut ctx, program_with(&ops, &[xs]));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(signal_key(&flow).0, "error");
+    // Malformed code ends the detached run payload-free; the owner's caller
+    // builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
+    );
     assert_eq!(
         engine.plain_handler().accesses(),
         (0, 0, 0, 0, 0),
@@ -6003,15 +5987,10 @@ fn vm_unbind_beyond_the_frame_records_signals_invalid_byte_code_and_unbinds_noth
     let mut engine = value_harness(plain);
     let ops = [Op::Constant(1), Op::VarBind(0), Op::Unbind(2), Op::Return];
     let outcome = engine.run(&mut ctx, program_with(&ops, &[xs, one]));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(
-        signal_key(&flow),
-        (
-            "error".to_string(),
-            vec![Value::string("Invalid byte-code")]
-        )
+    // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
     );
     assert!(engine.escape_handler().requests.is_empty());
     assert!(engine.poll_handler().edges.is_empty());
@@ -6029,10 +6008,12 @@ fn vm_unbind_beyond_the_frame_records_signals_invalid_byte_code_and_unbinds_noth
     let mut engine = harness();
     let ops = [Op::Unbind(1), Op::Return];
     let outcome = engine.run(&mut ctx, program(&ops));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(signal_key(&flow).0, "error");
+    // Malformed code ends the detached run payload-free; the owner's caller
+    // builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
+    );
     assert_clear(&engine);
 }
 

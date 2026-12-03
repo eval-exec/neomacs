@@ -592,9 +592,11 @@ fn inline_builtin_direct_count() -> usize {
 
 use crate::emacs_core::eval::SpecBinding;
 
+/// GNU's `Invalid byte-code` signal, shared by the serial VM and VmExec's
+/// owner-local stepper (built only by a thread that holds its heap).
 #[cold]
 #[inline(never)]
-fn invalid_bytecode_flow() -> Flow {
+pub(crate) fn invalid_bytecode_flow() -> Flow {
     signal("error", vec![Value::string("Invalid byte-code")])
 }
 
@@ -5847,14 +5849,21 @@ impl<'a> Vm<'a> {
             // can run unwind-protect cleanup forms (arbitrary Lisp / GC).
             macro_rules! resume_flow {
                 ($flow:expr) => {{
-                    let flow: Flow = $flow;
                     // Owner mode: the unwind (handlers, cleanup forms, the
-                    // debugger) is the serial path under a ticket, requested
-                    // carrying the Flow's values. An exit leaves the owner
-                    // attached; a resume gives it back.
+                    // debugger) is the serial path under a ticket, and the
+                    // ticket comes FIRST, before the argument is evaluated.
+                    // A Flow the argument builds (an error's data, its message
+                    // string: `invalid_bytecode_flow`, `signal`, a throw) is
+                    // then allocated attached, never on the detached owner,
+                    // whose thread has no heap. A Flow built earlier was built
+                    // attached, and its in-flight pin is in the owner's
+                    // published roots (`collect_in_flight_roots`), so the
+                    // request holds nothing else outside the published prefix.
+                    // An exit leaves the owner attached; a resume gives it back.
                     if OWNER {
-                        self.owner_ticket_begin(&flow);
+                        self.owner_ticket_begin(&());
                     }
+                    let flow: Flow = $flow;
                     match self.resume_flow_out_of_line(
                         &mut pc_local,
                         osr_tried,

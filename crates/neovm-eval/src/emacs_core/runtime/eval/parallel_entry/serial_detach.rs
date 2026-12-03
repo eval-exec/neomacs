@@ -260,6 +260,7 @@ impl DetachedOwner {
 /// never reads the World's forwarded cells, which Main may be writing.
 /// VmExec's `CallEnv` is the same contract for its engine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[must_use = "a detach's snapshot is what the detached owner may read; dropping it reads stale World state"]
 pub(crate) struct DetachedSnapshot {
     /// `debug-on-next-call` (GNU `Bcall` tests it, bytecode.c:795-799): an
     /// armed flag steers a `Call` onto the ticket path.
@@ -401,7 +402,7 @@ impl Context {
     /// in the heap's `TransportRootTable` before the keeper's collecting stop.
     #[cold]
     #[inline(never)]
-    pub(super) fn detach_serial_owner_for_collect(
+    fn detach_serial_owner_for_collect(
         &mut self,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
         _: HostTransition,

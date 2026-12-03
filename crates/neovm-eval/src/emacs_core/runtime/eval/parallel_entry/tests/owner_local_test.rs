@@ -1580,10 +1580,11 @@ fn p4s2_3_owner_depth_arm_signals_the_overflow_main_signals() {
     let main = eval_printed(&mut ctx, "(condition-case e (p4-rec 5000) (error e))");
     let runs_before = super::owner_local::serial_owner_runs_for_test();
     let depth_before = DEPTH.load(std::sync::atomic::Ordering::Relaxed);
-    // GNU's `thread-join` reads the error before it waits, so joining a
-    // thread that is still running returns its nil result and the error
-    // stays in `thread-last-error` (thread.c `Fthread_join`; attested on GNU
-    // 31.1 with this recursion: `(nil (error "Lisp nesting exceeds ..."))`).
+    // GNU's `thread-join` re-signals only `error_symbol`, which only
+    // `thread-signal` sets (thread.c `thread_set_error`). A thread's own error
+    // goes to `last_thread_error` (`record_thread_error`), so the join returns
+    // the nil result and the error is in `thread-last-error`. Attested on GNU
+    // 31.1 with this recursion: `(nil (error "Lisp nesting exceeds ..."))`.
     let out = eval_printed(
         &mut ctx,
         "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-rec 5000) \"p4-depth\")))
@@ -1635,11 +1636,20 @@ fn p4s2_3_owner_budget_arm_signals_the_stack_overflow_main_signals() {
 
 /// Lead #18481 S3 (P3 and P4 in owner mode): the depth arm's Ok path, with a
 /// fresh value on the owner's stack across its ticket. Four owners each make
-/// a cons under a ticket and spin. The ticketed `p4-prim` also counts the
-/// owner in, and Main raises `max-lisp-eval-depth` only after all four have
-/// checked in, so each owner entered with the old limit. A timed raise lost
-/// that race under TSan, where owners start slowly. The owners' recursion
-/// past the old limit then takes the depth arm. Under that ticket the live
+/// a cons under a ticket (`p4-prim` also counts the owner in), then spin 10^8
+/// iterations. Main raises `max-lisp-eval-depth` as soon as all four have
+/// checked in, so every owner entered with the old limit. The owners'
+/// recursion past the old limit takes the depth arm.
+///
+/// The raise cannot be ordered before every owner's recursion by a ticket:
+/// every reattach runs `resume_owner`, which refreshes the owner's depth
+/// mirror (serial_detach.rs `reattach_serial_owner`), so a ticket after the
+/// raise hides the arm. Measured with a wait parked inside the check-in
+/// ticket: the arm never fired. A ticketed poll reattaches through the same
+/// path (`request_and_reattach` -> `Context::reattach`). The residual race (an owner that finishes its
+/// 10^8-iteration spin before the last owner checks in) fails loudly, never
+/// vacuously: that owner overflows the old limit, and the arm counter and
+/// the sums both assert. Under that ticket the live
 /// check reads the raised limit and the recursion continues, while Main
 /// parks, collects and allocates conses. Each owner returns `n + k` only if
 /// the cons survived (`cdr` of it is `k`).
@@ -1678,5 +1688,60 @@ fn p4s2_3_owner_depth_arm_ok_path_keeps_a_fresh_operand_rooted() {
         4
     );
     assert!(DEPTH.load(std::sync::atomic::Ordering::Relaxed) > depth_before);
+    ctx.green_teardown();
+}
+
+/// Lead #18676: no error is built on a detached owner. `(make-byte-code 0
+/// "\300\207" [] 1)` reads constant 0 of an empty vector: the `Trap` arm
+/// signals `(error "Invalid byte-code")`. The verifier accepts `Trap` as a
+/// terminal, so the body is admitted, and the arm ran on the owner. On
+/// 1d3d5271d1 `invalid_bytecode!` built the message string before
+/// `resume_flow!` took the ticket, so the detached owner allocated and
+/// panicked where Main signals. Called once on Main first, the body is
+/// verified and the owner runs it on the serial VM's owner mode.
+#[test]
+fn p4s2_3_trap_on_a_serial_owner_signals_the_invalid_bytecode_main_signals() {
+    let mut ctx = with_prelude();
+    let main = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-trap (make-byte-code 0 \"\\300\\207\" [] 1))
+                (condition-case e (funcall 'p4-trap) (error e)))",
+    );
+    assert_eq!(main, "(error \"Invalid byte-code\")");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'p4-trap) \"p4-trap\")))
+           (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, format!("(nil {main} t)"));
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1
+    );
+    ctx.green_teardown();
+}
+
+/// The same body on VmExec (forced: the entry admission verifies the body,
+/// which would otherwise send it to the serial VM). VmExec's stepper built
+/// the same string detached (`parallel_exec::vm::invalid`). It now returns
+/// the payload-free `VmOutcome::InvalidBytecode`, and the signal is built
+/// after `leave`.
+#[test]
+fn p4s2_3_trap_on_a_vmexec_owner_signals_the_invalid_bytecode_main_signals() {
+    let mut ctx = with_prelude();
+    super::owner_local::force_vmexec_for_test(true);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (make-byte-code 0 \"\\300\\207\" [] 1) \"p4-trap-vmexec\")))
+           (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))",
+    );
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(out, "(nil (error \"Invalid byte-code\") t)");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        0
+    );
     ctx.green_teardown();
 }

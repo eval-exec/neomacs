@@ -335,10 +335,9 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
             (EscapeWhy::World(WorldSplit::Escape), Op::Call(n)) => {
                 let consumed = usize::from(*n) + 1;
                 let Some(start) = segment.len().checked_sub(consumed) else {
-                    return EscapeCompletion::Flow(signal(
-                        "error",
-                        vec![Value::string("Invalid byte-code")],
-                    ));
+                    // Detached: no allocation before `self.serial` takes
+                    // the ticket (lead #18676).
+                    return EscapeCompletion::InvalidBytecode;
                 };
                 let designator = segment[start];
                 let args: Vec<Value> = segment[start + 1..].to_vec();
@@ -364,10 +363,9 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 };
                 let nargs = kind.arity();
                 let Some(start) = segment.len().checked_sub(nargs) else {
-                    return EscapeCompletion::Flow(signal(
-                        "error",
-                        vec![Value::string("Invalid byte-code")],
-                    ));
+                    // Detached: no allocation before `self.serial` takes
+                    // the ticket (lead #18676).
+                    return EscapeCompletion::InvalidBytecode;
                 };
                 let args: Vec<Value> = segment[start..].to_vec();
                 let consumed = static_stack_effect(op).consumed;

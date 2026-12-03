@@ -297,9 +297,10 @@ impl Flow {
 }
 
 impl Flow {
-    /// Append every Lisp value this flow pins in flight to OUT: exactly the
-    /// set its [`InFlightRoots`] pin holds (each payload's `pinned_values`,
-    /// which the pin's constructor also uses). A root walk of an in-flight
+    /// Append the Lisp values this flow's payload pin holds to OUT: exactly
+    /// the set its payload's [`InFlightRoots`] pin holds (each payload's
+    /// `pinned_values`, which the pin's constructor also uses). A signal's
+    /// `bytecode_error_backtrace` carries its own pin and is not included. A root walk of an in-flight
     /// `Flow` outside the registry (an owner carrying it across a detach)
     /// takes this, so it cannot drift from the pin.
     #[doc(hidden)]
