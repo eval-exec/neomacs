@@ -695,6 +695,24 @@ const _: () = {
     assert!(std::mem::offset_of!(ObarrayView, dispatch) == std::mem::size_of::<usize>());
     assert!(std::mem::offset_of!(ObarrayView, admission) == 2 * std::mem::size_of::<usize>());
 };
+impl ObarrayView {
+    /// Read-only raw pointer to the canonical atomic `function_epoch` word for
+    /// non-TLS `WorldBases`, derived directly from `World`'s pinned
+    /// `Box<UnsafeCell<Obarray>>` projection (`self.dispatch`) without forming
+    /// an `&Obarray` shared reference (`F6`).
+    ///
+    /// Valid while this `World` stays alive (`self.lease`). Rust-side readers
+    /// must access it via `AtomicU64::from_ptr` (`Acquire`), never a plain or
+    /// volatile non-atomic read.
+    #[inline(always)]
+    pub(crate) fn function_epoch_word_ptr(&self) -> *const u64 {
+        // SAFETY: `self.dispatch` was projected from `World`'s pinned
+        // `UnsafeCell<Obarray>` root via `OBARRAY_DISPATCH_CELLS_OFFSET` and
+        // remains alive and unmoved for the lifetime of `self.lease`.
+        unsafe { CanonicalDispatchCells::function_epoch_word_ptr_from_raw(self.dispatch.as_ptr()) }
+    }
+}
+
 impl fmt::Debug for ObarrayView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ObarrayView")

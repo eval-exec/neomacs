@@ -424,12 +424,47 @@ impl<Report> HeadHold<Report> {
 /// the World comes back. The group reads it at each switch point with one
 /// Acquire load: no lock, no syscall.
 ///
-/// The QB2 contract (ratified, lead #14206 R2): the word is RAISED at the
-/// lend when a client is already waiting, so an owner committed behind the
-/// group is not missed. This overrides the b4 plan's "a grant starts
-/// false". Only the keeper writes it (Release). It is published through the
-/// channel that carries the lend, and lowered only after the World returns.
-pub(crate) struct RingWaiter(sync::atomic::AtomicBool);
+/// The QB2 contract (ratified, lead #14206 R2): the waiter bit is RAISED at
+/// the lend when a client is already waiting, so an owner committed behind the
+/// group is not missed. This overrides the b4 plan's "a grant starts false".
+/// Hook invoked on `0 <-> !=0` transitions of [`RingWaiter`]'s live bits
+/// (`RING_WAITER_BIT | CLOSING_BIT`) so production eras mirror waiter/closing
+/// state into `neovm_value::quit::ASYNC_ATTENTION`'s high-32 `MAIN_RING_WAITER_UNIT`
+/// without introducing any `neovm_value` dependency into `driver_core.rs` (which
+/// compiles standalone in `keeper-driver-loom` and `pentry_e2_loan_ui`).
+struct RingWaiterHook {
+    on_change: fn(bool),
+    raised: bool,
+}
+
+struct RingWaiterInner {
+    bits: sync::atomic::AtomicU64,
+    hook_installed: sync::atomic::AtomicBool,
+    hook: sync::Mutex<Option<RingWaiterHook>>,
+}
+
+impl Drop for RingWaiterInner {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.hook.lock()
+            && let Some(mut h) = guard.take()
+            && h.raised
+        {
+            h.raised = false;
+            (h.on_change)(false);
+        }
+    }
+}
+
+/// Only the keeper writes [`Self::RING_WAITER_BIT`] (Release), published
+/// through the channel that carries the lend and lowered only after the World
+/// returns.
+///
+/// Slice 3.1 (`S1`): carries `RING_WAITER_BIT` and `CLOSING_BIT` and mirrors
+/// `0 <-> !=0` transitions into the process-wide 64-bit `ASYNC_ATTENTION`
+/// high-32 counter via [`Self::attach_attention_hook`] so Main's compiled
+/// `nmjit` hot loops observe `C-g`, `ProfilerTick`, `OsSignal` (`SIGTERM`),
+/// `RingWaiter`, and closing in a single 64-bit load.
+pub(crate) struct RingWaiter(sync::Arc<RingWaiterInner>);
 
 /// What `Driver::enroll_group` hands the group's port: the World channel
 /// and the waiter word of one enrollment, so a port cannot pair one
@@ -456,17 +491,86 @@ impl<WorldTurn> GroupLink<WorldTurn> {
 }
 
 impl RingWaiter {
+    /// Bit 0: a ring client is waiting behind the Baton group's interval.
+    pub(crate) const RING_WAITER_BIT: u64 = 1 << 0;
+    /// Bit 2: the era/runtime is closing.
+    pub(crate) const CLOSING_BIT: u64 = 1 << 2;
+
     fn new() -> Self {
-        Self(sync::atomic::AtomicBool::new(false))
+        Self(sync::Arc::new(RingWaiterInner {
+            bits: sync::atomic::AtomicU64::new(0),
+            hook_installed: sync::atomic::AtomicBool::new(false),
+            hook: sync::Mutex::new(None),
+        }))
     }
 
     /// Whether a client is waiting behind the group's interval.
     pub(crate) fn raised(&self) -> bool {
-        self.0.load(sync::atomic::Ordering::Acquire)
+        self.0.bits.load(sync::atomic::Ordering::Acquire) & Self::RING_WAITER_BIT != 0
+    }
+
+    /// Acquire load of all bits (`RING_WAITER_BIT | CLOSING_BIT`).
+    #[allow(dead_code)]
+    pub(crate) fn load_bits(&self) -> u64 {
+        self.0.bits.load(sync::atomic::Ordering::Acquire)
+    }
+
+    fn sync_hook_locked(&self, guard: &mut Option<RingWaiterHook>) {
+        if let Some(h) = guard.as_mut() {
+            let now_raised = (self.0.bits.load(sync::atomic::Ordering::SeqCst)
+                & (Self::RING_WAITER_BIT | Self::CLOSING_BIT))
+                != 0;
+            if now_raised != h.raised {
+                h.raised = now_raised;
+                (h.on_change)(now_raised);
+            }
+        }
+    }
+
+    fn sync_hook_if_installed(&self) {
+        if self.0.hook_installed.load(sync::atomic::Ordering::SeqCst) {
+            let mut guard = self.0.hook.lock().unwrap_or_else(|e| e.into_inner());
+            self.sync_hook_locked(&mut guard);
+        }
+    }
+
+    /// Attach the production attention callback mirroring `0 <-> !=0`
+    /// transitions of `RING_WAITER_BIT | CLOSING_BIT` into `ASYNC_ATTENTION`.
+    /// Uses a `SeqCst` handshake so any `set(true)` racing installation is
+    /// observed without loss.
+    #[allow(dead_code)]
+    pub(crate) fn attach_attention_hook(&self, on_change: fn(bool)) {
+        let mut guard = self.0.hook.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(RingWaiterHook {
+            on_change,
+            raised: false,
+        });
+        self.0
+            .hook_installed
+            .store(true, sync::atomic::Ordering::SeqCst);
+        self.sync_hook_locked(&mut guard);
+    }
+
+    /// Mark that the era/runtime is closing (`SeqCst`).
+    #[allow(dead_code)]
+    pub(crate) fn set_closing(&self) {
+        self.0
+            .bits
+            .fetch_or(Self::CLOSING_BIT, sync::atomic::Ordering::SeqCst);
+        self.sync_hook_if_installed();
     }
 
     fn set(&self, raised: bool) {
-        self.0.store(raised, sync::atomic::Ordering::Release);
+        if raised {
+            self.0
+                .bits
+                .fetch_or(Self::RING_WAITER_BIT, sync::atomic::Ordering::SeqCst);
+        } else {
+            self.0
+                .bits
+                .fetch_and(!Self::RING_WAITER_BIT, sync::atomic::Ordering::SeqCst);
+        }
+        self.sync_hook_if_installed();
     }
 
     #[cfg(test)]
@@ -550,6 +654,10 @@ pub(crate) struct TurnStats {
     pub(crate) world_turns_lent: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner ran owner-locally, without a ticket.
     pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
+    /// Native `nmjit` kernel entries executed turn-free on parallel owners or Main.
+    pub(crate) nmjit_dispatches: sync::atomic::AtomicU64,
+    /// Safepoint `on_poll` invocations observed inside compiled `nmjit` loops (`F3`).
+    pub(crate) nmjit_poll_hits: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
     pub(crate) escapes: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -602,6 +710,8 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) ticket_hold_buckets: [u64; 7],
     pub(crate) world_turns_lent: u64,
     pub(crate) owner_local_dispatches: u64,
+    pub(crate) nmjit_dispatches: u64,
+    pub(crate) nmjit_poll_hits: u64,
     pub(crate) escapes: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -675,6 +785,8 @@ impl TurnStats {
             ],
             world_turns_lent: self.world_turns_lent.load(Relaxed),
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
+            nmjit_dispatches: self.nmjit_dispatches.load(Relaxed),
+            nmjit_poll_hits: self.nmjit_poll_hits.load(Relaxed),
             escapes: self.escapes.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),

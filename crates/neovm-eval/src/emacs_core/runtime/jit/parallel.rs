@@ -106,11 +106,28 @@ type ParallelEntry = unsafe extern "C" fn(
 mod cell;
 mod hof;
 mod identity;
+#[cfg(feature = "jit")]
+pub(crate) mod loop_compiler;
 pub(crate) mod registry;
+pub(crate) mod runtime_v2;
+#[cfg(feature = "jit")]
+pub(crate) mod trampoline;
 use hof::HofInput;
 pub(crate) use hof::ParallelCompiledHofCode;
+#[cfg(feature = "jit")]
+pub(crate) use registry::NmjitLoopDispatch;
 pub(crate) use registry::{
-    NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError, NmjitRegistryStats,
+    MAX_COMPILED_LOOPS, NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError,
+    NmjitRegistryStats, PinnedNativeAnchorGuard,
+};
+pub(crate) use runtime_v2::{
+    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, InterleavedDepthGuard,
+    LeafCallGuard, MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor, NmjitCallKind,
+    NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext, NmjitPollStatus,
+    OwnerRuntimeV2, SafepointEntry, WorldBases, assert_not_in_nmjit_leaf_call,
+    bump_itu_invalidation_seq, count_native_roots, current_itu_invalidation_seq,
+    itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
+    visit_native_root_slots_mut,
 };
 
 #[cfg(feature = "jit")]
@@ -367,3 +384,7 @@ mod publication_tests;
 #[cfg(test)]
 #[path = "parallel/tests/registry_test.rs"]
 mod registry_tests;
+
+#[cfg(test)]
+#[path = "parallel/tests/slice_3_1_test.rs"]
+mod slice_3_1_tests;

@@ -604,3 +604,102 @@ fn inhibit_quit_busy_keys_before_cg_preserve_gnu_order() {
         "unexpected GNU keys-before-C-g baseline: {gnu_res}"
     );
 }
+
+#[test]
+fn jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu() {
+    const PROBE: &str = r#";;; -*- lexical-binding: t; -*-
+(defvar cg-jit-ready (expand-file-name "cg-oracle.ready" (getenv "HOME")))
+(defvar cg-jit-caught (expand-file-name "cg-oracle.caught" (getenv "HOME")))
+(defvar cg-jit-result (expand-file-name "cg-oracle.result" (getenv "HOME")))
+(defvar cg-jit-cmds nil)
+(defvar cg-jit-busy 'unset)
+
+;; (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (% i 256))) (setq i (1+ i))) acc))
+(fset 'cg-tight-loop
+      (make-byte-code
+       257
+       (apply #'unibyte-string
+              '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135))
+       [0 256]
+       6))
+
+(defun cg-jit-start ()
+  (interactive)
+  (setq cg-jit-cmds nil
+        cg-jit-busy 'unset)
+  (with-current-buffer "*scratch*"
+    (erase-buffer))
+  (with-current-buffer "*Messages*"
+    (let ((inhibit-read-only t))
+      (erase-buffer)))
+  (add-hook 'post-command-hook
+            (lambda ()
+              (push (list this-command last-command-event) cg-jit-cmds)))
+  (run-with-timer
+   0.15 nil
+   (lambda ()
+     (let ((inhibit-quit nil))
+       ;; Warm `cg-tight-loop` past Neomacs's JIT HOT_THRESHOLD (1000) so Main
+       ;; enters native JIT code before `C-g` arrives (GNU runs the identical
+       ;; byte-code object; interactive hosted TUI permanently refuses parallel
+       ;; era open with `HostedSession`, so `nmjit` Main-quit parity is covered
+       ;; by `slice_3_1_tests::nmjit_main_compiled_loop_*`).
+       (let ((k 0))
+         (while (< k 1200)
+           (cg-tight-loop 10)
+           (setq k (1+ k))))
+       (clear-this-command-keys t)
+       (write-region "ready\n" nil cg-jit-ready nil 'silent)
+       (setq cg-jit-busy
+             (condition-case err
+                 (list 'finished (cg-tight-loop 20000000000))
+               (quit
+                (list 'quit err
+                      :rk-has-cg (and (seq-position (recent-keys) 7) t)
+                      :qf quit-flag))))
+       (write-region "caught\n" nil cg-jit-caught nil 'silent))))
+  (run-with-timer
+   1.4 nil
+   (lambda ()
+     (let ((quit-msg
+            (with-current-buffer "*Messages*"
+              (save-excursion
+                (goto-char (point-min))
+                (and (search-forward "Quit" nil t) t))))
+           (inserted (with-current-buffer "*scratch*"
+                       (buffer-substring-no-properties (point-min) (point-max)))))
+       (write-region
+        (format "%S\n"
+                (list :busy cg-jit-busy
+                      :cmds (nreverse cg-jit-cmds)
+                      :quit-msg quit-msg
+                      :inserted inserted))
+        nil cg-jit-result nil 'silent)))))
+
+(global-set-key (kbd "C-c j") #'cg-jit-start)
+"#;
+
+    let probe = write_shared_temp_file("cg-jit-loop.el", PROBE);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", probe.path().display()));
+
+    send_both_raw(&mut gnu, &mut neo, b"\x03j");
+    wait_for_file(&mut gnu, &mut neo, READY_FILE, Duration::from_secs(10));
+    // Single physical C-g while Main is running the tight byte-code / JIT loop.
+    send_both_raw(&mut gnu, &mut neo, b"\x07");
+    wait_for_file(&mut gnu, &mut neo, CAUGHT_FILE, Duration::from_secs(10));
+    // Follow-up ordinary key to prove Main stays responsive after the quit.
+    send_both_raw(&mut gnu, &mut neo, b"y");
+    wait_for_file(&mut gnu, &mut neo, RESULT_FILE, Duration::from_secs(10));
+
+    let (gnu_res, neo_res) = read_pair_result(&gnu, &neo);
+    assert_eq!(
+        neo_res, gnu_res,
+        "C-g interrupting a JIT-compiled tight loop on Main must match GNU 31.1"
+    );
+    assert!(
+        gnu_res.contains(":busy (quit (quit) :rk-has-cg nil :qf nil)")
+            && gnu_res.contains(":quit-msg nil")
+            && gnu_res.contains(":inserted \"y\""),
+        "unexpected GNU tight-loop C-g baseline: {gnu_res}"
+    );
+}

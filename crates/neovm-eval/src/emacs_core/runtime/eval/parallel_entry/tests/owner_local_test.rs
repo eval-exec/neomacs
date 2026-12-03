@@ -174,17 +174,24 @@ fn p4s1b_row_a_scalar_loop_runs_owner_locally_with_full_turn_free_share() {
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    // Nine opcodes per iteration (stack-ref x3, lss, goto-if-nil, constant,
-    // rem, plus, stack-set, add1, goto): well over a million dispatches.
-    assert!(
-        stats.owner_local_dispatches >= 9 * 200_000,
-        "owner-local dispatches: {stats:?}"
-    );
+    // With Slice 3.1 `nmjit` enabled, `p4-loop-rem` executes natively turn-free
+    // (`nmjit_dispatches >= 1`, honest call-level `owner_local_dispatches`, no
+    // fabricated iteration estimate). With `nmjit` disabled (`NEOVM_NMJIT=0` or
+    // `--no-default-features`), the owner-local VM interprets all 9 opcodes per
+    // iteration.
+    if stats.nmjit_dispatches > 0 {
+        assert!(stats.owner_local_dispatches >= 1, "{stats:?}");
+    } else {
+        assert!(
+            stats.owner_local_dispatches >= 9 * 200_000,
+            "owner-local dispatches: {stats:?}"
+        );
+        assert!(
+            stats.turn_free_share().is_some_and(|share| share > 0.9999),
+            "{stats:?}"
+        );
+    }
     assert!(stats.escapes <= 1, "{stats:?}");
-    assert!(
-        stats.turn_free_share().is_some_and(|share| share > 0.9999),
-        "{stats:?}"
-    );
     // The entry ticket, the warming escape's ticket, the final ticket.
     assert!(stats.tickets_granted <= 3, "{stats:?}");
     ctx.green_teardown();
@@ -207,7 +214,11 @@ fn p4s1b_row_b_four_owners_run_owner_locally_and_agree() {
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    assert!(stats.owner_local_dispatches >= 4 * 9 * 100_000, "{stats:?}");
+    if stats.nmjit_dispatches > 0 {
+        assert!(stats.nmjit_dispatches >= 4, "{stats:?}");
+    } else {
+        assert!(stats.owner_local_dispatches >= 4 * 9 * 100_000, "{stats:?}");
+    }
     // At most one cold-admission warming escape per owner.
     assert!(stats.escapes <= 4, "{stats:?}");
     ctx.green_teardown();

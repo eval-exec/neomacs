@@ -2380,6 +2380,8 @@ impl Context {
             command_loop: world.global.command_loop,
             eval_task_rx: None,
             quit_requested,
+            #[cfg(feature = "jit")]
+            cached_nmjit_era: None,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,

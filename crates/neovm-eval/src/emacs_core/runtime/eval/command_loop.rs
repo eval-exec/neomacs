@@ -1796,6 +1796,9 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn gc_collect_from_current_roots_body(&mut self, force_complete: bool) -> Result<(), Flow> {
+        crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call(
+            "gc_collect_from_current_roots_body",
+        );
         // GNU `garbage_collect' shortens every live buffer's undo list before
         // it marks anything: "Don't keep undo information around forever. Do
         // this early on, so it is no problem if the user quits."
@@ -3830,7 +3833,9 @@ impl Context {
 
         self.try_service_leading_internal_frontend_events()?;
 
-        if self.has_pending_frontend_input_with_configured_filter() {
+        if self.has_pending_frontend_input_with_configured_filter()
+            || crate::emacs_core::eval::input_hooks::os_signal_pending()
+        {
             tracing::debug!(
                 target: "neomacs::throw_on_input",
                 ?throw_on_input,

@@ -251,6 +251,33 @@ impl Context {
             );
             visit(root);
         }
+        #[cfg(feature = "jit")]
+        if let Some(era_cache) = self.cached_nmjit_era.as_deref() {
+            let anchors = era_cache
+                .active_native_anchors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !anchors.is_empty() {
+                group("nmjit_native");
+                let mut live_ids = Vec::new();
+                for &anchor_addr in anchors.iter() {
+                    let anchor =
+                        anchor_addr as *const crate::emacs_core::jit::parallel::NativeFrameAnchor;
+                    // SAFETY: every anchor in `active_native_anchors` is pushed by
+                    // `MainNativeAnchorRootGuard` in `run_nmjit_dispatch_on_main`
+                    // before any GC-capable call inside `on_poll` and popped
+                    // before `nmjit_poll_slow_rust` unlinks `NativeFrameAnchor`.
+                    let _ = unsafe {
+                        crate::emacs_core::jit::parallel::push_native_roots(
+                            anchor,
+                            &era_cache.registry,
+                            &mut live_ids,
+                            &mut |_, val| visit(val),
+                        )
+                    };
+                }
+            }
+        }
         for frame in &self.bc_frames {
             if frame.fun.is_heap_object() {
                 visit(frame.fun);

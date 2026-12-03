@@ -175,16 +175,24 @@ fn every_context_offset_is_mains() {
     // `last_uncaught_signal_backtrace` onward and the `processes` boundary
     // (`4976 -> 4792`) shift by -184, and totals move 40560 -> 40376 (debug)
     // and 40552 -> 40368 (release).
+    // Slice 3.1 `nmjit` appends `cached_nmjit_era: Option<Box<NmjitMainEraCache>>`
+    // (+8 bytes under `#[cfg(feature = "jit")]`) after `itu` so Main's open-era
+    // fast probe avoids per-call `RefCell::borrow` and `Arc::clone` without
+    // shifting any pinned offset.
+    #[cfg(feature = "jit")]
+    const NMJIT_ERA_CACHE_EXTRA: usize = 8;
+    #[cfg(not(feature = "jit"))]
+    const NMJIT_ERA_CACHE_EXTRA: usize = 0;
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40376 + TEST_EXTRA,
+        40376 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40368 + TEST_EXTRA,
+        40368 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[

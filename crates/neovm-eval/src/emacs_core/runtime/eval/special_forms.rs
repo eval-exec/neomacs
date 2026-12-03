@@ -1462,6 +1462,11 @@ impl Context {
         match action {
             builtins::DefaliasAction::SetFunction { symbol, definition } => {
                 self.note_macro_expansion_mutation();
+                if let Some(prev_fn) = self.obarray.symbol_function_id(symbol)
+                    && prev_fn != definition
+                {
+                    self.retire_nmjit_for_fn(prev_fn);
+                }
                 self.obarray.set_symbol_function_id_for(
                     symbol,
                     definition,
@@ -1473,7 +1478,14 @@ impl Context {
                 symbol_value,
                 definition,
             } => {
+                let sym_id = symbol_value.as_symbol_id(self.symbol_mode());
+                let prev_fn = sym_id.and_then(|s| self.obarray.symbol_function_id(s));
                 self.apply(hook, vec![symbol_value, definition])?;
+                if let (Some(s), Some(old)) = (sym_id, prev_fn)
+                    && self.obarray.symbol_function_id(s) != Some(old)
+                {
+                    self.retire_nmjit_for_fn(old);
+                }
             }
         }
         let symbol_mode = self.symbol_mode();

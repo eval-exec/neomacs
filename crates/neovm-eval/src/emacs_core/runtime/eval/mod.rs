@@ -4096,6 +4096,59 @@ pub struct Context {
     /// side-table cache, live mutation guard, and lazy backtrace reconstruction
     /// state. Boxed (8 bytes) and appended last so every earlier offset stays put.
     pub(crate) itu: Box<itu::ItuState>,
+    /// Open-era `nmjit` handles (`registry`, `ring_waiter`, `turn_stats`) cached
+    /// directly on Main's `Context` while a live parallel era is open (`None`
+    /// outside an era). Boxed (8 bytes, niche-optimized) and appended after `itu`
+    /// so every pinned offset in `context_layout_test` stays put.
+    #[cfg(feature = "jit")]
+    pub(crate) cached_nmjit_era: Option<Box<NmjitMainEraCache>>,
+}
+
+/// Open-era `nmjit` handles cached on Main's `Context` so `probe_nmjit_on_main`
+/// avoids per-call `RefCell::borrow` and `Arc::clone` while keeping `Context`
+/// growth to one niche-optimized pointer (+8 B).
+#[cfg(feature = "jit")]
+pub(crate) struct NmjitMainEraCache {
+    pub(crate) registry: std::sync::Arc<crate::emacs_core::jit::parallel::NmjitCodeRegistry>,
+    pub(crate) ring_waiter: Option<std::sync::Arc<parallel_entry::driver_core::RingWaiter>>,
+    pub(crate) turn_stats: std::sync::Arc<parallel_entry::driver_core::TurnStats>,
+    /// Live `NativeFrameAnchor` heads (stored as `usize` addresses behind a
+    /// `Mutex` so `NmjitMainEraCache` stays `Send + Sync` and adds zero auto-trait
+    /// `!Send`/`!Sync` noise to `Context`) pushed during Main's `nmjit` `on_poll`
+    /// safepoints (covering both `maybe_quit_slow` Lisp hooks and `green_yield`
+    /// parks across arbitrary keeper stops). Walked by `Context::trace_roots`
+    /// using the exact same `push_native_roots` scanner parallel owners use (`F1`).
+    pub(crate) active_native_anchors: std::sync::Mutex<Vec<usize>>,
+}
+#[cfg(feature = "jit")]
+static_assertions::assert_impl_all!(NmjitMainEraCache: Send, Sync);
+
+impl Context {
+    /// Retire any compiled Slice 3.1 `nmjit` loop entry associated with
+    /// `prev_fn` when a symbol's function cell is overwritten or unbound
+    /// (`fset`, `fmakunbound`, `unload-feature`, `defalias`, `DefaliasAction::CallHook`; `N6`).
+    ///
+    /// Uses Main's cached `NmjitMainEraCache` fast path when present, and falls
+    /// back to `live_era_nmjit_registry()` when called on a green carrier or
+    /// parallel-owner serial turn so redefinitions from any thread retire code.
+    #[inline]
+    pub(crate) fn retire_nmjit_for_fn(&self, prev_fn: Value) {
+        #[cfg(feature = "jit")]
+        {
+            use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+            if let Some(old_bc) = prev_fn.bytecode_data_if_materialized() {
+                if let Some(cache) = self.cached_nmjit_era.as_deref() {
+                    cache.registry.retire_for_bytecode(old_bc);
+                } else if self.legacy_jit_withdrawn()
+                    && let Some(registry) = self.live_era_nmjit_registry()
+                {
+                    registry.retire_for_bytecode(old_bc);
+                }
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let _ = prev_fn;
+    }
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.

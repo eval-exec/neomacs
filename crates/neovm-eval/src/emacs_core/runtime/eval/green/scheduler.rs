@@ -1346,6 +1346,9 @@ struct ControlState {
     // `ParallelParticipant` (`OwnerWake` + `SignalHint`) and never enter the
     // Baton `ReadyQueue`.
     participants: BTreeMap<ThreadKey, Participant<Wake>>,
+    /// Per-parallel-owner `MutatorEntry` handles whose `poll_word` receives
+    /// `POLL_SIGNAL_PENDING` and `POLL_CLOSING` (`JIT-MODERN-r1` Q4 / §9.2b).
+    parallel_poll_entries: BTreeMap<ThreadKey, Arc<neovm_value::tagged::gc::MutatorEntry>>,
     waits: WaitMap,
     ready: ReadyQueue,
     closing: bool,
@@ -4010,6 +4013,29 @@ impl Control {
         (wake, hint)
     }
 
+    /// Bind a parallel owner's rendezvous [`MutatorEntry`] so `Control` mirrors
+    /// `POLL_SIGNAL_PENDING` and `POLL_CLOSING` into its per-owner `poll_word`
+    /// (`JIT-MODERN-r1` Q4 / §9.2b).
+    pub(crate) fn bind_parallel_poll_entry(
+        &self,
+        key: ThreadKey,
+        entry: Arc<neovm_value::tagged::gc::MutatorEntry>,
+    ) {
+        let mut state = self.state();
+        if state.closing {
+            entry.set_closing();
+        }
+        if state
+            .participants
+            .get(&key)
+            .and_then(Participant::as_parallel)
+            .is_some_and(|p| p.signal_hint.check_acquire())
+        {
+            entry.set_signal_pending();
+        }
+        state.parallel_poll_entries.insert(key, entry);
+    }
+
     /// Unregister an exited parallel owner after publishing `Wait::Exited`.
     pub(crate) fn unregister_parallel(&self, key: ThreadKey) {
         {
@@ -4026,6 +4052,7 @@ impl Control {
                 Self::wake_locked(&mut state, joiner);
             }
             Self::remove_key(&mut state, key);
+            state.parallel_poll_entries.remove(&key);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4064,6 +4091,7 @@ impl Control {
                 Self::wake_locked(&mut state, key);
             }
             Self::remove_key(&mut state, me);
+            state.parallel_poll_entries.remove(&me);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4078,30 +4106,37 @@ impl Control {
             .is_some_and(Participant::is_parallel)
     }
 
-    /// Set KEY's atomic `SignalHint` if KEY is a parallel owner (E5.3 D2).
+    /// Set KEY's atomic `SignalHint` and `MutatorEntry::POLL_SIGNAL_PENDING`
+    /// while holding `Control.state` lock so concurrent raise/clear cannot
+    /// reorder (E5.3 D2 / Slice 3.1 `T4`).
     pub(crate) fn raise_parallel_signal_hint(&self, key: ThreadKey) {
-        let hint = self
-            .state()
+        let state = self.state();
+        if let Some(parallel) = state
             .participants
             .get(&key)
             .and_then(Participant::as_parallel)
-            .map(|p| p.signal_hint.clone());
-        if let Some(hint) = hint {
-            hint.raise();
+        {
+            parallel.signal_hint.raise();
+        }
+        if let Some(entry) = state.parallel_poll_entries.get(&key) {
+            entry.set_signal_pending();
         }
     }
 
-    /// Clear KEY's atomic `SignalHint` after draining `ThreadManager`'s pending
-    /// error inside a serial turn (E5.3 D2).
+    /// Clear KEY's atomic `SignalHint` and `MutatorEntry::POLL_SIGNAL_PENDING`
+    /// while holding `Control.state` lock after draining `ThreadManager`'s
+    /// pending error inside a serial turn (E5.3 D2 / Slice 3.1 `T4`).
     pub(crate) fn clear_parallel_signal_hint(&self, key: ThreadKey) {
-        let hint = self
-            .state()
+        let state = self.state();
+        if let Some(parallel) = state
             .participants
             .get(&key)
             .and_then(Participant::as_parallel)
-            .map(|p| p.signal_hint.clone());
-        if let Some(hint) = hint {
-            hint.clear_release();
+        {
+            parallel.signal_hint.clear_release();
+        }
+        if let Some(entry) = state.parallel_poll_entries.get(&key) {
+            entry.clear_signal_pending();
         }
     }
 
@@ -5188,6 +5223,24 @@ impl Control {
             turn: GroupTurn::Idle,
         });
         Ok(())
+    }
+
+    /// Lock-free clone of the open era's `RingWaiter` handle for Main's `nmjit`
+    /// safepoint poll (`S1`), falling back to `self.state()` only after era reuse.
+    #[cfg(feature = "jit")]
+    pub(crate) fn era_ring_waiter_handle(&self) -> Option<Arc<RingWaiter>> {
+        if !self
+            .era_waiter_reused
+            .load(std::sync::atomic::Ordering::Acquire)
+            && let Some(waiter) = self.era_waiter_fast.get()
+        {
+            return Some(Arc::clone(waiter));
+        }
+        let state = self.state();
+        match &state.era {
+            EraState::EraOpen(era) => Some(Arc::clone(&era.waiter)),
+            EraState::SoloActive | EraState::SoloSurrendered => None,
+        }
     }
 
     /// Clone lock-free handles to the open era's `RingWaiter`, `idle_epoch`,
@@ -6723,6 +6776,12 @@ impl Control {
     pub fn close(&self) {
         let mut state = self.state();
         state.closing = true;
+        if let EraState::EraOpen(era) = &state.era {
+            era.waiter.set_closing();
+        }
+        for entry in state.parallel_poll_entries.values() {
+            entry.set_closing();
+        }
         let blocked: Vec<ThreadKey> = state
             .waits
             .iter()

@@ -307,17 +307,24 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
     }
 
     /// L6.7 K5: run one stopped major collection on `stopped`, supplying the
-    /// sole canonical Baton World-root walk so callers stay safe.
+    /// sole canonical Baton World-root walk plus `NmjitCodeRegistry::trace_reloc_roots`
+    /// (`JIT-MODERN-r1` D2) so all compiled code relocation roots are traced.
     pub(crate) fn collect_requested(
         &self,
         stopped: &mut AllStopped<'_>,
     ) -> Result<CollectionReport, CollectionError> {
+        let nmjit_registry = Arc::clone(&self.nmjit_registry);
         // SAFETY: `self.era` is bound to `Baton` and
         // `Baton::collect_parallel_world_roots` is the canonical complete
-        // CURRENT World root walk for this stopped era.
+        // CURRENT World root walk for this stopped era; `trace_reloc_roots`
+        // appends all GC values referenced by active and retired `nmjit` code.
         unsafe {
             self.era
-                .collect_requested(stopped, Baton::collect_parallel_world_roots)
+                .collect_requested(stopped, |baton, stopped, roots| {
+                    let heads = Baton::collect_parallel_world_roots(baton, stopped, roots)?;
+                    nmjit_registry.trace_reloc_roots(roots)?;
+                    Ok(heads)
+                })
         }
     }
 

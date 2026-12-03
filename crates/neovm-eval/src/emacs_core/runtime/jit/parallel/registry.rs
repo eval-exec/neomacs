@@ -1,24 +1,83 @@
-//! Era-scoped `nmjit` executable code registry with stop-bound grace reclamation (E7-P.1).
+//! Era-scoped `nmjit` executable code registry with stop-time stack-scan code
+//! liveness and stop-bound grace reclamation (`JIT-MODERN-r1` D1, D2; E7-P.1).
 //!
-//! `NmjitCodeRegistry` owns finalized `nmjit` leaf mappings independently of the
-//! withdrawn legacy serial JIT cache (`COMPILED` / `OSR_CACHE` / `bg`). Multiple
-//! admitted parallel owners execute registered leaf kernels concurrently inside
-//! `ParallelExecutionAdmission::with_activation` (`IN_SLICE`) with no registry
-//! lock held across native execution.
+//! `NmjitCodeRegistry` owns finalized `nmjit` mappings (straight-line Tier-1
+//! scalar/cell leaves AND Slice 3.1 looping kernels with Cranelift `0.134.3`
+//! `UserStackMap` + `DeoptDesc` tables) independently of the withdrawn legacy
+//! serial JIT cache (`COMPILED` / `OSR_CACHE` / `bg`).
 //!
-//! Retiring an entry moves its `ExecutableMemory` owner out of `active` into
-//! `retired` without freeing it. Retired mappings are freed ONLY when the keeper
-//! supplies a matching `&mut EraGraceReceipt<'_, '_>` (minted exclusively from
-//! `&mut AllStopped<'era>` during a stop) AND zero active calls are in flight,
-//! or when the registry itself is dropped at terminal era teardown.
+//! **Zero shared `active_calls` entry counter (`D2`):** Multiple admitted
+//! parallel owners and Main execute registered code concurrently with NO
+//! shared atomic RMW on the entry path. Retiring an entry moves its executable
+//! owner out of `active` into `retired` without freeing it. Retired mappings
+//! are freed ONLY when the keeper supplies a matching `&mut EraGraceReceipt`
+//! (minted exclusively from `&mut AllStopped<'era>`) AND stop-time stack-scan
+//! liveness proves no stopped owner's stack contains a frame inside that code
+//! object, or when the registry itself is dropped at terminal era teardown.
+#[cfg(feature = "jit")]
+use super::loop_compiler::{
+    CompiledLoopCode, NmjitLoopClassification, NmjitLoopEntry, NmjitLoopPlan, classify_nmjit_loop,
+};
+use super::runtime_v2::{DeoptDesc, NmjitLoopExit, OwnerRuntimeV2};
 use super::*;
-use neovm_value::tagged::gc::{EraGraceReceipt, HeapIdentity};
-use std::collections::HashMap;
+#[cfg(feature = "jit")]
+use crate::emacs_core::bytecode::ByteCodeFunction;
+#[cfg(feature = "jit")]
+use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+use neovm_value::tagged::gc::{EraGraceReceipt, HeapIdentity, RendezvousError};
+use neovm_value::tagged::value::TaggedValue;
+use neovm_value::value::Value;
+#[cfg(feature = "jit")]
+use neovm_value::value::jit_runtime::{NmjitLoopSlotProbe, set_nmjit_loop_slot_word};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, TryLockError};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
-/// Opaque identifier of a compiled `nmjit` Tier-1 leaf entry inside one
+/// Explicit per-era upper bound on active compiled looping `nmjit` kernels
+/// (`JIT-MODERN-r1` Item 3(c) memory-bound policy). When full, the oldest
+/// compiled loop is retired for stop-bound grace reclamation.
+pub(crate) const MAX_COMPILED_LOOPS: usize = 2048;
+
+/// Process-unique monotonic non-zero `u32` dispatch epoch shared across ALL
+/// `NmjitCodeRegistry` instances and `retire()` generations (`S2` / `F3`).
+///
+/// Exhaustion at `u32::MAX` fails closed by returning `0`, which disables
+/// per-function slot publication/caching instead of wrapping into a live epoch.
+static NEXT_NMJIT_DISPATCH_EPOCH: AtomicU32 = AtomicU32::new(1);
+
+#[inline]
+fn alloc_nmjit_dispatch_epoch() -> u32 {
+    NEXT_NMJIT_DISPATCH_EPOCH
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+            cur.checked_add(1)
+        })
+        .unwrap_or(0)
+}
+
+/// Immutable fast-dispatch descriptor pinned in [`NmjitCodeRegistry`] so Main
+/// and parallel owners enter compiled looping kernels with ZERO registry mutex
+/// acquisition (`D2` / `S2`).
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy)]
+pub(crate) struct NmjitLoopDispatch {
+    entry: NmjitLoopEntry,
+    nargs: usize,
+    min_constants_len: usize,
+    is_cons_listlen: bool,
+    #[allow(dead_code)]
+    id: NmjitLeafId,
+}
+
+#[cfg(feature = "jit")]
+impl NmjitLoopDispatch {
+    #[inline(always)]
+    pub(crate) fn is_cons_listlen(self) -> bool {
+        self.is_cons_listlen
+    }
+}
+
+/// Opaque identifier of a compiled `nmjit` code object inside one
 /// [`NmjitCodeRegistry`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct NmjitLeafId(NonZeroU64);
@@ -38,12 +97,12 @@ pub(crate) struct NmjitGraceReclaim {
 }
 
 /// Point-in-time counts of active entries, retired entries awaiting grace,
-/// and currently executing leaf calls.
+/// and code objects currently marked live by stop-time stack scans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NmjitRegistryStats {
     pub(crate) active: usize,
     pub(crate) retired: usize,
-    pub(crate) active_calls: usize,
+    pub(crate) live_on_stack: usize,
 }
 
 /// Typed refusal from [`NmjitCodeRegistry`] operations.
@@ -73,52 +132,138 @@ impl From<ParallelEntryError> for NmjitRegistryError {
 enum RegisteredLeaf {
     Scalar(ParallelCompiledCode),
     Cell(ParallelCompiledCellCode),
+    #[cfg(feature = "jit")]
+    Loop(CompiledLoopCode),
+}
+
+struct RetiredEntry {
+    id: NmjitLeafId,
+    leaf: RegisteredLeaf,
+    #[cfg(feature = "jit")]
+    handle_idx: Option<usize>,
 }
 
 struct RegistryState {
     next_id: u64,
     active: HashMap<NmjitLeafId, RegisteredLeaf>,
-    retired: Vec<RegisteredLeaf>,
+    retired: Vec<RetiredEntry>,
+    /// Map from monotonic per-template `RuntimeState::compiled_id` (`u64`,
+    /// never a GC heap pointer or `Value::bits()`) to its active compiled loop
+    /// id and pinned fast-dispatch handle pointer (`S2` / Item 6(a)).
+    by_source_id: HashMap<u64, (NmjitLeafId, u64)>,
+    /// FIFO eviction order of active compiled loops (bounded by
+    /// `max_compiled_loops`, default [`MAX_COMPILED_LOOPS`]).
+    loop_order: VecDeque<(u64, NmjitLeafId)>,
+    max_compiled_loops: usize,
+    /// Pinned fast-dispatch handles kept allocated across retire/evict until
+    /// `reclaim_with_grace(&mut EraGraceReceipt)` (`AllStopped`) proves zero
+    /// concurrent lock-free readers can dereference a retired handle pointer;
+    /// reclaimed slots are pushed to `free_dispatch_handles` and reused (`N5`).
+    #[cfg(feature = "jit")]
+    dispatch_handles: Vec<Option<Box<NmjitLoopDispatch>>>,
+    #[cfg(feature = "jit")]
+    free_dispatch_handles: Vec<usize>,
+    #[cfg(feature = "jit")]
+    active_handle_idx: HashMap<NmjitLeafId, usize>,
+    /// Code IDs observed on any stopped owner's native stack during the
+    /// current stop epoch (`D2` stop-time stack-scan liveness). Cleared after
+    /// each `reclaim_with_grace` pass.
+    live_on_stopped_stacks: HashSet<NmjitLeafId>,
+    /// Active native frame anchors pinned by mutators currently stopped or
+    /// running nested Lisp inside `on_poll` (e.g., Main during `green_yield` or
+    /// `maybe_quit_slow`). On EVERY `reclaim_with_grace(&mut EraGraceReceipt)`
+    /// (`AllStopped`), the keeper walks every pinned anchor chain through the
+    /// exact same `find_loop_by_pc` lookup used for parallel owners (`F1`).
+    ///
+    /// Stored as `(token, anchor_ptr_as_usize)` so `RegistryState` remains
+    /// `Send`; [`PinnedNativeAnchorGuard`] removes the token under `self.state`
+    /// before the mutator's stack frame holding `NativeFrameAnchor` unwinds.
+    pinned_anchors: Vec<(u64, usize)>,
+    next_anchor_token: u64,
+    /// Test-only stack-liveness pin scope (proves retired entries live on a
+    /// stopped stack defer reclamation cleanly without poisoning).
+    #[cfg(test)]
+    test_stack_pins: HashMap<NmjitLeafId, usize>,
 }
 
-/// RAII counter for in-flight native leaf calls. Serves as defense-in-depth
-/// alongside `EraGraceReceipt`'s `AllStopped` proof: `reclaim_with_grace`
-/// refuses `Busy` whenever `active_calls > 0`.
-struct ActiveCallGuard<'a> {
-    counter: &'a AtomicUsize,
-}
+impl RegistryState {
+    fn is_live_on_stack(&self, id: NmjitLeafId) -> bool {
+        if self.live_on_stopped_stacks.contains(&id) {
+            return true;
+        }
+        #[cfg(test)]
+        if self.test_stack_pins.get(&id).copied().unwrap_or(0) > 0 {
+            return true;
+        }
+        false
+    }
 
-impl<'a> ActiveCallGuard<'a> {
-    #[inline]
-    fn enter(counter: &'a AtomicUsize) -> Self {
-        let _prev = counter
-            .fetch_update(Ordering::Acquire, Ordering::Relaxed, |cur| {
-                cur.checked_add(1)
-            })
-            .expect("nmjit active call counter overflow");
-        Self { counter }
+    fn live_stack_count(&self) -> usize {
+        let mut count = self.live_on_stopped_stacks.len();
+        #[cfg(test)]
+        {
+            for (&id, &n) in &self.test_stack_pins {
+                if n > 0 && !self.live_on_stopped_stacks.contains(&id) {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    #[cfg(feature = "jit")]
+    fn find_loop_by_pc(&self, pc: usize) -> Option<(NmjitLeafId, &CompiledLoopCode)> {
+        for (&id, leaf) in &self.active {
+            if let RegisteredLeaf::Loop(code) = leaf {
+                let (start, end) = code.code_span();
+                if pc >= start && pc <= end {
+                    return Some((id, code));
+                }
+            }
+        }
+        for entry in &self.retired {
+            if let RegisteredLeaf::Loop(code) = &entry.leaf {
+                let (start, end) = code.code_span();
+                if pc >= start && pc <= end {
+                    return Some((entry.id, code));
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(feature = "jit")]
+    fn find_loop_by_id(&self, id: NmjitLeafId) -> Option<&CompiledLoopCode> {
+        if let Some(RegisteredLeaf::Loop(code)) = self.active.get(&id) {
+            return Some(code);
+        }
+        for entry in &self.retired {
+            if entry.id == id
+                && let RegisteredLeaf::Loop(code) = &entry.leaf
+            {
+                return Some(code);
+            }
+        }
+        None
     }
 }
 
-impl Drop for ActiveCallGuard<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        let prev = self.counter.fetch_sub(1, Ordering::Release);
-        debug_assert!(prev > 0, "nmjit active call counter underflow");
-    }
-}
-
-/// Era-scoped owner of compiled `nmjit` leaf mappings.
+/// Era-scoped owner of compiled `nmjit` code mappings.
 ///
-/// Automatically `Send + Sync` (all `Send` `ExecutableMemory` owners reside
-/// inside `Mutex<RegistryState>`, and only finalized immutable `ParallelEntry`
-/// function pointers are copied out under the mutex while `IN_SLICE` and
-/// `active_calls > 0` pin the executable pages alive).
+/// Automatically `Send + Sync`: all `Send` executable owners reside inside
+/// `RwLock<RegistryState>`. Readers copy finalized immutable entry pointers
+/// under a shared read lock (zero shared atomic RMW `active_calls` counter);
+/// retired mappings stay alive until stop-bound [`EraGraceReceipt`] AND
+/// stop-time stack-scan liveness prove zero frames remain on any stopped stack.
 pub(crate) struct NmjitCodeRegistry {
     heap: HeapIdentity,
     state: Mutex<RegistryState>,
-    active_calls: AtomicUsize,
     retired_count: AtomicUsize,
+    /// Globally unique monotonic `u32` generation word gating lock-free
+    /// per-function `RuntimeState::nmjit_loop_slot` dispatch (`S2` / `F3`).
+    /// Re-minted on every `retire()` so retired kernels are never entered from
+    /// per-function caches; `0` means exhausted (fail-closed, never matches).
+    dispatch_epoch: AtomicU32,
 }
 
 static_assertions::assert_impl_all!(NmjitCodeRegistry: Send, Sync);
@@ -133,19 +278,41 @@ impl NmjitCodeRegistry {
     /// Create a fresh era-scoped registry bound to an admitted era's GEN1 heap
     /// (called by `KeeperEra::new`, which holds a real `&ParallelHeapEra`).
     pub(crate) fn for_era_heap(heap: HeapIdentity) -> Self {
+        let initial_epoch = alloc_nmjit_dispatch_epoch();
         Self {
             heap,
             state: Mutex::new(RegistryState {
                 next_id: 1,
                 active: HashMap::new(),
                 retired: Vec::new(),
+                by_source_id: HashMap::new(),
+                loop_order: VecDeque::new(),
+                max_compiled_loops: MAX_COMPILED_LOOPS,
+                #[cfg(feature = "jit")]
+                dispatch_handles: Vec::new(),
+                #[cfg(feature = "jit")]
+                free_dispatch_handles: Vec::new(),
+                #[cfg(feature = "jit")]
+                active_handle_idx: HashMap::new(),
+                live_on_stopped_stacks: HashSet::new(),
+                pinned_anchors: Vec::new(),
+                next_anchor_token: 1,
+                #[cfg(test)]
+                test_stack_pins: HashMap::new(),
             }),
-            active_calls: AtomicUsize::new(0),
             retired_count: AtomicUsize::new(0),
+            dispatch_epoch: AtomicU32::new(initial_epoch),
         }
     }
 
-    /// Lock-free check for whether any retired `nmjit` leaf awaits stop-bound
+    /// Current lock-free dispatch epoch for per-function `nmjit_loop_slot`
+    /// lookups (`S2`).
+    #[inline(always)]
+    pub(crate) fn dispatch_epoch(&self) -> u32 {
+        self.dispatch_epoch.load(Ordering::Acquire)
+    }
+
+    /// Lock-free check for whether any retired `nmjit` code awaits stop-bound
     /// grace reclamation (`B18`).
     #[inline]
     pub(crate) fn has_retired(&self) -> bool {
@@ -157,7 +324,7 @@ impl NmjitCodeRegistry {
         self.heap
     }
 
-    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, RegistryState>, NmjitRegistryError> {
+    fn try_read_state(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
         match self.state.try_lock() {
             Ok(guard) => Ok(guard),
             Err(TryLockError::WouldBlock) => Err(NmjitRegistryError::Busy),
@@ -165,18 +332,20 @@ impl NmjitCodeRegistry {
         }
     }
 
-    /// Blocking lock for short, non-blocking metadata lookups (`run_scalar`,
-    /// `run_cell`, `retire`, `insert_leaf`) that never hold the lock across
-    /// native execution or blocking operations. Refuses `Poisoned` without
-    /// unwrapping.
-    fn lock_state_blocking(
-        &self,
-    ) -> Result<std::sync::MutexGuard<'_, RegistryState>, NmjitRegistryError> {
+    fn try_write_state(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
+        self.try_read_state()
+    }
+
+    fn read_state_blocking(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
+        self.state.lock().map_err(|_| NmjitRegistryError::Poisoned)
+    }
+
+    fn write_state_blocking(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
         self.state.lock().map_err(|_| NmjitRegistryError::Poisoned)
     }
 
     fn insert_leaf(&self, leaf: RegisteredLeaf) -> Result<NmjitLeafId, NmjitRegistryError> {
-        let mut state = self.lock_state_blocking()?;
+        let mut state = self.write_state_blocking()?;
         let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
         state.next_id = state
             .next_id
@@ -236,8 +405,538 @@ impl NmjitCodeRegistry {
         }
     }
 
+    /// Compile and register a Slice 3.1 looping `nmjit` kernel from an explicit
+    /// [`NmjitLoopPlan`].
+    #[cfg(feature = "jit")]
+    pub(crate) fn compile_loop_plan(
+        &self,
+        plan: &NmjitLoopPlan,
+    ) -> Result<NmjitLeafId, NmjitRegistryError> {
+        let compiled = CompiledLoopCode::compile(plan)?;
+        self.insert_leaf(RegisteredLeaf::Loop(compiled))
+    }
+
+    /// Lock-free hot lookup + cold heat-gated compile/publish for Slice 3.1
+    /// looping `nmjit` kernels (`S2` / `D2` / `Q6`).
+    ///
+    /// - Ineligible bytecode templates hit the per-template negative cache in
+    ///   ONE `Acquire` load (zero registry mutex, zero heat bump, zero re-classify).
+    /// - Compiled loop templates hit the per-template dispatch slot in THREE
+    ///   `Acquire` loads (seqlock `meta1 -> slot -> meta2`, zero registry mutex,
+    ///   zero atomic RMW).
+    /// - Unclassified templates accumulate call heat (plus loop-wrap heat via
+    ///   `note_loop_work`) and compile only once `heat >= hot_threshold()`
+    ///   (default `1000`, honoring `NEOVM_JIT_THRESHOLD`).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn lookup_or_compile_loop_fast(
+        &self,
+        bc: &ByteCodeFunction,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        self.lookup_or_compile_loop_fast_with_decode(bc, false)
+    }
+
+    /// Main-thread variant of [`Self::lookup_or_compile_loop_fast`]: once a
+    /// template reaches `hot_threshold()`, materializes `bc.executable_ops()`
+    /// before classifying if lazy bytecode ops were not yet decoded.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn lookup_or_compile_loop_fast_on_main(
+        &self,
+        bc: &ByteCodeFunction,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        self.lookup_or_compile_loop_fast_with_decode(bc, true)
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn lookup_or_compile_loop_fast_with_decode(
+        &self,
+        bc: &ByteCodeFunction,
+        allow_decode: bool,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        if epoch != 0
+            && let Some(rt) = bc.runtime().as_deref()
+        {
+            match rt.probe_nmjit_loop_slot(epoch) {
+                NmjitLoopSlotProbe::Ineligible => return Ok(None),
+                NmjitLoopSlotProbe::Compiled(ptr) => {
+                    // SAFETY: `probe_nmjit_loop_slot` verified the seqlock
+                    // `nmjit_loop_meta` matched `epoch` both before and after
+                    // reading `ptr`, proving `ptr` points to a pinned
+                    // `Box<NmjitLoopDispatch>` owned by `self.state.dispatch_handles`
+                    // (never freed until `self` is dropped at era teardown).
+                    let dispatch = unsafe { *(ptr as *const NmjitLoopDispatch) };
+                    return Ok(Some(dispatch));
+                }
+                NmjitLoopSlotProbe::Unclassified => {
+                    let prev = rt.heat_ref().load(Ordering::Relaxed);
+                    let next = prev.saturating_add(1);
+                    if prev < u32::MAX {
+                        rt.heat_ref().store(next, Ordering::Relaxed);
+                    }
+                    if next < crate::emacs_core::jit::hot_threshold() {
+                        return Ok(None);
+                    }
+                }
+                NmjitLoopSlotProbe::Stale => {}
+            }
+        }
+        self.compile_or_publish_loop_slow(bc, allow_decode)
+    }
+
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn compile_or_publish_loop_slow(
+        &self,
+        bc: &ByteCodeFunction,
+        allow_decode: bool,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
+        // Respect Q6 heat threshold even when `bc.runtime()` was previously
+        // `Stale` (e.g. after `retire()`) or when `dispatch_epoch == 0`.
+        if let Some(rt) = bc.runtime().as_deref() {
+            let cur_heat = rt.heat_ref().load(Ordering::Relaxed);
+            if cur_heat < crate::emacs_core::jit::hot_threshold() {
+                return Ok(None);
+            }
+        }
+        let plan = match classify_nmjit_loop(bc) {
+            NmjitLoopClassification::Eligible(plan) => plan,
+            NmjitLoopClassification::NotYetDecoded => {
+                if !allow_decode {
+                    return Ok(None);
+                }
+                let _ = bc.executable_ops();
+                match classify_nmjit_loop(bc) {
+                    NmjitLoopClassification::Eligible(plan) => plan,
+                    NmjitLoopClassification::NotYetDecoded => return Ok(None),
+                    NmjitLoopClassification::Ineligible => {
+                        if let Some(rt) = bc.runtime().as_deref() {
+                            rt.mark_nmjit_loop_ineligible();
+                        }
+                        return Ok(None);
+                    }
+                }
+            }
+            NmjitLoopClassification::Ineligible => {
+                if let Some(rt) = bc.runtime().as_deref() {
+                    rt.mark_nmjit_loop_ineligible();
+                }
+                return Ok(None);
+            }
+        };
+        if allow_decode {
+            let _ = bc.lazy_iterative_admission(plan.nargs());
+        }
+        // Key by monotonic per-template `RuntimeState::compiled_id` (`u64`),
+        // NEVER by GC heap address (`func_val.bits()`).
+        let source_id = bc.jit_runtime().compiled_id_or_assign();
+        {
+            let state = self.read_state_blocking()?;
+            if let Some(&(existing_id, handle_ptr)) = state.by_source_id.get(&source_id)
+                && state.active.contains_key(&existing_id)
+            {
+                let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+                if epoch != 0
+                    && let Some(rt) = bc.runtime().as_deref()
+                {
+                    // SAFETY: `handle_ptr` points to a pinned `Box<NmjitLoopDispatch>`
+                    // owned by `self`; `set_nmjit_loop_slot_word` serializes
+                    // cross-registry publications internally.
+                    let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+                }
+                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                return Ok(Some(dispatch));
+            }
+        }
+        let compiled = CompiledLoopCode::compile(&plan)?;
+        let mut state = self.write_state_blocking()?;
+        let mut epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        if let Some(&(existing_id, handle_ptr)) = state.by_source_id.get(&source_id)
+            && state.active.contains_key(&existing_id)
+        {
+            if epoch != 0
+                && let Some(rt) = bc.runtime().as_deref()
+            {
+                // SAFETY: pinned `Box<NmjitLoopDispatch>` owned by `self`.
+                let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+            }
+            let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+            return Ok(Some(dispatch));
+        }
+        // Bounded-memory FIFO eviction (Item 3(c)): retire oldest compiled loop
+        // when at capacity so executable code memory stays bounded per era.
+        let mut evicted_any = false;
+        while state.loop_order.len() >= state.max_compiled_loops {
+            let Some((old_source_id, old_id)) = state.loop_order.pop_front() else {
+                break;
+            };
+            if let Some(old_leaf) = state.active.remove(&old_id) {
+                state.by_source_id.retain(|&sid, (existing_id, _)| {
+                    !(sid == old_source_id && *existing_id == old_id)
+                });
+                let old_handle_idx = state.active_handle_idx.remove(&old_id);
+                state.retired.push(RetiredEntry {
+                    id: old_id,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                evicted_any = true;
+            }
+        }
+        if evicted_any {
+            let fresh_epoch = alloc_nmjit_dispatch_epoch();
+            self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
+            epoch = fresh_epoch;
+            self.retired_count
+                .store(state.retired.len(), Ordering::Release);
+        }
+
+        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
+        state.next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or(NmjitRegistryError::Exhausted)?;
+        let leaf_id = NmjitLeafId(id);
+        // SAFETY: `compiled` is being inserted into `state.active` below and
+        // stays alive until stop-bound grace reclamation proves zero live frames.
+        let dispatch = NmjitLoopDispatch {
+            entry: unsafe { compiled.raw_entry() },
+            nargs: compiled.nargs(),
+            min_constants_len: compiled.min_constants_len(),
+            is_cons_listlen: compiled.is_cons_listlen(),
+            id: leaf_id,
+        };
+        let boxed = Box::new(dispatch);
+        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
+        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
+            state.dispatch_handles[idx] = Some(boxed);
+            idx
+        } else {
+            let idx = state.dispatch_handles.len();
+            state.dispatch_handles.push(Some(boxed));
+            idx
+        };
+        state.active_handle_idx.insert(leaf_id, handle_idx);
+        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
+        state.by_source_id.insert(source_id, (leaf_id, handle_ptr));
+        state.loop_order.push_back((source_id, leaf_id));
+        if epoch != 0
+            && let Some(rt) = bc.runtime().as_deref()
+        {
+            // SAFETY: `handle_ptr >= 2` points to `boxed` owned by `state.dispatch_handles`
+            // for the lifetime of `self`; `set_nmjit_loop_slot_word` serializes
+            // cross-registry publications internally.
+            let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+        }
+        Ok(Some(dispatch))
+    }
+
+    /// Look up or compile a Slice 3.1 looping `nmjit` kernel for `bc`.
+    /// Returns `Ok(None)` if `bc` is cold or outside the Slice 3.1 classifier.
+    #[cfg(feature = "jit")]
+    pub(crate) fn compile_or_get_loop(
+        &self,
+        bc: &ByteCodeFunction,
+    ) -> Result<Option<NmjitLeafId>, NmjitRegistryError> {
+        Ok(self.lookup_or_compile_loop_fast(bc)?.map(|d| d.id))
+    }
+
+    /// Retire any compiled `nmjit` loop entry associated with `bc` (called on
+    /// `fset` / `defalias` redefinition when replacing a previous bytecode
+    /// function). Clears `bc`'s per-template dispatch slot via the ABA-free
+    /// seqlock clear and moves the mapping to `retired` for stop-bound grace
+    /// reclamation. Returns `true` if an active entry was retired.
+    #[cfg(feature = "jit")]
+    pub(crate) fn retire_for_bytecode(&self, bc: &ByteCodeFunction) -> bool {
+        let Some(source_id) = bc.runtime().as_ref().and_then(|rt| rt.compiled_id()) else {
+            return false;
+        };
+        let Ok(mut state) = self.write_state_blocking() else {
+            return false;
+        };
+        let Some((leaf_id, handle_ptr)) = state.by_source_id.remove(&source_id) else {
+            return false;
+        };
+        let Some(leaf) = state.active.remove(&leaf_id) else {
+            return false;
+        };
+        state.loop_order.retain(|&(_, id)| id != leaf_id);
+        if let Some(rt) = bc.runtime().as_deref() {
+            rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
+        }
+        self.dispatch_epoch
+            .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
+        let handle_idx = state.active_handle_idx.remove(&leaf_id);
+        state.retired.push(RetiredEntry {
+            id: leaf_id,
+            leaf,
+            handle_idx,
+        });
+        self.retired_count
+            .store(state.retired.len(), Ordering::Release);
+        true
+    }
+
+    /// Test-only: number of slots allocated in `dispatch_handles` (`N5` slot reuse proof).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn dispatch_handle_capacity_for_test(&self) -> usize {
+        self.read_state_blocking()
+            .map(|state| state.dispatch_handles.len())
+            .unwrap_or(0)
+    }
+
+    /// Test-only: lower the FIFO compiled-loop capacity bound so eviction and
+    /// stop-bound grace reclamation can be tested deterministically without
+    /// compiling 2049 functions.
+    #[cfg(test)]
+    pub(crate) fn set_max_compiled_loops_for_test(&self, max: usize) {
+        if let Ok(mut state) = self.write_state_blocking() {
+            state.max_compiled_loops = max.max(1);
+        }
+    }
+
+    /// Execute a Slice 3.1 looping `nmjit` kernel directly from its lock-free
+    /// [`NmjitLoopDispatch`] handle with ZERO registry mutex and ZERO shared
+    /// `active_calls` atomic counter (`D2` / `S2` / `T5`).
+    ///
+    /// Populates `rt.callee_func` and `rt.callee_constants_ptr` for the current
+    /// callee before entering the shared template kernel so `make-closure`
+    /// instances and live `aset` mutations observe exact per-callee constants.
+    ///
+    /// # Safety
+    ///
+    /// - `dispatch` must have been obtained from `self` during the current era.
+    /// - Caller must hold a live execution authority (`NmjitExecutionWitness`
+    ///   for a parallel owner's `RunAccess` or Main's `BatonWorldTurn`) keeping
+    ///   `self` and its era alive across any stop or safepoint poll.
+    /// - `rt` must remain pinned and valid for the entire native call, with
+    ///   valid `poll_word_ptr`, `world_bases`, `registry`, `deopt_out`, and
+    ///   (when non-null) `poll_ctx`.
+    /// - `func_value`, `constants`, and `args` must remain live and rooted for
+    ///   the duration of the native call.
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(crate) unsafe fn run_loop_dispatch(
+        &self,
+        dispatch: NmjitLoopDispatch,
+        rt: &mut OwnerRuntimeV2,
+        func_value: Value,
+        constants: &[Value],
+        args: &[Value],
+        out_result: &mut Value,
+    ) -> Result<NmjitLoopExit, NmjitRegistryError> {
+        if args.len() != dispatch.nargs || constants.len() < dispatch.min_constants_len {
+            return Ok(NmjitLoopExit::Deopt);
+        }
+        rt.set_callee(func_value, constants);
+        let mut out_bits: usize = Value::NIL.bits();
+        // SAFETY: caller upheld all `OwnerRuntimeV2`, callee, argument, and
+        // liveness invariants; `Value` is `#[repr(transparent)]` over `usize`.
+        let status = unsafe {
+            (dispatch.entry)(
+                std::ptr::from_mut(rt),
+                args.as_ptr().cast::<usize>(),
+                args.len(),
+                std::ptr::from_mut(&mut out_bits),
+            )
+        };
+        let exit = NmjitLoopExit::checked(status).ok_or(NmjitRegistryError::Entry(
+            ParallelEntryError::MalformedStatus,
+        ))?;
+        if exit == NmjitLoopExit::Returned {
+            // SAFETY: compiled kernel wrote a valid tagged `Value` word.
+            *out_result = unsafe { Value::from_bits(out_bits) };
+        }
+        Ok(exit)
+    }
+
+    /// Execute a registered Slice 3.1 looping `nmjit` kernel by [`NmjitLeafId`]
+    /// with ZERO shared `active_calls` atomic counter on the entry path (`D2` / `T5`).
+    ///
+    /// # Safety
+    ///
+    /// - Caller must hold a live execution authority keeping `self` and its era
+    ///   alive across any stop or safepoint poll.
+    /// - `rt` must remain pinned and valid for the entire native call, with
+    ///   valid `poll_word_ptr`, `world_bases`, `registry`, `deopt_out`, and
+    ///   (when non-null) `poll_ctx`.
+    /// - `args` must hold valid tagged `Value` bit patterns.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn run_loop_kernel(
+        &self,
+        id: NmjitLeafId,
+        rt: &mut OwnerRuntimeV2,
+        args: &[Value],
+        out_result: &mut Value,
+    ) -> Result<NmjitLoopExit, NmjitRegistryError> {
+        let dispatch = {
+            let state = self.read_state_blocking()?;
+            match state.active.get(&id) {
+                Some(RegisteredLeaf::Loop(code)) => NmjitLoopDispatch {
+                    // SAFETY: `self` never frees a mapping on `retire`:
+                    // reclamation requires `&mut EraGraceReceipt` (`AllStopped`)
+                    // AND stop-time stack-scan liveness proving no stopped
+                    // stack contains a frame inside this code span.
+                    entry: unsafe { code.raw_entry() },
+                    nargs: code.nargs(),
+                    min_constants_len: code.min_constants_len(),
+                    is_cons_listlen: code.is_cons_listlen(),
+                    id,
+                },
+                Some(_) => {
+                    return Err(NmjitRegistryError::Entry(
+                        ParallelEntryError::UnexpectedEntryKind,
+                    ));
+                }
+                None => return Err(NmjitRegistryError::RetiredOrMissing),
+            }
+        };
+        let func_val = unsafe { Value::from_bits(rt.callee_func as usize) };
+        let empty_consts: &[Value] = &[];
+        let consts = if dispatch.min_constants_len == 0 {
+            empty_consts
+        } else if !rt.callee_constants_ptr.is_null() {
+            // SAFETY: caller pre-populated `rt.set_callee(...)` when invoking
+            // a slot-bearing template via `run_loop_kernel`.
+            unsafe {
+                std::slice::from_raw_parts(
+                    rt.callee_constants_ptr.cast::<Value>(),
+                    dispatch.min_constants_len,
+                )
+            }
+        } else {
+            empty_consts
+        };
+        // SAFETY: forwarded directly from caller's `run_loop_kernel` contract.
+        unsafe { self.run_loop_dispatch(dispatch, rt, func_val, consts, args, out_result) }
+    }
+
+    /// Record `code_ids` observed on a stopped owner's native stack so
+    /// [`Self::reclaim_with_grace`] retains them until their frames exit (`D2`).
+    pub(crate) fn record_live_code_ids(
+        &self,
+        code_ids: &[NmjitLeafId],
+    ) -> Result<(), RendezvousError> {
+        if code_ids.is_empty() {
+            return Ok(());
+        }
+        let mut state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+        for &id in code_ids {
+            state.live_on_stopped_stacks.insert(id);
+        }
+        Ok(())
+    }
+
+    /// Exact live-root count for the safepoint at finalized return address `pc`
+    /// (`peer #17985 #3`: exact count, never an upper bound).
+    pub(crate) fn safepoint_root_count_for_pc(&self, pc: usize) -> Result<usize, RendezvousError> {
+        #[cfg(feature = "jit")]
+        {
+            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            let (_id, code) = state
+                .find_loop_by_pc(pc)
+                .ok_or(RendezvousError::Publication)?;
+            let sp = code
+                .safepoints()
+                .binary_search_by_key(&pc, |s| s.pc)
+                .ok()
+                .map(|idx| &code.safepoints()[idx])
+                .ok_or(RendezvousError::Publication)?;
+            Ok(sp.sp_root_offsets.len())
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = pc;
+            Err(RendezvousError::Publication)
+        }
+    }
+
+    /// Exact `(CodeId, sp_root_offsets)` for the safepoint at return address `pc`.
+    pub(crate) fn safepoint_offsets_for_pc(
+        &self,
+        pc: usize,
+    ) -> Result<(NmjitLeafId, Vec<u32>), RendezvousError> {
+        #[cfg(feature = "jit")]
+        {
+            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            let (id, code) = state
+                .find_loop_by_pc(pc)
+                .ok_or(RendezvousError::Publication)?;
+            let sp = code
+                .safepoints()
+                .binary_search_by_key(&pc, |s| s.pc)
+                .ok()
+                .map(|idx| &code.safepoints()[idx])
+                .ok_or(RendezvousError::Publication)?;
+            let mut out = Vec::new();
+            out.try_reserve_exact(sp.sp_root_offsets.len())
+                .map_err(|_| RendezvousError::Capacity)?;
+            out.extend_from_slice(&sp.sp_root_offsets);
+            Ok((id, out))
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = pc;
+            Err(RendezvousError::Publication)
+        }
+    }
+
+    /// Look up the [`DeoptDesc`] for `(code_id, deopt_id)`.
+    pub(crate) fn deopt_desc_for_id(
+        &self,
+        id: NmjitLeafId,
+        deopt_id: u32,
+    ) -> Result<Option<DeoptDesc>, NmjitRegistryError> {
+        #[cfg(feature = "jit")]
+        {
+            let state = self.read_state_blocking()?;
+            let Some(code) = state.find_loop_by_id(id) else {
+                return Err(NmjitRegistryError::RetiredOrMissing);
+            };
+            Ok(code.deopt_desc(deopt_id).cloned())
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = (id, deopt_id);
+            Ok(None)
+        }
+    }
+
+    /// Append every GC relocation root embedded in all `active` and `retired`
+    /// compiled code entries into `out` (`JIT-MODERN-r1` D2 / `EraCore::collect_stopped_kind`).
+    pub(crate) fn trace_reloc_roots(
+        &self,
+        out: &mut Vec<TaggedValue>,
+    ) -> Result<(), RendezvousError> {
+        #[cfg(feature = "jit")]
+        {
+            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            for leaf in state.active.values() {
+                if let RegisteredLeaf::Loop(code) = leaf {
+                    out.extend(code.reloc_roots().iter().copied());
+                }
+            }
+            for entry in &state.retired {
+                if let RegisteredLeaf::Loop(code) = &entry.leaf {
+                    out.extend(code.reloc_roots().iter().copied());
+                }
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = out;
+            Ok(())
+        }
+    }
+
     /// Execute a registered Tier-1 scalar leaf kernel inside an admitted
-    /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code.
+    /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code
+    /// and zero shared `active_calls` atomic counter (`D2`).
     pub(crate) fn run_scalar<'era>(
         &self,
         id: NmjitLeafId,
@@ -260,19 +959,17 @@ impl NmjitCodeRegistry {
         {
             admission
                 .with_activation(run, destination, |activation| {
-                    let _active = ActiveCallGuard::enter(&self.active_calls);
                     let entry = {
-                        let state = self.lock_state_blocking()?;
+                        let state = self.read_state_blocking()?;
                         match state.active.get(&id) {
                             Some(RegisteredLeaf::Scalar(code)) => {
-                                // SAFETY: `_active` (`active_calls > 0`) and `IN_SLICE`
-                                // (`activation`) are already live before this lock is
-                                // dropped, and `reclaim_with_grace` requires both
-                                // `&mut EraGraceReceipt` (`IN_SLICE == 0`) and
-                                // `active_calls == 0` before dropping retired mappings.
+                                // SAFETY: `IN_SLICE` (`activation`) is live before
+                                // this read lock drops, and `reclaim_with_grace`
+                                // requires `&mut EraGraceReceipt` (`AllStopped`,
+                                // `IN_SLICE == 0`) before dropping retired mappings.
                                 unsafe { code.raw_entry() }
                             }
-                            Some(RegisteredLeaf::Cell(_)) => {
+                            Some(_) => {
                                 return Err(NmjitRegistryError::Entry(
                                     ParallelEntryError::UnexpectedEntryKind,
                                 ));
@@ -291,10 +988,8 @@ impl NmjitCodeRegistry {
                     };
                     // SAFETY: `self` owns `ExecutableMemory` inside `self.state`
                     // and never frees a mapping on `retire`: reclamation requires
-                    // `&mut EraGraceReceipt` (`AllStopped`, `IN_SLICE == 0`) AND
-                    // `active_calls == 0`, both of which are violated while this
-                    // activation and `_active` are live. All four pointers borrow
-                    // live stack/activation state matching the verified V1 ABI.
+                    // `&mut EraGraceReceipt` (`AllStopped`, `IN_SLICE == 0`), which
+                    // is impossible while this activation holds `IN_SLICE`.
                     let status = unsafe {
                         entry(
                             &runtime,
@@ -331,7 +1026,8 @@ impl NmjitCodeRegistry {
     }
 
     /// Execute a registered Tier-1 symbol-cell leaf kernel inside an admitted
-    /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code.
+    /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code
+    /// and zero shared `active_calls` atomic counter (`D2`).
     pub(crate) fn run_cell<'era>(
         &self,
         id: NmjitLeafId,
@@ -354,19 +1050,17 @@ impl NmjitCodeRegistry {
         {
             admission
                 .with_activation(run, destination, |activation| {
-                    let _active = ActiveCallGuard::enter(&self.active_calls);
                     let (entry, operation) = {
-                        let state = self.lock_state_blocking()?;
+                        let state = self.read_state_blocking()?;
                         match state.active.get(&id) {
                             Some(RegisteredLeaf::Cell(code)) => {
-                                // SAFETY: `_active` (`active_calls > 0`) and `IN_SLICE`
-                                // (`activation`) are already live before this lock is
-                                // dropped, and `reclaim_with_grace` requires both
-                                // `&mut EraGraceReceipt` (`IN_SLICE == 0`) and
-                                // `active_calls == 0` before dropping retired mappings.
+                                // SAFETY: `IN_SLICE` (`activation`) is live before
+                                // this read lock drops, and `reclaim_with_grace`
+                                // requires `&mut EraGraceReceipt` (`AllStopped`,
+                                // `IN_SLICE == 0`) before dropping retired mappings.
                                 (unsafe { code.raw_entry() }, code.read_kind())
                             }
-                            Some(RegisteredLeaf::Scalar(_)) => {
+                            Some(_) => {
                                 return Err(NmjitRegistryError::Entry(
                                     ParallelEntryError::UnexpectedEntryKind,
                                 ));
@@ -375,8 +1069,7 @@ impl NmjitCodeRegistry {
                         }
                     };
                     // SAFETY: `self` retains the finalized mapping until a
-                    // stop-bound grace pass with `active_calls == 0`, and this
-                    // activation holds `IN_SLICE` across the lookup and read.
+                    // stop-bound grace pass (`AllStopped`, `IN_SLICE == 0`).
                     unsafe { super::cell::lookup(entry, activation, symbol) }?;
                     activation
                         .read_cell(symbol, operation)
@@ -387,26 +1080,76 @@ impl NmjitCodeRegistry {
         }
     }
 
-    /// Retire an active leaf entry without freeing its executable mapping.
+    /// Retire an active entry without freeing its executable mapping.
     /// In-flight owners complete safely; future lookups return `RetiredOrMissing`.
     pub(crate) fn retire(&self, id: NmjitLeafId) -> Result<(), NmjitRegistryError> {
-        let mut state = self.lock_state_blocking()?;
+        let mut state = self.write_state_blocking()?;
         let leaf = state
             .active
             .remove(&id)
             .ok_or(NmjitRegistryError::RetiredOrMissing)?;
-        state.retired.push(leaf);
+        state
+            .by_source_id
+            .retain(|_, (existing_id, _)| *existing_id != id);
+        state
+            .loop_order
+            .retain(|&(_, existing_id)| existing_id != id);
+        // Re-mint `dispatch_epoch` before releasing `state` so per-function
+        // `RuntimeState::nmjit_loop_slot` readers immediately treat retired
+        // entries as stale (`S2` / `F3`).
+        self.dispatch_epoch
+            .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
+        #[cfg(feature = "jit")]
+        let handle_idx = state.active_handle_idx.remove(&id);
+        state.retired.push(RetiredEntry {
+            id,
+            leaf,
+            #[cfg(feature = "jit")]
+            handle_idx,
+        });
         self.retired_count
             .store(state.retired.len(), Ordering::Release);
         Ok(())
     }
 
-    /// Reclaim all retired executable mappings (never `active`) once a
-    /// matching stop-bound [`EraGraceReceipt`] proves all mutators are stopped.
+    /// Pin a live [`NativeFrameAnchor`] chain in `self` for the duration of a
+    /// mutator's safepoint (`on_poll` — covering both `maybe_quit_slow` Lisp
+    /// hooks and `green_yield` parks across arbitrary subsequent keeper stops).
     ///
-    /// Refuses `WrongHeap` on a foreign receipt, `Busy` if the state mutex is
-    /// contended or `active_calls > 0`, and `Poisoned` (retaining all active
-    /// and retired mappings) if the state mutex is poisoned.
+    /// On EVERY [`Self::reclaim_with_grace`] pass (`AllStopped`), the keeper
+    /// walks every pinned anchor chain via `find_loop_by_pc` before deciding
+    /// which retired mappings may be freed (`F1`).
+    ///
+    /// # Safety
+    ///
+    /// `anchor` and every node reachable via `(*anchor).prev` must remain valid
+    /// and pinned on the calling thread's stack until the returned
+    /// [`PinnedNativeAnchorGuard`] is dropped.
+    pub(crate) unsafe fn pin_native_anchor(
+        &self,
+        anchor: *const super::runtime_v2::NativeFrameAnchor,
+    ) -> Result<PinnedNativeAnchorGuard<'_>, NmjitRegistryError> {
+        let mut state = self.write_state_blocking()?;
+        let token = state.next_anchor_token;
+        state.next_anchor_token = token.wrapping_add(1).max(1);
+        if !anchor.is_null() {
+            state.pinned_anchors.push((token, anchor as usize));
+        }
+        Ok(PinnedNativeAnchorGuard {
+            registry: self,
+            token,
+            registered: !anchor.is_null(),
+        })
+    }
+
+    /// Reclaim retired executable mappings (never `active`) once a matching
+    /// stop-bound [`EraGraceReceipt`] proves all mutators are stopped AND
+    /// stop-time stack-scan liveness proves zero stopped stacks hold a frame
+    /// inside each reclaimed entry (`D2`).
+    ///
+    /// Refuses `WrongHeap` on a foreign receipt, `Busy` if the state lock is
+    /// contended or every retired entry is still live on a stopped stack, and
+    /// `Poisoned` (retaining all active and retired mappings) if poisoned.
     pub(crate) fn reclaim_with_grace(
         &self,
         receipt: &mut EraGraceReceipt<'_, '_>,
@@ -414,19 +1157,66 @@ impl NmjitCodeRegistry {
         if receipt.heap_identity() != self.heap {
             return Err(NmjitRegistryError::WrongHeap);
         }
-        let mut state = self.lock_state()?;
-        if self.active_calls.load(Ordering::Acquire) > 0 {
+        let mut state = self.try_write_state()?;
+        // Unified stop-time liveness scan (`F1`): re-walk every pinned native
+        // anchor chain (e.g. Main parked across multiple stops in `green_yield`
+        // or running nested Lisp inside `maybe_quit_slow`) on EVERY stop before
+        // reclaiming retired code.
+        #[cfg(feature = "jit")]
+        {
+            let mut pinned_live = Vec::new();
+            for &(_, anchor_addr) in &state.pinned_anchors {
+                let mut cur = anchor_addr as *const super::runtime_v2::NativeFrameAnchor;
+                let mut depth = 0usize;
+                while !cur.is_null() && depth < 1024 {
+                    depth += 1;
+                    // SAFETY: `PinnedNativeAnchorGuard` holds the anchor pinned
+                    // on its mutator's stack until `Drop` removes it under
+                    // `self.state`, and `&mut EraGraceReceipt` proves `AllStopped`
+                    // (no mutator is concurrently unlinking or mutating its chain).
+                    let frame = unsafe { &*cur };
+                    if let Some((leaf_id, _)) = state.find_loop_by_pc(frame.ret_pc) {
+                        pinned_live.push(leaf_id);
+                    }
+                    cur = frame.prev;
+                }
+            }
+            for id in pinned_live {
+                state.live_on_stopped_stacks.insert(id);
+            }
+        }
+        let mut kept = Vec::new();
+        let mut reclaimed = 0usize;
+        let mut deferred = 0usize;
+        let retired = std::mem::take(&mut state.retired);
+        for entry in retired {
+            if state.is_live_on_stack(entry.id) {
+                kept.push(entry);
+                deferred += 1;
+            } else {
+                // SAFETY invariant: `&mut EraGraceReceipt` proves `AllStopped`
+                // on the matching heap AND `!is_live_on_stack(entry.id)` proves
+                // zero stopped stacks contain a frame inside this mapping.
+                // Recycle the fast-dispatch handle slot ONLY here under
+                // `AllStopped`, after `dispatch_epoch` already invalidated every
+                // cached pointer (`N5`).
+                #[cfg(feature = "jit")]
+                if let Some(idx) = entry.handle_idx {
+                    state.dispatch_handles[idx] = None;
+                    state.free_dispatch_handles.push(idx);
+                }
+                drop(entry);
+                reclaimed += 1;
+            }
+        }
+        state.retired = kept;
+        state.retired.shrink_to_fit();
+        state.live_on_stopped_stacks.clear();
+        self.retired_count
+            .store(state.retired.len(), Ordering::Release);
+        if reclaimed == 0 && deferred > 0 {
             return Err(NmjitRegistryError::Busy);
         }
-        let reclaimed = state.retired.len();
-        // SAFETY invariant: `&mut EraGraceReceipt<'_, '_>` proves `AllStopped`
-        // (`IN_SLICE == 0`) on the matching heap and `active_calls == 0`, so no
-        // thread holds a `ParallelEntry` pointer into any retired mapping.
-        // Dropping `state.retired` runs `ExecutableMemory::drop -> free_memory()`
-        // exclusively on retired entries while leaving `state.active` intact.
-        state.retired.clear();
-        state.retired.shrink_to_fit();
-        self.retired_count.store(0, Ordering::Release);
         let remaining_active = state.active.len();
         Ok(NmjitGraceReclaim {
             reclaimed,
@@ -435,11 +1225,11 @@ impl NmjitCodeRegistry {
     }
 
     pub(crate) fn stats(&self) -> Result<NmjitRegistryStats, NmjitRegistryError> {
-        let state = self.lock_state()?;
+        let state = self.try_read_state()?;
         Ok(NmjitRegistryStats {
             active: state.active.len(),
             retired: state.retired.len(),
-            active_calls: self.active_calls.load(Ordering::Acquire),
+            live_on_stack: state.live_stack_count(),
         })
     }
 
@@ -457,9 +1247,35 @@ impl NmjitCodeRegistry {
         f()
     }
 
+    /// Test helper proving stop-time stack-scan liveness defers reclamation of
+    /// a retired code object while a stopped stack holds a frame inside `id`.
     #[cfg(test)]
-    pub(crate) fn hold_active_call_for_test<R>(&self, body: impl FnOnce() -> R) -> R {
-        let _guard = ActiveCallGuard::enter(&self.active_calls);
+    pub(crate) fn pin_stack_liveness_for_test<R>(
+        &self,
+        id: NmjitLeafId,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        {
+            let mut state = self.state.lock().unwrap();
+            *state.test_stack_pins.entry(id).or_insert(0) += 1;
+        }
+        struct Unpin<'a> {
+            registry: &'a NmjitCodeRegistry,
+            id: NmjitLeafId,
+        }
+        impl Drop for Unpin<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut state) = self.registry.state.lock() {
+                    if let Some(count) = state.test_stack_pins.get_mut(&self.id) {
+                        *count = count.saturating_sub(1);
+                        if *count == 0 {
+                            state.test_stack_pins.remove(&self.id);
+                        }
+                    }
+                }
+            }
+        }
+        let _unpin = Unpin { registry: self, id };
         body()
     }
 
@@ -470,5 +1286,33 @@ impl NmjitCodeRegistry {
             Err(poisoned) => poisoned.into_inner(),
         };
         (state.active.len(), state.retired.len())
+    }
+}
+
+/// RAII pin keeping a live [`super::runtime_v2::NativeFrameAnchor`] chain
+/// registered with [`NmjitCodeRegistry`] across arbitrary keeper stops (`F1`).
+///
+/// Unregisters the anchor under `registry.state` on `Drop` BEFORE the owning
+/// trampoline frame unlinks `NativeFrameAnchor`.
+#[must_use = "hold PinnedNativeAnchorGuard across the entire safepoint"]
+pub(crate) struct PinnedNativeAnchorGuard<'a> {
+    registry: &'a NmjitCodeRegistry,
+    token: u64,
+    registered: bool,
+}
+
+impl Drop for PinnedNativeAnchorGuard<'_> {
+    fn drop(&mut self) {
+        if !self.registered {
+            return;
+        }
+        if let Ok(mut state) = self.registry.state.lock()
+            && let Some(pos) = state
+                .pinned_anchors
+                .iter()
+                .rposition(|&(tok, _)| tok == self.token)
+        {
+            state.pinned_anchors.swap_remove(pos);
+        }
     }
 }

@@ -128,13 +128,16 @@ struct CellAssertionPin {
 /// After adding `after_string_motion_parity.rs::vertical_motion_across_after_strings_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1179, min_text_and_cells = 1004, text_and_face = 2, text_only = 173, blocked_chrome_divergence = 0`.
+/// After adding `jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu`
+/// (`EventOrProcessRouting`):
+/// `min_total = 1180, min_text_and_cells = 1004, text_and_face = 2, text_only = 174, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1179,
+        min_total: 1180,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 173,
+        text_only: 174,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -171,6 +174,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "active_mark_cg_deactivates_mark_once_and_matches_gnu",
         kind: NonCellAssertionKind::EventOrProcessRouting,
         reason: "paired GNU 31.1 quit-char keyboard-quit/recent-keys routing oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 quit-char interruption of a JIT-compiled tight loop on Main",
     },
     NonCellAllowance {
         file: "tests/cg_single_representation_oracle.rs",

@@ -2002,6 +2002,99 @@ impl FrameArena {
         out.extend(local);
         Ok(())
     }
+
+    /// Stop-time publication combining `FrameArena` roots with exact Cranelift
+    /// `UserStackMap` native roots walked from `last_anchor` (`JIT-MODERN-r1`
+    /// D1/D2, `peer #17985 #3`).
+    ///
+    /// Computes the **exact** native root count (`count_native_roots`) before
+    /// `ArenaScan::try_reserve_counts` (fail-closed `RendezvousError::Capacity`),
+    /// pushes every live native root into `RootGroup::JitWindow`, and records
+    /// every active `NmjitLeafId` on the stopped stack into `registry` for
+    /// stop-time stack-scan code liveness.
+    ///
+    /// # Safety
+    ///
+    /// Every non-null [`crate::emacs_core::jit::parallel::NativeFrameAnchor`]
+    /// reachable from `last_anchor` must describe a live, suspended compiled
+    /// frame on the current owner's stack whose code object is retained in
+    /// `registry`.
+    pub(crate) unsafe fn publish_scan_with_native_in(
+        &self,
+        heap: HeapIdentity,
+        last_anchor: *const crate::emacs_core::jit::parallel::NativeFrameAnchor,
+        registry: &crate::emacs_core::jit::parallel::NmjitCodeRegistry,
+        out: &mut Vec<SharedRoot>,
+    ) -> Result<(), RendezvousError> {
+        if !self.region.is_closed() {
+            return Err(RendezvousError::Publication);
+        }
+        #[cfg(test)]
+        if self.fail_scan_reserve.replace(false) {
+            return Err(RendezvousError::Capacity);
+        }
+        let mut counts = [0usize; RootGroup::ALL.len()];
+        self.for_each_owner_root(&mut |group, _value| {
+            counts[group.ordinal()] += 1;
+        });
+        // SAFETY: caller guarantees `last_anchor` chain is live on stack.
+        let native_count =
+            unsafe { crate::emacs_core::jit::parallel::count_native_roots(last_anchor, registry) }?;
+        counts[RootGroup::JitWindow.ordinal()] = counts[RootGroup::JitWindow.ordinal()]
+            .checked_add(native_count)
+            .ok_or(RendezvousError::Capacity)?;
+
+        let mut scan = ArenaScan::try_reserve_counts(&counts)?;
+        self.for_each_owner_root(&mut |group, value| scan.push(group, value));
+        let mut live_code_ids = Vec::new();
+        // SAFETY: caller guarantees `last_anchor` chain and UserStackMap slots are live.
+        unsafe {
+            crate::emacs_core::jit::parallel::push_native_roots(
+                last_anchor,
+                registry,
+                &mut live_code_ids,
+                &mut |group, value| scan.push(group, value),
+            )?;
+        }
+        let ArenaScan {
+            vm_frames,
+            eval_temp,
+            bc,
+            jit_window,
+            handlers,
+            specpdl,
+            misc,
+        } = scan;
+        debug_assert_eq!(
+            jit_window.len(),
+            counts[RootGroup::JitWindow.ordinal()],
+            "count_native_roots must match push_native_roots exactly"
+        );
+        let total = vm_frames.len()
+            + eval_temp.len()
+            + bc.len()
+            + jit_window.len()
+            + handlers.len()
+            + specpdl.len()
+            + misc.len();
+        let mut local = Vec::new();
+        local
+            .try_reserve(total)
+            .map_err(|_| RendezvousError::Capacity)?;
+        admit_shared(heap, &vm_frames, &mut local);
+        admit_shared(heap, &eval_temp, &mut local);
+        admit_shared(heap, &bc, &mut local);
+        admit_shared(heap, &jit_window, &mut local);
+        admit_shared(heap, &handlers, &mut local);
+        admit_shared(heap, &specpdl, &mut local);
+        admit_shared(heap, &misc, &mut local);
+        debug_assert_eq!(local.len(), total);
+        out.try_reserve(local.len())
+            .map_err(|_| RendezvousError::Capacity)?;
+        registry.record_live_code_ids(&live_code_ids)?;
+        out.extend(local);
+        Ok(())
+    }
 }
 
 /// A position in the arena's operand stack.
