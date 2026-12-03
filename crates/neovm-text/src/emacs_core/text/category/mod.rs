@@ -17,7 +17,7 @@ use crate::emacs_core::text_host::TextHost;
 
 use neovm_value::boolvec::{self, BoolVectorView};
 use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::value::{HashTableTest, Value, ValueKind, VecLikeType};
+use neovm_value::value::{HashTableTest, Value, ValueKind};
 
 thread_local! {
     static STANDARD_CATEGORY_TABLE_OBJECT: RefCell<Option<Value>> = const { RefCell::new(None) };
@@ -137,18 +137,6 @@ fn copy_category_set(value: &Value) -> EvalResult {
             vec![Value::symbol("categorysetp"), *value],
         )
     })
-}
-
-fn clone_vector_value(value: &Value) -> EvalResult {
-    match value.kind() {
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            Ok(Value::vector(value.as_vector_data().unwrap().clone()))
-        }
-        _ => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("vectorp"), *value],
-        )),
-    }
 }
 
 fn category_set_hash(table: Value) -> Result<Value, Flow> {
@@ -302,6 +290,68 @@ pub fn ensure_standard_category_table_object() -> EvalResult {
     })
 }
 
+fn copy_category_run_value(
+    effective: Value,
+    mode: SymbolMode,
+    prev_run: &mut Option<(Value, Value)>,
+) -> EvalResult {
+    if let Some((prev_src, prev_dst)) = *prev_run
+        && neovm_value::value::eq_value_swp(&prev_src, &effective, mode == SymbolMode::Positioned)
+    {
+        return Ok(prev_dst);
+    }
+    let copied = neovm_value::sequence_copy::copy_sequence_with_symbols(effective, mode)?;
+    *prev_run = Some((effective, copied));
+    Ok(copied)
+}
+
+fn copy_category_sub_char_table_in_place(
+    sub: Value,
+    copy_defalt: Value,
+    mode: SymbolMode,
+    prev_run: &mut Option<(Value, Value)>,
+) -> Result<(), Flow> {
+    let len = sub
+        .as_sub_char_table_obj()
+        .map(|s| s.contents.len())
+        .unwrap_or(0);
+    for idx in 0..len {
+        let slot = sub
+            .as_sub_char_table_obj()
+            .and_then(|s| s.contents.get(idx).copied())
+            .unwrap_or(Value::NIL);
+        if slot.as_sub_char_table_obj().is_some() {
+            copy_category_sub_char_table_in_place(slot, copy_defalt, mode, prev_run)?;
+        } else {
+            let effective = if slot.is_nil() { copy_defalt } else { slot };
+            if effective.is_nil() {
+                *prev_run = None;
+            } else {
+                let copied = copy_category_run_value(effective, mode, prev_run)?;
+                let _ = sub.with_sub_char_table_mut(|s| {
+                    s.set_contents(idx, copied);
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn category_table_ascii_slot(table: Value) -> Value {
+    let Some(obj) = table.as_char_table_obj() else {
+        return Value::NIL;
+    };
+    let mut sub = obj.content(0).unwrap_or(Value::NIL);
+    let Some(d1) = sub.as_sub_char_table_obj() else {
+        return sub;
+    };
+    sub = d1.contents.first().copied().unwrap_or(Value::NIL);
+    let Some(d2) = sub.as_sub_char_table_obj() else {
+        return sub;
+    };
+    d2.contents.first().copied().unwrap_or(Value::NIL)
+}
+
 fn deep_copy_category_table_with_symbols(source: &Value, mode: SymbolMode) -> EvalResult {
     if !is_category_table_value_with_symbols(source, mode)? {
         return Err(signal(
@@ -310,48 +360,98 @@ fn deep_copy_category_table_with_symbols(source: &Value, mode: SymbolMode) -> Ev
         ));
     }
 
-    // GNU `copy_category_table` starts from `copy_char_table`, which
-    // duplicates the char-table structure before copying the category
-    // payloads. Building a fresh category table object here avoids
-    // aliasing the original table's nested chartable vectors.
-    // Validation establishes category-table purpose, which cannot select
-    // char-code-property-table compression. Its payloads are bool-vectors;
-    // the remaining bare storage walks have identical EQ in both modes.
-    let copy = make_category_table_object()?;
-    let default = super::chartable::builtin_char_table_range(vec![*source, Value::NIL], None)?;
-    if boolvec::is_bool_vector(&default) {
-        super::chartable::builtin_set_char_table_range(
-            vec![copy, Value::NIL, copy_category_set(&default)?],
-            None,
-        )?;
+    // GNU `copy_category_table` (`src/category.c:218-230`):
+    // 1. `copy_char_table` (`src/chartab.c:186-207`) duplicates the contents
+    //    tree, default, parent, purpose, ascii cache, and extra slots.
+    let copy =
+        neovm_value::chartab::copy_char_table_with_symbols(*source, mode).ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("category-table-p"), *source],
+            )
+        })?;
+
+    // 2. Copy non-nil `defalt` via `Fcopy_sequence`.
+    let orig_defalt = copy
+        .as_char_table_obj()
+        .map(neovm_value::tagged::header::CharTableObj::defalt)
+        .unwrap_or(Value::NIL);
+    let copy_defalt = if !orig_defalt.is_nil() {
+        let copied = neovm_value::sequence_copy::copy_sequence_with_symbols(orig_defalt, mode)?;
+        super::chartable::builtin_set_char_table_range(vec![copy, Value::NIL, copied], None)?;
+        copied
+    } else {
+        Value::NIL
+    };
+
+    // 3. Copy extra slot 0 (docstrings vector) via `Fcopy_sequence`.
+    //    Extra slot 1 (set-hash) stays `eq` to the source's slot 1.
+    if let Some(extra0) =
+        neovm_value::chartab::char_table_extra_slot_value(&copy, CATEGORY_DOCSTRING_SLOT as usize)
+    {
+        let copied_extra0 = neovm_value::sequence_copy::copy_sequence_with_symbols(extra0, mode)?;
+        neovm_value::chartab::set_char_table_extra_slot(
+            &copy,
+            CATEGORY_DOCSTRING_SLOT as usize,
+            copied_extra0,
+        );
     }
 
-    let docstrings = super::chartable::builtin_char_table_extra_slot(vec![
-        *source,
-        Value::fixnum(CATEGORY_DOCSTRING_SLOT),
-    ])?;
-    super::chartable::builtin_set_char_table_extra_slot(vec![
-        copy,
-        Value::fixnum(CATEGORY_DOCSTRING_SLOT),
-        clone_vector_value(&docstrings)?,
-    ])?;
-    let set_hash = super::chartable::builtin_char_table_extra_slot(vec![
-        *source,
-        Value::fixnum(CATEGORY_SET_HASH_SLOT),
-    ])?;
-    super::chartable::builtin_set_char_table_extra_slot(vec![
-        copy,
-        Value::fixnum(CATEGORY_SET_HASH_SLOT),
-        set_hash,
-    ])?;
+    // 4. GNU `map_char_table (copy_category_entry, Qnil, table, table)`:
+    //    copy each coalesced `EQ` run once via `Fcopy_sequence` so adjacent
+    //    characters in the same run remain `eq` to each other and disjoint
+    //    from the source table.
+    let parent = copy
+        .as_char_table_obj()
+        .map(neovm_value::tagged::header::CharTableObj::parent)
+        .unwrap_or(Value::NIL);
 
-    for (key, value) in super::chartable::char_table_local_entries(source)? {
-        let copied = if boolvec::is_bool_vector(&value) {
-            copy_category_set(&value)?
-        } else {
-            value
-        };
-        super::chartable::builtin_set_char_table_range(vec![copy, key, copied], None)?;
+    if !neovm_value::chartab::is_char_table(&parent) {
+        // Parent-free fast path: walk the freshly cloned char-table tree in
+        // character order, coalescing adjacent `EQ` leaf values (with `nil`
+        // resolved to `copy_defalt`) and writing each slot in place without
+        // intermediate Vec/cons allocations or root-to-leaf descents.
+        let mut prev_run: Option<(Value, Value)> = None;
+        let top_len = copy
+            .as_char_table_obj()
+            .map(neovm_value::tagged::header::CharTableObj::contents_len)
+            .unwrap_or(0);
+        for idx in 0..top_len {
+            let slot = copy
+                .as_char_table_obj()
+                .and_then(|ct| ct.content(idx))
+                .unwrap_or(Value::NIL);
+            if slot.as_sub_char_table_obj().is_some() {
+                copy_category_sub_char_table_in_place(slot, copy_defalt, mode, &mut prev_run)?;
+            } else {
+                let effective = if slot.is_nil() { copy_defalt } else { slot };
+                if effective.is_nil() {
+                    prev_run = None;
+                } else {
+                    let copied = copy_category_run_value(effective, mode, &mut prev_run)?;
+                    neovm_value::chartab::set_char_table_contents(copy, idx, copied);
+                }
+            }
+        }
+        neovm_value::chartab::set_char_table_ascii(copy, category_table_ascii_slot(copy));
+    } else {
+        // Parent-table path: consult `parent` for `nil` spans when `defalt` is
+        // nil, matching GNU `map_char_table` (`src/chartab.c:735-896`).
+        neovm_value::chartab::for_each_char_table_mapping_with_symbols(
+            &copy,
+            |key, val| {
+                let copied = neovm_value::sequence_copy::copy_sequence_with_symbols(val, mode)?;
+                if let Some(ch) = key.as_fixnum() {
+                    neovm_value::chartab::char_table_set_char_direct(copy, ch, copied, mode);
+                } else if key.is_cons() {
+                    let from = key.cons_car().as_fixnum().unwrap_or(0);
+                    let to = key.cons_cdr().as_fixnum().unwrap_or(from);
+                    neovm_value::chartab::char_table_set_range_direct(copy, from, to, copied, mode);
+                }
+                Ok(())
+            },
+            mode,
+        )?;
     }
 
     Ok(copy)
