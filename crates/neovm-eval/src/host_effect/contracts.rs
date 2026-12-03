@@ -365,8 +365,8 @@ pub enum FrameHostRequest {
 }
 
 impl FrameHostRequest {
-    /// See [`OwnedNativeData::defers_quit`].
-    pub fn defers_quit(&self) -> bool {
+    /// See [`OwnedNativeData::defers_cancellation`].
+    pub fn defers_cancellation(&self) -> bool {
         matches!(
             self,
             Self::RetireAlpha { .. }
@@ -872,9 +872,10 @@ pub enum XwidgetHostRequest {
 
 impl XwidgetHostRequest {
     /// GNU `Fkill_xwidget` runs `block_input (); kill_xwidget (xw); unblock_input ();`
-    /// with no `QUIT` (`src/xwidget.c:3714-3731`). Deferring quit ensures the native
-    /// webview release runs once instead of leaking on a concurrent quit.
-    pub fn defers_quit(&self) -> bool {
+    /// with no `QUIT` (`src/xwidget.c:3714-3731`). Deferring cancellation ensures
+    /// the native webview release runs once instead of leaking on a concurrent
+    /// quit or `thread-signal`.
+    pub fn defers_cancellation(&self) -> bool {
         matches!(self, Self::DestroyWebkit { .. })
     }
 }
@@ -1063,16 +1064,21 @@ pub enum OwnedNativeData {
 }
 
 impl OwnedNativeData {
-    /// Whether this request runs with quit deferred: a quit that arrives
-    /// before it is served does not suppress it, and the requester delivers
-    /// the quit after the reply. GNU runs these native calls with no QUIT
-    /// (delete_frame's native release and focus-redirect sync, frame.c;
-    /// kill-xwidget's native release, xwidget.c). Every `MainJobRequest`
-    /// (S3b.3 §2.4) also defers quit so neither a half-opened tty nor a
+    /// Whether this request is uncancellable for live-owner Lisp cancellations
+    /// (`CancelReason::TargetQuit` and `CancelReason::TargetSignal`): a quit or
+    /// `thread-signal` that arrives before it is served does not suppress it;
+    /// the native / main-Context work runs exactly once, settles
+    /// `CompletedAfterCancellation { outcome, cancellation }`, and the
+    /// requester delivers the quit or signal afterward.
+    ///
+    /// GNU runs these native releases with no `QUIT` and under the global lock
+    /// (`delete_frame`'s native release and focus-redirect sync in `frame.c`;
+    /// `kill-xwidget`'s native release in `xwidget.c`). Every `MainJobRequest`
+    /// (S3b.3 §2.4) also defers cancellation so neither a half-opened tty nor a
     /// half-initialized terminal is ever left behind.
-    pub fn defers_quit(&self) -> bool {
-        matches!(self, Self::FrameHostRequest(request) if request.defers_quit())
-            || matches!(self, Self::XwidgetHostRequest(request) if request.defers_quit())
+    pub fn defers_cancellation(&self) -> bool {
+        matches!(self, Self::FrameHostRequest(request) if request.defers_cancellation())
+            || matches!(self, Self::XwidgetHostRequest(request) if request.defers_cancellation())
             || matches!(self, Self::MainJobRequest(_))
     }
 

@@ -39,6 +39,10 @@ static REPARK_PINNED_READER_FOR_TEST: std::sync::Mutex<
 static PIN_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(any(test, feature = "test-support"))]
+static FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// A selection request's terminal, decoded on the requesting owner.
 enum SelectionTerminal {
     Reply(SelectionReply),
@@ -49,13 +53,32 @@ enum SelectionTerminal {
 /// Decode the native settlement of a selection host request. The service's
 /// executor sends exactly one `SelectionReply`; any other payload at this
 /// point is a service invariant violation, not a Lisp condition.
+///
+/// Signal raise-point note (N4): if a cancellable selection call is
+/// interrupted (`NativeOutcome::Interrupted(CancelReason::TargetSignal)`),
+/// `green_host_selection` raises the pending signal immediately on return via
+/// `green_raise_pending_signal`. If native work already completed after a
+/// concurrent cancellation (`CompletedAfterCancellation`), the reply stands
+/// and any pending `thread-signal` stays armed for the next yield/wait
+/// (`green_wait` -> `green_raise_pending_signal`).
 fn decode_selection_settlement(
     _owner: &RestoredHostOwner<'_>,
     settlement: &NativeSettlement,
 ) -> Result<SelectionTerminal, Flow> {
     let outcome = match settlement {
         NativeSettlement::Completed(outcome) => outcome,
-        NativeSettlement::CompletedAfterCancellation { outcome, .. } => outcome,
+        NativeSettlement::CompletedAfterCancellation {
+            outcome,
+            cancellation,
+        } => {
+            match cancellation {
+                CancelReason::TargetQuit
+                | CancelReason::TargetSignal
+                | CancelReason::OwnerEnded
+                | CancelReason::SessionClosing => {}
+            }
+            outcome
+        }
     };
     match outcome {
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(reply))) => {
@@ -83,11 +106,24 @@ fn decode_selection_settlement(
 /// A typed host request's terminal (S3b.1 classes 8 and 2), decoded on the
 /// requesting owner. `Reply` carries the family's reply payload; the family
 /// entry checks its variant.
+///
+/// Signal raise-point note (N4):
+/// - An interrupted cancellable call (`Interrupted(CancelReason::TargetSignal)`)
+///   raises the requester's pending signal immediately on return via
+///   `green_raise_pending_signal`.
+/// - A request that ran to completion after a held/concurrent cancellation
+///   (`CompletedAfterCancellation`) preserves its reply: `TargetQuit` arms
+///   `quit-flag = t` (`ReplyThenQuit`), while `TargetSignal` leaves the
+///   requester's pending signal slot armed in `self.threads` so multi-step
+///   uncancellable native release sequences (e.g. `RetireAlpha` followed by
+///   `Destroy` in `delete_frame_owned`) finish before the requester raises the
+///   signal at its next yield/wait (`green_wait`, matching GNU
+///   `post_acquire_global_lock`).
 enum TypedHostTerminal {
     Reply(OwnedNativeData),
     /// The host half ran although a quit arrived (after dispatch, or held
-    /// for a request that defers quit): the reply stands and the quit is
-    /// delivered at the requester's next QUIT check, as GNU's `quit-flag`.
+    /// for a request that defers cancellation): the reply stands and the quit
+    /// is delivered at the requester's next QUIT check, as GNU's `quit-flag`.
     ReplyThenQuit(OwnedNativeData),
     Interrupted(CancelReason),
     HostClosed,
@@ -102,7 +138,15 @@ fn decode_typed_host_settlement(
         NativeSettlement::CompletedAfterCancellation {
             outcome,
             cancellation,
-        } => (outcome, *cancellation == CancelReason::TargetQuit),
+        } => {
+            let quit_after = match cancellation {
+                CancelReason::TargetQuit => true,
+                CancelReason::TargetSignal
+                | CancelReason::OwnerEnded
+                | CancelReason::SessionClosing => false,
+            };
+            (outcome, quit_after)
+        }
     };
     Ok(match decode_typed_host_outcome(owner, outcome)? {
         TypedHostTerminal::Reply(reply) if quit_after => TypedHostTerminal::ReplyThenQuit(reply),
@@ -710,6 +754,16 @@ impl Context {
     #[cfg(test)]
     pub(crate) fn set_pin_retire_preflight_for_test(pinned: bool) {
         PIN_RETIRE_PREFLIGHT_FOR_TEST.store(pinned, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Test-only helper (S3b.3 S1): fail the `n`-th subsequent call to
+    /// `prepare_parked_root_retirement()` (`0` disables, `1` fails the next
+    /// call, `2` succeeds once then fails the second call — e.g. letting
+    /// `finish_owner_reply` acknowledge/retire a host record and failing
+    /// `green_park_impl`'s parked-root retirement right after).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fail_nth_retire_preflight_for_test(n: usize) {
+        FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.store(n, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Test-only helper for S3b.3 D8: exercise `ActiveWorldSeat::from_active_green_seat`
@@ -1392,12 +1446,29 @@ impl Context {
             call,
             OwnedNativeData::MainJobRequest(request),
             move |owner, settlement| {
+                // Signal raise-point note (N4): `MainJobRequest` defers live-owner
+                // cancellations (`TargetQuit`, `TargetSignal`). When main ran the
+                // job and settled `CompletedAfterCancellation`, `TargetQuit` arms
+                // `quit-flag = t` and returns the decoded reply, while
+                // `TargetSignal` returns the decoded reply with the requester's
+                // pending signal still armed in `self.threads` so caller post-hop
+                // cleanup/state installation finishes before the next yield/wait
+                // raises it (unlike an interrupted cancellable host call, which
+                // raises immediately on return).
                 let (outcome, quit_after) = match settlement {
                     NativeSettlement::Completed(outcome) => (outcome, false),
                     NativeSettlement::CompletedAfterCancellation {
                         outcome,
                         cancellation,
-                    } => (outcome, *cancellation == CancelReason::TargetQuit),
+                    } => {
+                        let quit_after = match cancellation {
+                            CancelReason::TargetQuit => true,
+                            CancelReason::TargetSignal
+                            | CancelReason::OwnerEnded
+                            | CancelReason::SessionClosing => false,
+                        };
+                        (outcome, quit_after)
+                    }
                 };
                 match outcome {
                     NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(
@@ -2678,6 +2749,30 @@ impl Context {
                     "Cannot retire parked roots: test preflight pinned",
                 )],
             ));
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let mut current =
+                FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.load(std::sync::atomic::Ordering::SeqCst);
+            while current > 0 {
+                match FAIL_NTH_RETIRE_PREFLIGHT_FOR_TEST.compare_exchange_weak(
+                    current,
+                    current - 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                ) {
+                    Ok(1) => {
+                        return Err(signal(
+                            "error",
+                            vec![Value::string(
+                                "Cannot retire parked roots: test nth preflight failed",
+                            )],
+                        ));
+                    }
+                    Ok(_) => break,
+                    Err(observed) => current = observed,
+                }
+            }
         }
         // switch_refusal prevents any owner from parking a synchronous driver
         // extent. Defend that proof here too, before retirement or a drain.

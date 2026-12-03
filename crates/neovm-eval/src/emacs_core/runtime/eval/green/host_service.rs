@@ -1570,21 +1570,31 @@ pub(super) fn abort_pending_owner_resume(
 }
 
 /// Production `thread-signal` cancellation for a worker parked in
-/// `Wait::HostRequest(key)` (S3b.3 F8).
+/// `Wait::HostRequest(key)` (S3b.3 F8 + B1 + S3).
 ///
-/// - When `key` is still `ServicePhase::Reserved`, suppresses it before
-///   dispatch via [`scheduling::ServiceRuntime::cancel_for_target_signal`],
-///   settles its `HostRegistry` record, and wakes the requester via
+/// Requires `&TurnRight` (the held Baton) so the check-then-act sequence
+/// (`is_service_reserved` -> `cancel_before_service`) cannot race with a
+/// concurrent main service turn.
+///
+/// - When `key` is still `ServicePhase::Reserved` and cancellable
+///   (`!native.defers_cancellation()`), suppresses it before dispatch via
+///   [`scheduling::ServiceRuntime::cancel_for_target_signal`], settles its
+///   `HostRegistry` record, and wakes the requester via
 ///   [`super::scheduler::Control::cancel_before_service`] without ever running
-///   the native callback or `MainJob` body.
-/// - When `key` is already dispatched (`Serving`, `PendingNative`, `RealWait`,
-///   etc.), records `CancelReason::TargetSignal` on the transport actor and
-///   nudges main's native pump if `key` is in a pump-driven wait.
+///   the native callback.
+/// - When `key` is uncancellable (`native.defers_cancellation()`) or already
+///   dispatched (`Serving`, `PendingNative`, `RealWait`, etc.), records
+///   `CancelReason::TargetSignal` on the transport actor and nudges main's
+///   native pump if `key` is in a pump-driven wait.
 pub(super) fn cancel_host_request_for_signal(
-    context: &mut super::super::Context,
+    baton: &TurnRight,
     requester: ThreadKey,
     key: HostRequestKey,
 ) {
+    let runtime = baton.green_runtime();
+    let Some(runtime) = runtime.as_ref() else {
+        return;
+    };
     enum CancelAction {
         SuppressReserved {
             slice: super::scheduler::ReservedServiceSlice,
@@ -1597,7 +1607,7 @@ pub(super) fn cancel_host_request_for_signal(
         None,
     }
 
-    let action = context.with_green_runtime(|runtime| {
+    let action = {
         let control = std::sync::Arc::clone(&runtime.control);
         let mut parked = runtime.parked.borrow_mut();
         match parked.services.cancel_for_target_signal(key, &control) {
@@ -1622,7 +1632,7 @@ pub(super) fn cancel_host_request_for_signal(
             scheduling::TargetSignalCancel::InFlight => CancelAction::NudgeInFlight { control },
             scheduling::TargetSignalCancel::Ignored => CancelAction::None,
         }
-    });
+    };
 
     match action {
         CancelAction::SuppressReserved {

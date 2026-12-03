@@ -622,15 +622,21 @@ impl ServiceRuntime {
     }
 
     /// Production `thread-signal` cancellation for a worker parked in
-    /// `Wait::HostRequest(key)` (S3b.3 F8).
+    /// `Wait::HostRequest(key)` (S3b.3 F8 + B1).
     ///
     /// - If `key` is still `ServicePhase::Reserved` (queued, not yet dispatched
-    ///   to main's executor), suppresses it before dispatch — handling both
-    ///   `EntryState::Queued` and any request pre-drained into
+    ///   to main's executor) AND its request is cancellable
+    ///   (`!native.defers_cancellation()`), suppresses it before dispatch —
+    ///   handling both `EntryState::Queued` and any request pre-drained into
     ///   `session.dispatched` by an earlier out-of-order `take_turn` — stores
     ///   its `HostTerminal` in `deferred_terminals`, and returns its
     ///   `ReservedServiceSlice` so the caller can settle `HostRegistry` and
     ///   call `Control::cancel_before_service`.
+    /// - If `key` is `ServicePhase::Reserved` with an uncancellable request
+    ///   (`native.defers_cancellation()`, e.g. `delete-frame` native releases,
+    ///   `DestroyWebkit`, or any `MainJobRequest`), holds `TargetSignal` on the
+    ///   transport actor and returns `InFlight` so main still executes the
+    ///   request once and settles `CompletedAfterCancellation { TargetSignal }`.
     /// - If `key` is already dispatched (`Serving`, `PendingNative`,
     ///   `RealWait`, `Continuing`, `Resuming`, etc.), records
     ///   `CancelReason::TargetSignal` on the transport actor so in-flight
@@ -646,7 +652,18 @@ impl ServiceRuntime {
             return TargetSignalCancel::Ignored;
         };
         if session.reservations.contains_key(&key) && control.is_service_reserved(key) {
-            if let Some(dispatch) = session.dispatched.remove(&key) {
+            if let Some(dispatch) = session.dispatched.get(&key) {
+                if dispatch.native().defers_cancellation()
+                    && CancelReason::TargetSignal.is_deferred_by_uncancellable_request()
+                {
+                    let _ = session.client.cancel(key, CancelReason::TargetSignal);
+                    session.transport.drain_commands();
+                    return TargetSignalCancel::InFlight;
+                }
+                let dispatch = session
+                    .dispatched
+                    .remove(&key)
+                    .expect("checked dispatched entry present");
                 let (ticket, native) = dispatch.into_parts();
                 drop(native);
                 match session
@@ -658,29 +675,57 @@ impl ServiceRuntime {
                         fatal_service(HostRootError::WrongStage)
                     }
                 }
+                if !session.deferred_terminals.contains_key(&key) {
+                    match session.transport.take_terminal(key) {
+                        TerminalRead::Ready {
+                            receipt,
+                            settlement,
+                        } => {
+                            session.deferred_terminals.insert(
+                                key,
+                                HostTerminal {
+                                    key,
+                                    receipt,
+                                    settlement,
+                                },
+                            );
+                        }
+                        // N2: the pre-drained dispatch was just removed and
+                        // settled; its terminal must be immediately ready.
+                        TerminalRead::Pending
+                        | TerminalRead::AlreadyObserved
+                        | TerminalRead::UnknownRequest => {
+                            fatal_service(HostRootError::WrongStage);
+                        }
+                    }
+                }
             } else {
                 let _ = session.client.cancel(key, CancelReason::TargetSignal);
                 session.transport.drain_commands();
-            }
-            if !session.deferred_terminals.contains_key(&key) {
-                match session.transport.take_terminal(key) {
-                    TerminalRead::Ready {
-                        receipt,
-                        settlement,
-                    } => {
-                        session.deferred_terminals.insert(
-                            key,
-                            HostTerminal {
+                if !session.deferred_terminals.contains_key(&key) {
+                    match session.transport.take_terminal(key) {
+                        TerminalRead::Ready {
+                            receipt,
+                            settlement,
+                        } => {
+                            session.deferred_terminals.insert(
                                 key,
-                                receipt,
-                                settlement,
-                            },
-                        );
+                                HostTerminal {
+                                    key,
+                                    receipt,
+                                    settlement,
+                                },
+                            );
+                        }
+                        // Uncancellable `EntryState::Queued` request held the
+                        // cancellation in `deferred_cancellation`: keep its
+                        // reservation intact so main still runs it once.
+                        TerminalRead::Pending => return TargetSignalCancel::InFlight,
+                        TerminalRead::AlreadyObserved => {
+                            fatal_service(HostRootError::WrongStage);
+                        }
+                        TerminalRead::UnknownRequest => return TargetSignalCancel::Ignored,
                     }
-                    TerminalRead::Pending | TerminalRead::AlreadyObserved => {
-                        return TargetSignalCancel::InFlight;
-                    }
-                    TerminalRead::UnknownRequest => return TargetSignalCancel::Ignored,
                 }
             }
             let Some(slice) = session.reservations.remove(&key) else {

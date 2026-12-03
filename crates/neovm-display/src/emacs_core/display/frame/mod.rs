@@ -1729,7 +1729,7 @@ pub fn builtin_make_terminal_frame(
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
-        let routed = eval.tty_frame_host_factory.is_none() && eval.has_frame_host_route();
+        let routed = eval.routes_host_calls_to_main();
         let outcome = if routed {
             // S3b.3 case 3c: open and install the native TTY host on main's
             // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
@@ -1741,6 +1741,12 @@ pub fn builtin_make_terminal_frame(
                 Ok(outcome) => outcome,
                 Err(flow) => {
                     let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    // S1: if main already installed `terminal_id` before the
+                    // worker failed on reply decode or parked-root retirement,
+                    // roll back the orphaned terminal (closing its fd and
+                    // restoring raw modes). No-op if `terminal_id` was never
+                    // installed.
+                    super::terminal::pure::rollback_opened_tty(eval, terminal_id);
                     return Err(flow);
                 }
             }
@@ -1756,6 +1762,7 @@ pub fn builtin_make_terminal_frame(
                 Some(size) => (size, erase_char),
                 None => {
                     let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    super::terminal::pure::rollback_opened_tty(eval, terminal_id);
                     return Err(signal(
                         "error",
                         vec![Value::string("Screen size is too small")],

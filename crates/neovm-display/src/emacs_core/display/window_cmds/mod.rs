@@ -9638,14 +9638,14 @@ fn direct_child_frame_ids(
 
 /// Release a deleted frame's native window. GNU `delete_frame` runs no QUIT
 /// in its native release (frame.c `delete_frame_hook`), and these requests
-/// defer quit (`FrameHostRequest::defers_quit`): a quit that reaches a
-/// worker's hop never suppresses them; each runs exactly once and the quit
-/// is delivered at the next QUIT check.
+/// defer cancellation (`FrameHostRequest::defers_cancellation`): a quit or
+/// `thread-signal` that reaches a worker's hop never suppresses them; each
+/// runs exactly once and the quit/signal is delivered afterward.
 fn release_native_frame(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     request: neovm_eval::emacs_core::eval::frame_host::FrameHostRequest,
 ) -> Result<(), Flow> {
-    debug_assert!(request.defers_quit());
+    debug_assert!(request.defers_cancellation());
     eval.frame_host(request).map(|_| ())
 }
 

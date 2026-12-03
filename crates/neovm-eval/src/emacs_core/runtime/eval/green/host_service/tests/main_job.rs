@@ -31,6 +31,49 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
+struct CountingDisplayHost {
+    focus_count: Arc<std::sync::atomic::AtomicUsize>,
+    retire_count: Arc<std::sync::atomic::AtomicUsize>,
+    destroy_count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl crate::emacs_core::eval::protocol::DisplayHost for CountingDisplayHost {
+    fn realize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(
+        &mut self,
+        _request: crate::emacs_core::eval::GuiFrameHostRequest,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn focus_gui_frame(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+        _no_activate: bool,
+    ) -> Result<(), String> {
+        self.focus_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn retire_gui_frame_alpha(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Result<(), String> {
+        self.retire_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn destroy_gui_frame(
+        &mut self,
+        _frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Result<(), String> {
+        self.destroy_count.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
 struct NoopDisplayHost;
 
 impl crate::emacs_core::eval::protocol::DisplayHost for NoopDisplayHost {
@@ -446,6 +489,24 @@ fn subr_main_job_signal_during_serving(ctx: &mut Context, arg: Value) -> EvalRes
     )
 }
 
+fn subr_b1_retire_alpha_and_destroy(ctx: &mut Context, arg: Value) -> EvalResult {
+    use crate::host_effect::contracts::FrameHostRequest;
+    let frame = arg.as_fixnum().expect("frame fixnum") as u64;
+    let _ = ctx.green_host_frame(FrameHostRequest::RetireAlpha { frame })?;
+    let _ = ctx.green_host_frame(FrameHostRequest::Destroy { frame })?;
+    Ok(Value::T)
+}
+
+fn subr_f8_focus_cancellable(ctx: &mut Context, arg: Value) -> EvalResult {
+    use crate::host_effect::contracts::FrameHostRequest;
+    let frame = arg.as_fixnum().expect("frame fixnum") as u64;
+    let _ = ctx.green_host_frame(FrameHostRequest::Focus {
+        frame,
+        no_activate: false,
+    })?;
+    Ok(Value::T)
+}
+
 fn hosted() -> Context {
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
@@ -551,6 +612,20 @@ fn hosted() -> Context {
         crate::emacs_core::subr::SubrSpec::fixed1(
             "main-job-signal-during-serving",
             subr_main_job_signal_during_serving,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "b1-retire-alpha-and-destroy",
+            subr_b1_retire_alpha_and_destroy,
+            crate::emacs_core::subr::FixedMin1::One,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed1(
+            "f8-focus-cancellable",
+            subr_f8_focus_cancellable,
             crate::emacs_core::subr::FixedMin1::One,
         )
     ));
@@ -686,7 +761,7 @@ fn row5_main_job_defers_behind_in_flight_host_call_and_never_nests() {
 
 /// S3b.3 §4 Row 6 (N4): Transport-level `TargetQuit` cancellation delivered
 /// while the `MainJob` is queued (before dispatch) does NOT suppress the job
-/// (`defers_quit`): main runs the job exactly once, settles
+/// (`defers_cancellation`): main runs the job exactly once, settles
 /// `CompletedAfterCancellation`, and the worker receives the reply with
 /// `quit-flag` armed so quit fires immediately after.
 #[test]
@@ -1965,21 +2040,118 @@ fn n2_retirement_failure_acknowledges_intercepted_refused_main_local_call() {
     });
 }
 
-/// F8 RED-first regression (Reserved MainJob): worker `w`'s `MainJob` queues
-/// in `ServicePhase::Reserved` while main is inside a `ModalRealWait`. As soon
-/// as `ModalRealWait` returns to main's Lisp (with `w` still parked in
-/// `Wait::HostRequest` and `pending-count == 1`), main calls
-/// `(thread-signal w 'error '("cancel-reserved"))` BEFORE parking in
-/// `(thread-join w)`.
+/// F8 regression (cancellable `Reserved` `NativeHost` request): worker `w`'s
+/// cancellable `FrameHostRequest::Focus` queues in `ServicePhase::Reserved`
+/// while main is inside a `ModalRealWait`. As soon as `ModalRealWait` returns
+/// to main's Lisp (with `w` still parked in `Wait::HostRequest`), main calls
+/// `(thread-signal w 'error '("cancel-reserved"))` BEFORE yielding/joining.
 ///
-/// Production `green_thread_signal` must suppress the `Reserved` `MainJob`
-/// before dispatch via `ServiceRuntime` + `Control::cancel_before_service`:
-/// `pending-count` immediately drops to `0`, `w` wakes without main ever
-/// running the `MainJob` body (`neovm--main-job-run-count == 0`), `w` catches
-/// `(error "cancel-reserved")`, and zero services or host records remain.
+/// Production `green_thread_signal` must suppress the cancellable `Reserved`
+/// host call before dispatch via `ServiceRuntime` + `Control::cancel_before_service`:
+/// the native Focus callback NEVER runs (`focus_count == 0`), `w` wakes and
+/// immediately raises `(error "cancel-reserved")`, and zero services or host
+/// records remain.
 #[test]
-fn f8_thread_signal_suppresses_reserved_main_job_before_dispatch() {
-    let _watchdog = Watchdog::arm("S3b.3 F8 thread-signal suppresses Reserved MainJob");
+fn f8_thread_signal_suppresses_reserved_cancellable_host_call_before_dispatch() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog =
+        Watchdog::arm("S3b.3 F8 thread-signal suppresses cancellable Reserved host call");
+    let mut ctx = hosted();
+
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let focus_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::clone(&focus_count),
+        retire_count: Arc::new(AtomicUsize::new(0)),
+        destroy_count: Arc::new(AtomicUsize::new(0)),
+    }));
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    // One-shot fixture driver holds ONLY main's modal `SelectionRequest`;
+    // subsequent frame host requests dispatch through the real `CountingDisplayHost`.
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    // Release main's modal wait once `w`'s Focus request is observed Reserved.
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx
+            .recv()
+            .expect("main local host call entered ModalRealWait");
+        while control.active_service_count_for_test() < 2 {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(progn
+           (defvar neovm--f8-reserved-caught nil)
+           (let ((w (make-thread
+                     (lambda ()
+                       (setq neovm--f8-reserved-caught
+                             (condition-case err
+                                 (f8-focus-cancellable 7)
+                               (error (list 'caught err))))
+                       neovm--f8-reserved-caught))))
+             (main-job-native-probe)
+             (thread-signal w 'error '(\"cancel-reserved\"))
+             ;; Yield once so `w` wakes and consumes its pending signal before
+             ;; `thread-join` snapshots `w`'s thread-error slot.
+             (thread-yield)
+             (let ((joined (thread-join w)))
+               (list joined neovm--f8-reserved-caught))))",
+    );
+    releaser.join().expect("releaser joined");
+
+    assert_eq!(
+        focus_count.load(Ordering::Relaxed),
+        0,
+        "F8: suppressed cancellable Focus request must never execute on main"
+    );
+    assert_eq!(
+        result,
+        "((caught (error \"cancel-reserved\")) (caught (error \"cancel-reserved\")))"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(
+            runtime.control.active_service_count_for_test(),
+            0,
+            "F8: suppressed Reserved host call must leave zero Control::services entries"
+        );
+        assert_eq!(
+            runtime.parked.borrow().host_record_count_for_test(),
+            0,
+            "F8: suppressed Reserved host call must leave zero HostRegistry records"
+        );
+    });
+}
+
+/// B1 + F8 regression (uncancellable `Reserved` `MainJob`): every
+/// `MainJobRequest` has `defers_cancellation() == true` (S3b.3 §2.4). When
+/// `(thread-signal w ...)` hits `w`'s queued `Reserved` `MainJob`, the signal
+/// is HELD rather than suppressing the job: main runs the `MainJob` exactly
+/// once (`neovm--main-job-run-count == 1`), settles
+/// `CompletedAfterCancellation { TargetSignal }`, `w` receives its reply, and
+/// `w` delivers the pending signal at its next yield point.
+#[test]
+fn f8_thread_signal_defers_reserved_main_job_then_delivers_signal() {
+    let _watchdog = Watchdog::arm("S3b.3 B1+F8 thread-signal defers Reserved MainJob");
     let mut ctx = hosted();
 
     let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
@@ -2016,46 +2188,38 @@ fn f8_thread_signal_suppresses_reserved_main_job_before_dispatch() {
     let result = eval(
         &mut ctx,
         "(progn
-           (defvar neovm--f8-reserved-caught nil)
+           (defvar neovm--f8-deferred-mj nil)
            (let ((w (make-thread
                      (lambda ()
-                       (setq neovm--f8-reserved-caught
-                             (condition-case err
-                                 (main-job-set-flag 71)
-                               (error (list 'caught err))))
-                       neovm--f8-reserved-caught))))
+                       (let ((reply (main-job-set-flag 71)))
+                         (setq neovm--f8-deferred-mj
+                               (list reply
+                                     (condition-case err
+                                         (progn (thread-yield) 'no-signal)
+                                       (error (list 'after-yield err))))))
+                       neovm--f8-deferred-mj))))
              (main-job-native-probe)
              (let ((pending-before (main-job-pending-count)))
-               (thread-signal w 'error '(\"cancel-reserved\"))
-               (let ((pending-after (main-job-pending-count)))
-                 ;; Yield once so `w` wakes and consumes its pending signal
-                 ;; before `thread-join` snapshots `w`'s thread-error slot
-                 ;; (GNU `Fthread_join`, src/thread.c:1118-1144).
-                 (thread-yield)
-                 (let ((joined (thread-join w)))
-                   (list pending-before
-                         pending-after
-                         joined
-                         neovm--f8-reserved-caught
-                         neovm--main-job-run-count))))))",
+               (thread-signal w 'error '(\"defer-reserved-main-job\"))
+               (let ((pending-after (main-job-pending-count))
+                     (joined (condition-case err
+                                 (thread-join w)
+                               (error (list 'join-err err)))))
+                 (list pending-before
+                       pending-after
+                       joined
+                       neovm--f8-deferred-mj
+                       neovm--main-job-run-count)))))",
     );
     releaser.join().expect("releaser joined");
 
     assert_eq!(
         result,
-        "(1 0 (caught (error \"cancel-reserved\")) (caught (error \"cancel-reserved\")) 0)"
+        "(1 1 (join-err (error \"defer-reserved-main-job\")) ((71 . t) (after-yield (error \"defer-reserved-main-job\"))) 1)"
     );
     ctx.with_green_runtime(|runtime| {
-        assert_eq!(
-            runtime.control.active_service_count_for_test(),
-            0,
-            "F8: suppressed Reserved MainJob must leave zero Control::services entries"
-        );
-        assert_eq!(
-            runtime.parked.borrow().host_record_count_for_test(),
-            0,
-            "F8: suppressed Reserved MainJob must leave zero HostRegistry records"
-        );
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert_eq!(runtime.parked.borrow().host_record_count_for_test(), 0);
     });
 }
 
@@ -2103,11 +2267,11 @@ fn f8_thread_signal_cancels_in_flight_pending_native_host_call() {
             }));
     });
 
-    // External native worker polls `producer.cancellation()` with a 500ms
-    // fallback so an unfixed build fails fast instead of hanging.
+    // S4: long deadline so heavy load / TSan cannot spuriously trip the
+    // fallback; Watchdog (30s) catches genuine hangs.
     let cancel_driver = std::thread::spawn(move || {
         let producer = pub_rx.recv().expect("received pending producer");
-        let deadline = Instant::now() + Duration::from_millis(500);
+        let deadline = Instant::now() + Duration::from_secs(15);
         let outcome = loop {
             match producer.cancellation() {
                 NativeCancellationObservation::Requested(NativeCancellationRequest::Owner(
@@ -2188,11 +2352,13 @@ fn f8_thread_signal_cancels_in_flight_pending_native_host_call() {
     });
 }
 
-/// F8 regression (already-`Serving` `MainJob`): if `(thread-signal w ...)`
-/// arrives while main is ALREADY executing `w`'s `MainJob` body, the job is
-/// NOT torn down mid-flight — it runs to completion once
-/// (`CompletedAfterCancellation`), `w` receives its reply, and `w` delivers
-/// the pending signal at its next yield point with zero leaked records.
+/// F8 regression guard (already-`Serving` `MainJob`; N1: guard rather than
+/// RED-first because `Completed` and `CompletedAfterCancellation { TargetSignal }`
+/// are indistinguishable from Lisp): if `(thread-signal w ...)` arrives while
+/// main is ALREADY executing `w`'s `MainJob` body, the job is NOT torn down
+/// mid-flight — it runs to completion once (`CompletedAfterCancellation`), `w`
+/// receives its reply, and `w` delivers the pending signal at its next yield
+/// point with zero leaked records.
 #[test]
 fn f8_thread_signal_during_serving_main_job_completes_job_then_delivers_signal() {
     let _watchdog = Watchdog::arm("S3b.3 F8 thread-signal during Serving MainJob");
@@ -2231,30 +2397,34 @@ fn f8_thread_signal_during_serving_main_job_completes_job_then_delivers_signal()
     });
 }
 
-/// F8 regression (pre-drained `session.dispatched` subcase): if request A is
-/// published BEFORE request B, an out-of-order `take_turn(B)` pre-drains A's
-/// `NativeDispatch` into `ServiceSession::dispatched` while A is still
-/// `ServicePhase::Reserved` in `Control` and `session.reservations`. Calling
-/// `cancel_for_target_signal(A, &control)` must drop A's native payload,
-/// settle A's linear `DispatchTicket` as `Interrupted(TargetSignal)`, return
-/// `SuppressedBeforeDispatch(slice_A)`, and leave zero leaked services or
-/// host records after `cancel_before_service` and owner retirement.
+/// F8 + B1 regression (pre-drained `session.dispatched` subcase): if request A
+/// (cancellable `Focus`) and request B (uncancellable `Destroy`) are published
+/// BEFORE request C, an out-of-order `take_turn(C)` pre-drains A and B into
+/// `ServiceSession::dispatched` while both remain `ServicePhase::Reserved`:
+/// - `cancel_for_target_signal(A, &control)` suppresses cancellable A before
+///   dispatch (`SuppressedBeforeDispatch`, `Interrupted(TargetSignal)`).
+/// - `cancel_for_target_signal(B, &control)` holds uncancellable B (`InFlight`),
+///   so `take_turn(B)` still dispatches B once and completes it as
+///   `CompletedAfterCancellation { TargetSignal }`.
 #[test]
 fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
     use super::scheduling::{NativeTurn, TargetSignalCancel};
+    use crate::host_effect::contracts::{FrameHostReply, FrameHostRequest};
     use crate::host_effect::native_outcome::CancelReason;
 
     let mut ctx = hosted();
     let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
     let worker_a = ThreadKey::from_id(41);
     let worker_b = ThreadKey::from_id(42);
+    let worker_c = ThreadKey::from_id(43);
     let _rx_a = control.register_worker(worker_a);
     let _rx_b = control.register_worker(worker_b);
+    let _rx_c = control.register_worker(worker_c);
 
     let baton = ctx.green_seat().unwrap().take_owner_step_baton().unwrap();
-    let (key_a, key_b) = ctx.with_green_runtime(|runtime| {
+    let (key_a, key_b, key_c) = ctx.with_green_runtime(|runtime| {
         let mut parked = runtime.parked.borrow_mut();
-        for worker in [worker_a, worker_b] {
+        for worker in [worker_a, worker_b, worker_c] {
             let prepared = baton.prepare_parked_batch(&ctx.tagged_heap, 0).unwrap();
             // SAFETY: sole Baton holder publishing empty test batches.
             let lease = unsafe { prepared.finalize(&[]) }
@@ -2263,6 +2433,7 @@ fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
                 .unwrap();
             parked.insert(worker, lease, super::ParkedNativeJitState::OutsideNative);
         }
+        // A: cancellable Focus
         let prep_a = unsafe {
             parked
                 .hosts()
@@ -2272,19 +2443,21 @@ fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
         let key_a = prep_a.key();
         parked.publish_host(prep_a).unwrap();
         let reg_a = parked.hosts().registration(key_a).unwrap();
-        let slice_a = control.reserve_main_job(reg_a).unwrap();
+        let slice_a = control.reserve_service(reg_a).unwrap();
         parked
             .services
             .publish(
                 key_a,
-                OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(
-                    MainJobTestProbe::SetFlag { tag: 81 },
-                )),
+                OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
+                    frame: 7,
+                    no_activate: false,
+                }),
                 slice_a,
             )
             .ok()
             .unwrap();
 
+        // B: uncancellable Destroy (`defers_cancellation() == true`)
         let prep_b = unsafe {
             parked
                 .hosts()
@@ -2294,67 +2467,221 @@ fn f8_pre_drained_reserved_service_suppressed_cleanly_by_target_signal() {
         let key_b = prep_b.key();
         parked.publish_host(prep_b).unwrap();
         let reg_b = parked.hosts().registration(key_b).unwrap();
-        let slice_b = control.reserve_main_job(reg_b).unwrap();
+        let slice_b = control.reserve_service(reg_b).unwrap();
         parked
             .services
             .publish(
                 key_b,
-                OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(
-                    MainJobTestProbe::SetFlag { tag: 82 },
-                )),
+                OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
                 slice_b,
             )
             .ok()
             .unwrap();
 
-        // Out-of-order `take_turn(key_b)` drains `key_a` from the FIFO
-        // transport queue into `session.dispatched` while `key_a` remains
-        // `ServicePhase::Reserved` in `Control` and `session.reservations`.
-        let turn_b = parked.services.take_turn(key_b).unwrap();
-        let (slice_b, ticket_b) = match turn_b {
+        // C: later request that forces A and B to be pre-drained into `session.dispatched`.
+        let prep_c = unsafe {
+            parked
+                .hosts()
+                .prepare(&baton, &ctx.tagged_heap, worker_c, &[])
+        }
+        .unwrap();
+        let key_c = prep_c.key();
+        parked.publish_host(prep_c).unwrap();
+        let reg_c = parked.hosts().registration(key_c).unwrap();
+        let slice_c = control.reserve_service(reg_c).unwrap();
+        parked
+            .services
+            .publish(
+                key_c,
+                OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
+                    frame: 8,
+                    no_activate: false,
+                }),
+                slice_c,
+            )
+            .ok()
+            .unwrap();
+
+        // Out-of-order `take_turn(key_c)` pre-drains A and B into `session.dispatched`.
+        let turn_c = parked.services.take_turn(key_c).unwrap();
+        let (slice_c, ticket_c) = match turn_c {
             NativeTurn::Dispatch { slice, ticket, .. } => (slice, ticket),
-            NativeTurn::AlreadySettled { .. } => panic!("key_b must dispatch"),
+            NativeTurn::AlreadySettled { .. } => panic!("key_c must dispatch"),
         };
 
-        // Suppress `key_a` via `cancel_for_target_signal`: must consume its
-        // pre-drained `session.dispatched` entry and return `SuppressedBeforeDispatch`.
+        // 1. Pre-drained cancellable A -> SuppressedBeforeDispatch.
         let slice_a = match parked.services.cancel_for_target_signal(key_a, &control) {
             TargetSignalCancel::SuppressedBeforeDispatch(slice) => slice,
             TargetSignalCancel::InFlight => {
-                panic!("pre-drained Reserved key_a must be suppressed before dispatch")
+                panic!("pre-drained cancellable Reserved key_a must be suppressed before dispatch")
             }
             TargetSignalCancel::Ignored => panic!("key_a must not be ignored"),
         };
         let settled_a = parked.hosts().settle(key_a).unwrap();
         control.cancel_before_service(slice_a, settled_a).unwrap();
-
         let terminal_a = parked.services.take_terminal(key_a).unwrap();
         assert_eq!(
             terminal_a.settlement,
             NativeSettlement::Completed(NativeOutcome::Interrupted(CancelReason::TargetSignal))
         );
-        // Clean up `key_b` too so the runtime tears down with zero leaks.
-        let _ = parked
-            .services
-            .complete(ticket_b, NativeOutcome::HostClosed)
-            .unwrap();
-        let _ = parked.services.take_terminal(key_b).unwrap();
+
+        // 2. Pre-drained uncancellable B -> InFlight (NOT suppressed), runs once,
+        //    and settles CompletedAfterCancellation { TargetSignal }.
+        assert!(
+            matches!(
+                parked.services.cancel_for_target_signal(key_b, &control),
+                TargetSignalCancel::InFlight
+            ),
+            "B1: pre-drained uncancellable Destroy key_b must NOT be suppressed"
+        );
+        let turn_b = parked.services.take_turn(key_b).unwrap();
+        let (slice_b, ticket_b) = match turn_b {
+            NativeTurn::Dispatch { slice, ticket, .. } => (slice, ticket),
+            NativeTurn::AlreadySettled { .. } => {
+                panic!("B1: uncancellable key_b must still dispatch")
+            }
+        };
+        let done_b = NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::FrameHostReply(
+            FrameHostReply::Done,
+        )));
+        let _ = parked.services.complete(ticket_b, done_b).unwrap();
+        let terminal_b = parked.services.take_terminal(key_b).unwrap();
+        assert_eq!(
+            terminal_b.settlement,
+            NativeSettlement::CompletedAfterCancellation {
+                outcome: NativeOutcome::Reply(NativeReply::Returned(
+                    OwnedNativeData::FrameHostReply(FrameHostReply::Done),
+                )),
+                cancellation: CancelReason::TargetSignal,
+            }
+        );
         let settled_b = parked.hosts().settle(key_b).unwrap();
         control.cancel_before_service(slice_b, settled_b).unwrap();
 
-        // Clean up the dummy parked owner leases so Context::drop tears down cleanly.
-        for worker in [worker_a, worker_b] {
+        // Clean up C and dummy leases.
+        let _ = parked
+            .services
+            .complete(ticket_c, NativeOutcome::HostClosed)
+            .unwrap();
+        let _ = parked.services.take_terminal(key_c).unwrap();
+        let settled_c = parked.hosts().settle(key_c).unwrap();
+        control.cancel_before_service(slice_c, settled_c).unwrap();
+
+        for worker in [worker_a, worker_b, worker_c] {
             if let Some(lease) = parked.remove(&worker) {
                 lease.try_finish().unwrap();
             }
         }
         drop(terminal_a);
-        (key_a, key_b)
+        drop(terminal_b);
+        (key_a, key_b, key_c)
     });
     ctx.green_seat().unwrap().restore_owner_step_baton(baton);
 
     assert_ne!(key_a, key_b);
+    assert_ne!(key_b, key_c);
     assert_eq!(control.active_service_count_for_test(), 0);
     control.unregister_worker(worker_a);
     control.unregister_worker(worker_b);
+    control.unregister_worker(worker_c);
+}
+
+/// B1 RED-first regression: `thread-signal` hitting a queued uncancellable
+/// native release (`RetireAlpha` followed by `Destroy`, matching
+/// `delete_frame_owned`) MUST NOT suppress it. Both `RetireAlpha` and
+/// `Destroy` run on main exactly once, settling `CompletedAfterCancellation`,
+/// and the worker delivers the pending signal after the release sequence.
+#[test]
+fn b1_thread_signal_defers_reserved_retire_alpha_and_destroy_then_delivers_signal() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog = Watchdog::arm("S3b.3 B1 thread-signal defers RetireAlpha/Destroy");
+    let mut ctx = hosted();
+
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    let retire_count = Arc::new(AtomicUsize::new(0));
+    let destroy_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::new(AtomicUsize::new(0)),
+        retire_count: Arc::clone(&retire_count),
+        destroy_count: Arc::clone(&destroy_count),
+    }));
+    let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+
+    // One-shot fixture driver holds ONLY main's modal `SelectionRequest`;
+    // `RetireAlpha` and `Destroy` dispatch through the real `CountingDisplayHost`.
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    // Release main's modal SelectionRequest once W1's RetireAlpha is queued
+    // behind it (`active_service_count >= 2`).
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx
+            .recv()
+            .expect("main local host call entered ModalRealWait");
+        while control.active_service_count_for_test() < 2 {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let result = eval(
+        &mut ctx,
+        "(progn
+           (defvar neovm--b1-worker nil)
+           (defvar neovm--b1-result nil)
+           (setq neovm--b1-worker
+                 (make-thread
+                  (lambda ()
+                    (setq neovm--b1-result
+                          (condition-case err
+                              (progn
+                                (b1-retire-alpha-and-destroy 7)
+                                (list 'released
+                                      (condition-case sig
+                                          (progn (thread-yield) 'no-signal)
+                                        (error (list 'after-yield sig)))))
+                            (error (list 'aborted-release err))))
+                    neovm--b1-result)))
+           (main-job-native-probe)
+           (thread-signal neovm--b1-worker 'error '(\"b1-destroy-signal\"))
+           (let ((joined (condition-case err
+                             (thread-join neovm--b1-worker)
+                           (error (list 'join-err err)))))
+             (list joined neovm--b1-result)))",
+    );
+    releaser.join().expect("releaser joined");
+
+    assert_eq!(
+        retire_count.load(Ordering::Relaxed),
+        1,
+        "B1: RetireAlpha must run exactly once even when hit by thread-signal (eval={result})"
+    );
+    assert_eq!(
+        destroy_count.load(Ordering::Relaxed),
+        1,
+        "B1: Destroy must run exactly once after RetireAlpha (eval={result})"
+    );
+    assert_eq!(
+        result,
+        "((join-err (error \"b1-destroy-signal\")) (released (after-yield (error \"b1-destroy-signal\"))))"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert_eq!(runtime.parked.borrow().host_record_count_for_test(), 0);
+    });
 }

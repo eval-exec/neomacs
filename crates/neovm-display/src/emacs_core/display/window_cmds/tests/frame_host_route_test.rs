@@ -849,6 +849,160 @@ fn worker_make_terminal_frame_opens_new_tty_via_main_job() {
     );
 }
 
+/// S3b.3 S1: if a worker's `make-terminal-frame` fails AFTER main already ran
+/// `OpenTty` and installed the terminal (here: `green_park_impl` parked-root
+/// retirement failure discarding the decoded `Opened` outcome), the error
+/// rollback must close and remove the newly opened terminal (`delete_terminal`
+/// called once, terminal absent from active registry) as well as deleting the
+/// draft frame.
+#[test]
+fn s1_worker_make_terminal_frame_rolls_back_opened_tty_on_post_open_error() {
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use neovm_eval::test_support::authority::fail_nth_retire_preflight_for_test;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingTerminalHost {
+        delete_count: std::sync::Arc<AtomicUsize>,
+    }
+    impl TerminalHost for CountingTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_terminal(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            self.delete_count.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    struct FailingAfterOpenFactory {
+        open_count: std::sync::Arc<AtomicUsize>,
+        delete_count: std::sync::Arc<AtomicUsize>,
+    }
+    impl TtyFrameHostFactory for FailingAfterOpenFactory {
+        fn open_tty(
+            &mut self,
+            _request: TtyFrameOpenRequest,
+        ) -> Result<OpenedTtyFrameHost, String> {
+            self.open_count.fetch_add(1, Ordering::Relaxed);
+            // Let `finish_owner_reply` (1st preflight) acknowledge and retire
+            // the host record cleanly, then fail `green_park_impl`'s parked-root
+            // retirement (2nd preflight) right after, discarding `Ok(Opened)`.
+            fail_nth_retire_preflight_for_test(2);
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(80, 24).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x7f,
+                Box::new(CountingTerminalHost {
+                    delete_count: std::sync::Arc::clone(&self.delete_count),
+                }),
+            ))
+        }
+    }
+
+    let open_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let delete_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    ev.set_tty_frame_host_factory(Box::new(FailingAfterOpenFactory {
+        open_count: std::sync::Arc::clone(&open_count),
+        delete_count: std::sync::Arc::clone(&delete_count),
+    }));
+
+    let frames_before = ev.frame_manager().frame_list().len();
+    let result = on_main(
+        &mut ev,
+        "(thread-join
+           (make-thread
+            (lambda ()
+              (condition-case err
+                  (make-terminal-frame '((tty . \"/dev/pts/s1-orphan\") (tty-type . \"xterm-256color\")))
+                (error (list 'caught (car err)))))))",
+    );
+    fail_nth_retire_preflight_for_test(0);
+
+    assert_eq!(result, "(caught error)");
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        delete_count.load(Ordering::Relaxed),
+        1,
+        "S1: opened terminal must be closed via delete_terminal when post-open error occurs"
+    );
+    assert_eq!(
+        ev.frame_manager().frame_list().len(),
+        frames_before,
+        "S1: draft frame must be rolled back"
+    );
+    assert!(
+        crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/s1-orphan")
+            .is_none(),
+        "S1: rolled-back terminal must not remain active in terminal registry"
+    );
+}
+
+/// S3b.3 S2: Main with a `display_host` installed and no `tty_frame_host_factory`
+/// must NOT route `make-terminal-frame` to itself as a `MainJob` (which failed
+/// as `MainIsRequester` / `"Main-Context job refused: host is closed"`). Both
+/// routing and GC hop-rooting use `routes_host_calls_to_main()`, so main runs
+/// directly and signals `"TTY frame host unavailable"`.
+#[test]
+fn s2_main_with_display_host_and_no_tty_factory_reports_tty_unavailable() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    assert!(ev.has_frame_host_route());
+    assert!(!ev.routes_host_calls_to_main());
+    let result = on_main(
+        &mut ev,
+        "(condition-case err
+           (make-terminal-frame '((tty . \"/dev/pts/s2-main\") (tty-type . \"xterm-256color\")))
+         (error (car (cdr err))))",
+    );
+    assert_eq!(result, "\"TTY frame host unavailable\"");
+}
+
+/// S3b.3 B1 end-to-end: real `(delete-frame f2)` from a worker hit by real
+/// `(thread-signal ...)` while parked across its native release hops must NOT
+/// suppress `RetireAlpha` or `Destroy`: both run on main exactly once, the
+/// frame is deleted cleanly, and the signal is raised at the worker's next
+/// yield point afterward.
+#[test]
+fn b1_thread_signal_during_workers_frame_release_keeps_the_release() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (mut ev, host) = hosted_with_connection();
+    on_main(&mut ev, "(setq f2 (x-create-frame '((name . \"two\"))))");
+    let f2 = frame_id_of(&mut ev, "f2");
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "b1-delete-worker",
+        "(condition-case err
+           (progn
+             (delete-frame f2)
+             (list 'released
+                   (condition-case sig
+                       (progn (thread-yield) 'no-signal)
+                     (error (list 'after-yield sig)))))
+         (error (list 'aborted err)))",
+    );
+    on_main(
+        &mut ev,
+        "(thread-signal b1-delete-worker 'error '(\"b1-delete-frame\"))",
+    );
+    let join_result = on_main(
+        &mut ev,
+        "(condition-case err
+           (thread-join b1-delete-worker)
+         (error (list 'join-err err)))",
+    );
+    assert_eq!(join_result, "(join-err (error \"b1-delete-frame\"))");
+    assert_eq!(on_main(&mut ev, "(frame-live-p f2)"), "nil");
+    assert_eq!(*host.retired_alpha.borrow(), vec![f2]);
+    assert_eq!(*host.destroyed_gui_frames.borrow(), vec![f2]);
+}
+
 /// GNU `src/xfns.c:2309-2390` (`x_set_name` / `x_set_title`):
 /// - setting an explicit `title` or `name` reaches `DisplayHost::set_gui_frame_title`
 ///   from `modify-frame-parameters` itself (on both main and a Green worker);

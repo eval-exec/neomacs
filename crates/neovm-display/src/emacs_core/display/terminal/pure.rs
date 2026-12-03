@@ -2038,6 +2038,63 @@ pub fn delete_terminal_noelisp_owned(
     delete_terminal_owned(eval, terminal_id, DeleteTerminalMode::Noelisp)
 }
 
+/// Roll back a freshly opened TTY terminal if `make-terminal-frame` fails
+/// after `open_tty_main_job_on_main` already installed `terminal_id` (S3b.3 S1).
+///
+/// No-op if `terminal_id` was never installed or is already inactive. Closes
+/// the opened host (restoring raw modes and fd), clears any unpublished Lisp
+/// registry state and keyboard bindings, and removes the unpublished record so
+/// neither the fd nor a terminal ID slot is leaked (no `delete-terminal-functions`
+/// hook is queued because the terminal never became live in Lisp).
+pub(crate) fn rollback_opened_tty(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    terminal_id: u64,
+) {
+    let is_active = with_terminal_manager(|slot| {
+        slot.borrow()
+            .get(terminal_id)
+            .is_some_and(TerminalRecord::is_active)
+    });
+    if !is_active {
+        return;
+    }
+    let reset_strings = terminal_mode_strings_bytes(terminal_id, "tty-mode-reset-strings");
+    let host_delete = with_terminal_manager(|slot| {
+        let mut manager = slot.borrow_mut();
+        let Some(host) = manager
+            .get_mut(terminal_id)
+            .and_then(|terminal| terminal.host.as_deref_mut())
+        else {
+            return Ok(());
+        };
+        host.delete_terminal(&reset_strings)
+    });
+    if let Err(message) = host_delete {
+        tracing::warn!(
+            terminal_id,
+            "terminal rollback: ignoring host delete failure after failed make-terminal-frame: {message}"
+        );
+    }
+    TERMINAL_LISP_STATE.with(|slot| {
+        let mut registry = slot.borrow_mut();
+        registry.terminals.remove(&terminal_id);
+        registry
+            .creation_order
+            .retain(|existing| *existing != terminal_id);
+    });
+    with_terminal_manager(|slot| {
+        let mut manager = slot.borrow_mut();
+        manager
+            .terminals
+            .retain(|terminal| terminal.id != terminal_id);
+    });
+    eval.forget_terminal_keyboards(terminal_id);
+    eval.command_loop_mut()
+        .keyboard
+        .delete_terminal_kboard(terminal_id);
+    eval.sync_keyboard_terminal_owner();
+}
+
 /// (delete-terminal &optional TERMINAL FORCE) -> nil or error
 #[doc(hidden)]
 pub fn builtin_delete_terminal(

@@ -119,7 +119,9 @@ impl Context {
                 control.wake(key);
             }
             Some(Wait::HostRequest(host_key)) => {
-                super::host_service::cancel_host_request_for_signal(self, key, host_key);
+                if let Some(baton) = self.green_seat().and_then(|seat| seat.baton_ref()) {
+                    super::host_service::cancel_host_request_for_signal(baton, key, host_key);
+                }
             }
             Some(
                 Wait::Runnable

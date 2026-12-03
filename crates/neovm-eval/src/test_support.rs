@@ -2556,6 +2556,12 @@ pub mod authority {
         ));
     }
 
+    /// Test-only helper (S3b.3 S1): fail the `n`-th subsequent call to
+    /// `prepare_parked_root_retirement()` (`0` disables).
+    pub fn fail_nth_retire_preflight_for_test(n: usize) {
+        Context::fail_nth_retire_preflight_for_test(n);
+    }
+
     /// FENCE: install the fixture GC handshake. The private completion
     /// record stays in the host service; only the worker thread id is forwarded.
     pub fn install_host_fixture_completion_for_test(
