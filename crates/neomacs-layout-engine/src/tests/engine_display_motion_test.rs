@@ -858,6 +858,109 @@ fn redisplay_keeps_a_fully_visible_cursor_row_when_its_source_line_continues() {
 }
 
 #[test]
+fn line_pixel_height_measures_only_its_complete_screen_row() {
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    use std::{cell::RefCell, rc::Rc};
+    let (mut eval, frame, window) = position_query_fixture(
+        &format!("current\n{}", "unrelated tail\n".repeat(1000)),
+        400,
+        320,
+    );
+    eval.eval_str("(put-text-property 6 7 'display '(space :height 3.0))")
+        .unwrap();
+    let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
+    let expected = query
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::ONE,
+                count: std::num::NonZeroUsize::new(1).unwrap(),
+            },
+        )
+        .unwrap()
+        .geometry()
+        .unwrap()
+        .rows[0]
+        .height;
+    assert!(expected > 16, "late current-row metrics must be included");
+    let counts = Rc::new(RefCell::new(Vec::new()));
+    let observed = counts.clone();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        if let WindowLayoutQueryScope::Rows { count, .. } = scope {
+            observed.borrow_mut().push(count.get());
+        }
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .unwrap();
+    let result = eval.eval_str("(line-pixel-height)").unwrap();
+    assert_eq!(result, Value::fixnum(expected));
+    assert_eq!(
+        *counts.borrow(),
+        vec![1],
+        "current-row height must not eagerly measure unrelated later rows"
+    );
+    assert_eq!(eval.eval_str("(window-start)").unwrap(), Value::fixnum(1));
+    assert!(
+        eval.frame_manager()
+            .get(frame)
+            .unwrap()
+            .redisplay_snapshot(window)
+            .is_none()
+    );
+}
+
+#[test]
+fn line_pixel_height_grows_for_wrapped_point_without_walking_the_tail() {
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    use std::{cell::RefCell, rc::Rc};
+    let (mut eval, frame, window) = position_query_fixture(
+        &format!("{}\n{}", "x".repeat(120), "tail\n".repeat(1000)),
+        160,
+        320,
+    );
+    eval.eval_str(
+        "(setq truncate-lines nil) (put-text-property 60 80 'face '(:height 200)) (goto-char 70)",
+    )
+    .unwrap();
+    let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
+    let full = query
+        .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
+        .unwrap();
+    let geometry = full.geometry().unwrap();
+    let row = geometry
+        .point_for_buffer_pos(LispCharPos1::new(70))
+        .unwrap()
+        .row;
+    let expected = geometry.row_metrics(row).unwrap().height;
+    let counts = Rc::new(RefCell::new(Vec::new()));
+    let observed = counts.clone();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        if let WindowLayoutQueryScope::Rows { count, .. } = scope {
+            observed.borrow_mut().push(count.get());
+        }
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .unwrap();
+    let result = eval.eval_str("(line-pixel-height)").unwrap();
+    assert_eq!(result, Value::fixnum(expected));
+    let counts = counts.borrow();
+    assert_eq!(counts.first(), Some(&1), "height queries begin at one row");
+    assert!(
+        counts.len() > 1 && counts.iter().all(|count| *count <= 16),
+        "wrapped point needs bounded growth: {counts:?}"
+    );
+    assert_eq!(eval.eval_str("(window-start)").unwrap(), Value::fixnum(1));
+}
+
+#[test]
 fn small_vertical_motion_measures_only_the_needed_rows() {
     use neovm_core::window::WindowLayoutQueryScope;
     use std::{cell::RefCell, rc::Rc};
