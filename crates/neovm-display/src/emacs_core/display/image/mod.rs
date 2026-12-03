@@ -321,14 +321,7 @@ fn infer_image_type_from_filename(path: &str) -> Option<&'static str> {
 }
 
 fn parse_image_dimension(value: Value, dimensions: ImageDimensionEnvironment) -> Option<u32> {
-    match value.kind() {
-        ValueKind::Fixnum(_) => Some(value.as_int()?.max(0) as u32),
-        ValueKind::Float => Some(value.as_float()?.max(0.0).round() as u32),
-        ValueKind::Cons => {
-            ImageDimension::from_lisp(value).map(|dimension| dimension.resolve(dimensions))
-        }
-        _ => None,
-    }
+    ImageDimension::from_lisp(value).map(|dimension| dimension.resolve(dimensions))
 }
 
 /// GNU image margins around the decoded bitmap (`:margin` / `:relief`).
