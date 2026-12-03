@@ -4011,7 +4011,14 @@ impl crate::emacs_core::eval::Context {
             }
             let setting = match role {
                 SystemFontRole::Monospace => {
-                    if self.eval_symbol("font-use-system-font")?.is_nil() {
+                    // GNU declares `font-use-system-font' only in xsettings.c /
+                    // haikufont.c; on NS/macOS it is unbound (`boundp' -> nil).
+                    // Treat an unbound variable as not opted in rather than
+                    // signalling `void-variable' inside special-event service.
+                    if self
+                        .variable_value_or_nil(intern("font-use-system-font"))
+                        .is_nil()
+                    {
                         continue;
                     }
                     "monospace-font-name"

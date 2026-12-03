@@ -341,6 +341,37 @@ fn a_worker_read_event_services_system_fonts_through_main_while_main_joins_it() 
     assert_eq!(recorded.borrow().calls, [std::thread::current().id()]);
 }
 
+#[test]
+fn a_worker_read_event_services_system_fonts_when_font_use_system_font_is_unbound() {
+    use crate::emacs_core::eval::protocol::{SystemFontName, SystemFonts};
+    let (mut main, publisher) = green_with_host_input();
+    let recorded = std::rc::Rc::new(std::cell::RefCell::new(RecordedFonts::default()));
+    main.set_display_host(Box::new(FontsHost(std::rc::Rc::clone(&recorded))));
+    // Reproduces the macOS NS surface (where `font-use-system-font' is unbound
+    // like GNU 31.1 macos-ns) on every platform.
+    let _ = eval_printed(&mut main, "(makunbound 'font-use-system-font)");
+    publisher
+        .send(InputEvent::SystemFontsChanged {
+            fonts: SystemFonts::new(SystemFontName::new("Unbound Mono 12".into()), None),
+            display: neomacs_display_protocol::GraphicalDisplayIdentity::anonymous_connection(
+                neomacs_display_protocol::GraphicalBackend::X11,
+            ),
+        })
+        .unwrap();
+    for c in ['a', 'b'] {
+        publisher
+            .send(InputEvent::key_press(KeyEvent::char(c)))
+            .unwrap();
+    }
+    let values = eval_printed(
+        &mut main,
+        "(thread-join (make-thread (lambda () \
+           (list (read-event nil nil 2) (read-event nil nil 2)))))",
+    );
+    assert_eq!(values, "(97 98)");
+    assert_eq!(recorded.borrow().calls, [std::thread::current().id()]);
+}
+
 /// A key already queued on the host is pending for a worker: its
 /// `input-pending-p` is t and its `read-event` takes the key, so none is left
 /// for main.  GNU's kbd_buffer is process-wide and `get_input_pending` has
