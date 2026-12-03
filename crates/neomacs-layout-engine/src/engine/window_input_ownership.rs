@@ -84,11 +84,16 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 height,
                 ..
             } => {
+                // `TextExtent` (`window-text-pixel-size`, GNU `src/xdisp.c:11724-12055`)
+                // projects `buffer_size` to the `TO` stop limit without altering
+                // `PT`. Clamping `params.point` into `TO` would fabricate a point
+                // strictly inside a static composition `[start, end)` when `TO`
+                // lands inside it while real `PT >= end`, falsely failing GNU's
+                // `PT <= start || PT >= end` check (`src/xdisp.c:6868`).
                 params.buffer_size = end
                     .as_i64()
                     .saturating_sub(1)
                     .clamp(params.buffer_begv, params.buffer_size);
-                params.point = params.point.min(params.buffer_size);
                 params.source_extent = crate::types::WindowSourceExtent::AccessibleEnd;
                 params.measurement_width =
                     Some(width.unwrap_or(i32::MAX as usize).min(i32::MAX as usize));
@@ -236,11 +241,16 @@ pub(super) fn resolve_window_display_source_params(
                 height,
                 ..
             } => {
+                // `TextExtent` (`window-text-pixel-size`, GNU `src/xdisp.c:11724-12055`)
+                // projects `buffer_size` to the `TO` stop limit without altering
+                // `PT`. Clamping `params.point` into `TO` would fabricate a point
+                // strictly inside a static composition `[start, end)` when `TO`
+                // lands inside it while real `PT >= end`, falsely failing GNU's
+                // `PT <= start || PT >= end` check (`src/xdisp.c:6868`).
                 params.buffer_size = end
                     .as_i64()
                     .saturating_sub(1)
                     .clamp(params.buffer_begv, params.buffer_size);
-                params.point = params.point.min(params.buffer_size);
                 params.source_extent = crate::types::WindowSourceExtent::AccessibleEnd;
                 params.measurement_width =
                     Some(width.unwrap_or(i32::MAX as usize).min(i32::MAX as usize));

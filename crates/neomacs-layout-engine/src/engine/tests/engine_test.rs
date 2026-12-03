@@ -41201,3 +41201,103 @@ fn issue_913_invisible_ellipsis_and_hidden_point_cursor_class() {
         "hidden point preceding a display string must land on the display string"
     );
 }
+
+/// Regression test for #18144 (`pixel_measurement` partial static composition):
+/// `WindowLayoutQueryScope::TextExtent` (`window-text-pixel-size`) projects
+/// `buffer_size` to `TO - 1` without moving `PT` (GNU `src/xdisp.c:11724-12055`,
+/// `handle_composition_prop` `src/xdisp.c:6866-6868`). When real `PT` is
+/// outside the composition (`PT >= end`), measuring `[1, 2)` inside a `[1, 3)`
+/// static composition must NOT clamp `point` into `[1, 3)` and decompose it.
+#[test]
+fn text_extent_partial_static_composition_preserves_real_point_like_gnu() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("wtps-comp", 640, 240, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    assert!(eval.frame_manager_mut().select_frame(frame_id));
+    let win_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let measure_row0_width = |engine: &mut LayoutEngine,
+                              eval: &mut neovm_core::emacs_core::Context,
+                              start: i64,
+                              end: i64|
+     -> i64 {
+        let query = engine
+            .query_window_layout(
+                eval,
+                frame_id,
+                win_id,
+                WindowLayoutQueryScope::TextExtent {
+                    buffer: buf_id,
+                    start: LispCharPos1::new(start),
+                    end: LispCharPos1::new(end),
+                    width: None,
+                    height: None,
+                },
+            )
+            .expect("TextExtent query");
+        query
+            .geometry()
+            .expect("geometry")
+            .rows
+            .first()
+            .map_or(0, |row| row.end_x)
+    };
+
+    // Case 1: "fi" with static composition 1..3 -> "界" and real PT = 3 (outside).
+    // Measuring 1..2 (TO inside composition) must report the full composed width
+    // matching 1..3, not decompose into 'f'.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "fi")
+             (put-text-property 1 3 'composition '((2 . "界")))
+             (goto-char 3))"#,
+    )
+    .expect("setup fi composition");
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    let w_1_2 = measure_row0_width(&mut engine, &mut eval, 1, 2);
+    let w_1_3 = measure_row0_width(&mut engine, &mut eval, 1, 3);
+    assert_eq!(
+        w_1_2, w_1_3,
+        "partial TextExtent [1,2) inside [1,3) static composition with PT=3 must equal full [1,3) width"
+    );
+    assert!(
+        w_1_2 > 8,
+        "wide composed glyph '界' must be wider than a single ASCII char, got {w_1_2}"
+    );
+
+    // Case 2: "abcd" with static composition 1..4 -> "界" and real PT = 2 (strictly inside).
+    // Real PT inside the composition still decomposes per GNU xdisp.c:6868.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcd")
+             (put-text-property 1 4 'composition '((3 . "界")))
+             (goto-char 2))"#,
+    )
+    .expect("setup abcd composition with PT inside");
+    let w_pt_inside = measure_row0_width(&mut engine, &mut eval, 1, 4);
+    eval.eval_str("(goto-char 1)").expect("move PT to start");
+    let w_pt_start = measure_row0_width(&mut engine, &mut eval, 1, 4);
+    assert!(
+        w_pt_inside > w_pt_start,
+        "real PT strictly inside 3-char composition must decompose (3 ASCII chars > 1 wide glyph): inside={w_pt_inside}, start={w_pt_start}"
+    );
+}

@@ -187,6 +187,10 @@ fn source_resolution_every_query_scope_matches_legacy_with_independent_budgets()
             assert_eq!(actual.measurement_pixels, height);
             assert_eq!(actual.hscroll, 0);
             assert!(actual.force_start);
+            assert_eq!(
+                actual.point, params.point,
+                "TextExtent must preserve real PT instead of clamping into the TO stop"
+            );
         }
     }
 }
