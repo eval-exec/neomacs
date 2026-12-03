@@ -5148,7 +5148,12 @@ pub(crate) fn cache_event_symbol_properties_in_obarray(
     })?;
 
     let (modifiers_bits, base) = parse_event_modifiers_gnu(name);
-    let base = Value::symbol(base);
+    // GNU `parse_modifiers` (`src/keyboard.c:7582-7584`) creates `unmodified`
+    // with `Fintern(..., Qnil)`, so the base event symbol (e.g. `kp-bar`
+    // referenced only via `[s-kp-bar]` on NS) is always an obarray member.
+    let base_id = intern(base);
+    obarray.ensure_interned_global_id(base_id);
+    let base = Value::from_sym_id(base_id);
     let elements = event_symbol_elements(base, modifiers_bits);
     let mask = Value::list(vec![base, Value::fixnum(modifiers_bits as i64)]);
 

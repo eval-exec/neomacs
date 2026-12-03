@@ -42,3 +42,24 @@ fn pdump_restored_context_has_no_lisp_visible_non_members() {
         .expect("pdump restore should succeed");
     assert_clean(&restored, "pdump-restored Context");
 }
+
+/// Regression for #18002 rows 5+6: GNU `parse_modifiers`
+/// (`src/keyboard.c:7582-7584`) interns the unmodified base symbol into
+/// `obarray` when caching `event-symbol-elements` for a modified event symbol
+/// (such as `[s-kp-bar]` in `ns-win.el` / `neo-preload.el`).
+#[test]
+fn define_key_modified_event_symbol_interns_base_in_obarray() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::emacs_core::load_boot::create_bootstrap_evaluator_cached()
+        .expect("bootstrap template should succeed");
+    eval.eval_str("(define-key (make-sparse-keymap) [s-neomacs-census-base-key] 'ignore)")
+        .expect("define-key succeeds");
+    assert_clean(&eval, "after define-key with fresh modified event symbol");
+    let soft = eval
+        .eval_str("(intern-soft \"neomacs-census-base-key\")")
+        .expect("intern-soft");
+    assert!(
+        soft.is_truthy(),
+        "base symbol must be an obarray member after parse_modifiers"
+    );
+}
