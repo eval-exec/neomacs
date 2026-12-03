@@ -65,6 +65,9 @@ mod agent_shell_source;
 #[path = "chrome_source_acceptance.rs"]
 mod chrome_source_acceptance;
 
+#[path = "org_indent_convergence_927_gui_oracle.rs"]
+mod org_indent_convergence_927_gui_oracle;
+
 #[path = "config_env_boot.rs"]
 mod config_env_boot;
 
