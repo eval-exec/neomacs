@@ -8815,6 +8815,7 @@ fn right_edge_truncation_marker_measures_text_area_only_with_margins() {
             face_id: FaceId::new(0),
             face: default_face,
             char_width: 8.0,
+            graphical_fringe_widths: None,
         },
     );
     builder.end_window();

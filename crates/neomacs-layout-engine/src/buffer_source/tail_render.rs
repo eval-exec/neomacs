@@ -296,16 +296,25 @@ impl<'a> BufferSourceTailRequestContext<'a> {
         &'request self,
         row_flags: &'request DisplayRowFlags,
     ) -> TextWindowBodyInstallRequest<'request> {
-        self.body_install_context.request(
-            self.window_start,
-            self.params.walk_end_charpos().get(),
-            self.reserve_right_special_col,
-            self.reserve_right_border_col,
-            row_flags,
-            self.right_edge_face_id,
-            self.right_edge_face,
-            self.char_width,
-        )
+        self.body_install_context
+            .request(
+                self.window_start,
+                self.params.walk_end_charpos().get(),
+                self.reserve_right_special_col
+                    || (self.params.window_system
+                        && self.params.measurement_width.is_none()
+                        && (self.params.left_fringe_width == 0.0
+                            || self.params.right_fringe_width == 0.0)),
+                self.reserve_right_border_col,
+                row_flags,
+                self.right_edge_face_id,
+                self.right_edge_face,
+                self.char_width,
+            )
+            .with_graphical_fringe_widths(self.params.window_system.then_some((
+                self.params.left_fringe_width,
+                self.params.right_fringe_width,
+            )))
     }
 
     pub(crate) fn finish_request(
