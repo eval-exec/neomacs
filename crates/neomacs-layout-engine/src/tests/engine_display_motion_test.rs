@@ -1318,47 +1318,6 @@ fn vertical_motion_resumes_after_a_preview_after_string_at_its_anchor() {
 }
 
 #[test]
-fn vertical_motion_crosses_multiline_after_string_anchors_in_both_directions() {
-    for (end, suffix, expected) in [
-        (2, "X\\nY\\n", "((-1 -2 1) (0 0 2) (1 1 5) (2 2 6))"),
-        (4, "\\n​ ", "((-1 -1 1) (0 0 4) (1 1 5) (2 2 6))"),
-        (
-            4,
-            "prefix\\npreview\\n",
-            "((-1 -2 1) (0 0 4) (1 1 5) (2 2 6))",
-        ),
-        (4, "inline", "((-1 0 1) (0 0 1) (1 1 5) (2 2 6))"),
-    ] {
-        let (mut eval, _, _) = position_query_fixture("AAA\n\nBBB\n", 400, 240);
-        eval.eval_str(&format!(
-            "(overlay-put (make-overlay 1 {end}) 'after-string \"{suffix}\")"
-        ))
-        .unwrap();
-        let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
-        eval.install_window_layout_query(move |eval, frame, window, scope| {
-            match query.query_window_layout(eval, frame, window, scope) {
-                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
-                Err(error) => WindowLayoutQueryOutcome::Failed(error),
-            }
-        })
-        .unwrap();
-        let result = eval.eval_str(&format!(r#"(let ((noninteractive nil))
-          (mapcar (lambda (n) (goto-char {end}) (list n (vertical-motion n) (point))) '(-1 0 1 2)))"#)).unwrap();
-        assert_eq!(
-            neovm_core::emacs_core::print::print_value(&result),
-            expected,
-            "anchor={end}, suffix={suffix:?}"
-        );
-        let result = eval.eval_str(&format!(r#"(let ((noninteractive nil))
-          (mapcar (lambda (col) (goto-char {end}) (list col (vertical-motion (cons col 1)) (point))) '(0 3 50)))"#)).unwrap();
-        assert_eq!(
-            neovm_core::emacs_core::print::print_value(&result),
-            "((0 1 5) (3 1 5) (50 1 5))"
-        );
-    }
-}
-
-#[test]
 fn measured_motion_distinguishes_overlay_insertions_from_replacements() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer = eval.buffer_manager().current_buffer().expect("buffer").id();

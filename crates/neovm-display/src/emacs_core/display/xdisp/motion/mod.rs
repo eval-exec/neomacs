@@ -791,7 +791,10 @@ fn vertical_motion_on_rows(
                 if request.origin > accessible.start_lisp() {
                     return RowMotion::NeedsMoreRows;
                 }
-                break;
+                return RowMotion::AccessibleBoundary(MeasuredMotion {
+                    target: request.origin,
+                    moved: 0,
+                });
             };
             target_idx = previous_idx;
         }
