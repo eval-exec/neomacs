@@ -9,6 +9,7 @@ use super::{
 use neovm_core::buffer::{
     Buffer, BufferTextSnapshot, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange,
     overlay::{LiveOverlayView, OverlayRead, OverlaySnapshot},
+    text_props::PropertyNamePresence,
 };
 use neovm_core::emacs_core::eval::VariableView;
 use neovm_core::emacs_core::owned_roots::{OwnedRootRetainer, OwnedRoots, OwnedTextPropertyRoots};
@@ -533,28 +534,36 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
 
     let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
     let mut plists = FxHashMap::default();
-    // Only the span the walk can consume can contribute a category to the
-    // layout. Bounding the text scan turns a whole-buffer walk into a
-    // window-sized one; an unbounded view keeps the old behavior.
-    let end = span
-        .map(|(_, end)| end.min(buffer.total_char_end_pos()))
-        .unwrap_or_else(|| buffer.total_char_end_pos());
-    let mut pos = span
-        .map(|(start, _)| start.min(end))
-        .unwrap_or(CharPos0::ZERO);
-    while pos < end {
-        if let Some(category) = buffer.text_props_get_property_at_char_pos(pos, category_property) {
-            remember(category, obarray, &mut plists);
+    // The syntax index also stops at syntax-table runs. Skip that work
+    // when the text property index proves that no category can contribute.
+    if buffer.text_props_property_name_presence(category_property)
+        != PropertyNamePresence::DefinitelyAbsent
+    {
+        // Only the span the walk can consume can contribute a category to the
+        // layout. Bounding the text scan turns a whole-buffer walk into a
+        // window-sized one; an unbounded view keeps the old behavior.
+        let end = span
+            .map(|(_, end)| end.min(buffer.total_char_end_pos()))
+            .unwrap_or_else(|| buffer.total_char_end_pos());
+        let mut pos = span
+            .map(|(start, _)| start.min(end))
+            .unwrap_or(CharPos0::ZERO);
+        while pos < end {
+            if let Some(category) =
+                buffer.text_props_get_property_at_char_pos(pos, category_property)
+            {
+                remember(category, obarray, &mut plists);
+            }
+            // This indexed run guarantees constant syntax-table AND category
+            // values. A generic single-property walk also reads every unrelated
+            // plist in the gap, exhausting the layout dependency budget in long
+            // histories with only a few category-bearing buttons.
+            let next = buffer.syntax_prop_free_run_end_at_char_pos(pos, end);
+            if next <= pos {
+                break;
+            }
+            pos = next.min(end);
         }
-        // This indexed run guarantees constant syntax-table AND category
-        // values. A generic single-property walk also reads every unrelated
-        // plist in the gap, exhausting the layout dependency budget in long
-        // histories with only a few category-bearing buttons.
-        let next = buffer.syntax_prop_free_run_end_at_char_pos(pos, end);
-        if next <= pos {
-            break;
-        }
-        pos = next.min(end);
     }
 
     if !overlays.may_contain_property(category_property) {
@@ -600,6 +609,47 @@ mod category_capture_tests {
         assert!(
             reads.unchanged(),
             "proven-absent categories must not scan or depend on unrelated face plists"
+        );
+    }
+
+    #[test]
+    fn absent_categories_ignore_dense_syntax_properties() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager_mut().get_mut(id).unwrap();
+        const RUNS: usize = 256;
+        buffer.insert(&"x".repeat(RUNS));
+        for index in 0..RUNS {
+            buffer.text_props_put_property_in_emacs_byte_range(
+                EmacsByteRange::new(EmacsBytePos::new(index), EmacsBytePos::new(index + 1)),
+                Value::symbol("syntax-table"),
+                Value::fixnum(index as i64 + 1),
+            );
+        }
+        let syntax_plists: Vec<_> = (0..RUNS)
+            .map(|index| {
+                buffer
+                    .interval_plist_at_char_pos(CharPos0::new(index))
+                    .unwrap()
+            })
+            .collect();
+        let (categories, reads) = capture(|| {
+            capture_layout_category_symbol_plists(
+                eval.buffer_manager().get(id).unwrap(),
+                eval.obarray(),
+            )
+        });
+        assert!(categories.is_empty());
+        let reads = reads.expect("category capture remains coherent");
+        let observed = syntax_plists
+            .iter()
+            .filter(|plist| reads.contains_owner_for_test(plist.bits()))
+            .count();
+        assert_eq!(observed, 0, "syntax-only property lists observed");
+        syntax_plists[0].cons_cdr().set_car(Value::fixnum(999));
+        assert!(
+            reads.unchanged(),
+            "capturing absent categories must not read unrelated syntax-table plists"
         );
     }
 
