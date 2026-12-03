@@ -411,11 +411,15 @@ if shell_pid == 0:
     signal.signal(signal.SIGTTOU, signal.SIG_IGN)
     signal.signal(signal.SIGTTIN, signal.SIG_IGN)
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    sync_r, sync_w = os.pipe()
     editor_pid = os.fork()
     if editor_pid == 0:
         os.close(ctrl_r)
         os.close(res_w)
+        os.close(sync_w)
         os.setpgid(0, 0)
+        os.read(sync_r, 1)
+        os.close(sync_r)
         os.dup2(slave, 0)
         os.dup2(slave, 1)
         os.dup2(slave, 2)
@@ -425,11 +429,14 @@ if shell_pid == 0:
             signal.signal(sig, signal.SIG_DFL)
         os.execv(argv[0], argv)
         os._exit(127)
+    os.close(sync_r)
     try:
         os.setpgid(editor_pid, editor_pid)
-    except PermissionError:
+    except (ProcessLookupError, PermissionError):
         pass
     os.tcsetpgrp(slave, editor_pid)
+    os.write(sync_w, b"g")
+    os.close(sync_w)
     while True:
         _, status = os.waitpid(editor_pid, os.WUNTRACED)
         if os.WIFSTOPPED(status):
@@ -932,23 +939,36 @@ signal.signal(signal.SIGTTOU, signal.SIG_IGN)
 signal.signal(signal.SIGTTIN, signal.SIG_IGN)
 stopped_path, resume_path = sys.argv[1:3]
 cmd = sys.argv[3:]
+
+def write_atomic(path, text):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+r_fd, w_fd = os.pipe()
 pid = os.fork()
 if pid == 0:
+    os.close(w_fd)
     os.setpgid(0, 0)
+    os.read(r_fd, 1)
+    os.close(r_fd)
     signal.signal(signal.SIGTTOU, signal.SIG_DFL)
     signal.signal(signal.SIGTTIN, signal.SIG_DFL)
     os.execvp(cmd[0], cmd)
+os.close(r_fd)
 try:
     os.setpgid(pid, pid)
-except PermissionError:
+except (ProcessLookupError, PermissionError):
     pass
 os.tcsetpgrp(0, pid)
+os.write(w_fd, b"g")
+os.close(w_fd)
 while True:
     _, st = os.waitpid(pid, os.WUNTRACED)
     if os.WIFSTOPPED(st):
         os.tcsetpgrp(0, os.getpgrp())
-        with open(stopped_path, "w") as f:
-            f.write(str(os.WSTOPSIG(st)))
+        write_atomic(stopped_path, str(os.WSTOPSIG(st)))
         while not os.path.exists(resume_path):
             time.sleep(0.01)
         os.tcsetpgrp(0, pid)
@@ -1200,11 +1220,15 @@ if shell_pid == 0:
     signal.signal(signal.SIGTTOU, signal.SIG_IGN)
     signal.signal(signal.SIGTTIN, signal.SIG_IGN)
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
+    sync_r, sync_w = os.pipe()
     editor_pid = os.fork()
     if editor_pid == 0:
         os.close(ctrl_r)
         os.close(res_w)
+        os.close(sync_w)
         os.setpgid(0, 0)
+        os.read(sync_r, 1)
+        os.close(sync_r)
         os.dup2(slave, 0)
         os.dup2(slave, 1)
         os.dup2(slave, 2)
@@ -1214,11 +1238,14 @@ if shell_pid == 0:
             signal.signal(sig, signal.SIG_DFL)
         os.execv(argv[0], argv)
         os._exit(127)
+    os.close(sync_r)
     try:
         os.setpgid(editor_pid, editor_pid)
-    except PermissionError:
+    except (ProcessLookupError, PermissionError):
         pass
     os.tcsetpgrp(slave, editor_pid)
+    os.write(sync_w, b"g")
+    os.close(sync_w)
     while True:
         _, status = os.waitpid(editor_pid, os.WUNTRACED)
         if os.WIFSTOPPED(status):

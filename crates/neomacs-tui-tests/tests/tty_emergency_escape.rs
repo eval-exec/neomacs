@@ -22,23 +22,46 @@ signal.signal(signal.SIGTTOU, signal.SIG_IGN)
 signal.signal(signal.SIGTTIN, signal.SIG_IGN)
 stopped_path, resume_path, status_path, disable_core = sys.argv[1:5]
 cmd = sys.argv[5:]
+
+def write_atomic(path, text):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+# Synchronize process-group creation and tcsetpgrp BEFORE the child restores
+# SIGTTOU/SIGTTIN and calls execvp. Without this barrier:
+# 1. If the child reaches execvp before the parent calls setpgid(pid, pid),
+#    POSIX fails the parent's setpgid with EACCES, crashing this helper and
+#    orphaning the editor's process group (so POSIX discards SIGTSTP).
+# 2. If the child execs before tcsetpgrp(0, pid), the editor's initial TTY
+#    access stops it with SIGTTOU before the probe enters inhibit-quit.
+r_fd, w_fd = os.pipe()
 pid = os.fork()
 if pid == 0:
+    os.close(w_fd)
     os.setpgid(0, 0)
+    os.read(r_fd, 1)
+    os.close(r_fd)
     signal.signal(signal.SIGTTOU, signal.SIG_DFL)
     signal.signal(signal.SIGTTIN, signal.SIG_DFL)
     if disable_core == "1":
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.execvp(cmd[0], cmd)
-os.setpgid(pid, pid)
+os.close(r_fd)
+try:
+    os.setpgid(pid, pid)
+except (ProcessLookupError, PermissionError):
+    pass
 os.tcsetpgrp(0, pid)
+os.write(w_fd, b"g")
+os.close(w_fd)
 while True:
     _, st = os.waitpid(pid, os.WUNTRACED)
     if os.WIFSTOPPED(st):
         sig = os.WSTOPSIG(st)
         os.tcsetpgrp(0, os.getpgrp())
-        with open(stopped_path, "w") as f:
-            f.write(str(sig))
+        write_atomic(stopped_path, str(sig))
         while not os.path.exists(resume_path):
             time.sleep(0.01)
         os.tcsetpgrp(0, pid)
@@ -50,8 +73,7 @@ while True:
         out = f"exit:{os.WEXITSTATUS(st)}"
     else:
         out = f"other:{st}"
-    with open(status_path, "w") as f:
-        f.write(out)
+    write_atomic(status_path, out)
     sys.exit(0)
 "#;
 
@@ -367,7 +389,9 @@ fn run_abort_case(program: &Path, name: &str) -> AbortObservation {
     );
     assert!(
         wait_for_file(&ready, &mut session, Duration::from_secs(30)),
-        "{name} did not enter inhibit-quit loop"
+        "{name} did not enter inhibit-quit loop\nscreen:\n{}\nraw:\n{}",
+        session.text_grid().join("\n"),
+        String::from_utf8_lossy(session.recent_output()),
     );
     // Emacs lock files are symlinks whose target does not exist on disk; use
     // symlink_metadata rather than Path::exists.
@@ -549,7 +573,9 @@ fn run_mode_strings_case(program: &Path, name: &str) -> ModeStringsObservation {
     );
     assert!(
         wait_for_file(&ready, &mut session, Duration::from_secs(30)),
-        "{name} did not enter inhibit-quit loop"
+        "{name} did not enter inhibit-quit loop\nscreen:\n{}\nraw:\n{}",
+        session.text_grid().join("\n"),
+        String::from_utf8_lossy(session.recent_output()),
     );
 
     session.clear_recent_output();
@@ -563,7 +589,9 @@ fn run_mode_strings_case(program: &Path, name: &str) -> ModeStringsObservation {
     session.send(b"\x07");
     assert!(
         wait_for_file(&stopped, &mut session, Duration::from_secs(10)),
-        "{name} did not stop with SIGTSTP on 2nd C-g"
+        "{name} did not stop with SIGTSTP on 2nd C-g\nscreen:\n{}\nraw:\n{}",
+        session.text_grid().join("\n"),
+        String::from_utf8_lossy(session.recent_output()),
     );
     let stop_signal: i32 = std::fs::read_to_string(&stopped)
         .expect("read stop signal")
