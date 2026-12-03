@@ -81,15 +81,28 @@ cargo nextest run -p neomacs-tui-tests --release --no-fail-fast
 The TUI harness uses `target/release/neomacs` by default, regardless of the
 Cargo test profile. Set `NEOMACS_TUI_NEOMACS_BIN` to use a different binary.
 
-The GNU side of every pair comparison is whichever `emacs` is first on `PATH`,
-and it must be the parity reference pinned in `parity-reference.toml`
-(Emacs 31.0.90, the revision the Lisp tree is synced to). Newer releases
-change what the shared Lisp renders: Emacs 31.0.91 and 31.1 dropped the
-`min-width` padding from `mode-line-position`, so against them almost every
-TUI pair test fails on the mode-line row. CI compiles that exact commit in
-`.github/actions/setup-gnu-emacs`; locally, build the `emacs-31.0.90` tag
-without native compilation and put its `bin` first on `PATH` for the TUI
-and GUI suites.
+GUI and TUI comparisons resolve GNU only from `NEOVM_FORCE_ORACLE_PATH`.
+Build the source pinned in `parity-reference.toml` (GNU Emacs 31.1) with the
+repository's recipe, then check its installed source commit, host profile,
+features and preloaded Lisp:
+
+```bash
+mirror_commit=$(awk -F'"' '/^mirror_commit = / { print $2 }' parity-reference.toml)
+emacs_version=$(awk -F'"' '/^emacs_version = / { print $2 }' parity-reference.toml)
+prefix="$PWD/tmp/gnu-emacs-oracle"
+scripts/ci/build-gnu-oracle.sh "$mirror_commit" "$prefix"
+scripts/ci/check-gnu-oracle.sh "$prefix/bin/emacs" "$emacs_version" \
+  "$prefix/share/gnu-emacs-oracle/build-manifest" "$mirror_commit"
+export NEOVM_FORCE_ORACLE_PATH="$prefix/bin/emacs"
+```
+
+Without that explicit checked path, rows that execute GNU fail with
+`NEOVM_FORCE_ORACLE_PATH must name a nonempty filesystem path; PATH is not searched`.
+The legacy GUI executable variables and `NEOMACS_PARITY_REFERENCE=none` cannot
+substitute an unchecked editor. Snapshot-aware rows and pure unit tests need
+no GNU binary; a row that always compares two running editors still requires
+GNU even when `NEOVM_ORACLE_MODE=snapshot`. Use `NEOVM_ORACLE_MODE=verify` or
+`live` when checking observable GNU behavior, as described in `AGENTS.md`.
 
 Set `NEOMACS_TUI_RECORD=on` to write an asciicast v3 recording for every
 `TuiSession`. Recording is disabled by default. Core parity tests are grouped

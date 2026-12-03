@@ -61,8 +61,7 @@ fn vanilla_menu_and_resize_preserve_glyph_pixels_like_gnu() {
     fs::create_dir_all(&artifacts).unwrap();
     let display = neomacs_infra::display::start_local_xvfb_with_size(&artifacts, 1280, 800)
         .expect("isolated GNU Xvfb display");
-    let gnu = std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-        .expect("set NEOVM_FORCE_ORACLE_PATH to the checked GNU GUI oracle");
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let mut editor = OwnedChild(
         Command::new(gnu)
             .args(["-Q", "-l"])

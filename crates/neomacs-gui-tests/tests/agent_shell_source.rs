@@ -56,10 +56,7 @@ with tarfile.open(sys.argv[1], 'r:gz') as archive:
 #[test]
 fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let gnu = fs::canonicalize(PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("set GNU executable"),
-    ))
-    .unwrap();
+    let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path()).unwrap();
     let neo = PathBuf::from(std::env::var_os("NEOMACS_GUI_TEST_BINARY").unwrap());
     // This reproduced package/oracle pair uses owned X11 sessions. Native
     // Wayland and the reporter's macOS/Doom setup need their own receipts.

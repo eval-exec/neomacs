@@ -237,10 +237,7 @@ fn gif_disposal_and_transparency_match_gnu_gif_load() {
     // 1. GNU Emacs oracle run: requires the attested oracle path explicitly
     //    (never fall back to an unattested `emacs` on PATH) and captures both
     //    Elisp state and `x-export-frames` PNG.
-    let gnu_program = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the checked GNU GUI oracle"),
-    );
+    let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

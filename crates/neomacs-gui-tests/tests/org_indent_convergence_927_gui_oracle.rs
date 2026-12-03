@@ -30,10 +30,8 @@ use std::{
 #[test]
 fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let gnu = fs::canonicalize(PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("set pinned GNU executable"),
-    ))
-    .expect("GNU executable");
+    let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path())
+        .expect("GNU executable");
     let neo = PathBuf::from(
         std::env::var_os("NEOMACS_GUI_TEST_BINARY").expect("set already-built Neo executable"),
     );

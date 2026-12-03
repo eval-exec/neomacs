@@ -29,9 +29,7 @@ const DRAG_Y: &str = "30";
 const DRAG_XS: [&str; 6] = ["100", "180", "260", "340", "420", "500"];
 
 fn gnu_binary() -> PathBuf {
-    std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("emacs"))
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {

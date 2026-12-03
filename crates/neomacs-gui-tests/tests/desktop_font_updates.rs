@@ -405,9 +405,7 @@ fn run_live_font(
         .start_session(&artifacts)
         .unwrap();
     let binary = match backend {
-        GuiBackend::LinuxX11 => std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("emacs")),
+        GuiBackend::LinuxX11 => neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
         GuiBackend::LinuxWayland => std::env::var_os("NEOMACS_GUI_TEST_BINARY")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("target/release/neomacs")),

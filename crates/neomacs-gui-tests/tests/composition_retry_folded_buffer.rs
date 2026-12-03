@@ -63,9 +63,7 @@ const FIXTURE: &str = r#";;; Issue #830 folded automatic-composition coverage re
 #[test]
 fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let forced = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("set NEOVM_FORCE_ORACLE_PATH"),
-    );
+    let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),

@@ -18,10 +18,7 @@ fn window_end_fontification_message_matches_gnu() {
     let root = neomacs_infra::workspace_root();
     let artifacts = root.join(format!("tmp/mini-query-geometry-{}", std::process::id()));
     fs::create_dir_all(&artifacts).expect("create paired mini-query artifacts");
-    let gnu = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the checked GNU GUI oracle"),
-    );
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let prefix = gnu
         .parent()
         .and_then(|bin| bin.parent())

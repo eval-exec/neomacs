@@ -78,10 +78,7 @@ fn failed_image_display_geometry_and_hollow_box_match_gnu() {
         root.join("crates/neomacs-gui-tests/fixtures/failed-image-display-oracle/init.el");
 
     // 1. Attested GNU Emacs 31.1 oracle run (NEOVM_FORCE_ORACLE_PATH required).
-    let gnu_program = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the checked GNU GUI oracle"),
-    );
+    let gnu_program = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu"))
         .unwrap();

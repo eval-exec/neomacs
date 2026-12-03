@@ -65,10 +65,7 @@ fn compare(case: &str) {
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("image APIs require an X11 display");
-    let gnu = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the checked GNU GUI oracle"),
-    );
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release/neomacs"));

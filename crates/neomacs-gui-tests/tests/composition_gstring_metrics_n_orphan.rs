@@ -30,10 +30,7 @@ const SCENARIO: &str = "composition-gstring-metrics-n-orphan";
 const RESULT_ENV: &str = "NEOMACS_N_ORPHAN_ORACLE_RESULT";
 
 fn gnu_binary() -> PathBuf {
-    std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-        .or_else(|| std::env::var_os("NEOMACS_GUI_TEST_GNU_EMACS"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("emacs"))
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {

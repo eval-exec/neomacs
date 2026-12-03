@@ -36,9 +36,7 @@ fn category_word_wrap_and_kinsoku_match_live_gnu() {
         .unwrap();
     let gnu_state = artifacts.join("gnu-state.json");
     let mut command = CommandSpec {
-        program: std::env::var_os("NEOMACS_GNU_EMACS_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "emacs".into()),
+        program: neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
         args: vec!["-Q".into(), "--load".into(), fixture.display().to_string()],
         env: vec![
             ("GDK_BACKEND".into(), "x11".into()),

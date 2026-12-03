@@ -16,7 +16,7 @@ use std::{
 #[test]
 fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let gnu = PathBuf::from(std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap());
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "attested GNU oracle required");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());
@@ -202,7 +202,7 @@ fn run_editor(plan: GuiTestPlan) -> Value {
 #[test]
 fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let gnu = PathBuf::from(std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap());
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "attested GNU oracle required");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());

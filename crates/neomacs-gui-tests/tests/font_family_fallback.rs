@@ -28,10 +28,7 @@ const PHASES: &[&str] = &[
 #[test]
 fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let gnu = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the pinned GNU GUI executable"),
-    );
+    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU oracle");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());

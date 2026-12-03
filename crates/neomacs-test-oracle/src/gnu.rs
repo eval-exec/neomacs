@@ -1,85 +1,199 @@
-//! The one GNU Emacs oracle resolver for every Rust test.
+//! The checked GNU Emacs resolver shared by live oracle comparisons.
 //!
-//! Resolution has exactly two inputs:
+//! `NEOVM_FORCE_ORACLE_PATH` is the only executable input. The resolver never
+//! searches PATH and never accepts the unattested opt-out. It checks the release
+//! and dump, the installed recipe manifest through `check-gnu-oracle.sh`, and
+//! the preloaded Lisp doc-slot shape. Historical executable hashes identify a
+//! previous build, so a same-source rebuild is not rejected for changing them.
 //!
-//! 1. `NEOVM_FORCE_ORACLE_PATH`, when set, names the executable.
-//! 2. Otherwise the editor `emacs` on `PATH` is used.
-//!
-//! Either way the executable is attested against the checked-in
-//! `parity-reference.toml` by [`neomacs_parity_reference::attest`] — the same
-//! identity check the oracle harness runs — so holding a [`GnuOracle`] proves
-//! the test is about to compare against the pinned release, not merely against
-//! *an* Emacs.
-//!
-//! Resolution failure PANICS with the env var, the pinned identity, and the
-//! one-recipe build script in the message.  There is deliberately no way to
-//! get a value that means "probably fine" and no way to skip: a test that
-//! needs GNU either runs against the pinned reference or fails loudly.  A
-//! green run that silently measured nothing is the failure this module exists
-//! to prevent.
+//! [`gnu_oracle`] always requires GNU, including when a GUI or TUI comparison
+//! runs under the default snapshot mode. Only [`try_gnu_oracle_for_mode`] lets
+//! an explicitly snapshot-aware caller avoid resolving an executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use neomacs_parity_reference::{
-    AttestationDepth, AttestationError, ReferenceUse, load_manifest, manifest_path,
-};
+use neomacs_parity_reference::{AttestationDepth, ReferenceUse, load_manifest, manifest_path};
+use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile};
 
-/// Environment variable that names the GNU executable directly.
+#[cfg(test)]
+#[path = "gnu_tests.rs"]
+mod tests;
+
+/// The explicit filesystem path of the GNU executable to check.
 pub const ENV_OVERRIDE: &str = "NEOVM_FORCE_ORACLE_PATH";
 
-/// The one recipe that builds an oracle the pin accepts.
+/// The one recipe that builds the reference oracle.
 pub const BUILD_SCRIPT: &str = "scripts/ci/build-gnu-oracle.sh";
+const CHECK_SCRIPT: &str = "scripts/ci/check-gnu-oracle.sh";
+// The data-manifest override must never select executable checker code. Embed
+// the same recipe checker CI uses; this also survives nextest archive remaps.
+const RECIPE_CHECKER: &str = include_str!("../../../scripts/ci/check-gnu-oracle.sh");
 
-/// An executable that attested as the pinned GNU Emacs release.
-///
-/// The only constructor is [`gnu_oracle`] / its fallible form, so holding this
-/// value is itself the proof that the identity check ran and passed.
-#[derive(Debug)]
-pub struct GnuOracle {
-    reference: ReferenceUse,
+/// Whether a comparison uses checked-in expectations or executes GNU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OracleMode {
+    Snapshot,
+    Verify,
+    Refresh,
+    Live,
 }
 
-impl GnuOracle {
-    /// The attested executable, canonicalized when the pin was checked.
-    pub fn executable(&self) -> &Path {
-        self.reference.executable()
+impl OracleMode {
+    /// Read the mode using the existing batch oracle aliases and default.
+    pub fn from_env() -> Result<Self, String> {
+        let mode = match std::env::var("NEOVM_ORACLE_MODE") {
+            Ok(mode) => mode,
+            Err(std::env::VarError::NotPresent) => "snapshot".to_owned(),
+            Err(error) => return Err(format!("invalid NEOVM_ORACLE_MODE: {error}")),
+        };
+        Self::parse(&mode)
     }
 
-    /// The attested executable as an owned path for callers that move it into
-    /// a `Command`.
-    pub fn executable_path(&self) -> PathBuf {
-        self.reference.executable().to_path_buf()
-    }
-
-    /// The full reference, including the recorded manifest.
-    pub fn reference(&self) -> &ReferenceUse {
-        &self.reference
-    }
-
-    /// Whether the identity check actually ran (false only for the explicit
-    /// `NEOMACS_PARITY_REFERENCE=none` operator opt-out).
-    pub fn is_attested(&self) -> bool {
-        self.reference.is_attested()
-    }
-
-    /// The one-line identity a test's numbers can be reported with.
-    pub fn stamp(&self) -> String {
-        self.reference.stamp()
-    }
-
-    fn try_resolve() -> Result<Self, String> {
-        let requested = std::env::var_os(ENV_OVERRIDE).map(PathBuf::from);
-        let executable = requested.clone().unwrap_or_else(|| PathBuf::from("emacs"));
-        match neomacs_parity_reference::attest(&executable, AttestationDepth::Fingerprint) {
-            Ok(reference) => Ok(Self { reference }),
-            Err(error) => Err(failure_message(requested.as_deref(), &executable, &error)),
+    fn parse(mode: &str) -> Result<Self, String> {
+        match mode.to_ascii_lowercase().as_str() {
+            "snapshot" | "snap" | "expected" => Ok(Self::Snapshot),
+            "verify" => Ok(Self::Verify),
+            "refresh" | "bless" | "update" => Ok(Self::Refresh),
+            "live" => Ok(Self::Live),
+            _ => Err(format!(
+                "unknown NEOVM_ORACLE_MODE={mode:?}; expected snapshot, verify, refresh, or live"
+            )),
         }
     }
 }
 
-/// Fallible version of [`gnu_oracle`]: resolves the pinned GNU Emacs once per
-/// process and returns the diagnostic error instead of panicking.
+/// A GNU executable whose source recipe and preloaded Lisp tree were checked.
+#[derive(Debug)]
+pub struct GnuOracle {
+    reference: ReferenceUse,
+    recipe_check_output: String,
+}
+
+impl GnuOracle {
+    /// The canonical path of the checked executable.
+    pub fn executable(&self) -> &Path {
+        self.reference.executable()
+    }
+
+    /// The checked executable as an owned path for spawned comparisons.
+    pub fn executable_path(&self) -> PathBuf {
+        self.executable().to_path_buf()
+    }
+
+    /// The release/dump reference, retained for existing batch adapters.
+    pub fn reference(&self) -> &ReferenceUse {
+        &self.reference
+    }
+
+    /// A successfully constructed oracle is always attested.
+    pub fn is_attested(&self) -> bool {
+        self.reference.is_attested()
+    }
+
+    /// The recipe check's profile, feature and artifact evidence.
+    pub fn recipe_check_output(&self) -> &str {
+        &self.recipe_check_output
+    }
+
+    /// The checked identity for a comparison's log header.
+    pub fn stamp(&self) -> String {
+        format!(
+            "{} recipe=checked doc-tree=lazy-doc-ref",
+            self.reference.stamp()
+        )
+    }
+
+    fn try_resolve() -> Result<Self, String> {
+        Self::try_resolve_with_checker(RECIPE_CHECKER)
+    }
+
+    // Only tests pass a different checker explicitly. No environment variable
+    // or manifest value can replace the production checker's implementation.
+    fn try_resolve_with_checker(checker: &str) -> Result<Self, String> {
+        if std::env::var_os(neomacs_parity_reference::OPT_OUT_VAR).is_some() {
+            return Err(refusal(format!(
+                "{} must be unset: an UNATTESTED opt-out cannot supply a checked oracle",
+                neomacs_parity_reference::OPT_OUT_VAR
+            )));
+        }
+        let requested = std::env::var_os(ENV_OVERRIDE)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| {
+                refusal(format!(
+                    "{ENV_OVERRIDE} must name a nonempty filesystem path; PATH is not searched"
+                ))
+            })?;
+        // Canonicalize before the lower-level attestor, which also serves
+        // unrelated callers and permits bare command names on PATH.
+        let executable = std::fs::canonicalize(PathBuf::from(&requested)).map_err(|error| {
+            refusal(format!(
+                "{ENV_OVERRIDE}={requested:?} cannot be resolved as a filesystem path: {error}"
+            ))
+        })?;
+        let reference =
+            neomacs_parity_reference::attest(&executable, AttestationDepth::Fingerprint)
+                .map_err(|error| refusal(error.to_string()))?;
+        if !reference.is_attested() {
+            return Err(refusal("the lower-level reference is UNATTESTED"));
+        }
+        let pin = load_manifest().map_err(|error| refusal(error.to_string()))?;
+        let root = manifest_path()
+            .parent()
+            .and_then(|path| std::fs::canonicalize(path).ok())
+            .ok_or_else(|| refusal("cannot locate the workspace beside parity-reference.toml"))?;
+        let prefix = executable.parent().and_then(Path::parent).ok_or_else(|| {
+            refusal(format!(
+                "{} has no installation prefix",
+                executable.display()
+            ))
+        })?;
+        let installed_manifest = prefix.join("share/gnu-emacs-oracle/build-manifest");
+        let directory = neomacs_test_env::bounded_temp_dir("gnu-oracle-probe-")
+            .map_err(|error| refusal(format!("create oracle probe directory: {error}")))?;
+        let home = directory.path().join("home");
+        let temporary = directory.path().join("tmp");
+        for path in [&home, &temporary] {
+            std::fs::create_dir_all(path).map_err(|error| {
+                refusal(format!(
+                    "create oracle probe directory {}: {error}",
+                    path.display()
+                ))
+            })?;
+        }
+        // Preserve the TUI identity probe's canonical environment when moving
+        // it here: account, locale and EMACSLOADPATH cannot alter the probe.
+        let environment = CanonicalEnvironment::new(CanonicalProfile::Tui, home, temporary, &root)
+            .map_err(|error| refusal(format!("canonical oracle probe environment: {error}")))?;
+        let check = environment
+            .command("bash")
+            .args(["-c", checker, CHECK_SCRIPT])
+            .arg(&executable)
+            .arg(&pin.emacs_version)
+            .arg(&installed_manifest)
+            .arg(&pin.mirror_commit)
+            .output()
+            .map_err(|error| refusal(format!("run {CHECK_SCRIPT}: {error}")))?;
+        let recipe_check_output = String::from_utf8_lossy(&check.stdout).into_owned();
+        if !check.status.success() {
+            return Err(refusal(format!(
+                "{CHECK_SCRIPT} refused {} with installed manifest {} (status {}):\n{}\n{}",
+                executable.display(),
+                installed_manifest.display(),
+                check.status,
+                recipe_check_output,
+                String::from_utf8_lossy(&check.stderr)
+            )));
+        }
+        check_canonical_doc_tree(&environment, &executable, &pin.emacs_version)?;
+        Ok(Self {
+            reference,
+            recipe_check_output,
+        })
+    }
+}
+
+/// Resolve once per process, returning a diagnostic instead of panicking.
 pub fn try_gnu_oracle() -> Result<&'static GnuOracle, &'static str> {
     static ORACLE: OnceLock<Result<GnuOracle, String>> = OnceLock::new();
     ORACLE
@@ -88,50 +202,87 @@ pub fn try_gnu_oracle() -> Result<&'static GnuOracle, &'static str> {
         .map_err(String::as_str)
 }
 
-/// Resolve the pinned GNU Emacs once per process, failing loudly.
+/// Resolve a live GNU comparison, regardless of `NEOVM_ORACLE_MODE`.
 ///
-/// Attestation runs the candidate once (`--batch --quick`) and reads the dump
-/// header, so the result is cached.  Nextest gives each test its own process;
-/// a libtest process reuses one attestation for its whole test set.
+/// Missing explicit paths and failed checks panic; a comparison must not skip.
 pub fn gnu_oracle() -> &'static GnuOracle {
     match try_gnu_oracle() {
         Ok(oracle) => oracle,
-        // Panic on every call, not just the first: a test runner that catches
-        // one test's panic must still fail the next test that needs GNU.
         Err(message) => panic!("{message}"),
     }
 }
 
-fn failure_message(
-    requested: Option<&Path>,
-    executable: &Path,
-    error: &AttestationError,
-) -> String {
-    let manifest = match load_manifest() {
-        Ok(manifest) => format!(
-            "{} (GNU {}, mirror commit {})",
-            manifest_path().display(),
-            manifest.emacs_version,
-            manifest.mirror_commit
-        ),
-        Err(error) => format!("{} (unreadable: {error})", manifest_path().display()),
-    };
-    let request = match requested {
-        Some(path) => format!("{ENV_OVERRIDE}={}", path.display()),
-        None => format!(
-            "{ENV_OVERRIDE} is not set, so the editor `{}` on PATH was attested",
-            executable.display()
-        ),
-    };
+/// Snapshot callers need no GNU executable, manifest or running process.
+/// Every mode that actually executes GNU uses the same strict resolver.
+pub fn try_gnu_oracle_for_mode(
+    mode: OracleMode,
+) -> Result<Option<&'static GnuOracle>, &'static str> {
+    match mode {
+        OracleMode::Snapshot => Ok(None),
+        OracleMode::Verify | OracleMode::Refresh | OracleMode::Live => try_gnu_oracle().map(Some),
+    }
+}
+
+const DOC_SLOT_PROBE: &str = "(progn \
+     (princ emacs-version) \
+     (princ \" \") \
+     (let ((f (and (fboundp 'file-remote-p) (symbol-function 'file-remote-p)))) \
+       (princ (cond ((not (byte-code-function-p f)) \"non-bytecode\") \
+                    ((< (length f) 5) \"short-bytecode\") \
+                    ((stringp (aref f 4)) \"inline-docstring\") \
+                    ((and (consp (aref f 4)) \
+                          (stringp (car (aref f 4))) \
+                          (integerp (cdr (aref f 4)))) \
+                     (if (equal (file-name-nondirectory (car (aref f 4))) \
+                                \"files.elc\") \
+                         \"lazy-doc-ref\" \
+                       \"lazy-doc-ref-other\")) \
+                    (t \"unknown-doc-slot\")))))";
+
+fn check_canonical_doc_tree(
+    environment: &CanonicalEnvironment,
+    program: &Path,
+    pinned_version: &str,
+) -> Result<(), String> {
+    let output = environment
+        .command(program)
+        .args(["--batch", "--quick", "--eval", DOC_SLOT_PROBE])
+        .output()
+        .map_err(|error| {
+            refusal(format!(
+                "{} could not run the canonical doc-slot probe: {error}",
+                program.display()
+            ))
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        return Err(refusal(format!(
+            "{} failed the canonical doc-slot probe (status {}):\n{}\n{}",
+            program.display(),
+            output.status,
+            stdout,
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    check_doc_identity(program, pinned_version, &stdout)
+}
+
+fn check_doc_identity(program: &Path, pinned_version: &str, probe: &str) -> Result<(), String> {
+    let tokens: Vec<_> = probe.split_whitespace().collect();
+    match tokens.as_slice() {
+        [version, "lazy-doc-ref"] if *version == pinned_version => Ok(()),
+        _ => Err(refusal(format!(
+            "{} has non-canonical preloaded Lisp: doc-slot probe returned {probe:?}; expected \"{pinned_version} lazy-doc-ref\" (file-remote-p's lazy files.elc doc reference)",
+            program.display()
+        ))),
+    }
+}
+
+fn refusal(detail: impl std::fmt::Display) -> String {
     format!(
-        "no GNU Emacs oracle could be resolved, and a test that needs GNU must not \
-         skip or compare against an unpinned editor.\n\
-         \x20 request: {request}\n\
-         \x20 pinned reference: {manifest}\n\
-         \x20 attestation error: {error}\n\
-         Build the canonical oracle with the one recipe:\n\
-         \x20   {BUILD_SCRIPT} <mirror_commit> <prefix>\n\
-         then set {ENV_OVERRIDE}=<prefix>/bin/emacs (or put that bin directory \
-         first on PATH)."
+        "no checked GNU Emacs oracle could be resolved: {detail}.\n\
+         Comparisons require {ENV_OVERRIDE}=<prefix>/bin/emacs; an unattested editor cannot substitute.\n\
+         Build the pinned oracle with {BUILD_SCRIPT} <mirror_commit> <prefix>, \
+         then check it with {CHECK_SCRIPT}."
     )
 }

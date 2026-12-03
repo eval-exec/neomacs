@@ -24,7 +24,7 @@
 //! nil / left-to-right / right-to-left / reordering-off, attested on the
 //! pinned GUI oracle.
 //!
-//! Prerequisites: GNU GUI Emacs 31.1 (`NEOMACS_GNU_GUI_BINARY`), Xvfb and
+//! Prerequisites: GNU GUI Emacs 31.1 (`NEOVM_FORCE_ORACLE_PATH`), Xvfb and
 //! ImageMagick `import`, as for the native-menu GUI suites.
 
 use std::path::{Path, PathBuf};
@@ -36,9 +36,7 @@ use std::process::Command;
 const FIXTURE: &str = "crates/neomacs-gui-tests/fixtures/bidi-paragraph-direction-785-r2-gui.el";
 
 fn gnu_binary() -> PathBuf {
-    std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("emacs"))
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {

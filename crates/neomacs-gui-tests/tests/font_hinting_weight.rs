@@ -126,9 +126,7 @@ fn fira_code_semi_light_ink_matches_attested_gnu_on_x11() {
 
 fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let forced = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("set NEOVM_FORCE_ORACLE_PATH"),
-    );
+    let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "attested oracle required");
     assert_eq!(fs::canonicalize(&forced).unwrap(), oracle.executable_path());

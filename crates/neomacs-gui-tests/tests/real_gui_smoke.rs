@@ -931,9 +931,7 @@ fn neomacs_binary(workspace_root: &std::path::Path) -> PathBuf {
 }
 
 fn gnu_emacs_binary() -> PathBuf {
-    std::env::var_os("NEOMACS_GUI_TEST_GNU_EMACS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("emacs"))
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 fn gnu_font_oracle_command(

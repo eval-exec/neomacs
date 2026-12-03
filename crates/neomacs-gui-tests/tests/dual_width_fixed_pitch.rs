@@ -33,9 +33,7 @@ fn fixed_pitch_cjk_layout_and_measurement_match_gnu() {
         .unwrap();
     let gnu_state = control.join("gnu-state.json");
     let mut gnu_command = CommandSpec {
-        program: std::env::var_os("NEOMACS_GNU_EMACS_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "emacs".into()),
+        program: neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
         args: vec![
             "-Q".into(),
             "--xrm".into(),

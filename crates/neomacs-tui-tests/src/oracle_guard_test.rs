@@ -1,11 +1,11 @@
-//! Fail-closed regression guard enforcing that `crates/neomacs-tui-tests` never
-//! spawns GNU Emacs via a bare `"emacs"` PATH lookup or the unattested
-//! `NEOMACS_GNU_EMACS_BINARY` environment variable (#845).
+//! Fail-closed regression guard enforcing that the GUI and TUI suites never
+//! spawn GNU Emacs via a bare `"emacs"` PATH lookup or legacy environment
+//! variables (#845).
 //!
-//! Every GNU Emacs invocation in `crates/neomacs-tui-tests` must resolve
-//! through [`crate::oracle::gnu_oracle_program`] (directly or via
-//! [`crate::TuiSession::gnu_emacs*`]). This guard scans every `.rs` file under
-//! `crates/neomacs-tui-tests/` with a fail-closed Rust string-literal lexer so
+//! Every GNU Emacs invocation in either suite must resolve through
+//! [`neomacs_test_oracle::gnu`], including the TUI wrapper and package install
+//! drivers. This guard scans every `.rs` file under both crates with a
+//! fail-closed Rust string-literal lexer so
 //! bypasses via renamed imports, helper functions, `const`s, `macro_rules!`,
 //! raw strings, escape sequences, `concat!`, or out-of-tree `#[path]` modules
 //! are caught regardless of AST nesting.
@@ -17,11 +17,31 @@ const SELF_RELATIVE_PATH: &str = "crates/neomacs-tui-tests/src/oracle_guard_test
 const FORBIDDEN_LITERALS: &[(&str, &str)] = &[
     (
         "emacs",
-        "bare \"emacs\" literal bypasses oracle::gnu_oracle_program() attestation",
+        "bare \"emacs\" literal bypasses the shared GNU oracle resolver",
     ),
     (
         "NEOMACS_GNU_EMACS_BINARY",
-        "legacy unattested env var bypasses oracle::gnu_oracle_program() attestation",
+        "legacy unattested env var bypasses the shared GNU oracle resolver",
+    ),
+    (
+        "NEOMACS_GNU_GUI_BINARY",
+        "legacy GUI env var bypasses the shared GNU oracle resolver",
+    ),
+    (
+        "NEOMACS_GUI_TEST_GNU_EMACS",
+        "legacy GUI capability/env var bypasses the shared GNU oracle resolver",
+    ),
+    (
+        "NEOMACS_GUI_STARTUP_ORACLE_BINARY",
+        "optional startup env var bypasses mode-aware GNU oracle resolution",
+    ),
+    (
+        "NEOMACS_PACKAGES_GNU",
+        "package install env var bypasses the attested GNU install driver",
+    ),
+    (
+        "NEOVM_FORCE_ORACLE_PATH",
+        "tests must use the shared GNU oracle resolver rather than read its executable input directly",
     ),
 ];
 
@@ -451,6 +471,25 @@ fn check_forbidden_literal(
             });
         }
     }
+    // A fixed executable path bypasses the resolver just as a PATH lookup
+    // does. Keep directory paths explicit: a trailing separator cannot name
+    // an executable, and remains valid for XDG configuration directories.
+    let directory = value.ends_with(['/', '\\']);
+    let path_like = value.starts_with('/')
+        || value.starts_with("./")
+        || value.starts_with("../")
+        || (value.contains(['/', '\\']) && !value.chars().any(char::is_whitespace));
+    let basename = value.rsplit(['/', '\\']).next().unwrap_or(value);
+    if !directory
+        && path_like
+        && (basename.eq_ignore_ascii_case("emacs") || basename.eq_ignore_ascii_case("emacs.exe"))
+    {
+        findings.push(Finding {
+            relative_path: relative_path.to_owned(),
+            line,
+            reason: "fixed GNU executable path bypasses the shared GNU oracle resolver".to_owned(),
+        });
+    }
 }
 
 fn scan_source(
@@ -485,6 +524,39 @@ fn scan_source(
         match &tokens[idx].kind {
             TokenKind::StringLit(value) => {
                 check_forbidden_literal(relative_path, tokens[idx].line, value, &mut findings);
+            }
+            TokenKind::Ident(ident)
+                if ident == "require"
+                    && idx >= 1
+                    && tokens[idx - 1].kind == TokenKind::Punct('.')
+                    && tokens
+                        .get(idx + 1)
+                        .is_some_and(|token| token.kind == TokenKind::Punct('(')) =>
+            {
+                let mut depth = 1usize;
+                let mut cursor = idx + 2;
+                while cursor < tokens.len() && depth > 0 {
+                    match &tokens[cursor].kind {
+                        TokenKind::Punct('(') => depth += 1,
+                        TokenKind::Punct(')') => depth -= 1,
+                        TokenKind::Ident(name) if name == "GnuOracle" => {
+                            findings.push(Finding {
+                                relative_path: relative_path.to_owned(),
+                                line: tokens[idx].line,
+                                reason: "a checked live comparator must not be hidden by the snapshot GNU capability gate".to_owned(),
+                            });
+                        }
+                        _ => {}
+                    }
+                    cursor += 1;
+                }
+            }
+            TokenKind::Ident(ident) if ident == "PathGnuDriver" => {
+                findings.push(Finding {
+                    relative_path: relative_path.to_owned(),
+                    line: tokens[idx].line,
+                    reason: "PathGnuDriver resolves an unattested package-install binary; use the attested EmacsRuntime GNU driver".to_owned(),
+                });
             }
             // Catch `concat!("em", "acs")` and similar literal concatenation.
             TokenKind::Ident(ident)
@@ -593,38 +665,38 @@ fn tui_tests_never_use_bare_emacs_or_unattested_oracle_env() {
         .nth(2)
         .expect("crate lives at <repo>/crates/neomacs-tui-tests");
 
-    let mut files = Vec::new();
-    for subdir in ["src", "tests"] {
-        collect_rs_files(&crate_root.join(subdir), &mut files);
-    }
-    files.sort();
-    assert!(
-        !files.is_empty(),
-        "oracle guard found zero Rust files under {}",
-        crate_root.display()
-    );
-
     let mut violations = Vec::new();
-    for path in files {
-        let relative = path
-            .strip_prefix(repo_root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        if relative == SELF_RELATIVE_PATH {
-            continue;
+    for name in ["neomacs-gui-tests", "neomacs-tui-tests"] {
+        let scanned_root = repo_root.join("crates").join(name);
+        let mut files = Vec::new();
+        collect_rs_files(&scanned_root, &mut files);
+        files.sort();
+        assert!(
+            !files.is_empty(),
+            "oracle guard found zero Rust files under {}",
+            scanned_root.display()
+        );
+        for path in files {
+            let relative = path
+                .strip_prefix(repo_root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative == SELF_RELATIVE_PATH {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("oracle guard failed to read {relative}: {error}"));
+            let findings = scan_source(&scanned_root, &path, &relative, &source)
+                .unwrap_or_else(|error| panic!("oracle guard failed closed on {error}"));
+            violations.extend(findings);
         }
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("oracle guard failed to read {relative}: {error}"));
-        let findings = scan_source(crate_root, &path, &relative, &source)
-            .unwrap_or_else(|error| panic!("oracle guard failed closed on {error}"));
-        violations.extend(findings);
     }
 
     assert!(
         violations.is_empty(),
-        "found {} forbidden bare-\"emacs\" / unattested-oracle reference(s) in crates/neomacs-tui-tests \
-         (every GNU Emacs invocation must use neomacs_tui_tests::oracle::gnu_oracle_program()):\n{}",
+        "found {} forbidden bare-\"emacs\" / unattested-oracle reference(s) in GUI/TUI suites \
+         (every GNU Emacs invocation must use the neomacs_test_oracle::gnu resolver):\n{}",
         violations.len(),
         violations
             .iter()
@@ -672,8 +744,52 @@ fn oracle_guard_rejects_every_bypass_shape_and_fails_closed() {
         ("unicode escaped string", r#"let p = "\u{65}macs";"#),
         ("concat! bypass", r#"let p = concat!("em", "acs");"#),
         (
+            "joined executable path",
+            r#"let p = Path::new("/usr/bin").join("emacs"); Command::new(p);"#,
+        ),
+        (
+            "absolute executable path",
+            r#"let c = Command::new("/usr/bin/emacs");"#,
+        ),
+        (
+            "resolved comparator hidden by a mode capability",
+            r#"plan.require(Capability::GnuOracle);"#,
+        ),
+        (
             "legacy env var",
             r#"let _ = std::env::var_os("NEOMACS_GNU_EMACS_BINARY");"#,
+        ),
+        (
+            "GUI helper fallback chain",
+            r#"fn gnu_binary() -> PathBuf { std::env::var_os("NEOMACS_GNU_GUI_BINARY").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("emacs")) }"#,
+        ),
+        (
+            "aliased env function",
+            r#"use std::env::var_os as read; let program = read("NEOMACS_GUI_TEST_GNU_EMACS");"#,
+        ),
+        (
+            "legacy fallback nested in or_else",
+            r#"let program = std::env::var_os("OTHER").or_else(|| std::env::var_os("NEOMACS_GNU_EMACS_BINARY"));"#,
+        ),
+        (
+            "optional startup comparator",
+            r#"if let Some(binary) = std::env::var_os("NEOMACS_GUI_STARTUP_ORACLE_BINARY") { Command::new(binary); }"#,
+        ),
+        (
+            "legacy alias constant",
+            r#"const KEY: &str = "NEOMACS_GNU_GUI_BINARY"; let program = std::env::var_os(KEY);"#,
+        ),
+        (
+            "concatenated legacy alias",
+            r#"let program = std::env::var_os(concat!("NEOMACS_GNU_", "GUI_BINARY"));"#,
+        ),
+        (
+            "runtime install-driver bypass",
+            r#"let driver = PathGnuDriver::resolve();"#,
+        ),
+        (
+            "canonical variable without attestation",
+            r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#,
         ),
         (
             "out-of-root #[path]",
@@ -718,6 +834,7 @@ fn ok<'pump>(x: &'pump str) -> PathBuf {
     let _c = '"';
     let _other = "emacs-lisp";
     let _flag = "--eval=(princ emacs-version)";
+    let _directory = xdg_config_home.join("emacs/");
     #[path = "helper.rs"]
     mod helper;
     let _ = x;

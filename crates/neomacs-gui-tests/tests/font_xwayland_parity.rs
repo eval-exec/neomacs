@@ -36,9 +36,7 @@ fn attested_gnu_xwayland_and_native_wayland_raster_preferences() {
         std::process::id()
     )));
     eprintln!("XWAYLAND evidence artifacts: {}", artifacts.display());
-    let oracle = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("explicit attested oracle"),
-    );
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let checked = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(checked.is_attested());
     assert_eq!(
