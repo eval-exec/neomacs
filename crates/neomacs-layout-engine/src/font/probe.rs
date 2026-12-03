@@ -267,13 +267,29 @@ std::cfg_select! {
             std::sync::atomic::AtomicUsize::new(0);
 
         #[cfg(test)]
+        static FONT_PX_METRIC_PROBE_LOAD_FLAGS: std::sync::Mutex<Vec<LoadFlag>> =
+            std::sync::Mutex::new(Vec::new());
+
+        #[cfg(test)]
         pub(crate) fn font_px_metric_probes() -> usize {
             FONT_PX_METRIC_PROBES.load(std::sync::atomic::Ordering::Relaxed)
         }
 
         #[cfg(test)]
+        pub(crate) fn font_px_metric_probe_load_flags() -> Vec<LoadFlag> {
+            FONT_PX_METRIC_PROBE_LOAD_FLAGS
+                .lock()
+                .expect("probe load flags mutex")
+                .clone()
+        }
+
+        #[cfg(test)]
         pub(crate) fn reset_font_px_metric_probes() {
             FONT_PX_METRIC_PROBES.store(0, std::sync::atomic::Ordering::Relaxed);
+            FONT_PX_METRIC_PROBE_LOAD_FLAGS
+                .lock()
+                .expect("probe load flags mutex")
+                .clear();
         }
 
         /// The font backend supplies policy from the authority that selected it.
@@ -297,10 +313,16 @@ std::cfg_select! {
             }
             let start = pixel_size.max(1);
             for psize in start..=start + 15 {
-                if let Some(metrics) = probe_at_exact_px(&face, psize, policy(psize)?.metrics_load_flags())
+                let load_flags = policy(psize)?.metrics_load_flags();
+                if let Some(metrics) = probe_at_exact_px(&face, psize, load_flags)
                     && metrics.average_width > 0
                     && metrics.height > 0
                 {
+                    #[cfg(test)]
+                    FONT_PX_METRIC_PROBE_LOAD_FLAGS
+                        .lock()
+                        .expect("probe load flags mutex")
+                        .push(load_flags);
                     return Some(metrics);
                 }
             }

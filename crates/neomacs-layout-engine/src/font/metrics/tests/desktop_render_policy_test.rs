@@ -265,17 +265,24 @@ fn wayland_font_preferences_invalidate_open_entity_cache() {
 
     let file = neomacs_test_fonts::noto_sans_variable();
     let path = file.to_str().unwrap();
-    // Pick a concrete pixel size where FreeType TARGET_NORMAL (Full) and
-    // TARGET_LIGHT (Slight) produce genuinely distinct FontPxMetrics so the
-    // test fails if desktop_font_render_options is bypassed or stale.
-    let (size, expected_full, expected_slight) = (7_u32..=28)
-        .find_map(|candidate_size| {
+    // FreeType 2.13.2 (Ubuntu 24.04 CI and `freetype-bundled` release builds)
+    // produces identical integer `FontPxMetrics` for `NotoSans-variable.ttf`
+    // under `TARGET_NORMAL` vs `TARGET_LIGHT` across sizes 7..=28, while
+    // FreeType 2.14+ differs at some sizes. Prefer a size where they differ
+    // when the linked FreeType distinguishes them, fall back to 14 otherwise,
+    // and assert BOTH the exact `LoadFlag` passed into `probe_at_exact_px`
+    // (`TARGET_NORMAL` -> `TARGET_LIGHT` -> `NO_HINTING`) AND cache-hit /
+    // invalidation probe counts across all three open-metric caches.
+    let size = (7_u32..=28)
+        .find(|&candidate_size| {
             let (full_m, _) = reference(path, candidate_size, LoadFlag::TARGET_NORMAL);
             let (slight_m, _) = reference(path, candidate_size, LoadFlag::TARGET_LIGHT);
-            (full_m != slight_m).then_some((candidate_size, full_m, slight_m))
+            full_m != slight_m
         })
-        .expect("Noto Sans variable must have a pixel size where TARGET_NORMAL != TARGET_LIGHT");
-    assert_ne!(expected_full, expected_slight);
+        .unwrap_or(14);
+    let (expected_full, _) = reference(path, size, LoadFlag::TARGET_NORMAL);
+    let (expected_slight, _) = reference(path, size, LoadFlag::TARGET_LIGHT);
+    let (expected_none, _) = reference(path, size, LoadFlag::NO_HINTING);
 
     let catalog = test_catalog::TestFontCatalog::from_files(&[file])
         .unwrap()
@@ -305,6 +312,11 @@ fn wayland_font_preferences_invalidate_open_entity_cache() {
         1,
         "repeat open_font_entity must hit opened_entity_cache without re-probing FreeType"
     );
+    assert_eq!(
+        crate::font::probe::font_px_metric_probe_load_flags(),
+        vec![LoadFlag::TARGET_NORMAL],
+        "initial open_font_entity must pass TARGET_NORMAL into FreeType"
+    );
 
     // Native entity-handle path must reuse opened_identity_cache and return Full metrics.
     let matched_full = service
@@ -323,6 +335,12 @@ fn wayland_font_preferences_invalidate_open_entity_cache() {
         .expect("probe_file_entity_metrics under Full hinting");
     assert_eq!(file_full, expected_full);
     let probes_after_file_full = crate::font::probe::font_px_metric_probes();
+    assert_eq!(probes_after_file_full, 2);
+    assert_eq!(
+        crate::font::probe::font_px_metric_probe_load_flags(),
+        vec![LoadFlag::TARGET_NORMAL, LoadFlag::TARGET_NORMAL],
+        "probe_file_entity_metrics under Full hinting must pass TARGET_NORMAL into FreeType"
+    );
     assert_eq!(
         service.probe_file_entity_metrics(path, size, None),
         Some(file_full)
@@ -346,21 +364,86 @@ fn wayland_font_preferences_invalidate_open_entity_cache() {
         reopened.metrics, expected_slight,
         "open_font_entity after Full -> Slight must return TARGET_LIGHT metrics"
     );
-    assert_ne!(reopened.metrics, first.metrics);
+    assert_eq!(
+        crate::font::probe::font_px_metric_probes(),
+        probes_after_file_full + 1,
+        "Full -> Slight must invalidate opened_entity_cache and re-probe FreeType"
+    );
+    assert_eq!(
+        crate::font::probe::font_px_metric_probe_load_flags(),
+        vec![
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_LIGHT,
+        ],
+        "reopened open_font_entity under Slight hinting must pass TARGET_LIGHT into FreeType"
+    );
 
     let matched_slight = service
         .open_platform_entity_metrics(&reopened.entity.matched, size, None)
         .expect("open_platform_entity_metrics under Slight hinting");
     assert_eq!(matched_slight, expected_slight);
+    assert_eq!(
+        crate::font::probe::font_px_metric_probes(),
+        probes_after_file_full + 1,
+        "open_platform_entity_metrics should hit refreshed opened_identity_cache"
+    );
 
     let file_slight = service
         .probe_file_entity_metrics(path, size, None)
         .expect("probe_file_entity_metrics under Slight hinting");
     assert_eq!(file_slight, expected_slight);
-    assert_ne!(file_slight, file_full);
     assert_eq!(
         crate::font::probe::font_px_metric_probes(),
         probes_after_file_full + 2,
         "desktop render-options change must invalidate both matched-entity and file-probe caches"
+    );
+    assert_eq!(
+        crate::font::probe::font_px_metric_probe_load_flags(),
+        vec![
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_LIGHT,
+            LoadFlag::TARGET_LIGHT,
+        ],
+        "probe_file_entity_metrics under Slight hinting must pass TARGET_LIGHT into FreeType"
+    );
+
+    // Changing desktop render options again (Slight -> None) MUST invalidate
+    // all caches and pass NO_HINTING into FreeType across all paths.
+    assert!(display.observe_font_render_options(preferences(DesktopFontHinting::None)));
+    assert!(service.synchronize_font_catalog().changed());
+
+    let reopened_none = service
+        .open_font_entity(&query, size)
+        .expect("reopen under None hinting");
+    assert_eq!(
+        reopened_none.metrics, expected_none,
+        "open_font_entity after Slight -> None must return NO_HINTING metrics"
+    );
+    let matched_none = service
+        .open_platform_entity_metrics(&reopened_none.entity.matched, size, None)
+        .expect("open_platform_entity_metrics under None hinting");
+    assert_eq!(matched_none, expected_none);
+    let file_none = service
+        .probe_file_entity_metrics(path, size, None)
+        .expect("probe_file_entity_metrics under None hinting");
+    assert_eq!(file_none, expected_none);
+    assert_eq!(
+        crate::font::probe::font_px_metric_probes(),
+        probes_after_file_full + 4,
+        "Slight -> None must invalidate and re-probe both open_font_entity and file-probe caches"
+    );
+    assert_eq!(
+        crate::font::probe::font_px_metric_probe_load_flags(),
+        vec![
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_NORMAL,
+            LoadFlag::TARGET_LIGHT,
+            LoadFlag::TARGET_LIGHT,
+            LoadFlag::NO_HINTING,
+            LoadFlag::NO_HINTING,
+        ],
+        "Slight -> None must pass NO_HINTING into FreeType on both open_font_entity and file-probe paths"
     );
 }
