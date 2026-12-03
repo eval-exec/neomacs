@@ -1,0 +1,71 @@
+name: tsan parallel rows
+
+# Standing ThreadSanitizer workflow (`-Zsanitizer=thread` + `-Zbuild-std`,
+# pinned nightly toolchain from `scripts/ci/run-tsan-parallel-rows.sh`) on
+# push/PR/workflow_dispatch.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    paths:
+      # Selected test module trees (`neovm-eval --lib`) and their shared state:
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_entry/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/parallel_exec/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/green/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/world/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/eval/world.rs'
+      - 'crates/neovm-eval/src/emacs_core/runtime/jit/parallel/**'
+      - 'crates/neovm-eval/src/emacs_core/runtime/threads/**'
+      - 'crates/neovm-value/src/tagged/gc/**'
+      - 'crates/neovm-value/src/tagged/gc.rs'
+      - 'crates/neovm-value/src/tagged/transport/**'
+      - 'crates/neovm-value/src/tagged/transport.rs'
+      - 'crates/neovm-value/src/tagged/collection_reads/**'
+      - 'crates/neovm-value/src/tagged/collection_reads.rs'
+      - 'crates/neovm-value/src/symbol/**'
+      - 'crates/neovm-value/src/quit.rs'
+      # Runner script, workflow, and nextest `tsan` profile:
+      - 'scripts/ci/run-tsan-parallel-rows.sh'
+      - '.github/workflows/tsan-parallel.yml'
+      - '.config/nextest.toml'
+  workflow_dispatch:
+
+# One concurrency group per ref, matching test-suite.yml on main: a running
+# main job is never cancelled and queued main runs coalesce to the newest
+# commit, while PR/branch runs cancel superseded runs.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tsan-parallel:
+    name: TSan parallel rows (linux-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Install pinned nightly toolchain with rust-src
+        run: |
+          tc="$(bash scripts/ci/run-tsan-parallel-rows.sh --print-toolchain)"
+          rustup toolchain install "$tc" --profile minimal --component rust-src
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@82cd3e7658a6f96c86c0234aeeda1748937cb0a1 # v2
+        with:
+          tool: cargo-nextest
+
+      - name: Run TSan over parallel-owner, parallel-VM, green, and nmjit rows
+        run: bash scripts/ci/run-tsan-parallel-rows.sh
