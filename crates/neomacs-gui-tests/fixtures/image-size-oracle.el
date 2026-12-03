@@ -28,6 +28,31 @@
                 (error (list 'error (error-message-string err))))))
     (list name value)))
 
+(defun neomacs-image-oracle-relative-sizes ()
+  "Compare relative size requests with native pixel dimensions."
+  (let* ((svg (svg-create 64 32))
+         (size (lambda (&rest properties)
+                 (image-size (apply #'svg-image svg properties) t)))
+         (em (aref (font-info (face-font 'default)) 2))
+         (cw (window-font-width))
+         (ch (window-font-height)))
+    (svg-rectangle svg 0 0 64 32 :fill "red")
+    ;; Use each editor's realized font metrics so DPI and fallback choices
+    ;; cannot change the equivalence of the two requests.
+    (list
+     (equal (funcall size :scale 1 :width '(3 . cw))
+            (funcall size :scale 1 :width (* 3 cw)))
+     (equal (funcall size :scale 1 :height '(1 . ch))
+            (funcall size :scale 1 :height ch))
+     (equal (funcall size :scale 1 :height '(2 . em) :max-width '(3 . cw))
+            (funcall size :scale 1 :height (* 2 em) :max-width (* 3 cw)))
+     (equal (funcall size :scale 1 :max-height '(1 . em))
+            (funcall size :scale 1 :max-height em))
+     (equal (funcall size :scale 2 :width '(2 . em))
+            (funcall size :scale 2 :width (* 2 em)))
+     (funcall size :scale 1 :width 10.5)
+     (funcall size :scale 1 :width -5))))
+
 (defun neomacs-image-oracle-result ()
   (let ((d (base64-decode-string neomacs-image-oracle-png-b64)))
     (list
@@ -145,6 +170,8 @@
              (:scale 1 :width 40) (:scale 1 :height 12)
              (:scale 1 :max-width 40) (:scale 1 :max-height 12)
              (:scale 1 :width 1000) (:scale 1 :height 17))))))
+     (neomacs-image-oracle-cell
+      :svg-font-relative-size #'neomacs-image-oracle-relative-sizes)
      (neomacs-image-oracle-cell
       :svg-tag
       (lambda ()
