@@ -5807,3 +5807,41 @@ fn scroll_up_tty_burst_runs_one_walk_per_scroll() {
         );
     }
 }
+
+#[test]
+fn cursor_geometry_stays_in_its_row_with_raised_small_text_and_preview_lines() {
+    for raise in [-0.5, 0.5] {
+        let text = "ordinary text\nx_{-1}=exp(-rh)\nfollowing\n".repeat(3);
+        let (mut eval, frame, _) = position_query_fixture(&text, 400, 300);
+        eval.eval_str(&format!(
+            r#"(save-excursion
+          (goto-char 1)
+          (while (search-forward "-" nil t)
+            (put-text-property (1- (point)) (point) 'face '(:height 0.5))
+            (put-text-property (1- (point)) (point) 'display '(raise {raise}))))"#
+        ))
+        .unwrap();
+        eval.eval_str("(overlay-put (make-overlay 15 31) 'after-string \"\\npreview\")")
+            .unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        for pos in 1..=text.len() {
+            eval.eval_str(&format!("(goto-char {pos})")).unwrap();
+            engine.layout_frame_rust(&mut eval, frame);
+            let state = engine.last_frame_display_state.as_ref().unwrap();
+            let presentation = state.materialize();
+            let Some(cursor) = presentation.active_cursor() else {
+                continue;
+            };
+            let Some(slot) = presentation.slot_glyph(cursor.slot_id) else {
+                continue;
+            };
+            let Some((_, y, _, height)) = slot.cell_rect() else {
+                continue;
+            };
+            assert!(
+                cursor.y >= y - 0.01 && cursor.y + cursor.height <= y + height + 0.01,
+                "pos={pos}, raise={raise}, cursor={cursor:?}, cell=({y},{height})"
+            );
+        }
+    }
+}

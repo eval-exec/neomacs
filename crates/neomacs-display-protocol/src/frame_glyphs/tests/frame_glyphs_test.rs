@@ -542,18 +542,13 @@ fn cursor_draw_rect_box_adopts_cell_while_bar_keeps_width() {
     buf.add_char('A', 30.0, 40.0, 18.0, 33.0, 26.0, false);
     let slot = buf.glyphs[0].slot_id().expect("char glyph has a slot");
 
-    // A box cursor adopts the glyph's actual cell x and full width, and derives
-    // its top y from the glyph baseline (40 + 26 = 66) minus the cursor ascent
-    // (26) = 40 -- so it lands on the glyph, not the grid-approximate fallback y.
-    // height still comes from the fallback (the layout's computed cursor height).
+    // Text slots supply X and width. The layout supplies Y and height.
     assert_eq!(
-        buf.cursor_draw_rect(slot, CursorStyle::FilledBox, 26.0, (5.0, 41.0, 2.0, 33.0)),
+        buf.cursor_draw_rect(slot, CursorStyle::FilledBox, 26.0, (5.0, 40.0, 2.0, 33.0)),
         (30.0, 40.0, 18.0, 33.0)
     );
-
-    // A bar cursor adopts the same derived cell x/y but keeps its thin fallback width.
     assert_eq!(
-        buf.cursor_draw_rect(slot, CursorStyle::Bar(2.0), 26.0, (5.0, 41.0, 2.0, 33.0)),
+        buf.cursor_draw_rect(slot, CursorStyle::Bar(2.0), 26.0, (5.0, 40.0, 2.0, 33.0)),
         (30.0, 40.0, 2.0, 33.0)
     );
 }
@@ -2240,4 +2235,23 @@ fn window_info_deserialization_rejects_invalid_line_number_fields() {
     }
     json["line_number_field"] = serde_json::Value::Null;
     assert!(serde_json::from_value::<WindowInfo>(json).is_ok());
+}
+
+#[test]
+fn cursor_draw_rect_does_not_follow_raised_text_ink() {
+    let mut buf = FrameGlyphBuffer::new();
+    buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    buf.add_char('-', 30.0, 40.0, 8.0, 38.0, 20.0, false);
+    if let FrameGlyph::Char { baseline, .. } = &mut buf.glyphs[0] {
+        *baseline -= 9.0;
+    }
+    let slot = buf.glyphs[0].slot_id().unwrap();
+    for style in [
+        CursorStyle::FilledBox,
+        CursorStyle::Hollow,
+        CursorStyle::Bar(2.0),
+    ] {
+        let (_, y, _, height) = buf.cursor_draw_rect(slot, style, 20.0, (30.0, 40.0, 2.0, 29.0));
+        assert_eq!((y, height), (40.0, 29.0));
+    }
 }
