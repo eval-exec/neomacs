@@ -656,6 +656,18 @@ fn vertical_motion_on_rows(
     else {
         return RowMotion::NeedsMoreRows;
     };
+    // At an interior after-string anchor, start where the source
+    // character resumes, after the inserted rows.
+    if request.origin < accessible.end_lisp() {
+        while rows[current_idx].end_source == DisplayRowEndSource::OverlayAfterString
+            && rows[current_idx].end_buffer_pos == Some(request.origin)
+        {
+            if current_idx + 1 == rows.len() {
+                return RowMotion::NeedsMoreRows;
+            }
+            current_idx += 1;
+        }
+    }
     // A before-string inserts rows before the source cursor; positive motion
     // begins where its buffer character resumes. Backwards motion still
     // counts every inserted physical row.
@@ -735,18 +747,9 @@ fn vertical_motion_on_rows(
         source_floor = Some((after_idx, after_pos));
     }
 
-    if target_idx < 0 {
-        if rows[0].start_buffer_pos != Some(accessible.start_lisp()) {
-            return RowMotion::NeedsMoreRows;
-        }
-        let Some(target) = snapshot_target_pos_on_row(snapshot, rows[0], request.goal_column, wrap)
-        else {
-            return RowMotion::NeedsMoreRows;
-        };
-        return RowMotion::AccessibleBoundary(MeasuredMotion {
-            target,
-            moved: -(current_idx as i64),
-        });
+    let before_first_row = target_idx < 0;
+    if before_first_row && rows[0].start_buffer_pos != Some(accessible.start_lisp()) {
+        return RowMotion::NeedsMoreRows;
     }
     if target_idx >= rows.len() as i64 {
         // A viewport edge is not evidence of an accessible-buffer boundary.
@@ -768,7 +771,29 @@ fn vertical_motion_on_rows(
             moved: last_idx as i64 - current_idx as i64,
         });
     }
-    let mut target_idx = target_idx as usize;
+    // A backward request past the measured rows still has to resolve the
+    // first row as a landing. An after-string at BEGV cannot add movement.
+    let mut target_idx = target_idx.max(0) as usize;
+    if request.rows < 0 && request.origin < accessible.end_lisp() {
+        // Inserted-only rows at the origin have no new buffer landing.
+        while rows[target_idx].end_source == DisplayRowEndSource::OverlayAfterString
+            && rows[target_idx].start_buffer_pos == Some(request.origin)
+            && rows[target_idx].end_buffer_pos == Some(request.origin)
+        {
+            let Some(previous_idx) = target_idx.checked_sub(1) else {
+                // A retained viewport can start in the after-string and omit
+                // the source row. Measure from an earlier position in that case.
+                if request.origin > accessible.start_lisp() {
+                    return RowMotion::NeedsMoreRows;
+                }
+                return RowMotion::AccessibleBoundary(MeasuredMotion {
+                    target: request.origin,
+                    moved: 0,
+                });
+            };
+            target_idx = previous_idx;
+        }
+    }
     if request.rows > 0 {
         while target_idx + 1 < rows.len()
             && rows[target_idx].end_source.is_overlay_string()
@@ -809,14 +834,19 @@ fn vertical_motion_on_rows(
         // replacement after the vertical walk has left it.
         target = target.max(source_pos);
     }
-    RowMotion::Complete(MeasuredMotion {
+    let motion = MeasuredMotion {
         target,
         moved: if request.rows == 0 {
             0
         } else {
             target_idx as i64 - current_idx as i64
         },
-    })
+    };
+    if before_first_row {
+        RowMotion::AccessibleBoundary(motion)
+    } else {
+        RowMotion::Complete(motion)
+    }
 }
 
 #[cfg(test)]

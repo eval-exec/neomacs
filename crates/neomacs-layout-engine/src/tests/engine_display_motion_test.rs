@@ -1392,6 +1392,35 @@ fn scrolling_restarts_after_fontification_moves_source_positions() {
 }
 
 #[test]
+fn vertical_motion_resumes_after_a_preview_after_string_at_its_anchor() {
+    let (mut eval, _, _) = position_query_fixture("\\[ x \\]\nnext line\nlast line\n", 400, 240);
+    eval.eval_str("(overlay-put (make-overlay 1 8) 'after-string \"\\n​ \" )")
+        .unwrap();
+    let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .unwrap();
+    let result = eval
+        .eval_str(
+            r#"(let ((noninteractive nil))
+      (goto-char 7)
+      (list (vertical-motion 1) (point)
+            (vertical-motion 0) (point)
+            (vertical-motion 1) (point)
+            (progn (goto-char 8) (vertical-motion -1)) (point)))"#,
+        )
+        .unwrap();
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&result),
+        "(1 8 0 8 1 9 -1 1)"
+    );
+}
+
+#[test]
 fn measured_motion_distinguishes_overlay_insertions_from_replacements() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer = eval.buffer_manager().current_buffer().expect("buffer").id();

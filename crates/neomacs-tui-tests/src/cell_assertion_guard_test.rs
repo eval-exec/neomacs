@@ -125,13 +125,16 @@ struct CellAssertionPin {
 /// After adding the 8 `cg_single_representation_oracle.rs` quit-char routing
 /// oracles (`EventOrProcessRouting`):
 /// `min_total = 1178, min_text_and_cells = 1004, text_and_face = 2, text_only = 172, blocked_chrome_divergence = 0`.
+/// After adding `after_string_motion_parity.rs::vertical_motion_across_after_strings_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1179, min_text_and_cells = 1004, text_and_face = 2, text_only = 173, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1178,
+        min_total: 1179,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 172,
+        text_only: 173,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -145,6 +148,12 @@ struct NonCellAllowance {
 }
 
 const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
+    NonCellAllowance {
+        file: "tests/after_string_motion_parity.rs",
+        test: "vertical_motion_across_after_strings_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / point / previous-line oracle across after-strings",
+    },
     NonCellAllowance {
         file: "tests/bidi_paragraph_direction_tui_oracle.rs",
         test: "tty_rtl_rows_match_gnu_cells_cursor_and_extend_face",
