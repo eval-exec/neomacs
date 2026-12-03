@@ -13,11 +13,19 @@
 # different versions refuses to mount, and re-pinning is its own
 # ceremony — never a side effect of a materialization.
 #
-# The straight record lists each repo at the commit its recipe pins
-# (PACKAGES schema = 2): that commit is host-independent, while the
-# per-Emacs build cache the identity once anchored is host-local output.
-# A record from the retired build-cache schema fails to parse, so a
-# fixture sealed against it must be re-materialized, not re-pinned.
+# The straight record lists each *built* package repo at the commit its
+# recipe / lockfile pins (PACKAGES schema = 3): built repos are discovered
+# structurally by resolving symlinks from `straight/build-<ver>/*/` into
+# `straight/repos/<repo>/`, excluding `:build nil` recipe-catalog mirrors
+# (`el-get`, `emacsmirror-mirror`, `gnu-elpa-mirror`, `melpa`, `nongnu-elpa`)
+# that Doom unconditionally fast-forwards to live upstream heads during
+# `doom sync` and never loads at runtime.  Before spawning `bin/doom sync`,
+# materialization seeds `tree/.local/straight/versions/default.el` from
+# `[straight_pins]` below so even transitive packages without an upstream
+# Doom `:pin` (`dash.el`, `xref`) check out their exact locked commits
+# instead of floating on upstream `master`.  Records from retired schemas
+# (schema = 1 build-cache and schema = 2 all-repos) fail closed and must be
+# re-materialized, not re-pinned.
 #
 # The pin is host-scoped because the package set is: Doom's recipes install
 # OS-specific packages, so a macOS bootstrap cannot match a Linux digest.
@@ -51,8 +59,38 @@
 #               (general.el, nerd-icons.el) and the log looks up the
 #               package name. Linux bootstraps the same revision, so
 #               those two are not a separate Linux float.
+#   2026-12-03  Retire schema 2 (all straight/repos/*) in favor of schema 3
+#               (built package repos discovered via straight/build-<ver>/*
+#               symlinks) + [straight_pins] seeded into
+#               straight/versions/default.el before `bin/doom sync`.
+#               On 2026-12-02 macOS GUI CI drifted from 559f4f68 to
+#               bfc968eb55e41b1578e2969aafa7b7fe25a4b7eb0047a80ad94cf776ba75e953
+#               purely because 3 `:build nil` recipe-catalog mirrors moved
+#               upstream while all 12 built packages were unchanged:
+#                 emacsmirror-mirror 81843fbe1d738876fb01bf34c9e19e0be53c06e4 -> 0a3a290781552d9ab33d514890b3122aa07bda7b
+#                 melpa              8d525bf492f8ae18a3855775eb2e3c65e957ad10 -> c27991f24bb53623817778c3ca6112053ddab874
+#                 nongnu-elpa        c07f683ae768df42107af821f342260e44da4dd7 -> 7b862357d8739c182349f589767d99cb0eeb3784
+#               Both schema-3 scoping (12 built repos) and [straight_pins]
+#               (locking transitive unpinned deps dash.el and xref) close
+#               the floating-branch drift class. Verified identical digest
+#               e85e7efb on fresh Linux (pinned GNU 31.1 oracle) and macOS
+#               (macmini GNU 31.1) materializations.
 
 repo = "https://github.com/doomemacs/core"
 revision = "8a301d98d0d6d1aa7c54a8f8df48de7b2c886b2e"
-packages = "559f4f68c22947cf4aed9468a56c24c3fb152f895f155d294efde532d4234674"
-packages_macos = "559f4f68c22947cf4aed9468a56c24c3fb152f895f155d294efde532d4234674"
+packages = "e85e7efbd05fd46098842875bbc2fc7e8095e7b4f0e7fb3897b9bb53dbfe98e4"
+packages_macos = "e85e7efbd05fd46098842875bbc2fc7e8095e7b4f0e7fb3897b9bb53dbfe98e4"
+
+[straight_pins]
+"auto-minor-mode" = "17cfa1b54800fdef2975c0c0531dad34846a5065"
+"better-jumper" = "b1bf7a3c8cb820d942a0305e0e6412ef369f819c"
+"compat" = "b5b48183689b536f72b1214106afeabc465da9d4"
+"dash.el" = "d746dd9edcb67a108818beb0cdc78dc1cb466832"
+"gcmh" = "0089f9c3a6d4e9a310d0791cf6fa8f35642ecfd9"
+"general.el" = "a48768f85a655fe77b5f45c2880b420da1b1b9c3"
+"nerd-icons.el" = "d7742c5e8fba5d601633dd46f4cd7b34928f1185"
+"project" = "883c035af5b66550a1692b89bb11a9daead62d61"
+"projectile" = "9d6b20b81cce3a827fb01c98cd1359b3ae6a697e"
+"smartparens" = "82d2cf084a19b0c2c3812e0550721f8a61996056"
+"straight.el" = "e40a5b7f8b0c1bb2cde0e7e477b5f81303e34b95"
+"xref" = "f8a7db5c8e85aa1c4c4fc8afa35ed50afac86f20"

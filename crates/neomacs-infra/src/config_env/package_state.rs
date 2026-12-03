@@ -14,8 +14,9 @@
 //! never a real package state can be constructed.
 
 use crate::inventory::sha256_hex;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Command;
 
 /// One package build the bootstrap produced.
@@ -119,6 +120,60 @@ fn head_commit(repo: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Collect the repository directory names under `canonical_repos` referenced
+/// by symlinks anywhere beneath `pkg_dir`.
+fn collect_symlinked_repos(
+    pkg_dir: &Path,
+    canonical_repos: &Path,
+    out: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let mut pending = vec![pkg_dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in read_sorted_entries(&dir)? {
+            let meta = fs::symlink_metadata(&entry)
+                .map_err(|error| format!("stat {}: {error}", entry.display()))?;
+            if meta.is_symlink() {
+                let raw_target = fs::read_link(&entry)
+                    .map_err(|error| format!("readlink {}: {error}", entry.display()))?;
+                let joined = if raw_target.is_absolute() {
+                    raw_target
+                } else {
+                    entry.parent().unwrap_or(pkg_dir).join(raw_target)
+                };
+                let canonical = fs::canonicalize(&joined).map_err(|error| {
+                    format!(
+                        "resolve straight build symlink {} -> {}: {error}",
+                        entry.display(),
+                        joined.display()
+                    )
+                })?;
+                if let Ok(rel) = canonical.strip_prefix(canonical_repos)
+                    && let Some(Component::Normal(repo_name)) = rel.components().next()
+                {
+                    out.insert(repo_name.to_string_lossy().into_owned());
+                }
+            } else if meta.is_dir() {
+                pending.push(entry);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Format a `[straight_pins]` map as a canonical straight.el version lockfile
+/// (`straight/versions/default.el`), read by `straight--lockfile-read-all`
+/// during `straight-vc-clone` so even transitive packages without an upstream
+/// Doom `:pin` check out their exact pinned commit.
+pub fn format_straight_lockfile(pins: &BTreeMap<String, String>) -> String {
+    let mut out = String::from(";; Generated from spec [straight_pins] by neomacs-infra.\n(\n");
+    for (repo, commit) in pins {
+        let escaped_repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
+        out.push_str(&format!(" (\"{escaped_repo}\" . \"{commit}\")\n"));
+    }
+    out.push_str(")\n:beta\n");
+    out
+}
+
 impl PackageStateIdentity {
     /// Read the package state of a fixture root, detecting its layout.
     ///
@@ -189,20 +244,59 @@ impl PackageStateIdentity {
         })
     }
 
-    /// Straight layout: the sorted repo list, each with the commit the
-    /// bootstrap checked out.  The per-Emacs build cache the identity once
-    /// hashed is host-local output — two CI materializations on one runner
-    /// image produced two digests (2026-11-20, runs 44759918099 and
-    /// 44770027130) — so the reproducible provenance is the repos'
-    /// commits, which the recipes pin independently of the host.
+    /// Straight layout: the sorted list of *built* package repos, each with
+    /// the commit the bootstrap checked out (`schema = 3`).
+    ///
+    /// Built repos are discovered structurally by walking the single
+    /// `straight/build-<emacs-version>/*/` directory and resolving every
+    /// symlink back into `straight/repos/<repo>/`.  This excludes `:build nil`
+    /// recipe-catalog repositories (`el-get`, `emacsmirror-mirror`,
+    /// `gnu-elpa-mirror`, `melpa`, `nongnu-elpa`), which Doom unconditionally
+    /// fast-forwards to live upstream heads during `doom sync` and never loads
+    /// at runtime, while still covering every runtime package (including
+    /// `straight.el` and transitive deps such as `dash.el` and `xref`).
     fn from_straight(straight: &Path) -> Result<Self, String> {
-        let mut repos = Vec::new();
-        for path in read_sorted_dirs(&straight.join("repos"))? {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .ok_or_else(|| format!("{}: unreadable repo dir name", path.display()))?;
-            let commit = head_commit(&path)?;
+        let build_dirs: Vec<_> = read_sorted_dirs(straight)?
+            .into_iter()
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("build-"))
+            })
+            .collect();
+        if build_dirs.len() != 1 {
+            return Err(format!(
+                "{}: expected exactly one straight build-<version> directory, found {}",
+                straight.display(),
+                build_dirs.len()
+            ));
+        }
+        let build_dir = &build_dirs[0];
+        let repos_dir = straight.join("repos");
+        let canonical_repos = fs::canonicalize(&repos_dir)
+            .map_err(|error| format!("canonicalize {}: {error}", repos_dir.display()))?;
+        let mut built_repo_names = BTreeSet::new();
+        for pkg_dir in read_sorted_dirs(build_dir)? {
+            let mut pkg_repos = BTreeSet::new();
+            collect_symlinked_repos(&pkg_dir, &canonical_repos, &mut pkg_repos)?;
+            if pkg_repos.is_empty() {
+                return Err(format!(
+                    "{}: built straight package directory contains no symlinks into {}",
+                    pkg_dir.display(),
+                    repos_dir.display()
+                ));
+            }
+            built_repo_names.extend(pkg_repos);
+        }
+        if built_repo_names.is_empty() {
+            return Err(format!(
+                "{}: no built straight package directories found",
+                build_dir.display()
+            ));
+        }
+        let mut repos = Vec::with_capacity(built_repo_names.len());
+        for name in built_repo_names {
+            let commit = head_commit(&repos_dir.join(&name))?;
             repos.push(RepoRevision { name, commit });
         }
         Ok(Self::Straight { repos })
@@ -225,7 +319,7 @@ impl PackageStateIdentity {
                 out
             }
             Self::Straight { repos } => {
-                let mut out = format!("schema = 2\nlayout = straight\nrepos = {}\n", repos.len());
+                let mut out = format!("schema = 3\nlayout = straight\nrepos = {}\n", repos.len());
                 for repo in repos {
                     out.push_str(&repo.name);
                     out.push(' ');
@@ -245,15 +339,16 @@ impl PackageStateIdentity {
             .next()
             .and_then(|line| line.strip_prefix("layout = "))
             .ok_or("PACKAGES record missing layout")?;
-        if layout == "straight" && schema != "schema = 2" {
-            // A straight record anchored by the build-cache digest.  That
-            // digest is host-local output, so such a fixture was sealed
-            // against an identity that cannot be reproduced; the only way
-            // forward is a fresh materialization under the commit identity.
+        if layout == "straight" && schema != "schema = 3" {
+            // `schema = 1` anchored host-local build-cache bytes; `schema = 2`
+            // hashed every directory under `straight/repos/` including
+            // `:build nil` recipe catalogs that float on upstream heads.
+            // `schema = 3` scopes the identity to built package repos.
             return Err(format!(
                 "PACKAGES record has {schema:?}, but straight records are \
-                 `schema = 2` (per-repo commits) since the build-cache \
-                 identity was retired; re-materialize the fixture"
+                 `schema = 3` (built-package per-repo commits; retired \
+                 schema = 1 build-cache and schema = 2 unbuilt recipe-catalog \
+                 identities); re-materialize the fixture"
             ));
         }
         if layout == "elpa" && schema != "schema = 1" {

@@ -148,9 +148,24 @@ fn git_repo(path: &Path, file: &'static str) {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
     git(&["init", "--quiet"]);
-    fs::write(path.join(file), ";; synthetic package\n").expect("write repo file");
+    let file_path = path.join(file);
+    if let Some(parent) = file_path.parent() {
+        fs::create_dir_all(parent).expect("repo file parent dir");
+    }
+    fs::write(&file_path, ";; synthetic package\n").expect("write repo file");
     git(&["add", file]);
     git(&["commit", "--quiet", "-m", "synthetic package"]);
+}
+
+#[cfg(unix)]
+fn link_built_straight_package(straight: &Path, pkg: &str, repo: &str, file: &str) {
+    let build_pkg = straight.join("build-31.1").join(pkg);
+    fs::create_dir_all(&build_pkg).expect("build package dir");
+    common::symlink(
+        Path::new(&format!("../../repos/{repo}/{file}")),
+        &build_pkg.join(file),
+    )
+    .expect("symlink built package file");
 }
 
 #[cfg(unix)]
@@ -162,6 +177,8 @@ fn package_identity_records_the_straight_layout() {
     let repos_dir = straight.join("repos");
     git_repo(&repos_dir.join("compat"), "compat.el");
     git_repo(&repos_dir.join("dash.el"), "dash.el");
+    link_built_straight_package(&straight, "compat", "compat", "compat.el");
+    link_built_straight_package(&straight, "dash", "dash.el", "dash.el");
     // The build cache exists in real fixtures but is host-local output:
     // it must not anchor the identity.
     fs::write(
@@ -222,9 +239,12 @@ fn package_identity_records_the_straight_layout() {
     // A second fixture at a different path with the same repos has the
     // same identity: nothing host- or path-specific is hashed.
     let other = tempfile::tempdir().expect("second fixture root");
-    let other_repos = other.path().join("tree/.local/straight/repos");
+    let other_straight = other.path().join("tree/.local/straight");
+    let other_repos = other_straight.join("repos");
     git_repo(&other_repos.join("compat"), "compat.el");
     git_repo(&other_repos.join("dash.el"), "dash.el");
+    link_built_straight_package(&other_straight, "compat", "compat", "compat.el");
+    link_built_straight_package(&other_straight, "dash", "dash.el", "dash.el");
     let twin = super::package_state::PackageStateIdentity::from_fixture(other.path())
         .expect("read twin identity");
     assert_eq!(
@@ -260,18 +280,251 @@ fn package_identity_records_the_straight_layout() {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn straight_records_from_the_build_cache_schema_fail_closed() {
-    // A record sealed against the retired build-cache identity cannot be
-    // re-pinned: the digest it carries is host-local output.  Parsing must
-    // refuse it and name re-materialization, so a stale sealed fixture
-    // fails at open time with the fix stated.
-    let record = "schema = 1\nlayout = straight\nbuild_cache = 684009cd\nrepos = 1\ncompat\n";
-    let error = super::package_state::PackageStateIdentity::parse_record(record)
+fn straight_recipe_repo_head_movement_does_not_change_package_identity() {
+    let owner = tempfile::tempdir().expect("fixture root");
+    let root = owner.path();
+    let straight = root.join("tree/.local/straight");
+    let repos_dir = straight.join("repos");
+    git_repo(&repos_dir.join("compat"), "compat.el");
+    git_repo(&repos_dir.join("dash.el"), "dash.el");
+    // Recipe-catalog repo (`:build nil` in Doom): present in `straight/repos/`,
+    // never built into `straight/build-<ver>/`.
+    git_repo(&repos_dir.join("melpa"), "recipes/compat");
+
+    let build_dir = straight.join("build-31.1");
+    fs::create_dir_all(build_dir.join("compat")).expect("compat build dir");
+    fs::create_dir_all(build_dir.join("dash")).expect("dash build dir");
+    common::symlink(
+        Path::new("../../repos/compat/compat.el"),
+        &build_dir.join("compat/compat.el"),
+    )
+    .expect("symlink compat");
+    common::symlink(
+        Path::new("../../repos/dash.el/dash.el"),
+        &build_dir.join("dash/dash.el"),
+    )
+    .expect("symlink dash");
+
+    let before = super::package_state::PackageStateIdentity::from_fixture(root)
+        .expect("read built straight package identity");
+    let super::package_state::PackageStateIdentity::Straight { repos } = &before else {
+        panic!("straight layout must read as Straight");
+    };
+    assert_eq!(
+        repos.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        vec!["compat", "dash.el"],
+        "recipe-catalog repo `melpa` must be excluded from built package identity"
+    );
+
+    // Advance `melpa` HEAD (simulating upstream MELPA recipe commits):
+    // must NOT change the sealed package identity.
+    let moved = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repos_dir.join("melpa"))
+        .args([
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "new MELPA recipe",
+        ])
+        .env("GIT_AUTHOR_NAME", "infra test")
+        .env("GIT_AUTHOR_EMAIL", "test@neomacs.invalid")
+        .env("GIT_COMMITTER_NAME", "infra test")
+        .env("GIT_COMMITTER_EMAIL", "test@neomacs.invalid")
+        .env("GIT_AUTHOR_DATE", "2026-12-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-12-01T00:00:00Z")
+        .output()
+        .expect("spawn git");
+    assert!(moved.status.success());
+
+    let after = super::package_state::PackageStateIdentity::from_fixture(root)
+        .expect("re-read built straight package identity");
+    assert_eq!(
+        before.to_record(),
+        after.to_record(),
+        "recipe-catalog repo HEAD movement must not drift the package identity"
+    );
+}
+
+#[test]
+fn straight_records_from_retired_schemas_fail_closed() {
+    // Both schema = 1 (host-local build-cache digest) and schema = 2 (all
+    // straight/repos/* including :build nil recipe catalogs) are retired;
+    // parsing must refuse both and name schema = 3 and re-materialization.
+    let schema1 = "schema = 1\nlayout = straight\nbuild_cache = 684009cd\nrepos = 1\ncompat\n";
+    let err1 = super::package_state::PackageStateIdentity::parse_record(schema1)
         .expect_err("schema-1 straight record must fail closed");
     assert!(
-        error.contains("schema = 2") && error.contains("re-materialize"),
-        "error must name the retirement and the fix: {error}"
+        err1.contains("schema = 3") && err1.contains("re-materialize"),
+        "schema-1 error must name schema = 3 and re-materialize: {err1}"
+    );
+
+    let schema2 = "schema = 2\nlayout = straight\nrepos = 1\ncompat 0123456789abcdef0123456789abcdef01234567\n";
+    let err2 = super::package_state::PackageStateIdentity::parse_record(schema2)
+        .expect_err("schema-2 straight record must fail closed");
+    assert!(
+        err2.contains("schema = 3") && err2.contains("re-materialize"),
+        "schema-2 error must name schema = 3 and re-materialize: {err2}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn straight_missing_build_dir_or_unlinked_package_fails_closed() {
+    // Missing build-<ver> dir fails closed.
+    let owner = tempfile::tempdir().expect("fixture root");
+    let straight = owner.path().join("tree/.local/straight");
+    git_repo(&straight.join("repos/compat"), "compat.el");
+    let err = super::package_state::PackageStateIdentity::from_fixture(owner.path())
+        .expect_err("missing build-* dir must fail closed");
+    assert!(
+        err.contains("expected exactly one straight build-<version> directory"),
+        "unexpected error: {err}"
+    );
+
+    // Built package dir with no symlinks into repos/ fails closed.
+    let empty_pkg = straight.join("build-31.1/compat");
+    fs::create_dir_all(&empty_pkg).expect("empty build pkg dir");
+    fs::write(empty_pkg.join("compat.elc"), ";; compiled only\n").expect("write elc");
+    let err = super::package_state::PackageStateIdentity::from_fixture(owner.path())
+        .expect_err("built package dir without repo symlinks must fail closed");
+    assert!(
+        err.contains("contains no symlinks into"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn spec_straight_pins_round_trip_and_lockfile_format() {
+    let owner = tempfile::tempdir().expect("spec dir");
+    let spec_dir = owner.path();
+    let dash_sha = "d746dd9edcb67a108818beb0cdc78dc1cb466832";
+    let compat_sha = "b5b48183689b536f72b1214106afeabc465da9d4";
+    fs::write(
+        spec_dir.join("synthetic-spec.toml"),
+        format!(
+            "repo = \"https://example.invalid/fixture\"\n\
+             revision = \"a1b2c3d4e5f6\"\n\
+             packages = \"linux-digest\"\n\
+             \n\
+             [straight_pins]\n\
+             \"compat\" = \"{compat_sha}\"\n\
+             \"dash.el\" = \"{dash_sha}\"\n"
+        ),
+    )
+    .expect("write spec");
+
+    let spec = super::common::Spec::load_from(spec_dir, "synthetic").expect("load spec");
+    assert_eq!(spec.packages_for("linux"), Some("linux-digest"));
+    assert_eq!(
+        spec.straight_pins.get("compat").map(String::as_str),
+        Some(compat_sha)
+    );
+    assert_eq!(
+        spec.straight_pins.get("dash.el").map(String::as_str),
+        Some(dash_sha)
+    );
+
+    // Adding a macOS pin keeps [straight_pins] intact and puts packages_macos
+    // in the top-level section before [straight_pins].
+    super::common::Spec::pin_packages_for_host(
+        spec_dir,
+        "synthetic",
+        "macos-digest",
+        "2026-12-03 macOS pin",
+        "macos",
+    )
+    .expect("pin macOS");
+    let reloaded = super::common::Spec::load_from(spec_dir, "synthetic").expect("reload spec");
+    assert_eq!(reloaded.packages_for("linux"), Some("linux-digest"));
+    assert_eq!(reloaded.packages_for("macos"), Some("macos-digest"));
+    assert_eq!(reloaded.straight_pins, spec.straight_pins);
+
+    // Updating [straight_pins] preserves the host pins and log comments.
+    super::common::Spec::pin_straight_repos(
+        spec_dir,
+        "synthetic",
+        &[super::package_state::RepoRevision {
+            name: "dash.el".to_owned(),
+            commit: dash_sha.to_owned(),
+        }],
+    )
+    .expect("pin straight repos");
+    let updated = super::common::Spec::load_from(spec_dir, "synthetic").expect("reload updated");
+    assert_eq!(updated.packages_for("macos"), Some("macos-digest"));
+    assert_eq!(updated.straight_pins.len(), 1);
+    assert_eq!(
+        updated.straight_pins.get("dash.el").map(String::as_str),
+        Some(dash_sha)
+    );
+    let raw = fs::read_to_string(spec_dir.join("synthetic-spec.toml")).expect("read raw");
+    assert!(
+        raw.contains("2026-12-03 macOS pin"),
+        "log note preserved: {raw}"
+    );
+
+    let lockfile = super::package_state::format_straight_lockfile(&spec.straight_pins);
+    assert!(lockfile.contains(&format!("(\"compat\" . \"{compat_sha}\")")));
+    assert!(lockfile.contains(&format!("(\"dash.el\" . \"{dash_sha}\")")));
+    assert!(lockfile.ends_with(")\n:beta\n"));
+}
+
+#[test]
+fn check_package_pin_reports_exact_repo_diff_and_observed_record() {
+    let mut expected = std::collections::BTreeMap::new();
+    expected.insert(
+        "compat".to_owned(),
+        "b5b48183689b536f72b1214106afeabc465da9d4".to_owned(),
+    );
+    expected.insert(
+        "dash.el".to_owned(),
+        "d746dd9edcb67a108818beb0cdc78dc1cb466832".to_owned(),
+    );
+    expected.insert(
+        "removed-pkg".to_owned(),
+        "1111111111111111111111111111111111111111".to_owned(),
+    );
+    let observed = super::package_state::PackageStateIdentity::Straight {
+        repos: vec![
+            super::package_state::RepoRevision {
+                name: "added-pkg".to_owned(),
+                commit: "2222222222222222222222222222222222222222".to_owned(),
+            },
+            super::package_state::RepoRevision {
+                name: "compat".to_owned(),
+                commit: "b5b48183689b536f72b1214106afeabc465da9d4".to_owned(),
+            },
+            super::package_state::RepoRevision {
+                name: "dash.el".to_owned(),
+                commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+            },
+        ],
+    };
+    let error = super::common::check_package_pin_with_expected(
+        Some("0000000000000000000000000000000000000000000000000000000000000000"),
+        "doom",
+        &observed,
+        Some(&expected),
+    )
+    .expect_err("mismatch must fail");
+    assert!(
+        error.contains("changed: dash.el pinned=d746dd9edcb67a108818beb0cdc78dc1cb466832 observed=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+        "must report changed repo: {error}"
+    );
+    assert!(
+        error.contains("removed: removed-pkg pinned=1111111111111111111111111111111111111111"),
+        "must report removed repo: {error}"
+    );
+    assert!(
+        error.contains("added:   added-pkg observed=2222222222222222222222222222222222222222"),
+        "must report added repo: {error}"
+    );
+    assert!(
+        error.contains("observed PACKAGES:\nschema = 3\nlayout = straight\nrepos = 3\n"),
+        "must include full observed PACKAGES record: {error}"
     );
 }
 
@@ -358,7 +611,7 @@ fn spec_pin_binds_the_recorded_package_identity() {
 
     // The identity under test: whatever a fixture's PACKAGES record says.
     let identity = super::package_state::PackageStateIdentity::parse_record(
-        "schema = 2\nlayout = straight\nrepos = 0\n",
+        "schema = 3\nlayout = straight\nrepos = 0\n",
     )
     .expect("synthetic record");
     let fixture_digest = super::package_state::digest(&identity.to_record());
@@ -390,7 +643,7 @@ fn spec_pin_binds_the_recorded_package_identity() {
 
     // A changed fixture identity must fail the check with the fix named.
     let changed = super::package_state::PackageStateIdentity::parse_record(
-        "schema = 2\nlayout = straight\nrepos = 1\nmelpa 0123456789abcdef0123456789abcdef01234567\n",
+        "schema = 3\nlayout = straight\nrepos = 1\ncompat 0123456789abcdef0123456789abcdef01234567\n",
     )
     .expect("changed synthetic record");
     let error = super::common::check_package_pin(pinned.host_packages(), "synthetic", &changed)
