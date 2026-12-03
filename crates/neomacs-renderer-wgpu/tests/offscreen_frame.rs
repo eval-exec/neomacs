@@ -9,6 +9,8 @@
 //!
 //! Skips (passes) cleanly where no GPU adapter is available.
 
+use std::sync::Arc;
+
 use neomacs_display_protocol::face::BoxVerticalEdges;
 #[path = "offscreen_frame/fade_edges_test.rs"]
 mod fade_edges_test;
@@ -40,6 +42,7 @@ use neomacs_renderer_wgpu::{FilledRows, WgpuGlyphAtlas, WgpuRenderer};
 
 const W: u32 = 96;
 const H: u32 = 64;
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 
 fn test_image_load(image: u32) -> ImageLoadToken {
     ImageLoadToken::new(
@@ -56,7 +59,10 @@ struct Harness {
 }
 
 fn try_harness() -> Option<Harness> {
-    let renderer = WgpuRenderer::new(None, W, H).ok()?;
+    WgpuRenderer::new(None, W, H).ok().map(offscreen_harness)
+}
+
+fn offscreen_harness(renderer: WgpuRenderer) -> Harness {
     let mut atlas = WgpuGlyphAtlas::new(renderer.device());
     let initial_frame = FrameGlyphBuffer::default();
     atlas.set_current_frame_fonts(initial_frame.font_bindings());
@@ -73,17 +79,17 @@ fn try_harness() -> Option<Harness> {
         // Match the renderer's surfaceless pipeline target format so the
         // render pipelines are compatible with this pass. Bytes read back are
         // therefore BGRA, sRGB-encoded (see px()).
-        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        format: OFFSCREEN_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    Some(Harness {
+    Harness {
         renderer,
         atlas,
         target,
         view,
-    })
+    }
 }
 
 /// Record the active adapter's linear-to-sRGB8 conversion for a known input.
@@ -963,9 +969,33 @@ fn ime_preedit_cjk_background_covers_the_shaped_run() {
 
 #[test]
 fn ime_preedit_follows_the_published_baseline() {
-    let Some(mut h) = try_harness() else {
-        return;
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: neomacs_renderer_wgpu::gpu_power_preference(),
+        ..Default::default()
+    })) {
+        Ok(adapter) => adapter,
+        Err(error @ wgpu::RequestAdapterError::NotFound { .. }) => {
+            eprintln!("skipping preedit pixel test: {error}");
+            return;
+        }
+        Err(error) => panic!("requesting the preedit test adapter: {error}"),
     };
+    let (device, queue) = pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
+        &adapter,
+        "IME preedit pixel test",
+    ))
+    .expect("create the preedit test renderer device");
+    let renderer = WgpuRenderer::with_device(
+        Arc::new(device),
+        Arc::new(queue),
+        W,
+        H,
+        OFFSCREEN_FORMAT,
+        1.0,
+    );
+    let mut h = offscreen_harness(renderer);
     for scale in [1.0, 1.5] {
         h.renderer.set_scale_factor(scale);
         h.atlas.set_scale_factor(scale);
