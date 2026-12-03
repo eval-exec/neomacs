@@ -607,7 +607,7 @@ pub fn builtin_frame_text_cols(
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
         frame
-            .pending_gui_resize
+            .active_pending_gui_resize()
             .map_or_else(|| frame_total_cols(frame), |pending| pending.committed_cols)
     } else {
         frame_total_cols(frame)
@@ -634,7 +634,7 @@ pub fn builtin_frame_text_lines(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || {
                 let char_height = frame.char_height.max(1.0);
                 ((frame_text_height_pixels(frame) as f32) / char_height)
@@ -670,7 +670,7 @@ pub fn builtin_frame_text_width(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || frame_text_width_pixels_in_state(&eval.frame_manager(), fid) as i64,
             |pending| i64::from(pending.committed_text_width),
         )
@@ -701,7 +701,7 @@ pub fn builtin_frame_text_height(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || frame_text_height_pixels(frame) as i64,
             |pending| i64::from(pending.committed_text_height),
         )
@@ -994,6 +994,7 @@ pub fn builtin_set_frame_height(
                 .floor()
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1013,6 +1014,7 @@ pub fn builtin_set_frame_height(
                         }
                     },
                     include_tool_bar,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -1144,6 +1146,7 @@ pub fn builtin_set_frame_width(
     let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1153,6 +1156,7 @@ pub fn builtin_set_frame_width(
                     fid,
                     FrameResizeRequest::TextWidth(text_width_px),
                     true,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -1352,6 +1356,7 @@ pub fn builtin_set_frame_size(
             .max(1.0) as i64;
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1371,6 +1376,7 @@ pub fn builtin_set_frame_size(
                         }
                     },
                     include_tool_bar,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -3020,6 +3026,7 @@ fn modify_frame_parameters_rooted(
         } else {
             true
         };
+        let sent_deadline = sent_resize_deadline(eval)?;
         eval.sync_pending_resize_events();
         super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
             request_live_gui_frame_resize_and_keep_pending(
@@ -3029,6 +3036,7 @@ fn modify_frame_parameters_rooted(
                 fid,
                 request,
                 include_tool_bar,
+                sent_deadline,
             )
         })?;
         wait_for_live_gui_resize_after_request(eval, fid)?;
@@ -3082,6 +3090,7 @@ fn modify_frame_parameters_rooted(
             // (src/frame.c:976-995, src/gtkutil.c:1262-1275).
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
             if eval.has_frame_host_route() {
+                let sent_deadline = sent_resize_deadline(eval)?;
                 eval.sync_pending_resize_events();
                 super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
                     request_live_gui_frame_resize_and_keep_pending(
@@ -3091,6 +3100,7 @@ fn modify_frame_parameters_rooted(
                         fid,
                         resize_request,
                         include_tool_bar,
+                        sent_deadline,
                     )
                 })?;
                 wait_for_live_gui_resize_after_request(eval, fid)?;
@@ -3350,6 +3360,16 @@ fn x_wait_for_event_timeout(
     }
 }
 
+pub(crate) fn sent_resize_deadline(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+) -> Result<crate::window::SentResizeDeadline, Flow> {
+    let timeout = x_wait_for_event_timeout(eval);
+    if timeout.is_some_and(|dur| !dur.is_zero()) && eval.opening_gui_frame_pending_where_hosted()? {
+        return Ok(crate::window::SentResizeDeadline::PendingOpening);
+    }
+    Ok(crate::window::SentResizeDeadline::from_timeout(timeout))
+}
+
 fn can_wait_for_live_gui_configure(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
@@ -3385,12 +3405,39 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
         return Ok(());
     }
     eval.wait_for_initial_window_ready_where_hosted()?;
+    // One-time GPU/window startup inside `wait_for_initial_window_ready_where_hosted`
+    // can exceed `x-wait-for-event-timeout` (0.1 s). Anchor the configure wait
+    // deadline AFTER the renderer is ready to drain `startup_commands`.
     let deadline = std::time::Instant::now() + timeout;
+    let waited_request_id = {
+        let Some(frame) = eval.frame_manager_mut().get_mut(fid) else {
+            return Ok(());
+        };
+        match frame.pending_gui_resize {
+            Some(
+                pending @ crate::window::PendingGuiResize {
+                    request_id,
+                    delivery: crate::window::GuiResizeDelivery::Sent { .. },
+                    ..
+                },
+            ) => {
+                frame.pending_gui_resize = Some(
+                    pending.with_sent_deadline(crate::window::SentResizeDeadline::Until(deadline)),
+                );
+                Some(request_id)
+            }
+            _ => None,
+        }
+    };
+    let Some(waited_request_id) = waited_request_id else {
+        return Ok(());
+    };
+    let mut timed_out = false;
     loop {
         eval.sync_pending_resize_events();
         let still_sent = eval.frame_manager().get(fid).is_some_and(|frame| {
             matches!(
-                frame.pending_gui_resize,
+                frame.active_pending_gui_resize(),
                 Some(crate::window::PendingGuiResize {
                     delivery: crate::window::GuiResizeDelivery::Sent { .. },
                     ..
@@ -3402,11 +3449,28 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
+            timed_out = true;
             break;
         }
         eval.wait_for_pending_resize_events(remaining);
     }
     eval.sync_pending_resize_events();
+    // Once the deadline elapses, retire the timed-out Sent request so a
+    // WM-rejected resize (e.g. while fullscreen) does not linger into a
+    // subsequent font or chrome change. Prune expired Sent state even if the
+    // loop exited via `active_pending_gui_resize()` observing expiry directly.
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        if timed_out {
+            frame.pending_gui_resize = frame
+                .pending_gui_resize
+                .and_then(|pending| pending.after_request_completion(waited_request_id));
+        } else if frame
+            .pending_gui_resize
+            .is_some_and(crate::window::PendingGuiResize::is_expired)
+        {
+            frame.pending_gui_resize = None;
+        }
+    }
     Ok(())
 }
 
@@ -3572,6 +3636,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     fid: FrameId,
     request: FrameResizeRequest,
     include_tool_bar: bool,
+    sent_deadline: crate::window::SentResizeDeadline,
 ) -> Result<(), Flow> {
     let (text_width_px, text_height_px) = request.text_pixels(frames, fid)?;
     let (total_width_px, total_height_px, title, geometry_hints, visibility, decorated) = {
@@ -3614,11 +3679,11 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             .get_mut(fid)
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
         note_explicit_tool_bar_omission(frame, include_tool_bar);
-        let previous_pending = frame.pending_gui_resize;
+        let previous_pending = frame.active_pending_gui_resize();
         let request_id = frame.queue_pending_gui_resize(
             desired_cols,
             desired_total_lines,
-            Some((total_width_px, total_height_px)),
+            Some((total_width_px, total_height_px, sent_deadline)),
         );
         (request_id, previous_pending)
     };
@@ -3885,7 +3950,7 @@ fn gui_frame_width_parameter(frame: &crate::window::Frame) -> Value {
     // so `Fframe_parameters` reports committed `FRAME_COLS` (src/frame.c:4145-4148)
     // while a resize request is still awaiting ConfigureNotify (attested on GNU
     // 31.1 X11 with `x-wait-for-event-timeout = nil`).
-    Value::fixnum(frame.pending_gui_resize.map_or_else(
+    Value::fixnum(frame.active_pending_gui_resize().map_or_else(
         || {
             ((frame_text_width_pixels(frame) as f32) / frame.char_width.max(1.0))
                 .floor()
@@ -3899,7 +3964,7 @@ fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
     // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
     // so `Fframe_parameters` reports committed `FRAME_LINES` (src/frame.c:4135-4144)
     // while a resize request is still awaiting ConfigureNotify.
-    Value::fixnum(frame.pending_gui_resize.map_or_else(
+    Value::fixnum(frame.active_pending_gui_resize().map_or_else(
         || {
             ((frame_text_height_pixels(frame) as f32) / frame.char_height.max(1.0))
                 .floor()

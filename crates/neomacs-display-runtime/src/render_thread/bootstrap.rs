@@ -325,6 +325,7 @@ impl RenderApp {
                 },
                 last_reported_outer_position: None,
                 last_reported_fullscreen: None,
+                resize_tracker: super::frame_windows::NativeResizeTracker::default(),
             });
 
         // Pull any commands already queued during async GPU startup into
@@ -359,12 +360,20 @@ impl RenderApp {
                 let (width, height) = native.content_size();
                 let (width, height) =
                     super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
+                native.note_published_content_size(
+                    emacs_frame_id,
+                    width,
+                    height,
+                    native.scale_factor,
+                );
                 self.comms.send_input(InputEvent::WindowResize {
                     width,
                     height,
                     scale_factor: native.scale_factor,
                     emacs_frame_id,
                 });
+            } else {
+                native.seed_published_content_size(emacs_frame_id);
             }
             native.observe_and_publish_outer_position(&self.comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);

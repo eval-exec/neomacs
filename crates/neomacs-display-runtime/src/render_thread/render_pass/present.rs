@@ -74,17 +74,19 @@ impl RenderApp {
             return SubmissionResult::AwaitingContent;
         }
         if let Some((width, height)) = window_state.synchronize_window_chrome() {
+            let scale_factor = window_state.scale_factor();
             let (width, height) = crate::render_thread::state::emacs_pixels_from_window_size(
                 width,
                 height,
-                window_state.scale_factor(),
+                scale_factor,
             );
+            window_state.note_published_content_size(emacs_frame_id, width, height, scale_factor);
             self.comms
                 .send_input(crate::thread_comm::InputEvent::WindowResize {
                     emacs_frame_id,
                     width,
                     height,
-                    scale_factor: window_state.scale_factor(),
+                    scale_factor,
                 });
         }
         #[cfg(feature = "video")]

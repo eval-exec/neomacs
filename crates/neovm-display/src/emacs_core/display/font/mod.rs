@@ -839,7 +839,7 @@ fn sync_live_frame_font_state_rooted(
     // A second font change can arrive before the first native resize completes.
     // Carry the requested grid forward instead of dividing the old allocation
     // by metrics which already belong to the newer font.
-    let (cols, lines) = frame.pending_gui_resize.as_ref().map_or_else(
+    let (cols, lines) = frame.active_pending_gui_resize().as_ref().map_or_else(
         || {
             (
                 (super::window_cmds::frame_text_width_pixels_in_state(
@@ -986,6 +986,7 @@ fn sync_live_frame_font_state_rooted(
             .max(min_inner_height),
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
+    let sent_deadline = super::frame::sent_resize_deadline(eval)?;
     eval.sync_pending_resize_events();
     if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
         super::frame::request_live_gui_frame_resize_and_keep_pending(
@@ -995,6 +996,7 @@ fn sync_live_frame_font_state_rooted(
             frame_id,
             super::window_cmds::FrameResizeRequest::TextPixels { width, height },
             true,
+            sent_deadline,
         )
     }) {
         tracing::warn!(

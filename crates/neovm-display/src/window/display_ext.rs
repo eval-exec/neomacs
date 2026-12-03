@@ -163,7 +163,7 @@ pub trait DisplayFrameExt {
         &mut self,
         width_cols: i64,
         total_lines: i64,
-        host_target: Option<(u32, u32)>,
+        host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId;
 
     fn queue_pending_gui_resize_with_committed(
@@ -171,7 +171,7 @@ pub trait DisplayFrameExt {
         width_cols: i64,
         total_lines: i64,
         committed_text: (u32, u32),
-        host_target: Option<(u32, u32)>,
+        host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId;
 
     fn clear_pending_gui_resize(&mut self);
@@ -567,7 +567,7 @@ impl DisplayFrameExt for Frame {
         &mut self,
         width_cols: i64,
         total_lines: i64,
-        host_target: Option<(u32, u32)>,
+        host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId {
         let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
             .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
@@ -593,10 +593,10 @@ impl DisplayFrameExt for Frame {
         width_cols: i64,
         total_lines: i64,
         committed_text: (u32, u32),
-        host_target: Option<(u32, u32)>,
+        host_target: Option<(u32, u32, crate::window::SentResizeDeadline)>,
     ) -> GuiResizeRequestId {
         let (committed_cols, committed_lines, committed_text_width, committed_text_height) =
-            if let Some(prev) = self.pending_gui_resize {
+            if let Some(prev) = self.active_pending_gui_resize() {
                 (
                     prev.committed_cols,
                     prev.committed_lines,
@@ -622,11 +622,12 @@ impl DisplayFrameExt for Frame {
             committed_lines,
             committed_text_width,
             committed_text_height,
-            delivery: host_target.map_or(GuiResizeDelivery::Queued, |(width, height)| {
+            delivery: host_target.map_or(GuiResizeDelivery::Queued, |(width, height, deadline)| {
                 GuiResizeDelivery::Sent {
                     width,
                     height,
-                    wait: true,
+                    wait: !deadline.is_expired_at(std::time::Instant::now()),
+                    deadline,
                 }
             }),
         });

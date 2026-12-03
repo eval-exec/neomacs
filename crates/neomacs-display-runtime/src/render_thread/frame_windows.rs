@@ -57,6 +57,203 @@ pub(super) fn next_surface_generation() -> u64 {
     .expect("surface generation exhausted")
 }
 
+/// In-flight async configure request (`winit::window::Window::request_surface_size`
+/// returned `None`, e.g. X11 `ConfigureWindow` / Wayland `xdg_toplevel::configure`).
+///
+/// Tracks the latest requested physical surface size and optional evaluator
+/// serial so a matching `WindowEvent::SurfaceResized` retires that serial,
+/// while a non-matching configure leaves the pending request in flight and a
+/// subsequent resize back to the pre-configure size cannot short-circuit as
+/// `Unchanged`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingConfigureRequest {
+    pub resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
+    pub target_size: PhysicalSize<u32>,
+}
+
+/// Decision from `NativeResizeTracker::request_inner_size`, before attaching
+/// the platform `WindowId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeResizeDecision {
+    Applied {
+        size: PhysicalSize<u32>,
+        resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
+    },
+    Unchanged {
+        resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
+    },
+    AwaitingConfigure,
+}
+
+/// Pure resize-publication and in-flight configure state for one native frame
+/// window. Separated from the OS window/GPU surface handles so adoption,
+/// no-op completion, async configure matching, suspend, and scale-drift
+/// transitions can be exercised directly by unit tests without a display server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct NativeResizeTracker {
+    /// Last native content size and scale factor published to the evaluator
+    /// (Emacs pixels + `scale_factor.to_bits()`). Seeded at adoption and
+    /// updated on every published native resize so a no-op or same-size
+    /// synchronous resize request retires only its own serial
+    /// (`WindowResizeRequestCompleted`) instead of emitting a spurious
+    /// untagged `WindowResize`.
+    pub(super) last_published_content_size: Option<(u32, u32, u64)>,
+    /// Latest async configure request still awaiting `WindowEvent::SurfaceResized`.
+    pub(super) pending_configure_request: Option<PendingConfigureRequest>,
+}
+
+impl NativeResizeTracker {
+    pub(super) fn note_published_content_size(
+        &mut self,
+        emacs_frame_id: u64,
+        width: u32,
+        height: u32,
+        scale_factor: f64,
+    ) {
+        if emacs_frame_id != 0 {
+            self.last_published_content_size = Some((width, height, scale_factor.to_bits()));
+        }
+    }
+
+    pub(super) fn seed_at_adoption(
+        &mut self,
+        emacs_frame_id: u64,
+        cached_surface_size: PhysicalSize<u32>,
+        configured_surface_size: PhysicalSize<u32>,
+        content_insets: neomacs_display_protocol::ContentInsets,
+        scale_factor: f64,
+    ) {
+        if emacs_frame_id != 0
+            && cached_surface_size.width > 0
+            && cached_surface_size.height > 0
+            && configured_surface_size == cached_surface_size
+        {
+            let (content_w, content_h) =
+                content_insets.content_size(cached_surface_size.width, cached_surface_size.height);
+            let (width, height) =
+                super::state::emacs_pixels_from_window_size(content_w, content_h, scale_factor);
+            self.last_published_content_size = Some((width, height, scale_factor.to_bits()));
+        } else {
+            self.last_published_content_size = None;
+        }
+    }
+
+    pub(super) fn take_matching_pending_configure_request(
+        &mut self,
+        size: PhysicalSize<u32>,
+    ) -> Option<neovm_core::window::GuiResizeRequestId> {
+        if let Some(pending) = self.pending_configure_request
+            && pending.target_size == size
+        {
+            self.pending_configure_request = None;
+            return pending.resize_request_id;
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn is_published_surface_unchanged(
+        &self,
+        actual: PhysicalSize<u32>,
+        cached_surface_size: PhysicalSize<u32>,
+        current_surface_size: PhysicalSize<u32>,
+        configured_surface_size: PhysicalSize<u32>,
+        content_insets: neomacs_display_protocol::ContentInsets,
+        cached_scale_factor: f64,
+        live_scale_factor: f64,
+        has_pending_scale: bool,
+    ) -> bool {
+        let (content_w, content_h) =
+            content_insets.content_size(cached_surface_size.width, cached_surface_size.height);
+        let content_size_emacs =
+            super::state::emacs_pixels_from_window_size(content_w, content_h, cached_scale_factor);
+        surface_size_matches_published(
+            actual,
+            cached_surface_size,
+            current_surface_size,
+            configured_surface_size,
+            has_pending_scale,
+            self.pending_configure_request.is_some(),
+            content_size_emacs,
+            cached_scale_factor,
+            live_scale_factor,
+            self.last_published_content_size,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn request_inner_size(
+        &mut self,
+        requested_emacs_size: (u32, u32),
+        resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
+        cached_surface_size: PhysicalSize<u32>,
+        current_surface_size: PhysicalSize<u32>,
+        configured_surface_size: PhysicalSize<u32>,
+        content_insets: neomacs_display_protocol::ContentInsets,
+        cached_scale_factor: f64,
+        raw_live_scale_factor: f64,
+        has_pending_scale: bool,
+        request_surface_size: impl FnOnce(Size) -> Option<PhysicalSize<u32>>,
+    ) -> NativeResizeDecision {
+        let live_scale_factor = effective_window_scale_factor(raw_live_scale_factor);
+        let content: PhysicalSize<u32> =
+            window_size_from_emacs_pixels(requested_emacs_size.0, requested_emacs_size.1)
+                .to_physical(raw_live_scale_factor);
+        let (width, height) = content_insets.surface_size(content.width, content.height);
+        let size = PhysicalSize::new(width, height);
+        if current_surface_size == size && self.pending_configure_request.is_none() {
+            if self.is_published_surface_unchanged(
+                size,
+                cached_surface_size,
+                current_surface_size,
+                configured_surface_size,
+                content_insets,
+                cached_scale_factor,
+                live_scale_factor,
+                has_pending_scale,
+            ) {
+                return NativeResizeDecision::Unchanged { resize_request_id };
+            }
+            return NativeResizeDecision::Applied {
+                size,
+                resize_request_id,
+            };
+        }
+        let had_pending_configure = self.pending_configure_request.is_some();
+        match request_surface_size(size.into()) {
+            Some(actual_size) => {
+                self.pending_configure_request = None;
+                if !had_pending_configure
+                    && self.is_published_surface_unchanged(
+                        actual_size,
+                        cached_surface_size,
+                        current_surface_size,
+                        configured_surface_size,
+                        content_insets,
+                        cached_scale_factor,
+                        live_scale_factor,
+                        has_pending_scale,
+                    )
+                {
+                    NativeResizeDecision::Unchanged { resize_request_id }
+                } else {
+                    NativeResizeDecision::Applied {
+                        size: actual_size,
+                        resize_request_id,
+                    }
+                }
+            }
+            None => {
+                self.pending_configure_request = Some(PendingConfigureRequest {
+                    resize_request_id,
+                    target_size: size,
+                });
+                NativeResizeDecision::AwaitingConfigure
+            }
+        }
+    }
+}
+
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
@@ -77,9 +274,64 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
+    /// Resize publication and async configure tracking for this native window.
+    pub(super) resize_tracker: NativeResizeTracker,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn surface_size_matches_published(
+    actual: PhysicalSize<u32>,
+    cached_surface_size: PhysicalSize<u32>,
+    current_surface_size: PhysicalSize<u32>,
+    configured_surface_size: PhysicalSize<u32>,
+    has_pending_scale: bool,
+    has_pending_configure: bool,
+    content_size_emacs: (u32, u32),
+    cached_scale_factor: f64,
+    live_scale_factor: f64,
+    last_published_content_size: Option<(u32, u32, u64)>,
+) -> bool {
+    !has_pending_scale
+        && !has_pending_configure
+        && actual.width > 0
+        && actual.height > 0
+        && actual == cached_surface_size
+        && actual == current_surface_size
+        && actual == configured_surface_size
+        && cached_scale_factor.to_bits() == live_scale_factor.to_bits()
+        && last_published_content_size
+            == Some((
+                content_size_emacs.0,
+                content_size_emacs.1,
+                live_scale_factor.to_bits(),
+            ))
 }
 
 impl GuiFrameNativeWindowState {
+    pub(super) fn note_published_content_size(
+        &mut self,
+        emacs_frame_id: u64,
+        width: u32,
+        height: u32,
+        scale_factor: f64,
+    ) {
+        self.resize_tracker.note_published_content_size(
+            emacs_frame_id,
+            width,
+            height,
+            scale_factor,
+        );
+    }
+
+    pub(super) fn seed_published_content_size(&mut self, emacs_frame_id: u64) {
+        self.resize_tracker.seed_at_adoption(
+            emacs_frame_id,
+            PhysicalSize::new(self.width, self.height),
+            PhysicalSize::new(self.surface_config.width, self.surface_config.height),
+            self.content_insets,
+            self.scale_factor,
+        );
+    }
     pub(super) fn observed_fullscreen_mode(&self) -> WindowFullscreenMode {
         if self.window.fullscreen().is_some() {
             WindowFullscreenMode::Fullboth
@@ -2015,9 +2267,34 @@ impl GuiFrameWindowState {
             // Re-publish position on adoption even if an earlier pre-adoption
             // observation ran while emacs_frame_id was still 0.
             native.last_reported_outer_position = None;
+            native.seed_published_content_size(emacs_frame_id);
             native.observe_and_publish_outer_position(comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
         }
+    }
+
+    pub(super) fn note_published_content_size(
+        &mut self,
+        emacs_frame_id: u64,
+        width: u32,
+        height: u32,
+        scale_factor: f64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.note_published_content_size(emacs_frame_id, width, height, scale_factor);
+        }
+    }
+
+    pub(super) fn take_matching_pending_configure_request(
+        &mut self,
+        size: PhysicalSize<u32>,
+    ) -> Option<neovm_core::window::GuiResizeRequestId> {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            return native
+                .resize_tracker
+                .take_matching_pending_configure_request(size);
+        }
+        None
     }
 
     pub(super) fn request_inner_size(
@@ -2027,27 +2304,47 @@ impl GuiFrameWindowState {
         resize_request_id: Option<neovm_core::window::GuiResizeRequestId>,
     ) -> super::surface_resize::ResizeRequestOutcome {
         use super::surface_resize::ResizeRequestOutcome;
+        let has_pending_scale = self.pending_scale_factor.is_some();
         match &mut self.lifecycle {
             FrameLifecycle::Active { native, .. } => {
-                let content: PhysicalSize<u32> = window_size_from_emacs_pixels(width, height)
-                    .to_physical(native.window.scale_factor());
+                let window_id = native.window.id();
+                let raw_scale_factor = native.window.scale_factor();
+                let current_surface_size = native.window.surface_size();
+                let cached_surface_size = PhysicalSize::new(native.width, native.height);
+                let configured_surface_size =
+                    PhysicalSize::new(native.surface_config.width, native.surface_config.height);
                 let insets = native.content_insets();
-                let (width, height) = insets.surface_size(content.width, content.height);
-                let size = PhysicalSize::new(width, height);
-                if native.window.surface_size() == size {
-                    return ResizeRequestOutcome::Applied {
-                        window: native.window.id(),
+                let cached_scale_factor = native.scale_factor;
+                let window = &native.window;
+                match native.resize_tracker.request_inner_size(
+                    (width, height),
+                    resize_request_id,
+                    cached_surface_size,
+                    current_surface_size,
+                    configured_surface_size,
+                    insets,
+                    cached_scale_factor,
+                    raw_scale_factor,
+                    has_pending_scale,
+                    |req| window.request_surface_size(req),
+                ) {
+                    NativeResizeDecision::Applied {
                         size,
                         resize_request_id,
-                    };
-                }
-                match native.window.request_surface_size(size.into()) {
-                    Some(size) => ResizeRequestOutcome::Applied {
-                        window: native.window.id(),
+                    } => ResizeRequestOutcome::Applied {
+                        window: window_id,
                         size,
                         resize_request_id,
                     },
-                    None => ResizeRequestOutcome::AwaitingConfigure,
+                    NativeResizeDecision::Unchanged { resize_request_id } => {
+                        ResizeRequestOutcome::Unchanged {
+                            window: window_id,
+                            resize_request_id,
+                        }
+                    }
+                    NativeResizeDecision::AwaitingConfigure => {
+                        ResizeRequestOutcome::AwaitingConfigure
+                    }
                 }
             }
             FrameLifecycle::Pending {
@@ -2852,6 +3149,7 @@ impl GuiFrameWindowManager {
                                     chrome: chrome.clone(),
                                     last_reported_outer_position: None,
                                     last_reported_fullscreen: None,
+                                    resize_tracker: NativeResizeTracker::default(),
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime_enabled: false,
@@ -2867,6 +3165,7 @@ impl GuiFrameWindowManager {
                     {
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
+                        native.seed_published_content_size(req.emacs_frame_id);
                         if native.content_insets != Default::default() {
                             let (width, height) = native.content_size();
                             let (width, height) = super::state::emacs_pixels_from_window_size(

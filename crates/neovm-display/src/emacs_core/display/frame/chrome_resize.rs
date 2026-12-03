@@ -19,7 +19,10 @@ pub(super) struct ChromeResizeTarget {
 
 impl ChromeResizeTarget {
     pub(super) fn is_current(&self, frames: &FrameManager, fid: FrameId) -> bool {
-        frames.get(fid).and_then(|frame| frame.pending_gui_resize) == Some(self.queued)
+        frames
+            .get(fid)
+            .and_then(|frame| frame.active_pending_gui_resize())
+            == Some(self.queued)
     }
 
     pub(super) fn request_with_explicit_dimensions(
@@ -93,7 +96,7 @@ impl ChromeChange {
                     previous.text_height.saturating_add(non_text.1),
                 )
             } else {
-                match frame.pending_gui_resize {
+                match frame.active_pending_gui_resize() {
                     Some(PendingGuiResize {
                         delivery: GuiResizeDelivery::Sent { width, height, .. },
                         ..

@@ -6450,7 +6450,7 @@ pub(crate) fn frame_text_pixels_after_sent_resize(
     frame: &crate::window::Frame,
     include_tool_bar: bool,
 ) -> (u32, u32) {
-    match frame.pending_gui_resize {
+    match frame.active_pending_gui_resize() {
         Some(crate::window::PendingGuiResize {
             delivery: crate::window::GuiResizeDelivery::Sent { width, height, .. },
             ..

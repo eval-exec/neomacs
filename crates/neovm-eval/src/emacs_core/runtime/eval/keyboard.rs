@@ -1971,7 +1971,18 @@ fn apply_resize_input_event_in_keyboard_runtime(
         crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
             frame, buffers, width, height,
         );
-        frame.pending_gui_resize = pending.and_then(|pending| pending.after_native_size_applied());
+        let (committed_cols, committed_lines, committed_text_width, committed_text_height) =
+            frame.committed_text_geometry_snapshot();
+        frame.pending_gui_resize = pending.and_then(|pending| {
+            pending.after_native_size_applied(
+                width,
+                height,
+                committed_cols,
+                committed_lines,
+                committed_text_width,
+                committed_text_height,
+            )
+        });
         (old_root_bounds != *frame.root_window().bounds()).then_some(fid)
     } else {
         None
