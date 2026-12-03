@@ -549,8 +549,9 @@ debug = "line-tables-only"
 # revision here and document the branch beside each dependency.
 # Fork branch: patch (includes Wayland/X11 fixes, continuous XI2 units,
 # Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
-# values, and native input event timestamps).
-winit = { git = "https://github.com/eval-exec/winit", rev = "598fe4b1bf0ac36746d49085a680645d5ef99230" }
+# values, native input event timestamps, X11 connection-loss routing, and
+# X11 XDND drag-state reset/flush).
+winit = { git = "https://github.com/eval-exec/winit", rev = "356431cd70e627442b435d4071baf4fe47efb515" }
 # Fork branch: patch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

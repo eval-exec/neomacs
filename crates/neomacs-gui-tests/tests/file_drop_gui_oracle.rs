@@ -50,6 +50,8 @@ fn discover_x11_window_id(env: &[(String, String)], ready_json: &Value) -> Strin
 
 fn send_xdnd_drop(
     sender_script: &Path,
+    label: &str,
+    extra_windows: u32,
     env: &[(String, String)],
     window_id: &str,
     x: i32,
@@ -58,6 +60,10 @@ fn send_xdnd_drop(
 ) {
     let mut cmd = Command::new("python3");
     cmd.arg(sender_script)
+        .arg("--label")
+        .arg(label)
+        .arg("--extra-windows")
+        .arg(extra_windows.to_string())
         .arg(window_id)
         .arg(x.to_string())
         .arg(y.to_string());
@@ -70,14 +76,23 @@ fn send_xdnd_drop(
     let output = cmd.output().expect("spawn xdnd_drop_sender.py");
     assert!(
         output.status.success(),
-        "xdnd_drop_sender.py failed (status={:?}):\nstdout: {}\nstderr: {}",
+        "xdnd_drop_sender.py failed [{label}] (window_id={window_id}, status={:?}):\nstdout: {}\nstderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
 }
 
+struct WriteDoneOnDrop(PathBuf);
+
+impl Drop for WriteDoneOnDrop {
+    fn drop(&mut self) {
+        let _ = fs::write(&self.0, "done\n");
+    }
+}
+
 fn observe(
+    editor_label: &str,
     root: &Path,
     artifacts: &Path,
     binary: PathBuf,
@@ -95,6 +110,7 @@ fn observe(
     let ready = artifacts.join("ready.json");
     let phase1 = artifacts.join("phase1.json");
     let out = artifacts.join("result.json");
+    let done = artifacts.join("done.flag");
 
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
@@ -112,6 +128,7 @@ fn observe(
     .with_env("NEOMACS_DROP_TEST_READY", ready.to_string_lossy())
     .with_env("NEOMACS_DROP_TEST_PHASE1", phase1.to_string_lossy())
     .with_env("NEOMACS_DROP_TEST_OUT", out.to_string_lossy())
+    .with_env("NEOMACS_DROP_TEST_DONE", done.to_string_lossy())
     .with_env("NEOMACS_DROP_TEST_FILE", drop_file.to_string_lossy())
     .with_env("NEOMACS_DROP_TEST_DIR", drop_dir.to_string_lossy())
     .with_env("RUST_LOG", "warn")
@@ -122,20 +139,49 @@ fn observe(
     }
 
     let driver = thread::spawn({
+        let editor_label = editor_label.to_owned();
         let env = session.env().to_vec();
         let ready = ready.clone();
         let phase1 = phase1.clone();
+        let out = out.clone();
+        let done = done.clone();
         let drop_file = drop_file.to_path_buf();
         let drop_dir = drop_dir.to_path_buf();
         move || {
+            let _done_guard = WriteDoneOnDrop(done);
             wait_for_file(&ready, "editor frame never became ready");
             let ready_json: Value =
                 serde_json::from_slice(&fs::read(&ready).expect("read ready.json"))
                     .expect("parse ready.json");
             let window_id = discover_x11_window_id(&env, &ready_json);
-            send_xdnd_drop(&sender, &env, &window_id, 120, 120, &[drop_file.as_path()]);
+            let phase1_label = format!("{editor_label}:phase1-file");
+            send_xdnd_drop(
+                &sender,
+                &phase1_label,
+                0,
+                &env,
+                &window_id,
+                120,
+                120,
+                &[drop_file.as_path()],
+            );
             wait_for_file(&phase1, "dropped regular file never opened");
-            send_xdnd_drop(&sender, &env, &window_id, 120, 120, &[drop_dir.as_path()]);
+            let phase2_label = format!("{editor_label}:phase2-dir");
+            // Allocate one extra X11 window before creating the second drop's
+            // source window so `source_win_2 != source_win_1` deterministically,
+            // exercising two distinct desktop drag sources (e.g. file manager
+            // then browser) instead of relying on Xvfb XID reuse.
+            send_xdnd_drop(
+                &sender,
+                &phase2_label,
+                1,
+                &env,
+                &window_id,
+                120,
+                120,
+                &[drop_dir.as_path()],
+            );
+            wait_for_file(&out, "dropped directory never opened");
         }
     });
 
@@ -177,13 +223,21 @@ fn x11_xdnd_file_and_directory_drop_matches_gnu() {
         .unwrap_or_else(|| root.join("target/release/neomacs"));
 
     let gnu = observe(
+        "gnu",
         &root,
         &artifacts.join("gnu"),
         oracle.executable_path(),
         &drop_file,
         &payload_dir,
     );
-    let actual = observe(&root, &artifacts.join("neo"), neo, &drop_file, &payload_dir);
+    let actual = observe(
+        "neomacs",
+        &root,
+        &artifacts.join("neo"),
+        neo,
+        &drop_file,
+        &payload_dir,
+    );
 
     assert_eq!(actual["file_drop"]["file"], gnu["file_drop"]["file"]);
     assert_eq!(actual["file_drop"]["content"], gnu["file_drop"]["content"]);

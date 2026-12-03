@@ -5,6 +5,7 @@
 (defvar file-drop-oracle--ready-file (getenv "NEOMACS_DROP_TEST_READY"))
 (defvar file-drop-oracle--phase1-file (getenv "NEOMACS_DROP_TEST_PHASE1"))
 (defvar file-drop-oracle--out-file (getenv "NEOMACS_DROP_TEST_OUT"))
+(defvar file-drop-oracle--done-file (getenv "NEOMACS_DROP_TEST_DONE"))
 (defvar file-drop-oracle--expected-file (getenv "NEOMACS_DROP_TEST_FILE"))
 (defvar file-drop-oracle--expected-dir (getenv "NEOMACS_DROP_TEST_DIR"))
 (defvar file-drop-oracle--phase 1)
@@ -47,7 +48,17 @@
                                       (with-current-buffer buf major-mode)))
                             (directory . ,dir)
                             (current_matches_window . ,(if (eq (current-buffer) buf) t :json-false))))))
-            (kill-emacs 0))))))))
+            (unless (and file-drop-oracle--done-file
+                         (not (string-empty-p file-drop-oracle--done-file)))
+              (kill-emacs 0))))))
+     ((= file-drop-oracle--phase 3)
+      ;; Wait until the XDND driver confirms `XdndFinished' was received on
+      ;; drop #2 before exiting; otherwise `(kill-emacs 0)' can race either
+      ;; GNU's `unwind-protect' in `x-dnd-handle-xdnd' (lisp/x-dnd.el:963-983)
+      ;; or Neomacs's `winit-x11' `send_finished' XCB flush.
+      (when (and file-drop-oracle--done-file
+                 (file-exists-p file-drop-oracle--done-file))
+        (kill-emacs 0))))))
 
 (defun file-drop-oracle--start ()
   (let ((wid (or (frame-parameter nil 'outer-window-id)

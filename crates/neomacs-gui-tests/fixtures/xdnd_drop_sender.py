@@ -180,14 +180,26 @@ def path_to_uri(path):
 
 
 def main():
-    if len(sys.argv) < 5:
-        print(f"usage: {sys.argv[0]} TARGET_WIN X Y PATH [PATH ...]", file=sys.stderr)
+    args = sys.argv[1:]
+    label = "xdnd"
+    extra_windows = 0
+    while len(args) >= 2 and args[0] in ("--label", "--extra-windows"):
+        if args[0] == "--label":
+            label = args[1]
+        elif args[0] == "--extra-windows":
+            extra_windows = int(args[1])
+        args = args[2:]
+    if len(args) < 4:
+        print(
+            f"usage: {sys.argv[0]} [--label LABEL] [--extra-windows N] TARGET_WIN X Y PATH [PATH ...]",
+            file=sys.stderr,
+        )
         return 2
 
-    target_win = int(sys.argv[1], 0)
-    drop_x = int(sys.argv[2])
-    drop_y = int(sys.argv[3])
-    paths = sys.argv[4:]
+    target_win = int(args[0], 0)
+    drop_x = int(args[1])
+    drop_y = int(args[2])
+    paths = args[3:]
     uri_payload = ("\r\n".join(path_to_uri(p) for p in paths) + "\r\n").encode("utf-8")
 
     lib = load_x11()
@@ -200,7 +212,14 @@ def main():
     try:
         screen = lib.XDefaultScreen(dpy)
         root = lib.XRootWindow(dpy, screen)
+        dummy_wins = [
+            lib.XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0)
+            for _ in range(extra_windows)
+        ]
         source_win = lib.XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0)
+        for w in dummy_wins:
+            lib.XDestroyWindow(dpy, w)
+        dummy_wins = []
 
         atom = lambda name: lib.XInternAtom(dpy, name.encode("ascii"), 0)
         a_enter = atom("XdndEnter")
@@ -242,7 +261,16 @@ def main():
         sent_drop = False
         served_selection = False
         got_finished = False
-        deadline = time.monotonic() + 10.0
+        start = time.monotonic()
+        deadline = start + 10.0
+
+        def state_summary():
+            return (
+                f"label={label} source_win=0x{source_win:x} target_win=0x{target_win:x} "
+                f"got_status={got_status} sent_drop={sent_drop} "
+                f"served_selection={served_selection} got_finished={got_finished} "
+                f"elapsed={time.monotonic() - start:.2f}s"
+            )
 
         while time.monotonic() < deadline and not got_finished:
             if lib.XPending(dpy) == 0:
@@ -258,15 +286,20 @@ def main():
                         accepted = (ev.xclient.data.l[1] & 1) != 0
                         if not accepted:
                             print(
-                                f"target rejected XdndPosition (flags={ev.xclient.data.l[1]})",
+                                f"target rejected XdndPosition (flags={ev.xclient.data.l[1]}, {state_summary()})",
                                 file=sys.stderr,
                             )
                             return 1
                         send_client_msg(lib, dpy, target_win, a_drop, source_win, 0, ts, 0, 0)
                         sent_drop = True
                     elif mt == a_finished:
-                        got_finished = True
-                        break
+                        if ev.xclient.window == source_win:
+                            got_finished = True
+                            break
+                        print(
+                            f"ignoring XdndFinished for wrong window 0x{ev.xclient.window:x} (expected 0x{source_win:x})",
+                            file=sys.stderr,
+                        )
                 elif ev.type == SELECTION_REQUEST:
                     req = ev.xselectionrequest
                     prop = req.property if req.property != 0 else req.target
@@ -297,17 +330,22 @@ def main():
                     lib.XFlush(dpy)
 
         if not got_status:
-            print("timed out waiting for XdndStatus", file=sys.stderr)
+            print(f"timed out waiting for XdndStatus ({state_summary()})", file=sys.stderr)
             return 1
         if not served_selection:
-            print("target never requested text/uri-list selection", file=sys.stderr)
+            print(
+                f"target never requested text/uri-list selection ({state_summary()})",
+                file=sys.stderr,
+            )
             return 1
         if not got_finished:
-            print("timed out waiting for XdndFinished", file=sys.stderr)
+            print(f"timed out waiting for XdndFinished ({state_summary()})", file=sys.stderr)
             return 1
         return 0
     finally:
         lib.XDestroyWindow(dpy, source_win)
+        for w in dummy_wins:
+            lib.XDestroyWindow(dpy, w)
         lib.XCloseDisplay(dpy)
 
 
