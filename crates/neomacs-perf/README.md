@@ -108,9 +108,28 @@ cargo xtask perf suite standard \
 The default editor is `target/release/neomacs`. Use `--editor PATH` to measure
 another build. Frontend choices are `batch`, `tui`, and `gui`; each scenario
 owns its frontend and iteration defaults. `rust-lsp-typing` and
-`mx-tab-completion` default to a 40 by 120 TUI and run 100 edits and five
+`mx-tab-completion` default to a 40 by 120 TUI and run 100 iterations
+(`edits = iterations * 2` = 200 edits in `src/harness/rust_lsp.rs`) and five
 completions, respectively. `bytecode-call-loop` defaults to batch mode and
 20 million calls. `--iterations` overrides any scenario default.
+
+### Editor Board Definitions (Q5)
+
+All editor-board measurements decide on retired user-space instructions
+(`--hardware-counters --counter-scope edit-loop`, with
+`--counter-scope whole-process` labelled separately; pdump startup is outside
+board scope) and report CPU and wall time side by side. Pin wall-time samples
+to one dedicated physical core (passing `--cpu <N>` and leaving its SMT sibling
+idle) and serialize samples with an operator-chosen lock file (e.g.
+`flock <lockfile> taskset -c <N> ... --cpu <N>`).
+
+| Board Row | Frontend | `--iterations` | Edit Count | Primary Board Metric (Edit Loop, Excludes Startup) | Target |
+|---|---|---:|---:|---|---:|
+| `org-editing` | `batch` | `20` | 20 ops | `workload-wall-time` | `<= 95 ms` |
+| `org-editing-heavy` | `batch` | `20` | 20 ops | `workload-wall-time` | `<= 900 ms` |
+| `magit-status-compiled` | `batch` | `10` | 10 ops | `workload-wall-time` | `<= 150 ms` |
+| `magit-status-heavy` | `batch` | `10` | 10 ops | `workload-wall-time` | `<= 780 ms` |
+| `rust-lsp-typing` | `batch` | `100` | 200 edits (`edits = iterations * 2` at `rust_lsp.rs:325`) | `workload-cpu-time` (edit-loop wall is not measured; report `process-wall-time` separately) | `<= 58 ms` |
 
 ## Validity before timing
 
