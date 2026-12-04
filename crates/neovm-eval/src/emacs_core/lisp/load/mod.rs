@@ -6584,7 +6584,7 @@ pub fn bootstrap_evaluator_for_loadup(
     refuse_stale_lisp_bytecode(&lisp_dir);
     let built = stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, || {
         maybe_trace_bootstrap_step("create_bootstrap_evaluator_with_features: enter");
-        let mut eval = super::eval::Context::new(proof);
+        let mut eval = super::eval::Context::new_before_lisp_loadup(proof);
         maybe_trace_bootstrap_step("create_bootstrap_evaluator_with_features: evaluator-new");
         // GNU 31.1 emacs.c skips set_initial_environment when will_dump_p().
         match invocation {

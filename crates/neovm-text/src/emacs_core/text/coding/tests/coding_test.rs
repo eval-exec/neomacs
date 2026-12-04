@@ -524,6 +524,64 @@ fn canonical_name_for_detected_eol_preserves_fixed_alias_like_gnu() {
 }
 
 #[test]
+fn coding_eol_inheritance_uses_exact_specs_and_retained_aliases() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = mgr();
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-base",
+        "utf-8",
+        'U',
+        EolType::Undecided,
+    ));
+    manager.add_alias("cr-inherit-alias", "cr-inherit-base");
+    // Rebinding the public base leaves the alias's original EOL vector live.
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-base",
+        "utf-8",
+        'U',
+        EolType::Mac,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type(&manager, intern("cr-inherit-alias"), EolParent::System),
+        intern("cr-inherit-base-unix"),
+    );
+    let uninterned = neovm_value::intern::make_uninterned_symbol("cr-inherit-uninterned");
+    let mut definition =
+        CodingSystemInfo::new("cr-inherit-uninterned", "utf-8", 'U', EolType::Undecided);
+    definition.name = uninterned;
+    manager.register(definition);
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-uninterned",
+        "utf-8",
+        'U',
+        EolType::Mac,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type_unix(&manager, Value::from_sym_id(uninterned), SymbolMode::Bare),
+        Value::symbol("cr-inherit-uninterned-unix"),
+    );
+    let parent = neovm_value::intern::make_uninterned_symbol("cr-inherit-parent");
+    let mut definition = CodingSystemInfo::new("cr-inherit-parent", "utf-8", 'U', EolType::Dos);
+    definition.name = parent;
+    manager.register(definition);
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-parent",
+        "utf-8",
+        'U',
+        EolType::Unix,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type(&manager, uninterned, EolParent::Coding(parent)),
+        intern("cr-inherit-uninterned-dos"),
+    );
+    let fixed = Value::from_sym_id(parent);
+    assert_eq!(
+        coding_inherit_eol_type_unix(&manager, fixed, SymbolMode::Bare),
+        fixed,
+    );
+}
+
+#[test]
 fn unknown_system_not_known() {
     crate::test_utils::init_test_tracing();
     let m = mgr();

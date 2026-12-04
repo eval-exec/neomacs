@@ -233,3 +233,29 @@ fn oracle_coding_registry_nil_queries_use_operation_specific_rules() {
         expect![[r##""OK (no-conversion registry-nil-target t registry-nil-target 1)""##]],
     );
 }
+
+// GNU coding.c:5972-6011 selects the stored EOL vector element and keeps
+// a fixed coding argument intact, including an uninterned symbol.
+#[test]
+fn oracle_coding_registry_write_eol_uses_stored_subsidiaries_and_symbols() {
+    let form = r##"(let ((file (make-temp-file "registry-inherit-eol"))
+      (fixed (make-symbol "utf-8")))
+  (unwind-protect
+      (progn
+        (define-coding-system fixed "exact fixed symbol"
+          :coding-type 'utf-8 :mnemonic ?F :eol-type 'unix)
+        (list
+         (with-temp-buffer
+           (insert "x\n")
+           (let ((coding-system-for-write 'koi8-r))
+             (write-region nil nil file nil 'silent))
+           last-coding-system-used)
+         (with-temp-buffer
+           (insert "x\n")
+           (let ((coding-system-for-write fixed))
+             (write-region nil nil file nil 'silent))
+           (list (eq last-coding-system-used fixed)
+                 (eq last-coding-system-used 'utf-8)))))
+    (delete-file file)))"##;
+    assert_oracle_parity_expect(form, expect![[r##""OK (cyrillic-koi8-unix (t nil))""##]]);
+}

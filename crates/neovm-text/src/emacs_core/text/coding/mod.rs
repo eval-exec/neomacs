@@ -3748,23 +3748,6 @@ pub fn classify_write_coding(mgr: &CodingSystemManager, name: &str) -> WriteCodi
         })
 }
 
-/// The concrete end-of-line type a coding system definition fixes, if any.
-///
-/// GNU reads `AREF (spec, 2)`: a vector there means undecided.  Names carry
-/// the EOL suffix, and dynamic definitions can fix it through
-/// `coding-system-put`, so both sources are consulted.
-fn concrete_eol(mgr: &CodingSystemManager, resolved_name: &str) -> Option<EolType> {
-    if let Some(eol) = EolType::from_suffix(resolved_name) {
-        return Some(eol);
-    }
-    let bucket = runtime_bucket_name(mgr, resolved_name)?;
-    let info = mgr.get(&bucket)?;
-    match info.eol_type {
-        EolType::Undecided => None,
-        eol => Some(eol),
-    }
-}
-
 /// GNU `raw_text_coding_system` (src/coding.c:5934-5955).
 ///
 /// A coding system that already has the raw-text type is returned unchanged
@@ -3808,25 +3791,24 @@ pub fn coding_inherit_eol_type(
     coding: SymId,
     parent: EolParent,
 ) -> SymId {
-    let name = resolve_sym(coding);
-    let Some(resolved) = resolve_runtime_name(mgr, name) else {
+    let Some(RegisteredEol::Subsidiaries(names)) = mgr
+        .registry
+        .binding(coding)
+        .and_then(|id| mgr.registry.spec(id))
+        .map(|spec| spec.eol)
+    else {
         return coding;
     };
-    if concrete_eol(mgr, &resolved).is_some() {
-        return coding;
-    }
-    let parent_eol = match parent {
-        EolParent::System => EolType::Unix,
-        EolParent::Coding(parent) => {
-            let parent_name = resolve_sym(parent);
-            resolve_runtime_name(mgr, parent_name)
-                .as_deref()
-                .and_then(|resolved| concrete_eol(mgr, resolved))
-                .unwrap_or(EolType::Unix)
-        }
+    // GNU reads both EOL fields from their exact specs. An alias shares its
+    // target's subsidiary vector; its spelling never constructs new targets.
+    let index = match parent {
+        EolParent::System => 0,
+        EolParent::Coding(parent) => mgr
+            .metadata_symbol(parent)
+            .and_then(|info| info.eol_type.specified_index())
+            .unwrap_or(0),
     };
-    let base = eol_vector_base(strip_eol_suffix(&resolved));
-    intern(&format!("{base}{}", parent_eol.suffix()))
+    names[index as usize]
 }
 
 /// Port of GNU `coding_inherit_eol_type` (src/coding.c) with PARENT == nil.
@@ -3850,13 +3832,15 @@ pub fn coding_inherit_eol_type_unix(
     } else {
         coding_system
     };
-    let Some(name) = coding_system.as_symbol_name(mode) else {
+    let Some(symbol) = coding_system.as_symbol_id(mode) else {
         return coding_system;
     };
-    let Some(id) = lookup_interned(name) else {
-        return coding_system;
-    };
-    Value::from_sym_id(coding_inherit_eol_type(mgr, id, EolParent::System))
+    let inherited = coding_inherit_eol_type(mgr, symbol, EolParent::System);
+    if inherited == symbol {
+        coding_system
+    } else {
+        Value::from_sym_id(inherited)
+    }
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -7562,25 +7546,6 @@ fn default_mnemonic_for_base(base: &str) -> Option<i64> {
         "raw-text" => Some('t' as i64),
         "binary" | "no-conversion" => Some('=' as i64),
         _ => None,
-    }
-}
-
-fn eol_vector_base(base: &str) -> &str {
-    match base {
-        "latin-1" | "iso-8859-1" | "iso-latin-1" => "iso-latin-1",
-        "latin-5" | "iso-8859-9" | "iso-latin-5" => "iso-latin-5",
-        "latin-0" | "latin-9" | "iso-8859-15" | "iso-latin-9" => "iso-latin-9",
-        "cn-gb-2312" | "euc-china" | "euc-cn" | "cn-gb" | "gb2312" | "chinese-iso-8bit" => {
-            "chinese-iso-8bit"
-        }
-        "big5" | "cn-big5" | "cp950" | "chinese-big5" => "chinese-big5",
-        "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => "chinese-big5-hkscs",
-        "gbk" | "cp936" | "windows-936" | "chinese-gbk" => "chinese-gbk",
-        "gb18030" | "chinese-gb18030" => "chinese-gb18030",
-        "ascii" | "us-ascii" => "us-ascii",
-        "mule-utf-8" => "utf-8",
-        "emacs-internal" | "utf-8-emacs" => "utf-8-emacs",
-        other => other,
     }
 }
 

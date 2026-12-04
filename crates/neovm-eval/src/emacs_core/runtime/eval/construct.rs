@@ -84,6 +84,8 @@ fn text_perf_record(
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ConstructionSurface {
     Full,
+    /// Source loadup will publish Lisp-owned coding aliases itself.
+    BeforeLispLoadup,
     #[cfg(any(test, feature = "test-support"))]
     MinimalVm,
     /// Full context without GNU's initial DEFSYM obarray membership: the
@@ -98,7 +100,7 @@ impl ConstructionSurface {
     #[doc(hidden)]
     pub fn finishes_runtime_activation(self) -> bool {
         match self {
-            Self::Full => true,
+            Self::Full | Self::BeforeLispLoadup => true,
             #[cfg(any(test, feature = "test-support"))]
             Self::LegacyImageWithoutDefsyms => true,
             #[cfg(any(test, feature = "test-support"))]
@@ -109,7 +111,7 @@ impl ConstructionSurface {
     #[doc(hidden)]
     pub fn seeds_well_known_members(self) -> bool {
         match self {
-            Self::Full => true,
+            Self::Full | Self::BeforeLispLoadup => true,
             #[cfg(any(test, feature = "test-support"))]
             Self::LegacyImageWithoutDefsyms => false,
             #[cfg(any(test, feature = "test-support"))]
@@ -190,7 +192,17 @@ impl RegistryHandles {
 
 impl Context {
     pub fn new(_hooks: EvalHooksInstalled) -> Self {
-        let mut ctx = Self::new_inner(ConstructionSurface::Full, _hooks);
+        Self::new_full_surface(ConstructionSurface::Full, _hooks)
+    }
+
+    /// Construct only for the source-loadup path that next evaluates loadup.el.
+    /// Ordinary Context users retain the complete standalone coding defaults.
+    pub(crate) fn new_before_lisp_loadup(_hooks: EvalHooksInstalled) -> Self {
+        Self::new_full_surface(ConstructionSurface::BeforeLispLoadup, _hooks)
+    }
+
+    fn new_full_surface(surface: ConstructionSurface, _hooks: EvalHooksInstalled) -> Self {
+        let mut ctx = Self::new_inner(surface, _hooks);
         // Register builtins AFTER new_inner returns — the function is too
         // large (1500+ lines) for reliable codegen in debug mode when
         // combined with the full native subr manifest in the same frame.
@@ -2787,7 +2799,7 @@ impl Context {
         // Minimal tests replace only the unadmitted, local builder value. The
         // finished view's manager/header/lease are then constructed together.
         let mut obarray = match surface {
-            ConstructionSurface::Full => obarray,
+            ConstructionSurface::Full | ConstructionSurface::BeforeLispLoadup => obarray,
             #[cfg(any(test, feature = "test-support"))]
             ConstructionSurface::LegacyImageWithoutDefsyms => obarray,
             #[cfg(any(test, feature = "test-support"))]
@@ -2795,13 +2807,12 @@ impl Context {
         };
         let features = initial_feature_ids(&mut obarray);
         let coding_systems = match surface {
-            ConstructionSurface::Full => CodingSystemManager::new_before_lisp_loadup(),
+            ConstructionSurface::BeforeLispLoadup => CodingSystemManager::new_before_lisp_loadup(),
+            ConstructionSurface::Full => CodingSystemManager::new(),
             #[cfg(any(test, feature = "test-support"))]
-            ConstructionSurface::LegacyImageWithoutDefsyms => {
-                CodingSystemManager::new_before_lisp_loadup()
+            ConstructionSurface::LegacyImageWithoutDefsyms | ConstructionSurface::MinimalVm => {
+                CodingSystemManager::new()
             }
-            #[cfg(any(test, feature = "test-support"))]
-            ConstructionSurface::MinimalVm => CodingSystemManager::new(),
         };
         intern_coding_system_members(&mut obarray, &coding_systems);
         let world = world::WorldStorageBuilder {
@@ -2901,3 +2912,32 @@ impl Drop for Context {
 #[cfg(test)]
 #[path = "tests/symbol_membership_test.rs"]
 mod symbol_membership_test;
+
+#[cfg(test)]
+mod coding_loadup_construction_tests {
+    use super::Context;
+
+    #[test]
+    fn coding_context_new_preserves_standalone_binary() {
+        let context = Context::new(crate::test_utils::unit_runtime());
+        assert!(context.coding_systems.is_known("binary"));
+    }
+
+    #[test]
+    fn coding_source_loadup_context_defers_binary_declaration() {
+        let mut context = Context::new_before_lisp_loadup(crate::test_utils::unit_runtime());
+        assert!(!context.coding_systems.is_known("binary"));
+        let count = context
+            .eval_str("(length (coding-system-aliases 'no-conversion))")
+            .expect("native alias list");
+        assert_eq!(count.as_fixnum(), Some(1));
+        context
+            .eval_str("(define-coding-system-alias 'binary 'no-conversion)")
+            .expect("Lisp loadup alias declaration");
+        assert!(context.coding_systems.is_known("binary"));
+        let count = context
+            .eval_str("(length (coding-system-aliases 'no-conversion))")
+            .expect("published alias list");
+        assert_eq!(count.as_fixnum(), Some(2));
+    }
+}
