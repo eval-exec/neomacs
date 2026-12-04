@@ -478,29 +478,75 @@ fn p4s2_2b_logand_body_runs_owner_locally_through_the_fixnum_kernel() {
     ctx.green_teardown();
 }
 
-/// Slice 2 item 2b, generated differential: every Primitive row with the
-/// numeric arithmetic split (driven from the inventory) is called on Main
-/// and on an owner with 0 to 3 arguments drawn from fixnums (including both
-/// fixnum extremes and zero), a float, a bignum, a non-number and a marker;
-/// the value or the error data must be equal. Every non-fixnum case is the
-/// builtin under a ticket; every fixnum case is the kernel.
-#[test]
-fn p4s2_2b_every_numeric_split_primitive_matches_main_on_an_owner() {
-    use crate::emacs_core::eval::parallel_exec::fixnum_kernel::IntKernel;
+/// The numeric-split primitives (slice 2 item 2b: every Primitive row the
+/// inventory gives the numeric arithmetic split) by family. The generated
+/// differential runs one family per row, so each row stays inside the TSan
+/// gate's per-test budget: the single row started an owner for each of
+/// 23 x 95 calls and timed out (600 s) in every treeroot TSan gate.
+/// `p4s2_2b_numeric_split_families_partition_the_inventory` keeps the
+/// families an exact partition of the inventory, so a new numeric-split
+/// primitive fails there until it is placed in a family.
+const NUMERIC_SPLIT_FAMILIES: &[(&str, &[&str])] = &[
+    ("additive", &["+", "-", "1+", "1-", "abs"]),
+    ("multiplicative", &["*", "/", "%", "mod"]),
+    ("comparison", &["<", ">", "<=", ">=", "=", "/="]),
+    ("extremum", &["max", "min"]),
+    ("bitwise", &["logand", "logior", "logxor", "lognot", "ash"]),
+];
+
+fn numeric_split_primitive_names() -> Vec<&'static str> {
     use crate::emacs_core::subr::effect_catalog::inventory;
     use crate::emacs_core::subr::effect_schema::{ArithOperands, CatalogKind, ParallelVariant};
-    let names: Vec<&str> = inventory()
+    inventory()
         .iter()
         .filter(|entry| {
             entry.kind == CatalogKind::Primitive
                 && entry.variant == Some(ParallelVariant::Arith(ArithOperands::Numeric))
         })
         .map(|entry| entry.name)
+        .collect()
+}
+
+/// The families are exactly the inventory's numeric-split primitives, each
+/// once; the kernel-backed ones the differential leans on have kernels.
+#[test]
+fn p4s2_2b_numeric_split_families_partition_the_inventory() {
+    use crate::emacs_core::eval::parallel_exec::fixnum_kernel::IntKernel;
+    let mut inventory_names = numeric_split_primitive_names();
+    assert!(
+        inventory_names.len() >= 22,
+        "numeric-split primitives: {inventory_names:?}"
+    );
+    let mut family_names: Vec<&str> = NUMERIC_SPLIT_FAMILIES
+        .iter()
+        .flat_map(|(_, names)| names.iter().copied())
         .collect();
-    assert!(names.len() >= 22, "numeric-split primitives: {names:?}");
+    inventory_names.sort_unstable();
+    family_names.sort_unstable();
+    assert_eq!(
+        family_names, inventory_names,
+        "every numeric-split primitive belongs to exactly one family"
+    );
     for name in ["+", "-", "logand", "ash", "mod", "/="] {
-        assert!(names.contains(&name), "{names:?}");
         assert!(IntKernel::for_name(name).is_some(), "{name} has a kernel");
+    }
+}
+
+/// Slice 2 item 2b, generated differential, for one family: every primitive
+/// is called on Main and on an owner with 0 to 3 arguments drawn from
+/// fixnums (including both fixnum extremes and zero), a float, a bignum, a
+/// non-number and a marker; the value or the error data must be equal.
+/// Every non-fixnum case is the builtin under a ticket; every fixnum case is
+/// the kernel.
+fn numeric_split_family_matches_main_on_an_owner(family: &str) {
+    let names = NUMERIC_SPLIT_FAMILIES
+        .iter()
+        .find(|(name, _)| *name == family)
+        .map(|(_, names)| *names)
+        .expect("a numeric-split family");
+    let inventory_names = numeric_split_primitive_names();
+    for name in names {
+        assert!(inventory_names.contains(name), "{name} is numeric-split");
     }
     let mut ctx = with_prelude();
     let form = format!(
@@ -539,8 +585,33 @@ fn p4s2_2b_every_numeric_split_primitive_matches_main_on_an_owner() {
     let out = eval_printed(&mut ctx, &form);
     // 1 empty + 9 singles + 81 pairs + 4 triples per name.
     let expected_count = names.len() * 95;
-    assert_eq!(out, format!("({expected_count} nil)"));
+    assert_eq!(out, format!("({expected_count} nil)"), "{family}");
     ctx.green_teardown();
+}
+
+#[test]
+fn p4s2_2b_additive_numeric_split_primitives_match_main_on_an_owner() {
+    numeric_split_family_matches_main_on_an_owner("additive");
+}
+
+#[test]
+fn p4s2_2b_multiplicative_numeric_split_primitives_match_main_on_an_owner() {
+    numeric_split_family_matches_main_on_an_owner("multiplicative");
+}
+
+#[test]
+fn p4s2_2b_comparison_numeric_split_primitives_match_main_on_an_owner() {
+    numeric_split_family_matches_main_on_an_owner("comparison");
+}
+
+#[test]
+fn p4s2_2b_extremum_numeric_split_primitives_match_main_on_an_owner() {
+    numeric_split_family_matches_main_on_an_owner("extremum");
+}
+
+#[test]
+fn p4s2_2b_bitwise_numeric_split_primitives_match_main_on_an_owner() {
+    numeric_split_family_matches_main_on_an_owner("bitwise");
 }
 
 /// Row (h): arithmetic edges, the same answer or the same error data on an
