@@ -217,3 +217,19 @@ fn oracle_coding_registry_uninterned_process_result_identity() {
         (eq (coding-system-base last-coding-system-used) coding)))))"##;
     assert_oracle_parity_expect(form, expect![[r##""OK (0 (233 10) t nil t)""##]]);
 }
+
+#[test]
+fn oracle_coding_registry_nil_queries_use_operation_specific_rules() {
+    let form = r##"(progn
+  (define-coding-system 'registry-nil-target "fixed DOS" :coding-type 'utf-8
+    :mnemonic ?N :bom nil :eol-type 'dos :for-unibyte nil)
+  (let ((held (coding-system-aliases 'registry-nil-target)))
+    (define-coding-system-alias 'no-conversion 'registry-nil-target)
+    (list (coding-system-base nil) (coding-system-base 'no-conversion)
+          (eq held (coding-system-aliases nil))
+          (coding-system-get nil :name) (coding-system-eol-type nil))))"##;
+    assert_oracle_parity_expect(
+        form,
+        expect![[r##""OK (no-conversion registry-nil-target t registry-nil-target 1)""##]],
+    );
+}
