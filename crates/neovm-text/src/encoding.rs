@@ -1856,21 +1856,6 @@ fn context_coding_name<H: TextHost>(
     Ok(coding)
 }
 
-/// The coding-system name to store in `last-coding-system-used`.
-///
-/// GNU sets `Vlast_coding_system_used = CODING_ID_NAME (coding.id)` (coding.c
-/// `code_convert_string` / `code_convert_region`), which is the name the coding
-/// system was *set up* with — i.e. the alias exactly as the caller passed it
-/// (`euc-jp`, `shift_jis`, `cp932`, `euc-jp-dos`), NOT its resolved base
-/// (`japanese-iso-8bit`, …).  The only time the stored name differs from the
-/// argument is when the argument was "not fully specified" (`undecided` /
-/// `prefer-utf-8`), in which case the caller has already rewritten `name` to the
-/// detected concrete coding system before reaching here.  So the precise name is
-/// just `name` verbatim; resolving aliases to their base here was the bug.
-fn canonical_context_coding_name(name: &str) -> String {
-    name.to_owned()
-}
-
 fn coding_region_destination(
     arg: Option<Value>,
     mode: neovm_value::tagged::SymbolMode,
@@ -4443,34 +4428,6 @@ fn full_iso2022_spec<H: TextHost>(
     Some((spec, info.charset_list.clone()))
 }
 
-#[cfg(any(test, feature = "test-support"))]
-fn ccl_encoding_input(source: &neovm_value::heap_types::LispString, coding: &str) -> Vec<i64> {
-    ccl_encoding_input_eol(source, coding_name_eol(coding))
-}
-#[cfg(any(test, feature = "test-support"))]
-fn decode_ccl_eol(codes: Vec<i64>, coding: &str) -> Vec<i64> {
-    decode_ccl_eol_policy(codes, coding_name_eol(coding))
-}
-#[cfg(any(test, feature = "test-support"))]
-fn encode_via_ccl(
-    source: &neovm_value::heap_types::LispString,
-    spec: crate::emacs_core::coding::CclCodingSpec,
-    coding: &str,
-    boundary: EncodingBoundary,
-    mode: neovm_value::tagged::SymbolMode,
-) -> Result<Vec<u8>, neovm_value::error::Flow> {
-    encode_via_ccl_eol(source, spec, coding_name_eol(coding), boundary, mode)
-}
-#[cfg(any(test, feature = "test-support"))]
-fn decode_via_ccl(
-    source: &[u8],
-    spec: crate::emacs_core::coding::CclCodingSpec,
-    coding: &str,
-    mode: neovm_value::tagged::SymbolMode,
-) -> Result<Vec<u8>, neovm_value::error::Flow> {
-    decode_via_ccl_eol(source, spec, coding_name_eol(coding), mode)
-}
-
 fn ccl_encoding_input_eol(source: &neovm_value::heap_types::LispString, eol: EolType) -> Vec<i64> {
     let mut input = Vec::with_capacity(source.schars());
     for code in coding_source_codepoints(source) {
@@ -4609,7 +4566,7 @@ fn iso2022_emit_code(out: &mut Vec<u8>, code: i64, dim: i64, graphic_right: bool
 }
 
 /// Encode `s` through the full ISO-2022 escape-sequence machine.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn encode_via_iso2022(
     s: &neovm_value::heap_types::LispString,
     spec: &crate::emacs_core::coding::Iso2022Spec,
@@ -5343,30 +5300,7 @@ fn decode_via_iso2022(
     })
 }
 
-/// Re-attach an explicit (concrete) eol_type to a detected base coding system,
-/// so a bare EOL alias (`dos`/`mac`/`unix`) still forces its EOL after the
-/// character code has been detected (GNU forces the specified eol_type in
-/// `decode_eol`).  An undecided eol leaves the name untouched.
-pub(crate) fn apply_explicit_eol_suffix(base: &str, eol: EolType) -> String {
-    let base = coding_system_base(base);
-    // `no-conversion` is byte-faithful (raw-text-unix); GNU keeps it whole and
-    // never appends a DOS/MAC subsidiary, so leave it alone.
-    if matches!(eol, EolType::Undecided) || base == "no-conversion" {
-        return base.to_string();
-    }
-    format!("{base}{}", eol.suffix())
-}
-
-/// GNU `adjust_coding_eol_type` (src/coding.c:6471-6497) does two things at
-/// once: it picks the eol type `decode_eol` converts with, and it replaces
-/// `coding->id` with the subsidiary that carries it.  `code_convert_string`
-/// then reports that id (`Vlast_coding_system_used = CODING_ID_NAME (coding.id)`,
-/// src/coding.c:9622), so a detected end-of-line is observable by NAME as well
-/// as by text -- measured under GNU 31.0.90, `(decode-coding-string "a\r\nb\r\n"
-/// 'latin-1)` leaves `last-coding-system-used' as `iso-latin-1-dos'.
-///
-/// Only an UNDECIDED eol type moves the name, and only when the scan found a
-/// line terminator at all: `decode_eol` guards the call with
+/// Charset annotations for the context-free fallback codecs.
 fn fallback_charset_property_runs(decoded: &str, coding: &str) -> Vec<StringTextPropertyRun> {
     let charset = match SingleByteCharset::for_coding_system(coding) {
         Some(single_byte) => Some((single_byte.source_charset_name(), true)),
@@ -5646,7 +5580,7 @@ impl ResolvedCodecs {
             fallback: native_fallback(view),
             ascii_compatible: view.ascii_compatible_p(),
             for_unibyte: view.for_unibyte(),
-            default_char: attrs.default_char.map(|ch| ch as u32),
+            default_char: attrs.effective_default_char(),
             coding_type: attrs.coding_type,
             eol: view.eol_type(),
         }
@@ -7112,13 +7046,10 @@ impl RuntimeCodingSystem {
         self,
         systems: &crate::emacs_core::coding::CodingSystemManager,
     ) -> Self {
-        let name = match runtime_coding_eol(systems, self) {
-            EolType::Unix => "raw-text-unix",
-            EolType::Dos => "raw-text-dos",
-            EolType::Mac => "raw-text-mac",
-            EolType::Undecided => "raw-text",
-        };
-        Self::from_symbol(intern(name))
+        Self::from_symbol(crate::emacs_core::coding::raw_text_coding_system(
+            systems,
+            self.symbol(),
+        ))
     }
     #[doc(hidden)]
     pub fn read_converts_nothing(
@@ -8086,11 +8017,6 @@ impl DecodedProcessRun {
 
 #[doc(hidden)]
 impl<'a> RuntimeCodingMetadata<'a> {
-    #[doc(hidden)]
-    pub(crate) fn info(&self) -> &'a crate::emacs_core::coding::codec_view::CodingAttrs {
-        self.info
-    }
-
     #[doc(hidden)]
     pub fn eol_type(&self) -> EolType {
         self.eol_type

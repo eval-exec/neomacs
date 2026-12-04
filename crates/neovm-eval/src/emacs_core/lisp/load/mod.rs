@@ -4358,6 +4358,16 @@ fn collect_value_symbol_names(
         ValueKind::Symbol(id) => {
             symbol_names.insert(resolve_sym(id).to_string());
         }
+        ValueKind::String => {
+            if !seen.insert(value.bits()) {
+                return;
+            }
+            if let Some(string) = value.as_lisp_string() {
+                string.intervals().for_each_root(|root| {
+                    collect_value_symbol_names(root, symbol_names, seen);
+                });
+            }
+        }
         ValueKind::Cons => {
             let key = value.bits();
             if !seen.insert(key) {
@@ -4907,6 +4917,12 @@ pub(crate) fn collect_runtime_referenced_symbol_names(
             collect_value_symbol_names(plist, &mut symbol_names, &mut seen);
         }
     }
+
+    // Coding attributes and escaped native alias lists are live Lisp graphs,
+    // even when no Lisp variable also references their contents.
+    eval.coding_systems.trace_roots_with(&mut |value| {
+        collect_value_symbol_names(value, &mut symbol_names, &mut seen);
+    });
 
     symbol_names
 }

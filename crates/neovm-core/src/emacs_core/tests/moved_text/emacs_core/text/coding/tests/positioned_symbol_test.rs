@@ -186,7 +186,7 @@ fn positioned_coding_definition_resolves_nested_symbol_inputs() {
     );
     let info = ctx.coding_systems().get("issue-554-defined").unwrap();
     assert_eq!(info.coding_type, intern("utf-8"));
-    assert_eq!(info.charset_list, vec![intern("ascii")]);
+    assert_eq!(info.charset_list.as_slice(), &[intern("ascii")]);
     assert_eq!(info.post_read_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.pre_write_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.eol_type, EolType::Unix);

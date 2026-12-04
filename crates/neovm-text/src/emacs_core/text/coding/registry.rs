@@ -168,13 +168,6 @@ impl<A> CodingRegistry<A> {
         self.attrs_record(id).map(|record| record.creation_order)
     }
 
-    pub fn set_eol(&mut self, id: SpecId, eol: RegisteredEol) -> Result<(), RegistryError> {
-        self.spec_record_mut(id)
-            .ok_or(RegistryError::InvalidSpec)?
-            .eol = eol;
-        Ok(())
-    }
-
     /// Add the incoming edge before removing the old one. Replacing an edge
     /// with itself must never transiently reclaim its target.
     pub fn bind(&mut self, name: SymId, target: SpecId) -> Result<(), RegistryError> {
@@ -191,6 +184,7 @@ impl<A> CodingRegistry<A> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn remove_binding(&mut self, name: SymId) -> bool {
         if let Some(previous) = self.bindings.remove(&name) {
             self.release_spec(previous);
@@ -516,24 +510,23 @@ impl<A> RegistryStage<'_, A> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn pin_attrs(&mut self, id: AttrsId) -> Result<(), RegistryError> {
         self.registry.retain_attrs(id)?;
         self.attrs.push(id);
         Ok(())
     }
 
-    pub fn attrs_mut(&mut self, id: AttrsId) -> Option<&mut A> {
-        self.registry.attrs_mut(id)
-    }
-
     pub fn bind(&mut self, name: SymId, target: SpecId) -> Result<(), RegistryError> {
         self.registry.bind(name, target)
     }
 
+    #[cfg(test)]
     pub fn remove_binding(&mut self, name: SymId) -> bool {
         self.registry.remove_binding(name)
     }
 
+    #[cfg(test)]
     pub fn materialize_aliases(&mut self, id: SpecId) -> Result<Value, RegistryError> {
         self.registry.materialize_aliases(id)
     }

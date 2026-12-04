@@ -232,6 +232,7 @@ fn coding_symbol_name(val: &Value, mode: SymbolMode) -> Result<String, Flow> {
     }
 }
 
+#[cfg(test)]
 fn coding_runtime_string(value: &Value) -> Result<String, Flow> {
     value
         .as_lisp_string()
@@ -520,18 +521,6 @@ pub(crate) enum ResolvedEol {
     Dos,
     /// `Qmac`: every CR becomes LF (src/coding.c:6809-6813).
     Mac,
-}
-
-impl ResolvedEol {
-    /// The name suffix of the subsidiary `adjust_coding_eol_type` selects
-    /// (src/coding.c:6480-6493, `AREF (eol_type, 0/1/2)`).
-    pub(crate) fn suffix(self) -> &'static str {
-        match self {
-            ResolvedEol::Unix => "-unix",
-            ResolvedEol::Dos => "-dos",
-            ResolvedEol::Mac => "-mac",
-        }
-    }
 }
 
 /// GNU's `EOL_SEEN_*` bitmask (src/coding.c:1099-1102) reduced to the four
@@ -1114,46 +1103,6 @@ pub(crate) fn bom_auto_coding(mgr: &CodingSystemManager, name: &str) -> Option<B
     }
 }
 
-/// GNU's compiled UTF-8 BOM requirement, independent of the mutable plist.
-pub(crate) fn utf8_uses_signature(mgr: &CodingSystemManager, name: &str) -> bool {
-    let Some(resolved) = resolve_runtime_name(mgr, name) else {
-        return false;
-    };
-    let Some(info) = mgr.get(&resolved) else {
-        return false;
-    };
-    let attrs = if info.int_properties.contains_key(&UTF_BOM_KEY_FIRST)
-        || info.int_properties.contains_key(&PLIST_VERBATIM_KEY)
-    {
-        info
-    } else {
-        mgr.get(strip_eol_suffix(&resolved)).unwrap_or(info)
-    };
-    resolve_sym(info.coding_type) == "utf-8" && coding_has_bom(&attrs)
-}
-
-pub(crate) fn undecided_prefers_utf8(mgr: &CodingSystemManager, name: &str) -> bool {
-    let Some(resolved) = resolve_runtime_name(mgr, name) else {
-        return false;
-    };
-    let Some(info) = mgr.get(&resolved) else {
-        return false;
-    };
-    let attrs = if info.int_properties.contains_key(&UNDECIDED_KEY_PREFER_UTF8)
-        || info.int_properties.contains_key(&PLIST_VERBATIM_KEY)
-    {
-        info
-    } else {
-        mgr.get(strip_eol_suffix(&resolved)).unwrap_or(info)
-    };
-    attrs
-        .int_properties
-        .get(&UNDECIDED_KEY_PREFER_UTF8)
-        .copied()
-        .or_else(|| definition_property(&attrs, intern(":prefer-utf-8")))
-        .is_some_and(|value| value.is_truthy())
-}
-
 /// The compiled-program designators and byte-validity table carried by a CCL
 /// coding system. These are the three type-specific attributes GNU's
 /// `define-coding-system` passes after the common coding attributes.
@@ -1162,15 +1111,6 @@ pub(crate) struct CclCodingSpec {
     pub(crate) decoder: Value,
     pub(crate) encoder: Value,
     pub(crate) valids: Value,
-}
-
-pub(crate) fn ccl_coding_spec(info: &impl CodingInfo) -> Option<CclCodingSpec> {
-    let info = info.as_metadata();
-    Some(CclCodingSpec {
-        decoder: *info.int_properties.get(&CCL_KEY_DECODER)?,
-        encoder: *info.int_properties.get(&CCL_KEY_ENCODER)?,
-        valids: *info.int_properties.get(&CCL_KEY_VALIDS)?,
-    })
 }
 
 /// ISO-2022 control flags, one variant per bit. Bit values match
@@ -1585,7 +1525,8 @@ pub struct CodingSystemMetadata<'a> {
     pub properties: &'a HashMap<SymId, Value>,
     pub int_properties: &'a HashMap<i64, Value>,
 }
-trait CodingInfo {
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) trait CodingInfo {
     fn as_metadata(&self) -> CodingSystemMetadata<'_>;
 }
 impl<T: CodingInfo + ?Sized> CodingInfo for &T {
@@ -1722,11 +1663,20 @@ fn coarse_eol(eol: RegisteredEol) -> EolType {
 
 impl CodingSystemManager {
     pub fn new() -> Self {
-        let definitions = bootstrap::BootstrapDefinitions::new();
+        Self::from_bootstrap_definitions(bootstrap::BootstrapDefinitions::new())
+    }
+
+    fn from_bootstrap_definitions(definitions: bootstrap::BootstrapDefinitions) -> Self {
         let mut literal_symbols: FxHashMap<String, SymId> = definitions
             .systems
             .iter()
             .map(|info| (resolve_sym(info.name).to_owned(), info.name))
+            .chain(
+                definitions
+                    .aliases
+                    .iter()
+                    .map(|(alias, _)| (resolve_sym(*alias).to_owned(), *alias)),
+            )
             .collect();
         let mut runtime_eols = FxHashMap::default();
         for info in &definitions.systems {
@@ -1750,7 +1700,18 @@ impl CodingSystemManager {
             let mut families: FxHashMap<String, AttrsId> = FxHashMap::default();
             let mut created_specs: FxHashMap<String, SpecId> = FxHashMap::default();
             let mut missing_children = Vec::new();
-            for info in definitions.systems {
+            for mut info in definitions.systems {
+                // These native slots designate coding systems. Resolve only
+                // against the captured declaration identities, never the
+                // interner's later canonical name-to-ID membership.
+                for key in [UTF_BOM_KEY_FIRST, UTF_BOM_KEY_SECOND] {
+                    if let Some(value) = info.int_properties.get_mut(&key)
+                        && let Some(reference) = value.as_symbol_id(SymbolMode::Bare)
+                        && let Some(&captured) = literal_symbols.get(resolve_sym(reference))
+                    {
+                        *value = Value::from_sym_id(captured);
+                    }
+                }
                 let name = info.name;
                 let eol = runtime_eols[&name];
                 let spelling = resolve_sym(name);
@@ -1840,11 +1801,22 @@ impl CodingSystemManager {
         Self {
             registry,
             definition_order,
-            priority: definitions.priority,
-            keyboard_coding: intern("no-conversion"),
-            terminal_coding: intern("undecided"),
+            priority: definitions
+                .priority
+                .into_iter()
+                .map(|reference| {
+                    // Several default categories intentionally have no native
+                    // binding before Lisp loadup; preserve those captured IDs.
+                    literal_symbols
+                        .get(resolve_sym(reference))
+                        .copied()
+                        .unwrap_or(reference)
+                })
+                .collect(),
+            keyboard_coding: literal_symbols["no-conversion"],
+            terminal_coding: literal_symbols["undecided"],
             sjis_coding: None,
-            big5_coding: Some(intern("chinese-big5")),
+            big5_coding: Some(literal_symbols["chinese-big5"]),
             lookup_cache: Default::default(),
         }
     }
@@ -1860,7 +1832,6 @@ impl CodingSystemManager {
         };
         let spec = self.registry.spec(self.registry.binding(symbol)?)?;
         Some(RegisteredCodingView::new(
-            coding,
             self.registry.attrs(spec.attrs)?,
             spec.eol,
         ))
@@ -1971,17 +1942,11 @@ impl CodingSystemManager {
 
     /// Return the default encoding character (`CODING_ATTR_DEFAULT_CHAR`,
     /// `src/coding.c:5702`) configured on `name`'s shared coding-system bucket.
+    #[cfg(test)]
     pub(crate) fn effective_default_char(&self, name: &str) -> Option<u32> {
-        let resolved = resolve_runtime_name(self, name)?;
-        let bucket = runtime_bucket_name(self, &resolved)?;
-        let info = self.get(&bucket)?;
-        if let Some(val) = info.properties.get(&intern(":default-char"))
-            && let Some(code) = val.as_int()
-            && (0..=0x3F_FFFF).contains(&code)
-        {
-            return Some(code as u32);
-        }
-        info.default_char.map(|c| c as u32)
+        let symbol = self.bound_name(name)?;
+        self.registered_coding(crate::encoding::RuntimeCodingSystem::from_symbol(symbol))
+            .and_then(|view| view.attrs().effective_default_char())
     }
 
     /// Check if a name is a known coding system (or alias).
@@ -2090,23 +2055,6 @@ impl CodingSystemManager {
             .bind(alias, spec)
             .unwrap_or_else(|e| panic!("invalid coding alias binding: {e:?}"));
     }
-    pub(crate) fn aliases_for(&self, name: SymId) -> Vec<SymId> {
-        let Some(spec) = self
-            .registry
-            .binding(name)
-            .and_then(|id| self.registry.spec(id))
-        else {
-            return Vec::new();
-        };
-        match spec.aliases {
-            AliasList::Pending(names) => names.clone(),
-            AliasList::Materialized(list) => list_to_vec(list)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|v| v.as_symbol_id(SymbolMode::Bare))
-                .collect(),
-        }
-    }
     pub(crate) fn list_all(&self) -> Vec<SymId> {
         let mut names: Vec<_> = self
             .registry
@@ -2131,22 +2079,6 @@ impl CodingSystemManager {
     #[doc(hidden)]
     pub fn keyboard_coding_sym(&self) -> SymId {
         self.keyboard_coding
-    }
-
-    /// GNU's `CODING_FOR_UNIBYTE` predicate (`src/coding.c:8137`), resolving
-    /// aliases and EOL subsidiaries to their shared base entry.
-    pub(crate) fn is_for_unibyte(&self, coding: &str) -> bool {
-        let Some(resolved) = resolve_runtime_name(self, coding) else {
-            return false;
-        };
-        if let Some(info) = self.get(&resolved)
-            && info.for_unibyte
-        {
-            return true;
-        }
-        runtime_bucket_name(self, &resolved)
-            .and_then(|bucket| self.get(&bucket))
-            .is_some_and(|info| info.for_unibyte)
     }
 
     /// GNU's `CODING_FOR_UNIBYTE` decision for a conversion destination.
@@ -2230,6 +2162,7 @@ impl CodingSystemManager {
 
     /// Return the `:coding-type` symbol name for a coding system (resolving
     /// aliases and EOL subsidiaries).
+    #[cfg(test)]
     pub(crate) fn coding_type_name(&self, coding_name: &str) -> Option<&'static str> {
         let resolved = resolve_runtime_name(self, coding_name)?;
         let info = runtime_bucket_name(self, &resolved)
@@ -2241,6 +2174,7 @@ impl CodingSystemManager {
 
     /// Return `(little_endian, has_declared_bom, detect_bom)` for a custom
     /// `:coding-type 'utf-16` coding system (`src/coding.c:11224-11241`).
+    #[cfg(test)]
     pub(crate) fn utf16_spec(
         &self,
         coding_name: &str,
@@ -2850,6 +2784,7 @@ pub fn builtin_coding_system_aliases(
 /// Recognized built-in properties: :name, :type, :mnemonic, :eol-type.
 /// Other properties are looked up from the per-system property list.
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_coding_system_get(
     mgr: &CodingSystemManager,
     args: Vec<Value>,
@@ -3763,16 +3698,6 @@ pub enum WriteCodingClass {
     RawText,
     /// Any other coding type: the text must be checked for safe encoding.
     Selectable,
-}
-
-/// `true` when NAME has the `raw_text` coding type GNU's write path tests.
-///
-/// The resolved runtime name is reduced to its base (the `-unix`/`-dos`/
-/// `-mac` variants share their base's type), then compared with the
-/// `raw-text` type GNU gives `raw-text`, `no-conversion` and `binary`.
-fn coding_name_is_raw_text(mgr: &CodingSystemManager, name: &str) -> bool {
-    mgr.get(name)
-        .is_some_and(|info| resolve_sym(info.coding_type) == "raw-text")
 }
 #[doc(hidden)]
 pub fn classify_write_coding_symbol(mgr: &CodingSystemManager, symbol: SymId) -> WriteCodingClass {
@@ -5295,11 +5220,6 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
     }
 
     Ok(Value::NIL)
-}
-
-/// Extract a coding system name from a symbol argument, signaling on non-symbol.
-fn coding_symbol_name_required(val: &Value, mode: SymbolMode) -> Result<String, Flow> {
-    coding_symbol_name(val, mode)
 }
 
 /// `(define-coding-system-alias ALIAS CODING-SYSTEM)` -- register ALIAS for
@@ -7613,26 +7533,6 @@ fn default_mnemonic_for_base(base: &str) -> Option<i64> {
     }
 }
 
-fn properties_bucket_base(base: &str) -> &str {
-    match base {
-        "latin-1" | "iso-8859-1" | "iso-latin-1" => "iso-latin-1",
-        "latin-5" | "iso-8859-9" | "iso-latin-5" => "iso-latin-5",
-        "latin-0" | "latin-9" | "iso-8859-15" | "iso-latin-9" => "iso-latin-9",
-        "cn-gb-2312" | "euc-china" | "euc-cn" | "cn-gb" | "gb2312" | "chinese-iso-8bit" => {
-            "chinese-iso-8bit"
-        }
-        "big5" | "cn-big5" | "cp950" | "chinese-big5" => "chinese-big5",
-        "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => "chinese-big5-hkscs",
-        "gbk" | "cp936" | "windows-936" | "chinese-gbk" => "chinese-gbk",
-        "gb18030" | "chinese-gb18030" => "chinese-gb18030",
-        "ascii" | "us-ascii" => "us-ascii",
-        "binary" | "no-conversion" | "nil" => "no-conversion",
-        "emacs-internal" | "utf-8-emacs" => "utf-8-emacs",
-        "mule-utf-8" => "utf-8",
-        other => other,
-    }
-}
-
 fn eol_vector_base(base: &str) -> &str {
     match base {
         "latin-1" | "iso-8859-1" | "iso-latin-1" => "iso-latin-1",
@@ -8122,5 +8022,109 @@ impl CodingDetectionBindings {
         f: impl FnOnce(&mut Vec<usize>) -> R,
     ) -> R {
         f(&mut self.priorities)
+    }
+}
+
+#[cfg(test)]
+mod bootstrap_reference_coherence_tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_coding_designators_use_captured_definition_symbols() {
+        crate::test_utils::init_test_tracing();
+        // Source-permitted constructor schedule modeled without uninterning
+        // globals: definitions retain one identity, while later literal
+        // references hold different namesakes. This is not an observed race.
+        let mut definitions = bootstrap::BootstrapDefinitions::new();
+        let original_priority = definitions.priority.clone();
+        let mut captured = FxHashMap::default();
+        for info in &mut definitions.systems {
+            let spelling = resolve_sym(info.name).to_owned();
+            info.name = neovm_value::intern::make_uninterned_symbol(&spelling);
+            captured.insert(spelling, info.name);
+        }
+        for (alias, target) in &mut definitions.aliases {
+            let spelling = resolve_sym(*alias).to_owned();
+            *alias = neovm_value::intern::make_uninterned_symbol(&spelling);
+            captured.insert(spelling, *alias);
+            *target = neovm_value::intern::make_uninterned_symbol(resolve_sym(*target));
+        }
+        let mut bom_references = Vec::new();
+        for info in &definitions.systems {
+            for key in [UTF_BOM_KEY_FIRST, UTF_BOM_KEY_SECOND] {
+                if let Some(reference) = info
+                    .int_properties
+                    .get(&key)
+                    .and_then(|value| value.as_symbol_id(SymbolMode::Bare))
+                {
+                    if let Some(&expected) = captured.get(resolve_sym(reference)) {
+                        assert_ne!(
+                            reference, expected,
+                            "fixture must contain distinct explicit designator IDs"
+                        );
+                        bom_references.push((info.name, key, expected));
+                    }
+                }
+            }
+        }
+        assert!(!bom_references.is_empty());
+        let manager = CodingSystemManager::from_bootstrap_definitions(definitions);
+        let mut mismatches = Vec::new();
+        {
+            let mut check = |role: String, actual: SymId, expected: SymId| {
+                assert!(
+                    manager.registry.binding(expected).is_some(),
+                    "captured declared target must be bound"
+                );
+                if actual != expected || manager.registry.binding(actual).is_none() {
+                    mismatches.push(format!(
+                        "{role}: actual {actual:?}, expected captured {expected:?}"
+                    ));
+                }
+            };
+            check(
+                "keyboard".into(),
+                manager.keyboard_coding,
+                captured["no-conversion"],
+            );
+            check(
+                "terminal".into(),
+                manager.terminal_coding,
+                captured["undecided"],
+            );
+            check(
+                "big5".into(),
+                manager.big5_coding.expect("native Big5 selection"),
+                captured["chinese-big5"],
+            );
+            assert_eq!(manager.priority.len(), original_priority.len());
+            for (index, &actual) in manager.priority.iter().enumerate() {
+                let original = original_priority[index];
+                match captured.get(resolve_sym(original)) {
+                    Some(&expected) => check(format!("priority[{index}]"), actual, expected),
+                    None => assert_eq!(
+                        actual, original,
+                        "intentionally unbound priority defaults remain unchanged"
+                    ),
+                }
+            }
+            for (definition, key, expected) in bom_references {
+                let attrs = manager
+                    .metadata_symbol(definition)
+                    .expect("captured definition metadata");
+                let actual = attrs.int_properties[&key]
+                    .as_symbol_id(SymbolMode::Bare)
+                    .expect("native BOM target is a symbol");
+                check(
+                    format!("BOM {} slot {key}", resolve_sym(definition)),
+                    actual,
+                    expected,
+                );
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "constructor coding-designator coherence failures: {mismatches:#?}"
+        );
     }
 }

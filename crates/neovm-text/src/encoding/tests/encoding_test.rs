@@ -7,6 +7,69 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::{Value, get_string_text_properties_for_value};
 
 #[test]
+fn raw_text_downgrade_preserves_selected_raw_text_alias_identity() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = crate::emacs_core::coding::CodingSystemManager::new();
+    for name in ["raw-text", "raw-text-unix", "raw-text-dos", "raw-text-mac"] {
+        let coding = RuntimeCodingSystem::from_symbol(intern(name));
+        assert_eq!(coding.raw_text_equivalent(&manager), coding);
+    }
+    assert_eq!(
+        RuntimeCodingSystem::from_symbol(intern("utf-8-dos")).raw_text_equivalent(&manager),
+        RuntimeCodingSystem::from_symbol(intern("raw-text-dos")),
+    );
+    manager.add_alias("cr-raw-downgrade-alias", "raw-text-dos");
+    let selected = RuntimeCodingSystem::from_symbol(intern("cr-raw-downgrade-alias"));
+    // GNU coding.c:5943-5944 returns the selected name when its attrs are raw-text.
+    assert_eq!(
+        selected.raw_text_equivalent(&manager),
+        selected,
+        "an already raw-text alias must retain its actual coding identity",
+    );
+}
+
+#[test]
+fn registered_codec_default_char_preserves_full_emacs_range() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = crate::emacs_core::coding::CodingSystemManager::new();
+    let coding = RuntimeCodingSystem::from_symbol(intern("utf-16le"));
+    for invalid in [-1, 0x40_0000] {
+        {
+            let mut edit = manager.get_mut("utf-16le").expect("native UTF-16 attrs");
+            edit.default_char = Some('?');
+            edit.properties
+                .insert(intern(":default-char"), Value::fixnum(invalid));
+        }
+        assert_eq!(
+            manager
+                .registered_coding(coding)
+                .unwrap()
+                .attrs()
+                .effective_default_char(),
+            Some(u32::from(b'?')),
+            "an invalid property value falls back to the typed character",
+        );
+    }
+    for valid in [0x11_0000, 0, 0x10_ffff, 0x3f_ffff] {
+        {
+            let mut edit = manager.get_mut("utf-16le").expect("native UTF-16 attrs");
+            edit.default_char = None;
+            edit.properties
+                .insert(intern(":default-char"), Value::fixnum(valid));
+        }
+        assert_eq!(
+            manager
+                .registered_coding(coding)
+                .unwrap()
+                .attrs()
+                .effective_default_char(),
+            Some(valid as u32),
+            "the codec's getter must retain every valid Emacs character, including non-Unicode values",
+        );
+    }
+}
+
+#[test]
 fn ascii_width() {
     crate::test_utils::init_test_tracing();
     assert_eq!(char_width('a'), 1);

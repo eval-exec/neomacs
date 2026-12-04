@@ -12,7 +12,6 @@ use neovm_value::value::Value;
 
 use super::registry::{FixedEol, RegisteredEol};
 use super::{CodingSystemInfo, EolType};
-use crate::encoding::RuntimeCodingSystem;
 
 /// Byte order used by a native bootstrap recipe.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,17 +105,6 @@ impl CodingAttrs {
         }
     }
 
-    /// Only bootstrap registration sites choose this additional codec data.
-    pub(crate) fn from_bootstrap(
-        supplied_name: SymId,
-        info: CodingSystemInfo,
-        recipe: BootstrapCodecRecipe,
-    ) -> Self {
-        let mut attrs = Self::from_definition(supplied_name, info);
-        attrs.bootstrap_recipe = Some(recipe);
-        attrs
-    }
-
     /// Compatibility projection for helpers that still consume the old DTO.
     ///
     /// This clones the payload; it does not perform a registry lookup or infer
@@ -136,6 +124,18 @@ impl CodingAttrs {
             properties: self.properties.clone(),
             int_properties: self.int_properties.clone(),
         }
+    }
+
+    pub(crate) fn effective_default_char(&self) -> Option<u32> {
+        if let Some(code) = self
+            .properties
+            .get(&neovm_value::intern::intern(":default-char"))
+            .and_then(|value| value.as_int())
+            .filter(|code| (0..=0x3f_ffff).contains(code))
+        {
+            return Some(code as u32);
+        }
+        self.default_char.map(|character| character as u32)
     }
 
     pub(crate) fn definition_plist(&self) -> Option<Value> {
@@ -293,43 +293,26 @@ impl GcTrace for CodingAttrs {
 
 /// Short-lived exact lookup result, borrowed under existing World authority.
 ///
-/// The original public argument remains with the caller. `selected` is the
-/// current name selected by detection/EOL adjustment, not the attrs' base.
+/// Requested and selected runtime symbols remain with the caller; attrs' base
+/// is metadata, not a name to resolve again.
 /// This view must not be retained across callbacks or stored in a process
 /// carrier; active conversions have both live and setup-snapshot accesses.
 #[derive(Clone, Copy)]
 pub(crate) struct RegisteredCodingView<'registry> {
-    selected: RuntimeCodingSystem,
     attrs: &'registry CodingAttrs,
     eol: RegisteredEol,
 }
 
 impl<'registry> RegisteredCodingView<'registry> {
-    pub(crate) fn new(
-        selected: RuntimeCodingSystem,
-        attrs: &'registry CodingAttrs,
-        eol: RegisteredEol,
-    ) -> Self {
-        Self {
-            selected,
-            attrs,
-            eol,
-        }
-    }
-
-    pub(crate) fn selected(self) -> RuntimeCodingSystem {
-        self.selected
+    pub(crate) fn new(attrs: &'registry CodingAttrs, eol: RegisteredEol) -> Self {
+        Self { attrs, eol }
     }
 
     pub(crate) fn attrs(self) -> &'registry CodingAttrs {
         self.attrs
     }
 
-    pub(crate) fn eol(self) -> RegisteredEol {
-        self.eol
-    }
-
-    /// Coarse EOL policy for existing helpers; `eol` retains subsidiary names.
+    /// Coarse EOL policy for existing helpers; `subsidiaries` retains actual names.
     pub(crate) fn eol_type(self) -> EolType {
         match self.eol {
             RegisteredEol::Fixed(FixedEol::Unix) => EolType::Unix,
@@ -346,16 +329,8 @@ impl<'registry> RegisteredCodingView<'registry> {
         }
     }
 
-    pub(crate) fn base_name(self) -> SymId {
-        self.attrs.base_name
-    }
-
     pub(crate) fn coding_type(self) -> SymId {
         self.attrs.coding_type
-    }
-
-    pub(crate) fn charset_list(self) -> &'registry [SymId] {
-        &self.attrs.charset_list
     }
 
     pub(crate) fn ascii_compatible_p(self) -> bool {
@@ -383,10 +358,6 @@ impl<'registry> RegisteredCodingView<'registry> {
 
     pub(crate) fn for_unibyte(self) -> bool {
         self.attrs.for_unibyte
-    }
-
-    pub(crate) fn default_char(self) -> Option<char> {
-        self.attrs.default_char
     }
 
     pub(crate) fn pre_write_conversion(self) -> Option<SymId> {
