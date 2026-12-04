@@ -1373,6 +1373,66 @@ fn resolve_window_object_id_with_pred_in_state(
     }
 }
 
+/// Result of GNU `decode_any_frame` / `CHECK_FRAME`: either a live frame
+/// still in [`FrameManager::frames`] or a dead frame whose tombstone is still
+/// held in [`FrameManager::deleted_frames`].
+///
+/// Using a closed sum type forces every `decode_any_frame` builtin to handle
+/// dead frames explicitly instead of falling through to a live-only lookup.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[doc(hidden)]
+pub enum ResolvedFrame {
+    Live(FrameId),
+    Dead {
+        id: FrameId,
+        tombstone: crate::window::DeletedFrameTombstone,
+    },
+}
+
+/// Resolve a frame designator under GNU `decode_any_frame` (`CHECK_FRAME`),
+/// accepting both live frames and dead frames while rejecting non-frames with
+/// `(wrong-type-argument framep ARG)`.
+pub(crate) fn resolve_any_frame_id(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    arg: Option<&Value>,
+) -> Result<ResolvedFrame, Flow> {
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    resolve_any_frame_id_in_state(frames, &mut buffers, arg)
+}
+
+#[doc(hidden)]
+pub fn resolve_any_frame_id_in_state(
+    frames: &mut FrameManager,
+    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    arg: Option<&Value>,
+) -> Result<ResolvedFrame, Flow> {
+    if arg.is_none_or(|v| v.is_nil()) {
+        return Ok(ResolvedFrame::Live(ensure_selected_frame_id_in_state(
+            frames, buffers,
+        )));
+    }
+    let val = arg.unwrap();
+    match val.kind() {
+        ValueKind::Veclike(VecLikeType::Frame) => {
+            let fid = FrameId(val.as_frame_id().unwrap());
+            if frames.get(fid).is_some() {
+                Ok(ResolvedFrame::Live(fid))
+            } else if let Some(tombstone) = frames.deleted_frame(fid) {
+                Ok(ResolvedFrame::Dead { id: fid, tombstone })
+            } else {
+                Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol(FrameDomain::Any.predicate()), *val],
+                ))
+            }
+        }
+        _ => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol(FrameDomain::Any.predicate()), *val],
+        )),
+    }
+}
+
 /// Resolve a frame designator, signaling predicate-shaped type errors.
 ///
 /// When ARG is nil/omitted, GNU Emacs resolves against the selected frame.
@@ -4865,6 +4925,20 @@ pub fn builtin_window_list(
                 let fid = FrameId(raw_id);
                 if frames.get(fid).is_some() {
                     fid
+                } else if requested_start_window.is_none()
+                    && let Some(tombstone) = frames.deleted_frame(fid)
+                {
+                    // GNU `Fwindow_list` (src/window.c:3066-3075) reads
+                    // `XFRAME(frame)->selected_window` before passing it to
+                    // `window_list_1`, which runs `CHECK_LIVE_WINDOW` on the
+                    // dead frame's deleted selected window.
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![
+                            Value::symbol("window-live-p"),
+                            window_value(tombstone.selected_window()),
+                        ],
+                    ));
                 } else {
                     return Err(signal(
                         "error",
@@ -9887,7 +9961,16 @@ pub(crate) fn delete_frame_owned(
     eval.with_host_hop_roots(&[frame_value], |eval| {
         // A focus-redirect sync defers quit as the releases below do.
         super::frame::sync_gui_frame_focus_redirects(eval)?;
-        match eval.frame_manager_mut().delete_frame(fid) {
+        let deleted_geometry =
+            super::frame::capture_deleted_frame_geometry(&eval.frame_manager(), fid);
+        let deletion = eval.frame_manager_mut().delete_frame(fid);
+        if let Some(geometry) = deleted_geometry
+            && deletion.was_deleted()
+        {
+            eval.frame_manager_mut()
+                .set_deleted_frame_geometry(fid, geometry);
+        }
+        match deletion {
             FrameDeletion::NotFound => {
                 return Err(signal("error", vec![Value::string("Cannot delete frame")]));
             }

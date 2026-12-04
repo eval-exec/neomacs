@@ -3894,16 +3894,101 @@ pub struct Frame {
     pub buried_buffer_list: Vec<BufferId>,
 }
 
-/// Output method kept for a frame after it leaves the live map.
+/// Numeric geometry fields preserved on a dead `struct frame` in GNU Emacs.
+///
+/// GNU `delete_frame` clears `f->terminal` (src/frame.c:2940) without zeroing
+/// the frame's stored dimension/border/divider slots, so `decode_any_frame`
+/// accessors (`frame-char-width`, `frame-native-width`, `frame-text-cols`,
+/// `frame-scroll-bar-width`, `frame-internal-border-width`, etc.) keep
+/// reporting the frame's last live values after deletion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DeletedFrameGeometry {
+    pub char_height: i64,
+    pub char_width: i64,
+    pub native_width: i64,
+    pub native_height: i64,
+    pub text_cols: i64,
+    pub text_lines: i64,
+    pub total_cols: i64,
+    pub total_lines: i64,
+    pub text_width: i64,
+    pub text_height: i64,
+    pub scroll_bar_width: i64,
+    pub scroll_bar_height: i64,
+    pub child_frame_border_width: i64,
+    pub internal_border_width: i64,
+    pub right_divider_width: i64,
+    pub bottom_divider_width: i64,
+}
+
+impl DeletedFrameGeometry {
+    fn from_frame_basic(frame: &Frame) -> Self {
+        let char_height = frame.char_height.max(1.0) as i64;
+        let char_width = frame.char_width.max(1.0) as i64;
+        let total_cols = if frame.effective_window_system().is_some() {
+            ((frame.width as f32) / frame.char_width.max(1.0))
+                .floor()
+                .max(1.0) as i64
+        } else {
+            frame.width as i64
+        };
+        let total_lines = if frame.effective_window_system().is_some() {
+            ((frame.height as f32) / frame.char_height.max(1.0))
+                .floor()
+                .max(1.0) as i64
+        } else {
+            frame.height as i64
+        };
+        Self {
+            char_height,
+            char_width,
+            native_width: if frame.effective_window_system().is_some() {
+                frame.width as i64
+            } else {
+                total_cols
+            },
+            native_height: if frame.effective_window_system().is_some() {
+                frame.height as i64
+            } else {
+                total_lines
+            },
+            text_cols: total_cols,
+            text_lines: total_lines,
+            total_cols,
+            total_lines,
+            text_width: if frame.effective_window_system().is_some() {
+                frame.width as i64
+            } else {
+                total_cols
+            },
+            text_height: if frame.effective_window_system().is_some() {
+                frame.height as i64
+            } else {
+                total_lines
+            },
+            scroll_bar_width: 0,
+            scroll_bar_height: 0,
+            child_frame_border_width: 0,
+            internal_border_width: 0,
+            right_divider_width: 0,
+            bottom_divider_width: 0,
+        }
+    }
+}
+
+/// Immutable post-deletion state kept for a frame after it leaves the live map.
 ///
 /// GNU `delete_frame` clears `f->terminal` (frame.c:2940) and does not
-/// touch `output_method`. `Fframep` (frame.c:300-316) still switches on
-/// that field, so a deleted frame answers `t` or its window system.
-/// `frame-live-p` stays nil. The value is copied from the frame's own
-/// output-method field at deletion, not from a frame parameter.
+/// touch `output_method`, `selected_window`, or the frame's numeric geometry
+/// slots. `Fframep` (frame.c:300-316), `Fwindow_system` (frame.c:415-447),
+/// `Fwindow_list` (window.c:3056-3076), and the `decode_any_frame` geometry
+/// accessors (frame.c:4345-4544) still read those fields, while `frame-live-p`
+/// and `frame-parameter(s)` observe `!FRAME_LIVE_P` and return `nil`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeletedFrameTombstone {
     output: DeletedFrameOutput,
+    selected_window: WindowId,
+    geometry: DeletedFrameGeometry,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3919,6 +4004,8 @@ impl DeletedFrameTombstone {
     pub(crate) fn text_for_test() -> Self {
         Self {
             output: DeletedFrameOutput::Text,
+            selected_window: WindowId(0),
+            geometry: DeletedFrameGeometry::default(),
         }
     }
 
@@ -3930,14 +4017,35 @@ impl DeletedFrameTombstone {
             Some(kind) => DeletedFrameOutput::Window(kind),
             None => DeletedFrameOutput::Text,
         };
-        Self { output }
+        Self {
+            output,
+            selected_window: frame.selected_window,
+            geometry: DeletedFrameGeometry::from_frame_basic(frame),
+        }
     }
 
-    fn lisp_value(self) -> Value {
+    pub fn lisp_value(self) -> Value {
         match self.output {
             DeletedFrameOutput::Text => Value::T,
             DeletedFrameOutput::Window(kind) => Value::symbol(kind.name()),
         }
+    }
+
+    /// GNU `Fwindow_system` (src/frame.c:438-446): `nil` for a text frame,
+    /// the window-system symbol for a graphical frame.
+    pub fn window_system_value(self) -> Option<Value> {
+        match self.output {
+            DeletedFrameOutput::Text => None,
+            DeletedFrameOutput::Window(kind) => Some(Value::symbol(kind.name())),
+        }
+    }
+
+    pub fn selected_window(self) -> WindowId {
+        self.selected_window
+    }
+
+    pub fn geometry(self) -> DeletedFrameGeometry {
+        self.geometry
     }
 }
 
@@ -6515,6 +6623,18 @@ impl FrameManager {
         self.deleted_frames
             .get(&id)
             .map(|tombstone| tombstone.lisp_value())
+    }
+
+    /// Tombstone for a deleted frame still reachable from Lisp.
+    pub fn deleted_frame(&self, id: FrameId) -> Option<DeletedFrameTombstone> {
+        self.deleted_frames.get(&id).copied()
+    }
+
+    /// Record display-layer computed geometry on an existing deleted-frame tombstone.
+    pub fn set_deleted_frame_geometry(&mut self, id: FrameId, geometry: DeletedFrameGeometry) {
+        if let Some(tombstone) = self.deleted_frames.get_mut(&id) {
+            tombstone.geometry = geometry;
+        }
     }
 
     /// Get a frame by ID.

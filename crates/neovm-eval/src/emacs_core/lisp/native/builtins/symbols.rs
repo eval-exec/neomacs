@@ -2538,16 +2538,25 @@ pub(crate) fn builtin_minibuffer_innermost_command_loop_p(args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_raise_frame(args: Vec<Value>) -> EvalResult {
+pub fn builtin_raise_frame(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("raise-frame", &args, 0, 1)?;
     if let Some(frame) = args.first()
         && !frame.is_nil()
-        && !frame.is_frame()
     {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("frame-live-p"), *frame],
-        ));
+        let is_live = frame.as_frame_id().is_some_and(|id| {
+            eval.frames
+                .get(neovm_value::display_vocab::FrameId(id))
+                .is_some()
+        });
+        if !is_live {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), *frame],
+            ));
+        }
     }
     Ok(Value::NIL)
 }

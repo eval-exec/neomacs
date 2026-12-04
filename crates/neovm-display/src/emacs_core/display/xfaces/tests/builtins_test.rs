@@ -1776,20 +1776,37 @@ fn internal_lisp_face_empty_p_rejects_non_nil_non_t_frame_designator() {
 #[test]
 fn internal_lisp_face_comparators_accept_frame_handles() {
     crate::test_utils::init_test_tracing();
-    let frame = Value::mint_frame(FRAME_ID_BASE);
-    let empty_result = call_font_builtin!(
-        builtin_internal_lisp_face_empty_p,
-        vec![Value::symbol("default"), frame]
-    )
-    .unwrap();
+    let mut eval = crate::test_utils::unit_context();
+    let buf = eval.edit.buffers.create_buffer("*scratch*");
+    let fid = eval.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    let frame = Value::make_frame(fid.0);
+
+    let empty_result =
+        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
+            .unwrap();
     assert!(empty_result.is_nil());
 
-    let equal_result = call_font_builtin!(
-        builtin_internal_lisp_face_equal_p,
-        vec![Value::symbol("default"), Value::symbol("mode-line"), frame,]
+    let equal_result = builtin_internal_lisp_face_equal_p(
+        &mut eval,
+        vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
     )
     .unwrap();
     assert!(equal_result.is_nil());
+
+    // After deletion, GNU `decode_live_frame` (src/xfaces.c:4545,4563) rejects
+    // the dead frame with `frame-live-p`.
+    assert!(eval.frame_manager_mut().delete_frame(fid).was_deleted());
+    assert!(
+        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
+            .is_err()
+    );
+    assert!(
+        builtin_internal_lisp_face_equal_p(
+            &mut eval,
+            vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -2893,11 +2910,11 @@ fn internal_get_lisp_face_attribute_eval_prefers_explicit_lisp_face_values() {
 #[test]
 fn internal_face_x_get_resource_returns_nil_for_string_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_internal_face_x_get_resource(vec![
-        Value::string("font"),
-        Value::string("Font"),
-        Value::NIL,
-    ])
+    let mut ev = crate::test_utils::unit_context();
+    let result = builtin_internal_face_x_get_resource(
+        &mut ev,
+        vec![Value::string("font"), Value::string("Font"), Value::NIL],
+    )
     .unwrap();
     assert!(result.is_nil());
 }
@@ -2905,10 +2922,17 @@ fn internal_face_x_get_resource_returns_nil_for_string_args() {
 #[test]
 fn internal_face_x_get_resource_validates_string_args_and_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_internal_face_x_get_resource(vec![]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::NIL]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::NIL, Value::string("Font")]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::string("font"), Value::NIL]).is_err());
+    let mut ev = crate::test_utils::unit_context();
+    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![]).is_err());
+    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL]).is_err());
+    assert!(
+        builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL, Value::string("Font")])
+            .is_err()
+    );
+    assert!(
+        builtin_internal_face_x_get_resource(&mut ev, vec![Value::string("font"), Value::NIL])
+            .is_err()
+    );
 }
 
 #[test]

@@ -1453,8 +1453,8 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "internal-face-x-get-resource",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::xfaces::builtin_internal_face_x_get_resource(ctx, args)
         }),
         SubrArity::new(2, Some(3)),
     )));

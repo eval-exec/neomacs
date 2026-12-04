@@ -3644,7 +3644,7 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "raise-frame",
-        NativeFn::ContextVec(|_ctx, args| builtin_raise_frame(args)),
+        NativeFn::ContextVec(|ctx, args| builtin_raise_frame(ctx, args)),
         SubrArity::new(0, Some(1)),
     ))
     .placeholder(NoEvalPlaceholder::Nil)

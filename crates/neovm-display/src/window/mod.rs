@@ -122,8 +122,9 @@ pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    DeletedWindowRecord, FrameDeletion, FrameDeletionSelectionPolicy, NavigationIntentToken,
-    SelectedFrameAfterDeletion, WindowPresentationSnapshot,
+    DeletedFrameGeometry, DeletedFrameTombstone, DeletedWindowRecord, FrameDeletion,
+    FrameDeletionSelectionPolicy, NavigationIntentToken, SelectedFrameAfterDeletion,
+    WindowPresentationSnapshot,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
     FramePresentationState, PendingContentTransitionIntents, PendingIntentLedger,

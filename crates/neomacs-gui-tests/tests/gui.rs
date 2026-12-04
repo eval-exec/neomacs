@@ -107,6 +107,8 @@ mod header_line_recenter_gui_oracle;
 #[path = "tall_point_row_scroll_gui_oracle.rs"]
 mod tall_point_row_scroll_gui_oracle;
 
+#[path = "dead_frame_primitives_gui_oracle.rs"]
+mod dead_frame_primitives_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
 mod scroll_paging_914_gui_oracle;
 

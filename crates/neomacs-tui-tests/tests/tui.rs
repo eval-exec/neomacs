@@ -253,3 +253,5 @@ mod issue_702_truncated_margin_parity;
 
 #[path = "issue_860_display_table_newline_parity.rs"]
 mod issue_860_display_table_newline_parity;
+#[path = "issue_937_dead_frame_oracle.rs"]
+mod issue_937_dead_frame_oracle;

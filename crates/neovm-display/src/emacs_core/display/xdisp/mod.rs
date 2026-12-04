@@ -9667,22 +9667,19 @@ pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
 
 /// `(tool-bar-height &optional FRAME PIXELWISE)` evaluator-backed variant.
 ///
-/// Accepts nil or a live frame designator for FRAME.
+/// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
 pub fn builtin_tool_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = match args.first().filter(|frame| !frame.is_nil()) {
-        Some(frame) => super::window_cmds::resolve_frame_id_in_state(
-            frames,
-            &mut buffers,
-            Some(frame),
-            crate::emacs_core::window_cmds::FrameDomain::Any,
-        )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let super::window_cmds::ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::fixnum(0));
     };
     let frame = eval
         .frame_manager()
@@ -9711,22 +9708,19 @@ pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
 
 /// `(tab-bar-height &optional FRAME PIXELWISE)` evaluator-backed variant.
 ///
-/// Accepts nil or a live frame designator for FRAME.
+/// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
 pub fn builtin_tab_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = match args.first().filter(|frame| !frame.is_nil()) {
-        Some(frame) => super::window_cmds::resolve_frame_id_in_state(
-            frames,
-            &mut buffers,
-            Some(frame),
-            crate::emacs_core::window_cmds::FrameDomain::Any,
-        )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let super::window_cmds::ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::fixnum(0));
     };
     let frame = eval
         .frame_manager()
@@ -12760,7 +12754,10 @@ fn resolve_posn_at_xy_window(
         ));
     };
     let Some(frame) = frames.get(fid) else {
-        return Ok(None);
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *frameish],
+        ));
     };
     Ok(Some((fid, frame.selected_window, false)))
 }

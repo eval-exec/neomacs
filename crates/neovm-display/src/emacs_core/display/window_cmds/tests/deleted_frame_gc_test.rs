@@ -241,3 +241,149 @@ fn reclaimed_frame_id_does_not_reach_make_frame_from_an_event() {
     assert_eq!(ev.event_frame_value(id.0), Value::NIL);
     assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
 }
+
+#[test]
+fn dead_frame_decode_any_frame_and_live_frame_primitives_match_gnu() {
+    let (mut ev, buf) = fresh();
+    let id = ev.frame_manager_mut().create_frame("F3", 90, 30, buf);
+    let frame = Value::make_frame(id.0);
+    let live = Value::make_frame(ev.frame_manager().selected_frame().expect("keeper").id.0);
+    ev.set_variable("dead-f", frame);
+    ev.set_variable("live-f", live);
+
+    // Record live geometry before deleting via the public `delete-frame` path
+    // so display-layer tombstone capture runs.
+    let live_geom = ev
+        .eval_str(
+            "(list (frame-char-height dead-f) \
+                   (frame-char-width dead-f) \
+                   (frame-native-width dead-f) \
+                   (frame-native-height dead-f) \
+                   (frame-text-cols dead-f) \
+                   (frame-text-lines dead-f) \
+                   (frame-total-cols dead-f) \
+                   (frame-total-lines dead-f) \
+                   (frame-text-width dead-f) \
+                   (frame-text-height dead-f) \
+                   (frame-child-frame-border-width dead-f) \
+                   (frame-internal-border-width dead-f) \
+                   (frame-right-divider-width dead-f) \
+                   (frame-bottom-divider-width dead-f))",
+        )
+        .expect("live geometry");
+    ev.set_variable("live-geom", live_geom);
+    assert_eq!(
+        ev.eval_str("(frame-parameter dead-f 'name)")
+            .expect("live name"),
+        Value::string("F3")
+    );
+
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f)").expect("delete-frame"),
+        Value::NIL
+    );
+
+    // Verify both immediately after deletion and after a GC cycle.
+    for _ in 0..2 {
+        assert_eq!(
+            ev.eval_str("(frame-parameters dead-f)")
+                .expect("frame-parameters"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str("(frame-parameter dead-f 'name)")
+                .expect("frame-parameter name"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str("(frame-parameter dead-f 'last-focus-update)")
+                .expect("frame-parameter last-focus-update"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(condition-case e (frame-parameter dead-f 123) (error (list (car e) (car (cdr e)))))"
+            )
+            .expect("frame-parameter non-symbol"),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("symbolp"),
+            ])
+        );
+        assert_eq!(
+            ev.eval_str("(window-system dead-f)")
+                .expect("window-system"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(equal live-geom \
+                        (list (frame-char-height dead-f) \
+                              (frame-char-width dead-f) \
+                              (frame-native-width dead-f) \
+                              (frame-native-height dead-f) \
+                              (frame-text-cols dead-f) \
+                              (frame-text-lines dead-f) \
+                              (frame-total-cols dead-f) \
+                              (frame-total-lines dead-f) \
+                              (frame-text-width dead-f) \
+                              (frame-text-height dead-f) \
+                              (frame-child-frame-border-width dead-f) \
+                              (frame-internal-border-width dead-f) \
+                              (frame-right-divider-width dead-f) \
+                              (frame-bottom-divider-width dead-f)))",
+            )
+            .expect("dead geometry equals live geometry"),
+            Value::T
+        );
+        assert_eq!(
+            ev.eval_str("(list (tab-bar-height dead-f) (tool-bar-height dead-f) (delete-frame dead-f) (redirect-frame-focus dead-f live-f))")
+                .expect("dead any-frame misc"),
+            Value::list(vec![
+                Value::fixnum(0),
+                Value::fixnum(0),
+                Value::NIL,
+                Value::NIL,
+            ])
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(condition-case e (window-list dead-f) (error (list (car e) (car (cdr e)))))"
+            )
+            .expect("window-list dead"),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("window-live-p"),
+            ])
+        );
+
+        // `decode_live_frame` / `CHECK_LIVE_FRAME` primitives must reject dead
+        // frames with `(wrong-type-argument frame-live-p ...)`.
+        for form in [
+            "(raise-frame dead-f)",
+            "(posn-at-x-y 0 0 dead-f)",
+            "(color-distance \"red\" \"blue\" dead-f)",
+            "(internal-lisp-face-equal-p 'default 'default dead-f)",
+            "(internal-lisp-face-empty-p 'default dead-f)",
+            "(internal-merge-in-global-face 'default dead-f)",
+            "(let ((noninteractive nil)) (display-supports-face-attributes-p '(:weight bold) dead-f))",
+            "(frame-terminal dead-f)",
+            "(frame-visible-p dead-f)",
+            "(select-frame dead-f)",
+            "(redirect-frame-focus live-f dead-f)",
+        ] {
+            let expr = format!("(condition-case e {form} (error (list (car e) (car (cdr e)))))");
+            assert_eq!(
+                ev.eval_str(&expr)
+                    .unwrap_or_else(|e| panic!("{form}: {e:?}")),
+                Value::list(vec![
+                    Value::symbol("wrong-type-argument"),
+                    Value::symbol("frame-live-p"),
+                ]),
+                "expected frame-live-p rejection for {form}"
+            );
+        }
+
+        ev.eval_str("(garbage-collect)").expect("garbage-collect");
+    }
+}

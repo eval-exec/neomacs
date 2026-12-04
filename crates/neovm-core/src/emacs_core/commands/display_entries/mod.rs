@@ -296,21 +296,12 @@ pub(crate) fn builtin_tool_bar_pixel_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tool-bar-pixel-width", &args, 0, 1)?;
-    match args.first().filter(|frame| !frame.is_nil()) {
-        Some(frame) => {
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            crate::emacs_core::window_cmds::resolve_frame_id_in_state(
-                frames,
-                &mut buffers,
-                Some(frame),
-                neovm_value::display_vocab::FrameDomain::Any,
-            )?;
-        }
-        None => {
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-            crate::emacs_core::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers);
-        }
-    }
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    crate::emacs_core::window_cmds::resolve_any_frame_id_in_state(
+        frames,
+        &mut buffers,
+        args.first(),
+    )?;
     Ok(Value::fixnum(0))
 }
 
@@ -831,16 +822,23 @@ pub(crate) fn builtin_display_update_for_mouse_movement(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("display--update-for-mouse-movement", &args, 3)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        Some(&args[0]),
-        neovm_value::display_vocab::FrameDomain::Live,
-    )?;
+    // GNU `Fdisplay__update_for_mouse_movement` (src/dispnew.c:4239) uses
+    // CHECK_FRAME (rejects nil and non-frames with `framep`, accepts dead frames).
+    if args[0].is_nil() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol(FrameDomain::Any.predicate()), args[0]],
+        ));
+    }
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, Some(&args[0]))?
+    };
     let x = expect_fixnum(&args[1])?;
     let y = expect_fixnum(&args[2])?;
-    eval.note_mouse_move_for_frame(Some(fid), x, y);
+    if let super::window_cmds::ResolvedFrame::Live(fid) = resolved {
+        eval.note_mouse_move_for_frame(Some(fid), x, y);
+    }
     Ok(Value::NIL)
 }
 
@@ -849,20 +847,23 @@ pub(crate) fn builtin_frame_scroll_bar_height(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-height", &args, 0, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
     // GNU returns FRAME_SCROLL_BAR_AREA_HEIGHT (src/frame.c:4496-4501): the
     // configured height while the frame enables horizontal scroll bars, and
-    // zero otherwise.
-    Ok(Value::fixnum(eval.frame_manager().get(fid).map_or(
-        0,
-        crate::window::Frame::horizontal_scroll_bar_area_height,
-    )))
+    // zero otherwise; preserved on dead frames via tombstone geometry.
+    match resolved {
+        super::window_cmds::ResolvedFrame::Live(fid) => Ok(Value::fixnum(
+            eval.frame_manager()
+                .get(fid)
+                .map_or(0, crate::window::Frame::horizontal_scroll_bar_area_height),
+        )),
+        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
+            Ok(Value::fixnum(tombstone.geometry().scroll_bar_height))
+        }
+    }
 }
 
 pub(crate) fn builtin_frame_scroll_bar_width(
@@ -870,17 +871,20 @@ pub(crate) fn builtin_frame_scroll_bar_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("frame-scroll-bar-width", &args, 0, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        FrameDomain::Any,
-    )?;
-    Ok(Value::fixnum(eval.frame_manager().get(fid).map_or(
-        0,
-        crate::window::Frame::vertical_scroll_bar_area_width,
-    )))
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    match resolved {
+        super::window_cmds::ResolvedFrame::Live(fid) => Ok(Value::fixnum(
+            eval.frame_manager()
+                .get(fid)
+                .map_or(0, crate::window::Frame::vertical_scroll_bar_area_width),
+        )),
+        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
+            Ok(Value::fixnum(tombstone.geometry().scroll_bar_width))
+        }
+    }
 }
 
 pub(crate) fn builtin_frame_root_frame(

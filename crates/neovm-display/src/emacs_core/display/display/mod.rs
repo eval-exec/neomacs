@@ -131,15 +131,14 @@ fn frame_window_system_symbol_in_state(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     frame: Option<&Value>,
 ) -> Result<Option<Value>, Flow> {
-    let frame_id = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        buffers,
-        frame,
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    Ok(frames
-        .get(frame_id)
-        .and_then(|frame| frame.effective_window_system()))
+    match super::window_cmds::resolve_any_frame_id_in_state(frames, buffers, frame)? {
+        super::window_cmds::ResolvedFrame::Live(frame_id) => Ok(frames
+            .get(frame_id)
+            .and_then(|frame| frame.effective_window_system())),
+        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
+            Ok(tombstone.window_system_value())
+        }
+    }
 }
 
 fn invalid_get_device_terminal_error(value: &Value) -> Flow {
@@ -1263,6 +1262,22 @@ pub fn builtin_display_supports_face_attributes_p(
     let Some(attributes) = neovm_value::value::list_to_vec(&args[0]) else {
         return Ok(Value::NIL);
     };
+    if let Some(display) = args.get(1)
+        && display.is_frame()
+        && !eval
+            .builtin_var_value_by_name("noninteractive")
+            .is_some_and(|v| !v.is_nil())
+        && display
+            .as_frame_id()
+            .is_none_or(|id| eval.frame_manager().get(FrameId(id)).is_none())
+    {
+        // GNU `Fdisplay_supports_face_attributes_p` (src/xfaces.c:5750,5765):
+        // when DISPLAY is a frame, run CHECK_LIVE_FRAME.
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *display],
+        ));
+    }
     let Some(frame_id) = args
         .get(1)
         .filter(|display| !display.is_nil())
