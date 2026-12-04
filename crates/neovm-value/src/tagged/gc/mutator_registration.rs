@@ -270,6 +270,9 @@ impl MutatorKey {
     pub fn owner(self) -> u64 {
         self.owner
     }
+    pub fn registration(self) -> NonZeroU64 {
+        self.registration
+    }
     pub fn generation(self) -> NonZeroU64 {
         self.generation
     }
@@ -341,6 +344,12 @@ pub struct MutatorEntry {
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
     /// it, so a set flag is exactly the keeper's own guard.
     keeper_held: AtomicBool,
+    /// Identity (`OwnerEraReserve::identity()`) of the cons reserve book
+    /// currently granted to this registration, or `0` when no lease is active.
+    /// Written by the keeper under `AllStopped` (or after retire reclaim) and
+    /// read lock-free (`Acquire`) by `ClosedBook::verify(&owner, ...)` so an
+    /// owner cannot forge a second empty book while its granted book is live.
+    active_cons_book_id: AtomicU64,
     state: Mutex<EntryState>,
 }
 
@@ -575,6 +584,106 @@ struct Registry {
 }
 
 impl Registry {
+    /// Check under `AllStopped` that `owner` is a live registration in this
+    /// registry and is not already bound to a different active cons reserve
+    /// book.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn check_owner_cons_book_bindable(
+        &self,
+        owner: MutatorKey,
+        book_id: u64,
+    ) -> Result<(), super::ReserveError> {
+        let gate = self
+            .lock_for_keeper()
+            .map_err(|_| super::ReserveError::CollectorBusy)?;
+        let Some(entry) = gate.entries.iter().find(|entry| entry.key == owner) else {
+            return Err(super::ReserveError::ForeignOwner);
+        };
+        let current = entry.active_cons_book_id.load(Ordering::Acquire);
+        if current != 0 && current != book_id {
+            return Err(super::ReserveError::NotOwnersBook);
+        }
+        Ok(())
+    }
+
+    /// Bind `owner`'s registration to `book_id` at grant time under
+    /// `AllStopped` so `ClosedBook::verify(&owner, ...)` refuses any second
+    /// book minted for `owner` while this lease is live.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn bind_owner_cons_book(
+        &self,
+        owner: MutatorKey,
+        book_id: u64,
+    ) -> Result<(), super::ReserveError> {
+        let gate = self
+            .lock_for_keeper()
+            .map_err(|_| super::ReserveError::CollectorBusy)?;
+        let Some(entry) = gate.entries.iter().find(|entry| entry.key == owner) else {
+            return Err(super::ReserveError::ForeignOwner);
+        };
+        let current = entry.active_cons_book_id.load(Ordering::Acquire);
+        if current != 0 && current != book_id {
+            return Err(super::ReserveError::NotOwnersBook);
+        }
+        entry.active_cons_book_id.store(book_id, Ordering::Release);
+        Ok(())
+    }
+
+    /// Clear `registration`'s active cons book binding when `book_id` is
+    /// returned explicitly via `return_unused_before_sweep`.
+    pub(super) fn clear_owner_cons_book(
+        &self,
+        registration: NonZeroU64,
+        book_id: u64,
+    ) -> Result<(), super::ReserveError> {
+        let gate = self
+            .lock_for_keeper()
+            .map_err(|_| super::ReserveError::CollectorBusy)?;
+        if let Some(entry) = gate
+            .entries
+            .iter()
+            .find(|entry| entry.key.registration == registration)
+        {
+            let _ = entry.active_cons_book_id.compare_exchange(
+                book_id,
+                0,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        Ok(())
+    }
+
+    /// Clear every entry's active cons book binding after the keeper's full
+    /// stop walk (`return_leased_owner_cons_reserves`) returns all leases.
+    pub(super) fn clear_all_owner_cons_books(&self) -> Result<(), RendezvousError> {
+        let gate = self.lock_for_keeper()?;
+        for entry in &gate.entries {
+            entry.active_cons_book_id.store(0, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// Clear `registration`'s active cons book binding after retired-owner
+    /// reclaim returns its closed lease.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn clear_owner_cons_book_any(
+        &self,
+        registration: NonZeroU64,
+    ) -> Result<(), RegistrationError> {
+        let gate = self
+            .lock_for_keeper()
+            .map_err(|_| RegistrationError::Poisoned)?;
+        if let Some(entry) = gate
+            .entries
+            .iter()
+            .find(|entry| entry.key.registration == registration)
+        {
+            entry.active_cons_book_id.store(0, Ordering::Release);
+        }
+        Ok(())
+    }
+
     /// Track a registration-tagged lease so `retire_rooted` can check that its
     /// book is closed and queue only owners that hold a lease.
     #[cfg(any(test, feature = "test-support"))]
@@ -932,6 +1041,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             admission: AtomicU64::new(AdmissionWord::OUT),
             poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
+            active_cons_book_id: AtomicU64::new(0),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Frozen,
                 owner_thread: Some(std::thread::current().id()),
@@ -1054,6 +1164,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             admission: AtomicU64::new(AdmissionWord::OUT),
             poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
+            active_cons_book_id: AtomicU64::new(0),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Starting,
                 owner_thread: None,
@@ -1163,17 +1274,22 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         }
         drop(collector_ref);
         if !reclaimed.is_empty() || !deferred.is_empty() {
-            let mut queue = self
-                .registry()
-                .owner_cons_retire
-                .lock()
-                .map_err(|_| RegistrationError::Poisoned)?;
-            for registration in reclaimed {
-                queue.leased.remove(&registration);
+            {
+                let mut queue = self
+                    .registry()
+                    .owner_cons_retire
+                    .lock()
+                    .map_err(|_| RegistrationError::Poisoned)?;
+                for registration in &reclaimed {
+                    queue.leased.remove(registration);
+                }
+                if !deferred.is_empty() {
+                    deferred.append(&mut queue.retired);
+                    queue.retired = deferred;
+                }
             }
-            if !deferred.is_empty() {
-                deferred.append(&mut queue.retired);
-                queue.retired = deferred;
+            for registration in reclaimed {
+                self.registry().clear_owner_cons_book_any(registration)?;
             }
         }
         Ok(())

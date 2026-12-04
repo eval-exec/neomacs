@@ -18,14 +18,23 @@ use super::alloc_region::ConsRegionSource;
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::size_of;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const CONS_STRIDE: usize = size_of::<ConsCell>();
+
+/// Process-unique non-zero identity generator for [`OwnerAllocRegion`] instances.
+static NEXT_OWNER_REGION_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Cons-only allocation cursor for one parallel owner. Not a copy of `heap.jit`.
 ///
 /// `PhantomData<*const ()>` keeps the value off other threads. Cloning it
 /// would hand the same run to two owners, so this type is not `Clone`.
 pub struct OwnerAllocRegion {
+    /// Lazily assigned process-unique non-zero identity for binding
+    /// [`ClosedBook`] tokens (0 until first `identity()` call so `new()` stays
+    /// `const fn`; `Cell` suffices because `OwnerAllocRegion` is `!Sync`).
+    region_id: Cell<u64>,
     cons_cur: Cell<usize>,
     cons_lim: Cell<usize>,
     cons: ConsRegionSource,
@@ -66,14 +75,232 @@ pub struct OwnerRegionRefund {
     pub cons: ConsTailRefund,
 }
 
+/// Proof that a registered owner's [`super::OwnerEraReserve`] and
+/// [`OwnerAllocRegion`] were closed at a specific generation before stop or
+/// publication.
+///
+/// Prep commit: the `DetachedSnapshot` publication consumer lands in A1, which
+/// makes `DetachedSnapshot` non-`Default` and requires a verified `ClosedBook`
+/// before publishing. Because `ClosedBook` is `!Send` and [`Self::verify`]
+/// borrows `&Mutator<'_>` (also `!Send`, owner-thread confined), A1 calls
+/// `ClosedBook::verify(&owner, &book, &region)` on the owner thread inside the
+/// publication funnel before minting `DetachedSnapshot`; the token never
+/// crosses to the keeper thread.
+///
+/// Only [`super::OwnerEraReserve::close_for_stop_detached`] on a registered
+/// reserve (created from an unforgeable `MutatorKey`) can mint this token,
+/// binding it to
+/// `(registration, book.identity(), book.close_generation(), region.identity())`.
+/// [`Self::verify`] checks the unforgeable `&Mutator<'_>`'s registration AND
+/// the registry's `active_cons_book_id` bound at grant time:
+/// - a token or book for a different owner fails with `ReserveError::ForeignOwner`,
+/// - a second book minted for the same owner while its granted book is live
+///   (open or closed) fails with `ReserveError::NotOwnersBook`,
+/// - a token checked against a different reserve or region fails with
+///   `ReserveError::ForeignBook`,
+/// - a stale token after a later carve/close/grant/return fails with
+///   `ReserveError::StaleClosedBook`, and
+/// - an open book or region fails with `ReserveError::RegionOpen`.
+///
+/// ```compile_fail,E0451
+/// use neovm_value::tagged::gc::ClosedBook;
+/// let _ = ClosedBook {
+///     owner: unreachable!(),
+///     book_id: 1,
+///     generation: 1,
+///     region_id: 1,
+///     refund: unreachable!(),
+///     _thread: std::marker::PhantomData,
+/// };
+/// ```
+///
+/// ```compile_fail,E0599
+/// use neovm_value::tagged::gc::ClosedBook;
+/// let _ = ClosedBook::default();
+/// ```
+///
+/// ```compile_fail,E0599
+/// use neovm_value::tagged::gc::{ClosedBook, OwnerAllocRegion, OwnerEraReserve};
+/// fn reject_raw_test_verify(token: &ClosedBook, book: &OwnerEraReserve, region: &OwnerAllocRegion) {
+///     let _ = token.verify_raw_for_test(std::num::NonZeroU64::new(1).unwrap(), 0, book, region);
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use neovm_value::tagged::gc::{ClosedBook, OwnerAllocRegion, OwnerEraReserve};
+/// fn reject_raw_int(token: &ClosedBook, book: &OwnerEraReserve, region: &OwnerAllocRegion) {
+///     let _ = token.verify(std::num::NonZeroU64::new(1).unwrap(), book, region);
+/// }
+/// ```
+#[must_use = "verify and consume ClosedBook at the publication funnel, or explicitly discard on intra-reserve refill"]
+#[derive(Debug)]
+pub struct ClosedBook {
+    owner: super::alloc_region::owner_era_reserve::ReserveOwner,
+    book_id: u64,
+    generation: u64,
+    region_id: u64,
+    refund: OwnerRegionRefund,
+    _thread: PhantomData<*const ()>,
+}
+
+static_assertions::assert_not_impl_any!(ClosedBook: Send, Sync, Clone, Copy);
+
+impl ClosedBook {
+    pub(in crate::tagged::gc) const fn new(
+        owner: super::alloc_region::owner_era_reserve::ReserveOwner,
+        book_id: u64,
+        generation: u64,
+        region_id: u64,
+        refund: OwnerRegionRefund,
+    ) -> Self {
+        Self {
+            owner,
+            book_id,
+            generation,
+            region_id,
+            refund,
+            _thread: PhantomData,
+        }
+    }
+
+    /// Verify on the owner thread that this token was minted by the most
+    /// recent close of `owner`'s active `book` and `region` and that both are
+    /// still closed.
+    ///
+    /// Refuses:
+    /// - `ReserveError::ForeignOwner` if `self.owner` or `book.owner()` does
+    ///   not match `owner.key()` (full `(heap, world, owner, registration,
+    ///   generation)` identity, refusing cross-era books with the same numeric
+    ///   registration ID) or if `book` carries a foreign heap identity,
+    /// - `ReserveError::NotOwnersBook` if `owner` holds a registry-granted
+    ///   book whose identity differs from `self.book_id` / `book.identity()`
+    ///   (preventing an owner from forging a second empty book while its
+    ///   granted book is open or closed), or if `owner` has no registry-bound
+    ///   book while `book` claims to hold a reserve,
+    /// - `ReserveError::ForeignBook` if `self` was minted for a different
+    ///   reserve instance or a different `OwnerAllocRegion`,
+    /// - `ReserveError::StaleClosedBook` if `book` has carved, closed,
+    ///   granted, or had its lease returned (either explicitly via
+    ///   `return_unused_before_sweep` or by the keeper's full-walk / retire
+    ///   lease return) since this token was minted,
+    /// - `ReserveError::RegionOpen` if `region` or `book` is currently open.
+    pub fn verify(
+        &self,
+        owner: &super::Mutator<'_>,
+        book: &super::OwnerEraReserve,
+        region: &OwnerAllocRegion,
+    ) -> Result<(), super::ReserveError> {
+        let expected =
+            super::alloc_region::owner_era_reserve::ReserveOwner::Registered(owner.key());
+        if self.owner != expected || book.owner() != Some(expected) {
+            return Err(super::ReserveError::ForeignOwner);
+        }
+        if book
+            .heap_identity()
+            .is_some_and(|heap| heap != owner.key().heap_identity())
+        {
+            return Err(super::ReserveError::ForeignOwner);
+        }
+        self.verify_post_owner(owner.active_cons_book_id(), book, region)
+    }
+
+    /// Test-support verification entry for isolated unit tests without a live
+    /// `ParallelHeapEra`/`Mutator`. Production callers must use [`Self::verify`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn verify_raw_for_test(
+        &self,
+        owner: NonZeroU64,
+        active_book_id: u64,
+        book: &super::OwnerEraReserve,
+        region: &OwnerAllocRegion,
+    ) -> Result<(), super::ReserveError> {
+        if self.owner.registration() != owner || book.registration() != Some(owner) {
+            return Err(super::ReserveError::ForeignOwner);
+        }
+        self.verify_post_owner(active_book_id, book, region)
+    }
+
+    fn verify_post_owner(
+        &self,
+        active_book_id: u64,
+        book: &super::OwnerEraReserve,
+        region: &OwnerAllocRegion,
+    ) -> Result<(), super::ReserveError> {
+        if active_book_id != 0
+            && (self.book_id != active_book_id || book.identity() != active_book_id)
+        {
+            return Err(super::ReserveError::NotOwnersBook);
+        }
+        if active_book_id == 0 && book.holds_reserve() {
+            return Err(super::ReserveError::NotOwnersBook);
+        }
+        if self.book_id != book.identity() {
+            return Err(super::ReserveError::ForeignBook);
+        }
+        if book.lease_returned_externally() || self.generation != book.close_generation() {
+            return Err(super::ReserveError::StaleClosedBook);
+        }
+        if self.region_id != region.identity() {
+            return Err(super::ReserveError::ForeignBook);
+        }
+        if !region.is_closed() || book.has_open_cons() {
+            return Err(super::ReserveError::RegionOpen);
+        }
+        Ok(())
+    }
+
+    /// The owner registration this close proof is bound to.
+    #[inline]
+    pub fn registration(&self) -> NonZeroU64 {
+        self.owner.registration()
+    }
+
+    /// The reserve identity this close proof is bound to.
+    #[inline]
+    pub const fn book_id(&self) -> u64 {
+        self.book_id
+    }
+
+    /// The close generation this proof is bound to.
+    #[inline]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The region identity this close proof is bound to.
+    #[inline]
+    pub const fn region_id(&self) -> u64 {
+        self.region_id
+    }
+
+    /// The refund record produced when the region closed.
+    #[doc(hidden)]
+    pub const fn refund(&self) -> OwnerRegionRefund {
+        self.refund
+    }
+}
+
 impl OwnerAllocRegion {
     pub const fn new() -> Self {
         Self {
+            region_id: Cell::new(0),
             cons_cur: Cell::new(0),
             cons_lim: Cell::new(0),
             cons: ConsRegionSource::Closed,
             _thread: PhantomData,
         }
+    }
+
+    /// Process-unique non-zero identity for this region instance.
+    pub fn identity(&self) -> u64 {
+        let existing = self.region_id.get();
+        if existing != 0 {
+            return existing;
+        }
+        let fresh = NEXT_OWNER_REGION_ID.fetch_add(1, Ordering::Relaxed);
+        assert!(fresh != 0, "OwnerAllocRegion identity space exhausted");
+        self.region_id.set(fresh);
+        fresh
     }
 
     /// Read-only close preflight for one cons reserve's exact carved range.

@@ -285,6 +285,13 @@ impl<'owner, 'era> OwnerPublication<'owner, 'era> {
 }
 
 impl<'era> Mutator<'era> {
+    /// Active cons reserve book identity bound to this registration by the
+    /// keeper at grant time, or `0` when no lease is currently held.
+    #[inline]
+    pub(in crate::tagged::gc) fn active_cons_book_id(&self) -> u64 {
+        self.entry.active_cons_book_id.load(Ordering::Acquire)
+    }
+
     pub(super) fn check_thread(&self) -> Result<(), RegistrationError> {
         if self.thread != std::thread::current().id() {
             return Err(RegistrationError::WrongThread);

@@ -233,6 +233,12 @@ pub enum ConsAllocationCase {
     OwnerConsReserveReclaimBusyRequeuesForLaterApply,
     OwnerConsReserveReclaimPoisonedAllocatorRequeues,
     OwnerConsReserveReclaimRefusesWrongThread,
+    OwnerConsReserveDetachedCarveCloseAndPacingFold,
+    OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing,
+    OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication,
+    OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
+    OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
+    OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
 }
 
 impl ConsAllocationCase {
@@ -289,6 +295,12 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveReclaimBusyRequeuesForLaterApply,
         Self::OwnerConsReserveReclaimPoisonedAllocatorRequeues,
         Self::OwnerConsReserveReclaimRefusesWrongThread,
+        Self::OwnerConsReserveDetachedCarveCloseAndPacingFold,
+        Self::OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing,
+        Self::OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication,
+        Self::OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
+        Self::OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
+        Self::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
     ];
 }
 
@@ -531,12 +543,42 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         ConsAllocationCase::OwnerConsReserveGrantsOnlyConsStorage => {
             owner_reserve_cases::owner_cons_reserve_grants_only_cons_storage(roots_era);
         }
+        ConsAllocationCase::OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing => {
+            owner_reserve_cases::owner_cons_reserve_detached_exhaustion_and_keeper_return_folds_pacing(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication => {
+            owner_reserve_cases::owner_cons_reserve_open_detached_run_refuses_collection_with_publication(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol => {
+            owner_reserve_cases::owner_cons_reserve_detached_multithreaded_carve_stop_grant_protocol(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify => {
+            owner_reserve_cases::owner_cons_reserve_cross_era_same_registration_empty_book_refuses_verify(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook => {
+            owner_reserve_cases::owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_closed_book(
+                roots_era,
+                world_roots,
+            );
+        }
         ConsAllocationCase::OwnerConsReserveTwoIdleStopsHoldNoReserve
         | ConsAllocationCase::OwnerConsReservePacingChargesCarvedCellsAndSubtractsTheOpenTail
         | ConsAllocationCase::OwnerConsReserveTheCapIsAReserveMiss
         | ConsAllocationCase::OwnerConsReserveTwoOwnersCarveDisjointRunsWithoutMovingTheHeapWindow
         | ConsAllocationCase::OwnerConsReserveAMovedBlockTailIsNotRewound
-        | ConsAllocationCase::OwnerConsReserveAnOldStoreKeepsTheOwnerConsAndTheUnrootedConsIsReclaimed => {
+        | ConsAllocationCase::OwnerConsReserveAnOldStoreKeepsTheOwnerConsAndTheUnrootedConsIsReclaimed
+        | ConsAllocationCase::OwnerConsReserveDetachedCarveCloseAndPacingFold => {
             owner_reserve_cases::owner_cons_reserve_existing_cons_case(case, roots_era, world_roots);
         }
     }

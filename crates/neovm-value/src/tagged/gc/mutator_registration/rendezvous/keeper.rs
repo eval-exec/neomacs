@@ -520,6 +520,36 @@ impl<'era> AllStopped<'era> {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::tagged::gc) fn check_owner_cons_book_bindable(
+        &self,
+        owner: super::super::MutatorKey,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.check_owner_cons_book_bindable(owner, book_id)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::tagged::gc) fn bind_owner_cons_book(
+        &self,
+        owner: super::super::MutatorKey,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.bind_owner_cons_book(owner, book_id)
+    }
+
+    pub(in crate::tagged::gc) fn clear_owner_cons_book(
+        &self,
+        registration: NonZeroU64,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.clear_owner_cons_book(registration, book_id)
+    }
+
+    pub(in crate::tagged::gc) fn clear_all_owner_cons_books(&self) -> Result<(), RendezvousError> {
+        self.registry.clear_all_owner_cons_books()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn note_owner_cons_lease_grant(
         &self,
         registration: NonZeroU64,

@@ -554,13 +554,13 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             }
             return Err(RegistrationError::from(failure.error).into());
         }
-        let mut book = super::super::OwnerEraReserve::new();
+        let mut book = super::super::OwnerEraReserve::for_registration(key);
         let granted = book.grant_at_stop_for_registration(
             stopped,
             heap,
             true,
             super::super::MeasuredInterval::zero(),
-            key.registration,
+            key,
         );
         heap.close_alloc_regions();
         // SAFETY: world-stopped keeper holds exclusive `&mut TaggedHeap`
@@ -770,12 +770,13 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             return Err(RendezvousError::Publication);
         }
         // Return every leased book before root readers, World callbacks, or
-        // image transfer. A leftover count is permanent. Poison skips the
-        // return. A non-poison leftover is the mid-return unwind wedge: the
-        // lease table was taken and the count was not fully discharged, and
-        // the next stop walks an empty table, so the count never clears.
-        // Both are Publication. The retryable Busy is only the collector
-        // lock miss above.
+        // image transfer. A poisoned allocator or a mid-return unwind leaves
+        // `has_owner_cons_reserves()` permanently true (both report
+        // `Publication`). An owner reaching a stop with an open detached run
+        // (`any_owner_cons_lease_open_run()`) also reports `Publication`, but
+        // leaves the lease table and block tails untouched so it is
+        // recoverable once that owner closes its run. The retryable `Busy` is
+        // only the collector lock miss above.
         {
             let mut collector = self
                 .collector
@@ -789,6 +790,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             if heap.has_owner_cons_reserves() {
                 return Err(RendezvousError::Publication);
             }
+            stopped.clear_all_owner_cons_books()?;
             #[cfg(any(test, feature = "test-support"))]
             self.registry().drain_retired_owner_cons_after_full_walk();
         }
@@ -1393,6 +1395,7 @@ mod post_swap_tests {
             admission: AtomicU64::new(AdmissionWord::OUT),
             poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
+            active_cons_book_id: AtomicU64::new(0),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Published,
                 owner_thread: Some(std::thread::current().id()),

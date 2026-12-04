@@ -34,10 +34,16 @@
 use super::super::cons_allocator::{OwnerConsLease, OwnerConsRange};
 use super::super::*;
 use super::{CONS_REGION_MAX_CELLS, ConsRegionSource};
-use crate::tagged::gc::mutator_registration::{AllStopped, RendezvousError};
+use crate::tagged::gc::mutator_registration::{AllStopped, MutatorKey, RendezvousError};
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::size_of;
+use std::num::NonZeroU64;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-unique non-zero identity generator for [`OwnerEraReserve`] instances.
+static NEXT_OWNER_RESERVE_BOOK_ID: AtomicU64 = AtomicU64::new(1);
 
 type ReservedCons = OwnerConsRange;
 
@@ -101,6 +107,18 @@ pub enum ReserveError {
     /// The poll is pentry's allocation-region refill (E4-DESIGN §5). This
     /// arm does not take the witness and does not allocate.
     ReserveMiss,
+    /// The [`ClosedBook`] token was invalidated by a later carve, close, or
+    /// return on this reserve.
+    StaleClosedBook,
+    /// The reserve or [`ClosedBook`] belongs to a different owner registration
+    /// (or was not bound to an owner registration).
+    /// A `ClosedBook` or reserve does not belong to the requested owner
+    /// registration.
+    ForeignOwner,
+    /// The reserve or `ClosedBook` is not the book currently bound to this
+    /// owner's registration by the registry (e.g. a second empty book minted
+    /// while the owner's granted book is live).
+    NotOwnersBook,
 }
 
 /// §8.4b: misses on the warmup pass are reported and are not the sample.
@@ -134,19 +152,77 @@ pub fn uncapped_units(measured: u64, unit: u64) -> usize {
     cells.div_ceil(unit) as usize
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenConsAccounting {
+    /// Pacing was charged directly onto `TaggedHeap` at `carve_cons`;
+    /// closing refunds the unhanded tail directly to `TaggedHeap`.
+    ChargedToHeap,
+    /// Carved while detached without touching `TaggedHeap`; closing adds
+    /// the handed-out cells to `OwnerConsLease::pending_pacing_conses` for
+    /// folding into `TaggedHeap` at `AllStopped`.
+    Deferred,
+}
+
 #[derive(Debug)]
 struct OpenCons {
     slot: usize,
     start: usize,
     len: usize,
     taken: usize,
+    accounting: OpenConsAccounting,
 }
 
-/// Exclusive cons blocks for one owner. Not a public address grant.
+/// Owner identity carried by [`OwnerEraReserve`] and [`ClosedBook`].
 ///
-/// `OwnerEraReserve::new` is empty. Blocks enter only through
-/// `grant_at_stop` in test-support builds. Fields are private, so another crate cannot
-/// build a grant from raw addresses.
+/// Outside `test-support`, only [`Self::Registered`] exists, storing the full
+/// [`MutatorKey`] (`heap`, `world`, `owner`, `registration`, `generation`) so
+/// an empty book from a previous era with the same numeric registration ID
+/// cannot pass [`ClosedBook::verify`] in a later era.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::tagged::gc) enum ReserveOwner {
+    Registered(MutatorKey),
+    #[cfg(any(test, feature = "test-support"))]
+    RawForTest(NonZeroU64),
+}
+
+impl ReserveOwner {
+    #[inline]
+    pub(in crate::tagged::gc) fn registration(self) -> NonZeroU64 {
+        match self {
+            Self::Registered(key) => key.registration(),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::RawForTest(reg) => reg,
+        }
+    }
+}
+
+/// Exclusive cons blocks for one registered owner. Not a public address grant.
+///
+/// Outside `test-support`, reserves can only be constructed for a registered
+/// owner's [`MutatorKey`] identity via [`Self::for_registration`]; unregistered
+/// construction, raw integer construction, and test-support constructors fail
+/// to compile. `MutatorKey` is `Copy` identity (preventing raw-integer mistakes
+/// and cross-era registration reuse); the actual runtime authority gate is
+/// [`ClosedBook::verify`] (taking the `!Send` live `&Mutator<'_>`) combined
+/// with the registry's `active_cons_book_id` binding:
+///
+/// ```compile_fail,E0599
+/// use neovm_value::tagged::gc::OwnerEraReserve;
+/// let _ = OwnerEraReserve::new();
+/// ```
+///
+/// ```compile_fail,E0599
+/// use neovm_value::tagged::gc::OwnerEraReserve;
+/// let _ = OwnerEraReserve::for_registration_raw_for_test(std::num::NonZeroU64::new(1).unwrap());
+/// ```
+///
+/// ```compile_fail,E0308
+/// use neovm_value::tagged::gc::OwnerEraReserve;
+/// let _ = OwnerEraReserve::for_registration(std::num::NonZeroU64::new(1).unwrap());
+/// ```
+///
+/// Blocks enter only through `grant_at_stop*` in test-support builds. Fields
+/// are private, so another crate cannot build a grant from raw addresses.
 ///
 /// The ranges live in a lease the heap table also holds. Dropping a nonempty
 /// book is loud in debug and does not discharge the lease: a stopped keeper
@@ -154,6 +230,16 @@ struct OpenCons {
 #[must_use = "return the cons reserve before the sweep, or the stopped keeper reclaims the lease"]
 #[derive(Debug)]
 pub struct OwnerEraReserve {
+    /// Full owner identity (`MutatorKey` outside test-support). Always `Some`
+    /// outside test-support; required by [`Self::close_for_stop_detached`].
+    owner: Option<ReserveOwner>,
+    /// Lazily minted process-unique non-zero identity for binding [`ClosedBook`]
+    /// tokens (0 until first `identity()` call so constructors stay `const fn`;
+    /// `Cell` suffices because `OwnerEraReserve` is `!Sync`).
+    book_id: Cell<u64>,
+    /// Monotonic generation bumped on every carve, close, grant, and return so
+    /// a `ClosedBook` minted before a re-carve or later close cannot pass verify.
+    close_generation: u64,
     heap: Option<HeapIdentity>,
     cons: Option<Arc<OwnerConsLease>>,
     open_cons: Option<OpenCons>,
@@ -169,6 +255,9 @@ static_assertions::assert_not_impl_any!(OwnerEraReserve: Send, Sync);
 #[must_use = "return the cons reserve before the sweep, or the stopped keeper reclaims the lease"]
 #[derive(Debug)]
 pub struct ClosedConsReserve {
+    owner: Option<ReserveOwner>,
+    book_id: u64,
+    close_generation: u64,
     heap: Option<HeapIdentity>,
     cons: Option<Arc<OwnerConsLease>>,
 }
@@ -181,6 +270,9 @@ impl ClosedConsReserve {
     pub fn into_active(self) -> OwnerEraReserve {
         let mut carried = self;
         OwnerEraReserve {
+            owner: carried.owner,
+            book_id: Cell::new(carried.book_id),
+            close_generation: carried.close_generation,
             heap: carried.heap.take(),
             cons: carried.cons.take(),
             open_cons: None,
@@ -196,13 +288,114 @@ impl Drop for ClosedConsReserve {
 }
 
 impl OwnerEraReserve {
-    pub const fn new() -> Self {
+    /// Create an empty cons reserve bound to a registered owner's full
+    /// [`MutatorKey`] identity (`heap`, `world`, `owner`, `registration`,
+    /// `generation`).
+    pub fn for_registration(owner: MutatorKey) -> Self {
         Self {
+            owner: Some(ReserveOwner::Registered(owner)),
+            book_id: Cell::new(0),
+            close_generation: 0,
             heap: None,
             cons: None,
             open_cons: None,
             _thread: PhantomData,
         }
+    }
+
+    /// Test-support constructor from a raw registration ID for isolated unit
+    /// tests without a live `ParallelHeapEra`. Production callers must pass a
+    /// [`MutatorKey`] to [`Self::for_registration`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn for_registration_raw_for_test(registration: NonZeroU64) -> Self {
+        Self {
+            owner: Some(ReserveOwner::RawForTest(registration)),
+            book_id: Cell::new(0),
+            close_generation: 0,
+            heap: None,
+            cons: None,
+            open_cons: None,
+            _thread: PhantomData,
+        }
+    }
+
+    /// Unregistered empty reserve for unit/fixture tests that exercise
+    /// pre-registration attached reserve mechanics. Cannot mint [`ClosedBook`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn new() -> Self {
+        Self {
+            owner: None,
+            book_id: Cell::new(0),
+            close_generation: 0,
+            heap: None,
+            cons: None,
+            open_cons: None,
+            _thread: PhantomData,
+        }
+    }
+
+    /// Owner registration this reserve is bound to (`Some` for all production
+    /// reserves created via [`Self::for_registration`]).
+    #[inline]
+    pub fn registration(&self) -> Option<NonZeroU64> {
+        self.owner.map(ReserveOwner::registration)
+    }
+
+    /// Full owner identity carried by this reserve.
+    #[inline]
+    pub(in crate::tagged::gc) const fn owner(&self) -> Option<ReserveOwner> {
+        self.owner
+    }
+
+    /// Heap identity of the most recent grant on this reserve, if any.
+    #[inline]
+    pub(in crate::tagged::gc) const fn heap_identity(&self) -> Option<HeapIdentity> {
+        self.heap
+    }
+
+    /// True if this book still holds an `Arc<OwnerConsLease>` whose blocks were
+    /// already returned (e.g., by the keeper's full stop walk in `collection.rs`
+    /// or retire reclaim without touching `&mut self`).
+    #[inline]
+    pub(in crate::tagged::gc) fn lease_returned_externally(&self) -> bool {
+        self.cons
+            .as_deref()
+            .is_some_and(|lease| lease.returned.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    /// Process-unique non-zero identity for this reserve instance.
+    ///
+    /// Lazily initialized on first call so constructors remain `const fn`
+    /// (`Cell` suffices because `OwnerEraReserve` is `!Sync`).
+    pub fn identity(&self) -> u64 {
+        let existing = self.book_id.get();
+        if existing != 0 {
+            return existing;
+        }
+        let fresh = NEXT_OWNER_RESERVE_BOOK_ID.fetch_add(1, Ordering::Relaxed);
+        assert!(fresh != 0, "OwnerEraReserve book identity space exhausted");
+        self.book_id.set(fresh);
+        fresh
+    }
+
+    /// Current monotonic carve/close generation of this reserve.
+    #[inline]
+    pub const fn close_generation(&self) -> u64 {
+        self.close_generation
+    }
+
+    #[inline]
+    pub(in crate::tagged::gc) const fn has_open_cons(&self) -> bool {
+        self.open_cons.is_some()
+    }
+
+    #[inline]
+    fn bump_generation(&mut self) -> u64 {
+        self.close_generation = self
+            .close_generation
+            .checked_add(1)
+            .expect("OwnerEraReserve close generation exhausted");
+        self.close_generation
     }
 
     /// Close the active ownership extent before handing the book to another
@@ -211,8 +404,14 @@ impl OwnerEraReserve {
         if self.open_cons.is_some() {
             return Err((ReserveError::RegionOpen, self));
         }
+        let owner = self.owner;
+        let book_id = self.identity();
+        let close_generation = self.close_generation;
         let mut carried = self;
         Ok(ClosedConsReserve {
+            owner,
+            book_id,
+            close_generation,
             heap: carried.heap.take(),
             cons: carried.cons.take(),
         })
@@ -238,11 +437,15 @@ impl OwnerEraReserve {
 
     /// Bytes of the open cons run not yet handed out.
     ///
-    /// Pacing (`bytes_since_gc`) keeps the whole carved run. This is the
-    /// tail the exact view subtracts, the same split as the serial region.
+    /// For heap-attached carves (`carve_cons`), pacing (`bytes_since_gc`) keeps
+    /// the whole carved run and this is the tail the exact view subtracts, the
+    /// same split as the serial region. For detached carves
+    /// (`carve_cons_detached`), `bytes_since_gc` is not pre-charged, so this
+    /// returns `0`.
     pub fn open_cons_tail_bytes(&self) -> usize {
         self.open_cons
             .as_ref()
+            .filter(|open| open.accounting == OpenConsAccounting::ChargedToHeap)
             .map(|open| open.len.saturating_sub(open.taken) * size_of::<ConsCell>())
             .unwrap_or(0)
     }
@@ -267,7 +470,9 @@ impl OwnerEraReserve {
         self.grant_cons_at_stop(stopped, heap, region_closed, interval, None)
     }
 
-    /// Same grant, recorded under `registration` so one retire can reclaim it.
+    /// Same grant, recorded under `owner` so one retire can reclaim it and
+    /// binding `self.identity()` on `owner`'s registry entry so no second book
+    /// for `owner` can verify while this lease is live.
     #[cfg(any(test, feature = "test-support"))]
     pub fn grant_at_stop_for_registration(
         &mut self,
@@ -275,9 +480,9 @@ impl OwnerEraReserve {
         heap: &mut TaggedHeap,
         region_closed: bool,
         interval: MeasuredInterval,
-        registration: std::num::NonZeroU64,
+        owner: MutatorKey,
     ) -> Result<GrantOutcome, ReserveError> {
-        self.grant_cons_at_stop(stopped, heap, region_closed, interval, Some(registration))
+        self.grant_cons_at_stop(stopped, heap, region_closed, interval, Some(owner))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -287,10 +492,33 @@ impl OwnerEraReserve {
         heap: &mut TaggedHeap,
         region_closed: bool,
         interval: MeasuredInterval,
-        registration: Option<std::num::NonZeroU64>,
+        owner: Option<MutatorKey>,
     ) -> Result<GrantOutcome, ReserveError> {
         self.check_heap(heap)?;
         check_stop(stopped, heap)?;
+        let registration = match (self.owner, owner) {
+            (Some(_), None) => {
+                // A registered book must use `grant_at_stop_for_registration`
+                // so the lease is attributed to its owner and bound in the
+                // registry (never an unattributed lease that retire skips).
+                return Err(ReserveError::InvalidReserve);
+            }
+            (Some(ReserveOwner::Registered(expected)), Some(actual)) => {
+                if expected != actual {
+                    return Err(ReserveError::ForeignOwner);
+                }
+                Some(actual.registration())
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            (Some(ReserveOwner::RawForTest(expected)), Some(actual)) => {
+                if expected != actual.registration() {
+                    return Err(ReserveError::ForeignOwner);
+                }
+                Some(actual.registration())
+            }
+            (None, Some(actual)) => Some(actual.registration()),
+            (None, None) => None,
+        };
         if !region_closed {
             return Err(ReserveError::RegionOpen);
         }
@@ -314,6 +542,10 @@ impl OwnerEraReserve {
         {
             return Err(ReserveError::CollectorBusy);
         }
+        let book_id = self.identity();
+        if let Some(owner_key) = owner {
+            stopped.check_owner_cons_book_bindable(owner_key, book_id)?;
+        }
         let (cons_blocks, cons_miss) =
             capped(uncapped_units(interval.conses, CONS_BLOCK_SIZE as u64));
         heap.cons_allocator
@@ -324,13 +556,21 @@ impl OwnerEraReserve {
             owner_key: heap.cons_allocator.mint_owner_cons_key(),
             registration,
             open_run: std::sync::atomic::AtomicBool::new(false),
+            returned: std::sync::atomic::AtomicBool::new(false),
+            pending_pacing_conses: std::sync::atomic::AtomicUsize::new(0),
             blocks: std::sync::Mutex::new(Vec::new()),
         });
         lock_blocks(&lease)
             .try_reserve(cons_blocks)
             .map_err(|_| ReserveError::Capacity)?;
-        if let Some(reg) = registration {
-            stopped.note_owner_cons_lease_grant(reg, Arc::downgrade(&lease))?;
+        if let Some(owner_key) = owner {
+            stopped.bind_owner_cons_book(owner_key, book_id)?;
+            if let Err(err) = stopped
+                .note_owner_cons_lease_grant(owner_key.registration(), Arc::downgrade(&lease))
+            {
+                let _ = stopped.clear_owner_cons_book(owner_key.registration(), book_id);
+                return Err(err);
+            }
         }
         self.heap = Some(heap.heap_identity());
         self.cons = Some(Arc::clone(&lease));
@@ -343,6 +583,7 @@ impl OwnerEraReserve {
             heap.cons_allocator.credit_owner_reserved_block();
             lock_blocks(&lease).push(block);
         }
+        self.bump_generation();
         Ok(GrantOutcome {
             cons_blocks,
             reserve_miss: cons_miss,
@@ -376,7 +617,13 @@ impl OwnerEraReserve {
         }
         let count = lock_blocks(lease).len();
         if count == 0 {
-            // The keeper already returned this lease.
+            // The keeper already returned this lease (and folded any detached
+            // pacing charge); fold defensively in case any remains and detach
+            // the returned lease while bumping generation.
+            fold_pending_pacing(heap, lease);
+            self.cons = None;
+            self.heap = None;
+            self.bump_generation();
             return Ok(());
         }
         if heap.cons_allocator.owner_reserved_blocks() < count {
@@ -392,12 +639,25 @@ impl OwnerEraReserve {
         for block in &cons {
             return_cons_block(heap, block);
         }
+        fold_pending_pacing(heap, lease);
         heap.cons_allocator.return_owner_reserved_blocks(count);
         heap.cons_allocator.remove_owner_cons_lease(owner_key);
         #[cfg(any(test, feature = "test-support"))]
         if let Some(registration) = registration {
             stopped.note_owner_cons_lease_returned(registration, owner_key);
         }
+        if let Some(reg) = self.registration() {
+            stopped.clear_owner_cons_book(reg, self.identity())?;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if self.owner.is_none()
+            && let Some(reg) = registration
+        {
+            stopped.clear_owner_cons_book(reg, self.identity())?;
+        }
+        self.cons = None;
+        self.heap = None;
+        self.bump_generation();
         Ok(())
     }
 
@@ -427,7 +687,56 @@ impl OwnerEraReserve {
             start,
             len: n,
             taken: 0,
+            accounting: OpenConsAccounting::ChargedToHeap,
         });
+        self.bump_generation();
+        Ok(())
+    }
+
+    /// Carve the next cons run from this reserve into `region` while detached,
+    /// without touching `&mut TaggedHeap`.
+    ///
+    /// Returns `Err(ReserveError::RegionOpen)` if this book or `region` is
+    /// already open; close an exhausted run via
+    /// [`Self::close_for_stop_detached`] before carving the next run.
+    /// Returns `Err(ReserveError::ReserveMiss)` both when no reserve is held
+    /// and when every block in the reserve is exhausted.
+    ///
+    /// Detached runs carve up to [`CONS_REGION_MAX_CELLS`] rather than
+    /// `TaggedHeap::region_budget` because detached carving does not read
+    /// `&TaggedHeap`; as a result, the collection threshold is not honoured
+    /// with sub-run precision while detached and is reconciled when deferred
+    /// pacing folds at the next `AllStopped`.
+    ///
+    /// Pacing counters (`bytes_since_gc`, `allocated_count`, `cons_live_count`,
+    /// `memory_use_counts`) are not touched while detached. Instead,
+    /// [`Self::close_for_stop_detached`] accumulates the net handed-out cell
+    /// count on the lease and [`Self::return_unused_before_sweep`] (or the
+    /// stopped keeper return) folds that count into `TaggedHeap` under
+    /// `AllStopped`.
+    pub fn carve_cons_detached(
+        &mut self,
+        region: &mut OwnerAllocRegion,
+    ) -> Result<(), ReserveError> {
+        if self.open_cons.is_some() || !region.is_closed() {
+            return Err(ReserveError::RegionOpen);
+        }
+        let Some((slot, addr, n, block_index, start)) = self.take_cons_run(CONS_REGION_MAX_CELLS)
+        else {
+            return Err(ReserveError::ReserveMiss);
+        };
+        region.install_granted_cons(addr, n, ConsRegionSource::BlockTail { block: block_index });
+        if let Some(lease) = self.cons.as_ref() {
+            lease.open_run.store(true, Ordering::Release);
+        }
+        self.open_cons = Some(OpenCons {
+            slot,
+            start,
+            len: n,
+            taken: 0,
+            accounting: OpenConsAccounting::Deferred,
+        });
+        self.bump_generation();
         Ok(())
     }
 
@@ -441,15 +750,7 @@ impl OwnerEraReserve {
         Ok(())
     }
 
-    /// Close the owner books, refund unhanded carved tails, and rewind the
-    /// local carve cursors. Does not return the rest of the reserve; that
-    /// is [`Self::return_unused_before_sweep`].
-    pub fn close_for_stop(
-        &mut self,
-        heap: &mut TaggedHeap,
-        region: &mut OwnerAllocRegion,
-    ) -> Result<OwnerRegionRefund, ReserveError> {
-        self.check_heap(heap)?;
+    fn validate_close_preflight(&self, region: &OwnerAllocRegion) -> Result<(), ReserveError> {
         // Validate the source and complete carved range before closing either
         // cursor. A foreign or independently closed region must leave this
         // book's open record and the supplied region untouched.
@@ -469,9 +770,67 @@ impl OwnerEraReserve {
             None if !region.is_closed() => return Err(ReserveError::ForeignBook),
             None => {}
         }
+        Ok(())
+    }
+
+    /// Close the owner books, refund unhanded carved tails, and rewind the
+    /// local carve cursors. Does not return the rest of the reserve; that
+    /// is [`Self::return_unused_before_sweep`].
+    pub fn close_for_stop(
+        &mut self,
+        heap: &mut TaggedHeap,
+        region: &mut OwnerAllocRegion,
+    ) -> Result<OwnerRegionRefund, ReserveError> {
+        self.check_heap(heap)?;
+        self.validate_close_preflight(region)?;
         let refund = region.close_for_stop();
         self.apply_cons_refund(heap, refund.cons);
+        self.bump_generation();
         Ok(refund)
+    }
+
+    /// Close the owner books while detached (without touching `&mut TaggedHeap`),
+    /// rewind the local carve cursor, record handed-out cells for deferred
+    /// pacing accounting at the next `AllStopped` return, and mint a
+    /// [`ClosedBook`] proof bound to
+    /// `(registration, self.identity(), self.close_generation(), region.identity())`.
+    ///
+    /// Succeeds on an empty registered reserve when `region` is already closed
+    /// (under Q1 an ungranted serial owner still publishes at every park,
+    /// ticket begin, and leave). Refuses with `Err(ReserveError::ForeignOwner)`
+    /// if `self` is not bound to an owner registration, with
+    /// `Err(ReserveError::ForeignBook)` when `region` does not match this
+    /// book's open run (or is open while this book has no open run), and with
+    /// `Err(ReserveError::InvalidReserve)` if the open run was carved via
+    /// heap-attached [`Self::carve_cons`]. On any error, both `self` and
+    /// `region` are untouched and no [`ClosedBook`] is minted.
+    pub fn close_for_stop_detached(
+        &mut self,
+        region: &mut OwnerAllocRegion,
+    ) -> Result<ClosedBook, ReserveError> {
+        let Some(owner) = self.owner else {
+            return Err(ReserveError::ForeignOwner);
+        };
+        if self
+            .open_cons
+            .as_ref()
+            .is_some_and(|open| open.accounting == OpenConsAccounting::ChargedToHeap)
+        {
+            return Err(ReserveError::InvalidReserve);
+        }
+        self.validate_close_preflight(region)?;
+        if self.lease_returned_externally() {
+            self.cons = None;
+            self.heap = None;
+        }
+        let refund = region.close_for_stop();
+        self.apply_cons_refund_detached(refund.cons);
+        let book_id = self.identity();
+        let generation = self.bump_generation();
+        let region_id = region.identity();
+        Ok(ClosedBook::new(
+            owner, book_id, generation, region_id, refund,
+        ))
     }
 
     fn take_cons_run(&mut self, want: usize) -> Option<(usize, usize, usize, usize, usize)> {
@@ -496,22 +855,45 @@ impl OwnerEraReserve {
         let Some(open) = self.open_cons.take() else {
             return;
         };
-        let unused = match refund {
-            ConsTailRefund::None => 0,
-            ConsTailRefund::Rewind { cells, .. } => cells,
-            ConsTailRefund::FreeList { .. } => {
-                unreachable!("close preflight certifies this book's block-tail grant")
+        let unused = refund_unused_cells(refund).min(open.len);
+        let handed = open.len - unused;
+        match open.accounting {
+            OpenConsAccounting::ChargedToHeap => {
+                if unused > 0 {
+                    heap.refund_conses(unused);
+                }
             }
-        };
-        let unused = unused.min(open.len);
-        if unused > 0 {
-            heap.refund_conses(unused);
+            OpenConsAccounting::Deferred => {
+                if handed > 0 {
+                    heap.charge_conses(handed);
+                }
+            }
         }
+        let Some(lease) = self.cons.as_ref() else {
+            return;
+        };
+        lock_blocks(lease)[open.slot].carve_at = open.start + handed;
+        lease
+            .open_run
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    fn apply_cons_refund_detached(&mut self, refund: ConsTailRefund) {
+        let Some(open) = self.open_cons.take() else {
+            return;
+        };
+        debug_assert_eq!(open.accounting, OpenConsAccounting::Deferred);
+        let unused = refund_unused_cells(refund).min(open.len);
         let handed = open.len - unused;
         let Some(lease) = self.cons.as_ref() else {
             return;
         };
         lock_blocks(lease)[open.slot].carve_at = open.start + handed;
+        if handed > 0 {
+            lease
+                .pending_pacing_conses
+                .fetch_add(handed, std::sync::atomic::Ordering::Release);
+        }
         lease
             .open_run
             .store(false, std::sync::atomic::Ordering::Release);
@@ -524,6 +906,31 @@ impl Drop for OwnerEraReserve {
     }
 }
 
+fn refund_unused_cells(refund: ConsTailRefund) -> usize {
+    match refund {
+        ConsTailRefund::None => 0,
+        ConsTailRefund::Rewind { cells, .. } => cells,
+        ConsTailRefund::FreeList { .. } => {
+            unreachable!("close preflight certifies this book's block-tail grant")
+        }
+    }
+}
+
+/// Fold deferred detached cons allocations into `TaggedHeap` once under
+/// `AllStopped`.
+///
+/// `TaggedHeap` currently maintains a single legacy `MutatorGcState` in
+/// production (matching attached [`OwnerEraReserve::carve_cons`]), so
+/// `charge_conses` reconciles global `cons_live_count`, `bytes_since_gc`,
+/// `allocated_count`, and `memory_use_counts` here; per-owner attribution
+/// awaits per-registration `MutatorGcState` storage.
+fn fold_pending_pacing(heap: &mut TaggedHeap, lease: &OwnerConsLease) {
+    let handed = lease.pending_pacing_conses.swap(0, Ordering::AcqRel);
+    if handed > 0 {
+        heap.charge_conses(handed);
+    }
+}
+
 fn lock_blocks(lease: &OwnerConsLease) -> std::sync::MutexGuard<'_, Vec<ReservedCons>> {
     lease
         .blocks
@@ -532,7 +939,11 @@ fn lock_blocks(lease: &OwnerConsLease) -> std::sync::MutexGuard<'_, Vec<Reserved
 }
 
 fn take_blocks(lease: &OwnerConsLease) -> Vec<ReservedCons> {
-    std::mem::take(&mut *lock_blocks(lease))
+    let blocks = std::mem::take(&mut *lock_blocks(lease));
+    lease
+        .returned
+        .store(true, std::sync::atomic::Ordering::Release);
+    blocks
 }
 
 /// Loud in debug when a nonempty book is dropped outside an unwind. The lease
@@ -648,6 +1059,135 @@ fn check_stop(stopped: &AllStopped<'_>, heap: &TaggedHeap) -> Result<(), Reserve
 #[path = "owner_era_reserve/tests.rs"]
 pub(in crate::tagged::gc) mod tests;
 
+#[cfg(test)]
+mod detached_unit_tests {
+    use super::*;
+
+    #[test]
+    fn empty_reserve_carve_cons_detached_returns_reserve_miss() {
+        let mut reserve = OwnerEraReserve::new();
+        let mut region = OwnerAllocRegion::new();
+        assert_eq!(
+            reserve.carve_cons_detached(&mut region),
+            Err(ReserveError::ReserveMiss)
+        );
+        assert!(region.is_closed());
+        assert!(!reserve.holds_reserve());
+    }
+
+    #[test]
+    fn empty_registered_reserve_mints_bound_closed_book_and_blocks_foreign_owner_and_region() {
+        let owner_a = NonZeroU64::new(11).unwrap();
+        let owner_b = NonZeroU64::new(22).unwrap();
+
+        // Unregistered test-support reserve cannot mint ClosedBook at all.
+        let mut unregistered = OwnerEraReserve::new();
+        let mut unreg_region = OwnerAllocRegion::new();
+        assert_eq!(
+            unregistered
+                .close_for_stop_detached(&mut unreg_region)
+                .expect_err("unregistered reserve must refuse to mint ClosedBook"),
+            ReserveError::ForeignOwner
+        );
+
+        // Registered empty reserve (ungranted Q1 owner, active_book_id == 0)
+        // mints a token bound to (owner_a, book_id, generation, region_id) that
+        // verifies for owner_a.
+        let mut reserve_a = OwnerEraReserve::for_registration_raw_for_test(owner_a);
+        let mut region_a = OwnerAllocRegion::new();
+        let closed_a: ClosedBook = reserve_a
+            .close_for_stop_detached(&mut region_a)
+            .expect("registered empty reserve with closed region mints bound ClosedBook");
+        assert_eq!(closed_a.refund().cons, ConsTailRefund::None);
+        assert_eq!(closed_a.registration(), owner_a);
+        assert_eq!(closed_a.book_id(), reserve_a.identity());
+        assert_eq!(closed_a.generation(), reserve_a.close_generation());
+        assert_eq!(closed_a.region_id(), region_a.identity());
+        assert_eq!(
+            closed_a.verify_raw_for_test(owner_a, 0, &reserve_a, &region_a),
+            Ok(())
+        );
+        assert!(region_a.is_closed());
+
+        // RED row 1: book for registration A verified as owner B -> ForeignOwner.
+        assert_eq!(
+            closed_a.verify_raw_for_test(owner_b, 0, &reserve_a, &region_a),
+            Err(ReserveError::ForeignOwner)
+        );
+        let reserve_b = OwnerEraReserve::for_registration_raw_for_test(owner_b);
+        assert_eq!(
+            closed_a.verify_raw_for_test(owner_b, 0, &reserve_b, &region_a),
+            Err(ReserveError::ForeignOwner)
+        );
+
+        // Nit (a): same owner and book, but different closed region -> ForeignBook.
+        let other_closed_region = OwnerAllocRegion::new();
+        assert_ne!(other_closed_region.identity(), region_a.identity());
+        assert_eq!(
+            closed_a.verify_raw_for_test(owner_a, 0, &reserve_a, &other_closed_region),
+            Err(ReserveError::ForeignBook)
+        );
+
+        // Second book minted for owner A fails verify when checked against
+        // reserve_a (ForeignBook) OR when owner A has another active book bound
+        // in the registry (NotOwnersBook).
+        let mut second_book_a = OwnerEraReserve::for_registration_raw_for_test(owner_a);
+        let second_token_a = second_book_a
+            .close_for_stop_detached(&mut region_a)
+            .expect("second book mints its own token");
+        assert_eq!(
+            second_token_a.verify_raw_for_test(owner_a, 0, &reserve_a, &region_a),
+            Err(ReserveError::ForeignBook)
+        );
+        assert_eq!(
+            second_token_a.verify_raw_for_test(
+                owner_a,
+                reserve_a.identity(),
+                &second_book_a,
+                &region_a,
+            ),
+            Err(ReserveError::NotOwnersBook)
+        );
+
+        // RED row 2: a second close advances generation and invalidates prior token.
+        let newer = reserve_a
+            .close_for_stop_detached(&mut region_a)
+            .expect("second close advances generation");
+        assert_eq!(
+            closed_a.verify_raw_for_test(owner_a, 0, &reserve_a, &region_a),
+            Err(ReserveError::StaleClosedBook)
+        );
+        assert_eq!(
+            newer.verify_raw_for_test(owner_a, 0, &reserve_a, &region_a),
+            Ok(())
+        );
+
+        // Opening the region behind the reserve's back causes verify to refuse.
+        region_a.install_cons_free_list(0x1000, 4);
+        assert_eq!(
+            newer.verify_raw_for_test(owner_a, 0, &reserve_a, &region_a),
+            Err(ReserveError::RegionOpen)
+        );
+        let _ = region_a.close_for_stop();
+    }
+
+    #[test]
+    fn empty_reserve_close_for_stop_detached_refuses_foreign_open_region() {
+        let mut reserve =
+            OwnerEraReserve::for_registration_raw_for_test(NonZeroU64::new(33).unwrap());
+        let mut foreign = OwnerAllocRegion::new();
+        foreign.install_cons_free_list(0x1000, 4);
+        assert_eq!(
+            reserve
+                .close_for_stop_detached(&mut foreign)
+                .expect_err("foreign open region must fail closed"),
+            ReserveError::ForeignBook
+        );
+        assert!(!foreign.is_closed(), "refusal must leave region untouched");
+        let _ = foreign.close_for_stop();
+    }
+}
+
 impl TaggedHeap {
     /// Cold lease predicate. The count lives outside the allocator mutex so
     /// Drop can retain backing storage without locking or relying on a book's
@@ -673,17 +1213,27 @@ impl TaggedHeap {
 
     /// Return every leased range. Only the stopped session calls this.
     ///
-    /// A poisoned allocator is permanent, so this leaves the count
-    /// outstanding. A mid-return unwind can also leave a count after the
-    /// lease table has been taken; the next stop walks an empty table and
-    /// that count does not clear. The session reports `Publication` for
-    /// either leftover. A forgotten book whose lease is still in the table
-    /// is returned on the next stop while the allocator is healthy.
-    /// This walk still returns every owner. One registration is reclaimed
-    /// earlier by `reclaim_owner_cons_registration`, which `retire_rooted`
-    /// queues and the keeper applies.
+    /// Early-returns without touching the lease table or any block tail if:
+    /// - no owner cons reserves are held,
+    /// - the cons allocator is poisoned (permanent; leaves the count
+    ///   outstanding so `collect_stopped` reports `Publication`), or
+    /// - any lease still has `open_run` set (`any_owner_cons_lease_open_run()`,
+    ///   recoverable: leaves the lease table and block tails intact so
+    ///   `collect_stopped` refuses with `RendezvousError::Publication` without
+    ///   double-using live cells, and succeeds once that owner closes its run).
+    ///
+    /// A mid-return unwind can also leave a count after the lease table has
+    /// been taken; the next stop walks an empty table and that count does not
+    /// clear, reporting permanent `Publication`. A forgotten closed book whose
+    /// lease is still in the table is returned on the next stop while the
+    /// allocator is healthy. This walk still returns every owner. One
+    /// registration is reclaimed earlier by `reclaim_owner_cons_registration`,
+    /// which `retire_rooted` queues and the keeper applies.
     pub(in crate::tagged::gc) fn return_leased_owner_cons_reserves(&mut self) {
-        if !self.has_owner_cons_reserves() || self.cons_allocator.is_poisoned() {
+        if !self.has_owner_cons_reserves()
+            || self.cons_allocator.is_poisoned()
+            || self.cons_allocator.any_owner_cons_lease_open_run()
+        {
             return;
         }
         let leases = self.cons_allocator.take_owner_cons_leases();
@@ -694,6 +1244,7 @@ impl TaggedHeap {
             for block in &blocks {
                 return_cons_block(self, block);
             }
+            fold_pending_pacing(self, lease);
         }
         if count > 0 {
             self.cons_allocator.return_owner_reserved_blocks(count);
@@ -728,6 +1279,7 @@ impl TaggedHeap {
             for block in &blocks {
                 return_cons_block(self, block);
             }
+            fold_pending_pacing(self, lease);
         }
         if count > 0 {
             self.cons_allocator.return_owner_reserved_blocks(count);

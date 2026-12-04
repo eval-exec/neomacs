@@ -199,6 +199,30 @@ pub(super) fn owner_cons_reserve_existing_cons_case<K, W>(
         owner_cons_reserve_old_store(roots_era, world_roots);
         return;
     }
+    if case == ConsAllocationCase::OwnerConsReserveDetachedCarveCloseAndPacingFold {
+        roots_era(&mut |era, _inputs| {
+            era.start_cons_storage().unwrap();
+            let mut owner = activate(era.register(1748, 0).unwrap(), era.heap_identity(), 1748);
+            let mut foreign = activate(era.register(1749, 0).unwrap(), era.heap_identity(), 1749);
+            owner.enter_native(&[]).unwrap();
+            foreign.enter_native(&[]).unwrap();
+            let mut stopped = era.stop().unwrap();
+            era.return_cons_storage(&stopped).unwrap();
+            with_stopped_legacy_heap(&era, &stopped, |heap| {
+                reserve_tests::detached_carve_close_and_pacing_fold(
+                    &stopped, heap, &owner, &foreign,
+                );
+            });
+            stopped.trace(|_, _| Ok(())).unwrap();
+            complete(stopped);
+            retire(owner);
+            retire(foreign);
+            let (collector, keeper) = era.finish().unwrap();
+            drop(collector);
+            drop(keeper);
+        });
+        return;
+    }
     roots_era(&mut |era, _inputs| {
         era.start_cons_storage().unwrap();
         let mut stopped = era.stop().unwrap();
@@ -1303,23 +1327,23 @@ pub(super) fn owner_cons_reserve_retire_rooted_reclaims_one_registration<K>(
         era.start_cons_storage().unwrap();
         let mut owner_a = activate(era.register(1741, 0).unwrap(), era.heap_identity(), 1741);
         let mut owner_b = activate(era.register(1742, 0).unwrap(), era.heap_identity(), 1742);
-        let reg_a = owner_a.key().registration;
-        let reg_b = owner_b.key().registration;
-        assert_ne!(reg_a, reg_b);
+        let key_a = owner_a.key();
+        let key_b = owner_b.key();
+        assert_ne!(key_a.registration, key_b.registration);
         owner_a.enter_native(&[]).unwrap();
         owner_b.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         let (block_a, block_b) = with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book_a = OwnerEraReserve::new();
-            let mut book_b = OwnerEraReserve::new();
+            let mut book_a = OwnerEraReserve::for_registration(key_a);
+            let mut book_b = OwnerEraReserve::for_registration(key_b);
             book_a
                 .grant_at_stop_for_registration(
                     &stopped,
                     heap,
                     true,
                     MeasuredInterval::zero(),
-                    reg_a,
+                    key_a,
                 )
                 .unwrap();
             book_b
@@ -1328,7 +1352,7 @@ pub(super) fn owner_cons_reserve_retire_rooted_reclaims_one_registration<K>(
                     heap,
                     true,
                     MeasuredInterval::zero(),
-                    reg_b,
+                    key_b,
                 )
                 .unwrap();
             assert_eq!(heap.cons_allocator.owner_reserved_blocks(), 2);
@@ -1356,7 +1380,12 @@ pub(super) fn owner_cons_reserve_retire_rooted_reclaims_one_registration<K>(
                     heap.cons_blocks[block_a].next_index(),
                     heap.cons_blocks[block_b].next_index(),
                 ),
-                (1, vec![Some(reg_b)], 0, crate::tagged::gc::CONS_BLOCK_SIZE),
+                (
+                    1,
+                    vec![Some(key_b.registration())],
+                    0,
+                    crate::tagged::gc::CONS_BLOCK_SIZE,
+                ),
                 "retire_rooted reclaims only the retiring registration"
             );
             heap.return_leased_owner_cons_reserves();
@@ -1405,22 +1434,22 @@ pub(super) fn owner_cons_reserve_retire_queue_hygiene_skips_unleased_and_drains_
             activate(era.register(1752, 0).unwrap(), era.heap_identity(), 1752);
         let mut abandoned_owner =
             activate(era.register(1753, 0).unwrap(), era.heap_identity(), 1753);
-        let reg_returned = returned_owner.key().registration;
-        let reg_abandoned = abandoned_owner.key().registration;
+        let key_returned = returned_owner.key();
+        let key_abandoned = abandoned_owner.key();
         returned_owner.enter_native(&[]).unwrap();
         abandoned_owner.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book_returned = OwnerEraReserve::new();
-            let mut book_abandoned = OwnerEraReserve::new();
+            let mut book_returned = OwnerEraReserve::for_registration(key_returned);
+            let mut book_abandoned = OwnerEraReserve::for_registration(key_abandoned);
             book_returned
                 .grant_at_stop_for_registration(
                     &stopped,
                     heap,
                     true,
                     MeasuredInterval::zero(),
-                    reg_returned,
+                    key_returned,
                 )
                 .unwrap();
             book_abandoned
@@ -1429,7 +1458,7 @@ pub(super) fn owner_cons_reserve_retire_queue_hygiene_skips_unleased_and_drains_
                     heap,
                     true,
                     MeasuredInterval::zero(),
-                    reg_abandoned,
+                    key_abandoned,
                 )
                 .unwrap();
             book_returned
@@ -1498,25 +1527,25 @@ pub(super) fn owner_cons_reserve_retire_requires_closed_book_and_reclaims_carved
         era.start_cons_storage().unwrap();
         let mut owner_a = activate(era.register(1761, 0).unwrap(), era.heap_identity(), 1761);
         let mut owner_b = activate(era.register(1762, 0).unwrap(), era.heap_identity(), 1762);
-        let reg_a = owner_a.key().registration;
-        let reg_b = owner_b.key().registration;
+        let key_a = owner_a.key();
+        let key_b = owner_b.key();
         owner_a.enter_native(&[]).unwrap();
         owner_b.enter_native(&[]).unwrap();
 
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
-        let mut book_a = OwnerEraReserve::new();
+        let mut book_a = OwnerEraReserve::for_registration(key_a);
         let mut region_a = OwnerAllocRegion::new();
         let (root, block_a, block_b, handed_addr) =
             with_stopped_legacy_heap(&era, &stopped, |heap| {
-                let mut book_b = OwnerEraReserve::new();
+                let mut book_b = OwnerEraReserve::for_registration(key_b);
                 book_a
                     .grant_at_stop_for_registration(
                         &stopped,
                         heap,
                         true,
                         MeasuredInterval::zero(),
-                        reg_a,
+                        key_a,
                     )
                     .unwrap();
                 book_b
@@ -1525,7 +1554,7 @@ pub(super) fn owner_cons_reserve_retire_requires_closed_book_and_reclaims_carved
                         heap,
                         true,
                         MeasuredInterval::zero(),
-                        reg_b,
+                        key_b,
                     )
                     .unwrap();
                 book_a.carve_cons(heap, &mut region_a).unwrap();
@@ -1589,7 +1618,12 @@ pub(super) fn owner_cons_reserve_retire_requires_closed_book_and_reclaims_carved
                     heap.cons_blocks[block_a].next_index(),
                     heap.cons_blocks[block_b].next_index(),
                 ),
-                (1, vec![Some(reg_b)], 1, crate::tagged::gc::CONS_BLOCK_SIZE,),
+                (
+                    1,
+                    vec![Some(key_b.registration())],
+                    1,
+                    crate::tagged::gc::CONS_BLOCK_SIZE,
+                ),
                 "retire reclaim must rewind A's tail to the handed cell and keep B"
             );
         }
@@ -1627,18 +1661,18 @@ pub(super) fn owner_cons_reserve_finish_refuses_live_lease_until_reclaimed<K>(
     roots_era(&mut |era, _inputs| {
         era.start_cons_storage().unwrap();
         let mut owner = activate(era.register(1771, 0).unwrap(), era.heap_identity(), 1771);
-        let reg = owner.key().registration;
+        let owner_key = owner.key();
         owner.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book = OwnerEraReserve::new();
+            let mut book = OwnerEraReserve::for_registration(owner_key);
             book.grant_at_stop_for_registration(
                 &stopped,
                 heap,
                 true,
                 MeasuredInterval::zero(),
-                reg,
+                owner_key,
             )
             .unwrap();
             std::mem::forget(book.into_closed().unwrap());
@@ -1680,18 +1714,18 @@ pub(super) fn owner_cons_reserve_reclaim_busy_requeues_for_later_apply<K>(
     roots_era(&mut |era, _inputs| {
         era.start_cons_storage().unwrap();
         let mut owner = activate(era.register(1781, 0).unwrap(), era.heap_identity(), 1781);
-        let reg = owner.key().registration;
+        let owner_key = owner.key();
         owner.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         let block_a = with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book = OwnerEraReserve::new();
+            let mut book = OwnerEraReserve::for_registration(owner_key);
             book.grant_at_stop_for_registration(
                 &stopped,
                 heap,
                 true,
                 MeasuredInterval::zero(),
-                reg,
+                owner_key,
             )
             .unwrap();
             let block_a = book.first_leased_block_for_test();
@@ -1751,18 +1785,18 @@ pub(super) fn owner_cons_reserve_reclaim_poisoned_allocator_requeues<K>(
     roots_era(&mut |era, _inputs| {
         era.start_cons_storage().unwrap();
         let mut owner = activate(era.register(1782, 0).unwrap(), era.heap_identity(), 1782);
-        let reg = owner.key().registration;
+        let owner_key = owner.key();
         owner.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         let block_a = with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book = OwnerEraReserve::new();
+            let mut book = OwnerEraReserve::for_registration(owner_key);
             book.grant_at_stop_for_registration(
                 &stopped,
                 heap,
                 true,
                 MeasuredInterval::zero(),
-                reg,
+                owner_key,
             )
             .unwrap();
             let block_a = book.first_leased_block_for_test();
@@ -1823,18 +1857,18 @@ pub(super) fn owner_cons_reserve_reclaim_refuses_wrong_thread<K>(
     roots_era(&mut |era, _inputs| {
         era.start_cons_storage().unwrap();
         let mut owner = activate(era.register(1783, 0).unwrap(), era.heap_identity(), 1783);
-        let reg = owner.key().registration;
+        let owner_key = owner.key();
         owner.enter_native(&[]).unwrap();
         let mut stopped = era.stop().unwrap();
         era.return_cons_storage(&stopped).unwrap();
         let block_a = with_stopped_legacy_heap(&era, &stopped, |heap| {
-            let mut book = OwnerEraReserve::new();
+            let mut book = OwnerEraReserve::for_registration(owner_key);
             book.grant_at_stop_for_registration(
                 &stopped,
                 heap,
                 true,
                 MeasuredInterval::zero(),
-                reg,
+                owner_key,
             )
             .unwrap();
             let block_a = book.first_leased_block_for_test();
@@ -1871,6 +1905,564 @@ pub(super) fn owner_cons_reserve_reclaim_refuses_wrong_thread<K>(
 
         era.core.reclaim_retired_owner_cons().unwrap();
         assert_eq!(era.core.retired_owner_cons_len_for_test(), 0);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+pub(super) fn owner_cons_reserve_detached_exhaustion_and_keeper_return_folds_pacing<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    use crate::tagged::gc::{CONS_BLOCK_SIZE, ClosedBook, MemoryUseCountSlot};
+
+    roots_era(&mut |era, _inputs| {
+        era.start_cons_storage().unwrap();
+        let mut owner = activate(era.register(1784, 0).unwrap(), era.heap_identity(), 1784);
+        let mut other = activate(era.register(1785, 0).unwrap(), era.heap_identity(), 1785);
+        let owner_key = owner.key();
+        let other_key = other.key();
+        owner.enter_native(&[]).unwrap();
+        other.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        era.return_cons_storage(&stopped).unwrap();
+        let cons_slot = MemoryUseCountSlot::ConsCells.index();
+        let mut reserve = OwnerEraReserve::for_registration(owner_key);
+        let cons_before = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            let before = heap.memory_use_counts_snapshot()[cons_slot];
+            // 1. Grant 1 block for detached exhaustion.
+            reserve
+                .grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval::zero(),
+                    owner_key,
+                )
+                .unwrap();
+
+            // 2. Verify attached carve refuses detached close without mutating.
+            let mut attached = OwnerEraReserve::for_registration(other_key);
+            let mut attached_region = OwnerAllocRegion::new();
+            attached
+                .grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval::zero(),
+                    other_key,
+                )
+                .unwrap();
+            attached.carve_cons(heap, &mut attached_region).unwrap();
+            assert_eq!(
+                attached
+                    .close_for_stop_detached(&mut attached_region)
+                    .expect_err("attached carve must refuse detached close"),
+                ReserveError::InvalidReserve
+            );
+            assert!(!attached_region.is_closed());
+            attached.close_for_stop(heap, &mut attached_region).unwrap();
+            attached.return_unused_before_sweep(&stopped, heap).unwrap();
+            assert_eq!(heap.memory_use_counts_snapshot()[cons_slot], before);
+            before
+        });
+
+        // Exhaust the entire granted block while detached (no &mut TaggedHeap).
+        let mut region = OwnerAllocRegion::new();
+        let mut handed_total = 0usize;
+        loop {
+            match reserve.carve_cons_detached(&mut region) {
+                Ok(()) => {}
+                Err(ReserveError::ReserveMiss) => break,
+                Err(error) => panic!("detached carve: {error:?}"),
+            }
+            while let Some(cell) = region.take_cons_cell() {
+                reserve_tests::handed_cons(cell);
+                handed_total += 1;
+            }
+            let _closed: ClosedBook = reserve.close_for_stop_detached(&mut region).unwrap();
+        }
+        assert_eq!(handed_total, CONS_BLOCK_SIZE);
+        assert!(region.is_closed());
+        assert!(reserve.holds_reserve());
+
+        // Let the keeper stop collection return the lease via
+        // `return_leased_owner_cons_reserves()` and fold pending pacing before
+        // `restore_legacy_for_collection` (no DestinationOccupied).
+        era.collect_stopped(&mut stopped, |keeper, guard, roots| {
+            world_roots(keeper, guard, roots)
+        })
+        .expect("keeper return + collection must fold detached pacing cleanly");
+        assert!(!reserve.holds_reserve());
+
+        // Subsequent explicit return on the already-returned book is a no-op
+        // and must not double-charge.
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            let after_collect = heap.memory_use_counts_snapshot()[cons_slot];
+            assert_eq!(after_collect - cons_before, CONS_BLOCK_SIZE as u64);
+            reserve.return_unused_before_sweep(&stopped, heap).unwrap();
+            assert_eq!(heap.memory_use_counts_snapshot()[cons_slot], after_collect);
+        });
+
+        complete(stopped);
+        retire(owner);
+        retire(other);
+        let (mut collector, keeper) = era.finish().unwrap();
+        let after_finish = collector
+            .registration_heap_mut()
+            .memory_use_counts_snapshot()[cons_slot];
+        assert_eq!(after_finish - cons_before, CONS_BLOCK_SIZE as u64);
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// SHOULD-FIX 3 backstop row: if an owner reaches a stop with a detached run
+/// still open (`OwnerConsLease::open_run == true`), `collect_stopped` MUST
+/// refuse with `RendezvousError::Publication` without rewinding `carve_at`,
+/// sweeping live cells, or wedging the subsequent close and collection.
+pub(super) fn owner_cons_reserve_open_detached_run_refuses_collection_with_publication<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    use crate::tagged::gc::{CONS_BLOCK_SIZE, ClosedBook, MemoryUseCountSlot};
+
+    roots_era(&mut |era, _inputs| {
+        era.start_cons_storage().unwrap();
+        let mut owner = activate(era.register(1786, 0).unwrap(), era.heap_identity(), 1786);
+        let owner_key = owner.key();
+        owner.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        era.return_cons_storage(&stopped).unwrap();
+        let cons_slot = MemoryUseCountSlot::ConsCells.index();
+        let mut reserve = OwnerEraReserve::for_registration(owner_key);
+        let (cons_before, block_idx) = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            let before = heap.memory_use_counts_snapshot()[cons_slot];
+            reserve
+                .grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval::zero(),
+                    owner_key,
+                )
+                .unwrap();
+            let block_idx = reserve.first_leased_block_for_test();
+            (before, block_idx)
+        });
+
+        let mut region = OwnerAllocRegion::new();
+        reserve.carve_cons_detached(&mut region).unwrap();
+        let mut live_addrs = Vec::new();
+        for _ in 0..25 {
+            let addr = region.take_cons_cell().expect("detached cons cell");
+            reserve_tests::handed_cons(addr);
+            live_addrs.push(addr);
+        }
+        assert!(!region.is_closed());
+
+        // Collection while a detached run is still open MUST refuse with
+        // Publication and leave the block tail and lease table intact.
+        assert_eq!(
+            era.collect_stopped(&mut stopped, |keeper, guard, roots| {
+                world_roots(keeper, guard, roots)
+            }),
+            Err(RendezvousError::Publication),
+            "collection must refuse with Publication while any lease has open_run set"
+        );
+        assert!(reserve.holds_reserve());
+        assert!(!region.is_closed());
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            assert_eq!(
+                heap.cons_blocks[block_idx].next_index(),
+                CONS_BLOCK_SIZE,
+                "refused collection must not rewind an open detached block"
+            );
+            assert_eq!(
+                heap.memory_use_counts_snapshot()[cons_slot],
+                cons_before,
+                "refused collection must not fold pacing while run is still open"
+            );
+        });
+
+        // The still-open region remains valid (not wedged): hand out 5 more
+        // cells, close detached, verify ClosedBook, and collect cleanly.
+        for _ in 0..5 {
+            let addr = region
+                .take_cons_cell()
+                .expect("detached cons cell after refusal");
+            assert!(
+                !live_addrs.contains(&addr),
+                "refused collection must never cause cell double-use"
+            );
+            reserve_tests::handed_cons(addr);
+            live_addrs.push(addr);
+        }
+        let closed: ClosedBook = reserve.close_for_stop_detached(&mut region).unwrap();
+        assert_eq!(closed.verify(&owner, &reserve, &region), Ok(()));
+        assert!(region.is_closed());
+
+        era.collect_stopped(&mut stopped, |keeper, guard, roots| {
+            world_roots(keeper, guard, roots)
+        })
+        .expect("collection must succeed once detached run is closed");
+        assert!(!reserve.holds_reserve());
+
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            assert_eq!(
+                heap.memory_use_counts_snapshot()[cons_slot] - cons_before,
+                30,
+                "post-close collection must fold exact 30 handed cells once"
+            );
+        });
+
+        complete(stopped);
+        retire(owner);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// Multithreaded stop/grant/carve-detached/close/collect protocol row (run
+/// under ThreadSanitizer on treeroot): a worker thread carves and closes
+/// detached runs concurrently with keeper stop/grant/collect rounds.
+pub(super) fn owner_cons_reserve_detached_multithreaded_carve_stop_grant_protocol<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    use crate::tagged::gc::{ClosedBook, ClosedConsReserve, MemoryUseCountSlot};
+
+    const ROUNDS: usize = 2;
+    const RUN1_CELLS: usize = 50;
+    const RUN2_CELLS: usize = 30;
+    const PER_ROUND: usize = RUN1_CELLS + RUN2_CELLS;
+
+    roots_era(&mut |era, _inputs| {
+        era.start_cons_storage().unwrap();
+        let permit = era.register(1790, 0).unwrap();
+        let owner_key = permit.key();
+        let heap_id = era.heap_identity();
+        let cons_slot = MemoryUseCountSlot::ConsCells.index();
+
+        let (grant_tx, grant_rx) = mpsc::channel::<ClosedConsReserve>();
+        let (done_tx, done_rx) = mpsc::channel::<(usize, ClosedConsReserve)>();
+
+        // Grant round 0 before activating the worker mutator so the worker has
+        // its initial detached reserve immediately upon entering the loop.
+        let mut stopped0 = era.stop().unwrap();
+        era.return_cons_storage(&stopped0).unwrap();
+        let (cons_before, round0_grant) = with_stopped_legacy_heap(&era, &stopped0, |heap| {
+            let before = heap.memory_use_counts_snapshot()[cons_slot];
+            let mut book = OwnerEraReserve::for_registration(owner_key);
+            book.grant_at_stop_for_registration(
+                &stopped0,
+                heap,
+                true,
+                MeasuredInterval::zero(),
+                owner_key,
+            )
+            .unwrap();
+            (before, book.into_closed().unwrap())
+        });
+        stopped0.trace(|_, _| Ok(())).unwrap();
+        complete(stopped0);
+        grant_tx.send(round0_grant).unwrap();
+
+        thread::scope(|scope| {
+            let _abort = PoisonOnUnwind(era.registry());
+            scope.spawn(move || {
+                let mut owner = activate(permit, heap_id, 1790);
+                let mut region = OwnerAllocRegion::new();
+                for round in 0..ROUNDS {
+                    let closed_reserve = receive(&grant_rx);
+                    let mut reserve = closed_reserve.into_active();
+                    let mut handed = 0usize;
+
+                    // Carve run 1 detached concurrently on worker thread.
+                    reserve.carve_cons_detached(&mut region).unwrap();
+                    for _ in 0..RUN1_CELLS {
+                        let cell = region.take_cons_cell().expect("worker run1 cell");
+                        reserve_tests::handed_cons(cell);
+                        handed += 1;
+                    }
+                    let closed1: ClosedBook = reserve.close_for_stop_detached(&mut region).unwrap();
+                    assert_eq!(closed1.verify(&owner, &reserve, &region), Ok(()));
+
+                    // Carve run 2 detached; verify stale closed1 is rejected.
+                    reserve.carve_cons_detached(&mut region).unwrap();
+                    assert_eq!(
+                        closed1.verify(&owner, &reserve, &region),
+                        Err(ReserveError::StaleClosedBook)
+                    );
+                    for _ in 0..RUN2_CELLS {
+                        let cell = region.take_cons_cell().expect("worker run2 cell");
+                        reserve_tests::handed_cons(cell);
+                        handed += 1;
+                    }
+                    let closed2: ClosedBook = reserve.close_for_stop_detached(&mut region).unwrap();
+                    assert_eq!(closed2.verify(&owner, &reserve, &region), Ok(()));
+                    assert!(region.is_closed());
+                    assert_eq!(handed, PER_ROUND);
+
+                    let closed_reserve = reserve.into_closed().unwrap();
+                    done_tx.send((round, closed_reserve)).unwrap();
+
+                    // Park at keeper stop barrier, let keeper collect and fold pacing.
+                    let epoch = super::contended::retry(|| owner.wait_request());
+                    super::contended::retry(|| owner.acknowledge(epoch, &[]));
+                    super::contended::apply(owner.begin_restore_retry(false).unwrap());
+                }
+                retire(owner);
+            });
+
+            for round in 0..ROUNDS {
+                let (got_round, returned_book) = receive(&done_rx);
+                assert_eq!(got_round, round);
+
+                // Stop worker, collect (returning the lease + folding pending pacing).
+                let mut stopped = era.stop().unwrap();
+                era.collect_stopped(&mut stopped, |keeper, guard, roots| {
+                    world_roots(keeper, guard, roots)
+                })
+                .expect("keeper collect_stopped folds multithreaded detached pacing");
+                let mut active = returned_book.into_active();
+                assert!(!active.holds_reserve());
+                let next_grant = with_stopped_legacy_heap(&era, &stopped, |heap| {
+                    let expected = ((round + 1) * PER_ROUND) as u64;
+                    assert_eq!(
+                        heap.memory_use_counts_snapshot()[cons_slot] - cons_before,
+                        expected,
+                        "round {round} must fold exact detached cons cells"
+                    );
+                    active.return_unused_before_sweep(&stopped, heap).unwrap();
+                    if round + 1 < ROUNDS {
+                        let mut next_book = OwnerEraReserve::for_registration(owner_key);
+                        next_book
+                            .grant_at_stop_for_registration(
+                                &stopped,
+                                heap,
+                                true,
+                                MeasuredInterval::zero(),
+                                owner_key,
+                            )
+                            .unwrap();
+                        Some(next_book.into_closed().unwrap())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(grant) = next_grant {
+                    grant_tx.send(grant).unwrap();
+                }
+                complete(stopped);
+            }
+            drop(grant_tx);
+        });
+
+        let (mut collector, keeper) = era.finish().unwrap();
+        let after_finish = collector
+            .registration_heap_mut()
+            .memory_use_counts_snapshot()[cons_slot];
+        assert_eq!(after_finish - cons_before, (ROUNDS * PER_ROUND) as u64);
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// Cross-era forge regression (N1): `next_registration` starts at `2` in every
+/// registry, so an empty book minted for registration `2` in era `E1` MUST NOT
+/// verify against registration `2` in a later era `E2` (even when `E2`'s owner
+/// has `active_cons_book_id == 0`), and MUST NOT be granted under `E2`'s key.
+pub(super) fn owner_cons_reserve_cross_era_same_registration_empty_book_refuses_verify<K>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+) where
+    K: EraKeeper + std::fmt::Debug,
+{
+    let mut carried: Option<(OwnerEraReserve, std::num::NonZeroU64)> = None;
+    roots_era(&mut |era, _fixture| {
+        let owner_e1 = activate(era.register(1801, 0).unwrap(), era.heap_identity(), 1801);
+        let reg_e1 = owner_e1.key().registration();
+        let book_e1 = OwnerEraReserve::for_registration(owner_e1.key());
+        carried = Some((book_e1, reg_e1));
+        retire(owner_e1);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+    let (mut book_e1, reg_e1) = carried.expect("era 1 minted empty book");
+
+    roots_era(&mut |era, _fixture| {
+        let mut owner_e2 = activate(era.register(1801, 0).unwrap(), era.heap_identity(), 1801);
+        assert_eq!(
+            owner_e2.key().registration(),
+            reg_e1,
+            "second era reuses the same numeric registration ID"
+        );
+        assert_eq!(owner_e2.active_cons_book_id(), 0);
+
+        let mut region = OwnerAllocRegion::new();
+        let closed_e1 = book_e1
+            .close_for_stop_detached(&mut region)
+            .expect("empty E1 book closes with closed region");
+        assert_eq!(
+            closed_e1.verify(&owner_e2, &book_e1, &region),
+            Err(ReserveError::ForeignOwner),
+            "empty book from E1 must refuse verify against E2 owner with same numeric registration"
+        );
+
+        owner_e2.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            assert_eq!(
+                book_e1.grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval::zero(),
+                    owner_e2.key(),
+                ),
+                Err(ReserveError::ForeignOwner),
+                "empty book from E1 must refuse grant under E2 owner's MutatorKey"
+            );
+        });
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        let mut book_e2 = OwnerEraReserve::for_registration(owner_e2.key());
+        let closed_e2 = book_e2
+            .close_for_stop_detached(&mut region)
+            .expect("fresh E2 empty book closes cleanly");
+        assert_eq!(closed_e2.verify(&owner_e2, &book_e2, &region), Ok(()));
+
+        retire(owner_e2);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// Full-walk keeper return regression (N2): when `collect_stopped` returns all
+/// leased reserves via `return_leased_owner_cons_reserves()` without touching
+/// `&mut OwnerEraReserve`, a `ClosedBook` minted BEFORE that stop MUST fail
+/// verification with `ReserveError::StaleClosedBook` afterward (never passing
+/// with a stale non-empty refund), while a fresh post-stop close verifies `Ok`.
+pub(super) fn owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_closed_book<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    roots_era(&mut |era, _fixture| {
+        let mut owner = activate(era.register(1802, 0).unwrap(), era.heap_identity(), 1802);
+        let owner_key = owner.key();
+        let mut book = OwnerEraReserve::for_registration(owner_key);
+        let mut region = OwnerAllocRegion::new();
+
+        owner.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            book.grant_at_stop_for_registration(
+                &stopped,
+                heap,
+                true,
+                MeasuredInterval::zero(),
+                owner_key,
+            )
+            .unwrap();
+        });
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        book.carve_cons_detached(&mut region).unwrap();
+        for _ in 0..5 {
+            let cell = region.take_cons_cell().expect("carved cell");
+            reserve_tests::handed_cons(cell);
+        }
+        let closed_pre = book
+            .close_for_stop_detached(&mut region)
+            .expect("pre-stop detached close");
+        assert!(
+            matches!(
+                closed_pre.refund().cons,
+                crate::tagged::gc::ConsTailRefund::Rewind { cells, .. } if cells > 0
+            ),
+            "pre-stop ClosedBook carries non-empty refund: {:?}",
+            closed_pre.refund()
+        );
+        assert_eq!(closed_pre.verify(&owner, &book, &region), Ok(()));
+
+        // Keeper full-walk return during `collect_stopped` returns the lease
+        // without touching `&mut book`.
+        let mut stopped = era.stop().unwrap();
+        era.collect_stopped(&mut stopped, world_roots)
+            .expect("collect_stopped returns closed detached lease");
+        complete(stopped);
+
+        assert!(!book.holds_reserve());
+        assert_eq!(
+            closed_pre.verify(&owner, &book, &region),
+            Err(ReserveError::StaleClosedBook),
+            "pre-stop ClosedBook must be rejected as stale after keeper full-walk return"
+        );
+
+        let closed_post = book
+            .close_for_stop_detached(&mut region)
+            .expect("fresh post-stop close detaches returned lease");
+        assert_eq!(
+            closed_post.refund().cons,
+            crate::tagged::gc::ConsTailRefund::None
+        );
+        assert_eq!(
+            closed_pre.verify(&owner, &book, &region),
+            Err(ReserveError::StaleClosedBook)
+        );
+        assert_eq!(closed_post.verify(&owner, &book, &region), Ok(()));
+
+        retire(owner);
         let (collector, keeper) = era.finish().unwrap();
         drop(collector);
         drop(keeper);

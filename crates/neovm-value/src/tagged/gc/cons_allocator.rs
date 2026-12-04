@@ -18,7 +18,7 @@ use super::young_registry::{
 };
 use super::*;
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use typed_index_collections::TiVec;
 
@@ -161,6 +161,19 @@ impl ConsAllocatorOwner {
             .as_deref_mut()
             .expect("allocator owner is initialized");
         std::mem::take(&mut allocator.owner_cons_leases)
+    }
+
+    /// True if any leased owner cons book still has an open carved run.
+    ///
+    /// Collection refuses before rewinding or sweeping any lease while this is
+    /// true, preventing a missed close point from rewinding an active region
+    /// and handing out live cells twice.
+    pub(super) fn any_owner_cons_lease_open_run(&self) -> bool {
+        let allocator = self.0.as_deref().expect("allocator owner is initialized");
+        allocator
+            .owner_cons_leases
+            .iter()
+            .any(|lease| lease.open_run.load(Ordering::Acquire))
     }
 
     /// Make [`ConsAllocator::is_poisoned`] stick.
@@ -1282,8 +1295,21 @@ pub(super) struct OwnerConsLease {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) registration: Option<std::num::NonZeroU64>,
     /// Set while the owning book holds an open carved run (`open_cons.is_some()`).
-    /// Cleared after `close_for_stop` refunds the unhanded tail into `carve_at`.
+    /// Cleared after `close_for_stop` or `close_for_stop_detached` refunds the
+    /// unhanded tail into `carve_at`.
     pub(super) open_run: AtomicBool,
+    /// Set once the lease's blocks have been taken and returned on ANY return
+    /// path (`return_unused_before_sweep`, `return_leased_owner_cons_reserves`,
+    /// or `reclaim_owner_cons_registration`) so pre-stop [`ClosedBook`] proofs
+    /// fail with `ReserveError::StaleClosedBook` even when the keeper's full
+    /// stop walk reclaimed the lease without holding `&mut OwnerEraReserve`.
+    pub(super) returned: AtomicBool,
+    /// Cons cells handed out by detached carves/closes (`carve_cons_detached` +
+    /// `close_for_stop_detached`) whose pacing charge has not yet been folded
+    /// into `TaggedHeap`. Drained exactly once under `AllStopped` when the
+    /// lease is returned (`return_unused_before_sweep`,
+    /// `return_leased_owner_cons_reserves`, or `reclaim_owner_cons_registration`).
+    pub(super) pending_pacing_conses: AtomicUsize,
     /// `Mutex` so the closed book stays `Sync`. The stop protocol is the real
     /// exclusion: the keeper runs only while the owner is stopped.
     pub(super) blocks: Mutex<Vec<OwnerConsRange>>,
