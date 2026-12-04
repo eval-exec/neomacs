@@ -573,10 +573,14 @@ fn font_get_glyphs_routes_the_opened_identity_and_selected_character_batch() {
 #[test]
 fn font_get_glyphs_rejects_invalid_current_buffer_region_before_host_metrics() {
     let (mut ev, state) = hosted();
+    // This display-only runtime deliberately refuses the core current-buffer
+    // subr. Bind the fixture's canonical buffer object without that dependency.
+    let buffer = ev.edit.buffers.current_buffer_id().expect("fixture buffer");
+    ev.set_variable("glyph-route-buffer", Value::make_buffer(buffer));
     let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
                    (condition-case err (font-get-glyphs font 0 1)
                      (args-out-of-range
-                      (list (car err) (eq (nth 1 err) (current-buffer))
+                      (list (car err) (eq (nth 1 err) glyph-route-buffer)
                             (nth 2 err) (nth 3 err)))))"#;
     let expected = "(args-out-of-range t 0 1)";
     assert_eq!(eval(&mut ev, form), expected, "local registered primitive");
@@ -590,6 +594,7 @@ fn font_get_glyphs_rejects_invalid_current_buffer_region_before_host_metrics() {
 #[test]
 fn font_get_glyphs_checks_both_array_endpoint_types_before_bounds() {
     let (mut ev, state) = hosted();
+    // The literal is 2^100; constructing it must not call the absent core expt.
     let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
                    (list
                     (mapcar (lambda (object)
@@ -599,7 +604,7 @@ fn font_get_glyphs_checks_both_array_endpoint_types_before_bounds() {
                                (condition-case err (font-get-glyphs font 'first 'bad object)
                                  (error err))))
                             (list "x" [?x]))
-                    (let ((big (expt 2 100)))
+                    (let ((big 1267650600228229401496703205376))
                       (condition-case err (font-get-glyphs font big nil "x")
                         (wrong-type-argument
                          (list (car err) (nth 1 err) (eq (nth 2 err) big)))))
