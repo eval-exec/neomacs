@@ -103,6 +103,75 @@ fn positioned_coding_metadata_cache_never_bypasses_disabled_symbol_checks() {
 }
 
 #[test]
+fn positioned_nil_coding_queries_are_independent_of_raw_nil_cache_order() {
+    let mut ctx = crate::test_utils::new_context();
+    let positioned_nil = positioned(&mut ctx, "nil");
+    let mut changed = Vec::new();
+    let coding_error = |result: EvalResult| match result {
+        Err(error) => match error.into_kind() {
+            FlowKind::Signal(signal) => {
+                signal.symbol_name() == "coding-system-error" && signal.data == vec![positioned_nil]
+            }
+            _ => false,
+        },
+        Ok(_) => false,
+    };
+    for (name, operation) in [
+        (
+            "base",
+            builtin_coding_system_base
+                as fn(&CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult,
+        ),
+        ("plist", builtin_coding_system_plist),
+        ("type", builtin_coding_system_type),
+    ] {
+        assert!(
+            coding_error(operation(
+                ctx.coding_systems(),
+                vec![positioned_nil],
+                SymbolMode::Positioned
+            )),
+            "the uncached positioned-NIL query must preserve its actual operand: {name}"
+        );
+        operation(
+            ctx.coding_systems(),
+            vec![Value::NIL],
+            SymbolMode::Positioned,
+        )
+        .expect("raw NIL has its operation-specific query rule");
+        if !coding_error(operation(
+            ctx.coding_systems(),
+            vec![positioned_nil],
+            SymbolMode::Positioned,
+        )) {
+            changed.push(name);
+        }
+    }
+    let before = builtin_coding_system_eol_type(
+        ctx.coding_systems(),
+        &[positioned_nil],
+        SymbolMode::Positioned,
+    )
+    .expect("uncached positioned-NIL EOL query");
+    assert!(before.is_nil());
+    builtin_coding_system_eol_type(ctx.coding_systems(), &[Value::NIL], SymbolMode::Positioned)
+        .expect("raw NIL EOL query");
+    let after = builtin_coding_system_eol_type(
+        ctx.coding_systems(),
+        &[positioned_nil],
+        SymbolMode::Positioned,
+    )
+    .expect("cached positioned-NIL EOL query");
+    if before != after {
+        changed.push("eol");
+    }
+    assert!(
+        changed.is_empty(),
+        "raw NIL cache entries changed positioned-NIL queries: {changed:?}"
+    );
+}
+
+#[test]
 fn positioned_coding_property_keys_and_hook_values_honor_mode() {
     let mut ctx = crate::test_utils::new_context();
     let coding = positioned(&mut ctx, "utf-8-unix");

@@ -2740,6 +2740,18 @@ fn coding_symbol_id(value: Value, mode: SymbolMode) -> Result<SymId, Flow> {
         )
     })
 }
+
+/// Raw NIL queries of these attributes read the current no-conversion spec.
+/// Positioned NIL remains its actual symbol identity; base has a separate
+/// constant-NIL policy and deliberately does not use this cache key helper.
+fn coding_metadata_cache_key(value: Value, mode: SymbolMode) -> Option<SymId> {
+    if value.is_nil() {
+        Some(intern("no-conversion"))
+    } else {
+        value.as_symbol_id(mode)
+    }
+}
+
 fn checked_metadata<'a>(
     mgr: &'a CodingSystemManager,
     value: Value,
@@ -3296,7 +3308,9 @@ pub fn builtin_coding_system_plist(
 ) -> EvalResult {
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
-    let key = args.first().and_then(|value| value.as_symbol_id(mode));
+    let key = args
+        .first()
+        .and_then(|value| coding_metadata_cache_key(*value, mode));
     if let Some(key) = key
         && let Some(value) = mgr.lookup_cache.borrow().plist.get(&key)
     {
@@ -3600,7 +3614,12 @@ pub fn builtin_coding_system_base(
 ) -> EvalResult {
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
-    let key = args.first().and_then(|value| value.as_symbol_id(mode));
+    // Raw NIL returns the constant no-conversion name, whereas positioned
+    // NIL is an actual symbol query. Never merge those two policies.
+    let key = args
+        .first()
+        .filter(|value| !value.is_nil())
+        .and_then(|value| value.as_symbol_id(mode));
     if let Some(key) = key
         && let Some(value) = mgr.lookup_cache.borrow().base.get(&key)
     {
@@ -3636,7 +3655,9 @@ pub fn builtin_coding_system_eol_type(
 ) -> EvalResult {
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
-    let key = args.first().and_then(|value| value.as_symbol_id(mode));
+    let key = args
+        .first()
+        .and_then(|value| coding_metadata_cache_key(*value, mode));
     if let Some(key) = key
         && let Some(value) = mgr.lookup_cache.borrow().eol_type.get(&key)
     {
@@ -3840,7 +3861,9 @@ pub(crate) fn builtin_coding_system_type(
 ) -> EvalResult {
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
-    let key = args.first().and_then(|value| value.as_symbol_id(mode));
+    let key = args
+        .first()
+        .and_then(|value| coding_metadata_cache_key(*value, mode));
     if let Some(key) = key
         && let Some(value) = mgr.lookup_cache.borrow().coding_type.get(&key)
     {
