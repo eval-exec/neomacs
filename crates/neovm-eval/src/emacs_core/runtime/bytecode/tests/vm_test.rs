@@ -5355,7 +5355,10 @@ fn vm_base64_json_ccl_and_runtime_clusters_use_direct_dispatch() {
                  ;; GNU's lisp/t-mouse.el:49 uses fboundp as the build test.
                  (null (fboundp 'gpm-mouse-start))
                  (null (fboundp 'gpm-mouse-stop))
-                 (null (handle-save-session nil))
+                 ;; GNU defines `handle-save-session' in src/xsmfns.c (XSM-only,
+                 ;; `canonical_subr_names.tsv` class `x11-only`) and excludes it
+                 ;; on NS/macOS and W32 builds.
+                 HANDLE-SAVE-SESSION-PROBE
                  (null (internal--track-mouse (lambda () nil)))
                  (stringp (internal-complete-buffer "" nil nil))
                  (equal (internal-describe-syntax-value 7) 7)
@@ -5367,6 +5370,14 @@ fn vm_base64_json_ccl_and_runtime_clusters_use_direct_dispatch() {
                 .replace(
                     "DBUS-BUILT",
                     if cfg!(neomacs_have_dbus) { "t" } else { "nil" }
+                )
+                .replace(
+                    "HANDLE-SAVE-SESSION-PROBE",
+                    if cfg!(any(target_os = "macos", target_os = "windows")) {
+                        "(null (fboundp 'handle-save-session))"
+                    } else {
+                        "(null (handle-save-session nil))"
+                    }
                 )
         ),
         r#"OK (t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t)"#

@@ -678,6 +678,10 @@ mod emacs_core_runtime_eval_tests_hub_retained_leaf_test_rs;
 #[path = "emacs_core/lisp/native/builtins/file_notify/tests/native_runtime_class_b_test.rs"]
 mod emacs_core_lisp_native_builtins_file_notify_tests_native_runtime_class_b_test_rs;
 
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+#[path = "emacs_core/lisp/native/builtins/file_notify/tests/native_runtime_test.rs"]
+mod emacs_core_lisp_native_builtins_file_notify_tests_native_runtime_test_rs;
+
 #[cfg(test)]
 #[path = "emacs_core/lisp/native/builtins/tests/gc_tls_window_configuration_class_b_test.rs"]
 mod emacs_core_lisp_native_builtins_tests_gc_tls_window_configuration_class_b_test_rs;
