@@ -340,10 +340,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     Self::Text | Self::Replacement(_) => 1,
                 }
             }
-
-            fn is_insertion(&self) -> bool {
-                matches!(self, Self::OverlayStrings(_))
-            }
         }
         struct RoutedRowPart<'plan> {
             start: CharPos0,
@@ -421,20 +417,50 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         let initial_next_check = *self.face_scan.next_check_mut();
         for (index, part) in parts.into_iter().enumerate() {
             let (seg_start, seg_end) = (&part.start, &part.end);
-            let (active, next_check) = if index == 0 {
-                (active_face_state.clone(), initial_next_check)
-            } else if part.kind.is_insertion() {
-                // An insertion resolves its OWN base face per string (GNU
-                // face_for_overlay_string ignores the surrounding run), so
-                // resolving a segment face here would mint an id nothing
-                // uses. Carry the previous part's face through instead — the
-                // box-face check below still sees the row's real faces.
+            let (active, next_check) = if let RoutedRowPartKind::OverlayStrings(anchor) = part.kind
+            {
+                // An overlay insertion resolves its OWN base face per string
+                // (GNU `face_for_overlay_string` ignores the overlay's own
+                // `face` and inherits the underlying buffer/lower-overlay
+                // face). That base face can be boxed even when the overlay's
+                // `face` clears `:box` on the surrounding buffer text, so the
+                // carried buffer-segment face check below is not sufficient.
+                // Keep every boxed overlay string on the canonical
+                // affine-topology path (`DisplayStringBoxBoundaries::known(false, false)`
+                // on the fast route cannot compute GNU start/end-of-box-run).
+                for entry in anchor.strings() {
+                    let kind = if entry.after_string_p {
+                        crate::display_origin::OverlayStringKind::After
+                    } else {
+                        crate::display_origin::OverlayStringKind::Before
+                    };
+                    let origin = crate::display_origin::DisplayOrigin::OverlayString {
+                        overlay_id: entry.overlay_id,
+                        anchor_charpos: *seg_start,
+                        kind,
+                    };
+                    let base_face = face_resolution_context.resolve_display_string_base_face(
+                        origin,
+                        origin.default_base_face_policy(),
+                        None,
+                        crate::display_source_resolver::DisplayDefaultFaceInstallPolicy::ReuseInstalledDefaultFace,
+                        self.face_ids,
+                    );
+                    if base_face.face().box_type != 0 {
+                        note_route_refusal(RouteRefusal::ProbeBoxFace);
+                        self.source_render
+                            .rewind_face_cache_speculation(face_cache_mark);
+                        return PlainRowRouteOutcome::NotRouted;
+                    }
+                }
                 (
                     carried_active
                         .clone()
                         .unwrap_or_else(|| active_face_state.clone()),
                     initial_next_check,
                 )
+            } else if index == 0 {
+                (active_face_state.clone(), initial_next_check)
             } else {
                 let (_, mut resolved, next_check) = face_resolution_context
                     .resolve_routed_position_face_with_next_check(self.face_ids, *seg_start);

@@ -26716,6 +26716,8 @@ fn plain_route_layout_engages_overlay_string_acquisition() {
 fn boxed_overlay_string_base_refuses_the_box_free_plain_route() {
     let before = crate::buffer_source::row_route::ROUTED_OVERLAY_STRING_ROW_COUNT
         .load(std::sync::atomic::Ordering::Relaxed);
+    let box_refusals_before = crate::buffer_source::row_route::ROUTE_PROBE_BOX_REFUSAL_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
     let (_eval, _buf_id, _frame_id, rows, _char_width, _char_height) =
         layout_main_text_rows_with("hello world\n", |eval, buf_id| {
             eval.buffer_manager_mut().set_current(buf_id);
@@ -26746,9 +26748,61 @@ fn boxed_overlay_string_base_refuses_the_box_free_plain_route() {
     );
     let after = crate::buffer_source::row_route::ROUTED_OVERLAY_STRING_ROW_COUNT
         .load(std::sync::atomic::Ordering::Relaxed);
+    let box_refusals_after = crate::buffer_source::row_route::ROUTE_PROBE_BOX_REFUSAL_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(
         after, before,
         "a boxed insertion must stay on the canonical affine-topology path"
+    );
+    assert!(
+        box_refusals_after > box_refusals_before,
+        "refusal must come from ProbeBoxFace (before={box_refusals_before}, after={box_refusals_after})"
+    );
+}
+
+#[test]
+fn boxed_overlay_string_base_refuses_plain_route_with_non_default_unboxed_overlay_face() {
+    // Unlike `(:box nil)` alone (which resolves back to the default face and
+    // historically triggered debug-only `ProbeFaceDiverges` on the following
+    // text segment), adding `:foreground "blue"` makes the overlay's merged
+    // buffer face non-default, so only an explicit overlay-string base-face
+    // box check refuses this row in both debug and `--release` builds.
+    let before = crate::buffer_source::row_route::ROUTED_OVERLAY_STRING_ROW_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let box_refusals_before = crate::buffer_source::row_route::ROUTE_PROBE_BOX_REFUSAL_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let (_eval, _buf_id, _frame_id, rows, _char_width, _char_height) =
+        layout_main_text_rows_with("hello world\n", |eval, buf_id| {
+            eval.buffer_manager_mut().set_current(buf_id);
+            eval.eval_str(
+                "(progn
+                   (put-text-property 4 9 'face '(:box (:line-width 1 :color \"red\")))
+                   (let ((ov (make-overlay 4 9)))
+                     (overlay-put ov 'face '(:box nil :foreground \"blue\"))
+                     (overlay-put ov 'before-string \"[\")))",
+            )
+            .expect("boxed underlying face with non-default unboxed overlay text");
+        });
+    let inserted = rows[0].glyphs[GlyphArea::Text.index()]
+        .iter()
+        .find(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: '[' }))
+        .expect("overlay before-string glyph");
+    assert_eq!(
+        inserted.box_vertical_edges,
+        neomacs_display_protocol::face::BoxVerticalEdges::Both,
+        "the boxed insertion is bounded by the effective unboxed overlay text"
+    );
+    let after = crate::buffer_source::row_route::ROUTED_OVERLAY_STRING_ROW_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let box_refusals_after = crate::buffer_source::row_route::ROUTE_PROBE_BOX_REFUSAL_COUNT
+        .load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        after, before,
+        "a boxed insertion must stay on the canonical affine-topology path"
+    );
+    assert!(
+        box_refusals_after > box_refusals_before,
+        "refusal must come from ProbeBoxFace (before={box_refusals_before}, after={box_refusals_after})"
     );
 }
 
