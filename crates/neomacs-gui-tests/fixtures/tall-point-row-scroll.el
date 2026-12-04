@@ -56,6 +56,51 @@
              ci-h
              ci-a))))
 
+(defun neo-tpr-settle-native-setup (tall-row)
+  "Drain setup exposures before the cursor-motion or edit stimulus.
+Frame geometry uses native round trips on GNU X11.  Redisplay between those
+queries handles pending setup Expose events while the origin is unchanged;
+such an event during the stimulus can instead force a second scrolling pass.
+Require two consecutive current observations, without examining any result
+of the later stimulus.  Missing geometry or origin changes fail closed."
+  (let* ((window (selected-window))
+         (buffer (current-buffer))
+         (origin (list (point) (window-start) (window-hscroll) (window-vscroll)))
+         (deadline (+ (float-time) 2))
+         (attempts 0) previous state settled)
+    (while (not settled)
+      (when (or (>= attempts 64) (>= (float-time) deadline))
+        (error "Native setup did not settle: attempts=%S origin=%S state=%S"
+               attempts origin state))
+      (unless (and (eq window (selected-window))
+                   (eq buffer (current-buffer))
+                   (eq buffer (window-buffer window))
+                   (equal origin (list (point) (window-start window)
+                                       (window-hscroll window) (window-vscroll window))))
+        (error "Native setup origin changed before observation: %S" origin))
+      (let ((before (frame-geometry (window-frame window))))
+        (redisplay t)
+        (let* ((after (frame-geometry (window-frame window)))
+               (first (window-line-height 0 window))
+               (tall (window-line-height tall-row window))
+               (current (and before after (equal before after)
+                             first tall (= (nth 1 first) 0)
+                             (= (nth 1 tall) tall-row))))
+          (setq attempts (1+ attempts)
+                state (list after (window-inside-pixel-edges window)
+                            (window-body-height window t) first tall))
+          (unless (and (eq window (selected-window))
+                       (eq buffer (current-buffer))
+                       (eq buffer (window-buffer window))
+                       (equal origin (list (point) (window-start window)
+                                           (window-hscroll window) (window-vscroll window))))
+            (error "Native setup origin changed after observation: %S" origin))
+          (when (>= (float-time) deadline)
+            (error "Native setup deadline expired: attempts=%S state=%S" attempts state))
+          (setq settled (and current (equal state previous))
+                previous (and current state)))))
+    state))
+
 (defun neo-tpr-setup (label sc ss tall-line tall-scale win-lines
                             &optional margin hdr-line)
   "Create a split window of WIN-LINES with a tall row at TALL-LINE."
@@ -78,7 +123,8 @@
           (insert (format "line %02d\n" ln)))))
     (goto-char (point-min))
     (set-window-start (selected-window) (point-min))
-    (redisplay t)))
+    (redisplay t)
+    (neo-tpr-settle-native-setup (1- tall-line))))
 
 (defun neo-tpr-move-onto (label sc ss tall-line tall-scale win-lines
                                 &optional margin)
