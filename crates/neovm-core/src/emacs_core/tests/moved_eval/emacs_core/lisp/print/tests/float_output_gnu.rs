@@ -54,8 +54,10 @@ fn general_float_rounding_preserves_exponent() {
     let mut context = crate::test_utils::new_context();
     let rows = context.eval_str(&format!("(quote {expected})")).unwrap();
     let rows = neovm_value::value::list_to_vec(&rows).unwrap();
+    // Preserve the deliberate rounded decimal fixture value.
+    let decimal = "3.14159".parse::<f64>().expect("decimal fixture");
     let values = [
-        3.14159, 100.0, 0.0001234, 1e100, 100000.0, 5e-324, 0.0001, 1e10, 12345.0, 15.0, 0.1, 1e9,
+        decimal, 100.0, 0.0001234, 1e100, 100000.0, 5e-324, 0.0001, 1e10, 12345.0, 15.0, 0.1, 1e9,
         1e21, -0.0, -0.00001, 9.9995,
     ];
     for (row_index, row) in rows.into_iter().enumerate() {

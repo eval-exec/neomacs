@@ -2546,7 +2546,7 @@ fn buffer_manager_view_surface_and_escape_ratchet() {
 
     let actual_calls = scanner.escape_call_sites.len();
     assert!(
-        actual_calls <= MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS,
+        actual_calls == MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS,
         "{ALLOWED_ELEMENT_ESCAPE} production call count increased: found {actual_calls} > budget {MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS}.\nSites:\n{}",
         scanner
             .escape_call_sites

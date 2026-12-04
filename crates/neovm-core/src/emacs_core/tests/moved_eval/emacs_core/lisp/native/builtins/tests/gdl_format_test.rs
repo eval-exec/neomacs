@@ -131,7 +131,7 @@ fn gdl_decimal_float() {
 fn gdl_zero_string_precision() {
     assert_gnu(
         "gdl_zero_string_precision",
-        r#"(list (format "%.0s|" "​") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "​" 'face 'bold)) (format "%.1s|" "​a") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "​" 'face 'bold))))"#,
+        r#"(list (format "%.0s|" "\u200B") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "\u200B" 'face 'bold)) (format "%.1s|" "\u200Ba") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "\u200B" 'face 'bold))))"#,
         include_str!("gdl_format/gdl_zero_string_precision.expect"),
     );
 }

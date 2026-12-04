@@ -14416,7 +14416,7 @@ fn make_serial_process_open_failures_beat_everything_downstream() {
     let directory = tempfile::tempdir().expect("denied serial fixture directory");
     let denied = directory.path().join("denied-port");
     std::fs::write(&denied, b"").expect("create denied serial fixture");
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0))
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o0))
         .expect("deny access to serial fixture");
     let denied_error = std::fs::OpenOptions::new()
         .read(true)
