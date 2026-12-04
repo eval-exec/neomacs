@@ -7002,11 +7002,13 @@ impl<'a> Vm<'a> {
                                             // nothing observes the first run.
                                             self.ctx.depth += 1;
                                             publish_phase!();
-                                            let outcome = callee.dispatch_parts().1.map(|function| {
+                                            let (_sym, function, _min, max_args) =
+                                                callee.dispatch_parts();
+                                            let outcome = function.map(|function| {
                                                 /* SAFETY: bc_buf[args_start..args_start + n] is the staged span this call passes on. */
                                                 unsafe {
                                                     Self::dispatch_builtin_subr_from_stack_args_unchecked(
-                                                        self.ctx, function, args_start, n,
+                                                        self.ctx, function, max_args, args_start, n,
                                                     )
                                                 }
                                             });
@@ -9367,14 +9369,15 @@ impl<'a> Vm<'a> {
     /// * the arity signal (`wrong-number-of-arguments`) is checked against
     ///   that fresh entry INSIDE the backtrace frame, with the subr object as
     ///   payload (resolved subr-object parity);
-    /// * dispatch through the stack-args dispatcher (A0..A8 nil-padding;
-    ///   `Many`/`ManySlice` get the exact-length args, so even an in-place
-    ///   rewrite to a variadic entry stays correct);
+    /// * dispatch through the stack-args dispatcher using the frozen
+    ///   physical finite width (including legacy vector/slice entries); genuine
+    ///   MANY entries keep the exact supplied prefix. The frame above keeps
+    ///   original `nargs` in either case;
     /// * the debugger dispatch (`dispatch_signal_result_if_needed`) + frame
     ///   pop with result.
     ///
     /// NOT replicated here: the `+`/`logand`/`logior`/
-    /// `logxor` fixnum fast-value paths (all `Many`, never speculated — and
+    /// `logxor` fixnum fast-value paths (genuine MANY slices, never speculated — and
     /// they are pure result-equal shortcuts anyway).
     #[cfg(feature = "jit")]
     #[doc(hidden)]
@@ -9460,7 +9463,7 @@ impl<'a> Vm<'a> {
                 match entry.function {
                     Some(function) => /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe {
                         Vm::dispatch_builtin_subr_from_stack_args_unchecked(
-                            vm.ctx, function, args_start, nargs,
+                            vm.ctx, function, entry.max_args, args_start, nargs,
                         )
                     },
                     None => Err(signal(LispCondition::VoidFunction, vec![func_val])),
@@ -10542,6 +10545,7 @@ impl<'a> Vm<'a> {
             // all registered as slice builtins; skip the four symbol compares for
             // every fixed-arity call.
             if matches!(function, Some(SubrFn::ManySlice(_)))
+                && crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args).is_none()
                 && let Some(value) =
                     /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                     unsafe {
@@ -10564,7 +10568,7 @@ impl<'a> Vm<'a> {
                 /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                 unsafe {
                     Self::dispatch_builtin_subr_from_stack_args_unchecked(
-                        ctx, function, args_start, nargs,
+                        ctx, function, max_args, args_start, nargs,
                     )
                 },
                 None => Err(signal(
@@ -10738,13 +10742,20 @@ impl<'a> Vm<'a> {
     pub fn call_builtin_subr_on_context(
         ctx: &mut crate::emacs_core::eval::Context,
         func: SubrFn,
+        max_args: Option<u16>,
         args: &[Value],
     ) -> EvalResult {
         let start = ctx.bc_buf.len();
         ctx.bc_buf.extend_from_slice(args);
         // SAFETY: `bc_buf[start..start + args.len()]` is the span just staged.
         let result = unsafe {
-            Self::dispatch_builtin_subr_from_stack_args_unchecked(ctx, func, start, args.len())
+            Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                ctx,
+                func,
+                max_args,
+                start,
+                args.len(),
+            )
         };
         ctx.bc_buf.truncate(start);
         result
@@ -10776,6 +10787,7 @@ impl<'a> Vm<'a> {
             )));
         }
         if matches!(function, Some(SubrFn::ManySlice(_)))
+            && crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args).is_none()
             && let Some(value) =
                 /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                 unsafe {
@@ -10795,7 +10807,7 @@ impl<'a> Vm<'a> {
         Some(
             match /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe {
                 Self::dispatch_builtin_subr_from_stack_args_unchecked(
-                    ctx, function, args_start, nargs,
+                    ctx, function, max_args, args_start, nargs,
                 )
             } {
                 Ok(value) => Ok(value),
@@ -10988,9 +11000,12 @@ impl<'a> Vm<'a> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
+    // `max_args` and `func` are read from the same resolved registration;
+    // a callback must never recover the width by looking up a mutable name.
     pub unsafe fn dispatch_builtin_subr_from_stack_args_unchecked(
         ctx: &mut crate::emacs_core::eval::Context,
         func: SubrFn,
+        max_args: Option<u16>,
         args_start: usize,
         nargs: usize,
     ) -> EvalResult {
@@ -11068,15 +11083,31 @@ impl<'a> Vm<'a> {
                 func(ctx, arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7)
             }
             SubrFn::Many(func) => {
-                let args = args[args_start..args_start + nargs].to_vec();
+                let args = crate::emacs_core::eval::subr_abi::padded_fixed_subr_args(
+                    &args[args_start..args_start + nargs],
+                    max_args,
+                );
                 func(ctx, args)
             }
             SubrFn::ManyNoContext(func) => {
-                let args = args[args_start..args_start + nargs].to_vec();
+                let args = crate::emacs_core::eval::subr_abi::padded_fixed_subr_args(
+                    &args[args_start..args_start + nargs],
+                    max_args,
+                );
                 func(args)
             }
             SubrFn::ManySlice(func) => {
-                Self::call_many_slice_subr_from_stack_args(ctx, func, args_start, nargs)
+                if let Some(width) = crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args)
+                    && nargs < width
+                {
+                    // Only NIL is added: every non-NIL value stays rooted in
+                    // the caller's original bc_buf span across nested Lisp.
+                    let mut padded = [Value::NIL; 8];
+                    padded[..nargs].copy_from_slice(&args[args_start..args_start + nargs]);
+                    func(ctx, &padded[..width])
+                } else {
+                    Self::call_many_slice_subr_from_stack_args(ctx, func, args_start, nargs)
+                }
             }
         }
     }
@@ -11714,8 +11745,8 @@ impl<'a> Vm<'a> {
         args_start: usize,
         nargs: usize,
     ) -> EvalResult {
-        if let Some(function) = Self::inline_builtin_function(sym) {
-            return /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe { self.call_inline_builtin(function, args_start, nargs) };
+        if let Some((function, max_args)) = Self::inline_builtin_function(sym) {
+            return /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe { self.call_inline_builtin(function, max_args, args_start, nargs) };
         }
         let args: LispArgVec = self.ctx.bc_buf[args_start..args_start + nargs]
             .iter()
@@ -11751,8 +11782,8 @@ impl<'a> Vm<'a> {
         // deliberately does not fire when bytecode calls `(point)` via Bpoint;
         // routing these through the function cell would make neomacs MORE
         // advisable than GNU, breaking parity.
-        if let Some(function) = Self::inline_builtin_function(sym) {
-            return /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe { self.call_inline_builtin(function, args_start, nargs) };
+        if let Some((function, max_args)) = Self::inline_builtin_function(sym) {
+            return /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe { self.call_inline_builtin(function, max_args, args_start, nargs) };
         }
         /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
         unsafe { self.dispatch_vm_builtin_by_id_from_stack(func, sym, args_start, nargs) }
@@ -11765,8 +11796,9 @@ impl<'a> Vm<'a> {
     /// path of [`Self::dispatch_vm_builtin_by_id_from_stack`].
     #[inline]
     #[doc(hidden)]
-    pub fn inline_builtin_function(sym: SymId) -> Option<SubrFn> {
-        crate::emacs_core::eval::inline_subr_function(sym)
+    pub fn inline_builtin_function(sym: SymId) -> Option<(SubrFn, Option<u16>)> {
+        let inline = crate::emacs_core::eval::inline_subr(sym);
+        inline.function.map(|function| (function, inline.max_args))
     }
 
     /// Called only for an admitted cons when this driver's mutator observes
@@ -11881,6 +11913,7 @@ impl<'a> Vm<'a> {
     pub unsafe fn call_inline_builtin_from_stack(
         ctx: &mut crate::emacs_core::eval::Context,
         function: SubrFn,
+        max_args: Option<u16>,
         args_start: usize,
         nargs: usize,
     ) -> EvalResult {
@@ -11888,7 +11921,7 @@ impl<'a> Vm<'a> {
         INLINE_BUILTIN_DIRECT_COUNT.with(|count| count.set(count.get() + 1));
         // Value first (see `dispatch_builtin_subr_from_stack_args_unchecked`).
         match /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */ unsafe {
-            Self::dispatch_builtin_subr_from_stack_args_unchecked(ctx, function, args_start, nargs)
+            Self::dispatch_builtin_subr_from_stack_args_unchecked(ctx, function, max_args, args_start, nargs)
         } {
             Ok(value) => Ok(value),
             Err(flow) => ctx.dispatch_signal_flow_cold(flow),
@@ -11903,11 +11936,14 @@ impl<'a> Vm<'a> {
     pub unsafe fn call_inline_builtin(
         &mut self,
         function: SubrFn,
+        max_args: Option<u16>,
         args_start: usize,
         nargs: usize,
     ) -> EvalResult {
         /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
-        unsafe { Self::call_inline_builtin_from_stack(self.ctx, function, args_start, nargs) }
+        unsafe {
+            Self::call_inline_builtin_from_stack(self.ctx, function, max_args, args_start, nargs)
+        }
     }
 
     #[doc(hidden)]
@@ -12524,7 +12560,11 @@ impl crate::emacs_core::eval::Context {
                 /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
                 unsafe {
                     Vm::dispatch_builtin_subr_from_stack_args_unchecked(
-                        self, function, args_start, nargs,
+                        self,
+                        function,
+                        entry.max_args,
+                        args_start,
+                        nargs,
                     )
                 },
                 None => Err(signal(LispCondition::VoidFunction, vec![func_val])),
@@ -12574,3 +12614,7 @@ pub(crate) mod owner_arm_tickets_for_test {
     pub(crate) static DEPTH: AtomicU64 = AtomicU64::new(0);
     pub(crate) static BUDGET: AtomicU64 = AtomicU64::new(0);
 }
+
+#[cfg(test)]
+#[path = "tests/fixed_physical_width_test.rs"]
+mod fixed_physical_width_tests;

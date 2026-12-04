@@ -164,6 +164,28 @@ fn measurement_boundary_returns_its_coherent_baseline_snapshot() {
 }
 
 #[test]
+fn diagnostics_nil_and_omission_keep_the_same_global_snapshot() {
+    crate::test_utils::init_test_tracing();
+    let (mut ctx, _) = video_context();
+
+    // NIL selects the global snapshot, including sessions and shared pools.
+    // Exercise the public subr through each non-bytecompiled dispatch route.
+    let result = eval(
+        &mut ctx,
+        r#"(let ((global (neomacs-video-diagnostics)))
+             (and (= 1 (length (plist-get global :sessions)))
+                  (= 1 (length (plist-get global :surface-pools)))
+                  (equal global (neomacs-video-diagnostics nil))
+                  (equal global (funcall #'neomacs-video-diagnostics))
+                  (equal global (funcall #'neomacs-video-diagnostics nil))
+                  (equal global (apply #'neomacs-video-diagnostics nil))
+                  (equal global (apply #'neomacs-video-diagnostics '(nil)))))"#,
+    );
+
+    assert_eq!(result, Value::T);
+}
+
+#[test]
 fn diagnostics_reports_the_observed_end_to_end_path_and_pool_pressure() {
     crate::test_utils::init_test_tracing();
     let (mut ctx, _) = video_context();

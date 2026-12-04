@@ -870,8 +870,9 @@ pub(crate) fn primitive_reentry(name: &str) -> PrimitiveReentry {
 
 /// `repr(C)` here is byte-identical to the previously asserted `repr(Rust)`
 /// layout (`function`@0, `kind`@16, size 24, align 8): the new `reentry` byte
-/// takes the pre-existing tail padding at offset 17, so the frozen 64-bit
-/// serial layout in `subr_layout.rs` is unchanged. It is spelled explicitly
+/// takes the pre-existing tail padding at offset 17, and `max_args` uses
+/// offset 18 in that same padding. The frozen 64-bit serial layout in
+/// `subr_layout.rs` is unchanged. It is spelled explicitly
 /// because adding the byte let `repr(Rust)` reorder the two older fields.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -879,6 +880,8 @@ pub(crate) struct InlineSubr {
     pub(crate) function: Option<SubrFn>,
     pub(crate) kind: InlineSubrKind,
     pub(crate) reentry: PrimitiveReentry,
+    /// Physical fixed width, frozen with the native function pointer.
+    pub(crate) max_args: Option<u16>,
 }
 
 impl InlineSubr {
@@ -913,6 +916,7 @@ impl InlineSubr {
             function: entry.function,
             kind,
             reentry,
+            max_args: entry.max_args,
         }
     }
 }

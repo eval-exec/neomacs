@@ -860,10 +860,12 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                     subr.as_bare_symbol_id()
                         .and_then(ResolvedBuiltinCallee::from_static_symbol)
                 })?;
-                let (_sym, function, _min, _max) = callee.dispatch_parts();
+                let (_sym, function, _min, max_args) = callee.dispatch_parts();
                 // The owner's serial VM is not running (the owner is between
                 // tickets), so its `bc_buf` is idle for the staging.
-                Some(Vm::call_builtin_subr_on_context(ctx, function?, args))
+                Some(Vm::call_builtin_subr_on_context(
+                    ctx, function?, max_args, args,
+                ))
             }
         }
     }

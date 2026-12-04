@@ -4378,7 +4378,7 @@ impl Context {
                 vec![wrong_arity_callee, Value::fixnum(nargs as i64)],
             )));
         }
-        Some(self.dispatch_subr_func_unchecked(func, args))
+        Some(self.dispatch_subr_func_unchecked(func, entry.max_args, args))
     }
 
     #[inline]
@@ -4389,7 +4389,7 @@ impl Context {
         args: &[Value],
     ) -> Option<EvalResult> {
         let func = entry.function?;
-        Some(self.dispatch_subr_func_unchecked(func, args))
+        Some(self.dispatch_subr_func_unchecked(func, entry.max_args, args))
     }
 
     #[inline]
@@ -4581,12 +4581,25 @@ impl Context {
     pub fn dispatch_subr_func_unchecked(
         &mut self,
         func: crate::emacs_core::eval::subr_abi::SubrFn,
+        max_args: Option<u16>,
         args: &[Value],
     ) -> EvalResult {
         match func {
-            crate::emacs_core::eval::subr_abi::SubrFn::Many(func) => func(self, args.to_vec()),
-            crate::emacs_core::eval::subr_abi::SubrFn::ManyNoContext(func) => func(args.to_vec()),
-            crate::emacs_core::eval::subr_abi::SubrFn::ManySlice(func) => func(self, args),
+            SubrFn::Many(func) => func(self, subr_abi::padded_fixed_subr_args(args, max_args)),
+            SubrFn::ManyNoContext(func) => func(subr_abi::padded_fixed_subr_args(args, max_args)),
+            SubrFn::ManySlice(func) => {
+                if let Some(width) = subr_abi::fixed_subr_width(max_args)
+                    && args.len() < width
+                {
+                    // Original operands remain rooted by the owning call.
+                    // The extra physical slots contain only NIL.
+                    let mut padded = [Value::NIL; 8];
+                    padded[..args.len()].copy_from_slice(args);
+                    func(self, &padded[..width])
+                } else {
+                    func(self, args)
+                }
+            }
             crate::emacs_core::eval::subr_abi::SubrFn::A0(func) => func(self),
             crate::emacs_core::eval::subr_abi::SubrFn::A1(func) => {
                 func(self, args.first().copied().unwrap_or(Value::NIL))

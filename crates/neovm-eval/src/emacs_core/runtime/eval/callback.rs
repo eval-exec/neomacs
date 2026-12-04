@@ -65,6 +65,7 @@ pub(super) fn publish_native_registration() {
 #[derive(Clone, Copy)]
 pub(crate) struct CheckedNativeCallback {
     body: SubrFn,
+    max_args: Option<u16>,
     generation: u64,
 }
 
@@ -81,6 +82,7 @@ impl CheckedNativeCallback {
         }
         Some(Self {
             body: entry.function?,
+            max_args: entry.max_args,
             generation,
         })
     }
@@ -163,7 +165,7 @@ impl Context {
                     if !proof.is_current(ctx, epoch) {
                         return ctx.native_callback_miss(designator, subr, epoch, args);
                     }
-                    ctx.dispatch_subr_func_unchecked(proof.body, args)
+                    ctx.dispatch_subr_func_unchecked(proof.body, proof.max_args, args)
                         .map_err(|flow| ctx.validate_throw(flow))
                 }),
             }
