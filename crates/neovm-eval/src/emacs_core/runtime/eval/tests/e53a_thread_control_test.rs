@@ -2849,11 +2849,9 @@ fn e54a_r3_identity_path3_parked_serial_resume_restores_saved_thread_id() {
 
             // Resume via `ParkedSerial::resume` (no `with_world_parkable`, no
             // manual `enter_thread`) -> must restore `peer_key.id()`.
-            let mut turn2 = loop {
-                match parked.resume(port, standalone) {
-                    Ok(t) => break t,
-                    Err(_) => panic!("ParkedSerial::resume failed"),
-                }
+            let mut turn2 = match parked.resume(port, standalone) {
+                Ok(t) => t,
+                Err(_) => panic!("ParkedSerial::resume failed"),
             };
             let (ct, ul) = turn2.with_world(|ev| {
                 let ct = eval(ev, "(eq (current-thread) e54a-id3-peer)");
