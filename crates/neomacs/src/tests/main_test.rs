@@ -10855,8 +10855,167 @@ fn r5_main_redisplay_returns_while_a_worker_pass_is_parked_in_fontification() {
     );
 }
 
+// All font services in these Linux fixtures must see the same private native
+// catalog from process startup. Follow platform_startup_test's child-only env
+// boundary: never mutate the parent process's Fontconfig configuration.
+#[cfg(target_os = "linux")]
+fn chrome_test_in_pinned_catalog(test_name: &str) -> bool {
+    const MARKER: &str = "NEOMACS_CHROME_FONT_FIXTURE";
+    if let Ok(child_name) = std::env::var(MARKER) {
+        assert_eq!(child_name, test_name, "exact child fixture selection");
+        return false;
+    }
+    let fixture = neomacs_test_fonts::dejavu_2_37();
+    let directory = tempfile::Builder::new()
+        .prefix("chrome-fonts-")
+        .tempdir()
+        .unwrap();
+    let fonts = directory.path().join("fonts");
+    let cache = directory.path().join("cache");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    for source in [
+        fixture.mono_regular(),
+        fixture.mono_bold(),
+        fixture.mono_oblique(),
+        fixture.mono_bold_oblique(),
+        fixture.sans_regular(),
+        fixture.sans_bold(),
+        fixture.sans_oblique(),
+        fixture.sans_bold_oblique(),
+        fixture.serif_regular(),
+        fixture.serif_bold(),
+        fixture.serif_italic(),
+        fixture.serif_bold_italic(),
+    ] {
+        std::fs::copy(source, fonts.join(source.file_name().unwrap())).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(&fonts).unwrap().count(), 12);
+    let xml_path = |path: &std::path::Path| {
+        path.to_str()
+            .unwrap()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    // Same LIGHT policy as layout font/fontconfig/test_config.rs:100-111,
+    // TestFontconfig::new; preserve the existing target=pattern rule.
+    // Fix it before running the row; never select hinting from counter results.
+    let mut config = format!(
+        "<fontconfig><dir>{}</dir><cachedir>{}</cachedir>",
+        xml_path(&fonts),
+        xml_path(&cache)
+    );
+    for (generic, family) in [
+        ("monospace", "DejaVu Sans Mono"),
+        ("Monospace", "DejaVu Sans Mono"),
+        ("sans-serif", "DejaVu Sans"),
+        ("Sans Serif", "DejaVu Sans"),
+        ("serif", "DejaVu Serif"),
+    ] {
+        config.push_str(&format!("<alias binding=\"same\"><family>{generic}</family><prefer><family>{family}</family></prefer></alias>"));
+    }
+    config.push_str("<match target=\"pattern\"><edit name=\"hintstyle\" mode=\"assign\"><const>hintslight</const></edit></match></fontconfig>");
+    let config_path = directory.path().join("fonts.conf");
+    std::fs::write(&config_path, config).unwrap();
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let selected_test = format!("{module}::{test_name}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", selected_test.as_str(), "--nocapture"])
+        .env("FONTCONFIG_FILE", config_path)
+        .env_remove("FONTCONFIG_PATH")
+        .env_remove("FONTCONFIG_SYSROOT")
+        .env(MARKER, test_name)
+        .env("NEOMACS_CHROME_FONT_DIRECTORY", &fonts)
+        .output()
+        .expect("run the same chrome row in its private catalog");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{selected_test}: {}\n{stdout}\n{stderr}",
+        output.status
+    );
+    true
+}
+
+fn bootstrap_chrome_test(eval: &mut Context) -> super::super::BootstrapResult {
+    #[cfg(target_os = "linux")]
+    {
+        let display = gui_display();
+        // The XLFD pixel-size field fixes the request independently of DPI.
+        // 16px is the existing pinned Mono GUI profile, not a count calibration.
+        let selected = super::super::startup_font::StartupFont::select(
+            &display,
+            Some("-*-DejaVu Sans Mono-medium-r-normal-*-16-*-*-*-m-0-iso10646-1"),
+        )
+        .expect("open the pinned 16px startup font");
+        let result = super::super::bootstrap_buffers_with_font(
+            eval,
+            960,
+            640,
+            display,
+            super::super::startup_font::BootstrapFont::Gui(Box::new(selected)),
+        );
+        let value = eval
+            .eval_str("(frame-parameter nil 'font-parameter)")
+            .expect("retained bootstrap font object");
+        let opened = value.as_font_data().expect("opened startup font");
+        let path = std::path::Path::new(opened.identity.file_path.as_deref().expect("font file"));
+        let directory =
+            std::path::PathBuf::from(std::env::var("NEOMACS_CHROME_FONT_DIRECTORY").unwrap());
+        assert!(
+            path.starts_with(&directory),
+            "startup font escaped private catalog: {path:?}"
+        );
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            std::fs::read(neomacs_test_fonts::dejavu_2_37().mono_regular()).unwrap()
+        );
+        assert_eq!(opened.metrics.pixel_size, 16);
+        let frame = eval.frame_manager().selected_frame().unwrap();
+        assert_eq!(frame.font_pixel_size, opened.metrics.pixel_size as f32);
+        assert_eq!(frame.char_width, opened.metrics.average_width as f32);
+        assert_eq!(frame.char_height, opened.metrics.height as f32);
+        result
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        bootstrap_buffers(eval, 960, 640, gui_display())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn assert_chrome_fonts_are_pinned(
+    state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+) {
+    let directory =
+        std::path::PathBuf::from(std::env::var("NEOMACS_CHROME_FONT_DIRECTORY").unwrap());
+    for font in state.fonts.values() {
+        let path =
+            std::path::Path::new(font.identity.file_path.as_deref().expect("real file font"));
+        assert!(
+            path.starts_with(&directory),
+            "unbundled frame font: {path:?}"
+        );
+        assert!(
+            ["DejaVu Sans Mono", "DejaVu Sans", "DejaVu Serif"].contains(&font.family.as_str()),
+            "unexpected realized family: {}",
+            font.family
+        );
+    }
+}
+
 #[test]
 fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout() {
+    #[cfg(target_os = "linux")]
+    if chrome_test_in_pinned_catalog(
+        "chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout",
+    ) {
+        return;
+    }
     for (cosmic, use_gnu) in [(false, false), (false, true), (true, false), (true, true)] {
         let _policy = if use_gnu {
             neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
@@ -10866,7 +11025,13 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("cached bootstrap evaluator");
         eval.set_variable("noninteractive", Value::NIL);
-        let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+        let _bootstrap = bootstrap_chrome_test(&mut eval);
+        // This row tests unchanged effective chrome heights. The default
+        // variable-pitch tab face is 0.9 and can genuinely shrink on first
+        // enable; the separate height-change guard covers that transition.
+        #[cfg(target_os = "linux")]
+        eval.eval_str("(set-face-attribute 'tab-line nil :height 1.0)")
+            .expect("height-stable tab base, preserving its Sans family and box");
         let frame_id = eval
             .frame_manager()
             .selected_frame()
@@ -10876,6 +11041,13 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         if cosmic {
             super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
         }
+        // bootstrap_chrome_test verifies this against opened.metrics.height.
+        #[cfg(target_os = "linux")]
+        let frame_height = eval.frame_manager().get(frame_id).unwrap().char_height;
+        #[cfg(target_os = "linux")]
+        let height_stable_witness = Rc::new(std::cell::Cell::new(false));
+        #[cfg(target_os = "linux")]
+        let witness = height_stable_witness.clone();
         eval.install_frontend_redisplay(move |eval| {
             super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
                 if let Some(display) = super::super::frame_layout::layout_frame_display_state(
@@ -10883,6 +11055,40 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
                     frame_id,
                     super::super::frame_layout::FrameLayoutPurpose::Redisplay,
                 ) {
+                    #[cfg(target_os = "linux")]
+                    let accepted = display.activate(eval).expect("activate chrome presentation");
+                    #[cfg(target_os = "linux")]
+                    if cosmic {
+                        use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+                        let state = accepted.state();
+                        assert_chrome_fonts_are_pinned(state);
+                        let roles = [
+                            GlyphRowRole::ModeLine,
+                            GlyphRowRole::HeaderLine,
+                            GlyphRowRole::TabLine,
+                        ];
+                        for entry in &state.window_matrices {
+                            let rows: Vec<_> = entry.matrix.rows.iter()
+                                .filter(|row| row.enabled && roles.contains(&row.role)).collect();
+                            for row in &rows {
+                                assert_eq!(row.height_px, frame_height,
+                                    "height-stable native {:?} row must match the opened frame metrics", row.role);
+                                let info = state.window_infos.iter()
+                                    .find(|info| info.window_id == entry.window_id).unwrap();
+                                let published = match row.role {
+                                    GlyphRowRole::ModeLine => info.mode_line_height,
+                                    GlyphRowRole::HeaderLine => info.header_line_height,
+                                    GlyphRowRole::TabLine => info.tab_line_height,
+                                    _ => unreachable!(),
+                                };
+                                assert_eq!(published, row.height_px, "accepted chrome geometry");
+                            }
+                            if roles.iter().all(|role| rows.iter().any(|row| row.role == *role)) {
+                                witness.set(true);
+                            }
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     let _ = display.activate(eval);
                 }
             })
@@ -10953,6 +11159,14 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             "cosmic={cosmic} use_gnu={use_gnu}"
         );
 
+        #[cfg(target_os = "linux")]
+        if cosmic {
+            assert!(
+                height_stable_witness.get(),
+                "all three native chrome roles were witnessed"
+            );
+        }
+
         // Class audit: `frame-title-format` evaluates once per `sync_live_gui_frame_titles`.
         eval.eval_str(
             r#"(progn
@@ -10967,6 +11181,205 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             Some(1),
             "cosmic={cosmic} use_gnu={use_gnu}: frame-title-format must evaluate once per title sync"
         );
+    }
+}
+
+// Guard: real growth and shrinkage may require repeated evaluation.
+// GNU 31.1 xdisp.c:17926-17934 retries the frame when fonts_changed; the
+// checked chrome-gnu-contract/findings.txt run observed 3/3/3. The pinned
+// original-row diagnostic also observed the newly enabled Sans/0.9 tab shrink.
+// Neither case establishes a universal count, so require >1, never exactly3.
+#[cfg(target_os = "linux")]
+#[test]
+fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+    #[derive(Clone, Copy, Debug)]
+    enum HeightChange {
+        FormattedModeLineGrows,
+        EnabledTabLineShrinks,
+    }
+    if chrome_test_in_pinned_catalog(
+        "chrome_height_change_retries_real_layout_and_publishes_last_value",
+    ) {
+        return;
+    }
+    for change in [
+        HeightChange::FormattedModeLineGrows,
+        HeightChange::EnabledTabLineShrinks,
+    ] {
+        for use_gnu in [false, true] {
+            let _policy = if use_gnu {
+                neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
+            } else {
+                neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
+            };
+            let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"]).unwrap();
+            eval.set_variable("noninteractive", Value::NIL);
+            let _bootstrap = bootstrap_chrome_test(&mut eval);
+            // Preserve the actual variable-pitch base that caused the original
+            // nil-to-all retry. This is not a formatted string height override.
+            eval.eval_str("(set-face-attribute 'tab-line nil :height 0.9)")
+                .expect("ordinary smaller variable-pitch tab base");
+            let frame_id = eval.frame_manager().selected_frame().unwrap().id;
+            let window_id = eval.frame_manager().get(frame_id).unwrap().selected_window;
+            let frame_height = eval.frame_manager().get(frame_id).unwrap().char_height;
+            let frame_pixels = eval.frame_manager().get(frame_id).unwrap().font_pixel_size;
+            eval.frame_manager_mut().get_mut(frame_id).unwrap().initial = false;
+            super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
+            let published = Rc::new(RefCell::new(None));
+            let capture = published.clone();
+            eval.install_frontend_redisplay(move |eval| {
+                super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+                    if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                        eval,
+                        frame_id,
+                        super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+                    ) {
+                        assert_chrome_fonts_are_pinned(&display);
+                        *capture.borrow_mut() =
+                            Some(display.activate(eval).expect("activate real chrome layout"));
+                    }
+                })
+            });
+            eval.eval_str("(progn (setq-default mode-line-format '(\"INIT\") header-line-format nil tab-line-format nil) (redisplay t))").unwrap();
+            {
+                let baseline = published.borrow();
+                let rows = &baseline
+                    .as_ref()
+                    .expect("initial presentation")
+                    .state()
+                    .window_matrices
+                    .iter()
+                    .find(|entry| entry.window_id.get() == window_id.0 as i64)
+                    .unwrap()
+                    .matrix
+                    .rows;
+                assert_eq!(
+                    rows.iter()
+                        .find(|row| row.enabled && row.role == GlyphRowRole::ModeLine)
+                        .unwrap()
+                        .height_px,
+                    frame_height,
+                    "baseline uses the opened frame metrics"
+                );
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| row.enabled && row.role == GlyphRowRole::TabLine),
+                    "the shrinking tab must be newly enabled"
+                );
+            }
+            let (role, form) = match change {
+                HeightChange::FormattedModeLineGrows => (
+                    GlyphRowRole::ModeLine,
+                    r#"(progn
+                    (setq chrome-height-count 0 chrome-height-last nil)
+                    (setq-default mode-line-format
+                      '((:eval (progn
+                         (setq chrome-height-count (1+ chrome-height-count))
+                         (setq chrome-height-last (format "TALL:%d" chrome-height-count))
+                         (propertize chrome-height-last 'face '(:height 2.0))))))
+                    (force-mode-line-update t)
+                    (redisplay t))"#,
+                ),
+                HeightChange::EnabledTabLineShrinks => (
+                    GlyphRowRole::TabLine,
+                    r#"(progn
+                    (setq chrome-height-count 0 chrome-height-last nil)
+                    (setq-default tab-line-format
+                      '((:eval (progn
+                         (setq chrome-height-count (1+ chrome-height-count))
+                         (setq chrome-height-last (format "SMALL:%d" chrome-height-count))))))
+                    (force-mode-line-update t)
+                    (redisplay t))"#,
+                ),
+            };
+            eval.eval_str(form).expect("real chrome height change");
+            assert_eq!(
+                super::super::frame_layout::last_layout_stats_for_test(&eval)
+                    .exhaustion_snapshot_passes,
+                0,
+                "fixed height change must converge: {change:?}"
+            );
+            let count = eval
+                .eval_str("chrome-height-count")
+                .unwrap()
+                .as_fixnum()
+                .unwrap();
+            assert!(
+                count > 1,
+                "real height discovery must retry; {change:?} use_gnu={use_gnu}, count={count}"
+            );
+            let last = eval.eval_str("chrome-height-last").unwrap();
+            let snapshot = published.borrow();
+            let state = snapshot
+                .as_ref()
+                .expect("activated changed presentation")
+                .state();
+            let row = state
+                .window_matrices
+                .iter()
+                .find(|entry| entry.window_id.get() == window_id.0 as i64)
+                .unwrap()
+                .matrix
+                .rows
+                .iter()
+                .find(|row| row.enabled && row.role == role)
+                .unwrap();
+            let text: String = row.glyphs[GlyphArea::Text.index()]
+                .iter()
+                .filter_map(|glyph| match &glyph.glyph_type {
+                    GlyphType::Char { ch } => Some(ch.to_string()),
+                    GlyphType::Composite { text } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                text.trim(),
+                last.as_utf8_str().unwrap(),
+                "accepted row must show last formatted value; {change:?} use_gnu={use_gnu}"
+            );
+            let info = state
+                .window_infos
+                .iter()
+                .find(|info| info.window_id.get() == window_id.0 as i64)
+                .expect("published window geometry");
+            let published_height = match change {
+                HeightChange::FormattedModeLineGrows => info.mode_line_height,
+                HeightChange::EnabledTabLineShrinks => info.tab_line_height,
+            };
+            assert_eq!(
+                published_height, row.height_px,
+                "geometry and activated glyph row agree"
+            );
+            let glyph = row.glyphs[GlyphArea::Text.index()].iter()
+                .find(|glyph| matches!(&glyph.glyph_type, GlyphType::Char { ch } if ch.is_ascii_alphabetic()))
+                .expect("formatted row character");
+            let face = state.faces.get(&glyph.face_id).expect("actual glyph face");
+            let font = state
+                .fonts
+                .get(&face.default_resolved_font_id.expect("actual glyph font"))
+                .expect("resolved pinned font");
+            match change {
+                HeightChange::FormattedModeLineGrows => {
+                    assert!(
+                        row.height_px > frame_height,
+                        "formatted mode line must grow"
+                    );
+                    assert!(font.pixel_size > frame_pixels, "real larger row font");
+                    assert_eq!(font.family, "DejaVu Sans Mono");
+                }
+                HeightChange::EnabledTabLineShrinks => {
+                    assert!(
+                        row.height_px < frame_height,
+                        "new variable-pitch tab must shrink"
+                    );
+                    assert!(font.pixel_size < frame_pixels, "real smaller row font");
+                    assert_eq!(font.family, "DejaVu Sans");
+                }
+            }
+        }
     }
 }
 
