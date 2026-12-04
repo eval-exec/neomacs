@@ -1416,11 +1416,16 @@ pub use crate::encoding::CodingSystemInfo;
 
 impl CodingSystemInfo {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn new(name: &str, coding_type: &str, mnemonic: char, eol_type: EolType) -> Self {
+    fn new(
+        name: &str,
+        coding_type: &str,
+        mnemonic: impl Into<EmacsChar>,
+        eol_type: EolType,
+    ) -> Self {
         Self {
             name: intern(name),
             coding_type: intern(coding_type),
-            mnemonic,
+            mnemonic: mnemonic.into(),
             eol_type,
             ascii_compatible_p: false,
             charset_list: Vec::new(),
@@ -1466,7 +1471,7 @@ struct CodingLookupCache {
 pub struct CodingAttrsSnapshot {
     pub base_name: SymId,
     pub coding_type: SymId,
-    pub mnemonic: char,
+    pub mnemonic: EmacsChar,
     pub ascii_compatible_p: bool,
     pub charset_list: Vec<SymId>,
     pub post_read_conversion: Option<SymId>,
@@ -1537,7 +1542,7 @@ impl From<CodingAttrsSnapshot> for CodingAttrs {
 pub struct CodingSystemMetadata<'a> {
     pub name: SymId,
     pub coding_type: SymId,
-    pub mnemonic: char,
+    pub mnemonic: EmacsChar,
     pub eol_type: EolType,
     pub ascii_compatible_p: bool,
     pub charset_list: &'a Vec<SymId>,
@@ -2155,7 +2160,7 @@ impl CodingSystemManager {
     /// `undecided` and deliberately declares `-`, even though its name contains
     /// `utf-8`.
     #[doc(hidden)]
-    pub fn mode_line_mnemonic(&self, coding_system: SymId) -> Option<char> {
+    pub fn mode_line_mnemonic(&self, coding_system: SymId) -> Option<EmacsChar> {
         if coding_system == neovm_value::intern::NIL_SYM_ID {
             return None;
         }
@@ -2696,6 +2701,20 @@ fn apply_put_overrides(
         i += 2;
     }
     plist
+}
+
+/// GNU CHECK_CHARACTER accepts every code through MAX_CHAR, including
+/// surrogates and byte8 characters; a Rust scalar is not this domain.
+fn checked_coding_mnemonic(value: Value) -> Result<EmacsChar, Flow> {
+    first_emacs_char_code(value)
+        .and_then(|code| u32::try_from(code).ok())
+        .and_then(EmacsChar::from_code)
+        .ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), value],
+            )
+        })
 }
 
 fn first_emacs_char_code(value: Value) -> Option<i64> {
@@ -3304,23 +3323,23 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
             Value::T,
             Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
             Value::symbol("coding-category-raw-text"),
-            Value::symbol(":name"),
+            Value::from_sym_id(WellKnown::KeywordCodingName.id()),
             Value::symbol("no-conversion"),
-            Value::symbol(":mnemonic"),
+            Value::from_sym_id(WellKnown::KeywordCodingMnemonic.id()),
             Value::fixnum(b'=' as i64),
-            Value::symbol(":coding-type"),
+            Value::from_sym_id(WellKnown::KeywordCodingType.id()),
             Value::symbol("raw-text"),
             Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
-            Value::symbol(":default-char"),
+            Value::from_sym_id(WellKnown::KeywordCodingDefaultChar.id()),
             Value::fixnum(0),
-            Value::symbol(":for-unibyte"),
+            Value::from_sym_id(WellKnown::KeywordCodingForUnibyte.id()),
             Value::T,
-            Value::symbol(":docstring"),
+            Value::from_sym_id(WellKnown::KeywordCodingDocstring.id()),
             Value::string(
                 "Do no conversion.\n\nWhen you visit a file with this coding, the file is read into a\nunibyte buffer as is, thus each byte of a file is treated as a\ncharacter.",
             ),
-            Value::symbol(":eol-type"),
+            Value::from_sym_id(WellKnown::KeywordCodingEolType.id()),
             Value::symbol("unix"),
         ]),
         "undecided" => Some(vec![
@@ -3328,21 +3347,21 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
             Value::T,
             Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
             Value::symbol("coding-category-undecided"),
-            Value::symbol(":name"),
+            Value::from_sym_id(WellKnown::KeywordCodingName.id()),
             Value::symbol("undecided"),
-            Value::symbol(":mnemonic"),
+            Value::from_sym_id(WellKnown::KeywordCodingMnemonic.id()),
             Value::fixnum(b'-' as i64),
-            Value::symbol(":coding-type"),
+            Value::from_sym_id(WellKnown::KeywordCodingType.id()),
             Value::symbol("undecided"),
             Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
-            Value::symbol(":charset-list"),
+            Value::from_sym_id(WellKnown::KeywordCodingCharsetList.id()),
             Value::list(vec![Value::symbol("ascii")]),
-            Value::symbol(":for-unibyte"),
+            Value::from_sym_id(WellKnown::KeywordCodingForUnibyte.id()),
             Value::NIL,
-            Value::symbol(":docstring"),
+            Value::from_sym_id(WellKnown::KeywordCodingDocstring.id()),
             Value::string("No conversion on encoding, automatic conversion on decoding."),
-            Value::symbol(":eol-type"),
+            Value::from_sym_id(WellKnown::KeywordCodingEolType.id()),
             Value::NIL,
         ]),
         _ => None,
@@ -3422,7 +3441,7 @@ fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
     let base = strip_eol_suffix(&resolved_name);
     let display_name = display_base_name(base);
     let coding_type = coding_type_for_base(base).unwrap_or(resolve_sym(info.coding_type));
-    let mnemonic = default_mnemonic_for_base(base).unwrap_or(info.mnemonic as i64);
+    let mnemonic = default_mnemonic_for_base(base).unwrap_or(i64::from(info.mnemonic.code()));
 
     let mut plist = Vec::new();
     // NOTE: keep `:ascii-compatible-p` as t here. `coding-system-get` resolves
@@ -3449,21 +3468,29 @@ fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
         WellKnown::KeywordCodingCategory.id(),
         Value::symbol(category),
     );
-    plist_push_key(&mut plist, intern(":name"), coding_name_value(display_name));
+    plist_push_key(
+        &mut plist,
+        WellKnown::KeywordCodingName.id(),
+        coding_name_value(display_name),
+    );
     // `:docstring` keeps GNU's position right after `:name`; fall back to the
     // stored property when there is no built-in docstring for this base.
     if let Some(doc) = coding_docstring_for_base(base)
         .map(Value::string)
-        .or_else(|| property_lookup(&info, intern(":docstring")))
+        .or_else(|| property_lookup(&info, WellKnown::KeywordCodingDocstring.id()))
     {
-        plist_push_key(&mut plist, intern(":docstring"), doc);
+        plist_push_key(&mut plist, WellKnown::KeywordCodingDocstring.id(), doc);
     }
     plist_push_key(
         &mut plist,
-        intern(":coding-type"),
+        WellKnown::KeywordCodingType.id(),
         coding_name_value(coding_type),
     );
-    plist_push_key(&mut plist, intern(":mnemonic"), Value::fixnum(mnemonic));
+    plist_push_key(
+        &mut plist,
+        WellKnown::KeywordCodingMnemonic.id(),
+        Value::fixnum(mnemonic),
+    );
     if let Some(charset_list) = coding_charset_list_for_base(base).or_else(|| {
         (!info.charset_list.is_empty()).then(|| {
             info.charset_list
@@ -3475,15 +3502,19 @@ fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
     }) {
         plist_push_key(
             &mut plist,
-            intern(":charset-list"),
+            WellKnown::KeywordCodingCharsetList.id(),
             Value::list(charset_list),
         );
     }
     if let Some(mime_charset) = coding_mime_charset_for_base(base)
         .map(Value::symbol)
-        .or_else(|| property_lookup(&info, intern(":mime-charset")))
+        .or_else(|| property_lookup(&info, WellKnown::KeywordCodingMimeCharset.id()))
     {
-        plist_push_key(&mut plist, intern(":mime-charset"), mime_charset);
+        plist_push_key(
+            &mut plist,
+            WellKnown::KeywordCodingMimeCharset.id(),
+            mime_charset,
+        );
     }
     let put_overrides = info
         .int_properties
@@ -3491,26 +3522,42 @@ fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
         .copied()
         .unwrap_or(Value::NIL);
     if let Some(post_read_conversion) = info.post_read_conversion
-        && !plist_has_symbol_key(put_overrides, intern(":post-read-conversion"), mode)
+        && !plist_has_symbol_key(
+            put_overrides,
+            WellKnown::KeywordCodingPostReadConversion.id(),
+            mode,
+        )
     {
         plist_push_key(
             &mut plist,
-            intern(":post-read-conversion"),
+            WellKnown::KeywordCodingPostReadConversion.id(),
             Value::from_sym_id(post_read_conversion),
         );
     }
     if let Some(pre_write_conversion) = info.pre_write_conversion
-        && !plist_has_symbol_key(put_overrides, intern(":pre-write-conversion"), mode)
+        && !plist_has_symbol_key(
+            put_overrides,
+            WellKnown::KeywordCodingPreWriteConversion.id(),
+            mode,
+        )
     {
         plist_push_key(
             &mut plist,
-            intern(":pre-write-conversion"),
+            WellKnown::KeywordCodingPreWriteConversion.id(),
             Value::from_sym_id(pre_write_conversion),
         );
     }
     if matches!(base, "no-conversion" | "binary" | "raw-text") {
-        plist_push_key(&mut plist, intern(":default-char"), Value::fixnum(0));
-        plist_push_key(&mut plist, intern(":for-unibyte"), Value::T);
+        plist_push_key(
+            &mut plist,
+            WellKnown::KeywordCodingDefaultChar.id(),
+            Value::fixnum(0),
+        );
+        plist_push_key(
+            &mut plist,
+            WellKnown::KeywordCodingForUnibyte.id(),
+            Value::T,
+        );
     }
 
     // Fold in caller-provided properties from `coding-system-put`, preserving
@@ -3572,16 +3619,9 @@ pub fn builtin_coding_system_put(
     let mut val = args[2];
     match special {
         Some(":mnemonic") => {
-            let code = first_emacs_char_code(val)
-                .filter(|c| (0..=0x3f_ffff).contains(c))
-                .ok_or_else(|| {
-                    signal(
-                        LispCondition::WrongTypeArgument,
-                        vec![Value::symbol("characterp"), val],
-                    )
-                })?;
-            val = Value::fixnum(code);
-            info.mnemonic = char::from_u32(code as u32).unwrap_or('?');
+            let mnemonic = checked_coding_mnemonic(val)?;
+            val = Value::fixnum(i64::from(mnemonic.code()));
+            info.mnemonic = mnemonic;
         }
         Some(":default-char") => {
             let code = if val.is_nil() {
@@ -5046,13 +5086,8 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
     let supplied_name = coding_symbol_id(args[0], mode)?;
     let name = resolve_sym(supplied_name).to_owned();
 
-    // arg[1]: mnemonic (char)
-    let mnemonic = match args[1].kind() {
-        ValueKind::Fixnum(c) => {
-            neovm_value::emacs_char::character_code_to_rust_char(c).unwrap_or('?')
-        }
-        _ => '?',
-    };
+    // GNU stores the first string character or a validated full Emacs code.
+    let mnemonic = checked_coding_mnemonic(args[1])?;
 
     // arg[2]: coding-type (symbol)
     let coding_type = args[2].as_symbol_id(mode).ok_or_else(|| {

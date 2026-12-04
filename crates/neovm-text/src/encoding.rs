@@ -7072,7 +7072,7 @@ pub struct CodingSystemInfo {
     /// Type category (e.g. "utf-8", "charset", "raw-text", "undecided").
     pub coding_type: SymId,
     /// Mnemonic character shown in the mode line.
-    pub mnemonic: char,
+    pub mnemonic: neovm_value::emacs_char::EmacsChar,
     /// End-of-line conversion type.
     pub eol_type: EolType,
     /// Whether this coding system is ASCII compatible.

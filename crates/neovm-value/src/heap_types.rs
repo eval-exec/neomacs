@@ -731,6 +731,21 @@ impl LispString {
         Self::from_owned_payload(data, size, size_byte)
     }
 
+    /// Classify owned Emacs bytes as GNU `make_string` does (alloc.c:2209).
+    ///
+    /// Valid non-ASCII sequences select multibyte storage. ASCII-only data or
+    /// any invalid sequence (including C0/C1 raw-byte pairs) stays unibyte,
+    /// preserving every input byte. NUL is ordinary data at this explicit
+    /// length boundary; C-string callers truncate before construction.
+    pub fn from_auto_emacs_bytes(data: Vec<u8>) -> Self {
+        let metrics = emacs_char::parse_str_as_multibyte(&data);
+        if data.len() == metrics.chars || data.len() != metrics.nbytes {
+            Self::from_unibyte(data)
+        } else {
+            Self::from_emacs_bytes_with_chars(data, metrics.chars)
+        }
+    }
+
     /// Reconstruct a `LispString` from pdump data with pre-computed fields.
     ///
     /// `data.len()` must be the byte count those fields name
@@ -2235,3 +2250,7 @@ impl LispString {
         self.storage_capacity
     }
 }
+
+#[cfg(test)]
+#[path = "heap_types/tests/auto_emacs_bytes.rs"]
+mod auto_emacs_bytes_tests;

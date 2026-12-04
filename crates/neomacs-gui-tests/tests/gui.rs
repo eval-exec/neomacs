@@ -185,6 +185,8 @@ mod frame_resize_oracle;
 #[path = "cursor_focus_gui_oracle.rs"]
 mod cursor_focus_gui_oracle;
 
+#[path = "coding_mnemonic_gui_oracle.rs"]
+mod coding_mnemonic_gui_oracle;
 #[path = "frame_cursor_color_gui_oracle.rs"]
 mod frame_cursor_color_gui_oracle;
 #[path = "frame_cursor_type_gui_oracle.rs"]

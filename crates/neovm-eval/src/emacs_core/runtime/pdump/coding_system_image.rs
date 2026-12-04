@@ -1,10 +1,11 @@
-//! Coding registry graph image, version 4.
+//! Coding registry graph image, version 5.
 //!
 //! Attributes, specs and public bindings have independent identities. Alias
 //! lists use the ordinary DumpValue codec so the surrounding dump's single
-//! object graph preserves sharing with Lisp-held references. Version 3 did not
-//! retain an attrs-owned public plist head, so held cached heads cannot be
-//! reattached reliably. Earlier sections are rejected and must be rebuilt.
+//! object graph preserves sharing with Lisp-held references. Version 5 admits
+//! the full Emacs character domain for mnemonics; version 4 admitted only Rust
+//! Unicode scalars. Version 3 also lacked an attrs-owned public plist head.
+//! Earlier sections are rejected and must be rebuilt.
 
 use std::collections::HashSet;
 
@@ -20,7 +21,7 @@ pub(crate) use super::types::{
 };
 
 const CODING_MAGIC: [u8; 16] = *b"NEOCODING\0\0\0\0\0\0\0";
-const CODING_FORMAT_VERSION: u32 = 4;
+const CODING_FORMAT_VERSION: u32 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -219,6 +220,7 @@ pub(crate) fn validate_coding_system_manager_graph(
         }
     }
     for attrs in &manager.attrs {
+        validate_coding_mnemonic(attrs.mnemonic)?;
         let mut keys = HashSet::new();
         for (key, _) in &attrs.properties_syms {
             if !keys.insert(key.0) {
@@ -254,18 +256,27 @@ fn read_header(section: &[u8]) -> Result<CodingHeader, DumpError> {
     }
     let bytes = section
         .get(..HEADER_SIZE)
-        .ok_or_else(|| format_error("coding section shorter than v4 header"))?;
+        .ok_or_else(|| format_error("coding section shorter than v5 header"))?;
     let header: CodingHeader = bytemuck::pod_read_unaligned(bytes);
     if header.header_size != HEADER_SIZE as u32 {
-        return Err(format_error("coding header size does not match v4 layout"));
+        return Err(format_error("coding header size does not match v5 layout"));
     }
     Ok(header)
+}
+
+fn validate_coding_mnemonic(code: u32) -> Result<(), DumpError> {
+    if neovm_value::emacs_char::EmacsChar::from_code(code).is_none() {
+        return Err(format_error(format!(
+            "coding mnemonic {code} is outside Emacs character range",
+        )));
+    }
+    Ok(())
 }
 
 fn write_attrs(out: &mut Vec<u8>, attrs: &DumpCodingAttrs) -> Result<(), DumpError> {
     write_u32(out, attrs.base_name_sym.0);
     write_u32(out, attrs.coding_type_sym.0);
-    write_u32(out, attrs.mnemonic as u32);
+    write_u32(out, attrs.mnemonic);
     write_bool(out, attrs.ascii_compatible_p);
     write_sym_vec(out, &attrs.charset_list_syms)?;
     write_opt_sym(out, attrs.post_read_conversion_sym);
@@ -293,7 +304,8 @@ fn write_attrs(out: &mut Vec<u8>, attrs: &DumpCodingAttrs) -> Result<(), DumpErr
 fn read_attrs(cursor: &mut Cursor<'_>) -> Result<DumpCodingAttrs, DumpError> {
     let base_name_sym = DumpSymId(cursor.read_u32("coding base name")?);
     let coding_type_sym = DumpSymId(cursor.read_u32("coding type")?);
-    let mnemonic = read_char(cursor, "coding mnemonic")?;
+    let mnemonic = cursor.read_u32("coding mnemonic")?;
+    validate_coding_mnemonic(mnemonic)?;
     let ascii_compatible_p = cursor.read_bool("coding ascii-compatible")?;
     let charset_list_syms = read_sym_vec(cursor)?;
     let post_read_conversion_sym = read_opt_sym(cursor)?;

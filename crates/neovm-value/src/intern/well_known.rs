@@ -10,9 +10,9 @@
 //! The table is one list: the enum variants and [`NAMES`] are expanded from
 //! the same macro invocation, so order and spellings cannot drift. The
 //! compile-time checks below reject duplicate spellings, keyword spellings
-//! outside the explicit GNU DEFSYM lists, and the three constructor seeds. Face
+//! outside the explicit GNU DEFSYM/bootstrap-literal lists, and the three constructor seeds. Face
 //! keywords (`:family`, `:ignore-defface`, and the rest of the `xfaces.c`
-//! `DEFSYM`s) and coding-property keywords are appended to the table. Earlier
+//! `DEFSYM`s) and coding-property/bootstrap-literal keywords are appended to the table. Earlier
 //! ids stay put.
 //! `SEED_SYMBOL_COUNT` grows by that suffix only.
 //!
@@ -73,9 +73,15 @@ macro_rules! well_known_table {
             assert!(names_are_unique(NAMES));
             assert!(names_are_unique(FACE_DEFSYM_KEYWORDS));
             assert!(names_are_unique(CODING_DEFSYM_KEYWORDS));
+            assert!(names_are_unique(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(
+                CODING_DEFSYM_KEYWORDS,
+                BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS,
+            ));
             assert!(names_exclude_seeds_and_keywords(NAMES));
-            assert!(defsym_keywords_are_seeded(NAMES, FACE_DEFSYM_KEYWORDS));
-            assert!(defsym_keywords_are_seeded(NAMES, CODING_DEFSYM_KEYWORDS));
+            assert!(keyword_group_is_seeded(NAMES, FACE_DEFSYM_KEYWORDS));
+            assert!(keyword_group_is_seeded(NAMES, CODING_DEFSYM_KEYWORDS));
+            assert!(keyword_group_is_seeded(NAMES, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
         };
     };
 }
@@ -146,7 +152,7 @@ const FACE_DEFSYM_KEYWORDS: &[&str] = &[
 
 /// Coding-property statics used by the public plist prefix and
 /// `Fcoding_system_put`'s EQ dispatch (coding.c:11444-11451,11531-11572),
-/// declared at coding.c:11835-11842 in GNU
+/// declared at coding.c:11835-11842 and process.c:8873 (`QCname`) in GNU
 /// a360712c9d272d950d8d8255ef74570f7e90b7d9. A keyword namesake created
 /// after uninterning is an ordinary plist key, not the original QC object.
 const CODING_DEFSYM_KEYWORDS: &[&str] = &[
@@ -158,7 +164,34 @@ const CODING_DEFSYM_KEYWORDS: &[&str] = &[
     ":post-read-conversion",
     ":pre-write-conversion",
     ":category",
+    ":name",
 ];
+
+/// Native plist recipes retain these startup keyword objects until their
+/// owner first materializes the public list. These are NOT DEFSYM statics:
+/// five are explicit C startup interns (coding.c:12246,12252,12254,12261,12272),
+/// and :mime-charset is a preloaded Lisp literal (mule-conf.el:1368, loaded
+/// unconditionally by loadup.el:134), at GNU a360712c9d272d950d8d8255ef74570f7e90b7d9.
+/// This separate finite list permits no arbitrary keyword identities.
+const BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS: &[&str] = &[
+    ":coding-type",
+    ":for-unibyte",
+    ":docstring",
+    ":eol-type",
+    ":charset-list",
+    ":mime-charset",
+];
+
+const fn keyword_groups_are_disjoint(left: &[&str], right: &[&str]) -> bool {
+    let mut index = 0;
+    while index < left.len() {
+        if keyword_list_contains(right, left[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 const fn keyword_list_contains(keywords: &[&str], name: &str) -> bool {
     let mut index = 0;
@@ -171,7 +204,7 @@ const fn keyword_list_contains(keywords: &[&str], name: &str) -> bool {
     false
 }
 
-const fn defsym_keywords_are_seeded(names: &[&str], keywords: &[&str]) -> bool {
+const fn keyword_group_is_seeded(names: &[&str], keywords: &[&str]) -> bool {
     let mut index = 0;
     while index < keywords.len() {
         if !keyword_list_contains(names, keywords[index]) {
@@ -194,6 +227,7 @@ const fn names_exclude_seeds_and_keywords(names: &[&str]) -> bool {
             && bytes[0] == b':'
             && !keyword_list_contains(FACE_DEFSYM_KEYWORDS, name)
             && !keyword_list_contains(CODING_DEFSYM_KEYWORDS, name)
+            && !keyword_list_contains(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS, name)
         {
             return false;
         }
@@ -614,6 +648,17 @@ well_known_table! {
     // Fdefine_coding_system_internal prepends this original QCcategory.
     KeywordCodingCategory = ":category",
 
+    // Original QCname, process.c:8873; also retained by coding.c:12242.
+    KeywordCodingName = ":name",
+    // Startup intern/read objects, not GNU DEFSYM statics. Keep this suffix
+    // in the explicitly cited BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS group.
+    KeywordCodingType = ":coding-type",
+    KeywordCodingForUnibyte = ":for-unibyte",
+    KeywordCodingDocstring = ":docstring",
+    KeywordCodingEolType = ":eol-type",
+    KeywordCodingCharsetList = ":charset-list",
+    KeywordCodingMimeCharset = ":mime-charset",
+
 }
 
 #[cfg(test)]
@@ -623,9 +668,165 @@ mod coding_keyword_tests {
     #[test]
     fn coding_keyword_allowlist_remains_explicit() {
         assert!(names_exclude_seeds_and_keywords(CODING_DEFSYM_KEYWORDS));
+        assert!(names_exclude_seeds_and_keywords(
+            BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS
+        ));
+        assert!(keyword_groups_are_disjoint(
+            CODING_DEFSYM_KEYWORDS,
+            BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS
+        ));
+        assert!(!keyword_groups_are_disjoint(&[":name"], &[":name"]));
+        assert!(keyword_group_is_seeded(
+            NAMES,
+            BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS
+        ));
         assert!(!names_exclude_seeds_and_keywords(&[":unknown-coding-key"]));
         assert!(!names_exclude_seeds_and_keywords(&["nil"]));
         assert!(!names_exclude_seeds_and_keywords(&["t"]));
         assert!(!names_exclude_seeds_and_keywords(&["unbound"]));
+    }
+}
+
+#[cfg(test)]
+mod bootstrap_coding_keyword_citations {
+    use super::*;
+
+    const PINNED: &str = "a360712c9d272d950d8d8255ef74570f7e90b7d9";
+
+    enum Origin {
+        CIntern {
+            line: usize,
+        },
+        PreloadedLisp {
+            file: &'static str,
+            line: usize,
+            loadup_line: usize,
+            load_needle: &'static str,
+        },
+    }
+    struct Citation {
+        spelling: &'static str,
+        needle: &'static str,
+        origin: Origin,
+    }
+    const CITATIONS: &[Citation] = &[
+        Citation {
+            spelling: ":coding-type",
+            needle: "intern_c_string (\":coding-type\")",
+            origin: Origin::CIntern { line: 12246 },
+        },
+        Citation {
+            spelling: ":for-unibyte",
+            needle: "intern_c_string (\":for-unibyte\")",
+            origin: Origin::CIntern { line: 12252 },
+        },
+        Citation {
+            spelling: ":docstring",
+            needle: "intern_c_string (\":docstring\")",
+            origin: Origin::CIntern { line: 12254 },
+        },
+        Citation {
+            spelling: ":eol-type",
+            needle: "intern_c_string (\":eol-type\")",
+            origin: Origin::CIntern { line: 12261 },
+        },
+        Citation {
+            spelling: ":charset-list",
+            needle: "intern_c_string (\":charset-list\")",
+            origin: Origin::CIntern { line: 12272 },
+        },
+        Citation {
+            spelling: ":mime-charset",
+            needle: ":mime-charset 'iso-8859-1)",
+            origin: Origin::PreloadedLisp {
+                file: "lisp/international/mule-conf.el",
+                line: 1368,
+                loadup_line: 134,
+                load_needle: "(load \"international/mule-conf\")",
+            },
+        },
+    ];
+
+    #[test]
+    fn bootstrap_coding_keyword_provenance_is_explicit() {
+        let names: Vec<_> = CITATIONS.iter().map(|row| row.spelling).collect();
+        assert_eq!(names, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS);
+        for row in CITATIONS {
+            assert!(row.needle.contains(row.spelling));
+            assert!(!keyword_list_contains(CODING_DEFSYM_KEYWORDS, row.spelling));
+            match row.origin {
+                Origin::CIntern { line } => assert!(line > 0),
+                Origin::PreloadedLisp {
+                    file,
+                    line,
+                    loadup_line,
+                    load_needle,
+                } => {
+                    assert!(file.starts_with("lisp/") && file.ends_with(".el"));
+                    assert!(line > 0 && loadup_line > 0);
+                    let stem = file
+                        .strip_prefix("lisp/")
+                        .unwrap()
+                        .strip_suffix(".el")
+                        .unwrap();
+                    assert_eq!(load_needle, format!("(load \"{stem}\")"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_coding_keyword_citations_match_pinned_source() {
+        let Some(root) = std::env::var_os("GNU_EMACS_SOURCE") else {
+            eprintln!("SKIP bootstrap coding keyword citations: set GNU_EMACS_SOURCE");
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let head = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .expect("read source revision");
+        assert!(head.status.success());
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), PINNED);
+        let check = |file: &str, line: usize, needle: &str| {
+            let text = std::fs::read_to_string(root.join(file)).expect("read cited GNU source");
+            let actual = text.split('\n').nth(line - 1).expect("cited LF line");
+            assert!(
+                actual.contains(needle),
+                "{file}:{line}: {actual:?} lacks {needle:?}"
+            );
+        };
+        check("src/process.c", 8873, "DEFSYM (QCname, \":name\");");
+        let name = crate::intern::gnu_defsyms_generated::GNU_DEFSYMS_BY_SPELLING
+            .iter()
+            .find(|(name, _)| *name == ":name")
+            .expect("QCname is a real DEFSYM");
+        assert_eq!(
+            name.1.0, 7,
+            "source profile mask, not a platform runtime attestation"
+        );
+        for row in CITATIONS {
+            match row.origin {
+                Origin::CIntern { line } => {
+                    check("src/coding.c", line, row.needle);
+                    let literal = crate::intern::gnu_defsyms_generated::GNU_C_INTERNS_BY_SPELLING
+                        .iter()
+                        .find(|(name, _)| *name == row.spelling)
+                        .expect("startup C intern ledger row");
+                    assert_eq!(literal.1.0, 7, "source profile mask only");
+                }
+                Origin::PreloadedLisp {
+                    file,
+                    line,
+                    loadup_line,
+                    load_needle,
+                } => {
+                    check(file, line, row.needle);
+                    check("lisp/loadup.el", loadup_line, load_needle);
+                }
+            }
+        }
     }
 }

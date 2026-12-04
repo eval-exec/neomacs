@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::SymId;
 use neovm_value::value::Value;
@@ -70,7 +71,7 @@ pub enum BootstrapCodecRecipe {
 pub(crate) struct CodingAttrs {
     pub(crate) base_name: SymId,
     pub(crate) coding_type: SymId,
-    pub(crate) mnemonic: char,
+    pub(crate) mnemonic: EmacsChar,
     pub(crate) ascii_compatible_p: bool,
     pub(crate) charset_list: Vec<SymId>,
     pub(crate) post_read_conversion: Option<SymId>,

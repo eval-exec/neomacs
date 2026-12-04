@@ -674,3 +674,68 @@ fn coding_public_plist_positioned_alias_and_subsidiary_preserve_shared_definitio
         assert_eq!(observed.bits(), held.bits());
     }
 }
+
+#[test]
+fn native_pending_coding_plist_preserves_boot_keyword_identity_after_unintern() {
+    // A native Context has the complete default registry, without Lisp
+    // loadup eagerly materializing its public plists. GNU's definition-time
+    // plist retains QCname (process.c:8873, coding.c:12242); mule.el:1004
+    // likewise attaches the keyword object before any later unintern.
+    let mut ctx = crate::test_utils::new_context();
+    let old_name = ctx
+        .eval_str(r#"(intern-soft ":name")"#)
+        .expect("the original boot keyword is present");
+    assert!(old_name.as_bare_symbol_id().is_some());
+    ctx.set_variable("f3-native-old-name", old_name);
+    assert_eq!(
+        ctx.eval_str(
+            r#"(progn
+              (unintern f3-native-old-name nil)
+              (null (intern-soft ":name")))"#,
+        )
+        .expect("unintern the old keyword before the first public plist read"),
+        Value::T,
+        "the fixture must begin with no canonical :name member"
+    );
+
+    let head = ctx
+        .eval_str("(coding-system-plist 'cp65001)")
+        .expect("materialize native UTF-8 attrs through an alias");
+    assert!(head.is_cons());
+    assert_eq!(
+        neovm_value::plist::plist_get(head, &old_name),
+        Some(Value::symbol("utf-8")),
+        "the first lazy plist must retain the original keyword and its UTF-8 value"
+    );
+    assert_eq!(
+        ctx.eval_str(r#"(null (intern-soft ":name"))"#)
+            .expect("inspect membership without interning the spelling"),
+        Value::T,
+        "materialization must not reintern the removed keyword"
+    );
+    for name in ["utf-8", "utf-8-dos", "cp65001"] {
+        let observed = builtin_coding_system_plist(
+            ctx.coding_systems_mut(),
+            vec![Value::symbol(name)],
+            SymbolMode::Bare,
+        )
+        .expect("query the shared native attrs");
+        assert_eq!(observed.bits(), head.bits(), "same head through {name}");
+    }
+    let no_conversion = builtin_coding_system_plist(
+        ctx.coding_systems_mut(),
+        vec![Value::symbol("no-conversion")],
+        SymbolMode::Bare,
+    )
+    .expect("materialize the C-defined native plist");
+    assert_eq!(
+        neovm_value::plist::plist_get(no_conversion, &old_name),
+        Some(Value::symbol("no-conversion")),
+        "the C-init recipe must also retain the original QCname"
+    );
+    assert_eq!(
+        ctx.eval_str(r#"(null (intern-soft ":name"))"#)
+            .expect("inspect membership after both lazy recipes"),
+        Value::T,
+    );
+}

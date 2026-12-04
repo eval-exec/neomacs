@@ -1085,7 +1085,8 @@ pub struct DumpModeRegistry {
 pub struct DumpCodingAttrs {
     pub base_name_sym: DumpSymId,
     pub coding_type_sym: DumpSymId,
-    pub mnemonic: char,
+    /// Validated full Emacs character code, not a Unicode scalar.
+    pub mnemonic: u32,
     pub ascii_compatible_p: bool,
     pub charset_list_syms: Vec<DumpSymId>,
     pub post_read_conversion_sym: Option<DumpSymId>,

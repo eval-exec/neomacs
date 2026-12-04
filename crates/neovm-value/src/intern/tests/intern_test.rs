@@ -1120,3 +1120,38 @@ fn coding_property_well_known_ids_survive_isolated_unintern_and_reintern() {
         assert_eq!(registry.intern(spelling), fresh);
     }
 }
+
+#[test]
+fn native_plist_keyword_ids_survive_isolated_unintern_and_reintern() {
+    crate::test_utils::init_test_tracing();
+    let mut registry = SymbolRegistry::new();
+    let roles = [
+        (WellKnown::KeywordCodingName, ":name"),
+        (WellKnown::KeywordCodingType, ":coding-type"),
+        (WellKnown::KeywordCodingForUnibyte, ":for-unibyte"),
+        (WellKnown::KeywordCodingDocstring, ":docstring"),
+        (WellKnown::KeywordCodingEolType, ":eol-type"),
+        (WellKnown::KeywordCodingCharsetList, ":charset-list"),
+        (WellKnown::KeywordCodingMimeCharset, ":mime-charset"),
+    ];
+    for (offset, (role, spelling)) in roles.into_iter().enumerate() {
+        let old = role.id();
+        assert_eq!(
+            old.0,
+            WellKnown::KeywordCodingCategory.id().0 + 1 + offset as u32
+        );
+        assert_eq!(role.name(), spelling);
+        assert_eq!(registry.lookup(spelling), Some(old));
+        assert!(registry.unintern_canonical_symbol(old));
+        assert_eq!(registry.lookup(spelling), None);
+        assert!(!registry.is_canonical_id(old));
+        let fresh = registry.intern(spelling);
+        assert_ne!(old, fresh);
+        assert_eq!(registry.lookup(spelling), Some(fresh));
+        assert!(registry.is_canonical_id(fresh));
+        assert_eq!(registry.resolve(old), spelling);
+        assert_eq!(registry.resolve(fresh), spelling);
+        assert_eq!(role.id(), old);
+        assert_eq!(registry.intern(spelling), fresh);
+    }
+}

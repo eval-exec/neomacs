@@ -12,6 +12,7 @@ mod eol_decode_matrix;
 mod find_coding_systems;
 mod metadata;
 mod null_detection;
+mod plist_followup_controls;
 mod plist_identity;
 mod process_decode_context;
 mod registry_identity;

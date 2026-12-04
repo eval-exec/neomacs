@@ -82,7 +82,7 @@ fn coding_info(name: neovm_value::intern::SymId, label: &str) -> CodingSystemInf
     CodingSystemInfo {
         name,
         coding_type: intern("raw-text"),
-        mnemonic: 'D',
+        mnemonic: 'D'.into(),
         eol_type: EolType::Unix,
         ascii_compatible_p: true,
         charset_list: vec![intern("latin-iso8859-1"), intern("ascii")],
