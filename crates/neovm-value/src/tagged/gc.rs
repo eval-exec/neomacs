@@ -1099,7 +1099,8 @@ pub struct TaggedHeap {
     /// is N-mutator ready. Appended after the frozen store ABI fields, so no
     /// pinned offset moves.
     overlay_serial: crate::heap_types::OverlaySerialCounter,
-    /// Retired-process and killed-buffer ephemeron records (memory_registry).
+    /// Retired-process, killed-buffer, deleted-frame, and deleted-window
+    /// ephemeron records (memory_registry).
     ephemeron_records: memory_registry::EphemeronRecords,
     /// Per-cycle collector-time bank. Trailing, so no pinned offset moves.
     cycle_time_bank: cycle_time_bank::GcCycleTimeBank,

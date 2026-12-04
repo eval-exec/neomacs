@@ -529,3 +529,217 @@ fn materialized_window_and_deleted_frame_cycle_reclaimed_when_both_dropped() {
             .contains_key(&wid)
     );
 }
+
+#[test]
+fn reached_dead_frame_reclaims_unreached_non_selected_materialized_window() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("split-dead", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("held-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    // Split the frame's root window so it has two leaves: `sel_wid` (selected)
+    // and `other_wid` (non-selected). Materialize both and attach a parameter
+    // to `other_wid`, then delete the frame while keeping only `held-f` rooted.
+    let sel_wid = root_window(&ev, id);
+    let sel_val = Value::make_window(sel_wid.0);
+    let other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let other_val = Value::make_window(other_wid.0);
+    assert_ne!(sel_wid, other_wid);
+    assert_eq!(Value::registered_window(sel_wid.0), Some(sel_val));
+    assert_eq!(Value::registered_window(other_wid.0), Some(other_val));
+    ev.frame_manager_mut().set_window_parameter(
+        other_wid,
+        Value::symbol("other-marker"),
+        Value::cons(Value::fixnum(9), Value::fixnum(9)),
+    );
+
+    assert_eq!(
+        ev.eval_str("(delete-frame held-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // `held-f` and its materialized `selected_window` survive.
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert_eq!(Value::registered_window(sel_wid.0), Some(sel_val));
+    assert!(ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(ev.frame_manager().deleted_windows.contains_key(&sel_wid));
+
+    // The unreached non-selected window is reclaimed and its manager records dropped.
+    assert!(
+        Value::registered_window(other_wid.0).is_none(),
+        "unreached non-selected window of a reached dead frame must be reclaimed"
+    );
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&other_wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&other_wid)
+    );
+}
+
+#[test]
+fn weak_hash_tables_with_deleted_window_match_all_weakness_kinds() {
+    let (mut ev, buf) = fresh();
+    let make_dead_window = |ev: &mut neovm_eval::emacs_core::eval::Context, name: &str| {
+        let fid = ev.frame_manager_mut().create_frame(name, 80, 24, buf);
+        let wid = root_window(ev, fid);
+        let fval = Value::make_frame(fid.0);
+        let wval = Value::make_window(wid.0);
+        assert!(ev.frame_manager_mut().delete_frame(fid).was_deleted());
+        (fid, wid, fval, wval)
+    };
+
+    // 1. `:weakness key`
+    // - (dead-win -> strong-val): key unreached -> swept, window+frame reclaimed.
+    // - (strong-key -> dead-win): key reached -> kept, window+frame survive.
+    let (f_key_drop, w_key_drop, _, w_key_drop_v) = make_dead_window(&mut ev, "wk-drop");
+    let (f_key_keep, w_key_keep, f_key_keep_v, w_key_keep_v) = make_dead_window(&mut ev, "wk-keep");
+    let t_key = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key)")
+        .unwrap();
+    ev.set_variable("t-key", t_key);
+    ev.set_variable("strong-k", Value::cons(Value::fixnum(1), Value::NIL));
+    ev.set_variable("strong-v", Value::cons(Value::fixnum(2), Value::NIL));
+    ev.set_variable("tmp-w1", w_key_drop_v);
+    ev.set_variable("tmp-w2", w_key_keep_v);
+    ev.eval_str("(puthash tmp-w1 strong-v t-key)").unwrap();
+    ev.eval_str("(puthash strong-k tmp-w2 t-key)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 2. `:weakness value`
+    // - (strong-key -> dead-win): value unreached -> swept, window+frame reclaimed.
+    // - (dead-win -> strong-val): value reached -> kept, window+frame survive.
+    let (f_val_drop, w_val_drop, _, w_val_drop_v) = make_dead_window(&mut ev, "wv-drop");
+    let (f_val_keep, w_val_keep, f_val_keep_v, w_val_keep_v) = make_dead_window(&mut ev, "wv-keep");
+    let t_val = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'value)")
+        .unwrap();
+    ev.set_variable("t-val", t_val);
+    ev.set_variable("tmp-w1", w_val_drop_v);
+    ev.set_variable("tmp-w2", w_val_keep_v);
+    ev.eval_str("(puthash strong-k tmp-w1 t-val)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-val)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 3. `:weakness key-or-value`
+    // - (dead-win -> unrooted-cons): neither reached -> swept, window+frame reclaimed.
+    // - (dead-win -> strong-val): value reached -> kept, window+frame survive.
+    let (f_or_drop, w_or_drop, _, w_or_drop_v) = make_dead_window(&mut ev, "wor-drop");
+    let (f_or_keep, w_or_keep, f_or_keep_v, w_or_keep_v) = make_dead_window(&mut ev, "wor-keep");
+    let t_or = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key-or-value)")
+        .unwrap();
+    ev.set_variable("t-or", t_or);
+    ev.set_variable("tmp-w1", w_or_drop_v);
+    ev.set_variable("tmp-w2", w_or_keep_v);
+    ev.eval_str("(puthash tmp-w1 (cons 99 nil) t-or)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-or)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 4. `:weakness key-and-value`
+    // - (dead-win -> strong-val) with frame unrooted: key unreached -> swept, reclaimed.
+    // - (dead-win -> strong-val) with dead frame rooted: ephemeron marks selected_window -> kept.
+    let (f_and_drop, w_and_drop, _, w_and_drop_v) = make_dead_window(&mut ev, "wand-drop");
+    let (f_and_keep, w_and_keep, f_and_keep_v, w_and_keep_v) =
+        make_dead_window(&mut ev, "wand-keep");
+    let t_and = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key-and-value)")
+        .unwrap();
+    ev.set_variable("t-and", t_and);
+    ev.set_variable("held-and-f", f_and_keep_v);
+    ev.set_variable("tmp-w1", w_and_drop_v);
+    ev.set_variable("tmp-w2", w_and_keep_v);
+    ev.eval_str("(puthash tmp-w1 strong-v t-and)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-and)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // Dropped entries & their dead windows/frames must be reclaimed.
+    for (label, fid, wid) in [
+        ("key-drop", f_key_drop, w_key_drop),
+        ("value-drop", f_val_drop, w_val_drop),
+        ("key-or-value-drop", f_or_drop, w_or_drop),
+        ("key-and-value-drop", f_and_drop, w_and_drop),
+    ] {
+        assert!(
+            Value::registered_window(wid.0).is_none(),
+            "{label}: window must be reclaimed"
+        );
+        assert!(
+            Value::registered_frame(fid.0).is_none(),
+            "{label}: frame must be reclaimed"
+        );
+    }
+
+    // Surviving entries & their dead windows/frames must remain registered.
+    for (label, fid, wid, fval, wval) in [
+        (
+            "key-keep",
+            f_key_keep,
+            w_key_keep,
+            f_key_keep_v,
+            w_key_keep_v,
+        ),
+        (
+            "value-keep",
+            f_val_keep,
+            w_val_keep,
+            f_val_keep_v,
+            w_val_keep_v,
+        ),
+        (
+            "key-or-value-keep",
+            f_or_keep,
+            w_or_keep,
+            f_or_keep_v,
+            w_or_keep_v,
+        ),
+        (
+            "key-and-value-keep",
+            f_and_keep,
+            w_and_keep,
+            f_and_keep_v,
+            w_and_keep_v,
+        ),
+    ] {
+        assert_eq!(
+            Value::registered_window(wid.0),
+            Some(wval),
+            "{label}: window"
+        );
+        assert_eq!(Value::registered_frame(fid.0), Some(fval), "{label}: frame");
+    }
+
+    // Exact entry counts: 1 surviving entry per weak table.
+    for (name, table) in [
+        ("t-key", t_key),
+        ("t-val", t_val),
+        ("t-or", t_or),
+        ("t-and", t_and),
+    ] {
+        assert_eq!(
+            table.as_hash_table().expect("hash table").data.len(),
+            1,
+            "{name} should retain exactly 1 surviving entry"
+        );
+    }
+}

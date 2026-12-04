@@ -753,9 +753,10 @@ pub(crate) mod b13_test_hooks {
     }
 }
 
-/// Retired-process, killed-buffer, and deleted-frame records armed as
-/// ephemerons for the next explicit full collection, keyed on the process,
-/// buffer, or frame object, plus the ids that collection did not reach.
+/// Retired-process, killed-buffer, deleted-frame, and deleted-window records
+/// armed as ephemerons for the next explicit full collection, keyed on the
+/// process, buffer, frame, or window object, plus the ids that collection did
+/// not reach.
 ///
 /// There is no durable set of reclaimed frame ids. Frame creation mints the
 /// object, and a later missing `frame_registry` entry means reclaimed or

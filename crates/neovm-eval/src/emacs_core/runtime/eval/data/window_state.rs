@@ -8465,6 +8465,9 @@ impl FrameManager {
                 // GNU `mark_frame` marks `f->selected_window`; keep the
                 // materialized selected window alive while its dead frame is
                 // reachable so `(window-list DEAD)` preserves `eq` across GC.
+                // Note: only `selected_window` is modelled here (not
+                // `minibuffer_window` or `old_selected_window`); no observable
+                // dead-frame primitive exposes those edges after deletion.
                 frame_fields.push(selected_val);
             }
             for wid in windows {

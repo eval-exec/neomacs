@@ -1959,10 +1959,13 @@ impl Context {
                 let (ephemerons, retired_processes) =
                     self.processes.take_retired_processes_for_gc(true);
                 (*heap_ptr).arm_retired_process_ephemerons(ephemerons);
-                // Arm deleted-frame ephemerons before begin_stw_collection
-                // seeds the frame registry as an internal root. A frame that
-                // owns a materialized window is not armed: the window
-                // registry root keeps that frame alive.
+                // Arm deleted-frame and deleted-window ephemerons before
+                // begin_stw_collection seeds the frame and window registries as
+                // internal roots. Materialized windows of deleted frames are
+                // armed as ephemerons too: reaching a window marks its owning
+                // frame (`w->frame`), reaching a dead frame marks its
+                // materialized `selected_window`, and dropping both reclaims
+                // both registries.
                 // Provenance roots, not pointers from a reborrow: a
                 // reference-derived pointer is invalidated by the next
                 // borrow of that view inside seeding. `frames` is the view's
