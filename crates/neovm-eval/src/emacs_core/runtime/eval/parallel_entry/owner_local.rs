@@ -47,6 +47,7 @@ use crate::emacs_core::bytecode::owner_mode::{OwnerPollCause, OwnerPollWords, Ow
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::bytecode_frame_bytes;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Vm};
+use crate::emacs_core::eval::world::poll::poll_vm_back_edge;
 use crate::emacs_core::jit::parallel::{
     NmjitCodeRegistry, NmjitPollStatus, assert_not_in_nmjit_leaf_call,
 };
@@ -56,7 +57,6 @@ use crate::emacs_core::jit::parallel::{
     itu_invalidation_seq,
 };
 use neovm_value::error::{EvalResult, Flow, FlowRef, signal};
-use crate::emacs_core::eval::world::poll::poll_vm_back_edge;
 use neovm_value::intern::SymId;
 use neovm_value::symbol::Obarray;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
@@ -412,10 +412,6 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     }
 }
 
-/// Which interpreter runs an admitted thread function between tickets:
-/// the serial VM's owner mode (INTERPRETER-r0 step 1, the default) or the
-/// VmExec harness it replaces (`NEOVM_OWNER_INTERPRETER=vmexec`, kept until
-/// step (4) deletes it). Read once per process.
 /// Test-only: run the next thread functions on VmExec whatever their
 /// verification state, for rows that pin VmExec's own behaviour.
 #[cfg(test)]
@@ -427,14 +423,97 @@ pub(super) fn force_vmexec_for_test(on: bool) {
     FORCE_VMEXEC_FOR_TEST.store(on, Ordering::Relaxed);
 }
 
-pub(super) fn owner_interpreter_is_serial() -> bool {
-    #[cfg(test)]
-    if FORCE_VMEXEC_FOR_TEST.load(Ordering::Relaxed) {
-        return false;
+/// Test-only: run the next thread functions on the serial VM's owner mode
+/// even in an era with an nmjit runner, for rows that pin the serial
+/// engine's own behaviour.
+#[cfg(test)]
+static FORCE_SERIAL_OWNER_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// RAII scope of [`FORCE_SERIAL_OWNER_FOR_TEST`].
+#[cfg(test)]
+pub(super) struct ForceSerialOwnerForTest(());
+
+#[cfg(test)]
+impl ForceSerialOwnerForTest {
+    /// Without the `jit` feature no era is nmjit-capable, so the production
+    /// selection already picks the serial VM; the hook then stays off and
+    /// the rows run the path as shipped.
+    pub(super) fn arm() -> Self {
+        if cfg!(feature = "jit") {
+            FORCE_SERIAL_OWNER_FOR_TEST.store(true, Ordering::Relaxed);
+        }
+        Self(())
     }
-    static SERIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SERIAL.get_or_init(|| {
-        !std::env::var("NEOVM_OWNER_INTERPRETER")
+}
+
+#[cfg(test)]
+impl Drop for ForceSerialOwnerForTest {
+    fn drop(&mut self) {
+        FORCE_SERIAL_OWNER_FOR_TEST.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Which engine runs an admitted owner's thread function. Chosen once per
+/// owner admission by [`OwnerEngine::select`], matched once at the dispatch
+/// in [`run_owner_thread_function`].
+///
+/// INTERIM (lead ruling #18805, option A). Two owner engines coexist: the
+/// serial VM's owner mode (INTERPRETER step 1) and VmExec, which carries
+/// nmjit's tier-up (77el). An era that can run nmjit keeps its owners on
+/// VmExec so their hot loops still tier up. This is replaced when nmjit
+/// tiers up from the serial owner driver (JIT-PARALLEL-SAFE), after which
+/// VmExec and the `VmExecNmjit` and `VmExec` arms are deleted (INTERPRETER
+/// step 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OwnerEngine {
+    /// The serial byte-code VM's owner mode.
+    SerialVm,
+    /// VmExec with the era's nmjit runner attached.
+    VmExecNmjit,
+    /// VmExec alone: a body the serial VM's verified monomorph cannot run
+    /// (unverified), or the `NEOVM_OWNER_INTERPRETER=vmexec` control knob.
+    VmExec,
+}
+
+impl OwnerEngine {
+    /// VERIFIED: the entry body executes verified ops. NMJIT_CAPABLE: the
+    /// era has an nmjit runner for its owners ([`era_nmjit_capable`]).
+    pub(super) fn select(verified: bool, nmjit_capable: bool) -> Self {
+        #[cfg(test)]
+        if FORCE_VMEXEC_FOR_TEST.load(Ordering::Relaxed) {
+            return if nmjit_capable {
+                Self::VmExecNmjit
+            } else {
+                Self::VmExec
+            };
+        }
+        #[cfg(test)]
+        if verified && FORCE_SERIAL_OWNER_FOR_TEST.load(Ordering::Relaxed) {
+            return Self::SerialVm;
+        }
+        if nmjit_capable {
+            Self::VmExecNmjit
+        } else if verified && !vmexec_knob() {
+            Self::SerialVm
+        } else {
+            Self::VmExec
+        }
+    }
+}
+
+/// Whether this era runs nmjit for its owners: the one capability input of
+/// [`OwnerEngine::select`].
+fn era_nmjit_capable(nmjit_registry: Option<&Arc<NmjitCodeRegistry>>) -> bool {
+    cfg!(feature = "jit") && nmjit_registry.is_some()
+}
+
+/// The VmExec control knob (`NEOVM_OWNER_INTERPRETER=vmexec`), kept until
+/// INTERPRETER step 4 deletes VmExec.
+pub(super) fn vmexec_knob() -> bool {
+    static VMEXEC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VMEXEC.get_or_init(|| {
+        std::env::var("NEOVM_OWNER_INTERPRETER")
             .is_ok_and(|value| value.trim().eq_ignore_ascii_case("vmexec"))
     })
 }
@@ -956,7 +1035,10 @@ pub(super) fn run_owner_thread_function<A>(
     // function (verified body: the owner driver is the verified monomorph;
     // the decode runs here, under the ticket). VmExec stays behind the knob
     // until step (4) deletes it.
-    let serial_owner_mode = owner_interpreter_is_serial() && bc.executes_verified_ops();
+    let engine = OwnerEngine::select(
+        bc.executes_verified_ops(),
+        era_nmjit_capable(nmjit_registry),
+    );
     let env = call_env_now(ev);
     let frame_bytes = bytecode_frame_bytes(bc.max_stack().get());
     #[cfg(feature = "jit")]
@@ -973,9 +1055,13 @@ pub(super) fn run_owner_thread_function<A>(
         Err(_refusal) => return ev.apply(function, vec![]),
     };
     let obarray = section.borrow().obarray;
-    if serial_owner_mode
-        && let Some(mut port) = SerialOwnerPort::new(Rc::clone(&section), obarray, stats.cloned())
-    {
+    // The one dispatch on the engine (see `OwnerEngine`: interim until nmjit
+    // tiers up from the serial owner driver).
+    let serial_port = match engine {
+        OwnerEngine::SerialVm => SerialOwnerPort::new(Rc::clone(&section), obarray, stats.cloned()),
+        OwnerEngine::VmExecNmjit | OwnerEngine::VmExec => None,
+    };
+    if let Some(mut port) = serial_port {
         #[cfg(test)]
         SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
         let args_start = ev.bc_buf.len();
@@ -1008,13 +1094,15 @@ pub(super) fn run_owner_thread_function<A>(
             .borrow_mut()
             .with_running_mutator(|m| m.entry())
             .ok();
-        match (nmjit_registry, mutator_entry) {
-            (Some(reg), Some(entry)) => base.with_nmjit(Box::new(ParallelOwnerNmjitRunner {
-                registry: Arc::clone(reg),
-                mutator_entry: entry,
-                function_epoch_ptr,
-                depth_limit: env.depth_limit,
-            })),
+        match (engine, nmjit_registry, mutator_entry) {
+            (OwnerEngine::VmExecNmjit, Some(reg), Some(entry)) => {
+                base.with_nmjit(Box::new(ParallelOwnerNmjitRunner {
+                    registry: Arc::clone(reg),
+                    mutator_entry: entry,
+                    function_epoch_ptr,
+                    depth_limit: env.depth_limit,
+                }))
+            }
             _ => base,
         }
     };

@@ -599,6 +599,7 @@ fn p4s1b_row_h_arithmetic_edges_match_main_on_an_owner() {
 /// while detached, where the parked thread heap would panic the owner.
 #[test]
 fn p4s2_3_every_admitted_arm_error_path_takes_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
@@ -650,6 +651,7 @@ fn p4s2_3_every_admitted_arm_error_path_takes_the_ticket() {
 /// again on the ticketed re-run.)
 #[test]
 fn p4s2_3_direct_primitive_signal_is_dispatched_once_under_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
@@ -680,6 +682,7 @@ fn p4s2_3_direct_primitive_signal_is_dispatched_once_under_the_ticket() {
 /// unrooted across the request.)
 #[test]
 fn p4s2_3_thread_function_value_survives_the_final_ticket_request() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     // Sixteen owners loop for staggered lengths and each returns a fresh
     // cons. Main alternates a collection with a short park (owners run only
@@ -716,6 +719,7 @@ fn p4s2_3_thread_function_value_survives_the_final_ticket_request() {
 /// `context_roots` filtered symbols out.)
 #[test]
 fn p4s2_3_uninterned_symbol_on_the_owner_stack_survives_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     // Main alternates a park with a collection while the owners loop, and
     // allocates fresh symbols after every sweep, so a symbol freed for want
@@ -803,6 +807,7 @@ fn p4s1b_row_gc_during_owner_local_loop_keeps_the_arena_rooted() {
 /// callee's cold admission, and the value is Main's.
 #[test]
 fn p4s2_3_thread_function_runs_on_the_serial_vm_owner_mode() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let before = super::owner_local::serial_owner_runs_for_test();
     let out = eval_printed(
@@ -813,7 +818,7 @@ fn p4s2_3_thread_function_runs_on_the_serial_vm_owner_mode() {
     // Under `NEOVM_OWNER_INTERPRETER=vmexec` (the control run of the VmExec
     // path until step (4) deletes it) the same rows run on VmExec and this
     // observer stays at zero by construction.
-    if super::owner_local::owner_interpreter_is_serial() {
+    if !super::owner_local::vmexec_knob() {
         assert!(
             super::owner_local::serial_owner_runs_for_test() > before,
             "the thread function ran on the serial VM's owner mode"
@@ -841,6 +846,7 @@ fn p4s2_3_thread_function_runs_on_the_serial_vm_owner_mode() {
 /// with no owner arm).
 #[test]
 fn p4s2_3_fresh_cons_on_the_owner_stack_survives_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
@@ -1350,6 +1356,7 @@ fn owner_escape_fresh_float_survives_main_collections_small() {
 /// Main.
 #[test]
 fn p4s2_3_operand_pushed_since_the_last_publication_survives_a_cold_arm_collection() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
@@ -1390,6 +1397,7 @@ fn p4s2_3_operand_pushed_since_the_last_publication_survives_a_cold_arm_collecti
 /// error left, and Main's value is the last it set.
 #[test]
 fn p4s2_3_depth_arm_floor_raise_runs_under_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
@@ -1427,6 +1435,7 @@ fn p4s2_3_depth_arm_floor_raise_runs_under_the_ticket() {
 /// RED-first row for this site.
 #[test]
 fn p4s2_3_car_error_datum_built_from_a_fresh_owner_value_survives() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let _hold = GiveBackHold::arm(20);
     let out = eval_printed(
@@ -1461,6 +1470,7 @@ fn p4s2_3_car_error_datum_built_from_a_fresh_owner_value_survives() {
 /// one frees an unrooted value; then it reuses the slots with fresh floats.
 #[test]
 fn p4s2_3_debug_on_exit_value_survives_the_slow_cleanup_ticket_request() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     // Warm both callees on Main (a cold admission cell escapes serially once).
     assert_eq!(
@@ -1543,6 +1553,7 @@ fn p4s2_3_debug_on_exit_value_survives_the_slow_cleanup_ticket_request() {
 /// never-run body is unverified, so that row runs on VmExec).
 #[test]
 fn p4s2_3_closing_reaches_a_spinning_serial_owner_at_the_first_sample() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let runs_before = super::owner_local::serial_owner_runs_for_test();
     let slow_before = super::owner_local::serial_owner_slow_polls_for_test();
@@ -1575,6 +1586,7 @@ fn p4s2_3_closing_reaches_a_spinning_serial_owner_at_the_first_sample() {
 /// Main signals for the same form.
 #[test]
 fn p4s2_3_owner_depth_arm_signals_the_overflow_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::DEPTH;
     let mut ctx = with_prelude();
     let main = eval_printed(&mut ctx, "(condition-case e (p4-rec 5000) (error e))");
@@ -1605,6 +1617,7 @@ fn p4s2_3_owner_depth_arm_signals_the_overflow_main_signals() {
 /// signals, and the owner's error is Main's for the same form.
 #[test]
 fn p4s2_3_owner_budget_arm_signals_the_stack_overflow_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::BUDGET;
     let mut ctx = with_prelude();
     let main = eval_printed(
@@ -1655,6 +1668,7 @@ fn p4s2_3_owner_budget_arm_signals_the_stack_overflow_main_signals() {
 /// the cons survived (`cdr` of it is `k`).
 #[test]
 fn p4s2_3_owner_depth_arm_ok_path_keeps_a_fresh_operand_rooted() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::DEPTH;
     let mut ctx = with_prelude();
     let runs_before = super::owner_local::serial_owner_runs_for_test();
@@ -1701,6 +1715,7 @@ fn p4s2_3_owner_depth_arm_ok_path_keeps_a_fresh_operand_rooted() {
 /// verified and the owner runs it on the serial VM's owner mode.
 #[test]
 fn p4s2_3_trap_on_a_serial_owner_signals_the_invalid_bytecode_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     let main = eval_printed(
         &mut ctx,
@@ -1743,5 +1758,45 @@ fn p4s2_3_trap_on_a_vmexec_owner_signals_the_invalid_bytecode_main_signals() {
         super::owner_local::serial_owner_runs_for_test() - runs_before,
         0
     );
+    ctx.green_teardown();
+}
+
+/// Lead #18805 conditions 1-2: the owner engine is chosen once, from the
+/// entry's verification and the era's nmjit capability. An nmjit-capable
+/// era keeps its owners on VmExec (77el's tier-up); otherwise a verified
+/// body runs on the serial VM, and an unverified one on VmExec.
+#[test]
+fn owner_engine_selection_prefers_an_nmjit_era_then_the_serial_vm() {
+    use super::owner_local::OwnerEngine;
+    let serial = if super::owner_local::vmexec_knob() {
+        OwnerEngine::VmExec
+    } else {
+        OwnerEngine::SerialVm
+    };
+    assert_eq!(OwnerEngine::select(true, false), serial);
+    assert_eq!(OwnerEngine::select(true, true), OwnerEngine::VmExecNmjit);
+    assert_eq!(OwnerEngine::select(false, true), OwnerEngine::VmExecNmjit);
+    assert_eq!(OwnerEngine::select(false, false), OwnerEngine::VmExec);
+}
+
+/// The selection as the era makes it, with no test override: the unit
+/// runtime's era runs nmjit for its owners when the crate is built with
+/// `jit` (the default), so an admitted loop runs on VmExec; built without
+/// it, the same loop runs on the serial VM's owner mode, as shipped.
+#[test]
+fn owner_engine_for_an_admitted_loop_follows_the_era_capability() {
+    let mut ctx = with_prelude();
+    let before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1000)");
+    assert_eq!(out, "(124716 t)");
+    let serial_runs = super::owner_local::serial_owner_runs_for_test() - before;
+    if cfg!(feature = "jit") || super::owner_local::vmexec_knob() {
+        assert_eq!(
+            serial_runs, 0,
+            "an nmjit-capable era keeps its owners on VmExec"
+        );
+    } else {
+        assert_eq!(serial_runs, 1, "without nmjit the serial VM runs the owner");
+    }
     ctx.green_teardown();
 }
