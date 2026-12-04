@@ -60,6 +60,7 @@ use crate::emacs_core::subr::effect_schema::{
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::forward::TlsIndex;
 use neovm_value::intern::SymId;
+use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::tagged::value::TaggedValue;
@@ -151,6 +152,11 @@ pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
     let Some(ops) = ready_bytecode_ops(bc) else {
         return false;
     };
+    ops_admit_owner_local(ops)
+}
+
+/// The instruction half of [`admits_owner_local`]: what the memo records.
+fn ops_admit_owner_local(ops: &[Op]) -> bool {
     ops.iter().all(|op| match opcode_slot(op).arm {
         ParallelArm::Scalar => true,
         ParallelArm::World(WorldSplit::Arith(_)) => true,
@@ -158,6 +164,108 @@ pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
         ParallelArm::World(WorldSplit::Escape) => matches!(op, Op::Call(_)),
         ParallelArm::Sealed(_) | ParallelArm::World(WorldSplit::PlainVar(_)) => false,
     })
+}
+
+/// The generation of [`admits_owner_local`]'s accepted set. Bump it in the
+/// same commit that widens or narrows that set (an opcode arm, the
+/// environment rule, an admission context): every answer memoized in a
+/// function's `LazyGnuCode` under an older generation then reads as unknown,
+/// and the callee takes the cold-admission ticket again instead of running
+/// under the old rule.
+pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
+    OwnerAdmissionGeneration::new(1);
+
+/// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
+/// A process-wide static, not TLS: nextest runs each test in its own process.
+#[cfg(test)]
+static OWNER_ADMISSION_POLICY_OVERRIDE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+/// The admission policy generation in force.
+#[inline(always)]
+fn owner_admission_policy() -> OwnerAdmissionGeneration {
+    #[cfg(test)]
+    {
+        let forced = OWNER_ADMISSION_POLICY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return OwnerAdmissionGeneration::new(forced);
+        }
+    }
+    OWNER_ADMISSION_POLICY
+}
+
+/// Bump the policy generation in force, as a commit that changes the
+/// accepted set would (the memo row).
+#[cfg(test)]
+pub(crate) fn bump_owner_admission_policy_for_test() {
+    let next = owner_admission_policy().get() + 1;
+    OWNER_ADMISSION_POLICY_OVERRIDE.store(next, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times [`admits_owner_local`] scanned a callee's instructions for
+/// [`peek_callee_admission`] or [`owner_admission_of`] (the memo row).
+#[cfg(test)]
+static CALLEE_ADMISSION_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn callee_admission_scans_for_test() -> u64 {
+    CALLEE_ADMISSION_SCANS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn scan_callee(bc: &ByteCodeFunction) -> bool {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    admits_owner_local(bc)
+}
+
+/// What an owner may do with a byte-code callee whose iterative admission
+/// is already known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CalleeAdmission {
+    /// Every opcode is in the owner-local set and no environment is
+    /// captured: install it as an iterative frame.
+    Admitted,
+    /// It runs as the serial call under a ticket.
+    Refused,
+    /// The memo for the policy in force is not written yet: warm it under a
+    /// ticket (`ByteCodeFunctionExt::warm_owner_admission`) and classify again.
+    Cold,
+}
+
+/// The owner-local admission of a callee, without writing anything: safe
+/// between tickets, while other owners may be running the same function.
+///
+/// A GNU-backed callee answers from the memo in its shared `LazyGnuCode`
+/// (constant time); a memo of another policy generation is [`Cold`]. An
+/// eager callee has no shared cell to memoize in and is scanned here (its
+/// call cache, not this memo, removes the scan from its repeated calls).
+///
+/// [`Cold`]: CalleeAdmission::Cold
+#[inline]
+pub(crate) fn peek_callee_admission(bc: &ByteCodeFunction) -> CalleeAdmission {
+    if bc.env().is_some() {
+        return CalleeAdmission::Refused;
+    }
+    let answer = match bc.lazy_gnu_code() {
+        Some(lazy) => lazy.peek_owner_admission(owner_admission_policy()),
+        None => Some(scan_callee(bc)),
+    };
+    match answer {
+        Some(true) => CalleeAdmission::Admitted,
+        Some(false) => CalleeAdmission::Refused,
+        None => CalleeAdmission::Cold,
+    }
+}
+
+/// The owner-local admission policy in force applied to decoded
+/// instructions, with the generation that names it: what
+/// `ByteCodeFunctionExt::warm_owner_admission` memoizes under a ticket. The
+/// pair comes from one place so a memo cannot record one rule's answer under
+/// another rule's generation.
+pub(crate) fn owner_admission_of(ops: &[Op]) -> (OwnerAdmissionGeneration, bool) {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    (owner_admission_policy(), ops_admit_owner_local(ops))
 }
 
 /// The owner's poll capability over its `Mutator`, publishing the arena

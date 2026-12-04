@@ -43,6 +43,7 @@
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
+use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
@@ -144,9 +145,14 @@ pub(crate) trait OwnerVmPort {
     fn lifecycle_closing(&mut self) -> bool;
 
     /// Whether a byte-code callee whose iterative admission is already known
-    /// may run owner-locally: every opcode in the owner-local set, no
-    /// captured environment.
-    fn admits_callee(&mut self, code: &ByteCodeFunction) -> bool;
+    /// may run owner-locally (every opcode in the owner-local set, no
+    /// captured environment), read without writing: `Cold` when its memo for
+    /// the admission policy in force is not written yet.
+    fn admits_callee(&mut self, code: &ByteCodeFunction) -> CalleeAdmission;
+
+    /// Under a ticket: memoize the callee's owner-local admission for the
+    /// policy in force, so the next classification between tickets reads it.
+    fn warm_callee(&mut self, code: &ByteCodeFunction);
 
     /// A `Call` took the ticket path, for this reason.
     fn note_call_escape(&mut self, escape: CallEscape);

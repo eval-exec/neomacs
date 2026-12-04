@@ -29,8 +29,9 @@ use super::super::Context;
 use super::super::green::{Control, Lifecycle, SignalHint, ThreadKey};
 use super::super::parallel_exec::frames::FrameArena;
 use super::super::parallel_exec::owner_ports::{
-    FunctionCellRead, OwnerArith, OwnerCode, OwnerEscape, OwnerNmjitDispatch, OwnerPlain,
-    OwnerPoll, OwnerSealed, OwnerSerial, admits_owner_local, call_env_now,
+    CalleeAdmission, FunctionCellRead, OwnerArith, OwnerCode, OwnerEscape, OwnerNmjitDispatch,
+    OwnerPlain, OwnerPoll, OwnerSealed, OwnerSerial, admits_owner_local, call_env_now,
+    peek_callee_admission,
 };
 use super::super::parallel_exec::vm::{CallEnv, CallEscape, VmEntry, VmExec, VmOutcome};
 use super::driver_core::{EscapePhase, TurnStats};
@@ -643,8 +644,12 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         self.code.admitted_primitive_arm(sym)
     }
 
-    fn admits_callee(&mut self, code: &ByteCodeFunction) -> bool {
-        admits_owner_local(code)
+    fn admits_callee(&mut self, code: &ByteCodeFunction) -> CalleeAdmission {
+        peek_callee_admission(code)
+    }
+
+    fn warm_callee(&mut self, code: &ByteCodeFunction) {
+        code.warm_owner_admission();
     }
 
     fn lifecycle_closing(&mut self) -> bool {

@@ -183,6 +183,13 @@ pub(crate) trait ByteCodeFunctionExt {
     /// Whether the executable instructions carry a standing stack proof.
     fn executes_verified_ops(&self) -> bool;
 
+    /// Under a parallel owner's ticket: memoize the owner-local admission
+    /// policy in force over this GNU-backed function's decoded instructions
+    /// in its shared `LazyGnuCode`, so owners classify it between tickets
+    /// without scanning. A function with no lazy cell, or whose decoded
+    /// instructions are not published yet, is left as it is.
+    fn warm_owner_admission(&self);
+
     /// Human-readable disassembly (UPPER: reads decoded policy output).
     /// Its consumer is the unit-test/diagnostic surface, so the crate-private
     /// trait would otherwise read as dead code outside tests.
@@ -374,6 +381,26 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         // this source; None (refusal) is always allowed.
         unsafe { lazy.init_iterative_admission(range) };
         range.is_some()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn warm_owner_admission(&self) {
+        let Some(lazy) = self.lazy_gnu_code().as_ref() else {
+            return;
+        };
+        let Some(decoded) = lazy.decoded_ready() else {
+            return;
+        };
+        // The memo excludes the per-instance env (the readers check it):
+        // clones sharing the cell share the instructions, so the answer is
+        // theirs too.
+        let (generation, admitted) =
+            crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_of(decoded.ops());
+        // SAFETY: `owner_admission_of` is the owner-local admission policy
+        // of `generation` applied to exactly the decoded instructions
+        // published in `lazy`.
+        unsafe { lazy.publish_owner_admission(generation, admitted) };
     }
 
     /// Whether `executable_ops` returns instructions with a standing

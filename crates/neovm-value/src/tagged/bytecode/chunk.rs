@@ -8,7 +8,7 @@
 //! an inherent impl on a type defined here after the crate move).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
 
 use crate::heap_types::LispString;
 use crate::tagged::value::ValueKind;
@@ -84,6 +84,47 @@ pub struct LazyGnuCode {
     /// - `1`: permanently ineligible (absorbing)
     /// - `2`: eligible SSA candidate
     pub(crate) nmjit_ssa_memo: std::sync::atomic::AtomicU8,
+    /// Memoized owner-local admission (an upper policy's answer over the
+    /// decoded instructions, excluding the per-instance env), stamped with the
+    /// policy generation it was computed under: `0` = never computed, else
+    /// `generation << 1 | admitted`. A peek under another generation is
+    /// unknown. Stored with `Release`, loaded with `Acquire`: that pair
+    /// orders the memo byte itself. The decoded payload it summarizes is
+    /// guarded by its own `OnceLock` (`decoded`), which every reader acquires
+    /// before it runs the instructions. Unlike the set-once cells above it can
+    /// be overwritten, by a newer generation's answer.
+    pub(crate) owner_admission: AtomicU8,
+}
+
+/// The generation of the upper owner-local admission policy a memoized
+/// answer in [`LazyGnuCode`] was computed under. `1..=127`: the stored byte
+/// keeps the low bit for the answer and reserves `0` for "never computed".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct OwnerAdmissionGeneration(u8);
+
+impl OwnerAdmissionGeneration {
+    /// # Panics
+    /// At compile time (in a `const` item) or at run time when `generation`
+    /// is outside `1..=127`.
+    #[doc(hidden)]
+    pub const fn new(generation: u8) -> Self {
+        assert!(
+            generation >= 1 && generation <= 127,
+            "owner admission generation must be in 1..=127"
+        );
+        Self(generation)
+    }
+
+    /// The generation number.
+    #[doc(hidden)]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
+    const fn stamp(self, admitted: bool) -> u8 {
+        (self.0 << 1) | admitted as u8
+    }
 }
 
 impl LazyGnuCode {
@@ -101,6 +142,7 @@ impl LazyGnuCode {
             proof: OnceLock::new(),
             iterative_admission: OnceLock::new(),
             nmjit_ssa_memo: std::sync::atomic::AtomicU8::new(Self::NMJIT_SSA_MEMO_UNKNOWN),
+            owner_admission: AtomicU8::new(0),
         }
     }
 
@@ -167,6 +209,43 @@ impl LazyGnuCode {
             std::sync::atomic::Ordering::Release,
             std::sync::atomic::Ordering::Relaxed,
         );
+    }
+
+    /// SEAL read: the memoized owner-local admission computed under
+    /// `generation`, or `None` when it was never computed or was computed
+    /// under another generation.
+    ///
+    /// `Acquire` pairs with the `Release` in
+    /// [`Self::publish_owner_admission`], so the memo byte is never a data
+    /// race between the ticket holder that writes it and the owners that
+    /// peek it between their tickets. It does not guard the decoded
+    /// instructions: those are published once through `decoded`'s
+    /// `OnceLock`, and a reader reaches them through that cell.
+    #[inline]
+    #[doc(hidden)]
+    pub fn peek_owner_admission(&self, generation: OwnerAdmissionGeneration) -> Option<bool> {
+        let stamp = self.owner_admission.load(AtomicOrdering::Acquire);
+        (stamp >> 1 == generation.get()).then_some(stamp & 1 == 1)
+    }
+
+    /// SEAL: publish the owner-local admission answer for `generation`,
+    /// replacing an answer of any other generation.
+    ///
+    /// # Safety
+    /// `admitted` is the upper owner-local admission policy of `generation`
+    /// applied to exactly the decoded instructions published in `decoded`
+    /// (they are source-invariant, so every clone sharing this cell gets the
+    /// same answer). A wrong `true` lets a parallel owner run an instruction
+    /// outside its owner-local set without a ticket.
+    #[inline]
+    #[doc(hidden)]
+    pub unsafe fn publish_owner_admission(
+        &self,
+        generation: OwnerAdmissionGeneration,
+        admitted: bool,
+    ) {
+        self.owner_admission
+            .store(generation.stamp(admitted), AtomicOrdering::Release);
     }
 
     /// Layout pin. The field stays `pub(crate)`.

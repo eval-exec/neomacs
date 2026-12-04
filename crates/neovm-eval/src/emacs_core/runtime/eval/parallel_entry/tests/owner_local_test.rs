@@ -1871,3 +1871,193 @@ fn owner_engine_for_an_admitted_loop_follows_the_era_capability() {
     }
     ctx.green_teardown();
 }
+
+/// Defines `p4-s2a-loop`, `p4-s2a-ident` (admitted) and `p4-s2a-carf`
+/// (`car` is Sealed: refused). `p4-s2a-loop` is `p4-loop-floatp`'s bytes with
+/// the callee constant replaced: `(lambda (n x) (let ((acc 0) (i 0)) (while
+/// (< i n) (if (CALLEE x) (setq acc (1+ acc))) (setq i (1+ i))) acc))`, one
+/// `Call(1)` of CALLEE per iteration.
+const S2A_PRELUDE: &str = r#"(progn
+  (fset 'p4-s2a-ident (p4-bc 257 '(137 135) [] 2))
+  (fset 'p4-s2a-carf (p4-bc 257 '(137 64 135) [] 2))
+  (fset 'p4-s2a-mk (lambda (callee)
+     (p4-bc 514 '(192 137 137 4 87 131 22 0 193 3 33 131 18 0 1 84 178 2 84 130 2 0 1 135) (vector 0 callee) 6)))
+  (fset 'p4-s2a-loop (p4-s2a-mk 'p4-s2a-ident))
+  (fset 'p4-s2a-car-loop (p4-s2a-mk 'p4-s2a-carf))
+  t)"#;
+
+fn with_s2a_prelude() -> Context {
+    let mut ctx = with_prelude();
+    assert_eq!(eval_printed(&mut ctx, S2A_PRELUDE), "t");
+    ctx
+}
+
+fn count_escapes(escapes: &[CallEscape], which: CallEscape) -> usize {
+    escapes.iter().filter(|e| **e == which).count()
+}
+
+/// INTERPRETER step (2) S2a: an owner classifies an admitted callee from
+/// the memo in its shared `LazyGnuCode`, not by scanning its instructions
+/// on every call. 5000 calls of `p4-s2a-ident` from an owner scan two
+/// callees once each (the thunk's callee `p4-s2a-loop` and `p4-s2a-ident`,
+/// each warmed by one cold-admission ticket); without the memo the scan runs
+/// on every call (>= 5000).
+///
+/// Then the admission policy generation is bumped (as a commit that widens
+/// or narrows the owner-local set would): the memos read as unknown, each
+/// callee takes the cold-admission ticket again and is re-scanned once under
+/// the new generation (lead #19000 condition 1). A memo that ignored the
+/// generation would keep the old answer: no second ColdAdmission.
+#[test]
+fn s2a_owner_admission_is_memoized_per_callee_and_per_policy_generation() {
+    use super::super::parallel_exec::owner_ports::{
+        bump_owner_admission_policy_for_test, callee_admission_scans_for_test,
+    };
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2a_prelude();
+    // Warm the iterative cells on Main (not the owner memo: Main never
+    // writes it), so the only cold escapes are the owner memo's.
+    assert_eq!(eval_printed(&mut ctx, "(p4-s2a-loop 3 1)"), "3");
+    let _ = super::owner_local::take_call_escapes_for_test();
+
+    for round in 0..2 {
+        let before = callee_admission_scans_for_test();
+        let out = eval_printed(&mut ctx, "(p4-run 'p4-s2a-loop 5000 1)");
+        assert_eq!(out, "(5000 t)", "round {round}");
+        let scans = callee_admission_scans_for_test() - before;
+        assert_eq!(scans, 2, "round {round}: one scan per callee, not per call");
+        let escapes = super::owner_local::take_call_escapes_for_test();
+        assert_eq!(
+            escapes,
+            [CallEscape::ColdAdmission, CallEscape::ColdAdmission],
+            "round {round}: each callee warms once under a ticket"
+        );
+        // The memo of this generation is now warm: a second run scans nothing.
+        let before = callee_admission_scans_for_test();
+        assert_eq!(
+            eval_printed(&mut ctx, "(p4-run 'p4-s2a-loop 5000 1)"),
+            "(5000 t)"
+        );
+        assert_eq!(
+            callee_admission_scans_for_test() - before,
+            0,
+            "round {round}"
+        );
+        assert_eq!(
+            super::owner_local::take_call_escapes_for_test(),
+            Vec::<CallEscape>::new()
+        );
+        bump_owner_admission_policy_for_test();
+    }
+    ctx.green_teardown();
+}
+
+/// S2a: a refused callee stays refused after its memo exists. `p4-s2a-carf`
+/// runs the Sealed `car` opcode: its first call warms the memo (false) under
+/// one cold-admission ticket, and every call, that one included, then runs
+/// as the serial call under a ticket (`Ineligible`), never as an iterative
+/// owner frame. A memo that answered `true` would install it: no
+/// `Ineligible` escapes.
+#[test]
+fn s2a_refused_callee_stays_on_the_ticket_path_after_its_memo_is_written() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2a_prelude();
+    assert_eq!(eval_printed(&mut ctx, "(p4-s2a-car-loop 3 '(1))"), "3");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-s2a-car-loop 200 '(1))");
+    assert_eq!(out, "(200 t)");
+    let escapes = super::owner_local::take_call_escapes_for_test();
+    // The loop's own memo and the refused callee's: one warm each.
+    assert_eq!(
+        count_escapes(&escapes, CallEscape::ColdAdmission),
+        2,
+        "{escapes:?}"
+    );
+    assert_eq!(
+        count_escapes(&escapes, CallEscape::Ineligible),
+        200,
+        "{escapes:?}"
+    );
+    assert_eq!(escapes.len(), 202, "{escapes:?}");
+    ctx.green_teardown();
+}
+
+/// S2a publication (lead #19000 condition 2): the memo is written under one
+/// owner's ticket and read by other owners between their tickets.
+///
+/// The read that needs the memo's `Release`/`Acquire` is a LATE reader: an
+/// owner that peeks a memo another owner already warmed and has taken no
+/// ticket since. A reader that finds the memo cold requests a ticket at once,
+/// and the request/grant synchronizes it before the warming owner's write,
+/// so racing first calls alone order every pair (an earlier version of this
+/// row passed under ThreadSanitizer with a plain memo for that reason).
+///
+/// So the owners leave a common gate (`p4-s2a-go`, redefined by Main) and
+/// then wait `i * 2000000` iterations before calling `p4-s2a-race`: owner 0
+/// finds its callees cold and warms them under a ticket; owners 1-3 read the
+/// warmed memos without a ticket in between. With a plain load and store
+/// ThreadSanitizer (scripts/ci/run-tsan-parallel-rows.sh, this module is in
+/// its default filter) reports owner 0's write against those reads.
+///
+/// Gate i is `(lambda () (while (not (p4-s2a-go))) (let ((k 0)) (while (< k
+/// D_i) (setq k (1+ k)))) (p4-s2a-race 20000 1))`.
+#[test]
+fn s2a_owners_racing_the_first_call_of_a_cold_callee_agree() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2a_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (fset 'p4-s2a-no (p4-bc 0 '(192 135) [nil] 1))
+           (fset 'p4-s2a-yes (p4-bc 0 '(192 135) [t] 1))
+           (fset 'p4-s2a-go (symbol-function 'p4-s2a-no))
+           (fset 'p4-s2a-ident2 (p4-bc 257 '(137 135) [] 2))
+           (fset 'p4-s2a-race (p4-s2a-mk 'p4-s2a-ident2))
+           (let* ((gate (lambda (delay)
+                          (p4-bc 0 '(192 32 131 0 0 193 137 194 87 131 16 0 84 130 6 0 136 195 196 197 34 135)
+                                 (vector 'p4-s2a-go 0 delay 'p4-s2a-race 20000 1) 4)))
+                  (ths (mapcar (lambda (i) (neomacs-make-parallel-thread (funcall gate (* i 2000000)) \"s2a-race\"))
+                               '(0 1 2 3))))
+             (sleep-for 0.05)
+             (fset 'p4-s2a-go (symbol-function 'p4-s2a-yes))
+             (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths))))",
+    );
+    assert_eq!(out, "((20000 20000 20000 20000) (t t t t))");
+    let escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        escapes.iter().all(|e| *e == CallEscape::ColdAdmission),
+        "only cold warms escape: {escapes:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// S2a publication at the cell (lead #19000 condition 2), independent of
+/// the owner protocol: one thread publishes a memo while another spins
+/// peeking it, with no other synchronization between them. The Acquire load
+/// pairs with the Release store; with a plain load and store this is a data
+/// race that ThreadSanitizer reports whatever the schedule. The protocol row
+/// above (`s2a_owners_racing_the_first_call_of_a_cold_callee_agree`) cannot
+/// show that RED on its own: in nine TSan runs over three schedules a plain
+/// memo was never reported there, because something in the ticket/poll
+/// protocol orders those accesses (which edge was not identified). The memo
+/// must not lean on that incidental ordering, so this row pins the cell's
+/// own contract.
+#[test]
+fn s2a_owner_admission_memo_publishes_across_threads() {
+    use crate::emacs_core::eval::parallel_exec::owner_ports::OWNER_ADMISSION_POLICY;
+    use neovm_value::tagged::bytecode::chunk::LazyGnuCode;
+    let cell = std::sync::Arc::new(LazyGnuCode::new());
+    let reader = {
+        let cell = std::sync::Arc::clone(&cell);
+        std::thread::spawn(move || {
+            while cell.peek_owner_admission(OWNER_ADMISSION_POLICY).is_none() {
+                std::hint::spin_loop();
+            }
+            cell.peek_owner_admission(OWNER_ADMISSION_POLICY)
+        })
+    };
+    // SAFETY: a refusal (`false`) is always a sound answer; no code runs
+    // from this empty cell.
+    unsafe { cell.publish_owner_admission(OWNER_ADMISSION_POLICY, false) };
+    assert_eq!(reader.join().expect("reader"), Some(false));
+}

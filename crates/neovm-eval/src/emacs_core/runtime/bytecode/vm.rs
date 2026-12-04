@@ -3314,7 +3314,13 @@ impl<'a> Vm<'a> {
             _ => None,
         };
         if let Some(code) = callee.and_then(|value| value.bytecode_data_if_materialized()) {
-            let _ = self.can_enter_interpreter_frame_iteratively(code, nargs);
+            // The iterative cell first: its probe decodes, and the owner memo
+            // summarizes the decoded instructions.
+            if self.can_enter_interpreter_frame_iteratively(code, nargs)
+                && let Some(port) = &mut self.owner
+            {
+                port.warm_callee(code);
+            }
         }
     }
 
@@ -3343,22 +3349,22 @@ impl<'a> Vm<'a> {
                 Some(CallEscape::Ineligible),
             ),
             Some(true) => {
-                if self
-                    .owner
-                    .as_mut()
-                    .is_some_and(|port| port.admits_callee(code))
-                {
-                    (
+                use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
+                match self.owner.as_mut().map(|port| port.admits_callee(code)) {
+                    Some(CalleeAdmission::Admitted) => (
                         ResolvedStackCallTarget::Interpreter {
                             call: PreparedInterpreterCall::new(callee, code),
                         },
                         None,
-                    )
-                } else {
-                    (
+                    ),
+                    Some(CalleeAdmission::Cold) => (
+                        ResolvedStackCallTarget::Generic,
+                        Some(CallEscape::ColdAdmission),
+                    ),
+                    Some(CalleeAdmission::Refused) | None => (
                         ResolvedStackCallTarget::Generic,
                         Some(CallEscape::Ineligible),
-                    )
+                    ),
                 }
             }
         }
