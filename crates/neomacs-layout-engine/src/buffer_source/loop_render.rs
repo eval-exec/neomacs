@@ -58,6 +58,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // needs no invalidation — point does not move during a walk, and a
         // window the walk has passed can never cover a later position.
         let mut route_refusals = crate::buffer_source::row_route::RouteRefusalWindow::default();
+        let tty_glyphless = crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
         while self.progress.byte_idx() < text.len()
             && self
                 .row_build
@@ -188,6 +189,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         face_resolution_context,
                         text,
                         params,
+                        tty_glyphless,
                     ),
                     source_walk,
                     active_face_state,

@@ -61,6 +61,15 @@ pub enum WindowLayoutQueryScope {
         start: LispCharPos1,
         count: std::num::NonZeroUsize,
     },
+    /// Row walk from `start` bounded by `count`, stopping immediately after
+    /// completing the row that covers `stop_after`. Used by backward row
+    /// motion so offscreen measurement never lays out rows past `origin`
+    /// that the retained viewport snapshot already covers.
+    RowsUntil {
+        start: LispCharPos1,
+        count: std::num::NonZeroUsize,
+        stop_after: LispCharPos1,
+    },
     /// At least this pixel extent at an explicit source start (or through EOB).
     /// A certified observation may supply a larger complete prefix. Its end
     /// and geometry always describe that returned prefix, without cropping.

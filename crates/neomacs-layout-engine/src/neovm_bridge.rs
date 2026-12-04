@@ -1874,6 +1874,11 @@ pub(crate) fn buffer_display_table_glyph_vector_p<B: LayoutBufferView + ?Sized>(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TtyGlyphlessCharDisplay {
     table: Option<Value>,
+    /// Bit `c` is set when ASCII code point `c < 128` resolves to a
+    /// non-`None` [`GlyphlessMethod`] in `table`. Under GNU's default
+    /// `glyphless-char-display` this mask is `0`, letting the per-character
+    /// hot path return `None` without touching the char-table.
+    ascii_non_none_mask: u128,
 }
 
 impl TtyGlyphlessCharDisplay {
@@ -1889,17 +1894,31 @@ impl TtyGlyphlessCharDisplay {
                 .as_char_table_obj()
                 .is_some_and(|table| !table.extras.is_empty())
         });
-        Self { table }
+        let mut ascii_non_none_mask = 0u128;
+        if let Some(table_val) = table {
+            for code in 0u32..128 {
+                if Self::method_for_table(table_val, code).is_some() {
+                    ascii_non_none_mask |= 1u128 << code;
+                }
+            }
+        }
+        Self {
+            table,
+            ascii_non_none_mask,
+        }
     }
 
-    pub(crate) fn method_for(
-        self,
-        character: neovm_core::emacs_core::emacs_char::EmacsChar,
-    ) -> Option<GlyphlessMethod> {
-        let mut method =
-            neovm_core::emacs_core::chartable::ct_ref(&self.table?, i64::from(character.code()));
+    #[inline]
+    fn method_for_table(table: Value, code: u32) -> Option<GlyphlessMethod> {
+        let mut method = neovm_core::emacs_core::chartable::ct_ref(&table, i64::from(code));
+        if method.is_nil() {
+            return None;
+        }
         if method.is_cons() {
             method = method.cons_cdr();
+            if method.is_nil() {
+                return None;
+            }
         }
         match method.as_bare_symbol_name() {
             Some("zero-width") => Some(GlyphlessMethod::ZeroWidth),
@@ -1911,6 +1930,18 @@ impl TtyGlyphlessCharDisplay {
                 .and_then(|text| GlyphlessAcronym::from_ascii(&text))
                 .map(GlyphlessMethod::Acronym),
         }
+    }
+
+    #[inline]
+    pub(crate) fn method_for(
+        self,
+        character: neovm_core::emacs_core::emacs_char::EmacsChar,
+    ) -> Option<GlyphlessMethod> {
+        let code = character.code();
+        if code < 128 && (self.ascii_non_none_mask & (1u128 << code)) == 0 {
+            return None;
+        }
+        Self::method_for_table(self.table?, code)
     }
 }
 

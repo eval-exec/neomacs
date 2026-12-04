@@ -981,7 +981,9 @@ fn small_vertical_motion_measures_only_the_needed_rows() {
     let observed = counts.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. } = &scope {
+        if let WindowLayoutQueryScope::Rows { count, .. }
+        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        {
             observed.borrow_mut().push(count.get());
         }
         match query.query_window_layout(eval, frame, window, scope) {
@@ -1027,7 +1029,9 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
     let observed = counts.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. } = &scope {
+        if let WindowLayoutQueryScope::Rows { count, .. }
+        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        {
             observed.borrow_mut().push(count.get());
         }
         match query.query_window_layout(eval, frame, window, scope) {
@@ -5435,7 +5439,12 @@ fn scroll_down_tty_reuses_backward_walk_for_screen_line_viewport() {
         let calls = recorded.borrow().clone();
         let rows_queries = calls
             .iter()
-            .filter(|s| matches!(s, WindowLayoutQueryScope::Rows { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowsUntil { .. }
+                )
+            })
             .count();
         assert_eq!(
             rows_queries, 1,
@@ -5833,6 +5842,234 @@ fn scroll_up_tty_burst_runs_one_walk_per_scroll() {
             calls.len() <= 1,
             "TTY burst scroll-up step {step} must perform <= 1 walk (no Position query when point == window-start), got {}: {calls:?}",
             calls.len()
+        );
+    }
+}
+
+#[test]
+fn scroll_down_tty_wrapped_lines_avoids_doubling_retry_via_rows_until() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-down-linenum-wrap", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    // Match #914's display-line-numbers + wrapped `@@` hunk headers:
+    // ~10% of lines wrap to 2 display rows at 94-col text width (100 - 6 gutter).
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   display-line-numbers t
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 450)
+                 (if (= (mod i 12) 0)
+                     (insert (format "@@ -%d,28 +%d,30 @@ fn layout_window_rows_%03d(ctx: &mut Context, frame: FrameId) -> Result<bool>\n" i i i))
+                   (insert (format "     let row_state_%03d = snapshot.row_geometry_at(frame_id, window_id, %d, %d);\n" i i i)))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup wrapped linenum tty buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, usize)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        let outcome = match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                let row_count = query.geometry().map(|g| g.rows.len()).unwrap_or(0);
+                sink.borrow_mut().push((scope, row_count));
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        };
+        outcome
+    })
+    .expect("install layout query");
+
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    let mut gutter_transition_steps = 0usize;
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        let backward_calls: Vec<_> = calls
+            .iter()
+            .filter(|(scope, _)| matches!(scope, WindowLayoutQueryScope::RowsUntil { .. }))
+            .collect();
+        let backward_rows: usize = backward_calls.iter().map(|(_, n)| *n).sum();
+        assert_eq!(
+            backward_calls.len(),
+            1,
+            "TTY scroll-down with wrapped lines step {step} must avoid doubling retries and settle backward motion in 1 RowsUntil walk, got {}: {calls:?}",
+            backward_calls.len()
+        );
+        assert!(
+            backward_rows <= 30,
+            "TTY scroll-down step {step} must stop at origin without walking past it (got {backward_rows} backward rows across {calls:?})"
+        );
+        if calls.len() > 1 {
+            // Crossing the 3-digit -> 2-digit `display-line-numbers` width
+            // boundary legitimately declines snapshot splice because the wider
+            // text area can unwrap a line; at most one step crosses line 100.
+            assert_eq!(
+                calls.len(),
+                2,
+                "step {step} may add at most 1 viewport re-walk on gutter width change, got {calls:?}"
+            );
+            gutter_transition_steps += 1;
+        }
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    assert!(
+        gutter_transition_steps <= 1,
+        "at most 1 scroll-down step crosses the 100-line gutter-width boundary, got {gutter_transition_steps}"
+    );
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 scroll-down with wrapped line numbers must return to point-min"
+    );
+}
+
+#[test]
+fn scroll_up_tty_burst_preserve_runs_at_most_one_walk_per_scroll() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-up-burst-preserve", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position t)
+             (let ((i 1))
+               (while (<= i 450)
+                 (insert (format "line %04d: tty burst preserve scroll-up single-walk payload\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (forward-line 12)
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup tty preserve burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil)) (scroll-up nil) (setq last-command 'scroll-up))",
+        )
+        .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "TTY burst scroll-up with scroll-preserve-screen-position=t step {step} must perform <= 1 walk by carrying the forward viewport, got {}: {calls:?}",
+            calls.len()
+        );
+        // Point must remain 12 visual lines below window-start on every step.
+        let line_delta = eval
+            .eval_str("(- (line-number-at-pos (point)) (line-number-at-pos (window-start)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert_eq!(
+            line_delta, 12,
+            "step {step} must preserve screen row 12 under burst scroll-up"
+        );
+    }
+
+    // Also verify `goal.y == 0` (point == window-start) carries the forward
+    // viewport without backtracking 1 source line behind `new_start`.
+    eval.eval_str(
+        "(progn (goto-char (point-min)) (set-window-point nil (point-min)) (set-window-start nil (point-min) t) (setq last-command nil))",
+    )
+    .unwrap();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil)) (scroll-up nil) (setq last-command 'scroll-up))",
+        )
+        .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "TTY burst scroll-up with preserve=t at top row (goal.y=0) step {step} must perform <= 1 walk, got {}: {calls:?}",
+            calls.len()
+        );
+        let line_delta = eval
+            .eval_str("(- (line-number-at-pos (point)) (line-number-at-pos (window-start)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert_eq!(
+            line_delta, 0,
+            "step {step} must preserve top screen row 0 under burst scroll-up"
         );
     }
 }

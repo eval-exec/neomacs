@@ -2507,6 +2507,46 @@ fn glyphless_char_display_uses_the_tty_branch_as_a_typed_acronym() {
             GlyphlessAcronym::from_ascii("v").expect("one ASCII acronym")
         )),
     );
+    let captured = TtyGlyphlessCharDisplay::capture(buf);
+    assert_eq!(captured.ascii_non_none_mask, 0);
+    assert_eq!(captured.method_for(EmacsChar::from_char('a')), None);
+    assert_eq!(
+        captured.method_for(EmacsChar::from_char('▼')),
+        Some(GlyphlessMethod::Acronym(
+            GlyphlessAcronym::from_ascii("v").expect("one ASCII acronym")
+        )),
+    );
+
+    // Custom ASCII entries in `glyphless-char-display` must set their bits in
+    // `ascii_non_none_mask` and resolve identically to GNU's TTY branch.
+    neovm_core::emacs_core::chartable::ct_set_single(&table, 'x' as i64, Value::symbol("hex-code"));
+    neovm_core::emacs_core::chartable::ct_set_single(
+        &table,
+        'y' as i64,
+        Value::cons(Value::symbol("empty-box"), Value::string("XY")),
+    );
+    neovm_core::emacs_core::chartable::ct_set_single(
+        &table,
+        'z' as i64,
+        Value::cons(Value::symbol("hex-code"), Value::NIL),
+    );
+    let buf = evaluator.buffer_manager().get(buf_id).unwrap();
+    let custom = TtyGlyphlessCharDisplay::capture(buf);
+    assert_ne!(custom.ascii_non_none_mask & (1u128 << ('x' as u32)), 0);
+    assert_ne!(custom.ascii_non_none_mask & (1u128 << ('y' as u32)), 0);
+    assert_eq!(custom.ascii_non_none_mask & (1u128 << ('z' as u32)), 0);
+    assert_eq!(
+        custom.method_for(EmacsChar::from_char('x')),
+        Some(GlyphlessMethod::HexCode)
+    );
+    assert_eq!(
+        custom.method_for(EmacsChar::from_char('y')),
+        Some(GlyphlessMethod::Acronym(
+            GlyphlessAcronym::from_ascii("XY").expect("two-char ASCII acronym")
+        ))
+    );
+    assert_eq!(custom.method_for(EmacsChar::from_char('z')), None);
+    assert_eq!(custom.method_for(EmacsChar::from_char('a')), None);
 }
 
 #[test]

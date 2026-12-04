@@ -14,6 +14,22 @@ pub(crate) fn plan_plain_row_classified<B: LayoutBufferView>(
     fit: RowRouteFit<'_>,
     policy: RowRouteWindowPolicy,
 ) -> Result<PlainRowPlan, RouteRefusal> {
+    plan_plain_row_classified_with_glyphless(
+        buffer,
+        row,
+        fit,
+        policy,
+        crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer),
+    )
+}
+
+pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
+    buffer: &B,
+    row: RowRouteRowStart<'_>,
+    fit: RowRouteFit<'_>,
+    policy: RowRouteWindowPolicy,
+    tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
+) -> Result<PlainRowPlan, RouteRefusal> {
     if policy.hscroll_active {
         return Err(RouteRefusal::PolicyHscroll);
     }
@@ -147,7 +163,7 @@ pub(crate) fn plan_plain_row_classified<B: LayoutBufferView>(
     // filling the row keeps the buffer pipeline (continuation/truncation
     // policy owns that edge).
     let scan = routed_line_scan(
-        buffer,
+        tty_glyphless,
         row.text,
         row.byte_idx,
         fit,

@@ -311,12 +311,35 @@ pub(crate) fn resolve(
     Ok(resolve_with_snapshot(eval, request)?.map(|(motion, _)| motion))
 }
 
+/// Resolve a motion request directly against an already-measured snapshot
+/// produced earlier in the same scroll plan without issuing another walk.
+pub(crate) fn resolve_on_snapshot(
+    eval: &mut Context,
+    snapshot: &WindowDisplaySnapshot,
+    request: MotionRequest,
+) -> Option<MeasuredMotion> {
+    let (accessible, wrap) = motion_parameters(eval, request)?;
+    vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
+}
+
 /// Resolve motion and return the offscreen measurement snapshot when the
 /// canonical row producer ran (returns `None` for the snapshot when settled
 /// from the already-retained viewport snapshot).
 pub(crate) fn resolve_with_snapshot(
     eval: &mut Context,
     request: MotionRequest,
+) -> Result<Option<(MeasuredMotion, Option<WindowDisplaySnapshot>)>, Flow> {
+    resolve_with_snapshot_min_rows(eval, request, None)
+}
+
+/// Like [`resolve_with_snapshot`], but ensures a forward offscreen walk
+/// measures at least `min_rows` rows so callers (e.g. burst `scroll-up` with
+/// `scroll-preserve-screen-position`) can carry the full viewport snapshot
+/// forward for the next scroll command without a second walk.
+pub(crate) fn resolve_with_snapshot_min_rows(
+    eval: &mut Context,
+    request: MotionRequest,
+    min_rows: Option<std::num::NonZeroUsize>,
 ) -> Result<Option<(MeasuredMotion, Option<WindowDisplaySnapshot>)>, Flow> {
     if !engine_for_context(eval).uses_display_rows() {
         return Ok(None);
@@ -336,12 +359,19 @@ pub(crate) fn resolve_with_snapshot(
     {
         return Ok(Some((motion, None)));
     }
+    if let Some(snapshot) =
+        eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, request.buffer)
+        && let Some(motion) =
+            vertical_motion_on_rows(&snapshot, request, accessible, wrap).settled()
+    {
+        return Ok(Some((motion, None)));
+    }
 
     // GNU reruns the display iterator when redisplay's rows are unavailable.
     // The column scanner cannot substitute for that walk: display strings,
     // proportional faces and replacements can change the row boundaries.
     Ok(
-        measurement::resolve_with_snapshot(eval, frame_id, window_id, request)?
+        measurement::resolve_with_snapshot_min_rows(eval, frame_id, window_id, request, min_rows)?
             .map(|(motion, snapshot)| (motion, Some(snapshot))),
     )
 }

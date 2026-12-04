@@ -106,6 +106,17 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 params.measurement_rows = Some(count);
                 Some(start)
             }
+            WindowLayoutQueryScope::RowsUntil {
+                start,
+                count,
+                stop_after,
+            } => {
+                params.measurement_rows = Some(count);
+                params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(
+                    stop_after.as_i64().saturating_sub(1),
+                ));
+                Some(start)
+            }
             WindowLayoutQueryScope::Pixels { start, height } => {
                 params.measurement_pixels = Some(height);
                 Some(start)
@@ -261,6 +272,17 @@ pub(super) fn resolve_window_display_source_params(
             }
             WindowLayoutQueryScope::Rows { start, count } => {
                 params.measurement_rows = Some(count);
+                Some(start)
+            }
+            WindowLayoutQueryScope::RowsUntil {
+                start,
+                count,
+                stop_after,
+            } => {
+                params.measurement_rows = Some(count);
+                params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(
+                    stop_after.as_i64().saturating_sub(1),
+                ));
                 Some(start)
             }
             WindowLayoutQueryScope::Pixels { start, height } => {

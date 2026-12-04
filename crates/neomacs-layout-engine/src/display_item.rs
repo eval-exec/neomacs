@@ -1157,17 +1157,21 @@ pub(crate) fn control_char_caret_char(ch: char) -> Option<char> {
     }
 }
 
+#[inline]
 pub(crate) fn glyphless_method_for_char(
     ch: char,
     joiner_policy: GlyphlessJoinerPolicy,
 ) -> Option<GlyphlessMethod> {
+    let cp = ch as u32;
+    if cp < 0x80 {
+        return None;
+    }
     if joiner_policy == GlyphlessJoinerPolicy::PreserveForComposition
         && crate::composition::is_composition_joiner(ch)
     {
         return None;
     }
 
-    let cp = ch as u32;
     match cp {
         // NB: the C1 controls (U+0080..U+009F) and unassigned specials
         // (U+FFF0..U+FFF8) are NON-PRINTABLE, so GNU escapes them as `\`+octal in

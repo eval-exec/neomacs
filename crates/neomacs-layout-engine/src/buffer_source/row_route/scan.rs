@@ -160,8 +160,8 @@ pub(super) struct RoutedLineScan {
 /// before committing. `tail` evolves as the writer's row view would: a
 /// pushed char becomes `(ch, lone-regional-indicator)`, a merged extender
 /// becomes the cluster's last char, a tab's stretch glyph clears it.
-pub(super) fn routed_line_scan<B: LayoutBufferView + ?Sized>(
-    buffer: &B,
+pub(super) fn routed_line_scan(
+    tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
     text: &[u8],
     byte_idx: usize,
     fit: RowRouteFit<'_>,
@@ -284,9 +284,7 @@ pub(super) fn routed_line_scan<B: LayoutBufferView + ?Sized>(
         // A glyphless-char-display entry changes both the emitted text and
         // its width.  Leave this row to the typed buffer pipeline, which has
         // the Lisp table and GNU's TTY-branch semantics.
-        if crate::neovm_bridge::buffer_glyphless_char_display(buffer, EmacsChar::from_char(ch))
-            .is_some()
-        {
+        if tty_glyphless.method_for(EmacsChar::from_char(ch)).is_some() {
             return Err(RouteRefusal::ScanChar);
         }
         // Pipeline decision order: non-Text chars break the text run into
