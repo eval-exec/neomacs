@@ -1028,6 +1028,11 @@ impl LayoutBufferView for LayoutBufferSnapshot {
         plist_get(plist, &property)
     }
 
+    fn layout_category_symbol_plist(&self, category: Value) -> Option<Value> {
+        let category_id = category.as_bare_symbol_id()?;
+        self.category_symbol_plists.get(&category_id).copied()
+    }
+
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,

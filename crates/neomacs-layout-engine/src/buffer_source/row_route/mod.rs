@@ -44,7 +44,7 @@
 //!   positions exactly like GNU `compute_stop_pos` bounds the iterator's
 //!   text runs and `handle_face_prop` re-resolves the face at each stop.
 //!   Overlays intersecting the row are allowed when they carry ONLY
-//!   face-affecting properties ([`ROUTE_SAFE_OVERLAY_PROPS`]): their faces
+//!   properties outside [`ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS`]): their faces
 //!   merge through the same checkpoint resolver seam (GNU
 //!   `face_at_buffer_position`'s ascending-priority overlay loop) and their
 //!   starts/ends segment the row like GNU `next_overlay_change` folded into

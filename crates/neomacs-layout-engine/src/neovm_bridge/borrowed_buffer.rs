@@ -246,6 +246,11 @@ impl LayoutBufferView for BorrowedLayoutBuffer<'_> {
         neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(id);
         neovm_core::emacs_core::plist::plist_get(self.obarray.symbol_plist_id(id), &property)
     }
+    fn layout_category_symbol_plist(&self, category: Value) -> Option<Value> {
+        let id = category.as_bare_symbol_id()?;
+        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(id);
+        Some(self.obarray.symbol_plist_id(id))
+    }
     fn layout_automatic_composition_spans(&self) -> &[CharRange] {
         &self.spans
     }

@@ -460,6 +460,13 @@ pub(crate) trait LayoutBufferView {
     fn layout_category_symbol_property(&self, _category: Value, _property: Value) -> Option<Value> {
         None
     }
+    /// Return CATEGORY's full symbol plist as captured for this immutable
+    /// layout view (`Some(Value::NIL)` means captured and empty; `None` means
+    /// uncaptured or no symbol environment is available, so callers must
+    /// treat the category conservatively).
+    fn layout_category_symbol_plist(&self, _category: Value) -> Option<Value> {
+        None
+    }
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
