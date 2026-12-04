@@ -34,6 +34,7 @@ shell!(cancelled_starts_are_never_runnable_and_owner_can_retry);
 shell!(wrong_start_heap_or_owner_returns_the_live_permit);
 shell!(wrong_key_heap_owner_and_generation_refuse_without_changes);
 shell!(generation_exhaustion_and_duplicate_owner_leave_membership_unchanged);
+shell!(wait_request_for_waits_out_gate_and_entry_contention);
 shell!(running_or_starting_owner_cannot_be_omitted_from_summary);
 shell!(owner_publication_restores_exact_image_and_refuses_old_epoch);
 shell!(outstanding_worker_loan_refuses_publication_and_retirement_then_recovers);

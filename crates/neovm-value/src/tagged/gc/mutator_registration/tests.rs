@@ -175,6 +175,50 @@ fn wrong_key_heap_owner_and_generation_refuse_without_changes<K: EraKeeper>(
     });
 }
 
+/// `wait_request_for` documents "Expiry is `Busy`", but the gate and the
+/// owner's entry are taken with `try_lock`, and a contended lock returned
+/// `Busy` at once, before the deadline (the 77el `pentry_l62` TSan red: the
+/// keeper held the gate or entry while it requested the stop). Contention
+/// now waits, as `poll_target_epoch` retries it: with the gate, then the
+/// entry, held by someone else and no stop pending, the bounded wait runs
+/// to its deadline and only then reports `Busy`. Held here on the waiting
+/// thread itself, where `try_lock` reports the same `WouldBlock`.
+fn wait_request_for_waits_out_gate_and_entry_contention<K: EraKeeper>(
+    with_mutator_era: &mut MutatorEra<'_, K>,
+) {
+    with_mutator_era(&mut |era| {
+        let budget = std::time::Duration::from_millis(200);
+        let owner = era
+            .register(1, 0)
+            .unwrap()
+            .activate(era.heap_identity(), 1)
+            .unwrap();
+        let gate = era.registry().lock().unwrap();
+        let started = std::time::Instant::now();
+        let waited = owner.wait_request_for(budget);
+        let gate_elapsed = started.elapsed();
+        drop(gate);
+        assert_eq!(waited, Err(RendezvousError::Busy));
+        assert!(
+            gate_elapsed >= budget,
+            "a contended gate ended the wait after {gate_elapsed:?}, before its {budget:?} budget"
+        );
+        let entry = owner.entry();
+        let held = entry.state.lock().unwrap();
+        let started = std::time::Instant::now();
+        let waited = owner.wait_request_for(budget);
+        let entry_elapsed = started.elapsed();
+        drop(held);
+        assert_eq!(waited, Err(RendezvousError::Busy));
+        assert!(
+            entry_elapsed >= budget,
+            "a contended entry ended the wait after {entry_elapsed:?}, before its {budget:?} budget"
+        );
+        owner.finish(epoch(1)).unwrap();
+        finish(era);
+    });
+}
+
 fn generation_exhaustion_and_duplicate_owner_leave_membership_unchanged<K: EraKeeper>(
     with_mutator_era: &mut MutatorEra<'_, K>,
 ) {
@@ -531,6 +575,9 @@ pub(crate) fn run_mutator_registration_era_test<K: EraKeeper + std::fmt::Debug>(
         }
         "wrong_key_heap_owner_and_generation_refuse_without_changes" => {
             wrong_key_heap_owner_and_generation_refuse_without_changes(with_mutator_era)
+        }
+        "wait_request_for_waits_out_gate_and_entry_contention" => {
+            wait_request_for_waits_out_gate_and_entry_contention(with_mutator_era)
         }
         "generation_exhaustion_and_duplicate_owner_leave_membership_unchanged" => {
             generation_exhaustion_and_duplicate_owner_leave_membership_unchanged(with_mutator_era)
