@@ -136,6 +136,13 @@ impl SignalHint {
         self.pending.load(atomic::Ordering::Relaxed)
     }
 
+    /// The pending flag itself, for a poll the serial VM's owner mode
+    /// inlines into its dispatch loop (`bytecode::owner_mode`). Live while
+    /// this hint (an `Arc` holder) is.
+    pub(crate) fn pending_word(&self) -> *const atomic::AtomicBool {
+        Arc::as_ptr(&self.pending)
+    }
+
     /// Serial-turn confirmation (`Acquire`).
     #[inline]
     pub(crate) fn check_acquire(&self) -> bool {

@@ -29,6 +29,10 @@ pub enum WordWrapDirection {
 pub struct WordWrapCategories(u8);
 
 impl WordWrapCategories {
+    /// Bit mask of the three category bits (`|`, `>`, `<`) consumed by GNU's
+    /// `char_can_wrap_*` predicates (`src/xdisp.c:577-617`).
+    pub const BIT_MASK: u128 = (1u128 << b'|') | (1u128 << b'>') | (1u128 << b'<');
+
     fn from_bits(bits: u128) -> Self {
         Self(
             u8::from(bits & (1 << b'|') != 0)
@@ -125,7 +129,8 @@ impl WordWrapPolicy {
 static_assertions::assert_impl_all!(WordWrapPolicy: Send, Sync);
 
 impl CachedWordWrapPolicy {
-    /// Record one projection's identity and collection dependencies.
+    /// Record one projection's table-level identity, reclamation epoch, and
+    /// collection dependencies.
     pub fn new(
         table: usize,
         reclamation: u64,
@@ -139,7 +144,10 @@ impl CachedWordWrapPolicy {
         }
     }
 
-    /// Whether this cache entry belongs to the same category-table epoch.
+    /// Whether this cache entry belongs to the same category-table identity
+    /// and reclamation epoch. Table writes, parent writes, aliased sub-table
+    /// writes, and in-place category bool-vector writes are checked by
+    /// `dependencies_unchanged_and_observe()`.
     pub fn matches(&self, table: usize, reclamation: u64) -> bool {
         self.source.table == table && self.source.reclamation == reclamation
     }

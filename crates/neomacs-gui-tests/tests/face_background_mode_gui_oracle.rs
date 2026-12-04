@@ -49,9 +49,7 @@ const SCENARIO: &str = "face-background-mode-oracle";
 const RESULT_ENV: &str = "NEOMACS_FACE_BACKGROUND_MODE_ORACLE_RESULT";
 
 fn gnu_binary() -> PathBuf {
-    std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("emacs"))
+    neomacs_test_oracle::gnu::gnu_oracle().executable_path()
 }
 
 fn neomacs_binary(root: &Path) -> PathBuf {

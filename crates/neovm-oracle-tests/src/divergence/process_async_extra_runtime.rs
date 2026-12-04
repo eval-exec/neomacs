@@ -150,16 +150,70 @@ fn proc_query_flag() {
     );
 }
 
+/// GNU `Fprocess_send_eof` (`src/process.c:7473-7494`) closes a pipe
+/// subprocess's stdin and installs `/dev/null` as `p->outfd`. While the child
+/// stays alive (`p->status == Qrun`), `send_process` (`src/process.c:6725-6730`)
+/// writes to `/dev/null` and succeeds without signaling. Keep the child alive
+/// past EOF (`exec sleep 30` after `cat` sees EOF and prints `"eof-seen"`) so
+/// the test does not race against child exit.
 #[test]
 fn proc_send_after_eof() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    let expect = expect_test::expect![[r#""OK sent""#]];
+    let expect = expect_test::expect![[r#""OK (\"eof-seen\" run nil sent)""#]];
     crate::common::assert_oracle_parity_expect(
-        r##"(condition-case e (let ((proc (make-process :name "neo-sae-xxx" :command '("cat") :connection-type 'pipe :noquery t)))
-  (process-send-eof proc)
-  (process-send-string proc "after-eof")
-  (delete-process proc) 'sent) (error (cons (quote ERR) (car e))))"##,
+        r##"(condition-case e
+  (let* ((seen "")
+         (proc (make-process
+                :name "neo-sae-xxx"
+                :command '("sh" "-c" "cat >/dev/null; printf eof-seen; exec sleep 30")
+                :connection-type 'pipe
+                :noquery t
+                :filter (lambda (_p s) (setq seen (concat seen s))))))
+    (unwind-protect
+        (progn
+          (process-send-eof proc)
+          (let ((i 0))
+            (while (and (not (string= seen "eof-seen")) (< i 200))
+              (accept-process-output proc 0.05)
+              (setq i (1+ i))))
+          (let ((st (process-status proc))
+                (res (process-send-string proc "after-eof")))
+            (list seen st res 'sent)))
+      (when (process-live-p proc)
+        (delete-process proc))))
+  (error (cons 'ERR e)))"##,
+        expect,
+    );
+}
+
+/// Companion to `proc_send_after_eof`: once a pipe child (`cat`) has
+/// deterministically exited after `process-send-eof`, GNU `send_process`
+/// (`src/process.c:6725-6728`) observes `p->status != Qrun` and signals
+/// `(error "Process <name> not running: finished\n")`.
+#[test]
+fn proc_send_after_eof_exited_child() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK (ERR exit error (\"Process neo-sae-exit not running: finished\\n\"))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r##"(let ((proc (make-process :name "neo-sae-exit" :command '("cat") :connection-type 'pipe :noquery t)))
+  (unwind-protect
+      (progn
+        (process-send-eof proc)
+        (let ((i 0))
+          (while (and (process-live-p proc) (< i 200))
+            (accept-process-output proc 0.05)
+            (setq i (1+ i))))
+        (condition-case e
+            (progn
+              (process-send-string proc "after-eof")
+              (list 'sent (process-status proc)))
+          (error (list 'ERR (process-status proc) (car e) (cdr e)))))
+    (when (process-live-p proc)
+      (delete-process proc))))"##,
         expect,
     );
 }

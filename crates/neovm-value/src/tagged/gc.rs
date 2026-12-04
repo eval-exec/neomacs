@@ -1116,6 +1116,13 @@ pub struct TaggedHeap {
     /// fast reject; this table answers exact membership when registrations are
     /// non-contiguous. Trailing, so no pinned offset in `store_layout.rs` moves.
     mapped_spans: mapped_spans::MappedAddressRanges,
+    /// Fixed-stride 64B arena for packed bool-vectors (`BoolVectorObj`).
+    /// Trailing, so no pinned offset in `store_layout.rs` moves.
+    bool_vector_arena: ObjectArena<BoolVectorObj>,
+    /// Incremental sweep cursor & end for `bool_vector_arena`.
+    /// Trailing, so no pinned offset in `store_layout.rs` moves.
+    sweep_bool_vector_page_cursor: usize,
+    sweep_bool_vector_page_end: usize,
 }
 
 impl Default for TaggedHeap {
@@ -1222,7 +1229,8 @@ impl TaggedHeap {
             record_arena: ObjectArena::new(chunk_map.clone()),
             symbol_with_pos_arena: ObjectArena::new(chunk_map.clone()),
             marker_arena: ObjectArena::new(chunk_map.clone()),
-            bignum_arena: ObjectArena::new(chunk_map),
+            bignum_arena: ObjectArena::new(chunk_map.clone()),
+            bool_vector_arena: ObjectArena::new(chunk_map),
             mapped_cons_ranges: Vec::new(),
             mapped_float_ranges: Vec::new(),
             mapped_veclike_objects: Vec::new(),
@@ -1305,6 +1313,7 @@ impl TaggedHeap {
             sweep_symbol_with_pos_page_cursor: 0,
             sweep_marker_page_cursor: 0,
             sweep_bignum_page_cursor: 0,
+            sweep_bool_vector_page_cursor: 0,
             sweep_cons_end: 0,
             sweep_float_page_end: 0,
             sweep_string_page_end: 0,
@@ -1316,6 +1325,7 @@ impl TaggedHeap {
             sweep_symbol_with_pos_page_end: 0,
             sweep_marker_page_end: 0,
             sweep_bignum_page_end: 0,
+            sweep_bool_vector_page_end: 0,
             sweep_cons_live_cells: 0,
             sweep_noncons_pending: std::ptr::null_mut(),
             sweep_noncons_live_bytes: 0,
@@ -1991,7 +2001,7 @@ impl TaggedHeap {
                         VecLikeType::VideoHandle => size_of::<VideoObj>(),
                         VecLikeType::BoolVector => {
                             let obj = &*(ptr as *const BoolVectorObj);
-                            size_of::<BoolVectorObj>().saturating_add(size_of_val(obj.words()))
+                            size_of::<BoolVectorObj>().saturating_add(obj.spill_bytes())
                         }
                         VecLikeType::Subr => size_of::<SubrStorageLayout>(),
                         VecLikeType::Bignum => size_of::<BignumObj>(),
@@ -2030,6 +2040,22 @@ impl TaggedHeap {
             return PayloadLayout::default();
         }
         let bytes = limbs.saturating_mul(size_of::<u64>());
+        PayloadLayout {
+            logical_bytes: bytes,
+            capacity_bytes: bytes,
+            owned: true,
+            mapped: false,
+        }
+    }
+
+    /// A bool-vector's spilled heap word slice. Bool-vectors of at most 128
+    /// bits live inline inside the 64-byte arena slot and own no external
+    /// payload bytes.
+    fn bool_vector_payload_layout(obj: &BoolVectorObj) -> PayloadLayout {
+        let bytes = obj.spill_bytes();
+        if bytes == 0 {
+            return PayloadLayout::default();
+        }
         PayloadLayout {
             logical_bytes: bytes,
             capacity_bytes: bytes,
@@ -2657,7 +2683,7 @@ pub(crate) use mutator_registration::symbol_functions::boundary as function_boun
 pub use mutator_registration::{
     AllStopped, CollectionError, CollectionReport, FunctionActivation, FunctionError,
     FunctionSelection, KeeperSymbols, MinorCollectionError, Mode, Mutator, NumericAllocError,
-    NumericClass, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra, Phase,
+    NumericClass, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra, Phase, PhasePollWord,
     PlainSymbolBacking, PollOutcome, RegistrationError, RendezvousError, Request, RunAccess,
     RunSlice, Snapshot, SymbolHandle,
 };
@@ -2748,6 +2774,12 @@ mod barrier_window_tests;
 #[cfg(test)]
 #[path = "gc/tests/bignum_arena_test.rs"]
 mod bignum_arena_tests;
+/// BOOL-VECTOR ARENA test suite: 64B slots with 128-bit inline storage and
+/// spilled `>128`-bit backing, page-span exactness, slot reuse, page release,
+/// concurrent leaf claims, and Miri inline/spill boundary coverage.
+#[cfg(test)]
+#[path = "gc/tests/bool_vector_arena_test.rs"]
+mod bool_vector_arena_tests;
 /// The generation census: survivor classes across cycles on both
 /// termination paths, the remembered-set probe, and that it measures without
 /// changing anything.

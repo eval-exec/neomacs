@@ -1,0 +1,122 @@
+;;; line-pixel-height-hscroll.el --- Hidden-prefix row metrics -*- lexical-binding: t; -*-
+(require 'json)
+(setq inhibit-startup-screen t auto-hscroll-mode nil create-lockfiles nil)
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(scroll-bar-mode -1)
+
+(defun lph-hscroll-ready-rows (numbers)
+  "Return requested current matrix rows, or fail within 32 redisplays/two seconds.
+Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
+  (let* ((deadline (+ (float-time) 2.0))
+         (attempts 0)
+         (origin (list (current-buffer) (point) (window-start) (window-hscroll)))
+         (geometry (mapcar #'window-line-height numbers)))
+    (while (memq nil geometry)
+      (when (or (>= attempts 32) (>= (float-time) deadline))
+        (error "Matrix readiness expired: rows=%S attempts=%S geometry=%S origin=%S actual=%S"
+               numbers attempts geometry origin
+               (list (current-buffer) (point) (window-start) (window-hscroll))))
+      (redisplay t)
+      (setq attempts (1+ attempts)
+            geometry (mapcar #'window-line-height numbers))
+      (unless (equal origin (list (current-buffer) (point) (window-start) (window-hscroll)))
+        (error "Matrix readiness changed query origin: before=%S after=%S"
+               origin (list (current-buffer) (point) (window-start) (window-hscroll)))))
+    geometry))
+
+(defun lph-hscroll-sample (tall-prefix &optional content-height kind)
+  (remove-overlays)
+  (erase-buffer)
+  (setq-local truncate-lines t)
+  (setq-local line-spacing nil)
+  (insert (make-string 300 ?x) "\n")
+  (when tall-prefix
+    (put-text-property 5 6 'face '(:height 2.0)))
+  (pcase kind
+    ('before-string
+     (overlay-put (make-overlay 5 6) 'before-string "p"))
+    ('overlay-only
+     (overlay-put (make-overlay 5 6) 'before-string
+                  (propertize "p" 'face '(:height 2.0))))
+    ('replacement
+     (put-text-property 5 6 'display
+                        (propertize "Y" 'face '(:height 2.0))))
+    ('replacement-boundary
+     (put-text-property 5 6 'display
+                        (concat (propertize "Y" 'face '(:height 2.0))
+                                (make-string 299 ?x)))))
+  (when content-height
+    (put-text-property 301 302 'line-height t))
+  (goto-char 10)
+  (set-window-start nil 1 t)
+  (set-window-hscroll nil 0)
+  (redisplay t)
+  (let ((visible (line-pixel-height)))
+    (goto-char 200)
+    (set-window-hscroll nil 180)
+    (let ((direct (line-pixel-height)))
+      (redisplay t)
+      (let ((redisplayed (line-pixel-height)))
+        `((visible . ,visible)
+          (direct . ,direct)
+          (redisplayed . ,redisplayed)
+          (row-height . ,(caar (lph-hscroll-ready-rows '(0))))
+          (hscroll . ,(window-hscroll)))))))
+
+(defun lph-hscroll-following-row (tall-first)
+  (remove-overlays)
+  (erase-buffer)
+  (setq-local truncate-lines t)
+  (insert (make-string 300 ?x) "\n" (make-string 300 ?x) "\n")
+  (when tall-first
+    (put-text-property 235 302 'face '(:height 2.0)))
+  (goto-char 400)
+  (set-window-start nil 1 t)
+  (set-window-hscroll nil 180)
+  (redisplay t)
+  (let* ((query (line-pixel-height))
+         (rows (lph-hscroll-ready-rows '(0 1))))
+    `((first . ,(caar rows))
+      (second . ,(caadr rows))
+      (query . ,query))))
+
+(defun lph-hscroll-case (name)
+  (pcase name
+    ("tall" (lph-hscroll-sample t))
+    ("tall-content" (lph-hscroll-sample t t))
+    ("tall-before-string" (lph-hscroll-sample t nil 'before-string))
+    ("tall-overlay" (lph-hscroll-sample nil nil 'overlay-only))
+    ("tall-replacement" (lph-hscroll-sample nil nil 'replacement))
+    ("tall-replacement-boundary"
+     (lph-hscroll-sample nil nil 'replacement-boundary))
+    (_ (error "Unknown hscroll metric case: %s" name))))
+
+(condition-case err
+    (progn
+      (unless (display-graphic-p) (error "Expected a graphical frame"))
+      (switch-to-buffer (get-buffer-create "*line-height-hscroll*"))
+      (delete-other-windows)
+      (let* ((selected (getenv "NEOMACS_HSCROLL_CASE"))
+             (cases (if selected (list selected)
+                      '("tall" "tall-content" "tall-before-string" "tall-overlay"
+                        "tall-replacement" "tall-replacement-boundary"
+                        "following-row")))
+             (state `((plain . ,(lph-hscroll-sample nil)))))
+        (dolist (name cases)
+          (if (equal name "following-row")
+              (setq state (append state
+                                  `((plain-first . ,(lph-hscroll-following-row nil))
+                                    (tall-first . ,(lph-hscroll-following-row t)))))
+            (setq state (append state
+                                (list (cons (intern name) (lph-hscroll-case name)))))))
+        (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
+          (insert (json-encode state))))
+      (when (fboundp 'neomacs--write-frame-snapshot)
+        (neomacs--write-frame-snapshot
+         (concat (getenv "NEOMACS_GUI_STATE_JSON") ".frame.json") nil 'json))
+      (kill-emacs 0))
+  (error
+   (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
+     (insert (json-encode `((error . ,(prin1-to-string err))))))
+   (kill-emacs 1)))

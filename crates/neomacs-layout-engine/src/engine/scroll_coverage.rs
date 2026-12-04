@@ -1426,6 +1426,7 @@ impl LayoutEngine {
             || buffer.point_min_char_pos().get() as i64 != key.buffer_begv
             || evaluator.face_change_count() != key.face_change_count
             || evaluator.display_var_change_count() != key.display_var_change_count
+            || evaluator.body_redisplay_revision(window, buffer_id) != key.body_redisplay
             || evaluator.media_generation() != key.media_generation
             || evaluator
                 .frame_manager()

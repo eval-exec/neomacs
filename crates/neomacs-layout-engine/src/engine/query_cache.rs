@@ -253,6 +253,13 @@ impl QueryCache {
             ) || matches!(
                 (entry.scope, scope),
                 (
+                    WindowLayoutQueryScope::Rows { start: cached_start, count: cached_count },
+                    WindowLayoutQueryScope::Rows { start, count }
+                        | WindowLayoutQueryScope::RowsUntil { start, count, .. }
+                ) if cached_start == start && cached_count >= count
+            ) || matches!(
+                (entry.scope, scope),
+                (
                     WindowLayoutQueryScope::Pixels { start: cached_start, height: cached_height },
                     WindowLayoutQueryScope::Pixels { start, height }
                         | WindowLayoutQueryScope::PixelsUntil { start, height, .. }
@@ -328,6 +335,7 @@ impl QueryCache {
             if matches!(
                 scope,
                 WindowLayoutQueryScope::Rows { .. }
+                    | WindowLayoutQueryScope::RowsUntil { .. }
                     | WindowLayoutQueryScope::Pixels { .. }
                     | WindowLayoutQueryScope::PixelsUntil { .. }
             ) {

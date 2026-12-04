@@ -607,7 +607,7 @@ pub fn builtin_frame_text_cols(
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
         frame
-            .pending_gui_resize
+            .active_pending_gui_resize()
             .map_or_else(|| frame_total_cols(frame), |pending| pending.committed_cols)
     } else {
         frame_total_cols(frame)
@@ -634,7 +634,7 @@ pub fn builtin_frame_text_lines(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || {
                 let char_height = frame.char_height.max(1.0);
                 ((frame_text_height_pixels(frame) as f32) / char_height)
@@ -670,7 +670,7 @@ pub fn builtin_frame_text_width(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || frame_text_width_pixels_in_state(&eval.frame_manager(), fid) as i64,
             |pending| i64::from(pending.committed_text_width),
         )
@@ -701,7 +701,7 @@ pub fn builtin_frame_text_height(
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
     Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.pending_gui_resize.map_or_else(
+        frame.active_pending_gui_resize().map_or_else(
             || frame_text_height_pixels(frame) as i64,
             |pending| i64::from(pending.committed_text_height),
         )
@@ -994,6 +994,7 @@ pub fn builtin_set_frame_height(
                 .floor()
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1013,6 +1014,7 @@ pub fn builtin_set_frame_height(
                         }
                     },
                     include_tool_bar,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -1144,6 +1146,7 @@ pub fn builtin_set_frame_width(
     let text_width_px = check_frame_pixels(&args[1], pixelwise, char_width)?;
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1153,6 +1156,7 @@ pub fn builtin_set_frame_width(
                     fid,
                     FrameResizeRequest::TextWidth(text_width_px),
                     true,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -1352,6 +1356,7 @@ pub fn builtin_set_frame_size(
             .max(1.0) as i64;
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
+            let sent_deadline = sent_resize_deadline(ctx)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1371,6 +1376,7 @@ pub fn builtin_set_frame_size(
                         }
                     },
                     include_tool_bar,
+                    sent_deadline,
                 )
             })?;
             wait_for_live_gui_resize_after_request(ctx, fid)?;
@@ -1625,6 +1631,79 @@ pub fn builtin_set_frame_size_and_position_pixelwise(
     Ok(Value::NIL)
 }
 
+/// S3b.3 case 3c: open a new TTY host on main's restored Context, install the
+/// opened terminal into the World-carried terminal manager, and run any
+/// deferred batch redisplay installer.
+///
+/// Leaves main's dynamic bindings untouched (F9): returns `erase_char` in
+/// `OpenTtyMainJobOutcome::Opened` so the requesting thread publishes
+/// `tty-erase-char` on its own Context. Allocates `terminal_id` monotonically
+/// on main (matching GNU `create_terminal` under the lock, S3b.3 R1) and binds
+/// the draft frame to that ID once installed.
+#[doc(hidden)]
+pub fn open_tty_main_job_on_main(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    device: String,
+    terminal_type: String,
+) -> Result<neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome, String> {
+    if device.is_empty() {
+        return Err("Invalid terminal device".to_string());
+    }
+    if terminal_type.is_empty() {
+        return Err("Invalid terminal type".to_string());
+    }
+    if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
+        return Ok(
+            neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
+                terminal_id,
+            },
+        );
+    }
+    if eval.tty_frame_host_factory.is_none() {
+        return Err("TTY frame host unavailable".to_string());
+    }
+    let terminal_id = super::terminal::pure::allocate_terminal_id();
+    let request = super::terminal::pure::TtyFrameOpenRequest::new(
+        terminal_id,
+        frame_id,
+        device,
+        terminal_type,
+    )?;
+    let opened = eval
+        .tty_frame_host_factory
+        .as_mut()
+        .expect("tty_frame_host_factory presence checked above")
+        .open_tty(request.clone())?;
+    let erase_char = opened.erase_char();
+    let size = super::terminal::pure::install_opened_tty(&request, opened)?;
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.terminal_id = terminal_id;
+    }
+    // The host is open. Arm batch redisplay only now: doing it at startup
+    // built the display runtime (and its font database) for every batch
+    // process, including ones that never call make-terminal-frame.
+    let deferred_redisplay = eval
+        .tty_frame_host_factory
+        .as_mut()
+        .and_then(|factory| factory.take_deferred_redisplay());
+    if let Some(install) = deferred_redisplay {
+        install(eval);
+    }
+    Ok(
+        neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+            terminal_id,
+            columns: size.columns(),
+            rows: size.rows(),
+            erase_char,
+        },
+    )
+}
+
+/// Sentinel terminal ID placed on a draft TTY frame before main allocates its
+/// real monotonic terminal ID inside `open_tty_main_job_on_main` (S3b.3 R1).
+const DRAFT_TERMINAL_ID: u64 = u64::MAX;
+
 /// `(make-terminal-frame PARMS)` -> frame.
 #[doc(hidden)]
 pub fn builtin_make_terminal_frame(
@@ -1648,14 +1727,14 @@ pub fn builtin_make_terminal_frame(
         if let Some(terminal_id) = super::terminal::pure::active_tty_terminal_id_by_name(&device) {
             return make_terminal_frame_on_existing_terminal(eval, args, terminal_id);
         }
-        let terminal_id = super::terminal::pure::next_terminal_id();
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        let frame = make_frame_plain_on_terminal(frames, &mut buffers, args, terminal_id, 80, 25)?;
+        let frame =
+            make_frame_plain_on_terminal(frames, &mut buffers, args, DRAFT_TERMINAL_ID, 80, 25)?;
         let frame_id = FrameId(frame.as_frame_id().expect("make-frame returned a frame"));
         if eval
             .frame_manager()
             .get(frame_id)
-            .is_none_or(|frame| frame.terminal_id != terminal_id)
+            .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
         {
             let _ = eval.frame_manager_mut().delete_frame(frame_id);
             return Err(signal(
@@ -1665,58 +1744,111 @@ pub fn builtin_make_terminal_frame(
                 )],
             ));
         }
-        let request = match super::terminal::pure::TtyFrameOpenRequest::new(
-            terminal_id,
-            frame_id,
-            device,
-            terminal_type,
-        ) {
-            Ok(request) => request,
-            Err(message) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
-                return Err(signal("error", vec![Value::string(message)]));
-            }
-        };
-        let routed = eval.display_host.is_none() && eval.has_frame_host_route();
-        let opened = match eval.tty_frame_host_factory.as_mut() {
-            Some(factory) => factory.open_tty(request.clone()),
-            // A hosted Green worker (S3b.1 class 3c): the opened terminal host
-            // is native, thread-bound state that main must install with its
-            // own Context, which no host hop provides. Refuse explicitly.
-            None if routed => Err("A new terminal must be opened by the main thread".to_string()),
-            None => Err("TTY frame host unavailable".to_string()),
-        };
-        let opened = match opened {
-            Ok(opened) => opened,
-            Err(message) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
-                return Err(signal("error", vec![Value::string(message)]));
-            }
-        };
-        // GNU `init_sys_modes` publishes each initialized terminal's ERASE byte
-        // (src/sysdep.c:1130); `normal-erase-is-backspace-setup-frame`
-        // (lisp/simple.el) reads it to decide whether Backspace deletes or
-        // opens the help prefix.  A daemon has no terminal of its own, so the
-        // attaching client's answer must replace whatever startup left.
-        eval.set_variable(
-            "tty-erase-char",
-            Value::fixnum(i64::from(opened.erase_char())),
-        );
-        let size = super::terminal::pure::install_opened_tty(&request, opened);
-        let displays_chrome = !eval.noninteractive();
-        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        if let Some(frame) = frames.get_mut(frame_id) {
-            apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
+        if device.is_empty() {
+            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid terminal device")],
+            ));
         }
-        // The host is open. Arm batch redisplay only now: doing it at startup
-        // built the display runtime (and its font database) for every batch
-        // process, including ones that never call make-terminal-frame.
-        let deferred_redisplay = eval
-            .tty_frame_host_factory
-            .as_mut()
-            .and_then(|factory| factory.take_deferred_redisplay());
-        if let Some(install) = deferred_redisplay {
-            install(eval);
+        if terminal_type.is_empty() {
+            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid terminal type")],
+            ));
+        }
+        let routed = eval.is_hosted_green_worker();
+        let outcome = if routed {
+            // S3b.3 case 3c: open and install the native TTY host on main's
+            // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
+            // (`args[0]` alist) and `frame` across the worker's park so main's
+            // GC cannot collect them while serving the job (S3b.3 §2.5).
+            match eval.with_host_hop_roots(&[parameters, frame], |eval| {
+                eval.open_tty_via_main_job(frame_id, &device, &terminal_type)
+            }) {
+                Ok(outcome) => outcome,
+                Err(flow) => {
+                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    // S1 / R1: if main already installed a terminal for
+                    // `frame_id` before the worker failed on reply decode or
+                    // parked-root retirement, roll back that exact terminal
+                    // (closing its fd and restoring raw modes) without touching
+                    // any sibling worker's terminal.
+                    super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
+                    return Err(flow);
+                }
+            }
+        } else {
+            open_tty_main_job_on_main(eval, frame_id, device, terminal_type)
+        };
+        let (terminal_id, size, erase_char) = match outcome {
+            Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::Opened {
+                terminal_id,
+                columns,
+                rows,
+                erase_char,
+            }) => match super::terminal::pure::TtyFrameSize::new(columns, rows) {
+                Some(size) => (terminal_id, size, erase_char),
+                None => {
+                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Screen size is too small")],
+                    ));
+                }
+            },
+            Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
+                terminal_id: existing_terminal_id,
+            }) => {
+                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                return make_terminal_frame_on_existing_terminal(
+                    eval,
+                    vec![parameters],
+                    existing_terminal_id,
+                );
+            }
+            Err(message) => {
+                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                return Err(signal("error", vec![Value::string(message)]));
+            }
+        };
+        // GNU `init_sys_modes` (`src/sysdep.c:1112-1130`) sets
+        // `Vtty_erase_char = Qnil` and returns immediately when
+        // `noninteractive` is set; otherwise it publishes the terminal's saved
+        // `VERASE` byte so `normal-erase-is-backspace-setup-frame`
+        // (`lisp/simple.el`) decides whether Backspace deletes or opens the
+        // help prefix. Publishing on the requesting thread preserves main's
+        // active dynamic `let` bindings when a worker opens the tty (F9), and
+        // replaces whatever startup left when a client attaches to a daemon.
+        let erase_value = if eval.noninteractive() {
+            Value::NIL
+        } else {
+            Value::fixnum(i64::from(erase_char))
+        };
+        eval.set_variable("tty-erase-char", erase_value);
+        let (menu, tab) = (
+            tty_root_bar_lines(eval, parameters, "menu-bar-lines", "menu-bar-mode"),
+            tty_root_bar_lines(eval, parameters, "tab-bar-lines", "tab-bar-mode"),
+        );
+        let (clamped_cols, clamped_rows) =
+            clamped_tty_root_cells(size.columns(), size.rows(), menu, tab);
+        let clamped_size = super::terminal::pure::TtyFrameSize::new(clamped_cols, clamped_rows)
+            .expect("clamped tty root cells are non-zero");
+        let displays_chrome = !eval.noninteractive();
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        if let Some(frame) = frames.get_mut(frame_id) {
+            frame.terminal_id = terminal_id;
+            configure_root_tty_frame_bars_and_viewport(
+                frame,
+                &buffers,
+                parameters,
+                clamped_size,
+                menu,
+                tab,
+                displays_chrome,
+            );
         }
         // GNU frame.c:1822-1823 initializes basic faces eagerly only outside batch.
         super::xfaces::realization::initialize_new_terminal_frame_faces(
@@ -1807,28 +1939,17 @@ fn make_terminal_frame_on_existing_terminal(
             vec![Value::string("Screen size is too small")],
         ));
     };
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    if let Some(frame) = frames.get_mut(frame_id)
-        && frame_is_top_level_non_window(frame)
-    {
-        // `make_terminal_frame` seeds the bars from the modes before
-        // `adjust_frame_size` (`frame.c:1602-1607`). An explicit alist entry
-        // already stored by `make_frame_plain_on_terminal` wins.
-        if alist_int_parameter(parameters, "menu-bar-lines").is_none() {
-            frame.set_parameter(
-                FrameParam::MenuBarLines.symbol(),
-                Value::fixnum(i64::from(menu)),
-            );
-        }
-        if alist_int_parameter(parameters, "tab-bar-lines").is_none() {
-            frame.set_parameter(
-                FrameParam::TabBarLines.symbol(),
-                Value::fixnum(i64::from(tab)),
-            );
-        }
-        frame.sync_menu_bar_height_from_parameters();
-        frame.sync_tab_bar_height_from_parameters();
-        apply_terminal_viewport_to_tty_frame(frame, &buffers, size, displays_chrome);
+    let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+    if let Some(frame) = frames.get_mut(frame_id) {
+        configure_root_tty_frame_bars_and_viewport(
+            frame,
+            &buffers,
+            parameters,
+            size,
+            menu,
+            tab,
+            displays_chrome,
+        );
     }
     super::xfaces::realization::initialize_new_terminal_frame_faces(eval, frame_id, parameters)?;
     Ok(frame)
@@ -1899,6 +2020,42 @@ fn live_parent_frame_parameter(
         }
     }
     None
+}
+
+/// Seed GNU `make_terminal_frame`'s root menu-bar and tab-bar line parameters
+/// (`src/frame.c:1602-1613`) and apply the clamped terminal viewport so both
+/// new-TTY and existing-TTY root frames reserve the same top margin
+/// (`frame-height = total_rows - menu_bar_lines - tab_bar_lines`).
+fn configure_root_tty_frame_bars_and_viewport(
+    frame: &mut crate::window::Frame,
+    buffers: &BufferManager,
+    parameters: Value,
+    size: super::terminal::pure::TtyFrameSize,
+    menu: u32,
+    tab: u32,
+    displays_chrome: bool,
+) {
+    if !frame_is_top_level_non_window(frame) {
+        return;
+    }
+    // `make_terminal_frame` seeds the bars from the modes before
+    // `adjust_frame_size` (`frame.c:1602-1607`). An explicit alist entry
+    // already stored by `make_frame_plain_on_terminal` wins.
+    if alist_int_parameter(parameters, "menu-bar-lines").is_none() {
+        frame.set_parameter(
+            FrameParam::MenuBarLines.symbol(),
+            Value::fixnum(i64::from(menu)),
+        );
+    }
+    if alist_int_parameter(parameters, "tab-bar-lines").is_none() {
+        frame.set_parameter(
+            FrameParam::TabBarLines.symbol(),
+            Value::fixnum(i64::from(tab)),
+        );
+    }
+    frame.sync_menu_bar_height_from_parameters();
+    frame.sync_tab_bar_height_from_parameters();
+    apply_terminal_viewport_to_tty_frame(frame, buffers, size, displays_chrome);
 }
 
 /// Apply the physical terminal viewport only to its top-level frame.
@@ -3020,6 +3177,7 @@ fn modify_frame_parameters_rooted(
         } else {
             true
         };
+        let sent_deadline = sent_resize_deadline(eval)?;
         eval.sync_pending_resize_events();
         super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
             request_live_gui_frame_resize_and_keep_pending(
@@ -3029,6 +3187,7 @@ fn modify_frame_parameters_rooted(
                 fid,
                 request,
                 include_tool_bar,
+                sent_deadline,
             )
         })?;
         wait_for_live_gui_resize_after_request(eval, fid)?;
@@ -3082,6 +3241,7 @@ fn modify_frame_parameters_rooted(
             // (src/frame.c:976-995, src/gtkutil.c:1262-1275).
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
             if eval.has_frame_host_route() {
+                let sent_deadline = sent_resize_deadline(eval)?;
                 eval.sync_pending_resize_events();
                 super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
                     request_live_gui_frame_resize_and_keep_pending(
@@ -3091,6 +3251,7 @@ fn modify_frame_parameters_rooted(
                         fid,
                         resize_request,
                         include_tool_bar,
+                        sent_deadline,
                     )
                 })?;
                 wait_for_live_gui_resize_after_request(eval, fid)?;
@@ -3350,6 +3511,16 @@ fn x_wait_for_event_timeout(
     }
 }
 
+pub(crate) fn sent_resize_deadline(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+) -> Result<crate::window::SentResizeDeadline, Flow> {
+    let timeout = x_wait_for_event_timeout(eval);
+    if timeout.is_some_and(|dur| !dur.is_zero()) && eval.opening_gui_frame_pending_where_hosted()? {
+        return Ok(crate::window::SentResizeDeadline::PendingOpening);
+    }
+    Ok(crate::window::SentResizeDeadline::from_timeout(timeout))
+}
+
 fn can_wait_for_live_gui_configure(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
@@ -3385,12 +3556,39 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
         return Ok(());
     }
     eval.wait_for_initial_window_ready_where_hosted()?;
+    // One-time GPU/window startup inside `wait_for_initial_window_ready_where_hosted`
+    // can exceed `x-wait-for-event-timeout` (0.1 s). Anchor the configure wait
+    // deadline AFTER the renderer is ready to drain `startup_commands`.
     let deadline = std::time::Instant::now() + timeout;
+    let waited_request_id = {
+        let Some(frame) = eval.frame_manager_mut().get_mut(fid) else {
+            return Ok(());
+        };
+        match frame.pending_gui_resize {
+            Some(
+                pending @ crate::window::PendingGuiResize {
+                    request_id,
+                    delivery: crate::window::GuiResizeDelivery::Sent { .. },
+                    ..
+                },
+            ) => {
+                frame.pending_gui_resize = Some(
+                    pending.with_sent_deadline(crate::window::SentResizeDeadline::Until(deadline)),
+                );
+                Some(request_id)
+            }
+            _ => None,
+        }
+    };
+    let Some(waited_request_id) = waited_request_id else {
+        return Ok(());
+    };
+    let mut timed_out = false;
     loop {
         eval.sync_pending_resize_events();
         let still_sent = eval.frame_manager().get(fid).is_some_and(|frame| {
             matches!(
-                frame.pending_gui_resize,
+                frame.active_pending_gui_resize(),
                 Some(crate::window::PendingGuiResize {
                     delivery: crate::window::GuiResizeDelivery::Sent { .. },
                     ..
@@ -3402,11 +3600,28 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
+            timed_out = true;
             break;
         }
         eval.wait_for_pending_resize_events(remaining);
     }
     eval.sync_pending_resize_events();
+    // Once the deadline elapses, retire the timed-out Sent request so a
+    // WM-rejected resize (e.g. while fullscreen) does not linger into a
+    // subsequent font or chrome change. Prune expired Sent state even if the
+    // loop exited via `active_pending_gui_resize()` observing expiry directly.
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        if timed_out {
+            frame.pending_gui_resize = frame
+                .pending_gui_resize
+                .and_then(|pending| pending.after_request_completion(waited_request_id));
+        } else if frame
+            .pending_gui_resize
+            .is_some_and(crate::window::PendingGuiResize::is_expired)
+        {
+            frame.pending_gui_resize = None;
+        }
+    }
     Ok(())
 }
 
@@ -3572,6 +3787,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     fid: FrameId,
     request: FrameResizeRequest,
     include_tool_bar: bool,
+    sent_deadline: crate::window::SentResizeDeadline,
 ) -> Result<(), Flow> {
     let (text_width_px, text_height_px) = request.text_pixels(frames, fid)?;
     let (total_width_px, total_height_px, title, geometry_hints, visibility, decorated) = {
@@ -3614,11 +3830,11 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             .get_mut(fid)
             .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
         note_explicit_tool_bar_omission(frame, include_tool_bar);
-        let previous_pending = frame.pending_gui_resize;
+        let previous_pending = frame.active_pending_gui_resize();
         let request_id = frame.queue_pending_gui_resize(
             desired_cols,
             desired_total_lines,
-            Some((total_width_px, total_height_px)),
+            Some((total_width_px, total_height_px, sent_deadline)),
         );
         (request_id, previous_pending)
     };
@@ -3885,7 +4101,7 @@ fn gui_frame_width_parameter(frame: &crate::window::Frame) -> Value {
     // so `Fframe_parameters` reports committed `FRAME_COLS` (src/frame.c:4145-4148)
     // while a resize request is still awaiting ConfigureNotify (attested on GNU
     // 31.1 X11 with `x-wait-for-event-timeout = nil`).
-    Value::fixnum(frame.pending_gui_resize.map_or_else(
+    Value::fixnum(frame.active_pending_gui_resize().map_or_else(
         || {
             ((frame_text_width_pixels(frame) as f32) / frame.char_width.max(1.0))
                 .floor()
@@ -3899,7 +4115,7 @@ fn gui_frame_height_parameter(frame: &crate::window::Frame) -> Value {
     // GNU `adjust_frame_size` clears `f->new_size_p = false` (src/frame.c:984),
     // so `Fframe_parameters` reports committed `FRAME_LINES` (src/frame.c:4135-4144)
     // while a resize request is still awaiting ConfigureNotify.
-    Value::fixnum(frame.pending_gui_resize.map_or_else(
+    Value::fixnum(frame.active_pending_gui_resize().map_or_else(
         || {
             ((frame_text_height_pixels(frame) as f32) / frame.char_height.max(1.0))
                 .floor()

@@ -219,7 +219,7 @@ struct Entry {
     notification: Sender<SettlementNotification>,
     observation_identity: Receiver<SettlementNotification>,
     /// A quit cancellation held for a queued request that defers quit
-    /// ([`OwnedNativeData::defers_quit`]): the request still runs, and its
+    /// ([`OwnedNativeData::defers_cancellation`]): the request still runs, and its
     /// settlement reports the cancellation.
     deferred_cancellation: Option<CancelReason>,
 }
@@ -281,6 +281,11 @@ impl NativeDispatch {
     #[doc(hidden)]
     pub fn key(&self) -> HostRequestKey {
         self.ticket.key
+    }
+
+    #[doc(hidden)]
+    pub fn native(&self) -> &OwnedNativeData {
+        &self.native
     }
 
     #[doc(hidden)]
@@ -482,11 +487,15 @@ impl ServiceTransport {
             return CancelResolution::UnknownRequest;
         };
         match &mut entry.state {
-            // GNU runs some native calls with no QUIT (a frame's native
-            // release in delete_frame): a quit never suppresses them; it is
-            // held, the call runs, and its settlement reports the quit.
+            // Deferral is a property of the REQUEST (`defers_cancellation`),
+            // paired with an exhaustive `CancelReason` classification: live-owner
+            // Lisp cancellations (`TargetQuit`, `TargetSignal`) never suppress
+            // uncancellable native releases or `MainJob`s; they are held, the
+            // call runs once, and its settlement reports `CompletedAfterCancellation`.
+            // Lifecycle teardowns (`OwnerEnded`, `SessionClosing`) still suppress.
             EntryState::Queued(native)
-                if reason == CancelReason::TargetQuit && native.defers_quit() =>
+                if native.defers_cancellation()
+                    && reason.is_deferred_by_uncancellable_request() =>
             {
                 entry.deferred_cancellation.get_or_insert(reason);
                 CancelResolution::AwaitNativeSettlement

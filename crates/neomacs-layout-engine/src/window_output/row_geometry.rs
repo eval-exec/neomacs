@@ -744,11 +744,12 @@ impl WindowRowGeometry {
         height: f32,
         row: usize,
         col: i64,
+        role: neovm_core::window::DisplayPointRole,
     ) {
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
         self.points.push(DisplayPointSnapshot {
-            role: neovm_core::window::DisplayPointRole::Glyph,
+            role,
             buffer_pos,
             x: line_x.round() as i64,
             y: (glyph_y - self.window_top).round() as i64,

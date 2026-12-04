@@ -29,6 +29,7 @@ const WORLD_POLL_WRAPPERS: &[&str] = &[
     "poll_vm_call",
     "poll_serial_request",
     "poll_region_refill",
+    "poll_nmjit_safepoint",
 ];
 
 const PARALLEL_POLL_METHODS: &[&str] = &[
@@ -124,6 +125,18 @@ const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
         "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
         "serial_request",
         "poll_serial_request",
+    ),
+    (
+        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+        "nmjit_safepoint",
+        "poll_nmjit_safepoint",
+    ),
+    // INTERPRETER-r0 step 1: the serial VM's owner mode polls at its back
+    // edges and calls through the section's port.
+    (
+        "emacs_core/runtime/eval/parallel_entry/owner_local.rs",
+        "stop_or_interrupt",
+        "poll_vm_back_edge",
     ),
 ];
 

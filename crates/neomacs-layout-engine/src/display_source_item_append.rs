@@ -1,6 +1,6 @@
 use crate::display_cursor::{
     CapturedCursorInfo, CapturedCursorPlacement, CapturedCursorSlotWidth, CursorCaptureState,
-    capture_cursor_info, update_cursor_info_for_main_char,
+    capture_cursor_approximation, capture_cursor_info, update_cursor_info_for_main_char,
 };
 use crate::display_item::DisplayItem;
 use crate::display_row::append_context::{DisplayRowAppendFrame, DisplayRowAppendKind};
@@ -650,26 +650,41 @@ impl DisplaySourceSpecialCharAppendOutcome {
         if !target.should_capture_visible_glyph_at(charpos, point_charpos) {
             return;
         }
-        let (Some(first_slot), Some(first_glyph)) =
-            (self.progress.slots().first(), self.first_glyph.as_ref())
-        else {
+        let first_slot = self
+            .progress
+            .slots()
+            .iter()
+            .find(|slot| !slot.is_left_hscroll_hidden())
+            .or_else(|| self.progress.slots().first());
+        let (Some(first_slot), Some(first_glyph)) = (first_slot, self.first_glyph.as_ref()) else {
             return;
         };
+        let hidden = first_slot.is_left_hscroll_hidden();
+        if hidden
+            && (charpos != point_charpos
+                || !self.progress.start().is_hscrolled_source()
+                || first_glyph.padding
+                || first_glyph.provenance.buffer_charpos() != Some(charpos.max(0) as usize))
+        {
+            return;
+        }
         let Some(face) = face_ids.face(first_glyph.face_id) else {
             return;
         };
-        capture_cursor_info(
-            target,
-            CapturedCursorInfo::from_rendered_glyph(
-                first_glyph,
-                &face,
-                CapturedCursorPlacement::from_row_text_position(
-                    geometry.text_position(first_slot.x_px(), byte_idx, first_slot.col()),
-                    CapturedCursorSlotWidth::Explicit(first_glyph.pixel_width),
-                    false,
-                ),
+        let cursor = CapturedCursorInfo::from_rendered_glyph(
+            first_glyph,
+            &face,
+            CapturedCursorPlacement::from_row_text_position(
+                geometry.text_position(first_slot.x_px(), byte_idx, first_slot.col()),
+                CapturedCursorSlotWidth::Explicit(first_glyph.pixel_width),
+                false,
             ),
         );
+        if hidden {
+            capture_cursor_approximation(target, cursor);
+        } else {
+            capture_cursor_info(target, cursor);
+        }
     }
 
     pub(crate) fn apply_to_text_row_state(

@@ -128,8 +128,8 @@ jobs:
           with subprocess.Popen(
               ["cargo", "nextest", "run", "-p", "neomacs", "--lib", "--locked",
                "--no-default-features", "--features", "neo-term",
-               "-E", "test(tty_output::windows::tests)", "--run-ignored", "all",
-               "--test-threads", "1"],
+               "-E", "test(tty_output::windows::tests) | test(tty_init::)",
+               "--run-ignored", "all", "--test-threads", "1"],
               creationflags=subprocess.CREATE_NEW_CONSOLE,
               stdout=subprocess.PIPE,
               stderr=subprocess.STDOUT,
@@ -232,6 +232,206 @@ jobs:
       - name: Build fresh release runtime
         shell: bash
         run: cargo xtask fresh-build --release
+
+      - name: Test Windows -nw startup in owned console and ConPTY (#935)
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import ctypes
+          import ctypes.wintypes as wt
+          import os
+          import subprocess
+          import tempfile
+          import threading
+
+          binary = os.path.abspath("target/release/neomacs.exe")
+          base_env = {k: v for k, v in os.environ.items() if k.upper() != "TERM"}
+
+          def write_probe(td: str, name: str) -> tuple[str, str]:
+              out_path = os.path.join(td, f"{name}.sexp")
+              probe_path = os.path.join(td, f"{name}.el")
+              escaped = out_path.replace("\\", "\\\\")
+              with open(probe_path, "w", encoding="utf-8") as fh:
+                  fh.write(
+                      f'(condition-case err\n'
+                      f'    (progn\n'
+                      f'      (let* ((f1 (selected-frame))\n'
+                      f'             (f2 (make-terminal-frame nil))\n'
+                      f'             (res (list (frame-total-cols f1)\n'
+                      f'                        (frame-total-lines f1)\n'
+                      f'                        (frame-height f1)\n'
+                      f'                        (terminal-name f1)\n'
+                      f'                        baud-rate\n'
+                      f'                        (display-color-cells f1)\n'
+                      f'                        (frame-live-p f2)\n'
+                      f'                        (= (frame-total-cols f2) (frame-total-cols f1))\n'
+                      f'                        (= (frame-total-lines f2) (frame-total-lines f1)))))\n'
+                      f'        (delete-frame f2)\n'
+                      f'        (with-temp-file "{escaped}"\n'
+                      f'          (insert (prin1-to-string res))))\n'
+                      f'      (kill-emacs 0))\n'
+                      f'  (error\n'
+                      f'   (with-temp-file "{escaped}"\n'
+                      f'     (insert (format "ERROR: %S" err)))\n'
+                      f'   (kill-emacs 1)))\n'
+                  )
+              return probe_path, out_path
+
+          # 1. Owned Win32 console (CREATE_NEW_CONSOLE) with TERM unset — exact #935 cmd.exe shape.
+          with tempfile.TemporaryDirectory() as td:
+              probe_path, out_path = write_probe(td, "console")
+              proc = subprocess.Popen(
+                  [binary, "-Q", "-nw", "-l", probe_path],
+                  env=base_env,
+                  creationflags=subprocess.CREATE_NEW_CONSOLE,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+              )
+              stdout, stderr = proc.communicate(timeout=60)
+              probe_out = open(out_path, encoding="utf-8").read().strip() if os.path.exists(out_path) else "<missing>"
+              assert proc.returncode == 0, f"CREATE_NEW_CONSOLE -nw exited {proc.returncode}: probe={probe_out!r} stdout={stdout!r} stderr={stderr!r}"
+              result = probe_out
+              print(f"CREATE_NEW_CONSOLE -nw result: {result}", flush=True)
+              assert '"CONOUT$"' in result, f"expected CONOUT$ terminal-name, got {result}"
+              assert " 19200 " in result, f"expected 19200 baud-rate, got {result}"
+              assert result.endswith(" t t t)"), f"expected live secondary frame with matching size, got {result}"
+
+          # 2. Real Windows ConPTY (CreatePseudoConsole) with explicit 92x27 dimensions and TERM unset.
+          kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+          class COORD(ctypes.Structure):
+              _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+          class STARTUPINFOW(ctypes.Structure):
+              _fields_ = [
+                  ("cb", wt.DWORD),
+                  ("lpReserved", wt.LPWSTR),
+                  ("lpDesktop", wt.LPWSTR),
+                  ("lpTitle", wt.LPWSTR),
+                  ("dwX", wt.DWORD),
+                  ("dwY", wt.DWORD),
+                  ("dwXSize", wt.DWORD),
+                  ("dwYSize", wt.DWORD),
+                  ("dwXCountChars", wt.DWORD),
+                  ("dwYCountChars", wt.DWORD),
+                  ("dwFillAttribute", wt.DWORD),
+                  ("dwFlags", wt.DWORD),
+                  ("wShowWindow", wt.WORD),
+                  ("cbReserved2", wt.WORD),
+                  ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+                  ("hStdInput", wt.HANDLE),
+                  ("hStdOutput", wt.HANDLE),
+                  ("hStdError", wt.HANDLE),
+              ]
+
+          class STARTUPINFOEXW(ctypes.Structure):
+              _fields_ = [
+                  ("StartupInfo", STARTUPINFOW),
+                  ("lpAttributeList", ctypes.c_void_p),
+              ]
+
+          class PROCESS_INFORMATION(ctypes.Structure):
+              _fields_ = [
+                  ("hProcess", wt.HANDLE),
+                  ("hThread", wt.HANDLE),
+                  ("dwProcessId", wt.DWORD),
+                  ("dwThreadId", wt.DWORD),
+              ]
+
+          kernel32.CreatePipe.argtypes = [ctypes.POINTER(wt.HANDLE), ctypes.POINTER(wt.HANDLE), ctypes.c_void_p, wt.DWORD]
+          kernel32.CreatePipe.restype = wt.BOOL
+          kernel32.CreatePseudoConsole.argtypes = [COORD, wt.HANDLE, wt.HANDLE, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+          kernel32.CreatePseudoConsole.restype = ctypes.c_long
+          kernel32.ClosePseudoConsole.argtypes = [ctypes.c_void_p]
+          kernel32.ClosePseudoConsole.restype = None
+          kernel32.InitializeProcThreadAttributeList.argtypes = [ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.POINTER(ctypes.c_size_t)]
+          kernel32.InitializeProcThreadAttributeList.restype = wt.BOOL
+          kernel32.UpdateProcThreadAttribute.argtypes = [ctypes.c_void_p, wt.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+          kernel32.UpdateProcThreadAttribute.restype = wt.BOOL
+          kernel32.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+          kernel32.DeleteProcThreadAttributeList.restype = None
+          kernel32.CreateProcessW.argtypes = [wt.LPCWSTR, wt.LPWSTR, ctypes.c_void_p, ctypes.c_void_p, wt.BOOL, wt.DWORD, ctypes.c_void_p, wt.LPCWSTR, ctypes.POINTER(STARTUPINFOEXW), ctypes.POINTER(PROCESS_INFORMATION)]
+          kernel32.CreateProcessW.restype = wt.BOOL
+          kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+          kernel32.WaitForSingleObject.restype = wt.DWORD
+          kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+          kernel32.GetExitCodeProcess.restype = wt.BOOL
+          kernel32.ReadFile.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD), ctypes.c_void_p]
+          kernel32.ReadFile.restype = wt.BOOL
+          kernel32.CloseHandle.argtypes = [wt.HANDLE]
+          kernel32.CloseHandle.restype = wt.BOOL
+
+          with tempfile.TemporaryDirectory() as td:
+              probe_path, out_path = write_probe(td, "conpty")
+              in_r, in_w = wt.HANDLE(), wt.HANDLE()
+              out_r, out_w = wt.HANDLE(), wt.HANDLE()
+              assert kernel32.CreatePipe(ctypes.byref(in_r), ctypes.byref(in_w), None, 0)
+              assert kernel32.CreatePipe(ctypes.byref(out_r), ctypes.byref(out_w), None, 0)
+              hpc = ctypes.c_void_p()
+              hr = kernel32.CreatePseudoConsole(COORD(92, 27), in_r, out_w, 0, ctypes.byref(hpc))
+              assert hr == 0, f"CreatePseudoConsole failed: HRESULT=0x{hr & 0xffffffff:08x}"
+              kernel32.CloseHandle(in_r)
+              kernel32.CloseHandle(out_w)
+
+              captured = bytearray()
+              def drain():
+                  buf = ctypes.create_string_buffer(4096)
+                  n = wt.DWORD()
+                  while kernel32.ReadFile(out_r, buf, 4096, ctypes.byref(n), None) and n.value > 0:
+                      captured.extend(buf.raw[:n.value])
+              t = threading.Thread(target=drain, daemon=True)
+              t.start()
+
+              attr_size = ctypes.c_size_t(0)
+              kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(attr_size))
+              attr_buf = ctypes.create_string_buffer(attr_size.value)
+              assert kernel32.InitializeProcThreadAttributeList(attr_buf, 1, 0, ctypes.byref(attr_size))
+              PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
+              assert kernel32.UpdateProcThreadAttribute(
+                  attr_buf, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                  hpc, ctypes.sizeof(ctypes.c_void_p), None, None
+              )
+
+              si = STARTUPINFOEXW()
+              si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+              si.lpAttributeList = ctypes.addressof(attr_buf)
+              pi = PROCESS_INFORMATION()
+
+              cmdline = subprocess.list2cmdline([binary, "-Q", "-nw", "-l", probe_path])
+              env_block = "\0".join(f"{k}={v}" for k, v in base_env.items()) + "\0\0"
+              env_buf = ctypes.create_unicode_buffer(env_block)
+              EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+              CREATE_UNICODE_ENVIRONMENT = 0x00000400
+              ok = kernel32.CreateProcessW(
+                  None,
+                  ctypes.create_unicode_buffer(cmdline),
+                  None, None, False,
+                  EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                  env_buf, None, ctypes.byref(si), ctypes.byref(pi),
+              )
+              assert ok, f"CreateProcessW failed: err={ctypes.get_last_error()}"
+              wait_rc = kernel32.WaitForSingleObject(pi.hProcess, 60_000)
+              exit_code = wt.DWORD()
+              kernel32.GetExitCodeProcess(pi.hProcess, ctypes.byref(exit_code))
+              kernel32.ClosePseudoConsole(hpc)
+              kernel32.DeleteProcThreadAttributeList(attr_buf)
+              kernel32.CloseHandle(in_w)
+              kernel32.CloseHandle(out_r)
+              kernel32.CloseHandle(pi.hThread)
+              kernel32.CloseHandle(pi.hProcess)
+              t.join(timeout=5)
+              probe_out = open(out_path, encoding="utf-8").read().strip() if os.path.exists(out_path) else "<missing>"
+              assert wait_rc == 0, f"ConPTY -nw timed out (wait_rc={wait_rc}), probe={probe_out!r}, output={captured!r}"
+              assert exit_code.value == 0, f"ConPTY -nw exited {exit_code.value}, probe={probe_out!r}, output={captured!r}"
+              result = probe_out
+              print(f"ConPTY 92x27 -nw result: {result}", flush=True)
+              assert result.startswith("(92 27 "), f"expected exact 92x27 ConPTY dimensions, got {result}"
+              assert '"CONOUT$"' in result, f"expected CONOUT$ terminal-name, got {result}"
+              assert " 19200 " in result, f"expected 19200 baud-rate, got {result}"
+              assert result.endswith(" t t t)"), f"expected live secondary frame with matching 92x27 size, got {result}"
 
       # loaddefs-gen deliberately warns and continues when loading a source
       # file fails, so a successful fresh-build exit status alone cannot catch

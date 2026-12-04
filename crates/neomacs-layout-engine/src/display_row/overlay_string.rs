@@ -373,6 +373,20 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> OverlayStringRenderState<'a, FS>
                 self.geometry,
                 state.face_scan,
             );
+        if state.carryover.hscroll_skip.should_skip()
+            && context.prelude.begin_canonical_graphical_hscroll(
+                &mut self.source_render,
+                &mut self.progress,
+                self.geometry,
+                context.surface,
+                state.active_face,
+                self.face_ids,
+                context.params,
+                state.carryover.hscroll_skip.configured_columns().max(0) as usize,
+            )
+        {
+            state.carryover.hscroll_skip.complete_hidden_line();
+        }
         let wrap_prefix = state.carryover.prefix_request.is_wrap();
         let position = if wrap_prefix {
             self.progress.row_position().on_screen_line_tab_grid()
@@ -1048,6 +1062,10 @@ fn capture_overlay_string_cursor_at_slot(
     visual_state: CapturedCursorVisualState,
     cursor_context: DisplayStringCursorContext,
 ) {
+    // Hidden source admission does not expose a hidden string cursor property.
+    if slot.is_left_hscroll_hidden() {
+        return;
+    }
     let Some(char_idx) = root_lisp_position_char(&slot.source()) else {
         return;
     };

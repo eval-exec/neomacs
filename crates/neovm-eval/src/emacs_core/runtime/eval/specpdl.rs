@@ -607,6 +607,7 @@ impl Context {
             check_forwarded_unbind(&self.obarray, resolved, Value::from_sym_id(sym_id))?;
         }
         let cell = self.obarray.get_by_id(resolved).map(|sym| sym.value_cell());
+        let mut local_buffer: Option<neovm_edit::buffer::BufferId> = None;
         let stored = match cell {
             // Ordinary assignment storage is this switch for `SET_INTERNAL_SET`:
             // the local-if-set binding, the `let`-shadowed default, the
@@ -634,6 +635,11 @@ impl Context {
                             checked,
                         );
                     });
+                }
+                if let Some(buf_id) = self.edit.buffers.current_buffer_id()
+                    && self.binding_write_was_buffer_local(resolved, buf_id)
+                {
+                    local_buffer = Some(buf_id);
                 }
                 stored
             }
@@ -663,6 +669,14 @@ impl Context {
                         if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
                             buf.replace_local_var_alist(new_alist);
                         }
+                        if self
+                            .obarray
+                            .get_by_id(resolved)
+                            .and_then(|sym| sym.blv_cache_hit(buf_id))
+                            .is_some_and(|hit| hit.found())
+                        {
+                            local_buffer = Some(buf_id);
+                        }
                     }
                     None => {
                         self.obarray
@@ -687,6 +701,7 @@ impl Context {
                         && let Some(buf) = self.edit.buffers.get_mut(buf_id)
                     {
                         buf.slots_mut()[slot.index()] = stored;
+                        local_buffer = Some(buf_id);
                     }
                     stored
                 }
@@ -716,7 +731,11 @@ impl Context {
             }
         };
         let visible = if unbinding { Value::NIL } else { stored };
-        self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
+        if let Some(buf_id) = local_buffer {
+            self.publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, visible);
+        } else {
+            self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
+        }
         self.sync_user_test_gc_binding_by_id(resolved);
         Ok(())
     }
@@ -771,33 +790,26 @@ impl Context {
         self.specbind_uncached(sym_id, value)
     }
 
-    // Keep bind's exact existing classifier, including its symbol identity
-    // and lazy initialization, out of the inline storage path. This call
-    // takes no Context for ordinary non-chrome bindings.
+    // Cold out-of-line publication for projected bindings (Context mirrors,
+    // keyboard maps, GC settings, display-affecting variables), gated by a
+    // single inline bit test on `runtime_binding_has_projection`.
+    #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn local_chrome_binding_needs_publication(resolved: SymId) -> bool {
-        neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved)
+    pub fn publish_projected_binding_write(&mut self, resolved: SymId, value: Value) {
+        self.publish_runtime_binding_write_by_resolved_id(resolved, value);
     }
 
-    // A local restoration continues to chrome publication after these
+    // A local restoration continues to display/runtime publication after the
     // existing syncs. Keep that whole continuation out of the inline unbind
     // arms so they do not duplicate the plain binding's shared sync tail.
     #[inline(never)]
     #[doc(hidden)]
     pub fn finish_local_binding_restoration(&mut self, sym_id: SymId, old_value: Value) {
-        self.sync_cached_runtime_binding_by_id(sym_id, old_value);
-        self.sync_user_test_gc_binding_by_id(sym_id);
-        if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(sym_id) {
-            self.publish_local_chrome_binding(sym_id);
+        if self.runtime_binding_has_projection(sym_id) {
+            self.publish_runtime_binding_write_by_resolved_id(sym_id, old_value);
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    #[doc(hidden)]
-    pub fn publish_local_chrome_binding(&mut self, resolved: SymId) {
-        self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+        self.sync_user_test_gc_binding_by_id(sym_id);
     }
 
     /// [`Self::specbind_resolved`] after both cached tiers have refused: the
@@ -833,7 +845,9 @@ impl Context {
                 stored.is_ok(),
                 "an untrapped cell left the plain arm unseen"
             );
-            self.sync_cached_runtime_binding_by_id(sym_id, value);
+            if self.runtime_binding_has_projection(sym_id) {
+                self.publish_projected_binding_write(sym_id, value);
+            }
             self.sync_user_test_gc_binding_by_id(sym_id);
             return Ok(());
         }
@@ -962,11 +976,11 @@ impl Context {
                             // change; conditional slots already
                             // have the bit set (has_local check).
                         }
-                        // GNU's chrome-format watchers request redisplay on
-                        // let as well as set (frame.el). This direct slot
-                        // store bypasses the setter's publication.
-                        if Self::local_chrome_binding_needs_publication(resolved) {
-                            self.publish_local_chrome_binding(resolved);
+                        // Direct buffer-slot bind bypasses the setter's
+                        // publication; republish any projected/display slot so
+                        // chrome and layout-query caches invalidate on let too.
+                        if self.runtime_binding_has_projection(resolved) {
+                            self.publish_projected_binding_write(resolved, stored);
                         }
                         return Ok(());
                     } else {
@@ -1075,7 +1089,9 @@ impl Context {
             if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
                 buf.replace_local_var_alist(new_alist);
             }
-            self.sync_cached_runtime_binding_by_id(resolved, stored);
+            if self.runtime_binding_has_projection(resolved) {
+                self.publish_projected_binding_write(resolved, stored);
+            }
             self.sync_user_test_gc_binding_by_id(resolved);
             return Ok(());
         }
@@ -1108,7 +1124,9 @@ impl Context {
         };
         self.obarray
             .set_canonical_value(CanonicalAccess::STORAGE, resolved, stored);
-        self.sync_cached_runtime_binding_by_id(resolved, stored);
+        if self.runtime_binding_has_projection(resolved) {
+            self.publish_projected_binding_write(resolved, stored);
+        }
         self.sync_user_test_gc_binding_by_id(resolved);
         Ok(())
     }
@@ -1238,7 +1256,9 @@ impl Context {
                 .buffers
                 .set_buffer_local_property_by_sym_id(buffer_id, sym_id, value);
         }
-        self.sync_cached_runtime_binding_by_id(sym_id, value);
+        if self.runtime_binding_has_projection(sym_id) {
+            self.publish_projected_binding_write(sym_id, value);
+        }
         self.sync_user_test_gc_binding_by_id(sym_id);
     }
 
@@ -1336,13 +1356,17 @@ impl Context {
                 Some(value) => {
                     self.obarray
                         .set_canonical_value(CanonicalAccess::STORAGE, sym_id, value);
-                    self.sync_cached_runtime_binding_by_id(sym_id, value);
+                    if self.runtime_binding_has_projection(sym_id) {
+                        self.publish_projected_binding_write(sym_id, value);
+                    }
                     self.sync_user_test_gc_binding_by_id(sym_id);
                 }
                 None => {
                     self.obarray
                         .makunbound_canonical(CanonicalAccess::STORAGE, sym_id);
-                    self.sync_cached_runtime_binding_by_id(sym_id, Value::NIL);
+                    if self.runtime_binding_has_projection(sym_id) {
+                        self.publish_projected_binding_write(sym_id, Value::NIL);
+                    }
                     self.sync_user_test_gc_binding_by_id(sym_id);
                 }
             }
@@ -1935,13 +1959,17 @@ impl Context {
                         Some(val) => {
                             self.obarray
                                 .set_canonical_value(CanonicalAccess::STORAGE, sym_id, val);
-                            self.sync_cached_runtime_binding_by_id(sym_id, val);
+                            if self.runtime_binding_has_projection(sym_id) {
+                                self.publish_projected_binding_write(sym_id, val);
+                            }
                             self.sync_user_test_gc_binding_by_id(sym_id);
                         }
                         None => {
                             self.obarray
                                 .makunbound_canonical(CanonicalAccess::STORAGE, sym_id);
-                            self.sync_cached_runtime_binding_by_id(sym_id, Value::NIL);
+                            if self.runtime_binding_has_projection(sym_id) {
+                                self.publish_projected_binding_write(sym_id, Value::NIL);
+                            }
                             self.sync_user_test_gc_binding_by_id(sym_id);
                         }
                     }

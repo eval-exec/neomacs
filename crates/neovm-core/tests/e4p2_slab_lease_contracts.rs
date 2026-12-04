@@ -9,7 +9,8 @@
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn e4p2_slab_lease_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.pass("tests/e4p2_slab_lease_pass/*.rs");
-    cases.compile_fail("tests/e4p2_slab_lease_ui/*.rs");
+    super::trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/e4p2_slab_lease_pass/*.rs");
+        cases.compile_fail("tests/e4p2_slab_lease_ui/*.rs");
+    });
 }

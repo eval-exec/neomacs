@@ -16,6 +16,7 @@ use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use neomacs_infra::packages;
+use neomacs_melpa_test_support::EmacsRuntime;
 use std::{fs, path::PathBuf, time::Duration};
 
 #[test]
@@ -37,7 +38,7 @@ fn minibuffer_line_renders_in_the_graphical_miniwindow() {
     // package source is vendored) into the shared cache.
     let provisioned = packages::provision(
         &packages::pin("minibuffer-line", "0.1"),
-        &packages::PathGnuDriver::resolve().expect("resolve the install editor"),
+        &EmacsRuntime::gnu_emacs(),
     )
     .expect("provision minibuffer-line from GNU ELPA");
     let mut plan = GuiTestPlan::new(

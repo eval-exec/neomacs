@@ -81,7 +81,6 @@ pub(crate) struct LayoutBufferSnapshot {
     accessible_start_emacs_byte: EmacsBytePos,
     accessible_end_emacs_byte: EmacsBytePos,
     accessible_end_char: CharPos0,
-    source_context_end: CharPos0,
     /// GNU `long_line_optimizations_p` at capture (`src/xdisp.c:20646`).
     long_line_optimizations: bool,
     overlays: SnapshotOverlays,
@@ -128,17 +127,6 @@ impl LayoutBufferSnapshot {
     #[cfg(test)]
     pub fn from_buffer(buffer: &Buffer) -> Self {
         Self::capture_buffer(buffer, None, None, None, None, overlay_source_mode())
-    }
-
-    /// Project a query's source boundary without narrowing the live buffer.
-    /// Ordinary runs stop here, while complete composed elements retain the
-    /// original narrowed buffer as their readable context.
-    pub(crate) fn with_accessible_end(mut self, end: CharPos0) -> Self {
-        self.accessible_end_char = end.min(self.accessible_end_char);
-        self.accessible_end_emacs_byte = self
-            .text_snapshot
-            .char_pos_to_emacs_byte_pos(self.accessible_end_char);
-        self
     }
 
     /// Exclusive character end of the window-range overlay view, or `None` for
@@ -220,7 +208,6 @@ impl LayoutBufferSnapshot {
             accessible_start_emacs_byte: buffer.point_min_emacs_byte_pos(),
             accessible_end_emacs_byte: buffer.point_max_emacs_byte_pos(),
             accessible_end_char: buffer.point_max_char_pos(),
-            source_context_end: buffer.point_max_char_pos(),
             long_line_optimizations: buffer.long_line_optimizations_p(),
             vars: resolve_layout_vars(buffer, variables),
             overlays,
@@ -899,15 +886,32 @@ pub(super) fn resolve_layout_vars(
     let slots = buffer.slot_values_snapshot();
     for var in LayoutVar::VARIANTS {
         let info = layout_var_info(*var);
+        let sym_id = var.sym_id();
         // The buffer's derived index preserves first-binding and unbound
         // semantics. Scanning every alist entry here also observes unrelated
         // binding conses: command-local writes such as deactivate-mark then
         // invalidate otherwise reusable query geometry.
-        let local = if let Some(slot) = info.slot {
-            Some(slots[slot.offset.index()])
-        } else {
-            buffer.buffer_local_value_id(var.sym_id())
-        };
+        //
+        // When a non-slot display-affecting variable is bound on an active
+        // Green owner (e.g. `face-remapping-alist` let-bound on a worker
+        // thread), the binding lives in that owner's `OwnerSlab`, not in
+        // `buffer.local_var_alist`. Check the slab only when the owner holds a
+        // live binding for that display variable so admitted Worlds with no
+        // active binding keep the exact same fast path and void-local
+        // precedence as non-admitted Worlds.
+        if let Some(slot) = info.slot {
+            vars[*var as usize] = Some(slots[slot.offset.index()]);
+            continue;
+        }
+        if let Some(vars_view) = variables
+            && let Some(owner_bound) =
+                vars_view.owner_display_binding_in_buffer(Some(buffer), sym_id)
+            && (info.captures_default || buffer.local_variable_binding_cell(sym_id).is_some())
+        {
+            vars[*var as usize] = owner_bound;
+            continue;
+        }
+        let local = buffer.buffer_local_value_id(sym_id);
         vars[*var as usize] = local.or_else(|| {
             if !info.captures_default {
                 return None;
@@ -915,7 +919,7 @@ pub(super) fn resolve_layout_vars(
             // The fallback is GNU's visible read with this buffer current,
             // not the default-only cell: a dynamic binding of a display
             // variable must reach the captured value (LD-1).
-            variables?.value_in_buffer(Some(buffer), var.sym_id())
+            variables?.value_in_buffer(Some(buffer), sym_id)
         });
     }
     vars
@@ -957,26 +961,18 @@ impl LayoutBufferView for LayoutBufferSnapshot {
         self.long_line_optimizations
     }
 
-    fn layout_measurement_context_end(&self) -> Option<CharPos0> {
-        (self.accessible_end_char < self.source_context_end).then_some(self.source_context_end)
-    }
-
     fn layout_total_emacs_byte_len(&self) -> EmacsByteLen {
         self.text_snapshot.emacs_byte_len()
     }
 
     fn layout_char_pos_to_emacs_byte_pos(&self, charpos: CharPos0) -> EmacsBytePos {
         self.text_snapshot
-            .char_pos_to_emacs_byte_pos(charpos.min(self.source_context_end))
+            .char_pos_to_emacs_byte_pos(charpos.min(self.accessible_end_char))
     }
 
     fn layout_emacs_byte_pos_to_char_pos(&self, bytepos: EmacsBytePos) -> CharPos0 {
-        self.text_snapshot.emacs_byte_pos_to_char_pos(
-            bytepos.min(
-                self.text_snapshot
-                    .char_pos_to_emacs_byte_pos(self.source_context_end),
-            ),
-        )
+        self.text_snapshot
+            .emacs_byte_pos_to_char_pos(bytepos.min(self.accessible_end_emacs_byte))
     }
 
     fn layout_copy_emacs_byte_range_to(&self, range: EmacsByteRange, out: &mut Vec<u8>) {
@@ -1030,6 +1026,11 @@ impl LayoutBufferView for LayoutBufferSnapshot {
         let category_id = category.as_bare_symbol_id()?;
         let plist = self.category_symbol_plists.get(&category_id).copied()?;
         plist_get(plist, &property)
+    }
+
+    fn layout_category_symbol_plist(&self, category: Value) -> Option<Value> {
+        let category_id = category.as_bare_symbol_id()?;
+        self.category_symbol_plists.get(&category_id).copied()
     }
 
     fn layout_next_text_prop_change_after_emacs_byte_pos(

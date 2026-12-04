@@ -179,7 +179,10 @@ fn source_resolution_every_query_scope_matches_legacy_with_independent_budgets()
             WindowLayoutWalkPurpose::SynchronousQuery(scope),
         );
         assert_eq!(source, WindowDisplaySource::LiveWindow);
-        if let WindowLayoutQueryScope::TextExtent { width, height, .. } = scope {
+        if let WindowLayoutQueryScope::TextExtent {
+            end, width, height, ..
+        } = scope
+        {
             assert_eq!(
                 actual.measurement_width,
                 Some(width.unwrap_or(i32::MAX as usize))
@@ -188,9 +191,24 @@ fn source_resolution_every_query_scope_matches_legacy_with_independent_budgets()
             assert_eq!(actual.hscroll, 0);
             assert!(actual.force_start);
             assert_eq!(
+                actual.buffer_size, params.buffer_size,
+                "TextExtent must preserve real ZV in buffer_size instead of overwriting it with TO"
+            );
+            assert_eq!(
+                actual.measurement_end_charpos,
+                Some(crate::types::LayoutCharPos0::new(
+                    end.as_i64()
+                        .saturating_sub(1)
+                        .clamp(params.buffer_begv, params.buffer_size)
+                )),
+                "TextExtent must carry TO in measurement_end_charpos"
+            );
+            assert_eq!(
                 actual.point, params.point,
                 "TextExtent must preserve real PT instead of clamping into the TO stop"
             );
+        } else {
+            assert_eq!(actual.measurement_end_charpos, None);
         }
     }
 }

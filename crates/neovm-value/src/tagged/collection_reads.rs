@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
 use std::sync::{
     LazyLock,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 /// Process knobs, read once before a heap or capture is created.
@@ -414,10 +414,74 @@ impl Default for State {
     }
 }
 
+static CAPTURE_READ_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_DEPTH_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_JOURNAL_OVERFLOWS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_FOREIGN_REJECTIONS: AtomicU64 = AtomicU64::new(0);
+static CAPTURE_COHERENCE_REJECTIONS: AtomicU64 = AtomicU64::new(0);
+
+/// Process-wide counts of `collection_reads::capture` rejections (1:1 with
+/// `capture()` returning `None`). Each rejected capture increments exactly one
+/// mutually exclusive bucket, so `total()` equals the exact number of rejected
+/// captures. Post-capture certificate expiry/invalidation during `validate()`
+/// is not counted here. Exposed via `(neomacs--heap-layout-stats)` so capture
+/// overflow never degrades a cache into silent recomputation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptureOverflowStats {
+    /// Captures that exceeded `MAX_READS` distinct observed owners.
+    pub read_overflows: u64,
+    /// Captures rejected because nesting depth exceeded `MAX_DEPTH`.
+    pub depth_overflows: u64,
+    /// Captures rejected because intervening writes exceeded `JOURNAL_SIZE`.
+    pub journal_overflows: u64,
+    /// Captures rejected because a foreign World was read or became current.
+    pub foreign_rejections: u64,
+    /// Captures rejected because an observed dependency changed during capture.
+    pub coherence_rejections: u64,
+}
+
+impl CaptureOverflowStats {
+    #[inline]
+    pub const fn total(self) -> u64 {
+        self.read_overflows
+            .saturating_add(self.depth_overflows)
+            .saturating_add(self.journal_overflows)
+            .saturating_add(self.foreign_rejections)
+            .saturating_add(self.coherence_rejections)
+    }
+}
+
+/// Snapshot process-wide capture rejection counters.
+pub fn capture_overflow_stats() -> CaptureOverflowStats {
+    CaptureOverflowStats {
+        read_overflows: CAPTURE_READ_OVERFLOWS.load(Ordering::Relaxed),
+        depth_overflows: CAPTURE_DEPTH_OVERFLOWS.load(Ordering::Relaxed),
+        journal_overflows: CAPTURE_JOURNAL_OVERFLOWS.load(Ordering::Relaxed),
+        foreign_rejections: CAPTURE_FOREIGN_REJECTIONS.load(Ordering::Relaxed),
+        coherence_rejections: CAPTURE_COHERENCE_REJECTIONS.load(Ordering::Relaxed),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CaptureOverflowReason {
+    None,
+    ReadLimit,
+    DepthLimit,
+    ForeignRead,
+}
+
+impl CaptureOverflowReason {
+    #[inline]
+    const fn is_overflow(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 struct Capture {
     reads: capture_storage::CaptureReads,
     started: LispCollectionRevision,
-    overflow: bool,
+    category_watched_tick: Option<u64>,
+    overflow: CaptureOverflowReason,
     // Each entry has a completed Observed-mode projection or a validated
     // current-epoch local publication during transitive replay. Unknown replay,
     // another epoch or a non-Observed read clears this scalar proof. It caches
@@ -475,7 +539,8 @@ impl CollectionReads {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.reads.validate(self.owner.store())
+        self.reads
+            .validate(self.owner.store(), self.owner.category_watched_tick())
     }
 
     /// Actual full mutation-journal validations performed by this lease.
@@ -503,6 +568,9 @@ impl CollectionReads {
             return false;
         }
         if ACTIVE.with(Cell::get) != ActiveFlag::Inactive {
+            if self.reads.has_category_watched_dependency() {
+                record_category_watched_dependency();
+            }
             for &bits in self.reads.iter() {
                 // The original observation already published its sticky mark
                 // and this mutator's envelope. Certificates retain identities,
@@ -583,7 +651,9 @@ impl CollectionReadScope {
             let overflow = state.captures.len() >= MAX_DEPTH;
             if overflow {
                 for capture in &mut state.captures {
-                    capture.overflow = true;
+                    if !capture.overflow.is_overflow() {
+                        capture.overflow = CaptureOverflowReason::DepthLimit;
+                    }
                 }
                 return false;
             }
@@ -592,7 +662,8 @@ impl CollectionReadScope {
             state.captures.push(Capture {
                 reads,
                 started: LispCollectionRevision::current(),
-                overflow,
+                category_watched_tick: None,
+                overflow: CaptureOverflowReason::None,
                 publication_epoch: recent_publication_epoch(),
             });
             true
@@ -614,6 +685,8 @@ impl CollectionReadScope {
 
     fn finish(mut self) -> Option<CollectionReads> {
         if !self.active {
+            // Unadmitted scopes happen only when `begin()` exceeded MAX_DEPTH.
+            CAPTURE_DEPTH_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         let capture = self.take();
@@ -627,14 +700,31 @@ impl CollectionReadScope {
         // activates a different World. A certificate is meaningful only in
         // the World in which its captured projections were made.
         if !self.owner.is_current() {
+            CAPTURE_FOREIGN_REJECTIONS.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         // Reject writes after a dependency's first read. Writes before its
         // first read (including initialization of fresh objects) are harmless.
         let now = LispCollectionRevision::from_sequence(self.owner.store().sequence());
         let count = now.sequence().wrapping_sub(capture.started.sequence());
-        if capture.overflow || count > JOURNAL_SIZE as u64 {
-            tracing::trace!(target: "neovm_core::collection_reads", reads = capture.reads.len(), writes = count, overflow = capture.overflow, "capture rejected");
+        if capture.overflow.is_overflow() || count > JOURNAL_SIZE as u64 {
+            // Mutually exclusive: each rejected capture increments exactly one
+            // bucket so `total()` counts rejections 1:1.
+            match capture.overflow {
+                CaptureOverflowReason::ReadLimit => {
+                    CAPTURE_READ_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+                }
+                CaptureOverflowReason::DepthLimit => {
+                    CAPTURE_DEPTH_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+                }
+                CaptureOverflowReason::ForeignRead => {
+                    CAPTURE_FOREIGN_REJECTIONS.fetch_add(1, Ordering::Relaxed);
+                }
+                CaptureOverflowReason::None => {
+                    CAPTURE_JOURNAL_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            tracing::trace!(target: "neovm_core::collection_reads", reads = capture.reads.len(), writes = count, overflow = ?capture.overflow, "capture rejected");
             return None;
         }
         let coherent = {
@@ -649,15 +739,21 @@ impl CollectionReadScope {
                     })
             })
         };
-        if !coherent {
+        if !coherent
+            || capture
+                .category_watched_tick
+                .is_some_and(|tick| tick != self.owner.category_watched_tick())
+        {
+            CAPTURE_COHERENCE_REJECTIONS.fetch_add(1, Ordering::Relaxed);
             tracing::trace!(target: "neovm_core::collection_reads", reads = capture.reads.len(), writes = count, "capture changed during observation");
             return None;
         }
         let reads = self.owner.with_state(|state| {
-            state
-                .borrow_mut()
-                .certificate_pool
-                .acquire(&capture.reads, now)
+            state.borrow_mut().certificate_pool.acquire(
+                &capture.reads,
+                now,
+                capture.category_watched_tick,
+            )
         });
         Some(CollectionReads {
             reads,
@@ -708,6 +804,46 @@ impl Drop for CollectionReadScope {
             self.recycle(capture);
         }
     }
+}
+
+/// Record a per-World dependency on mutations to category-watched bool-vectors
+/// and sub-char-tables for all active capture scopes in this World. Used by
+/// table-level category-table scans so direct `(aset (char-category-set ?x) ...)`
+/// and aliased sub-char-table writes invalidate both the table's cache and any
+/// enclosing layout-query capture without observing tens of thousands of
+/// individual leaves or touching unrelated bool-vectors / char-tables.
+#[inline]
+pub(crate) fn record_category_watched_dependency() {
+    if ACTIVE.with(Cell::get) == ActiveFlag::Inactive {
+        return;
+    }
+    record_category_watched_dependency_active();
+}
+
+#[cold]
+#[inline(never)]
+fn record_category_watched_dependency_active() {
+    let active = ACTIVE.with(Cell::get);
+    if active == ActiveFlag::Inactive {
+        return;
+    }
+    if active == ActiveFlag::ActiveWithSuspended {
+        store_state::reject_foreign_capture_reads();
+    }
+    let tick = store_state::current_category_watched_tick();
+    store_state::with_state(|state| {
+        for capture in &mut state.borrow_mut().captures {
+            capture.category_watched_tick.get_or_insert(tick);
+        }
+    });
+}
+
+/// Advance the current World's category-watched write tick after mutating a
+/// `BoolVectorObj` or `SubCharTableObj` marked `CategoryWatched`. Serialized
+/// with layout readers by the World Baton.
+#[inline]
+pub(crate) fn bump_category_watched_write_tick() {
+    store_state::bump_current_category_watched_tick();
 }
 
 #[inline]
@@ -848,14 +984,14 @@ unsafe fn observe_new_owner(bits: usize) {
                     "PublishedCache hit for live VecLike bits={bits:#x} must not skip Slots geometry promotion"
                 );
                 if let Some((last, outer)) = state.captures.split_last_mut()
-                    && !last.overflow
+                    && !last.overflow.is_overflow()
                     && last.publication_epoch == Some(epoch)
                 {
                     match last.reads.insert_first_outcome(bits, revision) {
                         capture_storage::InsertFirstOutcome::Existing => return,
                         capture_storage::InsertFirstOutcome::Inserted => {}
                         capture_storage::InsertFirstOutcome::Overflow => {
-                            last.overflow = true;
+                            last.overflow = CaptureOverflowReason::ReadLimit;
                         }
                     }
                     #[cfg(any(test, feature = "test-support"))]
@@ -864,11 +1000,11 @@ unsafe fn observe_new_owner(bits: usize) {
                         if capture.publication_epoch != Some(epoch) {
                             capture.publication_epoch = None;
                         }
-                        if capture.overflow {
+                        if capture.overflow.is_overflow() {
                             continue;
                         }
                         if !capture.reads.insert_first(bits, revision) {
-                            capture.overflow = true;
+                            capture.overflow = CaptureOverflowReason::ReadLimit;
                         }
                     }
                     return;
@@ -878,7 +1014,7 @@ unsafe fn observe_new_owner(bits: usize) {
             }
             if state.observed.was_refreshed_at(epoch)
                 && state.captures.last().is_some_and(|capture| {
-                    !capture.overflow
+                    !capture.overflow.is_overflow()
                         && capture.publication_epoch == Some(epoch)
                         && capture.reads.contains_key(&bits)
                 })
@@ -944,11 +1080,11 @@ fn record_observation(
         if capture.publication_epoch != publication_epoch {
             capture.publication_epoch = None;
         }
-        if capture.overflow {
+        if capture.overflow.is_overflow() {
             continue;
         }
         if !capture.reads.insert_first(bits, revision) {
-            capture.overflow = true;
+            capture.overflow = CaptureOverflowReason::ReadLimit;
         }
     }
 }
@@ -1471,6 +1607,9 @@ pub fn capture_normalized<S, T>(
             let now = LispCollectionRevision::from_sequence(scope.owner.store().sequence());
             capture.started = now;
             capture.reads.rebase(now);
+            if capture.category_watched_tick.is_some() {
+                capture.category_watched_tick = Some(scope.owner.category_watched_tick());
+            }
         });
     }
     let value = read(state);

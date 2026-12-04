@@ -44,10 +44,24 @@ pub(crate) fn make_bool_vector_from_words(nbits: usize, words: Vec<u64>) -> Valu
     Value::make_bool_vector(nbits, words)
 }
 
+/// A new bool-vector of `nbits` bits directly from a borrowed word slice
+/// (zero temporary `Vec<u64>` when `nbits <= 128`).
+#[inline]
+pub(crate) fn make_bool_vector_from_slice(nbits: usize, words: &[u64]) -> Value {
+    debug_assert_eq!(words.len(), BoolVectorObj::words_for(nbits));
+    Value::make_bool_vector_from_slice(nbits, words)
+}
+
 /// A new bool-vector of `nbits` bits, all `init`.
 pub(crate) fn make_bool_vector_filled(nbits: usize, init: bool) -> Value {
     let pattern = if init { u64::MAX } else { 0 };
-    make_bool_vector_from_words(nbits, vec![pattern; BoolVectorObj::words_for(nbits)])
+    let nwords = BoolVectorObj::words_for(nbits);
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let words = [pattern; BoolVectorObj::INLINE_WORDS];
+        make_bool_vector_from_slice(nbits, &words[..nwords])
+    } else {
+        make_bool_vector_from_words(nbits, vec![pattern; nwords])
+    }
 }
 
 /// Checked backing extent in u64 words. Nonempty layouts have exactly the
@@ -217,7 +231,15 @@ fn binop_driver(a: Value, b: Value, dest: Value, op: BinOp) -> EvalResult {
     }
     let a_words = a_view.words();
     let b_words = b_view.words();
+    let nwords = a_words.len();
     if dest.is_nil() {
+        if nwords <= BoolVectorObj::INLINE_WORDS {
+            let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+            for i in 0..nwords {
+                words[i] = op.apply(a_words[i], b_words[i]);
+            }
+            return Ok(make_bool_vector_from_slice(nbits, &words[..nwords]));
+        }
         let words: Vec<u64> = a_words
             .iter()
             .zip(b_words.iter())
@@ -243,11 +265,20 @@ fn binop_driver(a: Value, b: Value, dest: Value, op: BinOp) -> EvalResult {
         return Ok(Value::NIL);
     };
     // Copy out the operands before writing: DEST may be A or B.
-    let mut words = dest_words.to_vec();
-    for i in first_change..words.len() {
-        words[i] = op.apply(a_words[i], b_words[i]);
+    if nwords <= BoolVectorObj::INLINE_WORDS {
+        let mut words = [0u64; BoolVectorObj::INLINE_WORDS];
+        words[..nwords].copy_from_slice(dest_words);
+        for i in first_change..nwords {
+            words[i] = op.apply(a_words[i], b_words[i]);
+        }
+        store_words(&dest, &words[..nwords]);
+    } else {
+        let mut words = dest_words.to_vec();
+        for i in first_change..words.len() {
+            words[i] = op.apply(a_words[i], b_words[i]);
+        }
+        store_words(&dest, &words);
     }
-    store_words(&dest, &words);
     Ok(dest)
 }
 

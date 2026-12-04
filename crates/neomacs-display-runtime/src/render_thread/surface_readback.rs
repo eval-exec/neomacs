@@ -254,21 +254,38 @@ fn log_surface_readback(
     tracing::info!("{}", diagnostic);
     eprintln!("{}", diagnostic);
 
-    if let Some(path) = std::env::var_os("NEOMACS_DEBUG_SURFACE_READBACK_PNG")
-        && let Err(err) = write_surface_readback_png(
+    if let Some(path) = std::env::var_os("NEOMACS_DEBUG_SURFACE_READBACK_PNG") {
+        match write_surface_readback_png(
             Path::new(&path),
             &mapped,
             padded_bytes_per_row as usize,
             format,
             width,
             height,
-        )
-    {
-        tracing::warn!(
-            "{label} failed to write surface readback PNG {}: {}",
-            Path::new(&path).display(),
-            err
-        );
+        ) {
+            Ok(()) => {
+                if let Some(serial_path) =
+                    std::env::var_os("NEOMACS_DEBUG_SURFACE_READBACK_SERIAL_FILE")
+                    && let Err(err) = write_surface_readback_serial(
+                        Path::new(&serial_path),
+                        frame.presentation_id.get(),
+                    )
+                {
+                    tracing::warn!(
+                        "{label} failed to write surface readback serial {}: {}",
+                        Path::new(&serial_path).display(),
+                        err
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "{label} failed to write surface readback PNG {}: {}",
+                    Path::new(&path).display(),
+                    err
+                );
+            }
+        }
     }
 
     drop(mapped);
@@ -311,6 +328,23 @@ fn write_surface_readback_png(
         .persist(path)
         .map_err(|err| format!("image publication error: {err}"))?;
     tracing::info!("Wrote debug surface readback PNG {}", path.display());
+    Ok(())
+}
+
+fn write_surface_readback_serial(path: &Path, presentation_id: u64) -> Result<(), String> {
+    use std::io::Write;
+
+    let directory = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut pending = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|err| format!("serial staging error: {err}"))?;
+    writeln!(pending.as_file_mut(), "{presentation_id}")
+        .map_err(|err| format!("serial write error: {err}"))?;
+    pending
+        .persist(path)
+        .map_err(|err| format!("serial publication error: {err}"))?;
     Ok(())
 }
 

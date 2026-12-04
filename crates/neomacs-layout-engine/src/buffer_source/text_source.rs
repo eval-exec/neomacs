@@ -223,6 +223,7 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     /// not part of the overflowing buffer character.
     overlay_strings_produced_at: Option<CharPos0>,
     base_face: RenderFaceRef,
+    tty_glyphless_char_display: crate::neovm_bridge::TtyGlyphlessCharDisplay,
     replacement_strings: LispStringSourceStack,
     mouse_faces: MouseFaceRuns<'a, B>,
     /// Stop position within this immutable view. Valid only for queries in
@@ -285,6 +286,8 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let end = end.min(accessible_end).max(start);
         let start_byte = buffer.layout_char_pos_to_emacs_byte_pos(start);
         let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end);
+        let tty_glyphless_char_display =
+            crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
         Self {
             buffer_id,
             buffer,
@@ -299,10 +302,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             char_granularity_end: None,
             overlay_strings_produced_at: None,
             base_face,
+            tty_glyphless_char_display,
             replacement_strings: LispStringSourceStack::empty(1, string_roots)
-                .with_tty_glyphless_char_display(
-                    crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer),
-                )
+                .with_tty_glyphless_char_display(tty_glyphless_char_display)
                 .with_display_when(buffer.layout_display_when_conditions()),
             display_when: buffer.layout_display_when_conditions(),
             mouse_faces: MouseFaceRuns::new(
@@ -915,7 +917,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             if crate::neovm_bridge::buffer_display_table_glyph_vector_p(self.buffer, ch) {
                 break;
             }
-            if crate::neovm_bridge::buffer_glyphless_char_display(self.buffer, ch).is_some() {
+            if self.tty_glyphless_char_display.method_for(ch).is_some() {
                 break;
             }
             end = end.add_len(CharLen::new(1));
@@ -986,12 +988,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
                 true,
             )
         {
-            let context_end = self
-                .buffer
-                .layout_measurement_context_end()
-                .unwrap_or(self.end)
-                .min(self.end);
-            let consumed_end = composition.end_char.min(context_end);
+            let consumed_end = composition.end_char.min(self.end);
             if consumed_end > start {
                 self.char_pos = consumed_end;
                 return Some(
@@ -1028,14 +1025,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             // aborted and the row was committed blank (issue #445: ibuffer
             // group headers like "🛠\u{FE0F}\u{FE0F} …" with an underline face
             // starting on the selector blanked every row below).
-            // Actual narrowing bounds the complete element. A measurement
-            // stop inside it bounds ordinary runs, but must not decompose it.
-            if end
-                <= self
-                    .buffer
-                    .layout_measurement_context_end()
-                    .unwrap_or(self.end)
-            {
+            // Actual narrowing (`self.end` = real `ZV`) bounds the complete
+            // element. A `TextExtent` measurement stop (`ordinary_run_horizon`)
+            // bounds ordinary runs, never decomposing a complete composition.
+            if end <= self.end {
                 self.char_pos = end;
                 return Some(
                     self.bind_box_run_topology(
@@ -1096,7 +1089,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         // never needs to interpret Lisp values.
         if let Some(mut kind) = display_item_kind_for_text_source_char_with_tty_mapping(
             character,
-            crate::neovm_bridge::buffer_glyphless_char_display(self.buffer, character),
+            self.tty_glyphless_char_display.method_for(character),
         ) {
             if let DisplayItemKind::RowBreak(row_break) = &mut kind {
                 let bytepos = self.byte_pos(start);

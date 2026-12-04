@@ -12,7 +12,10 @@ use super::{
 use crate::emacs_core::autoload::{AutoloadEntry, AutoloadManager, AutoloadType};
 use crate::emacs_core::eval::data::face::{Face, FaceTable};
 use crate::emacs_core::eval::interactive_registry::{InteractiveRegistry, InteractiveSpec};
-use neovm_text::emacs_core::coding::{CodingSystemInfo, EolType};
+use neovm_text::emacs_core::coding::{
+    AliasList, CodingAttrsSnapshot, CodingSpecSnapshot, CodingSystemInfo, CodingSystemManager,
+    EolType, FixedEol, RegisteredEol, RegistrySnapshot,
+};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
@@ -95,6 +98,52 @@ fn coding_info(name: neovm_value::intern::SymId, label: &str) -> CodingSystemInf
     }
 }
 
+fn coding_attrs(info: CodingSystemInfo) -> CodingAttrsSnapshot {
+    CodingAttrsSnapshot {
+        base_name: info.name,
+        coding_type: info.coding_type,
+        mnemonic: info.mnemonic,
+        ascii_compatible_p: info.ascii_compatible_p,
+        charset_list: info.charset_list,
+        post_read_conversion: info.post_read_conversion,
+        pre_write_conversion: info.pre_write_conversion,
+        default_char: info.default_char,
+        for_unibyte: info.for_unibyte,
+        properties: info.properties,
+        int_properties: info.int_properties,
+        bootstrap_recipe: None,
+    }
+}
+
+fn coding_snapshot(systems: &[(neovm_value::intern::SymId, CodingSystemInfo)]) -> RegistrySnapshot {
+    RegistrySnapshot {
+        attrs: systems
+            .iter()
+            .map(|(_, info)| coding_attrs(info.clone()))
+            .collect(),
+        specs: systems
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| CodingSpecSnapshot {
+                attrs_index: index,
+                eol: RegisteredEol::Fixed(FixedEol::Unix),
+                aliases: AliasList::Pending(vec![*name]),
+            })
+            .collect(),
+        bindings: systems
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| (*name, index))
+            .collect(),
+        definition_order: systems.iter().map(|(name, _)| *name).collect(),
+        priority: Vec::new(),
+        keyboard_coding: None,
+        terminal_coding: None,
+        sjis_coding: None,
+        big5_coding: None,
+    }
+}
+
 #[test]
 fn deterministic_order_coding_registry_preserves_priority_and_alias_sequences() {
     let mut eval = Context::new(crate::test_utils::unit_runtime());
@@ -120,10 +169,15 @@ fn deterministic_order_coding_registry_preserves_priority_and_alias_sequences() 
     let priority = vec![systems[9].0, systems[2].0, systems[8].0];
     let mut baseline = None;
     for layout in MapLayout::iter() {
-        eval.coding_systems.systems = rebuild(&systems, layout).into_iter().collect();
-        eval.coding_systems.aliases = rebuild(&aliases, layout).into_iter().collect();
-        eval.coding_systems.alias_order = rebuild(&alias_order, layout).into_iter().collect();
-        eval.coding_systems.priority = priority.clone();
+        let mut snapshot = coding_snapshot(&systems);
+        for (index, (_, sequence)) in alias_order.iter().enumerate() {
+            snapshot.specs[index].aliases = AliasList::Pending(sequence.clone());
+            snapshot.bindings.push((aliases[index].0, index));
+        }
+        snapshot.bindings = rebuild(&snapshot.bindings, layout).into_iter().collect();
+        snapshot.priority = priority.clone();
+        *eval.coding_systems = CodingSystemManager::from_registry_snapshot(snapshot)
+            .expect("restore equivalent registry with a different binding map layout");
         let state = convert::dump_evaluator(&eval);
         assert_eq!(
             state.coding_systems.priority_syms,
@@ -133,15 +187,21 @@ fn deterministic_order_coding_registry_preserves_priority_and_alias_sequences() 
                 .collect::<Vec<_>>()
         );
         for (name, sequence) in &alias_order {
-            let dumped = state
+            let spec_index = state
                 .coding_systems
-                .alias_order_syms
+                .bindings
                 .iter()
                 .find(|(id, _)| id.0 == name.to_raw())
-                .expect("alias group retained");
+                .expect("coding binding retained")
+                .1 as usize;
+            let types::DumpAliasList::Pending(dumped) =
+                &state.coding_systems.specs[spec_index].aliases
+            else {
+                panic!("unobserved aliases remain pending");
+            };
             assert_eq!(
-                dumped.1,
-                sequence
+                dumped,
+                &sequence
                     .iter()
                     .map(|id| types::DumpSymId(id.to_raw()))
                     .collect::<Vec<_>>()
@@ -177,15 +237,15 @@ fn deterministic_order_coding_properties_are_ordered_before_heap_encoding() {
             )
         })
         .collect();
-    eval.coding_systems.systems.clear();
-    eval.coding_systems.aliases.clear();
-    eval.coding_systems.alias_order.clear();
-    eval.coding_systems.priority = vec![name];
+
     let mut baseline = None;
     for layout in MapLayout::iter() {
         info.properties = rebuild(&properties, layout);
         info.int_properties = rebuild(&integer_properties, layout);
-        eval.coding_systems.systems.insert(name, info.clone());
+        let mut snapshot = coding_snapshot(&[(name, info.clone())]);
+        snapshot.priority = vec![name];
+        *eval.coding_systems = CodingSystemManager::from_registry_snapshot(snapshot)
+            .expect("restore coding properties with a different map layout");
         let state = convert::dump_evaluator(&eval);
         assert_same_snapshot(
             &mut baseline,
@@ -586,9 +646,32 @@ fn deterministic_order_coding_definition_order_survives_dump_round_trip() {
     let mut m_undec = CodingSystemInfo::new("pdump-m-undec", "utf-8", 'M', EolType::Undecided);
     m_undec.charset_list = vec![intern("unicode")];
     eval.coding_systems.register(m_undec);
-    let mut m_undec_unix = CodingSystemInfo::new("pdump-m-undec-unix", "utf-8", 'M', EolType::Unix);
-    m_undec_unix.charset_list = vec![intern("unicode")];
-    eval.coding_systems.register(m_undec_unix);
+    // Undecided registration already creates the shared subsidiary. A second
+    // explicit registration would redefine it as an independent base coding,
+    // which GNU correctly includes among canonical fallback candidates.
+    {
+        let graph = eval.coding_systems.registry_snapshot();
+        let spec = |name| {
+            let index = graph
+                .bindings
+                .iter()
+                .find(|(symbol, _)| *symbol == intern(name))
+                .expect("registered coding name")
+                .1;
+            &graph.specs[index]
+        };
+        let parent = spec("pdump-m-undec");
+        let child = spec("pdump-m-undec-unix");
+        assert_eq!(
+            parent.attrs_index, child.attrs_index,
+            "fixture must use the generated shared-attrs subsidiary"
+        );
+        assert_eq!(
+            graph.attrs[child.attrs_index].base_name,
+            intern("pdump-m-undec")
+        );
+        assert_eq!(child.eol, RegisteredEol::Fixed(FixedEol::Unix));
+    }
     eval.coding_systems
         .add_alias("pdump-m-alias", "pdump-m-undec");
 
@@ -661,5 +744,98 @@ fn deterministic_order_coding_definition_order_survives_dump_round_trip() {
             "pdump-a-fixed",
             "pdump-z-fixed-unix",
         ]
+    );
+}
+
+#[test]
+fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
+    use neovm_text::emacs_core::coding::{
+        builtin_coding_system_aliases, builtin_coding_system_put,
+    };
+    use neovm_value::tagged::SymbolMode;
+    use neovm_value::value::{eq_value, list_to_vec};
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let base = intern("pdump-shared-coding");
+    let alias = intern("pdump-shared-old-alias");
+    let marker = intern(":pdump-spec-marker");
+    let mut original = coding_info(base, "old attrs");
+    original.properties.insert(marker, Value::fixnum(1));
+    eval.coding_systems.register(original);
+    eval.coding_systems
+        .add_alias("pdump-shared-old-alias", "pdump-shared-coding");
+    let held = builtin_coding_system_aliases(
+        &mut eval.coding_systems,
+        vec![Value::from_sym_id(alias)],
+        SymbolMode::Bare,
+    )
+    .expect("materialize old spec's aliases");
+    eval.set_variable("pdump-held-coding-aliases", held);
+
+    let mut replacement = coding_info(base, "new attrs");
+    replacement.properties.insert(marker, Value::fixnum(2));
+    eval.coding_systems.register(replacement);
+    builtin_coding_system_put(
+        &mut eval.coding_systems,
+        vec![
+            Value::from_sym_id(alias),
+            Value::from_sym_id(marker),
+            Value::fixnum(3),
+        ],
+        SymbolMode::Bare,
+    )
+    .expect("mutate detached old attrs through their retained alias");
+    eval.coding_systems
+        .add_alias("pdump-shared-later", "pdump-shared-old-alias");
+    assert_eq!(list_to_vec(&held).expect("held aliases").len(), 3);
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("coding-spec-sharing.pdump");
+    super::dump_to_file(&eval, &path).expect("dump both specs and shared alias value");
+    let proof = eval.hooks_installed();
+    drop(eval);
+    let mut loaded = super::load_from_dump_with_proof(&path, proof).expect("load graph image");
+    loaded
+        .eval_str("(garbage-collect)")
+        .expect("trace the restored graph");
+    let restored = loaded.visible_variable_value_or_nil("pdump-held-coding-aliases");
+    let old_aliases = builtin_coding_system_aliases(
+        &mut loaded.coding_systems,
+        vec![Value::from_sym_id(alias)],
+        SymbolMode::Bare,
+    )
+    .expect("restored old aliases");
+    let new_aliases = builtin_coding_system_aliases(
+        &mut loaded.coding_systems,
+        vec![Value::from_sym_id(base)],
+        SymbolMode::Bare,
+    )
+    .expect("fresh definition has its own aliases");
+    assert!(
+        eq_value(&restored, &old_aliases),
+        "Lisp and native edges must share the loaded cons head"
+    );
+    assert!(!eq_value(&restored, &new_aliases));
+
+    let snapshot = loaded.coding_systems.registry_snapshot();
+    let property = |name| {
+        let spec = snapshot
+            .bindings
+            .iter()
+            .find(|(binding, _)| *binding == name)
+            .expect("name binding")
+            .1;
+        snapshot.attrs[snapshot.specs[spec].attrs_index].properties[&marker]
+    };
+    assert_eq!(property(base), Value::fixnum(2));
+    assert_eq!(property(alias), Value::fixnum(3));
+    loaded
+        .coding_systems
+        .add_alias("pdump-shared-after-load", "pdump-shared-old-alias");
+    assert_eq!(
+        list_to_vec(&restored)
+            .expect("same head sees post-load append")
+            .len(),
+        4
     );
 }

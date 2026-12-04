@@ -867,7 +867,7 @@ impl CaseTranslation {
     /// takes `Unknown` (the per-character loops) rather than walk, unless the
     /// table was already walked at this write tick.
     #[inline]
-    fn ascii_preimage_for_span(&self, span: usize) -> AsciiPreimage {
+    pub(crate) fn ascii_preimage_for_span(&self, span: usize) -> AsciiPreimage {
         self.ascii_preimage_for(if span >= CHAR_TABLE_WALK_MIN_SPAN {
             CharTableWalk::Allowed
         } else {
@@ -5565,7 +5565,8 @@ pub(crate) trait Haystack {
     fn get(&self, i: usize) -> Option<u8>;
     /// Borrow `[start, end)` as one or two contiguous slices. Their lengths
     /// sum to `end - start`; concatenating them gives exactly that interval.
-    /// The split is physical storage only, never a matcher boundary.
+    /// A nonempty range has a nonempty first slice. The split is physical
+    /// storage; folded backreferences retain GNU's per-segment byte extents.
     fn chunks(&self, start: usize, end: usize) -> (&[u8], &[u8]);
     fn string_char(&self, pos: usize) -> (emacs_char::EmacsChar, usize);
     fn prev_char_start(&self, pos: usize, target_multibyte: bool) -> Option<usize>;
@@ -5769,6 +5770,53 @@ fn re_text_char<H: Haystack + ?Sized>(
     } else {
         Some((emacs_char::EmacsChar::from_unibyte_byte(text.byte(pos)), 1))
     }
+}
+
+/// GNU duplicate/bcmp_translate (regex-emacs.c:4639-4707,5301-5326):
+/// translate decoded characters, but compare equal BYTE spans bounded by
+/// both physical segments. Both walks must end exactly at each span boundary.
+/// The caller has checked that the candidate's complete byte span fits.
+fn folded_backreference_matches<H: Haystack + ?Sized>(
+    text: &H,
+    mut reference: usize,
+    reference_end: usize,
+    mut candidate: usize,
+    target_multibyte: bool,
+    translation: &CaseTranslation,
+) -> bool {
+    let candidate_end = candidate + (reference_end - reference);
+    while reference < reference_end {
+        let span = text
+            .chunks(reference, reference_end)
+            .0
+            .len()
+            .min(text.chunks(candidate, candidate_end).0.len());
+        let reference_stop = reference + span;
+        let candidate_stop = candidate + span;
+        while reference < reference_stop && candidate < candidate_stop {
+            let Some((reference_char, reference_len)) =
+                re_text_char(text, reference, target_multibyte)
+            else {
+                return false;
+            };
+            let Some((candidate_char, candidate_len)) =
+                re_text_char(text, candidate, target_multibyte)
+            else {
+                return false;
+            };
+            if translation.translate(reference_char.code())
+                != translation.translate(candidate_char.code())
+            {
+                return false;
+            }
+            reference += reference_len;
+            candidate += candidate_len;
+        }
+        if reference != reference_stop || candidate != candidate_stop {
+            return false;
+        }
+    }
+    true
 }
 
 /// Start byte of the character before `pos` (mirrors `prev_char_start`).
@@ -6898,20 +6946,6 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
     let pattern_multibyte = pattern.multibyte;
     let target_multibyte = pattern.target_multibyte;
 
-    // Helper: translate a character for case-folding.  All other
-    // per-character predicates (decode, charset, syntax/category tests,
-    // word/symbol boundaries) live in the shared free functions
-    // (`match_*_at`, `assert_*`) so the Pike fast path is byte-exact with
-    // this backtracker; `tr` remains local because only the `Duplicate`
-    // (backreference) arm — which the Pike VM never runs — still needs it.
-    let tr = |c: u32| -> u32 {
-        if let Some(table) = translate {
-            table.translate(c)
-        } else {
-            c
-        }
-    };
-
     // `try_fail!()` is the in-function replacement for GNU's
     // `goto fail`: pop the failure stack and resume there. If the
     // stack is empty, every backtracking avenue has been exhausted.
@@ -7653,14 +7687,11 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                     continue;
                 }
 
-                // Compare the backreference text
-                let mut matched = true;
-                for i in 0..ref_len {
-                    if tr(text.byte(d + i).into()) != tr(text.byte(start + i).into()) {
-                        matched = false;
-                        break;
-                    }
-                }
+                let matched = if let Some(translation) = translate {
+                    folded_backreference_matches(text, start, end, d, target_multibyte, translation)
+                } else {
+                    (0..ref_len).all(|i| text.byte(d + i) == text.byte(start + i))
+                };
                 if !matched {
                     try_fail!('main_loop);
                     continue;

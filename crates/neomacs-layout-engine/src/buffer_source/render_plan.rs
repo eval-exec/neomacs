@@ -1010,6 +1010,7 @@ impl BufferSourceOutputSetup {
             Color::from_pixel(default_face.face().bg),
         )
         .with_read_boundary(source.read_boundary())
+        .with_walk_end(source.walk_end())
         .with_desired_matrix_rows(
             matches!(
                 self.position_publication,
@@ -1196,7 +1197,7 @@ impl BufferSourceOutputSetup {
             let redisplay_positions = TextWindowRedisplayPositions::from_output_rows(
                 &output_emitter,
                 tail_context.window_start,
-                source.accessible_end(),
+                source.walk_end(),
                 char_to_byte,
             );
             record_text_window_display_range(
@@ -1591,7 +1592,7 @@ impl BufferSourceOutputSetup {
                 TextWindowRedisplayPositions::from_output_rows(
                     &output_emitter,
                     scroll.new_window_start,
-                    source.accessible_end(),
+                    source.walk_end(),
                     char_to_byte,
                 )
             });
@@ -1808,7 +1809,7 @@ impl BufferSourceOutputSetup {
                 TextWindowRedisplayPositions::from_output_rows(
                     &output_emitter,
                     scroll.new_window_start,
-                    source.accessible_end(),
+                    source.walk_end(),
                     char_to_byte,
                 )
             });

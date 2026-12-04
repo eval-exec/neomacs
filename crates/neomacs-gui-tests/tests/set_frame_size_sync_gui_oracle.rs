@@ -142,3 +142,93 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
         "Neomacs immediate post-set-frame-size geometry diverged from attested GNU Emacs 31.1"
     );
 }
+
+/// Neomacs ruling regression (not a GNU paired oracle): GNU `x_wait_for_event`
+/// (`src/xterm.c:18944-18945`, `src/gtkutil.c:1274`) ends its wait on any
+/// `ConfigureNotify` for the frame, whereas Neomacs enforces a stricter
+/// retire-on-own-evidence rule to eliminate resize-completion domino races.
+/// Asserts `dt < 1.0` on both phases to distinguish size/serial retirement from
+/// the fixture's 2.0 s timeout bound.
+#[test]
+fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11() {
+    let parse_dt = |line: &str, context: &str| -> f64 {
+        line.split_whitespace()
+            .find_map(|tok| tok.strip_prefix("dt="))
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("missing numeric dt= in {line}\n{context}"))
+    };
+    let root = neomacs_infra::workspace_root();
+    let artifacts = root.join("target/neomacs-gui-tests/set-frame-size-domino/x11");
+    let _ = fs::remove_dir_all(&artifacts);
+    fs::create_dir_all(&artifacts).unwrap();
+    let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/release/neomacs"));
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/set-frame-size-domino-x11.el");
+    let result_path = artifacts.join("probe-result.txt");
+
+    let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("neo-session"))
+        .unwrap();
+    let mut plan = GuiTestPlan::new(
+        GuiBackend::LinuxX11,
+        &root,
+        &artifacts.join("neo"),
+        GuiScenario::new("set-frame-size-domino-x11", &fixture),
+    )
+    .without_paint_proof()
+    .with_program(neo)
+    .with_args([
+        "-Q".to_string(),
+        "-l".to_string(),
+        fixture.display().to_string(),
+    ])
+    .with_env(
+        "NEOMACS_SFS_DOMINO_RESULT_FILE",
+        result_path.to_string_lossy().into_owned(),
+    )
+    .with_env("GSETTINGS_BACKEND", "memory")
+    .with_env("GDK_BACKEND", "x11");
+    for (key, value) in session.env() {
+        plan = plan.with_env(key, value);
+    }
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(60)),
+        )
+        .unwrap();
+    let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+    let output = fs::read_to_string(&result_path).unwrap_or_default();
+    let context = format!("{result:#?}\noutput:\n{output}\nstderr:\n{stderr}");
+    assert!(!result.timed_out, "{context}");
+    assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(output.contains("DOMINO-PASS"), "{context}");
+
+    let noop_line = output
+        .lines()
+        .find(|line| line.starts_with("DOMINO-NOOP "))
+        .unwrap_or_else(|| panic!("missing DOMINO-NOOP\n{context}"));
+    assert!(
+        noop_line.contains("fw=60 fh=20"),
+        "post-adoption delayed no-op must not prematurely retire set-frame-size 60 20: {noop_line}\n{context}"
+    );
+    let noop_dt = parse_dt(noop_line, &context);
+    assert!(
+        noop_dt < 1.0,
+        "DOMINO-NOOP must retire by size/serial match (<1.0s), not 2.0s timeout: {noop_line}\n{context}"
+    );
+    let real_line = output
+        .lines()
+        .find(|line| line.starts_with("DOMINO-REAL "))
+        .unwrap_or_else(|| panic!("missing DOMINO-REAL\n{context}"));
+    assert!(
+        real_line.contains("fw=60 fh=20"),
+        "delayed earlier resize must not prematurely retire set-frame-size 60 20: {real_line}\n{context}"
+    );
+    let real_dt = parse_dt(real_line, &context);
+    assert!(
+        real_dt < 1.0,
+        "DOMINO-REAL must retire by size/serial match (<1.0s), not 2.0s timeout: {real_line}\n{context}"
+    );
+}

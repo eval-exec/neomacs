@@ -157,6 +157,8 @@ fn point_roles_transport_without_changing_physical_hit_bounds_or_legacy_json() {
         PosnPointRole::OverlaidMarker,
         PosnPointRole::InsertionBoundary,
         PosnPointRole::SyntheticBoundary,
+        PosnPointRole::OverlayString,
+        PosnPointRole::QueryAnchor,
     ] {
         let point = base.with_point_role(role);
         let restored: PresentedTextPosition =
@@ -165,6 +167,32 @@ fn point_roles_transport_without_changing_physical_hit_bounds_or_legacy_json() {
         assert_eq!(restored.bounds(), bounds);
         assert_eq!(restored.buffer_position(), 7);
     }
+}
+
+#[test]
+fn query_anchor_is_only_a_source_position() {
+    let anchor = PosnPointRole::QueryAnchor;
+    assert!(anchor.is_position());
+    assert!(!anchor.is_goal_stop(false));
+    assert!(!anchor.is_goal_stop(true));
+    assert!(!anchor.is_hit_testable());
+    assert!(!anchor.is_default());
+    for role in [
+        PosnPointRole::Glyph,
+        PosnPointRole::OverlaidMarker,
+        PosnPointRole::InsertionBoundary,
+        PosnPointRole::SyntheticBoundary,
+        PosnPointRole::OverlayString,
+    ] {
+        assert!(role.is_hit_testable());
+    }
+    // Append new roles so the compact representation keeps old discriminants.
+    assert_eq!(PosnPointRole::Glyph as u8, 0);
+    assert_eq!(PosnPointRole::OverlaidMarker as u8, 1);
+    assert_eq!(PosnPointRole::InsertionBoundary as u8, 2);
+    assert_eq!(PosnPointRole::SyntheticBoundary as u8, 3);
+    assert_eq!(PosnPointRole::OverlayString as u8, 4);
+    assert_eq!(anchor as u8, 5);
 }
 
 #[test]

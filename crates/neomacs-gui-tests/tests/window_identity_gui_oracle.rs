@@ -245,8 +245,8 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
     // `x-resource-name` from `invocation-name` with `[.*]` -> `-`.
     let gnu_argv0 = gnu_bin
         .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("emacs");
+        .expect("the canonical oracle path names an executable")
+        .to_string_lossy();
     let gnu_default_instance = gnu_argv0.replace(['.', '*'], "-");
     let mut gnu_gtk_class_chars = gnu_argv0.chars();
     let gnu_gtk_class = match gnu_gtk_class_chars.next() {

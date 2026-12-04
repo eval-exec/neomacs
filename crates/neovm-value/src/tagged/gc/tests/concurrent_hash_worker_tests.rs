@@ -981,7 +981,7 @@ fn tier_h_exact_inventory_includes_boxes_from_independent_allocation_states() {
         // inventory is coordinator-owned, so switching the current state
         // must not hide any previously allocated table from capture.
         assert_eq!(heap.current_mutator_gc().allocated_count, 0);
-        let non_hash = heap.alloc_bool_vector(1, vec![1]);
+        let non_hash = heap.alloc_obarray(vec![TaggedValue::NIL]);
         let owner = heap.alloc_hash_table(worker_hash_table(TaggedValue::fixnum(2100 + i)));
         roots.extend([non_hash, owner]);
         let state = std::mem::replace(heap.current_mutator_gc_mut(), MutatorGcState::new());

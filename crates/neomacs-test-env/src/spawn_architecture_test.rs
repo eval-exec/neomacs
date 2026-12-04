@@ -28,6 +28,7 @@ const SCANNED_ROOTS: &[&str] = &[
     "crates/neomacs-melpa-tests/src",
     "crates/neomacs-tui-tests/src",
     "crates/neomacs-tui-tests/tests",
+    "crates/neomacs-test-oracle/src",
     "crates/neovm-core/src",
     "crates/neomacs/tests/common",
     "crates/neomacs-infra/src/packages",
@@ -176,6 +177,30 @@ const FIXTURE_EXCEPTIONS: &[FixtureException] = &[
         line_contains: "r#\"macro_rules! mk {",
         reason: "the oracle guard's macro_rules fixture arm; no process is spawned",
     },
+    FixtureException {
+        path_suffix: "neomacs-tui-tests/src/oracle_guard_test.rs",
+        argument: "p",
+        line_contains: r##"r#"let p = Path::new("/usr/bin").join("emacs"); Command::new(p);"#"##,
+        reason: "the oracle guard's joined executable fixture arm; no process is spawned",
+    },
+    FixtureException {
+        path_suffix: "neomacs-tui-tests/src/oracle_guard_test.rs",
+        argument: "\"/usr/bin/emacs\"",
+        line_contains: r##"r#"let c = Command::new("/usr/bin/emacs");"#"##,
+        reason: "the oracle guard's fixed executable fixture arm; no process is spawned",
+    },
+    FixtureException {
+        path_suffix: "neomacs-tui-tests/src/oracle_guard_test.rs",
+        argument: "binary",
+        line_contains: r##"r#"if let Some(binary) = std::env::var_os("NEOMACS_GUI_STARTUP_ORACLE_BINARY") { Command::new(binary); }"#"##,
+        reason: "the oracle guard's optional startup fixture arm; no process is spawned",
+    },
+    FixtureException {
+        path_suffix: "neomacs-tui-tests/src/oracle_guard_test.rs",
+        argument: "binary",
+        line_contains: r##"r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#"##,
+        reason: "the oracle guard's unchecked canonical-variable fixture arm; no process is spawned",
+    },
 ];
 
 fn repo_root() -> PathBuf {
@@ -288,6 +313,48 @@ fn fixture_exception_requires_its_own_fixture_text() {
         !is_fixture_exception(relative, "\"emacs\"", executable),
         "an executable spawn in the same file must not ride the fixture exception"
     );
+
+    let added_fixtures = [
+        (
+            "p",
+            r##"r#"let p = Path::new("/usr/bin").join("emacs"); Command::new(p);"#"##,
+            r#"let p = Path::new("/usr/bin").join("emacs"); Command::new(p);"#,
+        ),
+        (
+            "\"/usr/bin/emacs\"",
+            r##"r#"let c = Command::new("/usr/bin/emacs");"#"##,
+            r#"let c = Command::new("/usr/bin/emacs");"#,
+        ),
+        (
+            "binary",
+            r##"r#"if let Some(binary) = std::env::var_os("NEOMACS_GUI_STARTUP_ORACLE_BINARY") { Command::new(binary); }"#"##,
+            r#"if let Some(binary) = std::env::var_os("NEOMACS_GUI_STARTUP_ORACLE_BINARY") { Command::new(binary); }"#,
+        ),
+        (
+            "binary",
+            r##"r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#"##,
+            r#"let binary = std::env::var_os("NEOVM_FORCE_ORACLE_PATH").unwrap(); Command::new(binary);"#,
+        ),
+    ];
+    let other_file = "crates/neomacs-tui-tests/tests/real_spawn.rs";
+    for (argument, fixture, executable) in added_fixtures {
+        assert_eq!(first_argument(fixture), argument);
+        assert_eq!(first_argument(executable), argument);
+        assert!(
+            is_fixture_exception(relative, argument, fixture),
+            "the reviewed negative fixture must be recognized: {fixture}"
+        );
+        assert!(
+            !is_fixture_exception(other_file, argument, fixture),
+            "fixture text in another file must not inherit the exception: {fixture}"
+        );
+        for file in [relative, other_file] {
+            assert!(
+                !is_fixture_exception(file, argument, executable),
+                "a real spawn in {file} must stay guarded: {executable}"
+            );
+        }
+    }
 }
 
 #[test]

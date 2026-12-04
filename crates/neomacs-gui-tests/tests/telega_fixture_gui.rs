@@ -30,7 +30,8 @@ use neomacs_gui_tests::telega_fixture::scenario::{
     AVATAR_COLOR, AvatarAvailability, CHAT_COUNT, REPLACED_CHAT_AVATAR_COLOR, REPLACEMENT_COLOR,
 };
 use neomacs_gui_tests::{DisplayHarness, GuiBackend};
-use neomacs_infra::packages::{self, PathGnuDriver};
+use neomacs_infra::packages;
+use neomacs_melpa_test_support::EmacsRuntime;
 use serde_json::Value;
 use std::cell::Cell;
 use std::fs;
@@ -624,7 +625,7 @@ impl Fixture {
         // Provisioning is the only step allowed to touch the network, and it
         // happens before the scenario starts, from the locked manifest.
         let (telega_name, telega_version) = packages::TELEGA_PIN;
-        let driver = PathGnuDriver::resolve().expect("resolve the GNU Emacs install driver");
+        let driver = EmacsRuntime::gnu_emacs();
         let provisioned = packages::provision(&packages::pin(telega_name, telega_version), &driver)
             .expect("provision pinned Telega from its locked source");
         let elpa_dir = provisioned.package_user_dir();

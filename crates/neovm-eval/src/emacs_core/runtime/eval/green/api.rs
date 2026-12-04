@@ -114,11 +114,31 @@ impl Context {
         let key = ThreadKey::from_id(id);
         let control = self.green_control();
         control.raise_parallel_signal_hint(key);
-        if matches!(
-            control.wait_of(key),
-            Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_))
-        ) {
-            control.wake(key);
+        match control.wait_of(key) {
+            Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_)) => {
+                control.wake(key);
+            }
+            Some(Wait::HostRequest(host_key)) => {
+                if let Some(baton) = self.green_seat().and_then(|seat| seat.baton_ref()) {
+                    super::host_service::cancel_host_request_for_signal(baton, key, host_key);
+                } else {
+                    tracing::debug!(
+                        target_thread = key.id(),
+                        ?host_key,
+                        "thread-signal target in Wait::HostRequest without active Baton; \
+                         skipping immediate host-request cancel (signal will be raised on next yield)"
+                    );
+                }
+            }
+            Some(
+                Wait::Runnable
+                | Wait::Select { .. }
+                | Wait::ParallelActive
+                | Wait::ParallelSelect { .. }
+                | Wait::Native
+                | Wait::Exited,
+            )
+            | None => {}
         }
         // GNU's `thread_signal_callback` runs for a target with a
         // `wait_condvar`, also one already woken that has not run yet, and

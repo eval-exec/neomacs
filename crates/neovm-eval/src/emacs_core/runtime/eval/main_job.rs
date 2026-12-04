@@ -33,9 +33,13 @@
 
 use super::Context;
 use crate::host_effect::contracts::HostRequestKey;
-pub use crate::host_effect::contracts::{MainJobReply, MainJobRequest, RootedMainJobResult};
+pub use crate::host_effect::contracts::{
+    MainJobReply, MainJobRequest, OpenTtyMainJobOutcome, RootedMainJobResult,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::host_effect::contracts::{MainJobTestProbe, MainJobTestReply};
+use neovm_value::display_vocab::FrameId;
+use neovm_value::error::Flow;
 
 /// Closed main-side dispatch for [`MainJobRequest`].
 ///
@@ -47,13 +51,49 @@ pub(crate) fn perform_main_job(
     key: HostRequestKey,
     request: MainJobRequest,
 ) -> MainJobReply {
-    #[cfg(not(any(test, feature = "test-support")))]
-    let _ = (ctx, key);
     match request {
+        MainJobRequest::OpenTty {
+            frame_id,
+            device,
+            terminal_type,
+        } => {
+            let _ = key;
+            let outcome =
+                super::lifecycle::open_tty_main_job(ctx, FrameId(frame_id), device, terminal_type);
+            MainJobReply::OpenTty(outcome)
+        }
         #[cfg(any(test, feature = "test-support"))]
         MainJobRequest::TestProbe(probe) => {
             MainJobReply::TestProbe(perform_test_probe(ctx, key, probe))
         }
+    }
+}
+
+impl Context {
+    /// S3b.3 case 3c: open and install a new TTY host on main's restored
+    /// Context from a non-main Green worker. Main allocates the monotonic
+    /// terminal ID inside the job and returns it in `OpenTtyMainJobOutcome`.
+    #[doc(hidden)]
+    pub fn open_tty_via_main_job(
+        &mut self,
+        frame_id: FrameId,
+        device: &str,
+        terminal_type: &str,
+    ) -> Result<Result<OpenTtyMainJobOutcome, String>, Flow> {
+        self.green_main_job_with(
+            MainJobRequest::OpenTty {
+                frame_id: frame_id.0,
+                device: device.to_owned(),
+                terminal_type: terminal_type.to_owned(),
+            },
+            |_reader, reply| match reply {
+                MainJobReply::OpenTty(outcome) => Ok(outcome.clone()),
+                #[cfg(any(test, feature = "test-support"))]
+                MainJobReply::TestProbe(_) => {
+                    unreachable!("OpenTty MainJob must reply with MainJobReply::OpenTty")
+                }
+            },
+        )
     }
 }
 
@@ -202,6 +242,20 @@ fn perform_test_probe(
             #[cfg(test)]
             ctx.pin_main_repark_failure_for_test();
             MainJobTestReply::ReparkPinned
+        }
+        MainJobTestProbe::SignalTargetDuringServing { tag } => {
+            let on_main_thread = !ctx.is_green_worker_owner();
+            let _ = ctx.eval_str("(thread-signal neovm--f8-target 'error '(\"during-serving\"))");
+            let prev = ctx
+                .eval_symbol("neovm--main-job-run-count")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0);
+            ctx.assign("neovm--main-job-run-count", Value::fixnum(prev + 1));
+            MainJobTestReply::FlagSet {
+                tag,
+                on_main_thread,
+            }
         }
     }
 }

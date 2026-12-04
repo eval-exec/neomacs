@@ -4,6 +4,7 @@
 
 use super::ConfigEnvironment;
 use super::common::{self, Spec};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +21,10 @@ pub struct DoomSpec {
     pub revision: String,
     /// The `PACKAGES` pin from the spec, if one is recorded.
     pub packages: Option<String>,
+    /// Explicit per-repo commit lock table from `[straight_pins]` in
+    /// `doom-spec.toml`, seeded into `straight/versions/default.el` prior to
+    /// `bin/doom sync`.
+    pub straight_pins: BTreeMap<String, String>,
 }
 
 impl DoomSpec {
@@ -32,6 +37,7 @@ impl DoomSpec {
             repo: spec.repo,
             revision: spec.revision,
             packages,
+            straight_pins: spec.straight_pins,
         })
     }
 }
@@ -79,7 +85,12 @@ impl DoomEnvironment {
         // answering None (which callers read as "fixture absent").
         let identity = common::load_sealed_packages(&root)
             .unwrap_or_else(|error| panic!("doom fixture unusable: {error}"));
-        if let Err(error) = common::check_package_pin(spec.packages.as_deref(), "doom", &identity) {
+        if let Err(error) = common::check_package_pin_with_expected(
+            spec.packages.as_deref(),
+            "doom",
+            &identity,
+            Some(&spec.straight_pins),
+        ) {
             panic!("doom fixture unusable: {error}");
         }
         Some(Self { root })
@@ -91,12 +102,16 @@ impl DoomEnvironment {
         let spec = DoomSpec::load()?;
         let root = common::fixture_root("doom", &spec.revision);
         if common::is_open_fixture(&root) {
-            return Ok(Self { root });
+            if common::load_sealed_packages(&root).is_ok() {
+                return Ok(Self { root });
+            }
+            // A fixture sealed under a retired PACKAGES schema (schema 1 or 2)
+            // cannot be opened or re-pinned; unseal and rebuild it cleanly.
+            common::remove_sealed_tree(&root)?;
         }
         if root.exists() {
             // An unsealed leftover of a failed materialization.
-            fs::remove_dir_all(&root)
-                .map_err(|error| format!("clean {}: {error}", root.display()))?;
+            common::remove_sealed_tree(&root)?;
         }
         let tree = root.join("tree");
         let home = root.join("home");
@@ -130,6 +145,23 @@ impl DoomEnvironment {
             let path = entry.path();
             fs::remove_dir_all(&path)
                 .map_err(|error| format!("remove {}: {error}", path.display()))?;
+        }
+
+        // Seed straight.el's version lockfile (`versions/default.el`) from
+        // `doom-spec.toml`'s `[straight_pins]` BEFORE `bin/doom sync` so even
+        // transitive dependencies that Doom does not `:pin` explicitly (e.g.
+        // `dash.el` from `smartparens`, `xref` from `project`) check out their
+        // exact pinned commits rather than floating on upstream `master`.
+        if !spec.straight_pins.is_empty() {
+            let versions_dir = local.join("straight/versions");
+            fs::create_dir_all(&versions_dir)
+                .map_err(|error| format!("create {}: {error}", versions_dir.display()))?;
+            let lockfile = versions_dir.join("default.el");
+            fs::write(
+                &lockfile,
+                super::package_state::format_straight_lockfile(&spec.straight_pins),
+            )
+            .map_err(|error| format!("write {}: {error}", lockfile.display()))?;
         }
 
         // GNU Emacs generates every derived file — autoloads, package

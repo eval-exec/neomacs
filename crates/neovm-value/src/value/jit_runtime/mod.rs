@@ -24,6 +24,21 @@ pub mod feedback;
 #[doc(hidden)]
 pub mod retreat;
 
+mod sync {
+    #[cfg_attr(not(feature = "jit"), allow(unused_imports))]
+    pub(super) use std::sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    };
+}
+
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
+mod nmjit_slot_protocol;
+
+#[cfg(feature = "jit")]
+#[doc(hidden)]
+pub use nmjit_slot_protocol::NmjitLoopSlotProbe;
+
 /// Type/target feedback observed at one CALL site (the JIT's most important
 /// speculation input — it enables direct-call inlining).
 ///
@@ -157,6 +172,10 @@ pub struct RuntimeState {
     leaf_slot: AtomicU64,
     #[cfg_attr(not(feature = "jit"), allow(dead_code))]
     leaf_slot_epoch: AtomicU64,
+    /// Slice 3.1 `nmjit` lock-free per-template loop dispatch seqlock (`+16 B`),
+    /// shared across `make-closure` instances of one prototype.
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    nmjit_loop_slot: nmjit_slot_protocol::NmjitLoopSlot,
     /// Widest `make-closure` patch seen for this source: the number of leading
     /// constant slots that hold PER-INSTANCE captured values (the prototype
     /// carries placeholder symbols `V0..Vn` there — `byte-compile-make-closure`).
@@ -265,6 +284,10 @@ impl RuntimeState {
             numeric_feedback_consumed: std::sync::atomic::AtomicBool::new(false),
             leaf_slot: AtomicU64::new(0),
             leaf_slot_epoch: AtomicU64::new(0),
+            nmjit_loop_slot: nmjit_slot_protocol::NmjitLoopSlot::from_raw(
+                AtomicU64::new(0),
+                AtomicU64::new(nmjit_slot_protocol::NmjitLoopSlot::META_UNCLASSIFIED),
+            ),
             patched_prefix: AtomicU32::new(0),
             reopt_count: std::sync::atomic::AtomicU8::new(0),
             t2_reopts: std::sync::atomic::AtomicU8::new(0),
@@ -315,6 +338,58 @@ impl RuntimeState {
         self.leaf_slot
             .store(0, std::sync::atomic::Ordering::Relaxed);
     }
+
+    /// Lock-free probe of the Slice 3.1 `nmjit` loop dispatch slot for
+    /// `expected_epoch` (a non-zero `u32` registry generation).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn probe_nmjit_loop_slot(&self, expected_epoch: u32) -> NmjitLoopSlotProbe {
+        self.nmjit_loop_slot.probe(expected_epoch)
+    }
+
+    /// Record that this bytecode template is permanently ineligible for Slice
+    /// 3.1 `nmjit` looping kernels.
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn mark_nmjit_loop_ineligible(&self) {
+        self.nmjit_loop_slot
+            .mark_ineligible_with_lock(&NMJIT_SLOT_PUBLISH_LOCK);
+    }
+
+    /// Clear a retired publication back to `Unclassified` when the slot still
+    /// points at `expected_ptr` (e.g. on `fset`/`defalias` or LRU eviction).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn clear_nmjit_loop_slot_for_retire(&self, expected_ptr: u64) -> bool {
+        self.nmjit_loop_slot
+            .clear_for_retire_with_lock(&NMJIT_SLOT_PUBLISH_LOCK, expected_ptr)
+    }
+}
+
+/// Process-wide cold writer lock serializing all publications and negative-cache
+/// transitions on `RuntimeState::nmjit_loop_slot`.
+#[cfg(feature = "jit")]
+static NMJIT_SLOT_PUBLISH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Publish a compiled `nmjit` loop entry word for `epoch` on `rt` under the
+/// process-wide seqlock writer lock.
+///
+/// # Safety
+/// - `word` must be `>= 2` and the stable address of an immutable heap-allocated
+///   `NmjitLoopDispatch` owned by the registry whose live `dispatch_epoch` is
+///   `epoch`, remaining allocated until that registry is dropped.
+/// - `epoch` must be non-zero and globally unique across registries and
+///   `retire()` generations.
+#[cfg(feature = "jit")]
+#[inline]
+#[doc(hidden)]
+pub unsafe fn set_nmjit_loop_slot_word(rt: &RuntimeState, word: u64, epoch: u32) -> bool {
+    debug_assert!(word >= 2 && epoch != 0);
+    rt.nmjit_loop_slot
+        .publish_with_lock(&NMJIT_SLOT_PUBLISH_LOCK, word, epoch)
 }
 
 /// Arm the direct-entry slot with an opaque executable-target word.
@@ -557,5 +632,55 @@ impl RuntimeState {
     #[doc(hidden)]
     pub fn t2_reopts_ref(&self) -> &std::sync::atomic::AtomicU8 {
         &self.t2_reopts
+    }
+}
+
+#[cfg(all(test, feature = "jit"))]
+mod nmjit_loop_slot_tests {
+    use super::{NmjitLoopSlotProbe, RuntimeState, set_nmjit_loop_slot_word};
+
+    #[test]
+    fn probe_lifecycle_ineligible_is_permanent_and_cross_registry_republish_isolates_epochs() {
+        // 1. Fresh state is Unclassified -> Compiled(A) -> Republish(B) makes A Stale.
+        let rt = RuntimeState::new();
+        assert_eq!(
+            rt.probe_nmjit_loop_slot(1),
+            NmjitLoopSlotProbe::Unclassified
+        );
+        assert!(unsafe { set_nmjit_loop_slot_word(&rt, 0x1000, 1) });
+        assert_eq!(
+            rt.probe_nmjit_loop_slot(1),
+            NmjitLoopSlotProbe::Compiled(0x1000)
+        );
+        assert_eq!(rt.probe_nmjit_loop_slot(2), NmjitLoopSlotProbe::Stale);
+
+        // Second registry republishes on the same RuntimeState: epoch 1 becomes Stale.
+        assert!(unsafe { set_nmjit_loop_slot_word(&rt, 0x2000, 2) });
+        assert_eq!(rt.probe_nmjit_loop_slot(1), NmjitLoopSlotProbe::Stale);
+        assert_eq!(
+            rt.probe_nmjit_loop_slot(2),
+            NmjitLoopSlotProbe::Compiled(0x2000)
+        );
+
+        // mark_nmjit_loop_ineligible does not clobber an already-compiled slot.
+        rt.mark_nmjit_loop_ineligible();
+        assert_eq!(
+            rt.probe_nmjit_loop_slot(2),
+            NmjitLoopSlotProbe::Compiled(0x2000)
+        );
+
+        // 2. Permanent ineligible: once marked, set_nmjit_loop_slot_word returns false
+        //    and probe stays Ineligible forever.
+        let rt_ineligible = RuntimeState::new();
+        rt_ineligible.mark_nmjit_loop_ineligible();
+        assert_eq!(
+            rt_ineligible.probe_nmjit_loop_slot(1),
+            NmjitLoopSlotProbe::Ineligible
+        );
+        assert!(!unsafe { set_nmjit_loop_slot_word(&rt_ineligible, 0x3000, 1) });
+        assert_eq!(
+            rt_ineligible.probe_nmjit_loop_slot(1),
+            NmjitLoopSlotProbe::Ineligible
+        );
     }
 }

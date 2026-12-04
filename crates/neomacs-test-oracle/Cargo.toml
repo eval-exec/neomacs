@@ -8,3 +8,4 @@ publish = false
 
 [dependencies]
 neomacs-parity-reference.workspace = true
+neomacs-test-env.workspace = true

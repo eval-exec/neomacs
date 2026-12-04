@@ -289,17 +289,31 @@ fn positive_ioctl_wins_over_termcap() {
 }
 
 /// GNU `init_tty` (`term.c:4466-4470`) selects the fatal text from whether
-/// the open itself failed.
+/// the open itself failed, naming `DEV_TTY` (`keyboard.c:92-94`).
 #[test]
 fn initial_tty_open_diagnostic_follows_the_fd() {
-    assert_eq!(
-        super::initial_tty_open_diagnostic(true),
-        "Could not open file: /dev/tty"
-    );
-    assert_eq!(
-        super::initial_tty_open_diagnostic(false),
-        "Not a tty device: /dev/tty"
-    );
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            super::initial_tty_open_diagnostic(true),
+            "Could not open file: CONOUT$"
+        );
+        assert_eq!(
+            super::initial_tty_open_diagnostic(false),
+            "Not a tty device: CONOUT$"
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            super::initial_tty_open_diagnostic(true),
+            "Could not open file: /dev/tty"
+        );
+        assert_eq!(
+            super::initial_tty_open_diagnostic(false),
+            "Not a tty device: /dev/tty"
+        );
+    }
 }
 
 /// GNU `get_tty_size` stores 0 when `TIOCGWINSZ` fails (`sysdep.c:1403-1404`).
@@ -407,4 +421,63 @@ fn windows_vt_mode_helpers_deduplicate_bracketed_paste_when_mode_strings_present
     let dedup_leave = concat(super::tty_vt_leave_chunks(reset));
     assert!(dedup_leave.starts_with(reset));
     assert_eq!(count(&dedup_leave, b"\x1b[?2004l"), 1);
+}
+
+/// Issue #935: Windows console dimensions come from the visible `srWindow`
+/// rectangle (`Right - Left + 1`, `Bottom - Top + 1`), never `dwSize`
+/// (scrollback height), matching GNU `get_tty_size` (`src/sysdep.c:1429-1430`)
+/// and `initialize_w32_display` (`src/w32console.c:1111-1114`).
+#[test]
+fn console_window_rect_cells_uses_srwindow_viewport_not_buffer_size() {
+    // Standard cmd.exe 120x30 viewport at origin.
+    assert_eq!(super::console_window_rect_cells(0, 0, 119, 29), (120, 30));
+    // Scrolled viewport near the bottom of a 9001-row scrollback buffer.
+    assert_eq!(
+        super::console_window_rect_cells(0, 8971, 119, 9000),
+        (120, 30)
+    );
+    // Non-zero horizontal and vertical offsets (1x1 single cell).
+    assert_eq!(super::console_window_rect_cells(5, 7, 5, 7), (1, 1));
+    // Inverted rectangle clamps cleanly to zero on the inverted axis.
+    assert_eq!(super::console_window_rect_cells(10, 0, 5, 24), (0, 25));
+    assert_eq!(super::console_window_rect_cells(0, 30, 79, 10), (80, 0));
+}
+
+/// Issue #935: Windows `initial_tty_startup_cells` skips Unix termcap `co`/`li`
+/// (GNU `src/term.c:4710-4815`) and never fails with `-1x-1` when `TERM` is unset.
+#[test]
+fn windows_initial_tty_cells_skips_termcap_and_rejects_tiny_console() {
+    assert_eq!(
+        super::windows_initial_tty_cells(120, 30, None, None),
+        Ok((120, 30))
+    );
+    // Positive console dimensions win over COLUMNS/LINES.
+    assert_eq!(
+        super::windows_initial_tty_cells(92, 27, Some("80".into()), Some("24".into())),
+        Ok((92, 27))
+    );
+    // Only a zero console axis consults COLUMNS/LINES.
+    assert_eq!(
+        super::windows_initial_tty_cells(0, 30, Some("100".into()), None),
+        Ok((100, 30))
+    );
+    // Tiny real console fails with its real dimensions, never `-1x-1`.
+    let tiny = super::windows_initial_tty_cells(2, 24, None, None).unwrap_err();
+    assert_eq!(tiny.to_string(), "Screen size 2x24 is too small");
+    let zero = super::windows_initial_tty_cells(0, 0, None, None).unwrap_err();
+    assert_eq!(zero.to_string(), "Screen size 0x0 is too small");
+}
+
+/// Issue #935 Linux/Unix invariance row: Unix startup keeps ioctl + termcap
+/// `co`/`li` semantics unchanged, including `-1x-1` when both are absent.
+#[cfg(unix)]
+#[test]
+fn unix_initial_tty_startup_keeps_ioctl_and_termcap_fallback_unchanged() {
+    let missing_both = super::initial_tty_cells_from_ioctl(0, 0, -1, -1).unwrap_err();
+    assert_eq!(missing_both.to_string(), "Screen size -1x-1 is too small");
+    assert_eq!(
+        super::initial_tty_open_diagnostic(true),
+        "Could not open file: /dev/tty"
+    );
+    assert_eq!(super::default_controlling_tty_name(), "/dev/tty");
 }

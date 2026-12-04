@@ -40,8 +40,12 @@
         (neomacs-focus-observe)
         (when (file-exists-p (expand-file-name "stop" neomacs-focus-directory))
           (when (fboundp 'neomacs--write-frame-snapshot)
-            (neomacs--write-frame-snapshot
-             (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON") t 'json))
+            (let ((json-path (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON"))
+                  (txt-path (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_TXT")))
+              (when (and json-path (> (length json-path) 0))
+                (neomacs--write-frame-snapshot json-path t 'json))
+              (when (and txt-path (> (length txt-path) 0))
+                (neomacs--write-frame-snapshot txt-path t 'text))))
           (kill-emacs 0)))
     (error (message "Native frame focus fixture failed: %S" err) (kill-emacs 1))))
 

@@ -60,10 +60,11 @@ pub(crate) enum ChunkClass {
     SymbolWithPos = 9,
     Marker = 10,
     Bignum = 11,
+    BoolVector = 12,
 }
 
 /// Number of [`ChunkClass`] values (the size of per-class tables).
-pub(crate) const CHUNK_CLASS_COUNT: usize = ChunkClass::Bignum as usize + 1;
+pub(crate) const CHUNK_CLASS_COUNT: usize = ChunkClass::BoolVector as usize + 1;
 
 /// A granule's class and block/page index, packed in one word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -403,6 +404,7 @@ pub(super) struct LeafPageSnapshot {
     marker: FxHashSet<usize>,
     bignum: FxHashSet<usize>,
     symbol_with_pos: FxHashSet<usize>,
+    bool_vector: FxHashSet<usize>,
 }
 
 impl LeafPageSnapshot {
@@ -410,11 +412,13 @@ impl LeafPageSnapshot {
         marker: FxHashSet<usize>,
         bignum: FxHashSet<usize>,
         symbol_with_pos: FxHashSet<usize>,
+        bool_vector: FxHashSet<usize>,
     ) -> Self {
         Self {
             marker,
             bignum,
             symbol_with_pos,
+            bool_vector,
         }
     }
 
@@ -427,7 +431,10 @@ impl LeafPageSnapshot {
                 let class = entry.class();
                 if matches!(
                     class,
-                    ChunkClass::Marker | ChunkClass::Bignum | ChunkClass::SymbolWithPos
+                    ChunkClass::Marker
+                        | ChunkClass::Bignum
+                        | ChunkClass::SymbolWithPos
+                        | ChunkClass::BoolVector
                 ) && entry.index() < start_count[class as usize]
                 {
                     Some(class)
@@ -443,6 +450,8 @@ impl LeafPageSnapshot {
                     Some(ChunkClass::Bignum)
                 } else if self.symbol_with_pos.contains(&base) {
                     Some(ChunkClass::SymbolWithPos)
+                } else if self.bool_vector.contains(&base) {
+                    Some(ChunkClass::BoolVector)
                 } else {
                     None
                 }

@@ -45,6 +45,13 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-rec (p4-bc 257 '(137 192 85 131 8 0 192 135 193 1 83 33 84 135) [0 p4-rec] 3))
   ;; (lambda (n) (let ((x (+ 1.0 1.5))) (while (> n 0) (setq n (1- n))) x))
   (fset 'p4-float-then-loop (p4-bc 257 '(192 193 92 1 194 87 131 16 0 1 83 178 2 130 3 0 135) [1.0 1.5 0] 4))
+  ;; (lambda (n) (while (< max-lisp-eval-depth 100) (condition-case nil (p4-rec n) (error nil))) 0)
+  (fset 'p4-rec-forever (p4-bc 257 '(8 193 86 131 22 0 194 49 18 0 195 1 33 48 136 130 0 0 136 130 0 0 196 135) [max-lisp-eval-depth 100 (error) p4-rec 0] 4))
+  ;; (lambda (k) (let ((bad 0)) (while (> k 0) (let ((x (p4-prim 7 7))) (condition-case nil (p4-rec 1000) (error nil))
+  ;;   (unless (eq (car x) (cdr x)) (setq bad (1+ bad)))) (setq k (1- k))) bad))  -- p4-prim = cons, through the Call arm
+  (fset 'p4-keep-across-depth (p4-bc 257 '(192 1 192 86 131 40 0 197 193 193 34 194 49 19 0 195 196 33 48 136 137 64 1 65 61 132 32 0 1 84 178 2 136 1 83 178 2 130 1 0 135) [0 7 (error) p4-rec 1000 p4-prim] 6))
+  ;; (lambda () (car (+ 1.0 2.0)))  -- a fresh float from the `+` arm, then `car` of it signals
+  (fset 'p4-car-fresh-float (p4-bc 0 '(192 193 92 64 135) [1.0 2.0] 2))
   ;; (lambda (n) (let ((i n)) (while (> i 0) (setq i (1- i))) (p4-prim n n)))  -- p4-prim = cons, through the Call escape
   (fset 'p4-cons-loop (p4-bc 257 '(137 137 192 87 131 11 0 83 130 1 0 136 193 1 2 34 135) [0 p4-prim] 5))
   ;; (lambda () (let ((x (+ 1.0 1.5)) (y (+ 2.0 3.5))) (+ x y)))  -- two live locals across two `+` escapes
@@ -59,6 +66,27 @@ const PRELUDE: &str = r#"(progn
   (fset 'p4-spin (p4-bc 0 '(192 84 130 1 0) [0] 2))
   ;; (lambda (n) (let ((i 0)) (while (< i n) (setq i (1+ i))) "p4-kept"))
   (fset 'p4-const-string (p4-bc 257 '(192 137 2 87 131 11 0 84 130 1 0 193 135) [0 "p4-kept"] 4))
+  ;; (lambda (n) (let ((x (p4-prim n n)) (i 0)) (while (< i n) (setq i (1+ i))) (if (consp x) (p4-prim2 x) 'lost)))
+  ;; with p4-prim = cons, p4-prim2 = cdr: a fresh cons made under a ticket, held only on the operand
+  ;; stack across the loop, read through the Direct arm (the `cdr` opcode is Sealed and not admitted)
+  (fset 'p4-cons-keep (p4-bc 257 '(192 1 137 34 193 137 3 87 131 15 0 84 130 5 0 1 58 131 24 0 194 2 33 135 195 135) [p4-prim 0 p4-prim2 lost] 5))
+  (fset 'p4-prim2 #'cdr)
+  ;; (lambda (n) (p4-prim n n)): with p4-prim = cons, the thread function RETURNS a fresh cons
+  (fset 'p4-cons-ret (p4-bc 257 '(192 1 137 34 135) [p4-prim] 4))
+  ;; (lambda (n) (let ((s (p4-prim "x")) (i 0)) (while (< i n) (setq i (1+ i))) (p4-prim2 s)))
+  ;; with p4-prim = make-symbol, p4-prim2 = symbol-name: an uninterned symbol held only on the operand stack
+  (fset 'p4-sym-keep (p4-bc 257 '(192 193 33 194 137 3 87 131 14 0 84 130 4 0 195 2 33 135) [p4-prim "x" 0 p4-prim2] 5))
+  ;; (lambda (x) (p4-prim3 1 t) (+ x 0.5)) with p4-prim3 = backtrace-debug: flags its OWN frame
+  ;; debug-on-exit through a serial call, then returns a fresh float from the `+` ticket, so its
+  ;; `Return` takes `NeedsSlowCleanup` (bytes from GNU 31.1 `byte-compile`, lexical-binding t)
+  (fset 'p4-prim3 #'backtrace-debug)
+  (fset 'p4-dexit (p4-bc 257 '(192 193 194 34 136 137 195 92 135) [p4-prim3 1 t 0.5] 4))
+  ;; (lambda (n) (let ((acc 0.0)) (while (> n 0) (setq acc (+ acc (p4-dexit 1.0)) n (1- n))) acc))
+  (fset 'p4-dexit-loop (p4-bc 257 '(192 1 193 86 131 21 0 137 194 195 33 92 178 1 1 83 178 2 130 1 0 135) [0.0 0 p4-dexit 1.0] 5))
+  ;; (lambda (k n) (let ((x (p4-prim k k)) (i 0)) (while (< i k) (setq i (1+ i))) (+ (p4-rec n) (p4-prim2 x))))
+  ;; with p4-prim = cons, p4-prim2 = cdr: a fresh cons held on the owner stack across a spin and a
+  ;; recursion through admitted frames only (bytes from GNU 31.1 `byte-compile`, lexical-binding t)
+  (fset 'p4-keep-across-rec (p4-bc 514 '(192 2 137 34 193 137 4 87 131 15 0 84 130 5 0 194 3 33 195 3 33 92 135) [p4-prim 0 p4-rec p4-prim2] 7))
   (fset 'p4-add (p4-bc 514 '(1 1 92 135) [] 4))
   (fset 'p4-sub (p4-bc 514 '(1 1 90 135) [] 4))
   (fset 'p4-mul (p4-bc 514 '(1 1 95 135) [] 4))
@@ -103,7 +131,7 @@ const PRELUDE: &str = r#"(progn
   ;; warm the same way.
   (p4-loop-rem 1) (p4-loop-logand 1) (p4-loop-expt 1) (p4-rec 1) (p4-const-string 1)
   (p4-loop-floatp 1 1) (p4-loop-markerp 1 1) (p4-loop-ash 1) (p4-call1 #'car '(1)) (fset 'p4-prim #'car)
-  (p4-call-sym1 '(1)) (fset 'p4-prim #'cons) (p4-call-sym2 1 2) (fset 'p4-prim #'identity) (p4-call-sym1 1)
+  (p4-call-sym1 '(1)) (fset 'p4-prim #'cons) (p4-call-sym2 1 2) (p4-cons-keep 1) (fset 'p4-prim #'identity) (p4-call-sym1 1)
   (fset 'p4-prim #'byteorder) (p4-call-sym0)
   (p4-add 1 1) (p4-sub 1 1) (p4-mul 1 1) (p4-div 1 1) (p4-rem 1 1) (p4-neg 1)
   (p4-max 1 1) (p4-min 1 1) (p4-lt 1 1) (p4-numeq 1 1) (p4-add1 1) (p4-sub1 1)
@@ -174,17 +202,24 @@ fn p4s1b_row_a_scalar_loop_runs_owner_locally_with_full_turn_free_share() {
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    // Nine opcodes per iteration (stack-ref x3, lss, goto-if-nil, constant,
-    // rem, plus, stack-set, add1, goto): well over a million dispatches.
-    assert!(
-        stats.owner_local_dispatches >= 9 * 200_000,
-        "owner-local dispatches: {stats:?}"
-    );
+    // With Slice 3.1 `nmjit` enabled, `p4-loop-rem` executes natively turn-free
+    // (`nmjit_dispatches >= 1`, honest call-level `owner_local_dispatches`, no
+    // fabricated iteration estimate). With `nmjit` disabled (`NEOVM_NMJIT=0` or
+    // `--no-default-features`), the owner-local VM interprets all 9 opcodes per
+    // iteration.
+    if stats.nmjit_dispatches > 0 {
+        assert!(stats.owner_local_dispatches >= 1, "{stats:?}");
+    } else {
+        assert!(
+            stats.owner_local_dispatches >= 9 * 200_000,
+            "owner-local dispatches: {stats:?}"
+        );
+        assert!(
+            stats.turn_free_share().is_some_and(|share| share > 0.9999),
+            "{stats:?}"
+        );
+    }
     assert!(stats.escapes <= 1, "{stats:?}");
-    assert!(
-        stats.turn_free_share().is_some_and(|share| share > 0.9999),
-        "{stats:?}"
-    );
     // The entry ticket, the warming escape's ticket, the final ticket.
     assert!(stats.tickets_granted <= 3, "{stats:?}");
     ctx.green_teardown();
@@ -207,7 +242,11 @@ fn p4s1b_row_b_four_owners_run_owner_locally_and_agree() {
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    assert!(stats.owner_local_dispatches >= 4 * 9 * 100_000, "{stats:?}");
+    if stats.nmjit_dispatches > 0 {
+        assert!(stats.nmjit_dispatches >= 4, "{stats:?}");
+    } else {
+        assert!(stats.owner_local_dispatches >= 4 * 9 * 100_000, "{stats:?}");
+    }
     // At most one cold-admission warming escape per owner.
     assert!(stats.escapes <= 4, "{stats:?}");
     ctx.green_teardown();
@@ -549,6 +588,161 @@ fn p4s1b_row_h_arithmetic_edges_match_main_on_an_owner() {
     ctx.green_teardown();
 }
 
+/// INTERPRETER-r0 step (1), finding 5 generalised (lead #18030 item 3): every
+/// error path an admitted arm can take on an owner — a non-fixnum operand
+/// (float, bignum, symbol, string) of every admitted arithmetic opcode, an
+/// overflow into a bignum, a zero divisor, `most-negative-fixnum` negated and
+/// divided by -1, a wrong arity, a void function, a signalling Direct
+/// primitive (`car` of a fixnum), and the depth limit — produces Main's value
+/// or Main's error data on the owner, and every one of them took a ticket
+/// (the owner's escape count covers the cases): no error datum is built
+/// while detached, where the parked thread heap would panic the owner.
+#[test]
+fn p4s2_3_every_admitted_arm_error_path_takes_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((cases (list (list 'p4-add most-positive-fixnum 1) (list 'p4-add most-negative-fixnum -1)
+                          (list 'p4-add 1.5 2) (list 'p4-add 'a 1) (list 'p4-add 1 "s") (list 'p4-add (expt 2 70) 1)
+                          (list 'p4-sub most-negative-fixnum 1) (list 'p4-sub 3 1.0) (list 'p4-sub 'a 1)
+                          (list 'p4-mul most-positive-fixnum 2) (list 'p4-mul 2.0 3) (list 'p4-mul 'a 1)
+                          (list 'p4-div 7 0) (list 'p4-div 7.0 0) (list 'p4-div most-negative-fixnum -1) (list 'p4-div 1 'x)
+                          (list 'p4-rem 7 0) (list 'p4-rem 7.5 2) (list 'p4-rem most-negative-fixnum -1) (list 'p4-rem 'a 1)
+                          (list 'p4-neg most-negative-fixnum) (list 'p4-neg 2.5) (list 'p4-neg 'z)
+                          (list 'p4-max 1 1.0) (list 'p4-max 1 'q) (list 'p4-min 1 1.0) (list 'p4-min 'q 1)
+                          (list 'p4-lt 1 1.5) (list 'p4-lt 'a 1) (list 'p4-numeq 1 1.0) (list 'p4-numeq 'a 1)
+                          (list 'p4-add1 most-positive-fixnum) (list 'p4-add1 1.5) (list 'p4-add1 'a)
+                          (list 'p4-sub1 most-negative-fixnum) (list 'p4-sub1 'a)
+                          (list 'p4-call1 #'car 7) (list 'p4-call1 #'byteorder 1) (list 'p4-call-sym1 1)))
+              (bad nil) (cs nil))
+          (fmakunbound 'p4-prim)
+          (setq cs cases)
+          (while cs
+            (let* ((c (car cs))
+                   (on-main (condition-case e (apply (car c) (cdr c)) (error (list 'err e))))
+                   (_ (thread-last-error t))
+                   (joined (car (apply #'p4-run c)))
+                   (owner-err (thread-last-error t))
+                   (on-owner (if owner-err (list 'err owner-err) joined)))
+              (if (equal on-main on-owner)
+                  nil
+                (setq bad (cons (list c on-main on-owner) bad))))
+            (setq cs (cdr cs)))
+          (list (length cases) bad))"#,
+    );
+    assert_eq!(out, "(39 nil)");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    // 39 owners ran; every case leaves the fixnum fast path, so each took at
+    // least one ticket for its error datum, bignum or signal (the depth row
+    // (i) covers `max-lisp-eval-depth`).
+    assert!(stats.escapes >= 39, "{stats:?}");
+    ctx.green_teardown();
+}
+
+/// Lead's P1 on step (1): a Direct primitive that signals on an owner must
+/// not DISPATCH its signal while detached (`dispatch_signal` reads
+/// `signal-hook-function`, `debug-on-signal` and the handlers, and can run
+/// Lisp). With `signal-hook-function` set, `(car 7)` on an owner runs the
+/// hook exactly once, under the ticket, as Main does once; the error data
+/// is Main's. (On a5bb45a758 the hook ran on the detached first run and
+/// again on the ticketed re-run.)
+#[test]
+fn p4s2_3_direct_primitive_signal_is_dispatched_once_under_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (setq p4-hook-calls 0)
+           (setq signal-hook-function (lambda (_sym _data) (setq p4-hook-calls (1+ p4-hook-calls))))
+           (unwind-protect
+               (let* ((on-main (progn (setq p4-hook-calls 0)
+                                      (list (condition-case e (p4-call1 #'car 7) (error e)) p4-hook-calls)))
+                      (_ (thread-last-error t))
+                      (joined (progn (setq p4-hook-calls 0) (p4-run 'p4-call1 #'car 7)))
+                      (on-owner (list (thread-last-error t) p4-hook-calls)))
+                 (list on-main on-owner))
+             (setq signal-hook-function nil)))",
+    );
+    assert_eq!(
+        out,
+        "(((wrong-type-argument listp 7) 1) ((wrong-type-argument listp 7) 1))"
+    );
+    ctx.green_teardown();
+}
+
+/// Lead's P2 on step (1): the thread function's value is a Rust local while
+/// the owner requests its final ticket, and the keeper may collect during
+/// that request against the request's roots. Eight owners each return a
+/// fresh cons (made under a ticket: `cons` is World) while Main collects
+/// repeatedly; every joined value is intact. (On a5bb45a758 the value was
+/// unrooted across the request.)
+#[test]
+fn p4s2_3_thread_function_value_survives_the_final_ticket_request() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Sixteen owners loop for staggered lengths and each returns a fresh
+    // cons. Main alternates a collection with a short park (owners run only
+    // while Main is parked or blocked), so final ticket requests are pending
+    // across collections, and allocates dummy conses after every sweep so a
+    // freed slot is reused at once (gcfix #18087: sweep relinks dead cells
+    // and a fresh allocation overwrites both words).
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-prim #'cons)
+           (let* ((ths (mapcar (lambda (i) (neomacs-make-parallel-thread (p4-thunk 'p4-cons-loop (* 20000 i)) \"p4s2-3-ret\"))
+                               '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)))
+                  (collected 0) (junk nil))
+             (while (< collected 40)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons 0 junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (mapcar (lambda (th) (let ((v (thread-join th))) (and (consp v) (eq (car v) (cdr v)) (cdr v)))) ths)))",
+    );
+    assert_eq!(
+        out,
+        "(20000 40000 60000 80000 100000 120000 140000 160000 180000 200000 220000 240000 260000 280000 300000 320000)"
+    );
+    ctx.green_teardown();
+}
+
+/// Lead's P5 on step (1): a bare symbol is not `is_heap_object`, but an
+/// uninterned one is a heap root, and the owner's stop-time publication
+/// must carry it. An owner holds `(make-symbol "x")` only on its operand
+/// stack across a detached loop while Main collects, then reads its name
+/// through a subr call: "x" on two owners, equal to Main. (On a5bb45a758
+/// `context_roots` filtered symbols out.)
+#[test]
+fn p4s2_3_uninterned_symbol_on_the_owner_stack_survives_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Main alternates a park with a collection while the owners loop, and
+    // allocates fresh symbols after every sweep, so a symbol freed for want
+    // of a root is reused (its slot is the page's free head) and its name
+    // reads back changed.
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-prim #'make-symbol) (fset 'p4-prim2 #'symbol-name)
+           (let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-sym-keep 300000) \"p4s2-3-sym\"))
+                               '(1 2 3 4)))
+                  (collected 0) (junk nil))
+             (while (< collected 24)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 2000) (setq junk (cons (make-symbol \"zz\") junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (list collected (mapcar #'thread-join ths) (p4-sym-keep 10))))",
+    );
+    assert_eq!(out, "(24 (\"x\" \"x\" \"x\" \"x\") \"x\")");
+    ctx.green_teardown();
+}
+
 /// Row (k): an error the owner-local code raises through its escape reaches
 /// `thread-last-error` and `thread-join` as on the ticket path. The World
 /// write (`finish_make_thread_result`) happens under the ticket the section's
@@ -603,6 +797,72 @@ fn p4s1b_row_gc_during_owner_local_loop_keeps_the_arena_rooted() {
            (list collected (mapcar #'thread-join ths)))",
     );
     assert_eq!(out, "(5 (\"p4-kept\" \"p4-kept\"))");
+    ctx.green_teardown();
+}
+
+/// INTERPRETER-r0 step (1): the admitted thread function runs on the serial
+/// VM's owner mode (not VmExec): the run is counted on the serial path, the
+/// loop's opcodes are dispatched owner-locally (one dispatch per opcode,
+/// fused shortcuts counted per opcode they consume), the only ticket is the
+/// callee's cold admission, and the value is Main's.
+#[test]
+fn p4s2_3_thread_function_runs_on_the_serial_vm_owner_mode() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-loop-rem 100000) (p4-loop-rem 100000))",
+    );
+    assert_eq!(out, "((12742320 t) 12742320)");
+    // Under `NEOVM_OWNER_INTERPRETER=vmexec` (the control run of the VmExec
+    // path until step (4) deletes it) the same rows run on VmExec and this
+    // observer stays at zero by construction.
+    if !super::owner_local::vmexec_knob() {
+        assert!(
+            super::owner_local::serial_owner_runs_for_test() > before,
+            "the thread function ran on the serial VM's owner mode"
+        );
+    }
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(stats.owner_local_dispatches >= 9 * 100_000, "{stats:?}");
+    assert!(stats.escapes <= 1, "{stats:?}");
+    assert!(
+        stats.turn_free_share().is_some_and(|share| share > 0.9999),
+        "{stats:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// INTERPRETER-r0 step (1), the frame the collector reads: a cons made
+/// under a ticket (`cons` is a World subr: the call takes the ticket path
+/// and the serial `Bcall` allocates it attached) is held only in the owner's
+/// operand stack (`bc_buf`) across a detached loop while Main collects five
+/// times; the owner's frame is published at every stop from its Context and
+/// the cons survives: `(cdr x)` is the argument, on both owners, equal to
+/// Main. The call path's escape reason is recorded as `NotByteCode` (a subr
+/// with no owner arm).
+#[test]
+fn p4s2_3_fresh_cons_on_the_owner_stack_survives_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-prim #'cons)
+           (let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-cons-keep 300000) \"p4s2-3-gc\"))
+                               '(1 2)))
+                  (collected 0))
+             (while (< collected 5) (garbage-collect) (setq collected (1+ collected)))
+             (list collected (mapcar #'thread-join ths) (p4-cons-keep 300000))))",
+    );
+    assert_eq!(out, "(5 (300000 300000) 300000)");
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        call_escapes.contains(&CallEscape::NotByteCode),
+        "the cons call took the ticket path: {call_escapes:?}"
+    );
     ctx.green_teardown();
 }
 
@@ -1075,5 +1335,468 @@ fn owner_escape_fresh_float_survives_main_collections_small() {
         .map(|i| format!("{:.1}", 1500.0 * i as f64))
         .collect();
     assert_eq!(out, format!("(({}) (t t t t t t t t))", sums.join(" ")));
+    ctx.green_teardown();
+}
+
+/// SERIAL-PATH GUARD (lead #18481 S3): `p4-keep-across-depth`'s `condition-case`, `car`, `cdr` and `eq` are outside the owner-local
+/// set, so `admits_callee` sends this body to the ticketed serial call and
+/// the owner's own depth and budget arms never run here. The owner-mode
+/// rows are `p4s2_3_owner_depth_arm_*` and `p4s2_3_owner_budget_arm_*`.
+///
+/// Lead's P3 on step (1): both cold arms of the owner Call (depth overflow,
+/// frame budget) took their ticket BEFORE publishing the cursor on
+/// a5bb45a758, so the request's roots were `bc_buf` at its last publication
+/// and an operand pushed since then was no root of a collection inside that
+/// ticket. Four owners each keep a fresh cons below a recursion that
+/// overflows `max-lisp-eval-depth` 300 times while Main alternates a park
+/// (owners run only while Main is parked or blocked) with a collection and
+/// dummy allocations; a cons freed inside one of those tickets is relinked
+/// at sweep and overwritten by the next allocation, and the owner counts it
+/// (`car` /= `cdr`). The tip publishes first: no owner counts one, same as
+/// Main.
+#[test]
+fn p4s2_3_operand_pushed_since_the_last_publication_survives_a_cold_arm_collection() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth) out)
+           (setq max-lisp-eval-depth 200)
+           (fset 'p4-prim #'cons)
+           (let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-keep-across-depth 300) \"p4s2-3-cold\"))
+                               '(1 2 3 4)))
+                  (collected 0) (junk nil))
+             (while (< collected 60)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons 0 junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (setq out (list collected (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths) (p4-keep-across-depth 5))))
+           (setq max-lisp-eval-depth saved)
+           out)",
+    );
+    assert_eq!(out, "(60 (0 0 0 0) (t t t t) 0)");
+    ctx.green_teardown();
+}
+
+/// SERIAL-PATH GUARD (lead #18481 S3): `p4-rec-forever`'s `condition-case` are outside the owner-local
+/// set, so `admits_callee` sends this body to the ticketed serial call and
+/// the owner's own depth and budget arms never run here. The owner-mode
+/// rows are `p4s2_3_owner_depth_arm_*` and `p4s2_3_owner_budget_arm_*`.
+///
+/// Lead's P4 on step (1): the owner depth arm's `check_live_bytecode_call_depth`
+/// ran `raise_lisp_eval_depth_floor` BEFORE the ticket on a5bb45a758: a read
+/// of `max-lisp-eval-depth`, and a WRITE when it is below 100, detached,
+/// while Main owns the variable. A data race, so its instrument is
+/// ThreadSanitizer: four owners recurse past a limit Main keeps rewriting
+/// below 100 between short parks (`p4-rec-forever` catches each overflow and
+/// retries until the limit is raised). Under TSan the detached access on
+/// a5bb is a report; on the tip none (the arm takes its ticket first). Both
+/// print the same: the owners return once Main raises the limit, with no
+/// error left, and Main's value is the last it set.
+#[test]
+fn p4s2_3_depth_arm_floor_raise_runs_under_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth) out)
+           (setq max-lisp-eval-depth 60)
+           (thread-last-error t)
+           (let ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-rec-forever 1000) \"p4s2-3-depth\")) '(1 2 3 4)))
+                 (k 0))
+             (while (< k 400)
+               (setq max-lisp-eval-depth (if (= (% k 2) 0) 50 60) k (1+ k))
+               (sleep-for 0.001))
+             (setq max-lisp-eval-depth 200)
+             (setq out (list (mapcar (lambda (th) (thread-join th) (consp (thread-last-error t))) ths)
+                             (mapcar #'neomacs-thread-parallel-p ths)
+                             max-lisp-eval-depth)))
+           (setq max-lisp-eval-depth saved)
+           out)",
+    );
+    assert_eq!(out, "((nil nil nil nil) (t t t t) 200)");
+    ctx.green_teardown();
+}
+
+/// A MAIN-PATH GUARD, not an owner-mode row. `(car (+ 1.0 2.0))` signals
+/// `(wrong-type-argument listp 3.0)`, and GNU's `Bcar` signals with the
+/// argument still TOP (bytecode.c `TOP = Fcar (TOP)`). The serial VM used
+/// to pop it first. The body's `car` opcode is Sealed, so admission refuses
+/// this thread function: it runs under the ticket through `ev.apply`, on
+/// the serial VM's Main path. It pins that stack shape there, with eight
+/// owners signalling while Main parks, collects and allocates floats under
+/// the give-back hold; the last error recorded must still carry 3.0.
+///
+/// In owner mode, an admitted body cannot hold a fresh value at a `car`
+/// until owner-local allocation exists: every fresh value is born under a
+/// ticket and carried by its give-back. That slice owns the owner-mode
+/// RED-first row for this site.
+#[test]
+fn p4s2_3_car_error_datum_built_from_a_fresh_owner_value_survives() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let _hold = GiveBackHold::arm(20);
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (thread-last-error t)
+           (let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (symbol-function 'p4-car-fresh-float) \"p4-car\"))
+                               '(1 2 3 4 5 6 7 8)))
+                  (collected 0) (junk nil))
+             (while (< collected 40)
+               (sleep-for 0.002) (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (mapc #'thread-join ths)
+             (list (thread-last-error t) (mapcar #'neomacs-thread-parallel-p ths))))",
+    );
+    assert_eq!(out, "((wrong-type-argument listp 3.0) (t t t t t t t t))");
+    ctx.green_teardown();
+}
+
+/// Lead #18481 (step 1 r3 BLOCKER): a ticket BEGIN carried no roots. An
+/// admitted frame whose backtrace entry is flagged debug-on-exit returns
+/// through `NeedsSlowCleanup`: `Return` has popped its value, and the ticket
+/// the slow cleanup takes was requested with the Context's roots only while
+/// the value sat in a Rust local. Sixteen owners call `p4-dexit` (it flags its
+/// own frame, then returns a fresh float from the `+` ticket) for staggered
+/// counts; the debugger runs under the ticket and returns the value it is
+/// given, as GNU's `Breturn` lets it (`(exit VALUE)`, attested on GNU 31.1:
+/// `(p4-dexit-loop 4)` => 6.0 with 4 debugger calls). Main collects TWICE per
+/// round, so the `+` give-back's superseded publication is retired by the
+/// first collection while an owner still waits in the request, and the second
+/// one frees an unrooted value; then it reuses the slots with fresh floats.
+#[test]
+fn p4s2_3_debug_on_exit_value_survives_the_slow_cleanup_ticket_request() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Warm both callees on Main (a cold admission cell escapes serially once).
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-dbg-calls 0)
+                    (setq debugger (lambda (&rest args) (setq p4-dbg-calls (1+ p4-dbg-calls)) (car (cdr args))))
+                    (list (p4-dexit-loop 4) p4-dbg-calls))"
+        ),
+        "(6.0 4)"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    let before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (setq p4-dbg-calls 0)
+           (let* ((ths (mapcar (lambda (i) (neomacs-make-parallel-thread (p4-thunk 'p4-dexit-loop (* 10 i)) \"p4-dexit\"))
+                               '(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)))
+                  (collected 0) (junk nil))
+             (while (< collected 60)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons (* 1.0 k) junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths) p4-dbg-calls)))",
+    );
+    // One debugger entry per `p4-dexit` return: 10 * (1 + ... + 16) = 1360.
+    let sums: Vec<String> = (1..=16)
+        .map(|i| format!("{:.1}", 15.0 * f64::from(i)))
+        .collect();
+    assert_eq!(
+        out,
+        format!(
+            "(({}) (t t t t t t t t t t t t t t t t) 1360)",
+            sums.join(" ")
+        )
+    );
+    // The frames ran owner-locally: all sixteen thread functions on the serial
+    // VM's owner mode, and every `p4-dexit` frame was installed by the owner
+    // driver (its `backtrace-debug` call is the owner's `NotByteCode` escape,
+    // one per return, 1360), so each return is the owner's
+    // `NeedsSlowCleanup`. A cold admission cell escapes once before warming.
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - before,
+        16
+    );
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        call_escapes
+            .iter()
+            .all(|e| matches!(e, CallEscape::NotByteCode | CallEscape::ColdAdmission)),
+        "{call_escapes:?}"
+    );
+    assert!(
+        call_escapes
+            .iter()
+            .filter(|e| **e == CallEscape::NotByteCode)
+            .count()
+            >= 1360,
+        "{} NotByteCode escapes",
+        call_escapes.len()
+    );
+    ctx.green_teardown();
+}
+
+/// Lead #18481 S2: `kill-emacs` closes the runtime while an owner spins on
+/// the serial VM's owner mode, and the owner must leave at the first
+/// lifecycle sample that sees `Closing`. Closing raises no hint, so the
+/// driver samples the lifecycle once per 1024 polls and enters the slow
+/// path. On 71f0cdf687 that slow path asked the section again through its
+/// own 1-in-1024 counter (`interrupt_pending`, VmExec's sampler), so the
+/// owner left only after ~2^20 polls: about a thousand slow-path entries.
+/// A turn-free loop does 2^20 polls in milliseconds, so the wall-clock bound
+/// cannot see that, and the row counts the slow-path entries instead. The
+/// thunk's `Call` warms `p4-spin` under a ticket, and the loop then runs in
+/// the serial driver (`p4s1b_row_g` passes `p4-spin` itself, whose
+/// never-run body is unverified, so that row runs on VmExec).
+#[test]
+fn p4s2_3_closing_reaches_a_spinning_serial_owner_at_the_first_sample() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let slow_before = super::owner_local::serial_owner_slow_polls_for_test();
+    let started = eval_printed(
+        &mut ctx,
+        "(progn (neomacs-make-parallel-thread (p4-thunk 'p4-spin) \"p4s2-exit\")
+                (sleep-for 0.05) t)",
+    );
+    assert_eq!(started, "t");
+    let exit = ctx.eval_str("(kill-emacs 7)");
+    assert!(exit.is_err(), "kill-emacs unwinds Main: {exit:?}");
+    ctx.green_teardown();
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1
+    );
+    // A stop or two may also take the slow path; a swallowed Closing sample
+    // costs about a thousand.
+    let slow = super::owner_local::serial_owner_slow_polls_for_test() - slow_before;
+    assert!(
+        slow < 64,
+        "{slow} slow-path polls before the owner saw Closing"
+    );
+}
+
+/// Lead #18481 S3: the owner's own depth arm, reached through admitted
+/// frames only. A thunk calls `p4-rec`, which recurses past
+/// `max-lisp-eval-depth` in the serial driver's owner mode. The arm takes a
+/// ticket, raises GNU's floor and signals, and the owner's error is the one
+/// Main signals for the same form.
+#[test]
+fn p4s2_3_owner_depth_arm_signals_the_overflow_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::DEPTH;
+    let mut ctx = with_prelude();
+    let main = eval_printed(&mut ctx, "(condition-case e (p4-rec 5000) (error e))");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let depth_before = DEPTH.load(std::sync::atomic::Ordering::Relaxed);
+    // GNU's `thread-join` re-signals only `error_symbol`, which only
+    // `thread-signal` sets (thread.c `thread_set_error`). A thread's own error
+    // goes to `last_thread_error` (`record_thread_error`), so the join returns
+    // the nil result and the error is in `thread-last-error`. Attested on GNU
+    // 31.1 with this recursion: `(nil (error "Lisp nesting exceeds ..."))`.
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-rec 5000) \"p4-depth\")))
+           (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, format!("(nil {main} t)"));
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1
+    );
+    assert!(DEPTH.load(std::sync::atomic::Ordering::Relaxed) > depth_before);
+    ctx.green_teardown();
+}
+
+/// Lead #18481 S3: the owner's own budget arm. `max-lisp-eval-depth` is
+/// raised far past the bytecode stack budget, so an admitted recursion
+/// exhausts the budget first. The arm takes a ticket, rejects the frame and
+/// signals, and the owner's error is Main's for the same form.
+#[test]
+fn p4s2_3_owner_budget_arm_signals_the_stack_overflow_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::BUDGET;
+    let mut ctx = with_prelude();
+    let main = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth))
+           (setq max-lisp-eval-depth 4000000)
+           (prog1 (condition-case e (p4-rec 2000000) (error e))
+             (setq max-lisp-eval-depth saved)))",
+    );
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let budget_before = BUDGET.load(std::sync::atomic::Ordering::Relaxed);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((saved max-lisp-eval-depth))
+           (setq max-lisp-eval-depth 4000000)
+           (prog1
+               (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-rec 2000000) \"p4-budget\")))
+                 (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))
+             (setq max-lisp-eval-depth saved)))",
+    );
+    assert_eq!(out, format!("(nil {main} t)"));
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1
+    );
+    assert!(BUDGET.load(std::sync::atomic::Ordering::Relaxed) > budget_before);
+    ctx.green_teardown();
+}
+
+/// Lead #18481 S3 (P3 and P4 in owner mode): the depth arm's Ok path, with a
+/// fresh value on the owner's stack across its ticket. Four owners each make
+/// a cons under a ticket (`p4-prim` also counts the owner in), then spin 10^8
+/// iterations. Main raises `max-lisp-eval-depth` as soon as all four have
+/// checked in, so every owner entered with the old limit. The owners'
+/// recursion past the old limit takes the depth arm.
+///
+/// The raise cannot be ordered before every owner's recursion by a ticket:
+/// every reattach runs `resume_owner`, which refreshes the owner's depth
+/// mirror (serial_detach.rs `reattach_serial_owner`), so a ticket after the
+/// raise hides the arm. Measured with a wait parked inside the check-in
+/// ticket: the arm never fired. A ticketed poll reattaches through the same
+/// path (`request_and_reattach` -> `Context::reattach`). The residual race (an owner that finishes its
+/// 10^8-iteration spin before the last owner checks in) fails loudly, never
+/// vacuously: that owner overflows the old limit, and the arm counter and
+/// the sums both assert. Under that ticket the live
+/// check reads the raised limit and the recursion continues, while Main
+/// parks, collects and allocates conses. Each owner returns `n + k` only if
+/// the cons survived (`cdr` of it is `k`).
+#[test]
+fn p4s2_3_owner_depth_arm_ok_path_keeps_a_fresh_operand_rooted() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::DEPTH;
+    let mut ctx = with_prelude();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let depth_before = DEPTH.load(std::sync::atomic::Ordering::Relaxed);
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar p4-started 0)
+           (setq p4-started 0)
+           (fset 'p4-prim (lambda (a b) (setq p4-started (1+ p4-started)) (cons a b)))
+           (fset 'p4-prim2 #'cdr)
+           (let* ((saved max-lisp-eval-depth)
+                  (ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-keep-across-rec 100000000 3000) \"p4-depth-ok\"))
+                               '(1 2 3 4)))
+                  (collected 0) (junk nil) out)
+             (while (< p4-started 4) (sleep-for 0.001))
+             (setq max-lisp-eval-depth 10000)
+             (while (< collected 30)
+               (sleep-for 0.002)
+               (garbage-collect)
+               (setq junk nil)
+               (let ((k 0)) (while (< k 4000) (setq junk (cons 0 junk) k (1+ k))))
+               (setq collected (1+ collected)))
+             (setq out (list (mapcar #'thread-join ths) (mapcar #'neomacs-thread-parallel-p ths)))
+             (setq max-lisp-eval-depth saved)
+             out))",
+    );
+    assert_eq!(out, "((100003000 100003000 100003000 100003000) (t t t t))");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        4
+    );
+    assert!(DEPTH.load(std::sync::atomic::Ordering::Relaxed) > depth_before);
+    ctx.green_teardown();
+}
+
+/// Lead #18676: no error is built on a detached owner. `(make-byte-code 0
+/// "\300\207" [] 1)` reads constant 0 of an empty vector: the `Trap` arm
+/// signals `(error "Invalid byte-code")`. The verifier accepts `Trap` as a
+/// terminal, so the body is admitted, and the arm ran on the owner. On
+/// 1d3d5271d1 `invalid_bytecode!` built the message string before
+/// `resume_flow!` took the ticket, so the detached owner allocated and
+/// panicked where Main signals. Called once on Main first, the body is
+/// verified and the owner runs it on the serial VM's owner mode.
+#[test]
+fn p4s2_3_trap_on_a_serial_owner_signals_the_invalid_bytecode_main_signals() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let main = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-trap (make-byte-code 0 \"\\300\\207\" [] 1))
+                (condition-case e (funcall 'p4-trap) (error e)))",
+    );
+    assert_eq!(main, "(error \"Invalid byte-code\")");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'p4-trap) \"p4-trap\")))
+           (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, format!("(nil {main} t)"));
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1
+    );
+    ctx.green_teardown();
+}
+
+/// The same body on VmExec (forced: the entry admission verifies the body,
+/// which would otherwise send it to the serial VM). VmExec's stepper built
+/// the same string detached (`parallel_exec::vm::invalid`). It now returns
+/// the payload-free `VmOutcome::InvalidBytecode`, and the signal is built
+/// after `leave`.
+#[test]
+fn p4s2_3_trap_on_a_vmexec_owner_signals_the_invalid_bytecode_main_signals() {
+    let mut ctx = with_prelude();
+    super::owner_local::force_vmexec_for_test(true);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (make-byte-code 0 \"\\300\\207\" [] 1) \"p4-trap-vmexec\")))
+           (list (thread-join th) (thread-last-error t) (neomacs-thread-parallel-p th)))",
+    );
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(out, "(nil (error \"Invalid byte-code\") t)");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        0
+    );
+    ctx.green_teardown();
+}
+
+/// Lead #18805 conditions 1-2: the owner engine is chosen once, from the
+/// entry's verification and the era's nmjit capability. An nmjit-capable
+/// era keeps its owners on VmExec (77el's tier-up); otherwise a verified
+/// body runs on the serial VM, and an unverified one on VmExec.
+#[test]
+fn owner_engine_selection_prefers_an_nmjit_era_then_the_serial_vm() {
+    use super::owner_local::OwnerEngine;
+    let serial = if super::owner_local::vmexec_knob() {
+        OwnerEngine::VmExec
+    } else {
+        OwnerEngine::SerialVm
+    };
+    assert_eq!(OwnerEngine::select(true, false), serial);
+    assert_eq!(OwnerEngine::select(true, true), OwnerEngine::VmExecNmjit);
+    assert_eq!(OwnerEngine::select(false, true), OwnerEngine::VmExecNmjit);
+    assert_eq!(OwnerEngine::select(false, false), OwnerEngine::VmExec);
+}
+
+/// The selection as the era makes it, with no test override: the unit
+/// runtime's era runs nmjit for its owners when the crate is built with
+/// `jit` (the default), so an admitted loop runs on VmExec; built without
+/// it, the same loop runs on the serial VM's owner mode, as shipped.
+#[test]
+fn owner_engine_for_an_admitted_loop_follows_the_era_capability() {
+    let mut ctx = with_prelude();
+    let before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1000)");
+    assert_eq!(out, "(124716 t)");
+    let serial_runs = super::owner_local::serial_owner_runs_for_test() - before;
+    if cfg!(feature = "jit") || super::owner_local::vmexec_knob() {
+        assert_eq!(
+            serial_runs, 0,
+            "an nmjit-capable era keeps its owners on VmExec"
+        );
+    } else {
+        assert_eq!(serial_runs, 1, "without nmjit the serial VM runs the owner");
+    }
     ctx.green_teardown();
 }

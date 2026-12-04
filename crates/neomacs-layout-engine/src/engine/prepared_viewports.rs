@@ -365,7 +365,7 @@ impl PreparedViewports {
             }
             let replay = entry
                 .retained
-                .cursor_only_replay_with_forced_start(key, force_start)
+                .cursor_only_replay_with_forced_start(key, force_start, None)
                 .ok()?;
             // The cursor builder deliberately leaves chrome empty. Even when
             // revisiting a page, mode-line Lisp must run against today's state.
@@ -590,7 +590,7 @@ impl PreparedViewports {
                 entry.cursor_sources.clone()?,
             ])?;
             let replay = candidate
-                .cursor_only_replay_with_forced_start(key, force_start)
+                .cursor_only_replay_with_forced_start(key, force_start, None)
                 .ok()?;
             Some((
                 replay,

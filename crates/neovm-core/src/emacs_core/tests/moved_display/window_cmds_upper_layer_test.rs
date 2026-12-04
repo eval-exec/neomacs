@@ -100,6 +100,14 @@ fn graphical_recenter_context(
         let viewport_count = (body_height as usize).div_ceil(row_height as usize);
         let (start, count) = match scope {
             WindowLayoutQueryScope::Rows { start, count } => (start, count.get()),
+            WindowLayoutQueryScope::RowsUntil {
+                start,
+                count,
+                stop_after,
+            } => {
+                let by_stop = ((stop_after.as_i64() - start.as_i64()).max(0) / 5 + 1) as usize;
+                (start, count.get().min(by_stop))
+            }
             WindowLayoutQueryScope::Pixels { start, height } => {
                 (start, height.get().div_ceil(row_height as usize))
             }

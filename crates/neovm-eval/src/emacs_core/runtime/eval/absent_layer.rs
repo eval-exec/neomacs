@@ -498,6 +498,15 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_unlinked("ABSENT-LAYER display::terminal.install_owner_registry_handle");
             }
 
+            pub(crate) fn terminal_open_tty_main_job(
+                _ctx: &mut $crate::emacs_core::eval::Context,
+                _frame_id: neovm_value::display_vocab::FrameId,
+                _device: String,
+                _terminal_type: String,
+            ) -> Result<$crate::host_effect::contracts::OpenTtyMainJobOutcome, String> {
+                absent_layer_panic("ABSENT-LAYER display::terminal.open_tty_main_job");
+            }
+
             /// Display's terminal slot is not linked. The local slot is never
             /// installed, so the receipt is AlreadyInactive and retains the handle.
             pub(crate) fn terminal_detach_registry(

@@ -4,6 +4,190 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 use neovm_value::intern::{intern, resolve_sym};
 
+#[test]
+fn builtin_coding_catalog_ignores_canonical_symbol_identity_changes() {
+    let mut detached = bootstrap::BootstrapDefinitions::new();
+    for info in &mut detached.systems {
+        info.name = neovm_value::intern::make_uninterned_symbol(resolve_sym(info.name));
+    }
+    for (alias, target) in &mut detached.aliases {
+        *alias = neovm_value::intern::make_uninterned_symbol(resolve_sym(*alias));
+        *target = neovm_value::intern::make_uninterned_symbol(resolve_sym(*target));
+    }
+    // Model IDs retained before/after a concurrent unintern without removing
+    // global built-ins used by other tests. Canonical name-to-ID lookup cannot
+    // find these detached declarations, and alias target IDs deliberately do
+    // not equal the direct-system IDs, although their immutable names do.
+    assert!(
+        !detached
+            .systems
+            .iter()
+            .any(|info| info.name == intern("utf-8")),
+        "canonical utf-8 identity is absent from detached definitions",
+    );
+    assert!(
+        !detached
+            .aliases
+            .iter()
+            .any(|(alias, _)| *alias == intern("cp65001")),
+        "canonical cp65001 identity is absent from detached aliases",
+    );
+    assert!(
+        detached
+            .aliases
+            .iter()
+            .all(|(_, target)| { !detached.systems.iter().any(|info| info.name == *target) }),
+        "alias target IDs differ from same-spelling direct-system IDs"
+    );
+    let descriptors = BuiltinCodingDescriptors::from_bootstrap(&detached);
+    assert!(
+        descriptors
+            .aliases
+            .values()
+            .all(|target| descriptors.systems.contains_key(target.as_ref()))
+    );
+    let catalog = BuiltinCodingCatalog::from_bootstrap(&detached);
+    let manager = mgr();
+    for candidate in builtin_coding_catalog_candidates(&manager, &catalog) {
+        assert_eq!(
+            catalog.contains(&candidate),
+            manager.is_known_or_derived(&candidate),
+            "live default membership despite changed IDs for {candidate:?}",
+        );
+    }
+    assert!(catalog.contains("cp65001-mac"));
+}
+
+/// Generate the full two-suffix/case/whitespace near-miss universe from live
+/// defaults. Include catalog keys so an unintended extra catalog entry cannot
+/// escape the independent manager comparison.
+fn builtin_coding_catalog_candidates(
+    manager: &CodingSystemManager,
+    catalog: &BuiltinCodingCatalog,
+) -> std::collections::BTreeSet<String> {
+    let mut seeds: std::collections::BTreeSet<String> = manager
+        .lisp_visible_names()
+        .into_iter()
+        .map(str::to_owned)
+        .chain(catalog.names.iter().map(|name| name.to_string()))
+        .collect();
+    for name in [
+        "",
+        "nil",
+        "binary",
+        "no-conversion",
+        "NIL",
+        "Binary",
+        "nil-dos",
+        "nil-unix",
+        "nil-mac",
+        "utf-8--dos",
+        "unknown-coding",
+        "utf-8\0",
+        "utf-8\"",
+        "utf-8\\",
+        "é",
+        "utf-8-é",
+        "no-conversion-multibyte",
+        "perfboard-catalog-local-utf8",
+    ] {
+        seeds.insert(name.to_owned());
+    }
+    let mut candidates = std::collections::BTreeSet::new();
+    for seed in seeds {
+        candidates.insert(seed.clone());
+        candidates.insert(format!("{seed}-unknown"));
+        for first in ["-unix", "-dos", "-mac"] {
+            let once = format!("{seed}{first}");
+            candidates.insert(once.clone());
+            for second in ["-unix", "-dos", "-mac"] {
+                candidates.insert(format!("{once}{second}"));
+            }
+        }
+    }
+    for candidate in candidates.iter().cloned().collect::<Vec<_>>() {
+        candidates.insert(candidate.to_ascii_uppercase());
+        candidates.insert(format!(" {candidate}"));
+        candidates.insert(format!("{candidate} "));
+        candidates.insert(format!("\t{candidate}"));
+        candidates.insert(format!("{candidate}\n"));
+    }
+    candidates
+}
+
+#[test]
+fn builtin_coding_catalog_matches_default_resolver_for_names_and_near_misses() {
+    let manager = mgr();
+    let catalog = BuiltinCodingCatalog::from_default_manager();
+    for name in builtin_coding_catalog_candidates(&manager, &catalog) {
+        assert_eq!(
+            is_builtin_coding_system(&name),
+            manager.is_known_or_derived(&name),
+            "live default catalog membership for {name:?}",
+        );
+    }
+    // Undecided native UTF-16 specs publish their actual fixed-EOL children,
+    // including alias subsidiaries. The default catalog follows that surface.
+    for name in [
+        "utf-16-dos",
+        "utf-16be-with-signature-unix",
+        "utf-16-le-mac",
+    ] {
+        assert!(manager.is_known_or_derived(name));
+        assert!(is_builtin_coding_system(name));
+    }
+    assert!(!is_builtin_coding_system("utf-16-dos-mac"));
+}
+
+#[test]
+fn builtin_coding_catalog_does_not_replace_runtime_registry_authority() {
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-utf8"));
+    let mut local = mgr();
+    local.register(CodingSystemInfo::new(
+        "perfboard-catalog-local-utf8",
+        "utf-8",
+        'U',
+        EolType::Undecided,
+    ));
+    local.add_alias(
+        "perfboard-catalog-local-alias",
+        "perfboard-catalog-local-utf8",
+    );
+    assert!(local.is_known_or_derived("perfboard-catalog-local-utf8"));
+    assert!(local.is_known_or_derived("perfboard-catalog-local-alias"));
+    assert_eq!(
+        local.coding_type_name("perfboard-catalog-local-alias"),
+        Some("utf-8"),
+    );
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-utf8"));
+    assert!(!is_builtin_coding_system("perfboard-catalog-local-alias"));
+    assert!(!mgr().is_known_or_derived("perfboard-catalog-local-alias"));
+}
+
+#[test]
+fn builtin_coding_catalog_initializes_without_an_evaluator_on_a_new_thread() {
+    let answers = std::thread::spawn(|| {
+        // Invoke the exact initializer directly so other tests warming the
+        // process-wide OnceLock cannot turn this into a warm-lookup test.
+        let catalog = BuiltinCodingCatalog::from_default_manager();
+        ["utf-8", "cp65001-mac", "perfboard-catalog-local-utf8"].map(|name| catalog.contains(name))
+    })
+    .join()
+    .expect("owner-free catalog initializer thread completes");
+    assert_eq!(answers, [true, true, false]);
+}
+
+#[test]
+fn initialized_builtin_coding_catalog_lookup_needs_no_owner_on_another_thread() {
+    assert!(is_builtin_coding_system("utf-8"));
+    let answers = std::thread::spawn(|| {
+        ["utf-8", "cp65001-mac", "perfboard-catalog-local-utf8"].map(is_builtin_coding_system)
+    })
+    .join()
+    .expect("owned-name lookup thread completes");
+    assert_eq!(answers, [true, true, false]);
+}
+
 /// Invalid persisted policy values fall back to the built-in inherited policy.
 #[test]
 fn undecided_null_policy_invalid_storage_inherits_global() {
@@ -25,8 +209,9 @@ fn undecided_null_policy_invalid_storage_inherits_global() {
     }
 }
 
-// Model the manager image produced by a dump that predates the compiled NUL
-// slot. Its original definition plist remains separate from public put overrides.
+// Model attrs missing the compiled NUL slot, with their original definition
+// plist separate from public put overrides. Preserve that payload through the
+// current graph snapshot; this does not import the rejected v2 wire format.
 fn restored_null_policy_manager(
     definition: Option<Value>,
     compiled: Option<Value>,
@@ -43,27 +228,11 @@ fn restored_null_policy_manager(
             .insert(UNDECIDED_KEY_INHIBIT_NULL, compiled);
     }
     manager.register(info);
-    manager.register(CodingSystemInfo::new(
-        "legacy-null-policy-dos",
-        "undecided",
-        '-',
-        EolType::Dos,
-    ));
+    assert_shared_coding_attrs(&manager, "legacy-null-policy", "legacy-null-policy-dos");
     manager.add_alias("legacy-null-alias", "legacy-null-policy");
     manager.add_alias("legacy-null-dos-alias", "legacy-null-policy-dos");
-    let ordered_systems: Vec<_> = manager
-        .dump_ordered_systems()
-        .into_iter()
-        .map(|(id, info)| (id, info.clone()))
-        .collect();
-    CodingSystemManager::from_dump(
-        ordered_systems,
-        manager.aliases,
-        manager.alias_order,
-        manager.priority,
-        manager.keyboard_coding,
-        manager.terminal_coding,
-    )
+    CodingSystemManager::from_registry_snapshot(manager.registry_snapshot())
+        .expect("restore null-policy attrs and alias bindings")
 }
 
 #[test]
@@ -167,9 +336,11 @@ fn compiled_null_policy_precedes_original_definition_and_subsidiary_fallback() {
                     );
                 }
             }
-            // A descriptor with its own original definition must not borrow
-            // a different base descriptor's compiled flag.
-            let subsidiary = manager.get_mut("legacy-null-policy-dos").unwrap();
+            // A fresh explicit definition detaches this name from the shared
+            // subsidiary attrs. Bind the alias to that new spec as well;
+            // existing aliases otherwise retain the original compiled policy.
+            let mut subsidiary =
+                CodingSystemInfo::new("legacy-null-policy-dos", "undecided", '-', EolType::Dos);
             subsidiary.int_properties.insert(
                 PLIST_VERBATIM_KEY,
                 Value::list(vec![
@@ -177,6 +348,8 @@ fn compiled_null_policy_precedes_original_definition_and_subsidiary_fallback() {
                     Value::NIL,
                 ]),
             );
+            manager.register(subsidiary);
+            manager.add_alias("legacy-null-dos-alias", "legacy-null-policy-dos");
             for global in [false, true] {
                 assert_eq!(
                     undecided_null_byte_inhibition(&manager, "legacy-null-dos-alias", global),
@@ -255,6 +428,50 @@ fn new_manager_has_standard_systems() {
 }
 
 #[test]
+fn before_lisp_loadup_defers_binary_without_deduplicating_lisp_aliases() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = CodingSystemManager::new_before_lisp_loadup();
+    assert!(!manager.is_known("binary"));
+    let aliases = |manager: &mut CodingSystemManager| {
+        builtin_coding_system_aliases(
+            manager,
+            vec![Value::symbol("no-conversion")],
+            SymbolMode::Bare,
+        )
+        .expect("native no-conversion aliases")
+    };
+    assert_eq!(
+        list_to_vec(&aliases(&mut manager)).unwrap(),
+        vec![Value::symbol("no-conversion")]
+    );
+    let define_binary = |manager: &mut CodingSystemManager| {
+        builtin_define_coding_system_alias(
+            manager,
+            vec![Value::symbol("binary"), Value::symbol("no-conversion")],
+            SymbolMode::Bare,
+        )
+        .expect("Lisp binary alias declaration");
+    };
+    define_binary(&mut manager);
+    let held = aliases(&mut manager);
+    assert_eq!(
+        list_to_vec(&held).unwrap(),
+        vec![Value::symbol("no-conversion"), Value::symbol("binary")]
+    );
+    define_binary(&mut manager);
+    assert_eq!(aliases(&mut manager).bits(), held.bits());
+    assert_eq!(
+        list_to_vec(&held).unwrap(),
+        vec![
+            Value::symbol("no-conversion"),
+            Value::symbol("binary"),
+            Value::symbol("binary")
+        ]
+    );
+    assert!(CodingSystemManager::new().is_known("binary"));
+}
+
+#[test]
 fn aliases_resolve() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
@@ -293,28 +510,89 @@ fn aliases_resolve() {
 }
 
 #[test]
-fn canonical_name_for_detected_eol_matches_gnu_alias_resolution() {
+fn canonical_name_for_detected_eol_preserves_fixed_alias_like_gnu() {
     crate::test_utils::init_test_tracing();
     let m = mgr();
 
     assert_eq!(
-        m.canonical_name_for_detected_eol("cn-gb-2312", "-dos")
-            .as_deref(),
+        m.canonical_name_for_detected_eol(intern("cn-gb-2312"), FixedEol::Dos)
+            .map(resolve_sym),
         Some("chinese-iso-8bit-dos")
     );
     assert_eq!(
-        m.canonical_name_for_detected_eol("big5", "-mac").as_deref(),
+        m.canonical_name_for_detected_eol(intern("big5"), FixedEol::Mac)
+            .map(resolve_sym),
         Some("chinese-big5-mac")
     );
     assert_eq!(
-        m.canonical_name_for_detected_eol("no-conversion", "-dos")
-            .as_deref(),
+        m.canonical_name_for_detected_eol(intern("no-conversion"), FixedEol::Dos)
+            .map(resolve_sym),
         Some("no-conversion")
     );
+    // GNU preserves an explicitly selected fixed-EOL alias; detection only
+    // substitutes a subsidiary when the selected EOL field is a vector.
     assert_eq!(
-        m.canonical_name_for_detected_eol("cn-gb-2312-unix", "-dos")
-            .as_deref(),
-        Some("chinese-iso-8bit-unix")
+        m.canonical_name_for_detected_eol(intern("cn-gb-2312-unix"), FixedEol::Dos)
+            .map(resolve_sym),
+        Some("cn-gb-2312-unix")
+    );
+}
+
+#[test]
+fn coding_eol_inheritance_uses_exact_specs_and_retained_aliases() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = mgr();
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-base",
+        "utf-8",
+        'U',
+        EolType::Undecided,
+    ));
+    manager.add_alias("cr-inherit-alias", "cr-inherit-base");
+    // Rebinding the public base leaves the alias's original EOL vector live.
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-base",
+        "utf-8",
+        'U',
+        EolType::Mac,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type(&manager, intern("cr-inherit-alias"), EolParent::System),
+        intern("cr-inherit-base-unix"),
+    );
+    let uninterned = neovm_value::intern::make_uninterned_symbol("cr-inherit-uninterned");
+    let mut definition =
+        CodingSystemInfo::new("cr-inherit-uninterned", "utf-8", 'U', EolType::Undecided);
+    definition.name = uninterned;
+    manager.register(definition);
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-uninterned",
+        "utf-8",
+        'U',
+        EolType::Mac,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type_unix(&manager, Value::from_sym_id(uninterned), SymbolMode::Bare),
+        Value::symbol("cr-inherit-uninterned-unix"),
+    );
+    let parent = neovm_value::intern::make_uninterned_symbol("cr-inherit-parent");
+    let mut definition = CodingSystemInfo::new("cr-inherit-parent", "utf-8", 'U', EolType::Dos);
+    definition.name = parent;
+    manager.register(definition);
+    manager.register(CodingSystemInfo::new(
+        "cr-inherit-parent",
+        "utf-8",
+        'U',
+        EolType::Unix,
+    ));
+    assert_eq!(
+        coding_inherit_eol_type(&manager, uninterned, EolParent::Coding(parent)),
+        intern("cr-inherit-uninterned-dos"),
+    );
+    let fixed = Value::from_sym_id(parent);
+    assert_eq!(
+        coding_inherit_eol_type_unix(&manager, fixed, SymbolMode::Bare),
+        fixed,
     );
 }
 
@@ -384,9 +662,9 @@ fn coding_system_list_rejects_too_many_args() {
 #[test]
 fn coding_system_aliases_found() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_aliases(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -401,9 +679,9 @@ fn coding_system_aliases_found() {
 #[test]
 fn coding_system_aliases_derive_eol_suffixes() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_aliases(
-        &m,
+        &mut m,
         vec![Value::symbol("latin-1-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -421,9 +699,9 @@ fn coding_system_aliases_derive_eol_suffixes() {
 #[test]
 fn coding_system_aliases_unknown() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_aliases(
-        &m,
+        &mut m,
         vec![Value::symbol("nonexistent")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
@@ -433,9 +711,9 @@ fn coding_system_aliases_unknown() {
 #[test]
 fn coding_system_aliases_nil_maps_to_no_conversion_family() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_aliases(
-        &m,
+        &mut m,
         vec![Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -450,11 +728,115 @@ fn coding_system_aliases_nil_maps_to_no_conversion_family() {
 }
 
 #[test]
+fn nil_coding_queries_keep_operation_specific_rules_after_no_conversion_rebind() {
+    crate::test_utils::init_test_tracing();
+    use crate::code_conversion_workspace::ConversionBufferEncoding;
+    use neovm_value::intern::NIL_SYM_ID;
+
+    let mut manager = mgr();
+    let target = intern("perfboard-nil-query-target");
+    let no_conversion = intern("no-conversion");
+    let mut info = CodingSystemInfo::new("perfboard-nil-query-target", "utf-8", 'Q', EolType::Dos);
+    // A false flag makes the destination policy distinguish raw NIL from
+    // the current no-conversion binding rather than passing accidentally.
+    info.for_unibyte = false;
+    manager.register(info);
+    let held = builtin_coding_system_aliases(
+        &mut manager,
+        vec![Value::from_sym_id(target)],
+        SymbolMode::Bare,
+    )
+    .expect("materialize target alias head before rebinding");
+    manager.add_alias("no-conversion", "perfboard-nil-query-target");
+
+    // Pinned GNU coding.c:11620-11697: base(NIL) returns Qno_conversion
+    // directly; plist/aliases/EOL instead query its current bound spec.
+    let nil_base = builtin_coding_system_base(&manager, vec![Value::NIL], SymbolMode::Bare)
+        .expect("NIL base query");
+    let rebound_base = builtin_coding_system_base(
+        &manager,
+        vec![Value::from_sym_id(no_conversion)],
+        SymbolMode::Bare,
+    )
+    .expect("symbol base follows rebound attrs");
+    assert_eq!(nil_base, Value::from_sym_id(no_conversion));
+    assert_eq!(rebound_base, Value::from_sym_id(target));
+
+    let nil_aliases =
+        builtin_coding_system_aliases(&mut manager, vec![Value::NIL], SymbolMode::Bare)
+            .expect("NIL aliases use current no-conversion spec");
+    let symbol_aliases = builtin_coding_system_aliases(
+        &mut manager,
+        vec![Value::from_sym_id(no_conversion)],
+        SymbolMode::Bare,
+    )
+    .expect("symbol aliases use the same current spec");
+    assert!(eq_value(&nil_aliases, &held));
+    assert!(eq_value(&symbol_aliases, &held));
+    assert_eq!(
+        list_to_vec(&held).unwrap(),
+        vec![
+            Value::from_sym_id(target),
+            Value::from_sym_id(no_conversion),
+        ]
+    );
+
+    let nil_plist = builtin_coding_system_plist(&manager, vec![Value::NIL], SymbolMode::Bare)
+        .expect("NIL plist follows current attrs");
+    let symbol_plist = builtin_coding_system_plist(
+        &manager,
+        vec![Value::from_sym_id(no_conversion)],
+        SymbolMode::Bare,
+    )
+    .expect("symbol plist follows current attrs");
+    assert_eq!(
+        plist_get(&nil_plist, ":name"),
+        Some(Value::from_sym_id(target))
+    );
+    assert_eq!(
+        plist_get(&nil_plist, ":name"),
+        plist_get(&symbol_plist, ":name")
+    );
+    assert_eq!(
+        builtin_coding_system_eol_type(&manager, &[Value::NIL], SymbolMode::Bare,).unwrap(),
+        Value::fixnum(1)
+    );
+    assert_eq!(
+        builtin_coding_system_eol_type(
+            &manager,
+            &[Value::from_sym_id(no_conversion)],
+            SymbolMode::Bare,
+        )
+        .unwrap(),
+        Value::fixnum(1)
+    );
+
+    // Query-specific normalization must not rewrite definition identities or
+    // the conversion caller's separate NIL destination-buffer policy.
+    assert_eq!(
+        coding_symbol_id(Value::NIL, SymbolMode::Bare).unwrap(),
+        NIL_SYM_ID
+    );
+    assert_eq!(
+        manager.conversion_buffer_encoding(NIL_SYM_ID),
+        ConversionBufferEncoding::Unibyte
+    );
+    assert_eq!(
+        manager.conversion_buffer_encoding(no_conversion),
+        ConversionBufferEncoding::Multibyte
+    );
+    assert_eq!(
+        manager.conversion_buffer_encoding(target),
+        ConversionBufferEncoding::Multibyte
+    );
+}
+
+#[test]
 fn coding_system_aliases_string_is_type_error() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_aliases(
-        &m,
+        &mut m,
         vec![Value::string("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
@@ -2295,9 +2677,9 @@ fn coding_system_base_wrong_arg_count() {
 #[test]
 fn coding_system_aliases_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result =
-        builtin_coding_system_aliases(&m, vec![], neovm_value::tagged::value::SymbolMode::Bare);
+        builtin_coding_system_aliases(&mut m, vec![], neovm_value::tagged::value::SymbolMode::Bare);
     assert!(result.is_err());
 }
 
@@ -3267,6 +3649,17 @@ fn mgr() -> CodingSystemManager {
     CodingSystemManager::new()
 }
 
+fn assert_shared_coding_attrs(manager: &CodingSystemManager, parent: &str, child: &str) {
+    let attrs = |name| {
+        let spec = manager
+            .registry
+            .binding(intern(name))
+            .expect("bound coding");
+        manager.registry.spec(spec).expect("live coding spec").attrs
+    };
+    assert_eq!(attrs(parent), attrs(child), "generated child shares attrs");
+}
+
 fn mgr_with_latin9() -> CodingSystemManager {
     let mut m = mgr();
     m.register(CodingSystemInfo::new(
@@ -3518,9 +3911,7 @@ fn find_coding_systems_region_definition_order_and_canonical_bases() {
     let mut m_undec = CodingSystemInfo::new("m-undec", "utf-8", 'M', EolType::Undecided);
     m_undec.charset_list = vec![intern("unicode")];
     manager.register(m_undec);
-    let mut m_undec_unix = CodingSystemInfo::new("m-undec-unix", "utf-8", 'M', EolType::Unix);
-    m_undec_unix.charset_list = vec![intern("unicode")];
-    manager.register(m_undec_unix);
+    assert_shared_coding_attrs(&manager, "m-undec", "m-undec-unix");
     manager.add_alias("m-alias", "m-undec");
 
     let text = LispString::from_utf8("a😀");
@@ -3572,25 +3963,26 @@ fn runtime_bucket_name_preserves_fixed_eol_bases_with_eol_suffix() {
     let mut undec = CodingSystemInfo::new("fcs-undec-b", "charset", 'D', EolType::Undecided);
     undec.charset_list = vec![intern("iso-8859-1")];
     manager.register(undec);
-    manager.register(CodingSystemInfo::new(
-        "fcs-undec-b-unix",
-        "charset",
-        'D',
-        EolType::Unix,
-    ));
+    assert_shared_coding_attrs(&manager, "fcs-undec-b", "fcs-undec-b-unix");
 
     assert_eq!(
-        runtime_bucket_name(&manager, "fcs-lone-unix").as_deref(),
+        manager
+            .get("fcs-lone-unix")
+            .map(|info| resolve_sym(info.name)),
         Some("fcs-lone-unix"),
         "fixed-EOL base ending in -unix with no stripped base must keep its own bucket"
     );
     assert_eq!(
-        runtime_bucket_name(&manager, "fcs-pair-unix").as_deref(),
+        manager
+            .get("fcs-pair-unix")
+            .map(|info| resolve_sym(info.name)),
         Some("fcs-pair-unix"),
         "fixed-EOL base ending in -unix must not bleed into a separate fixed-EOL base"
     );
     assert_eq!(
-        runtime_bucket_name(&manager, "fcs-undec-b-unix").as_deref(),
+        manager
+            .get("fcs-undec-b-unix")
+            .map(|info| resolve_sym(info.name)),
         Some("fcs-undec-b"),
         "auto-generated subsidiary of an Undecided base must still share the Undecided base bucket"
     );
@@ -3616,36 +4008,54 @@ fn sjis_and_big5_char_unencodable_and_range_errors() {
     assert!(
         crate::emacs_core::charset::builtin_decode_big5_char(vec![Value::fixnum(0xa4a1)]).is_err()
     );
-    // Active SJIS/Big5 specs survive `from_dump`.
+    // Active SJIS/Big5 specs survive graph snapshot restoration.
     let mut manager = mgr();
-    let mut sjis = CodingSystemInfo::new(
-        "japanese-shift-jis-2004",
-        "shift-jis",
-        'S',
-        EolType::Undecided,
-    );
-    sjis.charset_list = vec![
-        intern("ascii"),
-        intern("katakana-jisx0201"),
-        intern("japanese-jisx0213.2004-1"),
-        intern("japanese-jisx0213-2"),
-    ];
-    manager.register(sjis);
-    let restored = CodingSystemManager::from_dump(
-        manager.systems,
-        manager.aliases,
-        manager.alias_order,
-        manager.priority,
-        manager.keyboard_coding,
-        manager.terminal_coding,
-    );
+    // Install dimension-only charset fixtures, then use the public definition
+    // path to select the active SJIS role (GNU coding.c:11339-11373). Raw
+    // register() and snapshot load do not infer that role from a spelling.
+    for (name, dimension) in [
+        ("katakana-jisx0201", 1),
+        ("japanese-jisx0213.2004-1", 2),
+        ("japanese-jisx0213-2", 2),
+    ] {
+        let mut args = vec![Value::NIL; 17];
+        args[0] = Value::symbol(name);
+        args[1] = Value::fixnum(dimension);
+        args[2] = Value::vector(
+            if dimension == 1 {
+                [33, 126, 0, 0, 0, 0, 0, 0]
+            } else {
+                [33, 126, 33, 126, 0, 0, 0, 0]
+            }
+            .into_iter()
+            .map(Value::fixnum)
+            .collect(),
+        );
+        crate::emacs_core::charset::builtin_define_charset_internal(args)
+            .expect("define SJIS charset fixture");
+    }
+    let mut args = vec![Value::NIL; 13];
+    args[0] = Value::symbol("japanese-shift-jis-2004");
+    args[1] = Value::char('S');
+    args[2] = Value::symbol("shift-jis");
+    args[3] = Value::list(vec![
+        Value::symbol("ascii"),
+        Value::symbol("katakana-jisx0201"),
+        Value::symbol("japanese-jisx0213.2004-1"),
+        Value::symbol("japanese-jisx0213-2"),
+    ]);
+    builtin_define_coding_system_internal(&mut manager, args, SymbolMode::Bare)
+        .expect("select active SJIS coding through its public definition");
+    assert_eq!(manager.sjis_coding, Some(intern("japanese-shift-jis-2004")));
+    let restored = CodingSystemManager::from_registry_snapshot(manager.registry_snapshot())
+        .expect("restore active SJIS and Big5 setup selections");
     let (_, sjis_cs) = restored
         .sjis_coding_system_spec(SymbolMode::Bare)
-        .expect("from_dump recovers japanese-shift-jis-2004");
+        .expect("graph snapshot recovers japanese-shift-jis-2004");
     assert_eq!(sjis_cs[2], intern("japanese-jisx0213.2004-1"));
     let (_, big5_cs) = restored
         .big5_coding_system_spec(SymbolMode::Bare)
-        .expect("from_dump recovers chinese-big5");
+        .expect("graph snapshot recovers chinese-big5");
     assert_eq!(big5_cs, vec![intern("ascii"), intern("big5")]);
 }
 

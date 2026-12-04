@@ -39,6 +39,10 @@ static REPARK_PINNED_READER_FOR_TEST: std::sync::Mutex<
 static PIN_RETIRE_PREFLIGHT_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(any(test, feature = "test-support"))]
+static FAIL_RETIRE_PARKED_ROOTS_FOR_KEY: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
+
 /// A selection request's terminal, decoded on the requesting owner.
 enum SelectionTerminal {
     Reply(SelectionReply),
@@ -49,13 +53,32 @@ enum SelectionTerminal {
 /// Decode the native settlement of a selection host request. The service's
 /// executor sends exactly one `SelectionReply`; any other payload at this
 /// point is a service invariant violation, not a Lisp condition.
+///
+/// Signal raise-point note (N4): if a cancellable selection call is
+/// interrupted (`NativeOutcome::Interrupted(CancelReason::TargetSignal)`),
+/// `green_host_selection` raises the pending signal immediately on return via
+/// `green_raise_pending_signal`. If native work already completed after a
+/// concurrent cancellation (`CompletedAfterCancellation`), the reply stands
+/// and any pending `thread-signal` stays armed for the next yield/wait
+/// (`green_wait` -> `green_raise_pending_signal`).
 fn decode_selection_settlement(
     _owner: &RestoredHostOwner<'_>,
     settlement: &NativeSettlement,
 ) -> Result<SelectionTerminal, Flow> {
     let outcome = match settlement {
         NativeSettlement::Completed(outcome) => outcome,
-        NativeSettlement::CompletedAfterCancellation { outcome, .. } => outcome,
+        NativeSettlement::CompletedAfterCancellation {
+            outcome,
+            cancellation,
+        } => {
+            match cancellation {
+                CancelReason::TargetQuit
+                | CancelReason::TargetSignal
+                | CancelReason::OwnerEnded
+                | CancelReason::SessionClosing => {}
+            }
+            outcome
+        }
     };
     match outcome {
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(reply))) => {
@@ -83,11 +106,24 @@ fn decode_selection_settlement(
 /// A typed host request's terminal (S3b.1 classes 8 and 2), decoded on the
 /// requesting owner. `Reply` carries the family's reply payload; the family
 /// entry checks its variant.
+///
+/// Signal raise-point note (N4):
+/// - An interrupted cancellable call (`Interrupted(CancelReason::TargetSignal)`)
+///   raises the requester's pending signal immediately on return via
+///   `green_raise_pending_signal`.
+/// - A request that ran to completion after a held/concurrent cancellation
+///   (`CompletedAfterCancellation`) preserves its reply: `TargetQuit` arms
+///   `quit-flag = t` (`ReplyThenQuit`), while `TargetSignal` leaves the
+///   requester's pending signal slot armed in `self.threads` so multi-step
+///   uncancellable native release sequences (e.g. `RetireAlpha` followed by
+///   `Destroy` in `delete_frame_owned`) finish before the requester raises the
+///   signal at its next yield/wait (`green_wait`, matching GNU
+///   `post_acquire_global_lock`).
 enum TypedHostTerminal {
     Reply(OwnedNativeData),
     /// The host half ran although a quit arrived (after dispatch, or held
-    /// for a request that defers quit): the reply stands and the quit is
-    /// delivered at the requester's next QUIT check, as GNU's `quit-flag`.
+    /// for a request that defers cancellation): the reply stands and the quit
+    /// is delivered at the requester's next QUIT check, as GNU's `quit-flag`.
     ReplyThenQuit(OwnedNativeData),
     Interrupted(CancelReason),
     HostClosed,
@@ -102,7 +138,15 @@ fn decode_typed_host_settlement(
         NativeSettlement::CompletedAfterCancellation {
             outcome,
             cancellation,
-        } => (outcome, *cancellation == CancelReason::TargetQuit),
+        } => {
+            let quit_after = match cancellation {
+                CancelReason::TargetQuit => true,
+                CancelReason::TargetSignal
+                | CancelReason::OwnerEnded
+                | CancelReason::SessionClosing => false,
+            };
+            (outcome, quit_after)
+        }
     };
     Ok(match decode_typed_host_outcome(owner, outcome)? {
         TypedHostTerminal::Reply(reply) if quit_after => TypedHostTerminal::ReplyThenQuit(reply),
@@ -573,10 +617,6 @@ impl Context {
             .is_some_and(|seat| seat.active_main_job.is_some())
     }
 
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn run_within_main_job_guard<R>(
         &mut self,
         key: HostRequestKey,
@@ -714,6 +754,18 @@ impl Context {
     #[cfg(test)]
     pub(crate) fn set_pin_retire_preflight_for_test(pinned: bool) {
         PIN_RETIRE_PREFLIGHT_FOR_TEST.store(pinned, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Test-only helper (S3b.3 S1 / N-c): fail the next `retire_parked_roots`
+    /// call for `thread_id` (`None` disables). Key-scoped so other threads'
+    /// retirements (main, sibling workers) and `finish_owner_reply`'s
+    /// `prepare_parked_root_retirement` preflight are unaffected.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fail_next_parked_root_retirement_for_thread_for_test(thread_id: Option<u64>) {
+        FAIL_RETIRE_PARKED_ROOTS_FOR_KEY.store(
+            thread_id.unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
 
     /// Test-only helper for S3b.3 D8: exercise `ActiveWorldSeat::from_active_green_seat`
@@ -1357,10 +1409,6 @@ impl Context {
     /// retired, so any `RootedMainJobResult` value can be read onto the
     /// worker's live stack without an unrooted window.
     #[cold]
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn green_main_job_with<T>(
         &mut self,
         request: crate::host_effect::contracts::MainJobRequest,
@@ -1400,12 +1448,29 @@ impl Context {
             call,
             OwnedNativeData::MainJobRequest(request),
             move |owner, settlement| {
+                // Signal raise-point note (N4): `MainJobRequest` defers live-owner
+                // cancellations (`TargetQuit`, `TargetSignal`). When main ran the
+                // job and settled `CompletedAfterCancellation`, `TargetQuit` arms
+                // `quit-flag = t` and returns the decoded reply, while
+                // `TargetSignal` returns the decoded reply with the requester's
+                // pending signal still armed in `self.threads` so caller post-hop
+                // cleanup/state installation finishes before the next yield/wait
+                // raises it (unlike an interrupted cancellable host call, which
+                // raises immediately on return).
                 let (outcome, quit_after) = match settlement {
                     NativeSettlement::Completed(outcome) => (outcome, false),
                     NativeSettlement::CompletedAfterCancellation {
                         outcome,
                         cancellation,
-                    } => (outcome, *cancellation == CancelReason::TargetQuit),
+                    } => {
+                        let quit_after = match cancellation {
+                            CancelReason::TargetQuit => true,
+                            CancelReason::TargetSignal
+                            | CancelReason::OwnerEnded
+                            | CancelReason::SessionClosing => false,
+                        };
+                        (outcome, quit_after)
+                    }
                 };
                 match outcome {
                     NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(
@@ -2600,6 +2665,23 @@ impl Context {
 
     /// KEY runs again: its roots are its own Context's once more.
     pub(crate) fn retire_parked_roots(&mut self, key: ThreadKey) -> Result<(), Flow> {
+        #[cfg(any(test, feature = "test-support"))]
+        if FAIL_RETIRE_PARKED_ROOTS_FOR_KEY
+            .compare_exchange(
+                key.id(),
+                u64::MAX,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+        {
+            return Err(signal(
+                "error",
+                vec![Value::string(
+                    "Cannot retire parked roots: test retirement failed for thread",
+                )],
+            ));
+        }
         self.prepare_parked_root_retirement()?;
         let publication = self
             .with_green_runtime(|runtime| runtime.parked.borrow_mut().remove(&key))

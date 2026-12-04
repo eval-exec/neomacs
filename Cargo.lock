@@ -4207,6 +4207,7 @@ name = "neomacs-test-oracle"
 version = "0.0.21"
 dependencies = [
  "neomacs-parity-reference",
+ "neomacs-test-env",
 ]
 
 [[package]]
@@ -4223,7 +4224,6 @@ dependencies = [
  "proc-macro2",
  "pty-process",
  "serde_json",
- "sha2",
  "static_assertions",
  "syn 3.0.9",
  "tempfile",

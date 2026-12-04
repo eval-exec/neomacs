@@ -11,20 +11,13 @@ help: the trait `neovm_eval::owner_escape_contract::EscapeRoots` is not implemen
    |
  8 | struct FreshValueInARustLocal;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: the following other types implement trait `neovm_eval::owner_escape_contract::EscapeRoots`
-  --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/parallel_entry/owner_local.rs
-   |
-   | impl EscapeRoots for () {
-   | ^^^^^^^^^^^^^^^^^^^^^^^ `()`
-...
-   | impl EscapeRoots for Value {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ `neovm_value::tagged::value::TaggedValue`
-...
-   | impl EscapeRoots for Flow {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `Flow`
-...
-   | impl EscapeRoots for EvalResult {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Result<neovm_value::tagged::value::TaggedValue, Flow>`
+   = help: the following other types implement trait `neovm_eval::owner_escape_contract::EscapeRoots`:
+             ()
+             Flow
+             Result<T, Flow>
+             [neovm_value::tagged::value::TaggedValue]
+             neovm_value::tagged::value::TaggedValue
+             usize
 note: required by a bound in `escape_returns`
   --> tests/thread_safety_ui/escape_roots_requires_an_impl.rs:10:22
    |

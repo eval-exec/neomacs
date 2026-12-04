@@ -5,26 +5,29 @@
 //! after the lower codec has produced characters.
 
 use super::{CodingSystemManager, EolType};
-use crate::encoding::{
-    CodingReadSelection, RuntimeCodingSystem, apply_explicit_eol_suffix, coding_name_eol,
-};
-use neovm_value::intern::{intern, resolve_sym};
+use crate::encoding::{CodingReadSelection, RuntimeCodingSystem};
+use neovm_value::intern::intern;
 
 pub(crate) fn select(
     coding_systems: &CodingSystemManager,
-    coding_system: &str,
+    coding_system: RuntimeCodingSystem,
     bytes: &[u8],
     block: super::SourceBlock,
     mode: neovm_value::tagged::SymbolMode,
     global: bool,
 ) -> Option<CodingReadSelection> {
     let eol = runtime_coding_eol(coding_systems, coding_system);
-    match super::undecided_null_byte_inhibition(coding_systems, coding_system, global) {
+    match coding_systems
+        .registered_coding(coding_system)
+        .and_then(|view| view.attrs().undecided_null_policy(global))
+    {
         Some(inhibit_null) => {
             let detected = detect_undecided_coding(
                 coding_systems,
                 bytes,
-                super::undecided_prefers_utf8(coding_systems, coding_system),
+                coding_systems
+                    .registered_coding(coding_system)
+                    .is_some_and(|view| view.attrs().prefers_utf8()),
                 inhibit_null,
                 block,
                 mode,
@@ -32,13 +35,15 @@ pub(crate) fn select(
             use super::DetectedBase;
             match detected {
                 DetectedBase::Unchanged => None,
-                DetectedBase::IdentityOnly(name) => {
-                    Some(CodingReadSelection::IdentityOnly(resolve_sym(name)))
-                }
+                DetectedBase::IdentityOnly(name) => Some(CodingReadSelection::IdentityOnly(
+                    RuntimeCodingSystem::from_symbol(name),
+                )),
                 DetectedBase::Rebase(name) => {
-                    Some(CodingReadSelection::Rebase(resolve_sym(intern(
-                        &inherit_detection_eol(coding_systems, resolve_sym(name), eol),
-                    ))))
+                    Some(CodingReadSelection::Rebase(inherit_detection_eol(
+                        coding_systems,
+                        RuntimeCodingSystem::from_symbol(name),
+                        eol,
+                    )))
                 }
             }
         }
@@ -46,51 +51,39 @@ pub(crate) fn select(
         // category priority list (:6702-6742).
         None => {
             let found = detect_bom_auto_coding(coding_systems, coding_system, bytes, block, mode)?;
-            Some(CodingReadSelection::Rebase(resolve_sym(intern(
-                &inherit_detection_eol(coding_systems, found, eol),
-            ))))
+            Some(CodingReadSelection::Rebase(inherit_detection_eol(
+                coding_systems,
+                found,
+                eol,
+            )))
         }
     }
 }
 
-pub(crate) fn runtime_coding_eol(systems: &super::CodingSystemManager, name: &str) -> EolType {
-    RuntimeCodingSystem::from_symbol(intern(name))
-        .metadata(systems)
-        .map_or_else(|| coding_name_eol(name), |metadata| metadata.eol_type)
-}
-
-/// The registered codec name, independent of the alias a conversion reports.
-pub(crate) fn runtime_codec_name(
+pub(crate) fn runtime_coding_eol(
     systems: &super::CodingSystemManager,
-    name: &str,
-) -> Option<String> {
-    RuntimeCodingSystem::from_symbol(intern(name))
-        .metadata(systems)
-        .map(|metadata| {
-            let canonical = resolve_sym(metadata.info.name);
-            if metadata.eol_type == metadata.info.eol_type {
-                canonical.to_owned()
-            } else {
-                apply_explicit_eol_suffix(canonical, metadata.eol_type)
-            }
-        })
+    coding: RuntimeCodingSystem,
+) -> EolType {
+    systems
+        .registered_coding(coding)
+        .map_or(EolType::Undecided, |view| view.eol_type())
 }
 
-/// GNU adjusts the selected target only while its EOL remains undecided.
-/// A fixed target keeps both its EOL and its alias (coding.c:6471-6495).
+/// Inherit fixed EOL by selecting the actual registered subsidiary symbol.
 fn inherit_detection_eol(
     systems: &super::CodingSystemManager,
-    selected: &str,
+    selected: RuntimeCodingSystem,
     requested: EolType,
-) -> String {
-    if requested == EolType::Undecided
-        || runtime_coding_eol(systems, selected) != EolType::Undecided
-    {
-        return selected.to_owned();
-    }
+) -> RuntimeCodingSystem {
+    let Some(index) = requested.specified_index() else {
+        return selected;
+    };
     systems
-        .canonical_name_for_detected_eol(selected, requested.suffix())
-        .unwrap_or_else(|| selected.to_owned())
+        .registered_coding(selected)
+        .and_then(|view| view.subsidiaries())
+        .map_or(selected, |names| {
+            RuntimeCodingSystem::from_symbol(names[index as usize])
+        })
 }
 
 /// Resolve `undecided` / `prefer-utf-8` to a concrete coding system by
@@ -143,13 +136,28 @@ fn detect_undecided_coding(
 /// Returns `None` when GNU's `found` would be nil, i.e. when nothing re-bases.
 fn detect_bom_auto_coding(
     coding_systems: &super::CodingSystemManager,
-    coding_system: &str,
+    coding_system: RuntimeCodingSystem,
     bytes: &[u8],
     block: super::SourceBlock,
     mode: neovm_value::tagged::SymbolMode,
-) -> Option<&'static str> {
+) -> Option<RuntimeCodingSystem> {
     use super::BomAutoCoding;
-    let found = match super::bom_auto_coding(coding_systems, coding_system)? {
+    let attrs = coding_systems.registered_coding(coding_system)?.attrs();
+    let (first, second) = attrs.bom_targets()?;
+    let auto = if attrs.coding_type == intern("utf-8") {
+        BomAutoCoding::Utf8 {
+            signature: first,
+            without_signature: second,
+        }
+    } else if attrs.coding_type == intern("utf-16") {
+        BomAutoCoding::Utf16 {
+            little: first,
+            big: second,
+        }
+    } else {
+        return None;
+    };
+    let found = match auto {
         // src/coding.c:6724-6742.  `coding->head_ascii = 0` and then
         // `detect_coding_utf_16`, which REFUSES an odd-length last block
         // outright (src/coding.c:1501-1507) before it looks at a signature --
@@ -190,13 +198,18 @@ fn detect_bom_auto_coding(
     if found.is_nil() {
         return None;
     }
-    found.as_symbol_id(mode).map(resolve_sym)
+    found
+        .as_symbol_id(mode)
+        .map(RuntimeCodingSystem::from_symbol)
 }
 
 /// Registered setup raises detection for undecided or BOM-auto definitions.
-pub(crate) fn requires_detection(mgr: &CodingSystemManager, name: &str) -> bool {
-    super::undecided_null_byte_inhibition(mgr, name, false).is_some()
-        || super::bom_auto_coding(mgr, name).is_some()
+pub(crate) fn requires_detection(mgr: &CodingSystemManager, coding: RuntimeCodingSystem) -> bool {
+    mgr.registered_coding(coding).is_some_and(|view| {
+        view.attrs().undecided_null_policy(false).is_some()
+            || ((view.coding_type() == intern("utf-8") || view.coding_type() == intern("utf-16"))
+                && view.attrs().bom_targets().is_some())
+    })
 }
 
 /// GNU `CODING_ID_NAME (coding->id)` after a decode: the coding system the
@@ -219,14 +232,22 @@ pub(crate) fn requires_detection(mgr: &CodingSystemManager, name: &str) -> bool 
 /// conversion the same decision: GNU makes them one call, and every caller here
 /// has to make them one value.
 pub(crate) fn adjusted_coding_name(
-    coding_systems: &super::CodingSystemManager,
-    coding_system: &str,
+    systems: &super::CodingSystemManager,
+    coding: RuntimeCodingSystem,
     eol: super::DecodeEolResolution,
-) -> String {
-    match eol.adjusted() {
-        Some(resolved) => coding_systems
-            .canonical_name_for_detected_eol(coding_system, resolved.suffix())
-            .unwrap_or_else(|| coding_system.to_owned()),
-        None => coding_system.to_owned(),
-    }
+) -> RuntimeCodingSystem {
+    let Some(adjusted) = eol.adjusted() else {
+        return coding;
+    };
+    let index = match adjusted {
+        super::ResolvedEol::Unix => 0,
+        super::ResolvedEol::Dos => 1,
+        super::ResolvedEol::Mac => 2,
+    };
+    systems
+        .registered_coding(coding)
+        .and_then(|view| view.subsidiaries())
+        .map_or(coding, |names| {
+            RuntimeCodingSystem::from_symbol(names[index as usize])
+        })
 }

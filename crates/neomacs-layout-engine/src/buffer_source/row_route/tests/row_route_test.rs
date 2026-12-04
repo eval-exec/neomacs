@@ -3279,3 +3279,300 @@ fn r2_routed_string_classifier_semantics_control() {
     assert_eq!(routed_lisp_string_advance_cols(Value::string("a\nb")), None);
     assert_eq!(routed_lisp_string_advance_cols(Value::string("")), None);
 }
+
+#[test]
+fn classifier_routes_metadata_only_overlays_without_face_segments() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = buffer_with_text(&mut eval, "hello world\n");
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(progn
+           (let ((ov1 (make-overlay 1 12)))
+             (overlay-put ov1 'magit-file 0)
+             (overlay-put ov1 'evaporate t))
+           (let ((ov2 (make-overlay 3 7)))
+             (overlay-put ov2 'magit-hunk t)
+             (overlay-put ov2 'flycheck-overlay 'info)))",
+    )
+    .expect("metadata overlays");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    let plan = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("pure metadata overlays must route to ItemRenderer");
+    assert!(
+        !plan.has_overlay,
+        "metadata-only overlays carry no face and must not force overlay face merging"
+    );
+    assert!(
+        plan.face_boundaries().is_empty(),
+        "metadata-only overlays must not split the row into extra face segments"
+    );
+}
+
+#[test]
+fn classifier_resolves_category_overlay_plist_on_borrowed_view() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = buffer_with_text(&mut eval, "hello world\n");
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(progn
+           (put 'neo-meta-cat 'magit-section t)
+           (put 'neo-meta-cat 'evaporate t)
+           (let ((ov (make-overlay 3 8)))
+             (overlay-put ov 'category 'neo-meta-cat)))",
+    )
+    .expect("metadata category overlay");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    let plan = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("category with metadata-only plist must route on borrowed view");
+    assert!(!plan.has_overlay);
+    assert!(plan.face_boundaries().is_empty());
+    // Without an obarray (bare `&Buffer`), category must conservatively refuse.
+    assert_eq!(
+        plan_plain_row_classified(
+            buffer,
+            row_start(b"hello world\n", 0, 0),
+            wide_fit(),
+            plain_policy()
+        )
+        .unwrap_err(),
+        RouteRefusal::Overlay
+    );
+
+    // Category carrying `face` routes and records overlay boundaries for face merging.
+    eval.eval_str("(put 'neo-meta-cat 'face 'bold)").unwrap();
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    let face_plan = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("category with face must route");
+    assert!(face_plan.has_overlay);
+    assert_eq!(face_plan.face_boundaries(), &[2, 7]);
+    drop(eval);
+
+    // Category carrying any display-affecting hazard property or overlay string must refuse.
+    for (prop, value) in [
+        ("display", "\"X\""),
+        ("invisible", "t"),
+        ("composition", "t"),
+        ("fontified", "nil"),
+        ("mouse-face", "'highlight"),
+        ("window", "t"),
+        ("line-prefix", "\"> \""),
+        ("wrap-prefix", "\"  \""),
+        ("line-height", "2"),
+        ("line-spacing", "4"),
+        ("display-line-numbers-disable", "t"),
+        ("cursor", "t"),
+        ("help-echo", "\"tip\""),
+        ("pointer", "'hand"),
+        ("before-string", "\"[\""),
+        ("after-string", "\"]\""),
+        ("category", "'neo-other-cat"),
+    ] {
+        let mut ev = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let bid = buffer_with_text(&mut ev, "hello world\n");
+        ev.buffer_manager_mut().set_current(bid);
+        ev.eval_str(&format!(
+            "(progn (put 'neo-haz-cat '{prop} {value}) (overlay-put (make-overlay 3 8) 'category 'neo-haz-cat))"
+        ))
+        .expect("hazard category");
+        let buf = ev.buffer_manager().get(bid).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buf,
+            ev.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        assert_eq!(
+            plan_plain_row_classified(
+                &view,
+                row_start(b"hello world\n", 0, 0),
+                wide_fit(),
+                plain_policy()
+            )
+            .unwrap_err(),
+            RouteRefusal::Overlay,
+            "category carrying display hazard `{prop}` must refuse row_route"
+        );
+    }
+}
+
+#[test]
+fn classifier_respects_char_property_alias_alist_for_overlay_properties() {
+    for (canonical, alias, val) in [
+        ("display", "my-custom-display", "\"X\""),
+        ("invisible", "my-custom-invisible", "t"),
+        ("mouse-face", "my-custom-mouse", "'highlight"),
+        ("line-prefix", "my-custom-lpref", "\"> \""),
+    ] {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = buffer_with_text(&mut eval, "hello world\n");
+        eval.buffer_manager_mut().set_current(buf_id);
+        eval.eval_str(&format!(
+            "(progn
+               (set (make-local-variable 'char-property-alias-alist) '(({canonical} {alias})))
+               (overlay-put (make-overlay 3 8) '{alias} {val}))"
+        ))
+        .expect("aliased hazard overlay");
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        assert_eq!(
+            plan_plain_row_classified(
+                &view,
+                row_start(b"hello world\n", 0, 0),
+                wide_fit(),
+                plain_policy()
+            )
+            .unwrap_err(),
+            RouteRefusal::Overlay,
+            "alias `{alias}` of `{canonical}` must refuse row_route"
+        );
+    }
+
+    // An alias of `face` routes and marks overlay boundaries for face merging.
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = buffer_with_text(&mut eval, "hello world\n");
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'char-property-alias-alist) '((face my-custom-face)))
+           (overlay-put (make-overlay 3 8) 'my-custom-face 'bold))",
+    )
+    .expect("aliased face overlay");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    let plan = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("alias of `face` must route");
+    assert!(plan.has_overlay);
+    assert_eq!(plan.face_boundaries(), &[2, 7]);
+}
+
+#[test]
+fn classifier_refuses_every_gnu_display_affecting_overlay_property_guard() {
+    // Guard 1: Every property in the GNU `xdisp.c` / `xfaces.c` / `indent.c`
+    // display-affecting overlay table must refuse `row_route`.
+    for prop in ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buf_id = buffer_with_text(&mut eval, "hello world\n");
+        eval.buffer_manager_mut().set_current(buf_id);
+        eval.eval_str(&format!("(overlay-put (make-overlay 3 8) '{prop} t)"))
+            .expect("display hazard overlay");
+        let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+        let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+            buffer,
+            eval.variables(),
+            CharPos0::new(0),
+            128,
+            crate::display_property::DisplayPropertyTarget::for_window_system(false),
+        );
+        assert_eq!(
+            plan_plain_row_classified(
+                &view,
+                row_start(b"hello world\n", 0, 0),
+                wide_fit(),
+                plain_policy()
+            )
+            .unwrap_err(),
+            RouteRefusal::Overlay,
+            "GNU display-affecting overlay property `{prop}` must refuse row_route"
+        );
+    }
+
+    // Guard 2: Every text/overlay property constant in `fixed_symbols.rs`
+    // is explicitly accounted for in either `ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS`,
+    // the routed display roles (`face`, `font-lock-face`, `before-string`,
+    // `after-string`, `category`), or the explicit non-display roles
+    // (`priority`, `keymap`, `local-map`).
+    let fixed_overlay_props = [
+        crate::fixed_symbols::DISPLAY,
+        crate::fixed_symbols::COMPOSITION,
+        crate::fixed_symbols::FACE,
+        crate::fixed_symbols::FONT_LOCK_FACE,
+        crate::fixed_symbols::MOUSE_FACE,
+        crate::fixed_symbols::LINE_HEIGHT,
+        crate::fixed_symbols::LINE_SPACING,
+        crate::fixed_symbols::PRIORITY,
+        crate::fixed_symbols::CATEGORY,
+        crate::fixed_symbols::INVISIBLE,
+        crate::fixed_symbols::LINE_PREFIX,
+        crate::fixed_symbols::WRAP_PREFIX,
+        crate::fixed_symbols::WINDOW_PROPERTY,
+        crate::fixed_symbols::CURSOR_PROPERTY,
+        crate::fixed_symbols::KEYMAP_PROPERTY,
+        crate::fixed_symbols::LOCAL_MAP_PROPERTY,
+        crate::fixed_symbols::HELP_ECHO_PROPERTY,
+        crate::fixed_symbols::FONTIFIED_PROPERTY,
+    ];
+    let routed_or_non_display = [
+        "face",
+        "font-lock-face",
+        "before-string",
+        "after-string",
+        "category",
+        "priority",
+        "keymap",
+        "local-map",
+    ];
+    for sym in fixed_overlay_props {
+        let name = Value::symbol(&sym)
+            .as_bare_symbol_name()
+            .expect("fixed symbol name");
+        assert!(
+            ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name)
+                || routed_or_non_display.contains(&name),
+            "fixed_symbols property `{name}` is unclassified in row_route overlay table"
+        );
+    }
+}

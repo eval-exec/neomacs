@@ -581,7 +581,8 @@ where
         //    registration (Blocker 2) while still attached under the ticket.
         if let Err(refusal) = state
             .ops
-            .detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))
+            .detach_owner_for_collect(ev, epoch)
+            .map(|_snapshot| ())
         {
             if registered_wait {
                 control.end_parallel_wait(owner_key);
@@ -1363,7 +1364,7 @@ pub(super) fn complete_parallel_owner_retirement<'era>(
     //    shared dynamic-module registry detached and slab still live).
     // 2. Retire the native live-thread root edge -> `RetiredCompletion`.
     // 3. Remove and free this owner's `OwnerSlab` from `OwnerSlabRegistry`.
-    drop(state);
+    super::serial_park::drop_under_ticket(&local, state);
     let retired = retire_world.retire_thread_completion(&local, completion);
     let slab_unregistered = if let Some(slab) = slab_ptr {
         // SAFETY: `slab_handle` was dropped at entry, `state` (owning the

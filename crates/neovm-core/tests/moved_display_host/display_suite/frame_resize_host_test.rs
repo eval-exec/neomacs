@@ -2,6 +2,33 @@
 //! only the constructor line changed.
 use super::*;
 
+/// Deterministically advance past a finite `SentResizeDeadline::Until(_)`
+/// deadline stamped by `x-wait-for-event-timeout` without racing wall-clock
+/// sleeps against slow CI runners.
+fn expire_sent_gui_resize_deadline(eval: &mut Context, fid: crate::window::FrameId) {
+    use neovm_eval::emacs_core::eval::data::window_state::{GuiResizeDelivery, SentResizeDeadline};
+
+    let pending = eval
+        .frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .pending_gui_resize
+        .as_mut()
+        .expect("expected a Sent pending GUI resize before expiry");
+    match &mut pending.delivery {
+        GuiResizeDelivery::Sent { deadline, .. } => {
+            assert!(
+                matches!(deadline, SentResizeDeadline::Until(_)),
+                "expected finite SentResizeDeadline::Until(_) from x-wait-for-event-timeout, got {deadline:?}"
+            );
+            *deadline = SentResizeDeadline::Until(
+                std::time::Instant::now() - std::time::Duration::from_millis(1),
+            );
+        }
+        other => panic!("expected GuiResizeDelivery::Sent before expiry, got {other:?}"),
+    }
+}
+
 #[test]
 fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let mut eval = crate::test_utils::new_context();
@@ -24,6 +51,16 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
     let requests = host.resized.clone();
     eval.set_display_host(Box::new(host));
+    let realize_req = GuiFrameHostRequest::for_frame(eval.frame_manager().get(fid).unwrap());
+    eval.display_host
+        .as_mut()
+        .unwrap()
+        .realize_gui_frame(realize_req)
+        .unwrap();
+    // Use a generous finite timeout so the unexpired assertion below cannot
+    // race against slow CI runners, then deterministically pass the deadline.
+    eval.eval_str("(setq x-wait-for-event-timeout 10.0)")
+        .unwrap();
     eval.eval_str("(set-frame-width nil 91)").unwrap();
     let a = requests.borrow().last().unwrap().clone();
     eval.eval_str("(set-frame-width nil 101)").unwrap();
@@ -68,21 +105,37 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
         (320, 240)
     );
     assert_eq!(eval.read_char().unwrap(), Value::fixnum('r' as i64));
-    // GNU dispnew.c:6714-6728 clears pending size before committing actual
-    // native geometry. It does not preserve a newer requested grid until an
-    // exact target match. The attested N607-async-rejected-probe restores 91
-    // columns and rescales those 91; Neo previously kept rejected 101.
+    // Under Neomacs's retire-on-own-evidence rule (F2), the late untagged
+    // Resize from `a` updates committed geometry (`frame-native-width` ==
+    // a.width) without letting `a` prematurely retire newer unexpired request
+    // `b`. On X11, no tagged completion is emitted for a mismatched configure;
+    // once `b`'s `x-wait-for-event-timeout` deadline elapses, `active_pending_gui_resize`
+    // treats `b` as expired and the subsequent font change rescales the actual
+    // native 91 columns rather than rejected 101.
+    assert_eq!(
+        eval.frame_manager()
+            .get(fid)
+            .unwrap()
+            .active_pending_gui_resize()
+            .map(|pending| pending.request_id),
+        b.resize_request_id
+    );
+    expire_sent_gui_resize_deadline(&mut eval, fid);
     assert!(
         eval.frame_manager()
             .get(fid)
             .unwrap()
-            .pending_gui_resize
-            .is_none()
+            .active_pending_gui_resize()
+            .is_none(),
+        "expired Sent request must be treated as gone without a tagged completion"
     );
     eval.eval_str("(modify-frame-parameters nil '((left . 10)))")
         .unwrap();
-    eval.eval_str(r#"(internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil)"#)
-        .unwrap();
+    eval.eval_str(
+        r#"(let ((x-wait-for-event-timeout 1.0))
+             (internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil))"#,
+    )
+    .unwrap();
     let c = requests.borrow().last().unwrap().clone();
     assert_eq!(
         c.width,
@@ -103,7 +156,7 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
             .unwrap()
             .pending_gui_resize
             .is_none(),
-        "every authoritative native observation retires dispatched intent"
+        "matching native observation for c retires c"
     );
     eval.apply_resize_input_event(84 * 16, c.height, 1.0, fid.0, false)
         .expect("resize redisplay");
@@ -209,17 +262,33 @@ struct ChromeResizeFixture {
 #[test]
 fn asynchronous_rejected_resize_commits_native_grid_before_later_font_change() {
     let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
     fixture
         .eval
-        .eval_str("(set-frame-width nil 101) (set-frame-width nil 101)")
+        .eval_str(
+            "(let ((x-wait-for-event-timeout 0.01))
+               (set-frame-width nil 101)
+               (set-frame-width nil 101))",
+        )
         .unwrap();
     assert_eq!(fixture.requests.borrow().len(), 2);
     // Attested linux-gtk3 evidence in tmp/guimac/N607-async-rejected-probe:
     // restored_before_font is 91 columns / 760px on GNU and 101 / 760px on
     // Neo; the subsequent font gives GNU 91 / 1488px and Neo 101 / 1648px.
-    // This independent host fixture has zero horizontal chrome, so restored
-    // native allocation is 91*8. There is no synchronous completion sideband.
-    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+    // On a realized frame, an asynchronously rejected resize expires after
+    // `x-wait-for-event-timeout` and retires the timed-out Sent request so
+    // the restored 91-column native allocation governs the later font change.
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .is_none(),
+        "timed-out rejected resize must retire its Sent request"
+    );
     tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
         width: 91 * 8,
         height: fixture.initial_height,
@@ -244,7 +313,10 @@ fn asynchronous_rejected_resize_commits_native_grid_before_later_font_change() {
     fixture.eval.set_display_host(Box::new(host));
     fixture
         .eval
-        .eval_str(r#"(internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil)"#)
+        .eval_str(
+            r#"(let ((x-wait-for-event-timeout nil))
+                 (internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil))"#,
+        )
         .unwrap();
     assert_eq!(requests.borrow().last().unwrap().width, 91 * 16);
     assert_eq!(
@@ -261,31 +333,174 @@ fn asynchronous_rejected_resize_commits_native_grid_before_later_font_change() {
 }
 
 #[test]
-fn explicit_resize_is_delivered_and_a_native_resize_replaces_it() {
+fn nil_timeout_rejected_resize_expires_immediately_before_font_and_chrome_changes() {
     let mut fixture = ChromeResizeFixture::new();
-    // UNATTESTED as a GNU X-window measurement. The host fixture's contract is
-    // the inhibit-1 rule: the 90x40 is delivered immediately, and a later
-    // native allocation replaces it. No unsent 90x40 survives that allocation.
+    fixture.mark_realized();
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
     fixture
         .eval
-        .eval_str(r#"(internal-set-lisp-face-attribute 'default :font "Chrome Mono-14" nil)"#)
+        .eval_str(
+            "(let ((x-wait-for-event-timeout nil))
+               (set-frame-width nil 101)
+               (set-frame-width nil 101))",
+        )
         .unwrap();
-    fixture
-        .eval
-        .eval_str("(modify-frame-parameters nil '((width . 90) (height . 40)))")
-        .unwrap();
-    assert_eq!(
-        fixture.requests.borrow().len(),
-        1,
-        "explicit width/height is delivered without a geometry query"
-    );
+    assert_eq!(fixture.requests.borrow().len(), 2);
     assert!(
         fixture
             .eval
             .frame_manager()
             .get(fixture.frame_id)
             .unwrap()
-            .pending_gui_resize
+            .active_pending_gui_resize()
+            .is_none(),
+        "x-wait-for-event-timeout nil must expire the Sent request immediately"
+    );
+    // Untagged Resize 91*8 with no tagged completion.
+    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
+        width: 91 * 8,
+        height: fixture.initial_height,
+        scale_factor: 1.0,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    fixture.eval.eval_str("(frame-native-width)").unwrap();
+    fixture.assert_geometry(91, 35, 560);
+
+    // Chrome resize (`chrome_resize.rs` / `frame_text_pixels_after_sent_resize`)
+    // must also treat the expired Sent(101) as gone and preserve committed 91 cols.
+    // Use `tab-bar-lines` with implied resize uninhibited: it participates in
+    // core implied chrome resizing on every GUI platform (unlike `tool-bar-lines`,
+    // which is Linux/GTK-only) and adjusts only vertical chrome.
+    fixture
+        .eval
+        .eval_str(
+            "(let ((x-wait-for-event-timeout nil)
+                   (frame-inhibit-implied-resize nil))
+               (modify-frame-parameters nil '((tab-bar-lines . 1))))",
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.requests.borrow().len(),
+        3,
+        "tab-bar-lines change must emit an implied chrome resize request on every GUI platform"
+    );
+    assert_eq!(
+        fixture.requests.borrow().last().unwrap().width,
+        91 * 8,
+        "chrome resize after nil-timeout rejected resize must use committed 91 cols"
+    );
+
+    let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
+    let requests = host.resized.clone();
+    fixture.eval.set_display_host(Box::new(host));
+    fixture
+        .eval
+        .eval_str(
+            r#"(let ((x-wait-for-event-timeout nil))
+                 (internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil))"#,
+        )
+        .unwrap();
+    assert_eq!(
+        requests.borrow().last().unwrap().width,
+        91 * 16,
+        "font change after nil-timeout rejected resize must use committed 91 cols"
+    );
+}
+
+#[test]
+fn non_waitable_rejected_resize_expires_after_timeout_before_font_change() {
+    // Realized frame with no HostInputPublisher installed ->
+    // `!can_wait_for_live_gui_configure`, so
+    // `wait_for_live_gui_resize_after_request` returns early without a wait loop.
+    // The Sent deadline must still expire on every reader (font, chrome, pixels).
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    fixture
+        .eval
+        .eval_str(
+            "(let ((x-wait-for-event-timeout 0.01))
+               (set-frame-width nil 101)
+               (set-frame-width nil 101))",
+        )
+        .unwrap();
+    assert_eq!(fixture.requests.borrow().len(), 2);
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .active_pending_gui_resize()
+            .is_none(),
+        "non-waitable Sent request must still expire once x-wait-for-event-timeout elapses"
+    );
+    fixture
+        .eval
+        .apply_resize_input_event(
+            91 * 8,
+            fixture.initial_height,
+            1.0,
+            fixture.frame_id.0,
+            false,
+        )
+        .unwrap();
+    fixture.assert_geometry(91, 35, 560);
+
+    let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
+    let requests = host.resized.clone();
+    fixture.eval.set_display_host(Box::new(host));
+    fixture
+        .eval
+        .eval_str(r#"(internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil)"#)
+        .unwrap();
+    assert_eq!(
+        requests.borrow().last().unwrap().width,
+        91 * 16,
+        "font change after non-waitable expired resize must use committed 91 cols"
+    );
+}
+
+#[test]
+fn explicit_resize_is_delivered_and_retires_on_expiry_before_later_font_change() {
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.mark_realized();
+    // UNATTESTED as a GNU X-window measurement. The host fixture's contract is
+    // the inhibit-1 rule: 90x40 is delivered immediately; a mismatched untagged
+    // X11 native Resize updates committed geometry while Sent is active, and
+    // once Sent's `x-wait-for-event-timeout` deadline expires, no unsent 90x40
+    // survives into the later font change.
+    fixture
+        .eval
+        .eval_str(r#"(internal-set-lisp-face-attribute 'default :font "Chrome Mono-14" nil)"#)
+        .unwrap();
+    fixture
+        .eval
+        .eval_str(
+            "(let ((x-wait-for-event-timeout 10.0))
+               (modify-frame-parameters nil '((width . 90) (height . 40))))",
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.requests.borrow().len(),
+        1,
+        "explicit width/height is delivered without a geometry query"
+    );
+    let request_id = fixture
+        .requests
+        .borrow()
+        .last()
+        .unwrap()
+        .resize_request_id
+        .expect("explicit resize serial");
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .active_pending_gui_resize()
             .is_some_and(|pending| !pending.is_queued()),
         "an explicit size must be sent immediately and not stay queued"
     );
@@ -302,15 +517,27 @@ fn explicit_resize_is_delivered_and_a_native_resize_replaces_it() {
             .width,
         760
     );
+    assert_eq!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .active_pending_gui_resize()
+            .map(|pending| (pending.request_id, pending.committed_cols)),
+        Some((request_id, 95)),
+        "mismatched untagged native Resize updates committed cols while Sent is unexpired"
+    );
+    expire_sent_gui_resize_deadline(&mut fixture.eval, fixture.frame_id);
     assert!(
         fixture
             .eval
             .frame_manager()
             .get(fixture.frame_id)
             .unwrap()
-            .pending_gui_resize
+            .active_pending_gui_resize()
             .is_none(),
-        "the adopted native size leaves no unsent explicit grid"
+        "expired Sent request leaves no active explicit grid"
     );
 
     let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
@@ -330,7 +557,7 @@ fn explicit_resize_is_delivered_and_a_native_resize_replaces_it() {
         .frame_manager()
         .get(fixture.frame_id)
         .unwrap()
-        .pending_gui_resize
+        .active_pending_gui_resize()
         .map(|pending| (pending.total_lines, pending.is_queued()));
     assert_eq!(pending, Some((35, false)), "pending after the font change");
 }
@@ -402,8 +629,10 @@ fn native_resize_keeps_input_order_after_delivered_explicit_size() {
         let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
         assert_eq!(frame.width, 760);
         assert!(
-            frame.pending_gui_resize.is_none(),
-            "an adopted native size leaves no unsent explicit grid; staged={staged}"
+            frame
+                .pending_gui_resize
+                .is_some_and(|pending| !pending.is_queued() && pending.committed_cols == 95),
+            "mismatched untagged native Resize updates committed cols while keeping Sent pending; staged={staged}"
         );
         assert_eq!(
             fixture.requests.borrow().len(),
@@ -1565,8 +1794,22 @@ fn toolbar_change_commits_each_native_observation_after_coalesced_requests() {
     let latest = fixture.requests.borrow()[1].clone();
     assert_eq!((latest.width, latest.height), (720, 656));
     fixture.acknowledge(&old);
-    // The earlier native allocation is still authoritative. With the toolbar
-    // now off, its old 690px allocation contains 42 text rows, not requested40.
+    // The earlier native allocation updates the committed geometry (with the
+    // toolbar now off, its old 690px allocation contains 42 text rows, not
+    // requested 40), while keeping newer Sent request `latest` pending until
+    // `latest`'s own allocation arrives (F2).
+    assert_eq!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .map(|pending| pending.request_id),
+        latest.resize_request_id
+    );
+    fixture.assert_geometry(90, 42, 674);
+    fixture.acknowledge(&latest);
     assert!(
         fixture
             .eval
@@ -1576,8 +1819,6 @@ fn toolbar_change_commits_each_native_observation_after_coalesced_requests() {
             .pending_gui_resize
             .is_none()
     );
-    fixture.assert_geometry(90, 42, 674);
-    fixture.acknowledge(&latest);
     fixture.assert_geometry(90, 40, 640);
 }
 
@@ -2526,4 +2767,150 @@ fn set_frame_size_uses_safety_bound_when_x_wait_for_event_timeout_is_unbound() {
             .is_none()
     );
     handle.join().unwrap();
+}
+
+#[test]
+fn same_pixel_size_font_change_on_single_window_frame_without_minibuffer_invalidates_display_state()
+{
+    let mut fixture = ChromeResizeFixture::new();
+    let root_id = {
+        let frame = fixture
+            .eval
+            .frame_manager_mut()
+            .get_mut(fixture.frame_id)
+            .unwrap();
+        frame.minibuffer_leaf = None;
+        frame.minibuffer_window = None;
+        let root_id = frame.tree.root_id();
+        let snapshot = std::sync::Arc::new(neovm_core::window::WindowDisplaySnapshot {
+            window_id: root_id,
+            ..Default::default()
+        });
+        frame.redisplay_cache.insert(root_id, snapshot.clone());
+        frame.scroll_carried_cache.insert(root_id, snapshot);
+        if let Some(root) = frame.find_window_mut(root_id) {
+            root.set_window_end_from_positions(
+                neovm_edit::buffer::LispCharPos1::ONE,
+                neovm_core::buffer::EmacsBytePos::new(1),
+                neovm_edit::buffer::LispCharPos1::ONE,
+                neovm_core::buffer::EmacsBytePos::new(1),
+                0,
+            );
+            if let neovm_core::window::Window::Leaf { display, .. } = root {
+                display.apply_physical_cursor_snapshot(Some(
+                    neovm_core::window::WindowCursorSnapshot {
+                        kind: neovm_core::window::WindowCursorKind::FilledBox,
+                        x: 0,
+                        y: 0,
+                        width: 8,
+                        height: 16,
+                        ascent: 12,
+                        col: 0,
+                        row: 0,
+                    },
+                ));
+            }
+        }
+        root_id
+    };
+    let old_size = {
+        let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+        (frame.width, frame.height)
+    };
+
+    let host = RecordingDisplayHost::with_resolved_frame_font(remapped_mono_font_metrics());
+    fixture.eval.set_display_host(Box::new(host));
+    fixture
+        .eval
+        .eval_str(
+            r#"(let ((frame-inhibit-implied-resize t))
+                 (internal-set-lisp-face-attribute 'default :font "Remapped Mono-24" nil))"#,
+        )
+        .unwrap();
+
+    let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+    assert_eq!(
+        (frame.width, frame.height),
+        old_size,
+        "inhibited font change must preserve frame pixel allocation"
+    );
+    assert!(
+        frame.redisplay_cache.get(&root_id).is_none(),
+        "font change at unchanged pixel size must clear redisplay_cache"
+    );
+    assert!(
+        frame.scroll_carried_cache.get(&root_id).is_none(),
+        "font change at unchanged pixel size must clear scroll_carried_cache"
+    );
+    let root = frame.find_window(root_id).expect("root window");
+    assert_eq!(
+        root.window_end_valid(),
+        Some(false),
+        "font change at unchanged pixel size must invalidate window_end"
+    );
+    assert!(
+        root.display()
+            .and_then(|d| d.phys_cursor.as_ref())
+            .is_none(),
+        "font change at unchanged pixel size must clear phys_cursor"
+    );
+}
+
+#[test]
+fn late_untagged_resize_from_earlier_request_keeps_newer_sent_request_pending() {
+    use neovm_eval::emacs_core::eval::keyboard::InputEvent;
+
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.eval.eval_str("(set-frame-size nil 90 35)").unwrap();
+    let req_n = fixture.requests.borrow().last().unwrap().clone();
+    fixture.eval.eval_str("(set-frame-size nil 60 20)").unwrap();
+    let req_n_plus_1 = fixture.requests.borrow().last().unwrap().clone();
+    let id_n_plus_1 = req_n_plus_1.resize_request_id.expect("request N+1 serial");
+    assert_ne!(
+        (req_n.width, req_n.height),
+        (req_n_plus_1.width, req_n_plus_1.height)
+    );
+
+    let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
+    // Late untagged native Resize belonging to request N arrives while N+1 is Sent.
+    tx.send(InputEvent::Resize {
+        width: req_n.width,
+        height: req_n.height,
+        scale_factor: 1.0,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    assert!(fixture.eval.sync_pending_resize_events());
+
+    let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+    assert_eq!(
+        (frame.width, frame.height),
+        (req_n.width, req_n.height),
+        "late untagged Resize from N still updates committed native geometry"
+    );
+    let pending = frame
+        .pending_gui_resize
+        .expect("late untagged Resize from N must NOT retire Sent request N+1");
+    assert_eq!(pending.request_id, id_n_plus_1);
+    assert_eq!(pending.committed_cols, 90);
+    assert_eq!(pending.committed_lines, 35);
+
+    // Matching Resize for N+1 retires N+1.
+    tx.send(InputEvent::Resize {
+        width: req_n_plus_1.width,
+        height: req_n_plus_1.height,
+        scale_factor: 1.0,
+        emacs_frame_id: fixture.frame_id.0,
+    })
+    .unwrap();
+    assert!(fixture.eval.sync_pending_resize_events());
+    let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+    assert_eq!(
+        (frame.width, frame.height),
+        (req_n_plus_1.width, req_n_plus_1.height)
+    );
+    assert!(
+        frame.pending_gui_resize.is_none(),
+        "matching native Resize for N+1 must retire N+1"
+    );
 }

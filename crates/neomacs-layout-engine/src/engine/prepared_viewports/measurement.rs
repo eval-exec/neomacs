@@ -24,6 +24,7 @@ impl PreparedViewports {
             entries = self.entries.len(), "prepared row candidates");
         let start = match scope {
             WindowLayoutQueryScope::Rows { start, .. }
+            | WindowLayoutQueryScope::RowsUntil { start, .. }
             | WindowLayoutQueryScope::Pixels { start, .. }
             | WindowLayoutQueryScope::PixelsUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
@@ -113,6 +114,13 @@ pub(in crate::engine) fn measure_retained_rows(
     };
     let count = match scope {
         WindowLayoutQueryScope::Rows { count, .. } => count.get(),
+        WindowLayoutQueryScope::RowsUntil {
+            count, stop_after, ..
+        } => available
+            .iter()
+            .take(count.get())
+            .take_while(|row| row.start_buffer_pos.is_none_or(|pos| pos <= stop_after))
+            .count(),
         WindowLayoutQueryScope::Pixels { .. } => available
             .iter()
             .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
@@ -160,6 +168,17 @@ pub(in crate::engine) fn measure_retained_rows(
     // extent. Never confuse that storage boundary with buffer EOB.
     if let Some(bottom) = pixel_bottom
         && last_row.y.checked_add(last_row.height)? < bottom
+        && end != buffer.accessible_char_region().end_lisp()
+    {
+        return None;
+    }
+    if let WindowLayoutQueryScope::RowsUntil {
+        count: requested_count,
+        stop_after,
+        ..
+    } = scope
+        && selected.len() < requested_count.get()
+        && end <= stop_after
         && end != buffer.accessible_char_region().end_lisp()
     {
         return None;

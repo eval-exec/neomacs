@@ -5,6 +5,27 @@
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 
+/// Fixed subrs evaluate every GNU slot while Rust adapters receive only
+/// source-provided optionals. Backtraces expose the original raw count;
+/// MANY instead exposes the number actually visited.
+#[derive(Clone, Copy)]
+enum SubrArgEvaluation {
+    FixedSubr { max_args: usize },
+    Many,
+}
+
+impl SubrArgEvaluation {
+    #[inline]
+    fn subr(max_args: Option<u16>) -> Self {
+        match max_args {
+            Some(max) if max <= 8 => Self::FixedSubr {
+                max_args: usize::from(max),
+            },
+            _ => Self::Many,
+        }
+    }
+}
+
 impl Context {
     // STACK PROBES.  `eval_sub` probes the native stack for every cons form
     // (`maybe_grow_eval_stack`, at the depths it samples).  The call sites in
@@ -82,42 +103,69 @@ impl Context {
 
     /// Evaluate a runtime Value form, matching GNU Emacs's `eval_sub` in eval.c.
     ///
-    /// Dispatch order (matching GNU eval.c:2552-2766):
+    /// Dispatch order (matching GNU eval.c:2585-2766):
     /// 1. Symbol → lexenv lookup or symbol-value
     /// 2. Non-cons → self-evaluating (return as-is)
     /// 3. Cons → special form / macro / function call
     #[inline(never)]
     pub fn eval_sub(&mut self, form: Value) -> EvalResult {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
-        // Cons forms are the common case, and `SymbolMode::unwrap` never turns
-        // a cons into anything else (a symbol-with-pos wraps a symbol, and a
-        // bare/disabled value passes through: tagged/value.rs:1353-1362), so
-        // the policy projection can be skipped for them.  Everything else
-        // goes through the unwrap first.
-        if form.is_cons() {
-            return self.eval_cons_dispatch(form);
+        match self.try_eval_atom_undispatched(form) {
+            Some(result) => self.dispatch_signal_result_if_needed(result),
+            None => self.eval_cons_dispatch(form),
         }
-        // 1. Symbol → variable lookup (GNU eval.c:2554-2562)
-        // Also unwrap symbol-with-pos when symbols-with-pos-enabled is true.
-        let form_unwrapped = self.unwrap_symbol(form);
-        // This value is already projected under the current policy, with no
-        // Lisp callback in between. Enabled wrappers are bare here; disabled
-        // wrappers remain non-symbol self-evaluating objects, as in GNU
-        // eval.c:2587-2598 / lisp.h:1076-1079,1120-1128.
-        if let Some(sym_id) = form_unwrapped.as_bare_symbol_id() {
-            // Route the variable-lookup result through the signal dispatcher so a
-            // void-variable enters the debugger (debug-on-error) at signal time,
-            // while dynamic bindings are still active — symmetric with the cons
-            // path (eval_sub_cons) and GNU's Fsignal. `search_complete` keeps this
-            // idempotent, so an already-dispatched signal is not re-dispatched.
-            let result = self.eval_symbol_by_id(sym_id);
-            return self.dispatch_signal_result_if_needed(result);
-        }
+    }
 
-        // 2. Non-cons → self-evaluating (GNU eval.c:2564-2565).  A wrapper
-        // unwraps only to a symbol (handled above), so nothing here can be a
-        // cons.
-        Ok(form_unwrapped)
+    /// Shared NO_GC/NO_LISP/NO_PARK atom lookup, without signal delivery.
+    /// GNU eval.c:2585-2599 checks symbols/lexical bindings before self-eval;
+    /// data.c:1645-1661 constructs the unbound-variable signal after lookup.
+    /// Cons forms refuse before symbol projection. SymbolMode::unwrap never
+    /// turns a cons into another kind, so the common cons path skips it.
+    #[inline(always)]
+    pub(super) fn try_eval_atom_undispatched(&self, form: Value) -> Option<EvalResult> {
+        if form.is_cons() {
+            return None;
+        }
+        #[cfg(debug_assertions)]
+        let collections_before_lookup = self.tagged_heap.gc_collections();
+        let form_unwrapped = self.unwrap_symbol(form);
+        // Enabled positioned wrappers project to bare symbols; disabled
+        // wrappers remain self-evaluating objects. No callback changes the
+        // policy between this projection and the symbol test.
+        let result = Some(match form_unwrapped.as_bare_symbol_id() {
+            Some(sym_id) => self.eval_symbol_by_id(sym_id),
+            None => Ok(form_unwrapped),
+        });
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            self.tagged_heap.gc_collections(),
+            collections_before_lookup,
+            "atom lookup must not collect before its traversal cursor is rooted",
+        );
+        result
+    }
+
+    /// Keep the source cursor local across successful atom evaluation. The
+    /// lookup contract above excludes every collection/owner-park boundary.
+    /// Before arbitrary Lisp or error delivery, publish CURRENT for a fixed
+    /// subr or the already-frozen NEXT for MANY/Lambda, as the caller supplies.
+    #[inline(always)]
+    fn eval_call_arg(&mut self, form: Value, cursor_slot: usize, cursor: Value) -> EvalResult {
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
+        match self.try_eval_atom_undispatched(form) {
+            Some(Ok(value)) => Ok(value),
+            Some(Err(flow)) => {
+                // GNU eval.c:1965-1975 runs the signal hook before handling.
+                // Hook/debugger Lisp can mutate source and collect even though
+                // the variable lookup itself did neither.
+                self.bc_buf[cursor_slot] = cursor;
+                self.dispatch_signal_flow_cold(flow)
+            }
+            None => {
+                self.bc_buf[cursor_slot] = cursor;
+                self.eval_cons_dispatch(form)
+            }
+        }
     }
 
     /// The cons-form entry: GNU `eval_sub`'s depth count and the depth-sampled
@@ -436,7 +484,11 @@ impl Context {
                         if list_length(&original_args).is_none() {
                             break 'dispatch Err(self.listp_error(original_args));
                         }
-                        break 'dispatch self.run_special_form(kind.0, head_sym, original_args);
+                        break 'dispatch self.run_special_form_in_frame(
+                            kind.0,
+                            head_sym,
+                            original_args,
+                        );
                     }
                     EvalDispatch::Call(CallTarget::Primitive(call)) => {
                         // GNU eval.c:2606-2614: the arity check against the
@@ -460,12 +512,16 @@ impl Context {
                         if let Some(id) = func.as_subr_id() {
                             crate::emacs_core::bytecode::vm::vm_profile::bump_subr(id);
                         }
-                        let (first_arg, nargs) =
-                            match self.eval_call_args_onto_stack(func, original_args) {
-                                Ok(positions) => positions,
-                                Err(flow) => break 'dispatch Err(flow),
-                            };
-                        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, nargs);
+                        let first_arg = self.bc_buf.len() + 1;
+                        let nargs = match self.eval_subr_call_args_onto_stack_counted(
+                            original_args,
+                            numargs,
+                            SubrArgEvaluation::subr(call.max_args),
+                            outer_bt_count,
+                        ) {
+                            Ok(nargs) => nargs,
+                            Err(flow) => break 'dispatch Err(flow),
+                        };
                         break 'dispatch self.dispatch_subr_fn_from_bc_stack(
                             call.function,
                             first_arg,
@@ -486,32 +542,40 @@ impl Context {
                                 prefetched_cell,
                             );
                         };
-                        if list_length(&original_args).is_none() {
-                            break 'dispatch Err(self.listp_error(original_args));
+                        let nargs = match self.value_list_len_or_error(original_args) {
+                            Ok(nargs) => nargs,
+                            Err(flow) => break 'dispatch Err(flow),
+                        };
+                        if let Err(flow) = self.eval_lambda_call_args_onto_stack(
+                            func,
+                            original_args,
+                            nargs,
+                            outer_bt_count,
+                        ) {
+                            break 'dispatch Err(flow);
                         }
-                        let (first_arg, nargs) =
-                            match self.eval_call_args_onto_stack(func, original_args) {
-                                Ok(positions) => positions,
-                                Err(flow) => break 'dispatch Err(flow),
-                            };
-                        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, nargs);
+                        let first_arg = self.bc_buf.len() - nargs;
                         break 'dispatch self
                             .execute_bytecode_call_from_stack(bc_data, first_arg, nargs, func);
                     }
                     EvalDispatch::Call(CallTarget::InterpretedClosure) => {
-                        if list_length(&original_args).is_none() {
-                            break 'dispatch Err(self.listp_error(original_args));
+                        let nargs = match self.value_list_len_or_error(original_args) {
+                            Ok(nargs) => nargs,
+                            Err(flow) => break 'dispatch Err(flow),
+                        };
+                        if let Err(flow) = self.eval_lambda_call_args_onto_stack(
+                            func,
+                            original_args,
+                            nargs,
+                            outer_bt_count,
+                        ) {
+                            break 'dispatch Err(flow);
                         }
-                        let (first_arg, nargs) =
-                            match self.eval_call_args_onto_stack(func, original_args) {
-                                Ok(positions) => positions,
-                                Err(flow) => break 'dispatch Err(flow),
-                            };
-                        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, nargs);
                         // What the full resolution reaches for a `Lambda`
                         // cell: `funcall_general_untraced`'s Lambda arm is
                         // `apply_lambda`, with no frame of its own and no
                         // debug-on-call.
+                        let first_arg = self.bc_buf.len() - nargs;
                         break 'dispatch self.apply_closure_from_bc_stack(func, first_arg, nargs);
                     }
                     _ => {}
@@ -591,31 +655,199 @@ impl Context {
         result
     }
 
-    /// Evaluate a call's argument forms onto the VM operand stack, FUNC
-    /// parked beneath them (both rooted by the stack), and return the first
-    /// argument's slot and the count.  An improper tail signals `listp` at
-    /// the point GNU's `eval_sub` loop reaches it.
+    /// Cached closure/bytecode targets and resolved non-subr calls already
+    /// validated the original count before argument 0. Evaluate exactly that
+    /// many forms with next frozen before each child, then promote the owned
+    /// backtrace frame only on success. Callers know the fixed prefix layout;
+    /// returning only unit avoids materializing position metadata on the stack.
+    /// Publish the frozen next cursor before the first potentially collecting
+    /// child. Earlier successful atoms could neither mutate source nor publish
+    /// an evaluated backtrace span, so only this call's FUNC and argument
+    /// prefix move. Every older operand-stack span ends at or below BASE.
+    #[inline(always)]
+    fn publish_lambda_arg_cursor(&mut self, published: &mut bool, base: usize, cursor: Value) {
+        if *published {
+            self.bc_buf[base] = cursor;
+        } else {
+            self.bc_buf.insert(base, cursor);
+            *published = true;
+        }
+    }
+
     #[inline]
-    #[doc(hidden)]
-    pub fn eval_call_args_onto_stack(
+    fn eval_lambda_call_args_onto_stack(
         &mut self,
         func: Value,
         original_args: Value,
-    ) -> Result<(usize, usize), Flow> {
-        let func_slot = self.bc_buf.len();
+        numargs: usize,
+        outer_bt_count: usize,
+    ) -> Result<(), Flow> {
+        let stack_base = self.bc_buf.len();
+        // The owning UNEVALLED frame roots original_args. Keep the resolved
+        // FUNC separately: a child may replace the function cell and collect.
+        // All-atom calls need no detached source cursor and keep [FUNC,args].
         self.bc_buf.push(func);
-        let first_arg = func_slot + 1;
+        let mut cursor_published = false;
         let mut cursor = original_args;
-        while cursor.is_cons() {
-            let arg_form = cursor.cons_car();
-            let arg_val = self.eval_sub(arg_form)?;
+        // GNU apply_lambda (eval.c:3323-3330) freezes NEXT before each child,
+        // keeps the original count and NIL-pads a shortened argument list.
+        for _ in 0..numargs {
+            crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
+            let (arg_form, next) = if cursor.is_cons() {
+                (cursor.cons_car(), cursor.cons_cdr())
+            } else if cursor.is_nil() {
+                (Value::NIL, Value::NIL)
+            } else {
+                return Err(self.listp_error(cursor));
+            };
+            cursor = next;
+            let arg_val = match self.try_eval_atom_undispatched(arg_form) {
+                Some(Ok(value)) => value,
+                Some(Err(flow)) => {
+                    self.publish_lambda_arg_cursor(&mut cursor_published, stack_base, cursor);
+                    self.dispatch_signal_flow_cold(flow)?
+                }
+                None => {
+                    self.publish_lambda_arg_cursor(&mut cursor_published, stack_base, cursor);
+                    self.eval_cons_dispatch(arg_form)?
+                }
+            };
             self.bc_buf.push(arg_val);
+        }
+        if cursor_published {
+            self.bc_buf[stack_base] = Value::NIL;
+        }
+        // A first collecting child inserted NEXT before FUNC. Derive this
+        // span only after that optional insertion; FUNC stays first_arg-1.
+        let first_arg = self.bc_buf.len() - numargs;
+        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, numargs);
+        Ok(())
+    }
+
+    /// The cached primitive and resolved direct-subr arms already captured the
+    /// native function/ID and arity. Canonical subrs are permanent allocations
+    /// (CanonicalSubrFactory); neither dispatcher reads FUNC after argument 0.
+    /// Reuse the old function slot for the source cursor, then clear it before
+    /// dispatch, whose operands are only the explicit argument span.
+    ///
+    /// Both argument helpers run inside eval_cons_form's stack_base scope.
+    /// GC traces all bc_buf slots; children append after our fixed cursor slot,
+    /// and retire_cons_frame truncates our whole span on success and error.
+    /// Only the lambda helper needs FUNC at first_arg - 1 across the call.
+    /// Success records the backtrace span here and returns only dispatch nargs;
+    /// fixed subrs keep their distinct original backtrace count inside the helper.
+    #[inline(always)]
+    fn eval_subr_call_args_onto_stack_counted(
+        &mut self,
+        original_args: Value,
+        numargs: usize,
+        evaluation: SubrArgEvaluation,
+        outer_bt_count: usize,
+    ) -> Result<usize, Flow> {
+        match evaluation {
+            SubrArgEvaluation::FixedSubr { max_args: 1 } if numargs == 1 => {
+                // The caller validated one source argument before entering this
+                // helper, with no intervening Lisp. ORIGINAL_ARGS is a cons, and
+                // its tag cannot change while the argument mutates its contents.
+                let cursor_slot = self.bc_buf.len();
+                self.bc_buf.push(original_args);
+                let first_arg = cursor_slot + 1;
+                let arg_form = original_args.cons_car();
+                let arg_val = self.eval_call_arg(arg_form, cursor_slot, original_args)?;
+                self.bc_buf.push(arg_val);
+                // Keep the live post-evaluation CDR projection (GNU eval.c:2689),
+                // including collection observation, although no later slot uses it.
+                let _ = original_args.cons_cdr();
+                self.bc_buf[cursor_slot] = Value::NIL;
+                // A full one-slot call cannot gain another dispatched optional.
+                self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, 1);
+                Ok(1)
+            }
+            SubrArgEvaluation::FixedSubr { max_args } => self.eval_fixed_subr_call_args_onto_stack(
+                original_args,
+                numargs,
+                max_args,
+                outer_bt_count,
+            ),
+            SubrArgEvaluation::Many => {
+                self.eval_many_subr_call_args_onto_stack(original_args, numargs, outer_bt_count)
+            }
+        }
+    }
+
+    // Omitted one-slot optionals and other fixed arities keep the existing
+    // source traversal and supplied-prefix rules, without a policy argument.
+    #[inline(never)]
+    fn eval_fixed_subr_call_args_onto_stack(
+        &mut self,
+        original_args: Value,
+        numargs: usize,
+        max_args: usize,
+        outer_bt_count: usize,
+    ) -> Result<usize, Flow> {
+        let cursor_slot = self.bc_buf.len();
+        self.bc_buf.push(original_args);
+        let first_arg = cursor_slot + 1;
+        let mut cursor = original_args;
+        // Rust adapters distinguish omitted optionals from explicit
+        // nil. Evaluate all GNU slots but dispatch only the supplied
+        // prefix, including slots added during earlier argument eval.
+        let mut provided_nargs = numargs;
+        for index in 0..max_args {
+            let arg_form = if cursor.is_cons() {
+                provided_nargs = provided_nargs.max(index + 1);
+                cursor.cons_car()
+            } else if cursor.is_nil() {
+                Value::NIL
+            } else {
+                return Err(self.listp_error(cursor));
+            };
+            let arg_val = self.eval_call_arg(arg_form, cursor_slot, cursor)?;
+            self.bc_buf.push(arg_val);
+            // Fixed SUBRP eval.c:2689 reads the next cdr AFTER eval,
+            // including slots omitted from the original source call.
+            cursor = if cursor.is_cons() {
+                cursor.cons_cdr()
+            } else if cursor.is_nil() {
+                Value::NIL
+            } else {
+                return Err(self.listp_error(cursor));
+            };
+        }
+        // Errors leave the cursor for the owning caller's frame retirement.
+        self.bc_buf[cursor_slot] = Value::NIL;
+        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, numargs);
+        Ok(provided_nargs)
+    }
+
+    // MANY uses its actual visited count for both dispatch and backtrace.
+    #[inline(always)]
+    fn eval_many_subr_call_args_onto_stack(
+        &mut self,
+        original_args: Value,
+        numargs: usize,
+        outer_bt_count: usize,
+    ) -> Result<usize, Flow> {
+        let cursor_slot = self.bc_buf.len();
+        self.bc_buf.push(original_args);
+        let first_arg = cursor_slot + 1;
+        let mut cursor = original_args;
+        // MANY eval.c:2664-2669 freezes next BEFORE child eval and
+        // stops at a noncons or the original argument-count bound.
+        for _ in 0..numargs {
+            if !cursor.is_cons() {
+                break;
+            }
+            let arg_form = cursor.cons_car();
             cursor = cursor.cons_cdr();
+            let arg_val = self.eval_call_arg(arg_form, cursor_slot, cursor)?;
+            self.bc_buf.push(arg_val);
         }
-        if !cursor.is_nil() {
-            return Err(self.listp_error(cursor));
-        }
-        Ok((first_arg, self.bc_buf.len() - first_arg))
+        let evaluated_nargs = self.bc_buf.len() - first_arg;
+        // Errors leave the cursor for the owning caller's frame retirement.
+        self.bc_buf[cursor_slot] = Value::NIL;
+        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, evaluated_nargs);
+        Ok(evaluated_nargs)
     }
 
     /// The full resolution of a head the cached classification declined to
@@ -815,7 +1047,7 @@ impl Context {
                         vec![original_fun, Value::fixnum(numargs as i64)],
                     ));
                 }
-                Some((sym_id, entry))
+                Some((sym_id, entry, numargs))
             } else {
                 None
             }
@@ -848,24 +1080,11 @@ impl Context {
         // (eval.c:2715, 3292-3300) which both mutate the outer
         // record_in_backtrace entry via `set_backtrace_args`.
         //
-        // `func` and each evaluated arg are rooted on the specpdl via
-        // `push_specpdl_root`. GNU relies on conservative stack
-        // scanning of `SAFE_ALLOCA_LISP (vals, numargs)` plus the
-        // `fun` C local; neomacs uses exact GC, so a local
-        // `Vec<Value>` and the Rust-local `func` Value are invisible
-        // to the tracer.
-        //
-        // `func` is rooted BEFORE the arg loop so it survives GC
-        // triggered by any arg evaluator, and stays rooted through
-        // `funcall_general_untraced` below -- it only gets popped by
-        // the outer `eval_sub_cons` `unbind_to(outer_bt_count)`. This
-        // is specifically needed when `original_fun` is a cons
-        // (lambda-literal head): the resolved Lambda Value lives only
-        // on the Rust stack, and the outer UNEVALLED frame records
-        // `original_fun`, not `func`.
-        //
-        // Per-arg roots are popped once `set_backtrace_args_evalled`
-        // transfers ownership to the outer frame's args slot.
+        // The operand stack roots evaluated arguments and heap lambda FUNC
+        // across child evaluation and the call. Direct subrs need only their
+        // captured native entry/ID; the helper roots the live source cursor in
+        // their former FUNC slot. The outer eval_cons_form frame owns these
+        // slots until retire_cons_frame unwinds and truncates its stack_base.
         // GNU uses SAFE_ALLOCA_LISP for evaluated arguments here. Keep the
         // common arities inline instead of allocating a heap Vec per call.
         // GNU validates the argument-list structure UP FRONT, before
@@ -881,21 +1100,43 @@ impl Context {
         // length), so re-walking here would make the spine cost 3x per
         // interpreted subr call where GNU pays 1x + the eval walk. Only
         // the closure/bytecode/lambda paths still need the up-front walk.
-        if direct_subr_entry.is_none() && list_length(&original_args).is_none() {
-            return Err(self.listp_error(original_args));
-        }
         // GNU eval.c:2640-2680 evaluates the arguments into a C array
         // (`argvals`, or `vals` from SAFE_ALLOCA) and records that array as
         // the frame's EVALD args before the call.  The port's array is the VM
         // operand stack: the precise root walk traces it in full, so a push
         // roots an argument -- no specpdl entry per argument -- and
         // `eval_sub_cons` truncates the stack back once the frame is gone.
-        // The function value sits below the arguments for the same reason
-        // (GNU's `fun` is a C local).
-        let (first_arg, nargs) = self.eval_call_args_onto_stack(func, original_args)?;
-        self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, nargs);
+        // Heap lambda callees also keep FUNC below the arguments. Direct
+        // subrs use the permanently live object's captured entry/ID instead.
+        let numargs = match direct_subr_entry {
+            Some((_, _, count)) => count,
+            None => self.value_list_len_or_error(original_args)?,
+        };
+        let (first_arg, nargs) = match direct_subr_entry {
+            Some((_, entry, _)) => {
+                // Fixed adapters evaluate max_args slots but dispatch only
+                // the provided prefix. Their start cannot be len - nargs.
+                let first_arg = self.bc_buf.len() + 1;
+                let nargs = self.eval_subr_call_args_onto_stack_counted(
+                    original_args,
+                    numargs,
+                    SubrArgEvaluation::subr(entry.max_args),
+                    outer_bt_count,
+                )?;
+                (first_arg, nargs)
+            }
+            None => {
+                self.eval_lambda_call_args_onto_stack(
+                    func,
+                    original_args,
+                    numargs,
+                    outer_bt_count,
+                )?;
+                (self.bc_buf.len() - numargs, numargs)
+            }
+        };
 
-        if let Some((sym_id, entry)) = direct_subr_entry
+        if let Some((sym_id, entry, _)) = direct_subr_entry
             && Self::subr_entry_uses_fixed_value_call(entry)
         {
             return self
@@ -908,7 +1149,7 @@ impl Context {
                 });
         }
 
-        if let Some((sym_id, entry)) = direct_subr_entry {
+        if let Some((sym_id, entry, _)) = direct_subr_entry {
             let args = LispArgVec::from_slice(&self.bc_buf[first_arg..first_arg + nargs]);
             if entry.dispatch_kind == SubrDispatchKind::ContextCallable {
                 return self.apply_evaluator_callable_by_id(sym_id, &args);

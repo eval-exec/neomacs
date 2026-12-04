@@ -77,6 +77,19 @@ pub struct Spec {
     /// produced on that host family; an absent host pin is unpinned, and
     /// `infra status` reports it.
     pub platform_packages: BTreeMap<String, String>,
+    /// Explicit per-repository git commit pins from an optional
+    /// `[straight_pins]` table (e.g. `"dash.el" = "<40-hex-sha>"`).
+    ///
+    /// Seeded into `straight/versions/default.el` before `bin/doom sync` so
+    /// even transitive dependencies with no upstream `:pin` check out their
+    /// exact locked commit instead of floating on upstream `master`, and used
+    /// by `check_package_pin_with_expected` to report per-repo drift on any
+    /// pin mismatch.
+    pub straight_pins: BTreeMap<String, String>,
+}
+
+fn is_valid_git_sha(sha: &str) -> bool {
+    sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl Spec {
@@ -94,8 +107,42 @@ impl Spec {
         let mut revision = None;
         let mut packages = None;
         let mut platform_packages = BTreeMap::new();
-        for line in text.lines() {
-            let line = line.trim();
+        let mut straight_pins = BTreeMap::new();
+        let mut in_straight_pins = false;
+        for (line_no, raw_line) in text.lines().enumerate() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                let section = &line[1..line.len() - 1].trim();
+                if *section == "straight_pins" {
+                    in_straight_pins = true;
+                    continue;
+                }
+                return Err(format!(
+                    "{name}-spec.toml:{}: unknown section [{section}]",
+                    line_no + 1
+                ));
+            }
+            if in_straight_pins {
+                let (raw_key, raw_val) = line.split_once(" = ").ok_or_else(|| {
+                    format!(
+                        "{name}-spec.toml:{}: invalid [straight_pins] entry {line:?}",
+                        line_no + 1
+                    )
+                })?;
+                let key = raw_key.trim().trim_matches('"');
+                let val = raw_val.trim().trim_matches('"');
+                if key.is_empty() || !is_valid_git_sha(val) {
+                    return Err(format!(
+                        "{name}-spec.toml:{}: [straight_pins] entry for {key:?} must be a 40-char lowercase hex git SHA, got {val:?}",
+                        line_no + 1
+                    ));
+                }
+                straight_pins.insert(key.to_owned(), val.to_owned());
+                continue;
+            }
             if let Some(value) = line.strip_prefix("repo = ") {
                 repo = Some(value.trim_matches('"').to_owned());
             } else if let Some(value) = line.strip_prefix("revision = ") {
@@ -113,6 +160,7 @@ impl Spec {
             revision: revision.ok_or_else(|| format!("{name}-spec.toml: revision is missing"))?,
             packages,
             platform_packages,
+            straight_pins,
         })
     }
 
@@ -211,21 +259,127 @@ impl Spec {
         let key = Self::existing_package_pin_key(&text, host)
             .unwrap_or_else(|| Self::package_pin_key(host));
         let pin_line = format!("{key} = \"{digest}\"");
-        // Rewrite the host's pin line in place if present, else append it;
-        // then append the re-baseline log line.
+        // Rewrite the host's pin line in place if present, else insert it at
+        // the end of the top-level section (before any `[section]` table such
+        // as `[straight_pins]`), then append the re-baseline log comment.
         let mut lines: Vec<String> = text.lines().map(|line| line.to_owned()).collect();
         let prefix = format!("{key} =");
-        if let Some(existing) = lines
+        let first_section = lines
+            .iter()
+            .position(|line| line.trim_start().starts_with('['));
+        let search_end = first_section.unwrap_or(lines.len());
+        if let Some(existing) = lines[..search_end]
             .iter_mut()
             .find(|line| line.trim_start().starts_with(&prefix))
         {
             *existing = pin_line;
+        } else if let Some(section_idx) = first_section {
+            let mut insert_at = section_idx;
+            while insert_at > 0 && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+            }
+            lines.insert(insert_at, pin_line);
         } else {
             lines.push(pin_line);
         }
-        lines.push(format!("#   {note}"));
+        let log_line = format!("#   {note}");
+        if let Some(section_idx) = lines
+            .iter()
+            .position(|line| line.trim_start().starts_with('['))
+        {
+            let mut insert_at = section_idx;
+            while insert_at > 0 && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+            }
+            lines.insert(insert_at, log_line);
+        } else {
+            lines.push(log_line);
+        }
         fs::write(&path, lines.join("\n") + "\n")
             .map_err(|error| format!("write {}: {error}", path.display()))
+    }
+
+    /// Record or replace the `[straight_pins]` table in `<name>-spec.toml`
+    /// from a sealed Straight fixture's built-package repo list.
+    pub fn pin_straight_repos(
+        manifest_dir: &Path,
+        name: &str,
+        repos: &[super::package_state::RepoRevision],
+    ) -> Result<(), String> {
+        let path = manifest_dir.join(format!("{name}-spec.toml"));
+        let text = fs::read_to_string(&path)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        let mut out: Vec<String> = Vec::new();
+        let mut skipping = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[straight_pins]" {
+                skipping = true;
+                continue;
+            }
+            if skipping {
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    skipping = false;
+                    out.push(line.to_owned());
+                }
+                continue;
+            }
+            out.push(line.to_owned());
+        }
+        while out.last().is_some_and(|line| line.trim().is_empty()) {
+            out.pop();
+        }
+        out.push(String::new());
+        out.push("[straight_pins]".to_owned());
+        for repo in repos {
+            out.push(format!("\"{}\" = \"{}\"", repo.name, repo.commit));
+        }
+        fs::write(&path, out.join("\n") + "\n")
+            .map_err(|error| format!("write {}: {error}", path.display()))
+    }
+}
+
+/// Format a per-repo diff between a sealed Straight identity and expected
+/// `[straight_pins]` commits so CI logs pinpoint exact drifting repositories.
+fn format_straight_pin_diff(
+    identity: &super::package_state::PackageStateIdentity,
+    expected: Option<&BTreeMap<String, String>>,
+) -> String {
+    let super::package_state::PackageStateIdentity::Straight { repos } = identity else {
+        return String::new();
+    };
+    let Some(expected) = expected.filter(|pins| !pins.is_empty()) else {
+        return String::new();
+    };
+    let observed: BTreeMap<&str, &str> = repos
+        .iter()
+        .map(|repo| (repo.name.as_str(), repo.commit.as_str()))
+        .collect();
+    let mut diffs = Vec::new();
+    for (repo, pinned_commit) in expected {
+        match observed.get(repo.as_str()) {
+            Some(&obs_commit) if obs_commit != pinned_commit => {
+                diffs.push(format!(
+                    "  changed: {repo} pinned={pinned_commit} observed={obs_commit}"
+                ));
+            }
+            None => {
+                diffs.push(format!("  removed: {repo} pinned={pinned_commit}"));
+            }
+            _ => {}
+        }
+    }
+    for (repo, obs_commit) in &observed {
+        if !expected.contains_key(*repo) {
+            diffs.push(format!("  added:   {repo} observed={obs_commit}"));
+        }
+    }
+    if diffs.is_empty() {
+        "\nrepo diff vs [straight_pins]: none (all listed repo commits match; \
+         digest mismatch is from schema or stale digest)"
+            .to_owned()
+    } else {
+        format!("\nrepo diff vs [straight_pins]:\n{}", diffs.join("\n"))
     }
 }
 
@@ -241,17 +395,32 @@ pub fn check_package_pin(
     name: &str,
     identity: &super::package_state::PackageStateIdentity,
 ) -> Result<(), String> {
+    check_package_pin_with_expected(pin, name, identity, None)
+}
+
+/// Like [`check_package_pin`], additionally surfacing an exact per-repo diff
+/// against `expected_straight_pins` and the observed `PACKAGES` record on
+/// mismatch.
+pub fn check_package_pin_with_expected(
+    pin: Option<&str>,
+    name: &str,
+    identity: &super::package_state::PackageStateIdentity,
+    expected_straight_pins: Option<&BTreeMap<String, String>>,
+) -> Result<(), String> {
     let Some(pinned) = pin else {
         return Ok(());
     };
-    let fixture_digest = super::package_state::digest(&identity.to_record());
+    let record = identity.to_record();
+    let fixture_digest = super::package_state::digest(&record);
     if fixture_digest == *pinned {
         return Ok(());
     }
+    let repo_diff = format_straight_pin_diff(identity, expected_straight_pins);
     Err(format!(
         "the fixture's package identity ({fixture_digest}) diverges from the \
          pinned identity ({pinned}); the spec was pinned against a different \
-         package set\n\
+         package set{repo_diff}\n\
+         observed PACKAGES:\n{record}\
          fix: re-materialize deliberately, then run \
          `cargo run -p xtask -- infra pin-packages {name}` to record it"
     ))
@@ -416,6 +585,52 @@ pub fn copy_tree_writable(source: &Path, destination: &Path) -> Result<(), Strin
 #[cfg(not(unix))]
 pub fn copy_tree_writable(source: &Path, destination: &Path) -> Result<(), String> {
     copy_tree(source, destination)
+}
+
+/// Remove a sealed (read-only) fixture directory tree cleanly by restoring
+/// owner write/execute bits before unlinking. Used when `materialize`
+/// encounters a fixture sealed under a retired `PACKAGES` schema.
+#[cfg(unix)]
+pub fn remove_sealed_tree(root: &Path) -> Result<(), String> {
+    fn unwall(path: &Path) -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::symlink_metadata(path)
+            .map_err(|error| format!("stat {}: {error}", path.display()))?;
+        if meta.is_dir() {
+            let mut permissions = meta.permissions();
+            permissions.set_mode(meta.permissions().mode() | 0o700);
+            fs::set_permissions(path, permissions)
+                .map_err(|error| format!("unseal {}: {error}", path.display()))?;
+            let entries =
+                fs::read_dir(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+            for entry in entries {
+                unwall(
+                    &entry
+                        .map_err(|error| format!("read {}: {error}", path.display()))?
+                        .path(),
+                )?;
+            }
+        } else if meta.is_file() {
+            let mut permissions = meta.permissions();
+            permissions.set_mode(meta.permissions().mode() | 0o600);
+            fs::set_permissions(path, permissions)
+                .map_err(|error| format!("unseal {}: {error}", path.display()))?;
+        }
+        Ok(())
+    }
+    if root.exists() {
+        unwall(root)?;
+        fs::remove_dir_all(root).map_err(|error| format!("remove {}: {error}", root.display()))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub fn remove_sealed_tree(root: &Path) -> Result<(), String> {
+    if root.exists() {
+        fs::remove_dir_all(root).map_err(|error| format!("remove {}: {error}", root.display()))?;
+    }
+    Ok(())
 }
 
 /// Recursively strip every write bit under `root`, sealing the fixture

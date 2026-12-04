@@ -26,6 +26,7 @@ pub(crate) struct PlainRowRouteRequest<'a, B: LayoutBufferView> {
         crate::buffer_source::face_resolution::BufferSourceFaceResolutionContext<'a, B>,
     text: &'a [u8],
     params: &'a crate::types::WindowParams,
+    tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
 }
 
 impl<'a, B: LayoutBufferView> PlainRowRouteRequest<'a, B> {
@@ -34,12 +35,14 @@ impl<'a, B: LayoutBufferView> PlainRowRouteRequest<'a, B> {
         face_resolution_context: crate::buffer_source::face_resolution::BufferSourceFaceResolutionContext<'a, B>,
         text: &'a [u8],
         params: &'a crate::types::WindowParams,
+        tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
     ) -> Self {
         Self {
             loop_context,
             face_resolution_context,
             text,
             params,
+            tty_glyphless,
         }
     }
 }
@@ -222,6 +225,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             face_resolution_context,
             text,
             params,
+            tty_glyphless,
         } = request;
         let buffer = face_resolution_context.buffer();
 
@@ -289,20 +293,22 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             note_route_refusal(RouteRefusal::ProbeBoxFace);
             return PlainRowRouteOutcome::NotRouted;
         }
-        let plan = match plan_plain_row_classified(buffer, row, fit, policy) {
-            Ok(plan) => plan,
-            Err(reason) => {
-                if reason == RouteRefusal::PointInRow {
-                    // Point is on this line at or after the start position, so
-                    // every start position from here through point refuses the
-                    // same way — see RouteRefusalWindow. The walk resumes
-                    // classifying at the first position past point.
-                    route_refusals.refuse_through(row.charpos, policy.point_charpos);
+        let plan =
+            match plan_plain_row_classified_with_glyphless(buffer, row, fit, policy, tty_glyphless)
+            {
+                Ok(plan) => plan,
+                Err(reason) => {
+                    if reason == RouteRefusal::PointInRow {
+                        // Point is on this line at or after the start position, so
+                        // every start position from here through point refuses the
+                        // same way — see RouteRefusalWindow. The walk resumes
+                        // classifying at the first position past point.
+                        route_refusals.refuse_through(row.charpos, policy.point_charpos);
+                    }
+                    note_route_refusal(reason);
+                    return PlainRowRouteOutcome::NotRouted;
                 }
-                note_route_refusal(reason);
-                return PlainRowRouteOutcome::NotRouted;
-            }
-        };
+            };
 
         // Batching owns text, never newline semantics. Even a bare newline
         // carries properties (including defaults and overlay values). Leave

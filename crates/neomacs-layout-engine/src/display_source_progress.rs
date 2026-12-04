@@ -237,6 +237,13 @@ pub(crate) struct DisplaySourceVisualRowProgress<'a> {
 }
 
 impl<'a> DisplaySourceVisualRowProgress<'a> {
+    pub(crate) fn begin_canonical_hscroll(&mut self, offset_px: f32) {
+        *self.row.x_mut() -= offset_px;
+        if let Some(tabs) = self.physical_line_tabs.as_deref_mut() {
+            tabs.set_hscroll_offset(offset_px);
+        }
+    }
+
     pub(crate) fn new(row: DisplaySourceRowProgressState<'a>) -> Self {
         Self {
             row,

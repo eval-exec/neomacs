@@ -592,9 +592,11 @@ fn inline_builtin_direct_count() -> usize {
 
 use crate::emacs_core::eval::SpecBinding;
 
+/// GNU's `Invalid byte-code` signal, shared by the serial VM and VmExec's
+/// owner-local stepper (built only by a thread that holds its heap).
 #[cold]
 #[inline(never)]
-fn invalid_bytecode_flow() -> Flow {
+pub(crate) fn invalid_bytecode_flow() -> Flow {
     signal("error", vec![Value::string("Invalid byte-code")])
 }
 
@@ -2552,6 +2554,17 @@ pub struct Vm<'a> {
     bcall_tier_skipped: bool,
     #[cfg(feature = "jit")]
     bcall_cache_forced: bool,
+    /// The owner-mode port (INTERPRETER-r0 step 1, `owner_mode.rs`): `Some`
+    /// on a parallel owner's `Vm` between tickets, `None` on Main and the
+    /// Baton workers. Decides the driver monomorph once per `run_loop` entry.
+    owner: Option<&'a mut dyn super::owner_mode::OwnerVmPort>,
+    /// While the owner holds a ticket (the bracket around a World arm) a
+    /// nested `run_loop` on this `Vm` runs the serial mode: the World is at
+    /// hand and a second ticket must not be requested.
+    owner_attached: bool,
+    /// Owner-mode run counters, flushed to the port once per `run_loop`.
+    owner_dispatches: u64,
+    owner_escapes: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3027,6 +3040,315 @@ impl<'a> Vm<'a> {
             bcall_tier_skipped: knobs.bcall_tier_skipped,
             #[cfg(feature = "jit")]
             bcall_cache_forced: knobs.bcall_cache_forced,
+            owner: None,
+            owner_attached: false,
+            owner_dispatches: 0,
+            owner_escapes: 0,
+        }
+    }
+
+    /// A `Vm` for a parallel owner between tickets: [`Self::run_loop`] runs
+    /// the owner monomorph of the driver with `owner` as its port
+    /// (INTERPRETER-r0 step 1). The Context is the owner's, detached.
+    #[doc(hidden)]
+    pub(crate) fn for_owner(
+        ctx: &'a mut crate::emacs_core::eval::Context,
+        owner: &'a mut dyn super::owner_mode::OwnerVmPort,
+    ) -> Self {
+        let mut vm = Self::from_context(ctx);
+        vm.owner = Some(owner);
+        vm
+    }
+
+    /// Whether the next `run_loop` entry runs the owner monomorph: a port is
+    /// installed and the owner is between tickets.
+    #[inline(always)]
+    fn owner_mode_active(&self) -> bool {
+        self.owner.is_some() && !self.owner_attached
+    }
+
+    /// Owner mode: take a ticket before a World arm (the serial path runs
+    /// attached), carrying the values CARRIED holds outside the published
+    /// operand prefix across the request. The owner stays detached until the
+    /// grant, and a detached owner is collected against what its request
+    /// published, so this is the same typed boundary as
+    /// [`Self::owner_ticket_end`]: every begin site names what it holds
+    /// (`EscapeRoots`, no fallback impl). Counted as an escape.
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+    ) {
+        // Idempotent: a path that took the ticket early (an allocating cold
+        // arm before its nonlocal flow) is not counted or requested twice.
+        if self.owner_attached {
+            return;
+        }
+        self.owner_escapes += 1;
+        if let Some(port) = &mut self.owner {
+            let mut values = Vec::new();
+            carried.escape_roots(&mut values);
+            port.ticket_begin(self.ctx, &values);
+            self.owner_attached = true;
+        }
+    }
+
+    /// Owner mode: give the ticket back after the arm, carrying the values
+    /// RESULT holds outside the Context (`EscapeRoots`: no fallback impl, so
+    /// a ticketed arm with a new result type does not compile until it says
+    /// what it roots). A detached owner is collected against what its
+    /// give-back published; a value held only in a Rust local across it is
+    /// swept. `Err` is a detach refusal and ends the run as a signal.
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_end<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        result: &R,
+    ) -> Result<(), Flow> {
+        match &mut self.owner {
+            Some(port) => {
+                let mut carried = Vec::new();
+                result.escape_roots(&mut carried);
+                let ended = port.ticket_end(self.ctx, &carried);
+                // A refused detach leaves the owner attached; the run then
+                // ends through the returned `Flow` with the ticket held.
+                if ended.is_ok() {
+                    self.owner_attached = false;
+                }
+                ended
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// [`Self::owner_ticket_end`] where the driver cannot carry a `Flow`
+    /// (resuming inside this driver after nonlocal flow). A detach refusal
+    /// there is a protocol fault: fail closed.
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_end_or_abort(&mut self) {
+        // Resuming nonlocal flow: every value is on the published operand
+        // stack or pinned by its Flow in the Context; nothing in a local.
+        if let Err(flow) = self.owner_ticket_end(&()) {
+            panic!(
+                "neovm internal error: owner-mode ticket could not be given back while \
+                 resuming nonlocal flow: {flow:?}"
+            );
+        }
+    }
+
+    /// Owner mode poll slow path (cursor and frame record already written
+    /// back): park for the stop, deliver a pending interrupt.
+    #[cold]
+    #[inline(never)]
+    fn owner_stop_or_interrupt(
+        &mut self,
+        cause: super::owner_mode::OwnerPollCause,
+    ) -> Result<(), Flow> {
+        match &mut self.owner {
+            Some(port) => {
+                let outcome = port.stop_or_interrupt(self.ctx, cause);
+                if outcome.is_err() {
+                    // The delivered signal left the owner attached (the
+                    // port's contract): the run ends through nonlocal flow.
+                    self.owner_attached = true;
+                }
+                outcome
+            }
+            None => Ok(()),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_note_call_escape(
+        &mut self,
+        escape: crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+    ) {
+        if let Some(port) = &mut self.owner {
+            port.note_call_escape(escape);
+        }
+    }
+
+    /// Flush the owner-mode counters to the port (once per `run_loop`).
+    #[inline(never)]
+    fn owner_flush_counters(&mut self) {
+        let dispatches = std::mem::take(&mut self.owner_dispatches);
+        let escapes = std::mem::take(&mut self.owner_escapes);
+        if let Some(port) = &mut self.owner {
+            port.note_run(dispatches, escapes);
+        }
+    }
+
+    /// Owner mode: the serial `Bcall` under the ticket. GNU's depth charge,
+    /// then the generic stack-call path with the World at hand (its symbol
+    /// caches and admission cells may be written: the owner is attached).
+    #[cold]
+    #[inline(never)]
+    fn owner_serial_stack_call(
+        &mut self,
+        func_val: Value,
+        args_start: usize,
+        nargs: usize,
+    ) -> EvalResult {
+        self.with_bytecode_call_depth(|vm| {
+            /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
+            unsafe { vm.call_function_from_stack_args(func_val, args_start, nargs, true) }
+        })
+    }
+
+    /// Owner mode: the arm of a resolved builtin the owner may run without a
+    /// ticket, or why the call takes the ticket path: a wrong arity is the
+    /// serial signal under a ticket (`WrongNargs`, with the exact backtrace),
+    /// a subr without a catalog arm is `NotByteCode` (items 2 and 2b).
+    #[inline(never)]
+    fn owner_primitive_arm(
+        &mut self,
+        callee: ResolvedBuiltinCallee,
+        nargs: usize,
+    ) -> Result<
+        crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
+        crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+    > {
+        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        let (sym, function, min_args, max_args) = callee.dispatch_parts();
+        if function.is_none() {
+            return Err(CallEscape::NotByteCode);
+        }
+        if nargs < min_args as usize || max_args.is_some_and(|max| nargs > max as usize) {
+            return Err(CallEscape::WrongNargs);
+        }
+        self.owner
+            .as_mut()
+            .and_then(|port| port.primitive_arm(sym))
+            .ok_or(CallEscape::NotByteCode)
+    }
+
+    /// Owner mode: resolve a `Call` designator without writing any shared
+    /// state. An admitted byte-code callee (its iterative admission already
+    /// known, every opcode in the owner-local set) is an `Interpreter` plan,
+    /// installed live as Main does; a subr is `Builtin`; everything else is
+    /// `Generic` with the reason, and runs under a ticket.
+    #[inline(never)]
+    fn owner_resolve_call_target(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+    ) -> (
+        ResolvedStackCallTarget,
+        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+    ) {
+        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        let builtin = |value: Value| match ResolvedBuiltinCallee::from_subr_value(value) {
+            Some(callee) => (ResolvedStackCallTarget::Builtin { callee }, None),
+            None => (
+                ResolvedStackCallTarget::Generic,
+                Some(CallEscape::NotByteCode),
+            ),
+        };
+        match func_val.kind() {
+            ValueKind::Veclike(VecLikeType::ByteCode) => self.owner_bytecode_call_target(
+                ResolvedByteCodeCallee::from_direct_value(func_val),
+                nargs,
+            ),
+            ValueKind::Symbol(sym_id) => {
+                if self.ctx.compiler_function_overrides_active() {
+                    return (
+                        ResolvedStackCallTarget::Generic,
+                        Some(CallEscape::CompilerOverrides),
+                    );
+                }
+                match self.ctx.obarray.symbol_function_id(sym_id) {
+                    Some(cell) => match ResolvedByteCodeCallee::from_live_function_cell(cell) {
+                        Some(callee) => self.owner_bytecode_call_target(callee, nargs),
+                        None => builtin(cell),
+                    },
+                    None => match ResolvedBuiltinCallee::from_static_symbol(sym_id) {
+                        Some(callee) => (ResolvedStackCallTarget::Builtin { callee }, None),
+                        None => (
+                            ResolvedStackCallTarget::Generic,
+                            Some(CallEscape::NotByteCode),
+                        ),
+                    },
+                }
+            }
+            ValueKind::Veclike(VecLikeType::Subr) | ValueKind::Subr(_) => builtin(func_val),
+            _ => (
+                ResolvedStackCallTarget::Generic,
+                Some(CallEscape::NotByteCode),
+            ),
+        }
+    }
+
+    /// Owner mode, under a ticket: initialize the lazy iterative-admission
+    /// cell of the byte-code function `func_val` designates (the serial
+    /// probe that writes shared function state), so the next classification
+    /// between tickets reads a warm cell.
+    #[cold]
+    #[inline(never)]
+    fn owner_warm_callee(&mut self, func_val: Value, nargs: usize) {
+        let callee = match func_val.kind() {
+            ValueKind::Veclike(VecLikeType::ByteCode) => Some(func_val),
+            ValueKind::Symbol(sym_id) => self
+                .ctx
+                .obarray
+                .symbol_function_id(sym_id)
+                .filter(|cell| cell.veclike_type() == Some(VecLikeType::ByteCode)),
+            _ => None,
+        };
+        if let Some(code) = callee.and_then(|value| value.bytecode_data_if_materialized()) {
+            let _ = self.can_enter_interpreter_frame_iteratively(code, nargs);
+        }
+    }
+
+    fn owner_bytecode_call_target(
+        &mut self,
+        callee: ResolvedByteCodeCallee,
+        nargs: usize,
+    ) -> (
+        ResolvedStackCallTarget,
+        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+    ) {
+        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        let Some(code) = callee.value().bytecode_data_if_materialized() else {
+            return (
+                ResolvedStackCallTarget::Generic,
+                Some(CallEscape::NotMaterialized),
+            );
+        };
+        match Self::iterative_admission_if_known(code, nargs) {
+            None => (
+                ResolvedStackCallTarget::Generic,
+                Some(CallEscape::ColdAdmission),
+            ),
+            Some(false) => (
+                ResolvedStackCallTarget::Generic,
+                Some(CallEscape::Ineligible),
+            ),
+            Some(true) => {
+                if self
+                    .owner
+                    .as_mut()
+                    .is_some_and(|port| port.admits_callee(code))
+                {
+                    (
+                        ResolvedStackCallTarget::Interpreter {
+                            call: PreparedInterpreterCall::new(callee),
+                        },
+                        None,
+                    )
+                } else {
+                    (
+                        ResolvedStackCallTarget::Generic,
+                        Some(CallEscape::Ineligible),
+                    )
+                }
+            }
         }
     }
 
@@ -5229,6 +5551,18 @@ impl<'a> Vm<'a> {
         if !entry_func.executes_sealed_ops() {
             return Err(invalid_bytecode_flow());
         }
+        // Owner mode runs the verified monomorph only: the entry admission
+        // (owner_local.rs) requires a decoded, verified body, so this is a
+        // contract fault, not a path. Checked in release too, once per
+        // driver entry: the verified monomorph's unchecked fetches on an
+        // unverified body are unsound, and a detached owner has no heap for a
+        // signal's data, so the fault fails closed.
+        let owner_mode = self.owner_mode_active();
+        assert!(
+            !owner_mode || (trust_stack_proof && entry_func.executes_verified_ops()),
+            "neovm internal error: owner-mode interpreter entered on an unverified body \
+             (the entry admission checks `executes_verified_ops` under the ticket)"
+        );
 
         let entry_frame = InterpreterFrame {
             function: InterpreterFunction::new(entry_func),
@@ -5269,8 +5603,14 @@ impl<'a> Vm<'a> {
         // into `run_loop` was one spill of the verified fetch; after the
         // split the fetch still reloads the ops pointer and rematerializes
         // the jump table. The verified driver stays inlined here.
-        let result = if trust_stack_proof && entry_func.executes_verified_ops() {
-            self.run_interpreter_driver::<true>(&mut callers, &mut aux_stack, &mut quitcounter)
+        let result = if owner_mode {
+            self.run_owner_interpreter(&mut callers, &mut aux_stack, &mut quitcounter)
+        } else if trust_stack_proof && entry_func.executes_verified_ops() {
+            self.run_interpreter_driver::<true, false>(
+                &mut callers,
+                &mut aux_stack,
+                &mut quitcounter,
+            )
         } else {
             self.run_checked_interpreter(&mut callers, &mut aux_stack, &mut quitcounter)
         };
@@ -5299,7 +5639,34 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        self.run_interpreter_driver::<false>(callers, aux_stack, driver_quitcounter)
+        self.run_interpreter_driver::<false, false>(callers, aux_stack, driver_quitcounter)
+    }
+
+    /// Owner-mode driver (INTERPRETER-r0 step 1), out of line from
+    /// `run_loop` for the same reason as the checked driver: the serial
+    /// verified fetch keeps its registers only when no other copy competes.
+    #[inline(never)]
+    fn run_owner_interpreter(
+        &mut self,
+        callers: &mut InterpreterCallerStack,
+        aux_stack: &mut InterpreterFrameAuxStack,
+        driver_quitcounter: &mut u8,
+    ) -> EvalResult {
+        let result =
+            self.run_interpreter_driver::<true, true>(callers, aux_stack, driver_quitcounter);
+        self.owner_flush_counters();
+        result
+    }
+
+    /// Owner mode: the closing-runtime sample (`Control::lifecycle` takes the
+    /// scheduler lock, so the fast path takes it once per 1024 polls).
+    #[cold]
+    #[inline(never)]
+    fn owner_lifecycle_closing(&mut self) -> bool {
+        match &mut self.owner {
+            Some(port) => port.lifecycle_closing(),
+            None => false,
+        }
     }
 
     /// Run every eligible Tier-0 bytecode frame in one GNU-shaped dispatcher.
@@ -5311,13 +5678,22 @@ impl<'a> Vm<'a> {
     /// `setup_frame`/`Breturn` jumps; the inner loop remains opcode dispatch.
     #[inline(always)]
     #[doc(hidden)]
-    fn run_interpreter_driver<const VERIFIED: bool>(
+    fn run_interpreter_driver<const VERIFIED: bool, const OWNER: bool>(
         &mut self,
         callers: &mut InterpreterCallerStack,
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
         let phase = self.sole_owner.driver();
+        // Owner mode: the two poll words, captured once (owner_mode.rs).
+        let owner_words = if OWNER {
+            self.owner.as_ref().map(|port| port.poll_words())
+        } else {
+            None
+        };
+        // Owner mode: `Control::close()` raises no hint, so every 1024th poll
+        // samples the lifecycle (VmExec's `interrupt_pending` cadence).
+        let mut owner_polls: u32 = 0;
         // Capture guards are synchronous and private: callbacks finish their
         // nested scopes before this driver resumes. A reentrant driver checks
         // its own enclosing scope, so this local policy is valid for this call.
@@ -5473,6 +5849,21 @@ impl<'a> Vm<'a> {
             // can run unwind-protect cleanup forms (arbitrary Lisp / GC).
             macro_rules! resume_flow {
                 ($flow:expr) => {{
+                    // Owner mode: the unwind (handlers, cleanup forms, the
+                    // debugger) is the serial path under a ticket, and the
+                    // ticket comes FIRST, before the argument is evaluated.
+                    // A Flow the argument builds (an error's data, its message
+                    // string: `invalid_bytecode_flow`, `signal`, a throw) is
+                    // then allocated attached, never on the detached owner,
+                    // whose thread has no heap. A Flow built earlier was built
+                    // attached, and its in-flight pin is in the owner's
+                    // published roots (`collect_in_flight_roots`), so the
+                    // request holds nothing else outside the published prefix.
+                    // An exit leaves the owner attached; a resume gives it back.
+                    if OWNER {
+                        self.owner_ticket_begin(&());
+                    }
+                    let flow: Flow = $flow;
                     match self.resume_flow_out_of_line(
                         &mut pc_local,
                         osr_tried,
@@ -5480,13 +5871,19 @@ impl<'a> Vm<'a> {
                         driver_quitcounter,
                         aux_stack,
                         callers,
-                        $flow,
+                        flow,
                     ) {
                         ResumeFlowOutcome::ResumeOp => {
+                            if OWNER {
+                                self.owner_ticket_end_or_abort();
+                            }
                             rejoin_phase_raw!();
                             continue;
                         }
                         ResumeFlowOutcome::ResumeFrame => {
+                            if OWNER {
+                                self.owner_ticket_end_or_abort();
+                            }
                             rejoin_phase_raw!();
                             continue 'frame;
                         }
@@ -5533,12 +5930,20 @@ impl<'a> Vm<'a> {
                                 .active_mut()
                                 .save_execution_state(pc_local, osr_tried);
                             publish_phase!();
+                            // Owner mode: `Return` popped VALUE off the
+                            // published prefix; the request carries it.
+                            if OWNER {
+                                self.owner_ticket_begin(&value);
+                            }
                             match self.complete_interpreter_frame_chain(
                                 callers,
                                 aux_stack,
                                 Ok(value),
                             ) {
                                 InterpreterFrameCompletion::Resume => {
+                                    if OWNER {
+                                        self.owner_ticket_end_or_abort();
+                                    }
                                     rejoin_phase!();
                                     continue 'frame;
                                 }
@@ -5616,7 +6021,17 @@ impl<'a> Vm<'a> {
             macro_rules! vm_try {
                 ($expr:expr) => {{
                     publish_phase!();
+                    // Owner mode: the operation's operands are on the
+                    // published prefix; nothing else is held.
+                    if OWNER {
+                        self.owner_ticket_begin(&());
+                    }
                     let result = $expr;
+                    let result = if OWNER {
+                        self.owner_ticket_end(&result).and(result)
+                    } else {
+                        result
+                    };
                     rejoin_phase_checked!();
                     match result {
                         Ok(value) => value,
@@ -5636,20 +6051,57 @@ impl<'a> Vm<'a> {
             // loads-only, so evaluate that condition with the cursor LIVE and
             // pay the publish/reacquire pair only when the poll actually has
             // work (quit pending, profiler tick, throw-on-input armed).
-            macro_rules! poll_quit {
+            // Owner mode poll edge (INTERPRETER-r0 §1 item 1, §2): two atomic
+            // loads and the attention word; the slow path writes the cursor
+            // back to `bc_buf` and the pc to the frame record, then parks or
+            // delivers. Nothing is spilled on the fast path.
+            macro_rules! owner_poll {
                 ($position:expr) => {{
-                    // A quit poll can run Lisp (timers, process filters,
-                    // profiler) that re-enters bytecode through the mirror.
-                    // The fast path cannot run Lisp, so only the slow path
-                    // publishes the active frame's position.
-                    if !self.ctx.maybe_quit_hot_ok() {
+                    let pending = match owner_words.as_ref() {
+                        Some(words) => words.pending(),
+                        None => false,
+                    };
+                    owner_polls = owner_polls.wrapping_add(1);
+                    let closing = owner_polls & 1023 == 0 && self.owner_lifecycle_closing();
+                    if pending || closing || !self.ctx.maybe_quit_hot_ok() {
                         release_bytecode_frame(self.ctx, $position);
+                        callers
+                            .active_mut()
+                            .save_execution_state(pc_local, osr_tried);
                         publish_phase!();
-                        match self.ctx.maybe_quit() {
+                        let cause = if closing {
+                            super::owner_mode::OwnerPollCause::Closing
+                        } else {
+                            super::owner_mode::OwnerPollCause::Pending
+                        };
+                        match self.owner_stop_or_interrupt(cause) {
                             Ok(()) => {
                                 rejoin_phase_checked!();
                             }
                             Err(flow) => resume_flow!(flow),
+                        }
+                    }
+                }};
+            }
+
+            macro_rules! poll_quit {
+                ($position:expr) => {{
+                    if OWNER {
+                        owner_poll!($position);
+                    } else {
+                        // A quit poll can run Lisp (timers, process filters,
+                        // profiler) that re-enters bytecode through the mirror.
+                        // The fast path cannot run Lisp, so only the slow path
+                        // publishes the active frame's position.
+                        if !self.ctx.maybe_quit_hot_ok() {
+                            release_bytecode_frame(self.ctx, $position);
+                            publish_phase!();
+                            match self.ctx.maybe_quit() {
+                                Ok(()) => {
+                                    rejoin_phase_checked!();
+                                }
+                                Err(flow) => resume_flow!(flow),
+                            }
                         }
                     }
                 }};
@@ -5674,7 +6126,11 @@ impl<'a> Vm<'a> {
                     // Set first: an OSR attempt below may move it again (a
                     // precise deopt resumes at the deopt pc).
                     pc_local = target;
-                    if backward {
+                    if OWNER && backward {
+                        // Owner mode: every back edge is a poll edge (one
+                        // load); no JIT heat, no OSR, no serial GC safepoint.
+                        owner_poll!(bc_position);
+                    } else if backward {
                         quitcounter = quitcounter.wrapping_add(1);
                         if quitcounter == 0 {
                             quitcounter = 1;
@@ -5864,6 +6320,9 @@ impl<'a> Vm<'a> {
                 }
                 let op = unsafe { &*ops_ptr.add(pc_local) };
                 pc_local += 1;
+                if OWNER {
+                    self.owner_dispatches += 1;
+                }
                 // BYTE_CODE_SAFE's per-opcode `valid_sp`, for the checked
                 // driver only. `!VERIFIED` folds the test out of the proven
                 // monomorph. The count is decode's `(min, net)` table.
@@ -5904,6 +6363,9 @@ impl<'a> Vm<'a> {
                         let next = unsafe { &*ops_ptr.add(pc_local) };
                         if allow_skip_ops && let Op::StackRef(n) = next {
                             pc_local += 1;
+                            if OWNER {
+                                self.owner_dispatches += 1;
+                            }
                             #[cfg(feature = "vm-profile")]
                             vm_profile::bump(next);
 
@@ -5990,6 +6452,9 @@ impl<'a> Vm<'a> {
 
                                 if top.is_fixnum() && ref_value.is_fixnum() {
                                     pc_local += 3;
+                                    if OWNER {
+                                        self.owner_dispatches += 3;
+                                    }
                                     if !fixnum_lt(top, ref_value) {
                                         branch_to!(*target as usize);
                                     }
@@ -6033,6 +6498,9 @@ impl<'a> Vm<'a> {
                             if allow_skip_ops && matches!(next, Op::Return) {
                                 ensure_stack_push_capacity!();
                                 pc_local += 1;
+                                if OWNER {
+                                    self.owner_dispatches += 1;
+                                }
                                 #[cfg(feature = "vm-profile")]
                                 vm_profile::bump(next);
                                 return_value!(val);
@@ -6208,7 +6676,8 @@ impl<'a> Vm<'a> {
                         // identities, never a Value. Off unless
                         // `NEOVM_JIT_FEEDBACK` records (one field compare).
                         #[cfg(feature = "jit")]
-                        if self.bytecode_tier_policy.records_call_feedback()
+                        if !OWNER
+                            && self.bytecode_tier_policy.records_call_feedback()
                             && !self.ctx.legacy_jit_withdrawn()
                         {
                             let arg0 = if n > 0 {
@@ -6263,9 +6732,54 @@ impl<'a> Vm<'a> {
                         // anything (it is a bare `bool`); it only steers the
                         // call off the zero-copy fast paths onto the owned
                         // route below, which takes the arm properly.
-                        let debug_armed = self.ctx.obarray.debug_on_next_call_armed_fast();
-                        let target = self.resolve_interpreter_stack_call_target(func_val, n);
+                        // Owner mode reads the port's snapshot taken under the
+                        // last ticket: the forwarded Boolean is World state
+                        // Main may be writing while this owner is detached.
+                        let debug_armed = if OWNER {
+                            self.owner
+                                .as_ref()
+                                .is_some_and(|port| port.debug_on_next_call())
+                        } else {
+                            self.ctx.obarray.debug_on_next_call_armed_fast()
+                        };
+                        // Owner mode resolves without writing shared state
+                        // (no symbol cache insert, no admission cell
+                        // initialization); the reason a callee is not
+                        // owner-local is kept for the ticket path's record.
+                        let (mut target, mut owner_escape) = if OWNER {
+                            self.owner_resolve_call_target(func_val, n)
+                        } else {
+                            (
+                                self.resolve_interpreter_stack_call_target(func_val, n),
+                                None,
+                            )
+                        };
 
+                        if OWNER
+                            && matches!(
+                                owner_escape,
+                                Some(crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission)
+                            )
+                        {
+                            // A cold admission cell is initialized under a
+                            // ticket (it is shared function state), then the
+                            // designator is classified again: the callee runs
+                            // owner-locally from its first call (VmExec's
+                            // `Retry`, item 2).
+                            self.owner_note_call_escape(
+                                crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission,
+                            );
+                            publish_phase!();
+                            self.owner_ticket_begin(&[func_val][..]);
+                            self.owner_warm_callee(func_val, n);
+                            let ended = self.owner_ticket_end(&());
+                            rejoin_phase_checked!();
+                            if let Err(flow) = ended {
+                                publish_phase!();
+                                resume_flow!(flow)
+                            }
+                            (target, owner_escape) = self.owner_resolve_call_target(func_val, n);
+                        }
                         if !debug_armed
                             && let ResolvedStackCallTarget::Interpreter { call } = target
                         {
@@ -6277,20 +6791,54 @@ impl<'a> Vm<'a> {
                             // callee sealed and stack-verified.
                             self.ctx.depth += 1;
                             if self.ctx.depth > self.ctx.max_depth {
-                                if let Err(overflow) = self.check_live_bytecode_call_depth() {
-                                    // The rejected call dispatches its signal,
-                                    // which can run Lisp: publish the still-
-                                    // active caller's position first.
-                                    release_bytecode_frame(self.ctx, bc_position);
-                                    let (flow, retired) = self.finish_live_bytecode_depth_overflow(
-                                        RunLoopCursor {
-                                            operands: cursor,
-                                            phase,
-                                        },
-                                        overflow,
-                                    );
-                                    published = retired;
-                                    resume_flow!(flow);
+                                // Owner mode: the check raises GNU's floor
+                                // (a World read and write, tree_walk.rs
+                                // `raise_lisp_eval_depth_floor`) and the
+                                // overflow's error data is allocated, so both
+                                // run under a ticket, requested with the cursor
+                                // PUBLISHED so the request's roots hold every
+                                // operand of every frame installed since the
+                                // last publication.
+                                // The prepared callee stays live across the
+                                // ticket; both ends carry it.
+                                let callee_held = [call.callee().value()];
+                                if OWNER {
+                                    #[cfg(test)]
+                                    owner_arm_tickets_for_test::DEPTH
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    publish_phase!();
+                                    self.owner_ticket_begin(&callee_held[..]);
+                                    rejoin_phase_raw!();
+                                }
+                                match self.check_live_bytecode_call_depth() {
+                                    Err(overflow) => {
+                                        // The rejected call dispatches its
+                                        // signal, which can run Lisp: publish
+                                        // the still-active caller's position
+                                        // first.
+                                        release_bytecode_frame(self.ctx, bc_position);
+                                        let (flow, retired) = self
+                                            .finish_live_bytecode_depth_overflow(
+                                                RunLoopCursor {
+                                                    operands: cursor,
+                                                    phase,
+                                                },
+                                                overflow,
+                                            );
+                                        published = retired;
+                                        resume_flow!(flow);
+                                    }
+                                    Ok(()) => {
+                                        if OWNER {
+                                            publish_phase!();
+                                            match self.owner_ticket_end(&callee_held[..]) {
+                                                Ok(()) => {
+                                                    rejoin_phase_checked!();
+                                                }
+                                                Err(flow) => resume_flow!(flow),
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             let prepared = call.callee();
@@ -6320,8 +6868,20 @@ impl<'a> Vm<'a> {
                             else {
                                 // The reject signals: publish the still-active
                                 // caller's position before the signal can run
-                                // Lisp.
+                                // Lisp. Owner mode: the signal's data is
+                                // allocated, so the ticket comes first.
                                 release_bytecode_frame(self.ctx, bc_position);
+                                if OWNER {
+                                    // Publish first: the ticket's roots come
+                                    // from `bc_buf`, whose length is the last
+                                    // publication's until now.
+                                    #[cfg(test)]
+                                    owner_arm_tickets_for_test::BUDGET
+                                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    publish_phase!();
+                                    self.owner_ticket_begin(&[callee_value][..]);
+                                    rejoin_phase_raw!();
+                                }
                                 let flow = self.reject_bytecode_frame_for_budget(backtrace);
                                 publish_phase!();
                                 resume_flow!(flow)
@@ -6366,6 +6926,99 @@ impl<'a> Vm<'a> {
                             vm_try!(self.with_bytecode_call_depth(|vm| {
                                 vm.call_function_debugged(func_val, args)
                             }))
+                        } else if OWNER {
+                            // Owner mode (INTERPRETER-r0 step 1): a subr with
+                            // a catalog arm runs published and without a
+                            // ticket (items 2 and 2b); everything else, and a
+                            // signal from an admitted arm, is the serial call
+                            // under a ticket.
+                            use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
+                            use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+                            let mut escape = owner_escape.unwrap_or(CallEscape::NotByteCode);
+                            let direct = match target {
+                                ResolvedStackCallTarget::Builtin { callee } => {
+                                    match self.owner_primitive_arm(callee, n) {
+                                        Ok(arm) => Some((callee, arm)),
+                                        Err(why) => {
+                                            escape = why;
+                                            None
+                                        }
+                                    }
+                                }
+                                _ => None,
+                            };
+                            let mut owner_value: Option<Value> = None;
+                            if let Some((callee, arm)) = direct {
+                                // GNU's `Ffuncall` counts a subr call in
+                                // `lisp_eval_depth` (eval.c:3196-3202): at the
+                                // limit the ticket path signals with GNU's
+                                // floor and backtrace.
+                                if self.ctx.depth >= self.ctx.max_depth {
+                                    escape = CallEscape::Depth;
+                                } else {
+                                    match arm {
+                                        PrimitiveArm::Fixnum(kernel) => {
+                                            // `None` is "not the fixnum case":
+                                            // nothing ran, the builtin decides
+                                            // under the ticket.
+                                            owner_value = kernel.run(&stk!()[args_start..]);
+                                        }
+                                        PrimitiveArm::Direct => {
+                                            // The UNDISPATCHED builtin call, as
+                                            // VmExec's `call_builtin_subr_on_context`:
+                                            // no backtrace frame, and a `Flow`
+                                            // is NOT dispatched here (dispatch
+                                            // reads `signal-hook-function`,
+                                            // `debug-on-signal`, the handlers:
+                                            // World, and can run Lisp); the
+                                            // call re-runs under a ticket and
+                                            // the serial `Bcall` dispatches it
+                                            // once, on GNU's path. Every
+                                            // admitted arm is pure or a
+                                            // single-object read (item 2), so
+                                            // nothing observes the first run.
+                                            self.ctx.depth += 1;
+                                            publish_phase!();
+                                            let outcome = callee.dispatch_parts().1.map(|function| {
+                                                /* SAFETY: bc_buf[args_start..args_start + n] is the staged span this call passes on. */
+                                                unsafe {
+                                                    Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                                                        self.ctx, function, args_start, n,
+                                                    )
+                                                }
+                                            });
+                                            self.ctx.depth -= 1;
+                                            rejoin_phase_checked!();
+                                            match outcome {
+                                                Some(Ok(value)) => owner_value = Some(value),
+                                                Some(Err(_flow)) => {
+                                                    escape = CallEscape::PrimitiveSignaled
+                                                }
+                                                None => escape = CallEscape::NotByteCode,
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            match owner_value {
+                                Some(value) => value,
+                                None => {
+                                    self.owner_note_call_escape(escape);
+                                    publish_phase!();
+                                    self.owner_ticket_begin(&[func_val][..]);
+                                    let outcome =
+                                        self.owner_serial_stack_call(func_val, args_start, n);
+                                    let outcome = self.owner_ticket_end(&outcome).and(outcome);
+                                    rejoin_phase_checked!();
+                                    match outcome {
+                                        Ok(value) => value,
+                                        Err(flow) => {
+                                            publish_phase!();
+                                            resume_flow!(flow)
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             publish_phase!();
                             if let Err(flow) = self.enter_published_bytecode_call_depth() {
@@ -6561,7 +7214,7 @@ impl<'a> Vm<'a> {
                                     pc_local = vm_try!(resolve_switch_target(func, pc_local, addr));
                                 }
                                 _ => {
-                                    vm_try!(Err(signal(
+                                    vm_try!(Err::<(), Flow>(signal(
                                         LispCondition::WrongTypeArgument,
                                         vec![Value::symbol("integerp"), target_val],
                                     )));
@@ -7198,9 +7851,12 @@ impl<'a> Vm<'a> {
                                 top.cons_car_unobserved()
                             };
                         } else if !top.is_nil() {
+                            // GNU `Bcar`/`Bcdr` signal with the argument still
+                            // TOP (`TOP = Fcar (TOP)`). Owner mode: it must
+                            // stay on the published stack so the ticket's
+                            // request roots it while the datum is built.
                             let val = *top;
-                            stk!().pop();
-                            vm_try!(Err(signal(
+                            vm_try!(Err::<(), Flow>(signal(
                                 LispCondition::WrongTypeArgument,
                                 vec![Value::symbol("listp"), val]
                             )));
@@ -7228,9 +7884,12 @@ impl<'a> Vm<'a> {
                                 top.cons_cdr_unobserved()
                             };
                         } else if !top.is_nil() {
+                            // GNU `Bcar`/`Bcdr` signal with the argument still
+                            // TOP (`TOP = Fcar (TOP)`). Owner mode: it must
+                            // stay on the published stack so the ticket's
+                            // request roots it while the datum is built.
                             let val = *top;
-                            stk!().pop();
-                            vm_try!(Err(signal(
+                            vm_try!(Err::<(), Flow>(signal(
                                 LispCondition::WrongTypeArgument,
                                 vec![Value::symbol("listp"), val]
                             )));
@@ -8100,8 +8759,9 @@ impl<'a> Vm<'a> {
                                 buf.set_slot_local_flag(slot, true);
                             }
                         }
-                        self.ctx
-                            .publish_runtime_binding_write_by_resolved_id(resolved, value);
+                        self.ctx.publish_buffer_local_binding_write_by_resolved_id(
+                            buf_id, resolved, value,
+                        );
                         return Ok(());
                     }
                 }
@@ -8156,8 +8816,19 @@ impl<'a> Vm<'a> {
             if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
                 buf.replace_local_var_alist(new_alist);
             }
-            self.ctx
-                .publish_runtime_binding_write_by_resolved_id(resolved, value);
+            if self
+                .ctx
+                .obarray
+                .get_by_id(resolved)
+                .and_then(|sym| sym.blv_cache_hit(buf_id))
+                .is_some_and(|hit| hit.found())
+            {
+                self.ctx
+                    .publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, value);
+            } else {
+                self.ctx
+                    .publish_runtime_binding_write_by_resolved_id(resolved, value);
+            }
             return Ok(());
         }
 
@@ -11860,3 +12531,14 @@ mod cons_tagged_displacement_tests;
 mod kmacro_runtime_fixture;
 #[cfg(feature = "test-support")]
 pub(crate) use kmacro_runtime_fixture::run_vm_kmacro_builtins_use_shared_runtime_state_fixture;
+
+/// How many times an owner-mode driver took the depth arm's and the budget
+/// arm's ticket in this process, so a row can prove its stimulus reached
+/// the owner arm (an admitted frame chain) rather than the serial path.
+#[cfg(test)]
+pub(crate) mod owner_arm_tickets_for_test {
+    use std::sync::atomic::AtomicU64;
+
+    pub(crate) static DEPTH: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static BUDGET: AtomicU64 = AtomicU64::new(0);
+}

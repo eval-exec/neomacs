@@ -105,7 +105,8 @@ impl TaggedHeap {
             | ChunkClass::Macro
             | ChunkClass::SymbolWithPos
             | ChunkClass::Marker
-            | ChunkClass::Bignum => false,
+            | ChunkClass::Bignum
+            | ChunkClass::BoolVector => false,
         }
     }
 }

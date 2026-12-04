@@ -685,6 +685,11 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     eval.record_defalias_function_history(result);
     match action {
         DefaliasAction::SetFunction { symbol, definition } => {
+            if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol)
+                && prev_fn != definition
+            {
+                eval.retire_nmjit_for_fn(prev_fn);
+            }
             eval.obarray_mut().set_symbol_function_id_for(
                 symbol,
                 definition,
@@ -696,7 +701,14 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
             symbol_value,
             definition,
         } => {
+            let sym_id = symbol_value.as_symbol_id(eval.symbol_mode());
+            let prev_fn = sym_id.and_then(|s| eval.obarray().symbol_function_id(s));
             eval.apply(hook, vec![symbol_value, definition])?;
+            if let (Some(s), Some(old)) = (sym_id, prev_fn)
+                && eval.obarray().symbol_function_id(s) != Some(old)
+            {
+                eval.retire_nmjit_for_fn(old);
+            }
         }
     }
     if let Some(symbol) = result.as_symbol_id(eval.symbol_mode()) {

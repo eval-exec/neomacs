@@ -62,7 +62,43 @@ fn classify_poll_target(
     }
 }
 
+/// The registry's phase word borrowed for the era (`Mutator::phase_poll_word`):
+/// one `Acquire` load per poll, decoded by [`Self::admissible`].
+#[derive(Clone, Copy, Debug)]
+pub struct PhasePollWord<'era>(&'era AtomicU64);
+
+impl<'era> PhasePollWord<'era> {
+    /// Whether the owner may keep running: exactly `Mutator::poll`'s
+    /// fast-path test.
+    #[inline(always)]
+    pub fn admissible(&self) -> bool {
+        super::super::admission::PhaseLine::admissible(self.0.load(Ordering::Acquire))
+    }
+
+    /// The word itself, for a poll site that keeps it beside other words.
+    #[inline(always)]
+    pub fn as_atomic(&self) -> &'era AtomicU64 {
+        self.0
+    }
+}
+
 impl<'era> Mutator<'era> {
+    /// The registry's phase word, for an owner that polls it inline between
+    /// its own instructions (the serial VM's owner mode, INTERPRETER-r0 §1
+    /// item 1): a borrow of the era registry's word for the era. An
+    /// inadmissible word is the slow path: [`Self::poll`] with the owner's
+    /// roots.
+    pub fn phase_poll_word(&self) -> PhasePollWord<'era> {
+        PhasePollWord(self.registry.phase.as_atomic())
+    }
+
+    /// Whether a word read from [`Self::phase_poll_word`] lets the owner
+    /// keep running: exactly [`Self::poll`]'s fast-path test.
+    #[inline(always)]
+    pub fn phase_word_admissible(word: u64) -> bool {
+        super::super::admission::PhaseLine::admissible(word)
+    }
+
     /// Acquire the real request, never a relaxed attention hint. No wait here.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -147,6 +183,13 @@ impl<'era> Mutator<'era> {
     /// [`Self::wait_request`] with a deadline. Expiry is `Busy`. A real stop
     /// still returns the epoch, and a panic poison still returns `Poisoned`.
     /// Production parking stays on the unbounded wait.
+    ///
+    /// The gate and this owner's entry are taken with `try_lock`. A
+    /// contended lock is not a refusal: the wait yields and retries it until
+    /// the deadline, as `poll_target_epoch` does (`PollTarget::RetryLock`).
+    /// A keeper takes both while it requests the stop this wait is for.
+    /// While the entry is contended the gate is released, so a holder of the
+    /// entry that needs the gate is never blocked by this wait.
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn wait_request_for(
@@ -155,10 +198,26 @@ impl<'era> Mutator<'era> {
     ) -> Result<NonZeroU64, RendezvousError> {
         self.check_thread()?;
         let _park = self.registry.park_ticket();
-        let mut gate = self.registry.lock()?;
         let deadline = std::time::Instant::now() + budget;
+        let lock_gate = || loop {
+            match self.registry.lock() {
+                Err(RegistrationError::Busy) if std::time::Instant::now() < deadline => {
+                    std::thread::yield_now();
+                }
+                acquired => break acquired,
+            }
+        };
+        let mut gate = lock_gate()?;
         loop {
-            let e = entry_state(&self.entry)?;
+            let e = match entry_state(&self.entry) {
+                Err(RendezvousError::Busy) if std::time::Instant::now() < deadline => {
+                    drop(gate);
+                    std::thread::yield_now();
+                    gate = lock_gate()?;
+                    continue;
+                }
+                state => state?,
+            };
             if !matches!(e.rendezvous.mode, Mode::Running | Mode::StartingStopped)
                 || (e.rendezvous.mode == Mode::StartingStopped
                     && self.thread == self.registry.keeper_thread

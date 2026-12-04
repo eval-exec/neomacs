@@ -438,15 +438,22 @@ fn a_quit_before_dispatch_is_held_for_a_request_that_defers_quit() {
     );
 }
 
-/// Only a quit is held: a closing session or ended owner still suppresses a
-/// request that defers quit, and an ordinary request is suppressed by a quit.
+/// Live-owner cancellations (`TargetQuit`, `TargetSignal`) are held for
+/// uncancellable requests (`defers_cancellation`), while lifecycle teardowns
+/// (`OwnerEnded`, `SessionClosing`) still suppress them, and ordinary
+/// cancellable requests are still suppressed by `TargetQuit` and `TargetSignal`.
 #[test]
-fn only_a_quit_is_held_and_only_for_a_request_that_defers_quit() {
-    use crate::host_effect::contracts::FrameHostRequest;
+fn cancellation_deferral_follows_request_and_reason_classification() {
+    use crate::host_effect::contracts::{FrameHostRequest, MainJobRequest, MainJobTestProbe};
     for (native, reason, held) in [
         (
             OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
             CancelReason::OwnerEnded,
+            false,
+        ),
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
+            CancelReason::SessionClosing,
             false,
         ),
         (
@@ -458,9 +465,41 @@ fn only_a_quit_is_held_and_only_for_a_request_that_defers_quit() {
             false,
         ),
         (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::Focus {
+                frame: 7,
+                no_activate: false,
+            }),
+            CancelReason::TargetSignal,
+            false,
+        ),
+        (
             OwnedNativeData::FrameHostRequest(FrameHostRequest::RetireAlpha { frame: 7 }),
             CancelReason::TargetQuit,
             true,
+        ),
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::RetireAlpha { frame: 7 }),
+            CancelReason::TargetSignal,
+            true,
+        ),
+        (
+            OwnedNativeData::FrameHostRequest(FrameHostRequest::Destroy { frame: 7 }),
+            CancelReason::TargetSignal,
+            true,
+        ),
+        (
+            OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(MainJobTestProbe::SetFlag {
+                tag: 1,
+            })),
+            CancelReason::TargetSignal,
+            true,
+        ),
+        (
+            OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(MainJobTestProbe::SetFlag {
+                tag: 1,
+            })),
+            CancelReason::SessionClosing,
+            false,
         ),
     ] {
         let (client, mut actor) = channel();
@@ -470,6 +509,14 @@ fn only_a_quit_is_held_and_only_for_a_request_that_defers_quit() {
             DispatchPoll::Ready(work) => {
                 assert!(held, "{reason:?} must suppress this request");
                 finish(&mut actor, work, returned());
+                let (_, settlement) = terminal(&mut actor, key(1));
+                assert_eq!(
+                    settlement,
+                    NativeSettlement::CompletedAfterCancellation {
+                        outcome: returned(),
+                        cancellation: reason,
+                    }
+                );
             }
             DispatchPoll::Idle => assert!(!held, "{reason:?} must be held for this request"),
         }

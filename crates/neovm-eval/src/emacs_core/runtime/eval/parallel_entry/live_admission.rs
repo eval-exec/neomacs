@@ -872,6 +872,16 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
 
         match open.control.open_era(world_handle, group_port) {
             Ok(()) => {
+                if let Some((waiter, _, _)) = open.control.era_between_commands_handles() {
+                    fn mirror_ring_waiter_to_async_attention(raised: bool) {
+                        if raised {
+                            neovm_value::quit::ASYNC_ATTENTION.raise_ring_waiter();
+                        } else {
+                            neovm_value::quit::ASYNC_ATTENTION.clear_ring_waiter();
+                        }
+                    }
+                    waiter.attach_attention_hook(mirror_ring_waiter_to_async_attention);
+                }
                 let next = LiveEraOpenGuard::new(
                     open,
                     EraOpened {
@@ -1109,6 +1119,7 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
         driver.enroll(req.owner_id, key, grants_tx);
         let publishing_owners = driver.publishing_owners_counter();
         let turn_stats = driver.turn_stats();
+        let nmjit_registry = Arc::clone(era.nmjit_registry());
         let thread_name = format!("neomacs-par-{}", req.owner_id);
         let exit_inbox = req.owner_inbox.clone();
         let spawn_result =
@@ -1124,6 +1135,7 @@ fn drain_pending_spawns<'scope, 'k, 'service, 'heap>(
                         req.world_handle,
                         req.registered,
                         turn_stats,
+                        nmjit_registry,
                     );
                 });
         match spawn_result {
@@ -1280,6 +1292,7 @@ fn take_owner_bootstrap_fault_for_test() -> OwnerBootstrapFault {
 /// retires directly through G5 Steps 1–6 via [`finish_live_turn_for_retire`]
 /// and [`complete_parallel_owner_retirement`].
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn run_parallel_opt_in_owner<'era>(
     home: SerialHome,
     permit: MutatorPermit<'era>,
@@ -1289,6 +1302,7 @@ fn run_parallel_opt_in_owner<'era>(
     world_handle: EraWorldHandle,
     registered: RegisteredParallelOwner,
     turn_stats: Option<Arc<TurnStats>>,
+    nmjit_registry: Arc<NmjitCodeRegistry>,
 ) {
     let mut owner = ParallelOwnerControl::from_registered(registered);
     let thread_key = owner.key();
@@ -1298,6 +1312,7 @@ fn run_parallel_opt_in_owner<'era>(
     let bootstrap_fault = take_owner_bootstrap_fault_for_test();
     let wake_inbox = inbox.clone();
     let mutator = activate_owner_permit(permit, home, &wake_inbox);
+    control.bind_parallel_poll_entry(thread_key, mutator.entry());
     let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners);
 
     // Acquire our first SerialSeat BEFORE touching World or constructing Context.
@@ -1407,6 +1422,7 @@ fn run_parallel_opt_in_owner<'era>(
                                 thread_key,
                                 &signal_hint,
                                 turn_stats.as_ref(),
+                                Some(&nmjit_registry),
                             )
                         })
                     })
@@ -1452,6 +1468,7 @@ fn run_parallel_opt_in_owner<'era>(
 /// turn is still active so zero unrooted `Value` crosses a turn boundary.
 /// Returns the [`CompletionExit`](crate::emacs_core::threads::CompletionExit)
 /// for [`finish_live_turn_for_retire`].
+#[allow(clippy::too_many_arguments)]
 fn run_opt_in_owner_lisp_body<A>(
     ev: &mut Context,
     frame: &super::serial_park::SerialRebindFrame<'_, '_, ChannelLend, ChannelPort<'_>, A>,
@@ -1459,6 +1476,7 @@ fn run_opt_in_owner_lisp_body<A>(
     key: ThreadKey,
     signal_hint: &SignalHint,
     turn_stats: Option<&Arc<TurnStats>>,
+    nmjit_registry: Option<&Arc<NmjitCodeRegistry>>,
 ) -> crate::emacs_core::threads::CompletionExit {
     let thread_id = key.id();
     let function =
@@ -1491,6 +1509,7 @@ fn run_opt_in_owner_lisp_body<A>(
         control,
         signal_hint,
         turn_stats,
+        nmjit_registry,
     );
     // Unwind any dynamic bindings introduced by `function` before recording
     // its outcome; `finish_live_turn_for_retire` independently asserts
@@ -1712,6 +1731,15 @@ impl Context {
             .acquire_initial_era_turn()
             .map_err(|_| LiveEraOpenError::InitialTurnFailed)?;
         let live_era = guard.commit(era_right, pending_spawns)?;
+        #[cfg(feature = "jit")]
+        {
+            self.cached_nmjit_era = Some(Box::new(super::super::NmjitMainEraCache {
+                registry: Arc::clone(&live_era.nmjit_registry),
+                ring_waiter: control.era_ring_waiter_handle(),
+                turn_stats: Arc::clone(&live_era.turn_stats),
+                active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
+            }));
+        }
 
         self.with_green_runtime(|runtime| {
             *runtime.live_era.borrow_mut() = Some(live_era);
@@ -1743,6 +1771,10 @@ impl Context {
             .as_ref()
             .and_then(|rt| rt.live_era.borrow_mut().take())
         else {
+            #[cfg(feature = "jit")]
+            {
+                self.cached_nmjit_era = None;
+            }
             self.reset_parallel_activation_on_teardown();
             return;
         };
@@ -1860,6 +1892,15 @@ impl Context {
         drop(era_world_handle);
 
         parked.resume_with_turn_right(self, solo_right);
+        // Drop cached `Arc` handles on `Context` AFTER `close_era` and
+        // `resume_with_turn_right` so any GC triggered during exit `SerialTurn`s
+        // while Main is parked still traces `active_native_anchors`, while still
+        // releasing the era's `NmjitCodeRegistry` and `RingWaiter` cleanly with
+        // 0 B retained on teardown (`N-b`).
+        #[cfg(feature = "jit")]
+        {
+            self.cached_nmjit_era = None;
+        }
         // Session-lifetime withdrawal contract (P2): `World::legacy_jit_withdrawn`
         // remains `true` after `teardown_live_parallel_era()` because
         // `live_era._withdrawn_legacy_jit` drops its one-way `ManuallyDrop`
@@ -1880,6 +1921,30 @@ impl Context {
                 .as_ref()
                 .map(|era| Arc::clone(&era.nmjit_registry))
         })
+    }
+
+    /// Open-era `RingWaiter` handle for Main's `nmjit` safepoint poll (`S1`),
+    /// carrying `RING_WAITER_BIT | CLOSING_BIT | QUIT_BIT`.
+    #[cfg(feature = "jit")]
+    pub(crate) fn live_era_ring_waiter(&self) -> Option<Arc<super::driver_core::RingWaiter>> {
+        self.with_green_runtime(|rt| {
+            rt.live_era.borrow().as_ref()?;
+            rt.control.era_ring_waiter_handle()
+        })
+    }
+
+    /// Increment `TurnStats::nmjit_dispatches` for the currently open live
+    /// parallel era (called when Main executes a compiled `nmjit` kernel under
+    /// `BatonWorldTurn`).
+    #[cfg(feature = "jit")]
+    pub(crate) fn record_live_era_nmjit_dispatch(&self) {
+        self.with_green_runtime(|rt| {
+            if let Some(era) = rt.live_era.borrow().as_ref() {
+                era.turn_stats
+                    .nmjit_dispatches
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
     }
 
     /// Snapshot of production keeper `EraGraceReceipt` reclamation counters

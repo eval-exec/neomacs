@@ -1346,6 +1346,9 @@ struct ControlState {
     // `ParallelParticipant` (`OwnerWake` + `SignalHint`) and never enter the
     // Baton `ReadyQueue`.
     participants: BTreeMap<ThreadKey, Participant<Wake>>,
+    /// Per-parallel-owner `MutatorEntry` handles whose `poll_word` receives
+    /// `POLL_SIGNAL_PENDING` and `POLL_CLOSING` (`JIT-MODERN-r1` Q4 / §9.2b).
+    parallel_poll_entries: BTreeMap<ThreadKey, Arc<neovm_value::tagged::gc::MutatorEntry>>,
     waits: WaitMap,
     ready: ReadyQueue,
     closing: bool,
@@ -1364,6 +1367,11 @@ struct ControlState {
     /// runs first while the requester is parked at its call's return.
     #[cfg(any(test, feature = "test-support"))]
     hold_next_served_requester: bool,
+    /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least this many
+    /// `MainJob` requests are concurrently queued in `Reserved`, then clear to
+    /// `0` so all queued jobs drain normally.
+    #[cfg(any(test, feature = "test-support"))]
+    defer_main_job_until_queued: usize,
     /// The request epoch (see `QuitRequest::observe`) whose pending presses
     /// were last offered to a runnable peer by an idle reader's
     /// [`Control::claim_quit_for_idle_reader`]. One offer per epoch: once the
@@ -1894,6 +1902,14 @@ impl Control {
         self.state().hold_next_served_requester = true;
     }
 
+    /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least
+    /// `min_queued` `MainJob` requests are concurrently queued in `Reserved`
+    /// (`0` disables).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
+        self.state().defer_main_job_until_queued = min_queued;
+    }
+
     #[cfg(test)]
     pub(crate) fn active_service_count_for_test(&self) -> usize {
         self.state().services.len()
@@ -1987,6 +2003,20 @@ impl Control {
                 phase: ServicePhase::Reserved,
             },
         );
+        #[cfg(any(test, feature = "test-support"))]
+        if kind == ServiceKind::MainJob && state.defer_main_job_until_queued > 0 {
+            let queued = state
+                .services
+                .values()
+                .filter(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.phase == ServicePhase::Reserved
+                })
+                .count();
+            if queued >= state.defer_main_job_until_queued {
+                state.defer_main_job_until_queued = 0;
+            }
+        }
         Ok(ReservedServiceSlice {
             key: registration.key(),
             requester: registration.owner(),
@@ -3698,13 +3728,45 @@ impl Control {
             .insert(ThreadKey::Main, OwnerLocation::Running);
     }
 
+    /// Whether `key` is currently tracked in `ServicePhase::Reserved` (queued,
+    /// not yet dispatched to main's executor).
+    pub(crate) fn is_service_reserved(&self, key: HostRequestKey) -> bool {
+        self.state()
+            .services
+            .get(&key)
+            .is_some_and(|metadata| metadata.phase == ServicePhase::Reserved)
+    }
+
+    /// After recording a `TargetSignal` cancellation on an already-dispatched
+    /// host request, wake main's native pump if the request is currently in a
+    /// pump-driven wait (`PendingNative` or pump `RealWait`), so
+    /// `MainNativePump::observe_controls` forwards cancellation to
+    /// `PendingNativeOperation::request_cancel`.
+    pub(crate) fn nudge_for_host_request_cancel(&self, key: HostRequestKey) {
+        let should_notify = {
+            let mut state = self.state();
+            let Some(metadata) = state.services.get(&key) else {
+                return;
+            };
+            match (metadata.kind, metadata.phase) {
+                (ServiceKind::NativeHost, ServicePhase::PendingNative | ServicePhase::RealWait) => {
+                    if !state.pending_acquires.contains(&NativeAcquire::Pump) {
+                        state.pending_acquires.push_back(NativeAcquire::Pump);
+                    }
+                    let _ = Self::coalesce_request_locked(&mut state);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if should_notify {
+            self.notify_select();
+        }
+    }
+
     /// Cancellation before dispatch must first commit a durable terminal
     /// result in the World registry. In-flight native service keeps its
     /// reserved return path until main has finished with the owned request.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
     pub(crate) fn cancel_before_service(
         &self,
         slice: ReservedServiceSlice,
@@ -3778,9 +3840,12 @@ impl Control {
             }
             CancelPlacement::OrdinaryCompletion => {}
         }
-        Self::check_invariants(&state);
         state.services.remove(&slice.key);
         state.pending_services.retain(|key| *key != slice.key);
+        Self::check_invariants(&state);
+        if matches!(placement, CancelPlacement::OrdinaryCompletion) && was_parked {
+            let _ = Self::coalesce_request_locked(&mut state);
+        }
         drop(state);
         self.notify_select();
         Ok(())
@@ -4010,6 +4075,29 @@ impl Control {
         (wake, hint)
     }
 
+    /// Bind a parallel owner's rendezvous [`MutatorEntry`] so `Control` mirrors
+    /// `POLL_SIGNAL_PENDING` and `POLL_CLOSING` into its per-owner `poll_word`
+    /// (`JIT-MODERN-r1` Q4 / §9.2b).
+    pub(crate) fn bind_parallel_poll_entry(
+        &self,
+        key: ThreadKey,
+        entry: Arc<neovm_value::tagged::gc::MutatorEntry>,
+    ) {
+        let mut state = self.state();
+        if state.closing {
+            entry.set_closing();
+        }
+        if state
+            .participants
+            .get(&key)
+            .and_then(Participant::as_parallel)
+            .is_some_and(|p| p.signal_hint.check_acquire())
+        {
+            entry.set_signal_pending();
+        }
+        state.parallel_poll_entries.insert(key, entry);
+    }
+
     /// Unregister an exited parallel owner after publishing `Wait::Exited`.
     pub(crate) fn unregister_parallel(&self, key: ThreadKey) {
         {
@@ -4026,6 +4114,7 @@ impl Control {
                 Self::wake_locked(&mut state, joiner);
             }
             Self::remove_key(&mut state, key);
+            state.parallel_poll_entries.remove(&key);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4064,6 +4153,7 @@ impl Control {
                 Self::wake_locked(&mut state, key);
             }
             Self::remove_key(&mut state, me);
+            state.parallel_poll_entries.remove(&me);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4078,30 +4168,37 @@ impl Control {
             .is_some_and(Participant::is_parallel)
     }
 
-    /// Set KEY's atomic `SignalHint` if KEY is a parallel owner (E5.3 D2).
+    /// Set KEY's atomic `SignalHint` and `MutatorEntry::POLL_SIGNAL_PENDING`
+    /// while holding `Control.state` lock so concurrent raise/clear cannot
+    /// reorder (E5.3 D2 / Slice 3.1 `T4`).
     pub(crate) fn raise_parallel_signal_hint(&self, key: ThreadKey) {
-        let hint = self
-            .state()
+        let state = self.state();
+        if let Some(parallel) = state
             .participants
             .get(&key)
             .and_then(Participant::as_parallel)
-            .map(|p| p.signal_hint.clone());
-        if let Some(hint) = hint {
-            hint.raise();
+        {
+            parallel.signal_hint.raise();
+        }
+        if let Some(entry) = state.parallel_poll_entries.get(&key) {
+            entry.set_signal_pending();
         }
     }
 
-    /// Clear KEY's atomic `SignalHint` after draining `ThreadManager`'s pending
-    /// error inside a serial turn (E5.3 D2).
+    /// Clear KEY's atomic `SignalHint` and `MutatorEntry::POLL_SIGNAL_PENDING`
+    /// while holding `Control.state` lock after draining `ThreadManager`'s
+    /// pending error inside a serial turn (E5.3 D2 / Slice 3.1 `T4`).
     pub(crate) fn clear_parallel_signal_hint(&self, key: ThreadKey) {
-        let hint = self
-            .state()
+        let state = self.state();
+        if let Some(parallel) = state
             .participants
             .get(&key)
             .and_then(Participant::as_parallel)
-            .map(|p| p.signal_hint.clone());
-        if let Some(hint) = hint {
-            hint.clear_release();
+        {
+            parallel.signal_hint.clear_release();
+        }
+        if let Some(entry) = state.parallel_poll_entries.get(&key) {
+            entry.clear_signal_pending();
         }
     }
 
@@ -4801,6 +4898,10 @@ impl Control {
     /// `pick_service` ordering (`Pump` before `Resume`); abort paths cancel
     /// any unfinished local call via `abort_pending_owner_resume` (N1).
     fn main_job_dispatch_eligible(state: &ControlState) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if state.defer_main_job_until_queued > 0 {
+            return false;
+        }
         !state.services.values().any(|metadata| match metadata.kind {
             ServiceKind::NativeHost => matches!(
                 metadata.phase,
@@ -5188,6 +5289,24 @@ impl Control {
             turn: GroupTurn::Idle,
         });
         Ok(())
+    }
+
+    /// Lock-free clone of the open era's `RingWaiter` handle for Main's `nmjit`
+    /// safepoint poll (`S1`), falling back to `self.state()` only after era reuse.
+    #[cfg(feature = "jit")]
+    pub(crate) fn era_ring_waiter_handle(&self) -> Option<Arc<RingWaiter>> {
+        if !self
+            .era_waiter_reused
+            .load(std::sync::atomic::Ordering::Acquire)
+            && let Some(waiter) = self.era_waiter_fast.get()
+        {
+            return Some(Arc::clone(waiter));
+        }
+        let state = self.state();
+        match &state.era {
+            EraState::EraOpen(era) => Some(Arc::clone(&era.waiter)),
+            EraState::SoloActive | EraState::SoloSurrendered => None,
+        }
     }
 
     /// Clone lock-free handles to the open era's `RingWaiter`, `idle_epoch`,
@@ -6723,6 +6842,12 @@ impl Control {
     pub fn close(&self) {
         let mut state = self.state();
         state.closing = true;
+        if let EraState::EraOpen(era) = &state.era {
+            era.waiter.set_closing();
+        }
+        for entry in state.parallel_poll_entries.values() {
+            entry.set_closing();
+        }
         let blocked: Vec<ThreadKey> = state
             .waits
             .iter()

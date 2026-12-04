@@ -54,7 +54,21 @@ fn bool_vector_zeroed_storage_owns_checked_initialized_words() {
         words.resize(count, u64::MAX);
         assert_eq!(words.as_ptr(), pointer, "fill must use owned capacity");
         let vector = BoolVectorObj::new(bits, words);
-        assert_eq!(vector.words().as_ptr(), pointer, "exact backing is adopted");
+        if bits <= BoolVectorObj::INLINE_BITS {
+            assert!(
+                vector.is_inline(),
+                "{bits}-bit bool-vector must live inline"
+            );
+            assert_eq!(vector.spill_bytes(), 0);
+        } else {
+            assert!(!vector.is_inline(), "{bits}-bit bool-vector must spill");
+            assert_eq!(
+                vector.words().as_ptr(),
+                pointer,
+                "exact spilled backing is adopted"
+            );
+            assert_eq!(vector.spill_bytes(), count * size_of::<u64>());
+        }
         assert!(
             vector.words()[..count - 1]
                 .iter()

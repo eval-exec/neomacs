@@ -873,6 +873,104 @@ fn make_terminal_frame_opens_and_owns_an_explicit_secondary_tty() {
     assert_eq!(&*lifecycle.borrow(), &["suspend", "resume", "delete"]);
 }
 
+/// GNU `init_sys_modes` (`src/sysdep.c:1112-1115`) sets `tty-erase-char` to
+/// `nil` and returns when `noninteractive` is truthy (even if a prior value was
+/// set), and `make_terminal_frame` (`src/frame.c:1602-1613`, `:1862`) seeds
+/// `menu-bar-lines` / `tab-bar-lines` from `menu-bar-mode` / `tab-bar-mode`
+/// and reserves them from `frame-height` on interactive root TTY frames.
+#[test]
+fn make_terminal_frame_new_tty_respects_noninteractive_erase_and_bar_modes() {
+    use crate::window::DisplayFrameExt as _;
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let scratch = eval.edit.buffers.create_buffer("*scratch*");
+    eval.edit.buffers.set_current(scratch);
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let lifecycle = Rc::new(RefCell::new(Vec::new()));
+    eval.set_tty_frame_host_factory(Box::new(RecordingTtyFrameHostFactory {
+        requests: Rc::clone(&requests),
+        lifecycle: Rc::clone(&lifecycle),
+    }));
+
+    // Noninteractive (--batch): GNU `startup.el:1607` sets `menu-bar-mode`
+    // to nil; opening a new TTY resets `tty-erase-char` to nil instead of
+    // publishing the host's VERASE byte (127), and seeds integer 0 for
+    // `menu-bar-lines` / `tab-bar-lines`.
+    eval.set_variable("noninteractive", Value::T);
+    eval.set_variable("menu-bar-mode", Value::NIL);
+    eval.set_variable("tab-bar-mode", Value::NIL);
+    eval.set_variable("tty-erase-char", Value::fixnum(99));
+    let params_batch = Value::list(vec![
+        Value::cons(Value::symbol("tty"), Value::string("/dev/pts/batch-1")),
+        Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
+    ]);
+    let batch_frame =
+        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params_batch])
+            .expect("noninteractive make-terminal-frame");
+    assert_eq!(
+        eval.obarray_view().symbol_value_copied("tty-erase-char"),
+        Some(Value::NIL),
+        "GNU init_sys_modes sets tty-erase-char to nil when noninteractive"
+    );
+    let batch_fid = crate::window::FrameId(batch_frame.as_frame_id().expect("batch frame id"));
+    let batch_rec = eval.frame_manager().get(batch_fid).expect("batch frame");
+    assert_eq!(
+        batch_rec.parameter("menu-bar-lines"),
+        Some(Value::fixnum(0))
+    );
+    assert_eq!(batch_rec.parameter("tab-bar-lines"), Some(Value::fixnum(0)));
+    assert_eq!(
+        crate::emacs_core::window_cmds::frame_realized_lines(batch_rec),
+        43,
+        "noninteractive 132x43 TTY with no bars must report frame-height 43"
+    );
+
+    // Interactive with menu-bar-mode + tab-bar-mode: opening a new TTY
+    // publishes the host's VERASE byte (127) and reserves 1 menu-bar row + 1
+    // tab-bar row from frame-height (43 - 2 = 41).
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.set_variable("menu-bar-mode", Value::T);
+    eval.set_variable("tab-bar-mode", Value::T);
+    let params_interactive = Value::list(vec![
+        Value::cons(
+            Value::symbol("tty"),
+            Value::string("/dev/pts/interactive-2"),
+        ),
+        Value::cons(Value::symbol("tty-type"), Value::string("xterm-256color")),
+    ]);
+    let interactive_frame =
+        crate::emacs_core::frame::builtin_make_terminal_frame(&mut eval, vec![params_interactive])
+            .expect("interactive make-terminal-frame");
+    assert_eq!(
+        eval.obarray_view().symbol_value_copied("tty-erase-char"),
+        Some(Value::fixnum(127))
+    );
+    let interactive_fid = crate::window::FrameId(
+        interactive_frame
+            .as_frame_id()
+            .expect("interactive frame id"),
+    );
+    let interactive_rec = eval
+        .frame_manager()
+        .get(interactive_fid)
+        .expect("interactive frame");
+    assert_eq!(
+        interactive_rec.parameter("menu-bar-lines"),
+        Some(Value::fixnum(1))
+    );
+    assert_eq!(
+        interactive_rec.parameter("tab-bar-lines"),
+        Some(Value::fixnum(1))
+    );
+    assert_eq!(
+        crate::emacs_core::window_cmds::frame_realized_lines(interactive_rec),
+        41,
+        "interactive 132x43 TTY with menu-bar + tab-bar must report frame-height 41"
+    );
+}
+
 fn open_explicit_tty(eval: &mut Context) -> Result<Value, neovm_value::error::Flow> {
     let params = Value::list(vec![
         Value::cons(Value::symbol("tty"), Value::string("/dev/pts/42")),

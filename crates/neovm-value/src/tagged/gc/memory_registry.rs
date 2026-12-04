@@ -624,6 +624,8 @@ impl TaggedHeap {
             self.marker_arena.layout_stats(|_| PayloadLayout::default()),
             self.bignum_arena
                 .layout_stats(|object| Self::bignum_payload_layout(&object.value)),
+            self.bool_vector_arena
+                .layout_stats(Self::bool_vector_payload_layout),
         ];
 
         let mapped_conses = self

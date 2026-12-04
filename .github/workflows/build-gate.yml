@@ -84,13 +84,15 @@ jobs:
         run: |
           cargo check --workspace --all-targets
 
-      # The harness spawn-architecture tripwire and the canonical-environment
-      # tests live in neomacs-test-env; no other job runs them, so an unpinned
-      # harness spawn could reach main. This leg already installs nextest.
+      # The harness spawn-architecture tripwire, canonical environment and
+      # shared GNU resolver contracts must run even without an installed
+      # oracle. These tests use fake executables and need no runtime Lisp.
+      # Neither crate's tests are included in the workspace archive.
+      # This leg already installs nextest.
       # Each later step is independent evidence while the workspace check is known-red on the neovm-eval lib-test target.
-      - name: Test harness spawn architecture
+      - name: Test harness spawn architecture and GNU resolver contracts
         if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
-        run: cargo nextest run --locked -p neomacs-test-env
+        run: cargo nextest run --locked -p neomacs-test-env -p neomacs-test-oracle
 
       - name: Test DirectWrite native font replay
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}

@@ -703,3 +703,97 @@ fn external_fcitx5_no_keys_after_trigger_is_nonfatal_only_on_the_signature() {
     assert!(neo.starts_with("ime-4e2d:"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Regression for #18171: `issue-458-ime.el` previously checked `stop` in a
+/// `:before` advice on `neomacs-focus-tick` (before `neomacs-focus-observe`),
+/// while `native-frame-focus.el` checked `stop` again AFTER
+/// `neomacs-focus-observe` wrote `state.json` and immediately called
+/// `(kill-emacs 0)`. Whenever the Rust harness observed `state.json` and wrote
+/// `stop` in that window, `frame-snapshot.json` existed while
+/// `frame-snapshot.txt` was `NotFound`.
+#[test]
+fn issue_458_ime_writes_both_snapshots_when_stop_arrives_during_observe() {
+    let root = neomacs_infra::workspace_root();
+    let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target/release/neomacs"));
+    assert!(
+        binary.is_file(),
+        "editor binary missing at {}; run `cargo xtask fresh-build --release` first",
+        binary.display()
+    );
+    struct DirGuard(PathBuf);
+    impl Drop for DirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = root.join(format!(
+        "target/neomacs-gui-tests/issue-458-stop-race-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let _dir_guard = DirGuard(dir.clone());
+    let json_path = dir.join("issue-458.frame-snapshot.json");
+    let txt_path = dir.join("issue-458.frame-snapshot.txt");
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-458-ime.el");
+
+    // Stub `neomacs--write-frame-snapshot` and `kill-emacs` so the batch test
+    // exercises the exact `issue-458-ime.el` + `native-frame-focus.el` stop
+    // path deterministically. The `:after` advice on `neomacs-focus-observe`
+    // writes `stop` immediately after `state.json` is published, reproducing
+    // the exact race window where the harness wakes on `state.json` and writes
+    // `stop` before `neomacs-focus-tick` reaches its own `stop` check.
+    let probe = format!(
+        r#"(progn
+             (defun neomacs--write-frame-snapshot (path _all fmt)
+               (with-temp-file path (insert (format "%S" fmt))))
+             (load {:?} nil t)
+             (dolist (name '("*focus-primary*" "*focus-secondary*"))
+               (with-current-buffer (get-buffer-create name)
+                 (erase-buffer)))
+             (advice-add 'neomacs-focus-observe :after
+                         (lambda ()
+                           (with-temp-file (expand-file-name "stop" neomacs-focus-directory)
+                             (insert "stop"))))
+             (let ((exit-code
+                    (cl-letf (((symbol-function 'kill-emacs)
+                               (lambda (&optional code) (throw 'test-killed code))))
+                      (catch 'test-killed
+                        (neomacs-focus-tick)
+                        'did-not-exit))))
+               (unless (equal exit-code 0)
+                 (error "expected neomacs-focus-tick to exit 0, got %S" exit-code))))"#,
+        fixture.display().to_string()
+    );
+
+    let output = Command::new(&binary)
+        .args([
+            "--batch",
+            "-Q",
+            "--eval",
+            "(require 'cl-lib)",
+            "--eval",
+            &probe,
+        ])
+        .env("NEOMACS_GUI_FOCUS_CONTROL", &dir)
+        .env("NEOMACS_GUI_FRAME_SNAPSHOT_JSON", &json_path)
+        .env("NEOMACS_GUI_FRAME_SNAPSHOT_TXT", &txt_path)
+        .output()
+        .expect("run batch stop-race probe");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "batch stop-race probe failed: status={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status
+    );
+    let json_text = fs::read_to_string(&json_path)
+        .unwrap_or_else(|err| panic!("GUI snapshot missing ({}): {err}", json_path.display()));
+    assert_eq!(json_text, "json");
+    let txt_text = fs::read_to_string(&txt_path)
+        .unwrap_or_else(|err| panic!("GUI text snapshot missing ({}): {err}", txt_path.display()));
+    assert_eq!(txt_text, "text");
+}

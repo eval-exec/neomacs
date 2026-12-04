@@ -2024,10 +2024,12 @@ impl Context {
                         .obarray
                         .store_plain_value_id(sym_id, old_value.as_plain());
                     debug_assert!(restored.is_ok(), "the cell left the plain arm unseen");
-                    self.sync_cached_runtime_binding_by_id(
-                        sym_id,
-                        old_value.get().unwrap_or(Value::NIL),
-                    );
+                    if self.runtime_binding_has_projection(sym_id) {
+                        self.publish_projected_binding_write(
+                            sym_id,
+                            old_value.get().unwrap_or(Value::NIL),
+                        );
+                    }
                 }
                 // A buffer-local binding whose buffer's BLV cache still holds
                 // it, and a buffer-local default: one cons store (P1.4 A4).
@@ -2694,6 +2696,272 @@ impl Context {
     /// The `match` over the dispatch plan is intentionally exhaustive: once
     /// a compiled tier exists it MUST be handled here, enforced by the
     /// compiler. Behind the `jit` feature; the default build is unchanged.
+    /// Slice 3.1: attempt to run an eligible looping bytecode function natively
+    /// via `nmjit` on Main under `NmjitExecutionWitness::BatonWorldTurn` when a
+    /// live parallel era is open (`legacy_jit_withdrawn() == true`).
+    ///
+    /// Returns `Some(Ok(val))` when the compiled kernel completed natively, or
+    /// `None` on ineligibility, pending quit/interrupt, or deopt (falling back
+    /// seamlessly to the Tier-0 bytecode interpreter).
+    /// Lock-free inline probe for Slice 3.1 `nmjit` on Main (`Item 3(a)`).
+    ///
+    /// Reads `self.cached_nmjit_era` directly by shared reference (ZERO
+    /// `RefCell::borrow`, ZERO `Arc::clone`, ZERO `Arc::drop`). Ineligible
+    /// callees return `None` in ONE `Acquire` load without staging arguments or
+    /// calling out of line.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn probe_nmjit_on_main(
+        &self,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+    ) -> Option<crate::emacs_core::jit::parallel::NmjitLoopDispatch> {
+        if !super::parallel_entry::owner_local::nmjit_enabled() {
+            return None;
+        }
+        let registry = &self.cached_nmjit_era.as_deref()?.registry;
+        registry
+            .lookup_or_compile_loop_fast_on_main(bc_data)
+            .ok()
+            .flatten()
+    }
+
+    /// Execute an already-probed Slice 3.1 `nmjit` dispatch handle on Main
+    /// under `NmjitExecutionWitness::BatonWorldTurn`.
+    ///
+    /// Polls the unified 64-bit `ASYNC_ATTENTION.main_poll_word_ptr()` (one
+    /// load covering `C-g` / triple-`C-g`, `ProfilerTick`, handled `OsSignal`,
+    /// `SIGTERM` -> `kill-emacs`, and open-era `RingWaiter` / closing), or a
+    /// static always-nonzero word while `throw-on-input` is bound
+    /// (`while-no-input`) so circular lists interrupt identically to GNU.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn run_nmjit_dispatch_on_main(
+        &mut self,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &[Value],
+        func_value: Value,
+    ) -> Option<EvalResult> {
+        use super::parallel_entry::driver_core::RingWaiter;
+        use crate::emacs_core::jit::parallel::{
+            NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
+            NmjitPollContext, NmjitPollStatus, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+        };
+        /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
+        /// `NmjitMainEraCache::active_native_anchors` for the duration of
+        /// `on_poll` so `Context::trace_roots` traces Main's compiled
+        /// `UserStackMap` roots on EVERY GC (both nested Lisp inside
+        /// `maybe_quit_slow` and keeper-driven GCs during `green_yield`; `F1`).
+        ///
+        /// Holds an owned `Arc` to the anchor vector and removes by exact
+        /// address on drop so out-of-order drops or era teardown inside
+        /// `on_poll` never pop an unrelated frame or touch a replaced cache
+        /// (`N-b`).
+        struct MainNativeAnchorRootGuard {
+            anchors: Option<std::sync::Arc<std::sync::Mutex<Vec<usize>>>>,
+            anchor_addr: usize,
+        }
+        impl MainNativeAnchorRootGuard {
+            /// # Safety
+            ///
+            /// `anchor` must stay pinned on Main's stack until the returned
+            /// guard drops.
+            #[inline]
+            unsafe fn push(
+                anchors: &std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+                anchor: *const NativeFrameAnchor,
+            ) -> Self {
+                if anchor.is_null() {
+                    return Self {
+                        anchors: None,
+                        anchor_addr: 0,
+                    };
+                }
+                let anchor_addr = anchor as usize;
+                anchors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(anchor_addr);
+                Self {
+                    anchors: Some(std::sync::Arc::clone(anchors)),
+                    anchor_addr,
+                }
+            }
+        }
+        impl Drop for MainNativeAnchorRootGuard {
+            fn drop(&mut self) {
+                if let Some(anchors) = self.anchors.take() {
+                    let mut list = anchors.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(pos) = list.iter().rposition(|&addr| addr == self.anchor_addr) {
+                        list.remove(pos);
+                    }
+                }
+            }
+        }
+        // Static always-nonzero poll word used only while `throw-on-input` is
+        // bound (`while-no-input`) so compiled loop safepoints invoke
+        // `ctx.maybe_quit()` -> `poll_pending_input_for_throw_on_input()` at
+        // the interpreter's 256-iteration cadence (`N4`).
+        static ALWAYS_POLL_ONE: u64 = 1;
+
+        // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
+        let (registry, waiter, turn_stats, active_native_anchors) = {
+            let era_cache = self.cached_nmjit_era.as_deref()?;
+            (
+                std::sync::Arc::clone(&era_cache.registry),
+                era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
+                std::sync::Arc::clone(&era_cache.turn_stats),
+                std::sync::Arc::clone(&era_cache.active_native_anchors),
+            )
+        };
+        if !self.maybe_quit_hot_ok()
+            && let Err(flow) = self.maybe_quit()
+        {
+            return Some(Err(flow));
+        }
+        let _witness = NmjitExecutionWitness::BatonWorldTurn;
+        let poll_word_ptr = if self.throw_on_input_bound() {
+            std::ptr::from_ref(&ALWAYS_POLL_ONE)
+        } else {
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+        };
+        let world_bases = WorldBases::new(
+            self.obarray.function_epoch_word_ptr(),
+            itu_invalidation_seq(),
+        );
+        let mut deopt_out = NmjitDeoptOut::empty();
+        let depth_limit = u32::try_from(self.lisp_eval_depth_room()).unwrap_or(u32::MAX);
+        let mut rt = OwnerRuntimeV2::new(
+            poll_word_ptr,
+            &world_bases,
+            &registry,
+            &mut deopt_out,
+            depth_limit,
+        );
+        rt.native_depth = 1;
+
+        // Root `func_value` and `args` in `Context::bc_buf` for the duration of
+        // the native call so any GC triggered during `on_poll` keeps caller
+        // operands alive.
+        let saved_bc_buf = self.bc_buf.len();
+        self.bc_buf.push(func_value);
+        self.bc_buf.extend_from_slice(args);
+
+        let registry_ref = &*registry;
+        let waiter_ref = waiter.as_deref();
+        let turn_stats_ref = &*turn_stats;
+        let active_native_anchors_ref = &active_native_anchors;
+        let ctx_ptr: *mut Context = std::ptr::from_mut(self);
+        let mut poll_flow: Option<Flow> = None;
+        let mut local_poll_hits: u64 = 0;
+        let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
+            local_poll_hits = local_poll_hits.saturating_add(1);
+            turn_stats_ref
+                .nmjit_poll_hits
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // Unified live-code + root accounting (`F1`): pin Main's active
+            // `NativeFrameAnchor` chain in BOTH `NmjitCodeRegistry::pinned_anchors`
+            // (re-scanned by `reclaim_with_grace` on EVERY keeper stop) AND
+            // `NmjitMainEraCache::active_native_anchors` (traced by
+            // `Context::trace_roots` via `push_native_roots` on EVERY GC) BEFORE
+            // any Lisp hook in `maybe_quit()` or any `green_yield()` park!
+            let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was linked by `nmjit_poll_slow_rust` on Main and
+            // remains pinned on the stack until after `on_poll` returns (before
+            // `NativeAnchorScope::drop` unlinks it).
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                return NmjitPollStatus::Deopt;
+            };
+            // SAFETY: `anchor` remains pinned until after `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
+
+            // SAFETY: `on_poll` executes synchronously on Main while
+            // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no
+            // other reference to `Context` exists during the native call.
+            let ctx = unsafe { &mut *ctx_ptr };
+            // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
+            //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
+            //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
+            //    on `Ok(())` (e.g., profiler sample tick or inhibited C-g).
+            if let Err(flow) = ctx.maybe_quit() {
+                poll_flow = Some(flow);
+                return NmjitPollStatus::Deopt;
+            }
+            // If `maybe_quit_slow -> drain_pending_os_signals` (e.g. `SIGUSR1`
+            // with `debug-on-event = 'sigusr1`) cleared `ASYNC_ATTENTION::OsSignal`
+            // and armed `ctx.quit_flag = t` (in `ctx.attention`), consume that
+            // newly armed quit immediately instead of resuming with
+            // `ASYNC_ATTENTION == 0` (`F3`).
+            if !ctx.maybe_quit_hot_ok()
+                && let Err(flow) = ctx.maybe_quit()
+            {
+                poll_flow = Some(flow);
+                return NmjitPollStatus::Deopt;
+            }
+            if let Some(w) = waiter_ref {
+                let bits = w.load_bits();
+                if bits & RingWaiter::CLOSING_BIT != 0 {
+                    return NmjitPollStatus::Deopt;
+                }
+                if bits & RingWaiter::RING_WAITER_BIT != 0 {
+                    // Yield Main's Baton turn promptly so waiting parallel
+                    // owners / keeper collections never stall behind Main's
+                    // compiled loop (`S1`). `_code_pin` and `_root_pin` keep
+                    // Main's compiled code and native `UserStackMap` roots live
+                    // across ALL stops while Main is parked (`F1`).
+                    if let Err(flow) = ctx.green_yield() {
+                        poll_flow = Some(flow);
+                        return NmjitPollStatus::Deopt;
+                    }
+                }
+            }
+            NmjitPollStatus::Continue
+        };
+        let mut poll_ctx = NmjitPollContext {
+            on_poll: &mut on_poll,
+            last_error: None,
+        };
+        rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
+
+        let mut result = Value::NIL;
+        // SAFETY: `dispatch` came from `registry` in the live open era, Main
+        // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
+        // stay pinned for the entire call, and `func_value`/`args` are rooted
+        // in `bc_buf`.
+        let exit = unsafe {
+            registry.run_loop_dispatch(
+                dispatch,
+                &mut rt,
+                func_value,
+                bc_data.constants().as_slice(),
+                args,
+                &mut result,
+            )
+        };
+        rt.poll_ctx = std::ptr::null_mut();
+        drop(poll_ctx);
+        drop(on_poll);
+        self.bc_buf.truncate(saved_bc_buf);
+
+        if matches!(exit, Ok(NmjitLoopExit::Returned)) || local_poll_hits > 0 {
+            turn_stats
+                .nmjit_dispatches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(flow) = poll_flow {
+            return Some(Err(flow));
+        }
+        match exit {
+            Ok(NmjitLoopExit::Returned) => Some(Ok(result)),
+            // Side-effect-free before every deopt point (`N3` — asserted by
+            // `NmjitLoopPlan::is_pure_before_deopt` in `CompiledLoopCode::compile`):
+            // returning `None` cleanly re-runs the call from bytecode pc 0.
+            Ok(NmjitLoopExit::Deopt | NmjitLoopExit::Error) | Err(_) => None,
+        }
+    }
+
     #[inline(never)]
     #[doc(hidden)]
     pub fn execute_bytecode_call(
@@ -2705,6 +2973,12 @@ impl Context {
         #[cfg(feature = "jit")]
         {
             if self.legacy_jit_withdrawn() {
+                if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
+                    && let Some(res) =
+                        self.run_nmjit_dispatch_on_main(dispatch, bc_data, &args, func_value)
+                {
+                    return res;
+                }
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 return vm.execute_with_func_value(bc_data, args, func_value);
             }
@@ -2810,6 +3084,12 @@ impl Context {
         func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
+                && let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &args, func_value)
+            {
+                return res;
+            }
             let mut vm = super::super::bytecode::Vm::from_context(self);
             return vm.execute_with_func_value(bc_data, args, func_value);
         }
@@ -3210,6 +3490,12 @@ impl Context {
         func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
+                && let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &[arg0], func_value)
+            {
+                return res;
+            }
             let mut args = LispArgVec::new();
             args.push(arg0);
             let mut vm = super::super::bytecode::Vm::from_context(self);
@@ -3490,6 +3776,20 @@ impl Context {
         #[cfg(feature = "jit")]
         {
             if self.legacy_jit_withdrawn() {
+                if nargs <= 4
+                    && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
+                {
+                    let mut staged = [Value::NIL; 4];
+                    staged[..nargs].copy_from_slice(&self.bc_buf[args_start..args_start + nargs]);
+                    if let Some(res) = self.run_nmjit_dispatch_on_main(
+                        dispatch,
+                        bc_data,
+                        &staged[..nargs],
+                        func_value,
+                    ) {
+                        return BytecodeStackCallDispatch::Complete(res);
+                    }
+                }
                 return BytecodeStackCallDispatch::Interpret;
             }
             use crate::emacs_core::jit::{Plan, cache};

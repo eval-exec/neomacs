@@ -27,3 +27,11 @@ path = "tests/grace.rs"
 [[test]]
 name = "hof"
 path = "tests/hof.rs"
+
+[[test]]
+name = "nmjit_loop_slot"
+path = "tests/nmjit_loop_slot.rs"
+
+[[test]]
+name = "main_quit_poll_word"
+path = "tests/main_quit_poll_word.rs"

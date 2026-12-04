@@ -20,6 +20,7 @@ use crate::coords::layout_i64_char_pos_to_lisp_char_pos;
 use crate::display_face_ref::render_face_ref_id;
 use crate::display_item::BufferDisplayPropertyReplacementItem;
 use crate::display_row::face_state::DisplayRowActiveFaceState;
+use crate::display_row::geometry::DisplayRowFlagKind;
 use crate::display_row::overlay_string::OverlayStringRenderPositions;
 use crate::display_row::replacement::{
     DisplayPropertyReplacementStringRender, DisplayReplacementStringRowStop,
@@ -622,6 +623,21 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 .progress
                 .apply_row_position(outcome.end_position());
 
+            if self.params.wrap_mode == crate::types::LineWrapMode::Truncate
+                && outcome.was_right_clipped()
+            {
+                // Record the outgoing row before its explicit string newline
+                // finalizes it. The next render pass starts with no clip fact.
+                self.state
+                    .row_build
+                    .row_geometry
+                    .mark_current_row_flag_kind(
+                        self.state.row_build.row_flags,
+                        DisplayRowFlagKind::Truncated,
+                        self.loop_context.row_limit(),
+                    );
+            }
+
             match outcome.stop() {
                 DisplayReplacementStringRowStop::SourceExhausted => {
                     replacement_context.apply_completed_string(
@@ -692,8 +708,12 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
 
     fn render_pending_row_prelude<B: LayoutBufferView>(&mut self, buffer: &B) {
         if let Some(context) = self.row_prelude_context {
-            self.state
-                .render_row_prelude(context, self.params, self.active_face_state, buffer);
+            self.state.render_nested_row_prelude(
+                context,
+                self.params,
+                self.active_face_state,
+                buffer,
+            );
         }
     }
 

@@ -119,6 +119,9 @@ mod desktop_font_pins;
 #[path = "display_line_numbers.rs"]
 mod display_line_numbers;
 
+#[path = "display_var_let_cache_gui_oracle.rs"]
+mod display_var_let_cache_gui_oracle;
+
 #[path = "display_window_geometry.rs"]
 mod display_window_geometry;
 
@@ -285,6 +288,8 @@ mod org_line_spacing;
 #[path = "org_silent_selection.rs"]
 mod org_silent_selection;
 
+#[path = "line_pixel_height_hscroll_gui_oracle.rs"]
+mod line_pixel_height_hscroll_gui_oracle;
 #[path = "pixel_measurement.rs"]
 mod pixel_measurement;
 
@@ -305,6 +310,9 @@ mod real_gui_smoke;
 
 #[path = "resize_presentation.rs"]
 mod resize_presentation;
+
+#[path = "right_clipped_replacement_gui_oracle.rs"]
+mod right_clipped_replacement_gui_oracle;
 
 #[path = "scroll_bar_gui_oracle.rs"]
 mod scroll_bar_gui_oracle;

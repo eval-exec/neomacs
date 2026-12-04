@@ -406,6 +406,18 @@ pub(crate) fn receive_initial_seat<P: KeeperPort, A>(
     receive(home, grant, guard, port, activate)
 }
 
+/// Drop a shared-World `OwnerSerialState` (or refused `Context`) strictly
+/// while holding the exclusive serial ticket witness `&LocalSerialOwner`.
+/// Authorizes `DetachedOwner`'s `SharedOwnerDropGuard` for the duration of the
+/// drop, matching [`clear_thread_observations_under_ticket`]: because
+/// `give_back` consumes `LocalSerialOwner`, a drop written after `give_back`
+/// does not compile.
+#[cold]
+#[inline(never)]
+pub(crate) fn drop_under_ticket<T>(_held: &LocalSerialOwner, dying: T) {
+    super::serial_detach::with_authorized_shared_owner_drop(|| drop(dying));
+}
+
 /// Drop this OS thread's clone of the World's observations while the ticket
 /// is still held. `local` is the witness: `give_back` consumes it, so a
 /// clear written after the give-back does not compile. The clone's `Rc`
@@ -436,10 +448,86 @@ pub(crate) fn give_back_initial_seat_releasing<P: KeeperPort, T>(
     port: &mut P,
     dying: T,
 ) {
-    drop(dying);
+    drop_under_ticket(&local, dying);
     clear_thread_observations_under_ticket(&local);
     give_back(seat, local, port, CarriedRoots::ContextRetired);
     guard.disarm();
+}
+
+/// Held final serial ticket returned by [`LiveSerial::finish_for_release_for_test`]
+/// once the live turn has detached and released its borrow on `OwnerSerialState`.
+/// Consumed by [`Self::give_back_releasing`], which moves the dying
+/// `OwnerSerialState` in, drops it and clears TLS observations under `&local`,
+/// and returns the ticket — giving test harnesses the same typed releasing
+/// give-back production enforces.
+#[cfg(test)]
+#[must_use = "a held release ticket must be returned via `give_back_releasing`"]
+pub(crate) struct HeldReleaseTicket<G: LendGuard> {
+    seat: SerialDestination,
+    local: LocalSerialOwner,
+    guard: G,
+}
+
+#[cfg(test)]
+impl<G: LendGuard> HeldReleaseTicket<G> {
+    /// Drop `dying` (`OwnerSerialState<Context, LocalSerialOwner>`), clear this
+    /// OS thread's `ObservationWorld` clone under `&local`, and return the
+    /// serial ticket.
+    pub(crate) fn give_back_releasing<P: KeeperPort<LendGuard = G>, T>(
+        self,
+        port: &mut P,
+        dying: T,
+    ) {
+        give_back_initial_seat_releasing(self.seat, self.local, self.guard, port, dying);
+    }
+}
+
+/// Retire a dormant shared-World `OwnerSerialState` in a test harness by
+/// requesting a final serial ticket on `port`, dropping `state` and clearing
+/// TLS observations strictly under `&local`, and returning the ticket.
+///
+/// Retries transient `PortRefusal::Retry` up to `budget`. Returns
+/// `Err((state, refusal))` if the era is already poisoned or the port refuses
+/// to grant (so callers handling poison/panic rows can fall back explicitly
+/// after the era drains).
+#[cfg(test)]
+pub(crate) fn retire_dormant_state_under_ticket_for_test<P: KeeperPort, A>(
+    state: OwnerSerialState<super::super::Context, LocalSerialOwner>,
+    home: SerialHome,
+    port: &mut P,
+    budget: std::time::Duration,
+    activate: impl FnOnce(&mut LocalSerialOwner) -> Result<(), A>,
+) -> Result<
+    (),
+    (
+        OwnerSerialState<super::super::Context, LocalSerialOwner>,
+        TurnStartRefusal<std::convert::Infallible, A>,
+    ),
+> {
+    let start = std::time::Instant::now();
+    let grant = loop {
+        match port.request_turn() {
+            Ok(grant) => break grant,
+            Err(PortRefusal::Retry) if start.elapsed() < budget => {
+                std::thread::yield_now();
+            }
+            Err(refusal) => return Err((state, TurnStartRefusal::Port(refusal))),
+        }
+    };
+    let (seat, local, guard) = match receive_initial_seat(home, grant, port, activate) {
+        Ok(parts) => parts,
+        Err(refusal) => return Err((state, refusal)),
+    };
+    give_back_initial_seat_releasing(seat, local, guard, port, state);
+    Ok(())
+}
+
+/// Explicit opt-out for single-threaded shared-World unit tests (no concurrent
+/// era owners) or post-drain poisoned-era teardown where no serial ticket can
+/// be requested. Mirrors `clear_current_thread_observations_without_ticket`.
+#[cfg(test)]
+pub(crate) fn drop_shared_owner_state_without_ticket_for_test<T>(dying: T) {
+    super::serial_detach::with_authorized_shared_owner_drop(|| drop(dying));
 }
 
 impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
@@ -476,6 +564,29 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
     /// Lend the owner's Context to BODY (E5.1 `with_world`).
     pub(crate) fn with_world<R>(&mut self, body: impl for<'g> FnOnce(&'g mut C) -> R) -> R {
         self.turn.with_world(body)
+    }
+
+    /// Detach this live turn (releasing the borrow on `OwnerSerialState`)
+    /// while retaining the active serial ticket so the caller can move
+    /// `OwnerSerialState` into [`HeldReleaseTicket::give_back_releasing`] and
+    /// drop it + clear TLS observations strictly under the ticket.
+    #[cfg(test)]
+    pub(crate) fn finish_for_release_for_test(
+        self,
+    ) -> Result<HeldReleaseTicket<G>, (Self, C::Refusal)> {
+        let LiveSerial { turn, active, home } = self;
+        let (seat, guard) = active.expect("live serial turn holds active seat and guard");
+        match turn.end() {
+            Ok(local) => Ok(HeldReleaseTicket { seat, local, guard }),
+            Err((turn, refusal)) => Err((
+                LiveSerial {
+                    turn,
+                    active: Some((seat, guard)),
+                    home,
+                },
+                refusal,
+            )),
+        }
     }
 
     /// End the turn: the host leaves the thread and the ticket goes back.
@@ -716,7 +827,8 @@ where
             };
             if let Err(refusal) = state
                 .ops
-                .detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))
+                .detach_owner_for_collect(ev, epoch)
+                .map(|_snapshot| ())
             {
                 self.put_state(state);
                 return Err(SerialCollectError::Detach(refusal));

@@ -238,3 +238,41 @@ fn tty_cursor_motion_reuses_rows_without_evaluating_their_when_forms() {
         expect_test::expect![[r#""OK (0 15)" drawn-after-mark []"#]],
     );
 }
+
+/// GNU `init_tty` (`src/term.c:4928`) calls `init_sys_modes`, which sets
+/// `Vtty_erase_char = Qnil` and returns immediately when `noninteractive` is
+/// set (`src/sysdep.c:1112-1115`), clearing any prior value rather than
+/// publishing the PTY's `VERASE` byte. Opening a second frame on the same
+/// already-open terminal returns early from `get_named_terminal`
+/// (`src/term.c:4416-4418`) without re-running `init_sys_modes`. In addition,
+/// `make_terminal_frame` (`src/frame.c:1602-1607`) seeds integer
+/// `menu-bar-lines` and `tab-bar-lines` (both `0` in `--batch -Q`).
+#[test]
+fn tty_erase_char_is_nil_in_noninteractive_make_terminal_frame() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let terminal = TestTerminal::with_size(24, 80);
+    let form = r##"(progn
+  (setq tty-erase-char 99)
+  (let* ((f1 (make-terminal-frame
+              (list (cons 'tty (getenv "TERMINAL_OUTPUT_TEST_TTY"))
+                    '(tty-type . "xterm-256color"))))
+         (after-new tty-erase-char))
+    (setq tty-erase-char 77)
+    (let ((f2 (make-terminal-frame
+               (list (cons 'tty (getenv "TERMINAL_OUTPUT_TEST_TTY"))
+                     '(tty-type . "xterm-256color")))))
+      (list noninteractive
+            after-new
+            tty-erase-char
+            (frame-height f1)
+            (frame-width f1)
+            (frame-parameter f1 'menu-bar-lines)
+            (frame-parameter f1 'tab-bar-lines)
+            (eq (frame-terminal f1) (frame-terminal f2))))))"##;
+    common::assert_oracle_parity_with_env_expect(
+        form,
+        &[("TERMINAL_OUTPUT_TEST_TTY", &terminal.name)],
+        expect_test::expect![[r#""OK (t nil 77 24 80 0 0 t)""#]],
+    );
+    terminal.finish();
+}

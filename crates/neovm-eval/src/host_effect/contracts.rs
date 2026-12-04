@@ -365,8 +365,8 @@ pub enum FrameHostRequest {
 }
 
 impl FrameHostRequest {
-    /// See [`OwnedNativeData::defers_quit`].
-    pub fn defers_quit(&self) -> bool {
+    /// See [`OwnedNativeData::defers_cancellation`].
+    pub fn defers_cancellation(&self) -> bool {
         matches!(
             self,
             Self::RetireAlpha { .. }
@@ -872,9 +872,10 @@ pub enum XwidgetHostRequest {
 
 impl XwidgetHostRequest {
     /// GNU `Fkill_xwidget` runs `block_input (); kill_xwidget (xw); unblock_input ();`
-    /// with no `QUIT` (`src/xwidget.c:3714-3731`). Deferring quit ensures the native
-    /// webview release runs once instead of leaking on a concurrent quit.
-    pub fn defers_quit(&self) -> bool {
+    /// with no `QUIT` (`src/xwidget.c:3714-3731`). Deferring cancellation ensures
+    /// the native webview release runs once instead of leaking on a concurrent
+    /// quit or `thread-signal`.
+    pub fn defers_cancellation(&self) -> bool {
         matches!(self, Self::DestroyWebkit { .. })
     }
 }
@@ -895,10 +896,40 @@ pub enum XwidgetHostReply {
 /// and has one fixed main-side executor function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainJobRequest {
+    /// S3b.3 case 3c: open a new TTY terminal host on main with its restored
+    /// Context, allocate a fresh monotonic terminal ID, install the terminal
+    /// into the World-carried terminal manager, and run any deferred batch
+    /// redisplay installer.
+    OpenTty {
+        frame_id: u64,
+        device: String,
+        terminal_type: String,
+    },
     /// Test-only job for S3b.3 mechanism rows (4-8); never compiled into
     /// production binaries.
     #[cfg(any(test, feature = "test-support"))]
     TestProbe(MainJobTestProbe),
+}
+
+/// Outcome of [`MainJobRequest::OpenTty`] on main's restored Context.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenTtyMainJobOutcome {
+    /// Opened and installed a new TTY host on `terminal_id` (allocated
+    /// monotonically on main inside the job, matching GNU `create_terminal`).
+    ///
+    /// Carries `erase_char` back so the requesting thread publishes
+    /// `tty-erase-char` in its own dynamic binding environment (F9: never
+    /// mutates main's active `let` bindings while serving a worker's job).
+    Opened {
+        terminal_id: u64,
+        columns: u32,
+        rows: u32,
+        erase_char: u8,
+    },
+    /// Main's terminal manager already had an active termcap terminal for
+    /// `device` (GNU `get_named_terminal`); caller should discard its unused
+    /// draft frame and create a frame on `terminal_id` instead.
+    ExistingTerminal { terminal_id: u64 },
 }
 
 /// Test-only probe requests for S3b.3 Step 1 mechanism verification.
@@ -932,11 +963,16 @@ pub enum MainJobTestProbe {
     /// Pin main's `ReturnMainJob` re-park (`finish_retained_parked_roots`) so
     /// `green_park_impl` hits `abort_main_job_repark!` cleanly (F6 / N1).
     FailRepark,
+    /// While executing on main (`ServicePhase::Serving`), call
+    /// `(thread-signal neovm--f8-target 'error '("during-serving"))` and then
+    /// complete normally with `FlagSet` (F8 in-flight `Serving` contract).
+    SignalTargetDuringServing { tag: u64 },
 }
 
 /// Closed reply to a [`MainJobRequest`] (S3b.3).
 #[derive(Debug, PartialEq, Eq)]
 pub enum MainJobReply {
+    OpenTty(Result<OpenTtyMainJobOutcome, String>),
     #[cfg(any(test, feature = "test-support"))]
     TestProbe(MainJobTestReply),
 }
@@ -1030,16 +1066,21 @@ pub enum OwnedNativeData {
 }
 
 impl OwnedNativeData {
-    /// Whether this request runs with quit deferred: a quit that arrives
-    /// before it is served does not suppress it, and the requester delivers
-    /// the quit after the reply. GNU runs these native calls with no QUIT
-    /// (delete_frame's native release and focus-redirect sync, frame.c;
-    /// kill-xwidget's native release, xwidget.c). Every `MainJobRequest`
-    /// (S3b.3 §2.4) also defers quit so neither a half-opened tty nor a
+    /// Whether this request is uncancellable for live-owner Lisp cancellations
+    /// (`CancelReason::TargetQuit` and `CancelReason::TargetSignal`): a quit or
+    /// `thread-signal` that arrives before it is served does not suppress it;
+    /// the native / main-Context work runs exactly once, settles
+    /// `CompletedAfterCancellation { outcome, cancellation }`, and the
+    /// requester delivers the quit or signal afterward.
+    ///
+    /// GNU runs these native releases with no `QUIT` and under the global lock
+    /// (`delete_frame`'s native release and focus-redirect sync in `frame.c`;
+    /// `kill-xwidget`'s native release in `xwidget.c`). Every `MainJobRequest`
+    /// (S3b.3 §2.4) also defers cancellation so neither a half-opened tty nor a
     /// half-initialized terminal is ever left behind.
-    pub fn defers_quit(&self) -> bool {
-        matches!(self, Self::FrameHostRequest(request) if request.defers_quit())
-            || matches!(self, Self::XwidgetHostRequest(request) if request.defers_quit())
+    pub fn defers_cancellation(&self) -> bool {
+        matches!(self, Self::FrameHostRequest(request) if request.defers_cancellation())
+            || matches!(self, Self::XwidgetHostRequest(request) if request.defers_cancellation())
             || matches!(self, Self::MainJobRequest(_))
     }
 

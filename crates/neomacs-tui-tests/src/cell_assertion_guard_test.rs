@@ -128,13 +128,22 @@ struct CellAssertionPin {
 /// After adding `after_string_motion_parity.rs::vertical_motion_across_after_strings_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1179, min_text_and_cells = 1004, text_and_face = 2, text_only = 173, blocked_chrome_divergence = 0`.
+/// After adding `jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu`
+/// (`EventOrProcessRouting`):
+/// `min_total = 1180, min_text_and_cells = 1004, text_and_face = 2, text_only = 174, blocked_chrome_divergence = 0`.
+/// After adding `tty_mode_strings.rs::s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1181, min_text_and_cells = 1004, text_and_face = 2, text_only = 175, blocked_chrome_divergence = 0`.
+/// After adding `tty_mode_strings.rs::secondary_tty_frame_height_and_bars_match_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1182, min_text_and_cells = 1004, text_and_face = 2, text_only = 176, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1179,
+        min_total: 1182,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 173,
+        text_only: 176,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -171,6 +180,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "active_mark_cg_deactivates_mark_once_and_matches_gnu",
         kind: NonCellAssertionKind::EventOrProcessRouting,
         reason: "paired GNU 31.1 quit-char keyboard-quit/recent-keys routing oracle",
+    },
+    NonCellAllowance {
+        file: "tests/cg_single_representation_oracle.rs",
+        test: "jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "paired GNU 31.1 quit-char interruption of a JIT-compiled tight loop on Main",
     },
     NonCellAllowance {
         file: "tests/cg_single_representation_oracle.rs",
@@ -1104,9 +1119,21 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     },
     NonCellAllowance {
         file: "tests/tty_mode_strings.rs",
+        test: "s3b3_worker_make_terminal_frame_opens_second_tty_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "worker-thread secondary TTY open, raw PTY write, and delete-terminal lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_mode_strings.rs",
         test: "secondary_tty_delete_terminal_and_exit_isolate_reset_strings_like_gnu",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "raw PTY tty-mode-reset/set-strings byte order, signals, and hooks",
+    },
+    NonCellAllowance {
+        file: "tests/tty_mode_strings.rs",
+        test: "secondary_tty_frame_height_and_bars_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 secondary TTY make-terminal-frame frame-height and menu/tab-bar-lines oracle",
     },
     NonCellAllowance {
         file: "tests/tty_mode_strings.rs",

@@ -80,6 +80,60 @@ pub(super) fn backtrack(buffer: &Buffer, start: LispCharPos1, count: usize) -> L
     buffer.emacs_byte_pos_to_lisp_char_pos(position)
 }
 
+/// Estimate the window's text column width for backward wrapped-line
+/// backtracking. This is only a starting-point heuristic; the canonical row
+/// walk below still establishes the exact visual row count.
+fn estimated_wrap_columns(eval: &Context, frame: FrameId, window: WindowId) -> Option<usize> {
+    let frame_ref = eval.frame_manager().get(frame)?;
+    let char_w = frame_ref.char_width.max(1.0);
+    let bounds = frame_ref.find_window(window)?.bounds();
+    let cols = (bounds.width / char_w).floor() as usize;
+    (cols >= 4).then_some(cols)
+}
+
+/// Backtrack through source lines until the estimated visual row count covers
+/// `target_rows`, returning `(start, source_lines_backed)`. When `wrap_cols` is
+/// `None` (truncated lines), every source line contributes 1 visual row.
+fn backtrack_with_wrap_estimate(
+    buffer: &Buffer,
+    start: LispCharPos1,
+    target_rows: usize,
+    wrap_cols: Option<usize>,
+) -> (LispCharPos1, usize) {
+    let begv = buffer.accessible_emacs_byte_region().start();
+    let origin_byte = buffer.lisp_pos_to_emacs_byte_pos(start);
+    let mut position = source_line_start(buffer, origin_byte);
+    let mut estimated_rows = match wrap_cols {
+        Some(cols) => origin_byte
+            .get()
+            .saturating_sub(position.get())
+            .checked_div(cols)
+            .unwrap_or(0)
+            .saturating_sub(1),
+        None => 0,
+    };
+    let mut lines_backed = 0usize;
+    while estimated_rows < target_rows && position > begv && lines_backed < target_rows {
+        let prev_end = position.saturating_sub_len(EmacsByteLen::new(1));
+        let prev_start = source_line_start(buffer, prev_end);
+        let line_rows = match wrap_cols {
+            Some(cols) => prev_end
+                .get()
+                .saturating_sub(prev_start.get())
+                .max(1)
+                .div_ceil(cols),
+            None => 1,
+        };
+        estimated_rows = estimated_rows.saturating_add(line_rows);
+        position = prev_start;
+        lines_backed += 1;
+    }
+    (
+        buffer.emacs_byte_pos_to_lisp_char_pos(position),
+        lines_backed,
+    )
+}
+
 fn failed(message: &str) -> Flow {
     signal(LispCondition::Error, vec![Value::string(message)])
 }
@@ -100,6 +154,28 @@ pub(super) fn query(
         window,
         buffer,
         WindowLayoutQueryScope::Rows { start, count },
+    )
+}
+
+pub(super) fn query_rows_until(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    start: LispCharPos1,
+    count: NonZeroUsize,
+    stop_after: LispCharPos1,
+) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+    query_scope(
+        eval,
+        frame,
+        window,
+        buffer,
+        WindowLayoutQueryScope::RowsUntil {
+            start,
+            count,
+            stop_after,
+        },
     )
 }
 
@@ -152,24 +228,65 @@ pub(super) fn resolve_with_snapshot(
     window: WindowId,
     request: MotionRequest,
 ) -> Result<Option<(MeasuredMotion, WindowDisplaySnapshot)>, Flow> {
+    resolve_with_snapshot_min_rows(eval, frame, window, request, None)
+}
+
+pub(super) fn resolve_with_snapshot_min_rows(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    request: MotionRequest,
+    min_rows: Option<NonZeroUsize>,
+) -> Result<Option<(MeasuredMotion, WindowDisplaySnapshot)>, Flow> {
+    let Some((_, initial_wrap)) = motion_parameters(eval, request) else {
+        return Ok(None);
+    };
+    let wrap_cols = (request.rows < 0 && !matches!(initial_wrap, LineWrap::Truncate))
+        .then(|| estimated_wrap_columns(eval, frame, window))
+        .flatten();
     let Some(buffer) = eval.edit.buffers.get(request.buffer) else {
         return Ok(None);
     };
-    let mut backtrack_lines = if request.rows < 0 {
-        request.rows.unsigned_abs().min(64) as usize
-    } else if request.rows == 0 {
-        1
+    let needed_backward = if request.rows < 0 {
+        request.rows.unsigned_abs() as usize
     } else {
         0
     };
-    let mut start = backtrack(buffer, request.origin, backtrack_lines);
-    // Start with the requested displacement plus boundary context. Wrapped
-    // source lines can require more rows; the measured result below, rather
-    // than a fixed 64-row minimum, decides when to expand.
-    let initial_rows = request.rows.unsigned_abs().saturating_add(2).clamp(4, 64) as usize;
+    let (mut start, mut backtrack_lines) = if request.rows < 0 {
+        backtrack_with_wrap_estimate(buffer, request.origin, needed_backward.min(64), wrap_cols)
+    } else if request.rows == 0 && min_rows.is_none() {
+        (backtrack(buffer, request.origin, 1), 1)
+    } else {
+        (backtrack(buffer, request.origin, 0), 0)
+    };
+    // For backward motion (`request.rows < 0`), `RowsUntil` stops the walk
+    // immediately after the row covering `request.origin`, so a generous safety
+    // cap avoids the 24 -> 48 doubling retry on moderately wrapped lines
+    // without laying out a single row past `origin`.
+    let initial_rows = if request.rows < 0 {
+        needed_backward
+            .saturating_mul(2)
+            .saturating_add(2)
+            .clamp(4, 128)
+    } else {
+        let base = request.rows.unsigned_abs().saturating_add(2).clamp(4, 64) as usize;
+        min_rows.map_or(base, |min| base.max(min.get()))
+    };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
     loop {
-        let Some(snapshot) = query(eval, frame, window, request.buffer, start, count)? else {
+        let Some(snapshot) = (if request.rows < 0 {
+            query_rows_until(
+                eval,
+                frame,
+                window,
+                request.buffer,
+                start,
+                count,
+                request.origin,
+            )?
+        } else {
+            query(eval, frame, window, request.buffer, start, count)?
+        }) else {
             return Ok(None);
         };
         let (accessible, wrap) = motion_parameters(eval, request)
@@ -199,16 +316,22 @@ pub(super) fn resolve_with_snapshot(
             )
             .is_some();
         if request.rows < 0
-            && snapshot_row_index_for_pos(&rows, request.origin).is_some()
+            && let Some(origin_idx) = snapshot_row_index_for_pos(&rows, request.origin)
             && start > accessible.start_lisp()
         {
-            backtrack_lines = backtrack_lines.saturating_mul(2).max(1);
+            let covered_rows = origin_idx.max(1);
+            let missing_rows = needed_backward.saturating_sub(origin_idx).max(1);
+            let extra_lines = missing_rows
+                .saturating_mul(backtrack_lines.max(1))
+                .div_ceil(covered_rows)
+                .clamp(1, 128);
             let buffer = eval
                 .edit
                 .buffers
                 .get(request.buffer)
                 .expect("validated source buffer");
-            start = backtrack(buffer, start, backtrack_lines);
+            start = backtrack(buffer, start, extra_lines);
+            backtrack_lines = backtrack_lines.saturating_add(extra_lines);
         } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
             && !incomplete_eob_tail
         {

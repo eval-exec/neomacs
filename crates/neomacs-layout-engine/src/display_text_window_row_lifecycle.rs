@@ -304,6 +304,7 @@ pub(crate) struct TextWindowTailFinalizeState<'a, 'emit> {
 
 pub(crate) struct TextWindowBodyInstallRequest<'a> {
     context: TextWindowBodyInstallRenderContext<'a>,
+    graphical_fringe_widths: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -891,7 +892,15 @@ impl<'a> TextWindowBodyInstallRenderContext<'a> {
 
 impl<'a> TextWindowBodyInstallRequest<'a> {
     pub(crate) fn new(context: TextWindowBodyInstallRenderContext<'a>) -> Self {
-        Self { context }
+        Self {
+            context,
+            graphical_fringe_widths: None,
+        }
+    }
+
+    pub(crate) fn with_graphical_fringe_widths(mut self, widths: Option<(f32, f32)>) -> Self {
+        self.graphical_fringe_widths = widths;
+        self
     }
 
     pub(crate) fn install_and_apply(
@@ -909,7 +918,11 @@ impl<'a> TextWindowBodyInstallRequest<'a> {
             context.right_edge_face_id,
             context.right_edge_face,
             context.char_w,
-        );
+        )
+        .map(|mut markers| {
+            markers.graphical_fringe_widths = self.graphical_fringe_widths;
+            markers
+        });
 
         install_text_window_body_output(
             state.output,

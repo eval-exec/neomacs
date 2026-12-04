@@ -164,6 +164,7 @@ fn sub_char_table_set(table: Value, c: i64, value: Value, is_uniprop: bool) {
 #[doc(hidden)]
 pub fn char_table_set_char_direct(table: Value, c: i64, value: Value, mode: SymbolMode) {
     bump_char_table_write_tick();
+    crate::tagged::mutate::LispCollectionRevision::changed(table);
     let Some(obj) = table.as_char_table_obj() else {
         return;
     };
@@ -233,11 +234,12 @@ pub fn char_table_set_range_direct(
     value: Value,
     mode: SymbolMode,
 ) {
-    bump_char_table_write_tick();
     if from == to {
         char_table_set_char_direct(table, from, value, mode);
         return;
     }
+    bump_char_table_write_tick();
+    crate::tagged::mutate::LispCollectionRevision::changed(table);
     let is_uniprop = is_char_code_property_table(&table, mode);
     let start_idx = chartab_idx(from, 0, 0);
     let end_idx = chartab_idx(to, 0, 0);
@@ -1100,6 +1102,313 @@ fn char_table_atomic_runs_in_range_with_symbols(
         }
     }
     Ok(out)
+}
+
+/// Extract a raw `VecLikeHeader` pointer without recording a per-object
+/// `collection_reads` observation. Private to `chartab`: callers must already
+/// have observed the owning top-level `CharTable`, mark every visited
+/// `SubCharTableObj` / `BoolVectorObj` with `CategoryWatched`, and record the
+/// owning World's `category_watched_tick`.
+#[inline(always)]
+fn veclike_ptr_unobserved(value: Value) -> Option<*const crate::tagged::header::VecLikeHeader> {
+    if value.is_veclike() {
+        Some(
+            (value.bits() & !crate::tagged::value::TAG_MASK)
+                as *const crate::tagged::header::VecLikeHeader,
+        )
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn as_char_table_unobserved<'a, T: ?Sized>(
+    _owner: &'a T,
+    value: Value,
+) -> Option<&'a crate::tagged::header::CharTableObj> {
+    let header = veclike_ptr_unobserved(value)?;
+    // SAFETY: `value` is a live `CharTable` already observed in
+    // `push_category_table_frame` and rooted by `_owner` for `'a`; nothing in
+    // the iterative category scan allocates or runs Lisp.
+    if unsafe { (*header).type_tag } == crate::tagged::header::VecLikeType::CharTable {
+        // SAFETY: `type_tag == VecLikeType::CharTable` proves `header` is the
+        // `#[repr(C)]` prefix of a live `CharTableObj` valid for `'a`.
+        Some(unsafe { &*(header as *const crate::tagged::header::CharTableObj) })
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn as_sub_char_table_unobserved<'a, T: ?Sized>(
+    _owner: &'a T,
+    value: Value,
+) -> Option<&'a crate::tagged::header::SubCharTableObj> {
+    let header = veclike_ptr_unobserved(value)?;
+    // SAFETY: `value` is a live `VecLike` stored inside `_owner`, which is
+    // borrowed for `'a`; nothing in the category scan allocates or runs Lisp.
+    if unsafe { (*header).type_tag } == crate::tagged::header::VecLikeType::SubCharTable {
+        // SAFETY: `type_tag == VecLikeType::SubCharTable` proves `header` is
+        // the `#[repr(C)]` prefix of a live `SubCharTableObj` valid for `'a`.
+        Some(unsafe { &*(header as *const crate::tagged::header::SubCharTableObj) })
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn category_set_bits_unobserved(value: Value, bit_mask: u128) -> u128 {
+    let Some(header) = veclike_ptr_unobserved(value) else {
+        return 0;
+    };
+    // SAFETY: `value` is a live `VecLike` stored in a live char-table; nothing
+    // in the category scan allocates, mutates the heap, or runs Lisp.
+    if unsafe { (*header).type_tag } != crate::tagged::header::VecLikeType::BoolVector {
+        return 0;
+    }
+    // SAFETY: `type_tag == VecLikeType::BoolVector` proves `header` is the
+    // `#[repr(C)]` prefix of a live `BoolVectorObj` alive for the duration of
+    // this scan (rooted by the live char-table).
+    let bv = unsafe { &*(header as *const crate::tagged::header::BoolVectorObj) };
+    // Sticky-mark only bool-vectors actually read by a category scan so
+    // ordinary bool-vector writes (e.g. ansi-color) pay no invalidation cost.
+    bv.header.gc.mark_category_watched();
+    if bv.nbits != 128 {
+        return 0;
+    }
+    let words = bv.words();
+    let lo = words.first().copied().unwrap_or(0);
+    let hi = words.get(1).copied().unwrap_or(0);
+    (u128::from(lo) | (u128::from(hi) << 64)) & bit_mask
+}
+
+#[inline]
+fn push_category_bit_run(out: &mut Vec<(u32, u32, u128)>, start: u32, end: u32, bits: u128) {
+    if start > end {
+        return;
+    }
+    if let Some((_, last_end, last_bits)) = out.last_mut()
+        && *last_bits == bits
+        && last_end.checked_add(1) == Some(start)
+    {
+        *last_end = end;
+        return;
+    }
+    out.push((start, end, bits));
+}
+
+enum CategoryScanFrame {
+    Table {
+        table: Value,
+        defalt: Value,
+        parent: Value,
+        idx: usize,
+        win_start: i64,
+        win_end: i64,
+    },
+    Sub {
+        sub: Value,
+        defalt: Value,
+        parent: Value,
+        idx: usize,
+        win_start: i64,
+        win_end: i64,
+    },
+}
+
+fn push_category_table_frame(
+    stack: &mut Vec<CategoryScanFrame>,
+    ancestors: &mut std::collections::HashSet<usize>,
+    table: Value,
+    win_start: i64,
+    win_end: i64,
+) {
+    if !ancestors.insert(table.bits()) {
+        return;
+    }
+    // Observe the top-level char-table ONCE (1 owner per table in the parent
+    // chain) instead of observing thousands of internal sub-char-tables and
+    // bool-vectors. Every write to `table` journals `LispCollectionRevision::changed(table)`,
+    // and every visited sub-char-table and bool-vector is marked `CategoryWatched`
+    // so in-place bool-vector writes and aliased sub-char-table writes bump the
+    // owning World's `category_watched_tick`.
+    let Some(obj) = table.as_char_table_obj() else {
+        ancestors.remove(&table.bits());
+        return;
+    };
+    let defalt = obj.defalt.get();
+    let parent = obj.parent.get();
+    let span = GNU_CHARTAB_CHARS[0];
+    let first_idx = (win_start / span).clamp(0, GNU_CHARTAB_SIZE[0] as i64) as usize;
+    stack.push(CategoryScanFrame::Table {
+        table,
+        defalt,
+        parent,
+        idx: first_idx,
+        win_start,
+        win_end,
+    });
+}
+
+fn scan_category_table_iterative(
+    out: &mut Vec<(u32, u32, u128)>,
+    root_table: Value,
+    bit_mask: u128,
+) {
+    let mut stack: Vec<CategoryScanFrame> = Vec::with_capacity(8);
+    let mut ancestors: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    push_category_table_frame(&mut stack, &mut ancestors, root_table, 0, MAX_CHAR);
+
+    while let Some(frame) = stack.last_mut() {
+        match frame {
+            CategoryScanFrame::Table {
+                table,
+                defalt,
+                parent,
+                idx,
+                win_start,
+                win_end,
+            } => {
+                let table_val = *table;
+                let defalt_val = *defalt;
+                let parent_val = *parent;
+                let win_start_val = *win_start;
+                let win_end_val = *win_end;
+                let cur_idx = *idx;
+                let span = GNU_CHARTAB_CHARS[0];
+                let start = cur_idx as i64 * span;
+                if cur_idx >= GNU_CHARTAB_SIZE[0] || start > win_end_val {
+                    stack.pop();
+                    ancestors.remove(&table_val.bits());
+                    continue;
+                }
+                *idx = cur_idx + 1;
+                let end = (start + span - 1).min(MAX_CHAR);
+                if end < win_start_val {
+                    continue;
+                }
+                let clamped_start = start.max(win_start_val);
+                let clamped_end = end.min(win_end_val);
+                let Some(obj) = as_char_table_unobserved(&table_val, table_val) else {
+                    stack.pop();
+                    ancestors.remove(&table_val.bits());
+                    continue;
+                };
+                let value = obj.contents[cur_idx].get();
+                if let Some(sub_obj) = as_sub_char_table_unobserved(obj, value) {
+                    sub_obj.header.gc.mark_category_watched();
+                    stack.push(CategoryScanFrame::Sub {
+                        sub: value,
+                        defalt: defalt_val,
+                        parent: parent_val,
+                        idx: 0,
+                        win_start: clamped_start,
+                        win_end: clamped_end,
+                    });
+                } else if !value.is_nil() {
+                    let bits = category_set_bits_unobserved(value, bit_mask);
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, bits);
+                } else if !defalt_val.is_nil() {
+                    let bits = category_set_bits_unobserved(defalt_val, bit_mask);
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, bits);
+                } else if parent_val.is_char_table() && !ancestors.contains(&parent_val.bits()) {
+                    push_category_table_frame(
+                        &mut stack,
+                        &mut ancestors,
+                        parent_val,
+                        clamped_start,
+                        clamped_end,
+                    );
+                } else {
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, 0);
+                }
+            }
+            CategoryScanFrame::Sub {
+                sub,
+                defalt,
+                parent,
+                idx,
+                win_start,
+                win_end,
+            } => {
+                let sub_val = *sub;
+                let defalt_val = *defalt;
+                let parent_val = *parent;
+                let win_start_val = *win_start;
+                let win_end_val = *win_end;
+                let cur_idx = *idx;
+                let Some(obj) = as_sub_char_table_unobserved(&sub_val, sub_val) else {
+                    stack.pop();
+                    continue;
+                };
+                let depth = obj.depth as usize;
+                let min_char = obj.min_char as i64;
+                let span = GNU_CHARTAB_CHARS[depth];
+                let limit = GNU_CHARTAB_SIZE[depth].min(obj.contents.len());
+                let start = min_char + cur_idx as i64 * span;
+                if cur_idx >= limit || start > win_end_val {
+                    stack.pop();
+                    continue;
+                }
+                *idx = cur_idx + 1;
+                let end = (start + span - 1).min(MAX_CHAR);
+                if end < win_start_val {
+                    continue;
+                }
+                let clamped_start = start.max(win_start_val);
+                let clamped_end = end.min(win_end_val);
+                let value = obj.contents[cur_idx];
+                if let Some(child_sub) = as_sub_char_table_unobserved(obj, value) {
+                    child_sub.header.gc.mark_category_watched();
+                    stack.push(CategoryScanFrame::Sub {
+                        sub: value,
+                        defalt: defalt_val,
+                        parent: parent_val,
+                        idx: 0,
+                        win_start: clamped_start,
+                        win_end: clamped_end,
+                    });
+                } else if !value.is_nil() {
+                    let bits = category_set_bits_unobserved(value, bit_mask);
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, bits);
+                } else if !defalt_val.is_nil() {
+                    let bits = category_set_bits_unobserved(defalt_val, bit_mask);
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, bits);
+                } else if parent_val.is_char_table() && !ancestors.contains(&parent_val.bits()) {
+                    push_category_table_frame(
+                        &mut stack,
+                        &mut ancestors,
+                        parent_val,
+                        clamped_start,
+                        clamped_end,
+                    );
+                } else {
+                    push_category_bit_run(out, clamped_start as u32, clamped_end as u32, 0);
+                }
+            }
+        }
+    }
+}
+
+/// Scan a category char-table (and its parent chain) into merged
+/// `(start, end, masked_bits)` runs in a single iterative pass.
+///
+/// Records a table-level `collection_reads` dependency on each visited
+/// top-level `CharTable` (1 owner per table, never per-run bool-vectors) plus
+/// a per-World `category_watched_tick` dependency on visited sub-char-tables
+/// and bool-vector leaves, so capturing a copied category table (~19,238
+/// distinct bool-vectors) cannot overflow `MAX_READS` while staying sound
+/// under direct `(aset (char-category-set ...) ...)` and aliased sub-table
+/// writes without invalidating on unrelated char-tables or bool-vectors.
+#[doc(hidden)]
+pub fn char_table_category_bit_runs(table: Value, bit_mask: u128) -> Option<Vec<(u32, u32, u128)>> {
+    if !table.is_char_table() {
+        return None;
+    }
+    crate::tagged::collection_reads::record_category_watched_dependency();
+    let mut out = Vec::new();
+    scan_category_table_iterative(&mut out, table, bit_mask);
+    Some(out)
 }
 /// Return the sparse local `(key . value)` entries stored directly in a char-table.
 ///

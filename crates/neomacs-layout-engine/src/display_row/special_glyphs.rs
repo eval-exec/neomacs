@@ -2,10 +2,12 @@
 
 use crate::display_face_policy::EffectiveWindowDefaultFace;
 use crate::display_item::{
-    DisplayItem, DisplayItemKind, DisplayTextRun, RenderFaceRef, SourceSpan,
+    DisplayItem, DisplayItemKind, DisplayLength, DisplayStretch, DisplayStretchWidth,
+    DisplayTextRun, RenderFaceRef, SourceSpan,
 };
 use crate::display_row::builder::{
-    pop_display_row_trailing_text_char, trim_display_row_text_to_columns,
+    DisplayRowColumnCount, DisplayRowPosition, pop_display_row_trailing_text_char,
+    trim_display_row_text_to_columns,
 };
 use crate::display_row::geometry::{DisplayRowFlagKind, DisplayRowFlags};
 use crate::display_row::source_state::DisplayRowSourceState;
@@ -15,7 +17,7 @@ use crate::display_text_output_install::install_output_resolved_face;
 use crate::neovm_bridge::ResolvedFace;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::output::row_request::{DisplayWindowRowMutation, DisplayWindowRowsMutation};
-use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow};
+use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::FaceId;
 
 const RIGHT_EDGE_MARKER_SOURCE_ID: u64 = 0x7265_6467;
@@ -35,6 +37,8 @@ pub(crate) struct TextWindowRightEdgeMarkers<'a> {
     pub(crate) face_id: FaceId,
     pub(crate) face: &'a ResolvedFace,
     pub(crate) char_width: f32,
+    /// None preserves terminal reservation policy. GUI eligibility is per row.
+    pub(crate) graphical_fringe_widths: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +88,7 @@ impl<'a> TextWindowRightEdgeMarkers<'a> {
             face_id,
             face,
             char_width,
+            graphical_fringe_widths: None,
         })
     }
 }
@@ -149,6 +154,25 @@ impl RightEdgeMarkerItemSource {
             items: items.into_iter(),
         }
     }
+
+    fn with_pixel_padding(padding_px: f32, marker: char, face_id: FaceId) -> Self {
+        let mut items = Vec::with_capacity(2);
+        if padding_px > 0.0 {
+            items.push(DisplayItem::new(
+                SourceSpan::synthetic(RIGHT_EDGE_MARKER_SOURCE_ID, 0, 1),
+                RenderFaceRef::FaceId(face_id),
+                DisplayItemKind::Stretch(DisplayStretch {
+                    width: DisplayStretchWidth::Length(DisplayLength::Pixels(padding_px)),
+                    height: None,
+                    ascent: None,
+                }),
+            ));
+        }
+        items.extend(Self::new(0, marker, face_id, false).items);
+        Self {
+            items: items.into_iter(),
+        }
+    }
 }
 
 impl DisplayItemSource for RightEdgeMarkerItemSource {
@@ -199,6 +223,157 @@ fn render_right_edge_marker_source(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn render_right_edge_marker_source_in_pixels(
+    row: &mut GlyphRow,
+    render_services: &mut ChromeRowRenderServices<'_, '_>,
+    source: &mut RightEdgeMarkerItemSource,
+    face_id: FaceId,
+    base_face: &ResolvedFace,
+    char_width: f32,
+    matrix_cols: usize,
+    start: DisplayRowPosition,
+    max_x: crate::display_row::DisplayRowMaxX,
+) {
+    let request = crate::display_row::DisplayRowSourceFragmentFrame::from_glyph_row_columns(
+        row,
+        matrix_cols,
+        char_width,
+        row.role,
+        face_id,
+        base_face,
+    )
+    .render_request_for_area(
+        crate::display_row::DisplayRowRenderBounds::new(start, max_x),
+        GlyphArea::Text,
+    );
+    render_services.render_item_source_fragment_into_row(
+        request,
+        row,
+        source,
+        &mut DisplayRowSourceState::frame_local(),
+    );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GraphicalRightEdgeMarkerPlan {
+    retained_glyphs: usize,
+    retained_advance: f32,
+    padding_advance: f32,
+}
+
+impl GraphicalRightEdgeMarkerPlan {
+    fn for_row(
+        row: &GlyphRow,
+        lane_width: f32,
+        marker_width: f32,
+        char_width: f32,
+    ) -> Option<Self> {
+        // TextRowGeometry clamps negative LTR origins to zero. RTL rows are
+        // right-aligned by their final advance and do not use pixel_x.
+        let origin = if row.reversed_p {
+            0.0
+        } else {
+            row.pixel_x.max(0.0)
+        };
+        let lane_width = (lane_width - origin).max(0.0);
+        if !marker_width.is_finite() || marker_width <= 0.0 || marker_width > lane_width {
+            return None;
+        }
+        let text = &row.glyphs[GlyphArea::Text.index()];
+        let advance = |glyph: &neomacs_display_protocol::glyph_matrix::Glyph| {
+            if glyph.padding {
+                0.0
+            } else {
+                glyph.materialized_pixel_advance(char_width)
+            }
+        };
+        let mut retained_advance: f32 = text.iter().map(advance).sum();
+        let budget = lane_width - marker_width;
+        let mut retained_glyphs = text.len();
+        while retained_advance > budget && retained_glyphs > 0 {
+            let mut head = retained_glyphs - 1;
+            while head > 0 && text[head].padding {
+                head -= 1;
+            }
+            // GNU preserves a cropped image at the right boundary instead of
+            // overwriting it with a truncation character (xdisp.c:26629-26632).
+            if matches!(text[head].glyph_type, GlyphType::Image { .. }) {
+                return None;
+            }
+            retained_advance -= text[head..retained_glyphs].iter().map(advance).sum::<f32>();
+            retained_glyphs = head;
+        }
+        Some(Self {
+            retained_glyphs,
+            retained_advance,
+            padding_advance: (budget - retained_advance).max(0.0),
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_graphical_right_edge_marker(
+    row: &mut GlyphRow,
+    lane_width: f32,
+    marker: char,
+    face_id: FaceId,
+    base_face: &ResolvedFace,
+    char_width: f32,
+    matrix_cols: usize,
+    render_services: &mut ChromeRowRenderServices<'_, '_>,
+) {
+    // Realize the existing synthetic source with the actual frame face assets.
+    // The body can use a fallback/proportional face with a different advance
+    // from the marker, so neither source columns nor char_width reserves it.
+    let mut scratch = row.clone();
+    scratch.glyphs[GlyphArea::Text.index()].clear();
+    scratch.pixel_x = 0.0;
+    scratch.start_col = 0;
+    let mut marker_source = RightEdgeMarkerItemSource::new(0, marker, face_id, false);
+    render_right_edge_marker_source_in_pixels(
+        &mut scratch,
+        render_services,
+        &mut marker_source,
+        face_id,
+        base_face,
+        char_width,
+        matrix_cols,
+        DisplayRowPosition::new(0.0, 0),
+        crate::display_row::DisplayRowMaxX::Unbounded,
+    );
+    let marker_width = scratch.glyphs[GlyphArea::Text.index()]
+        .iter()
+        .filter(|glyph| !glyph.padding)
+        .map(|glyph| glyph.materialized_pixel_advance(char_width))
+        .sum();
+    let Some(plan) =
+        GraphicalRightEdgeMarkerPlan::for_row(row, lane_width, marker_width, char_width)
+    else {
+        return;
+    };
+    row.glyphs[GlyphArea::Text.index()].truncate(plan.retained_glyphs);
+    let start_col = DisplayRowColumnCount::from_text_area(row, char_width).get();
+    let mut source =
+        RightEdgeMarkerItemSource::with_pixel_padding(plan.padding_advance, marker, face_id);
+    render_right_edge_marker_source_in_pixels(
+        row,
+        render_services,
+        &mut source,
+        face_id,
+        base_face,
+        char_width,
+        matrix_cols,
+        DisplayRowPosition::new(plan.retained_advance, start_col),
+        crate::display_row::DisplayRowMaxX::Bounded(lane_width),
+    );
+    if row.reversed_p {
+        for glyph in &mut row.glyphs[GlyphArea::Text.index()][plan.retained_glyphs..] {
+            glyph.bidi_level = 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn install_right_edge_marker_from_source_request(
     row: &mut GlyphRow,
     target_col: usize,
@@ -223,6 +398,7 @@ fn install_right_edge_marker_from_source_request(
         face_id,
         trimmed.popped_wide || marker_fill_padding,
     );
+    let marker_start = row.glyphs[GlyphArea::Text.index()].len();
     render_right_edge_marker_source(
         row,
         render_services,
@@ -233,6 +409,137 @@ fn install_right_edge_marker_from_source_request(
         text_cols,
         matrix_cols,
     );
+    if row.reversed_p {
+        for glyph in &mut row.glyphs[GlyphArea::Text.index()][marker_start..] {
+            glyph.bidi_level = 1;
+        }
+    }
+}
+
+/// Mirror visual primitive groups, retaining each base's trailing padding.
+/// Used twice around the existing trailing-edge operation for a leading edge.
+fn mirror_text_glyph_units(row: &mut GlyphRow) {
+    let source = std::mem::take(&mut row.glyphs[GlyphArea::Text.index()]);
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    while start < source.len() {
+        let mut end = start + 1;
+        while end < source.len() && source[end].padding {
+            end += 1;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    let mut mirrored = Vec::with_capacity(source.len());
+    for range in ranges.into_iter().rev() {
+        mirrored.extend_from_slice(&source[range]);
+    }
+    row.glyphs[GlyphArea::Text.index()] = mirrored;
+}
+
+#[cfg(test)]
+mod graphical_marker_budget_tests {
+    use super::*;
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::Glyph;
+
+    fn row_with_advances(widths: &[f32]) -> GlyphRow {
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        row.glyphs[GlyphArea::Text.index()] = widths
+            .iter()
+            .enumerate()
+            .map(|(pos, width)| {
+                let mut glyph = Glyph::char('x', FaceId::new(0), pos);
+                glyph.pixel_width = *width;
+                glyph
+            })
+            .collect();
+        row
+    }
+
+    #[test]
+    fn graphical_right_marker_reserves_real_advances_for_fallback_and_proportional_faces() {
+        let wider = row_with_advances(&[11.0; 13]);
+        let plan = GraphicalRightEdgeMarkerPlan::for_row(&wider, 140.0, 10.0, 10.0).unwrap();
+        assert_eq!(plan.retained_glyphs, 11);
+        assert_eq!(plan.retained_advance, 121.0);
+        assert_eq!(plan.padding_advance, 9.0);
+
+        let narrower = row_with_advances(&[8.0; 13]);
+        let plan = GraphicalRightEdgeMarkerPlan::for_row(&narrower, 140.0, 10.0, 10.0).unwrap();
+        assert_eq!(plan.retained_glyphs, 13);
+        assert_eq!(plan.retained_advance, 104.0);
+        assert_eq!(plan.padding_advance, 26.0);
+
+        let proportional = row_with_advances(&[3.5, 17.25, 8.5]);
+        let plan = GraphicalRightEdgeMarkerPlan::for_row(&proportional, 25.0, 6.0, 10.0).unwrap();
+        assert_eq!(plan.retained_glyphs, 1);
+        assert_eq!(plan.retained_advance + plan.padding_advance + 6.0, 25.0);
+    }
+
+    #[test]
+    fn graphical_right_marker_accounts_for_physical_ltr_origin_and_rtl_alignment() {
+        for reversed in [false, true] {
+            for origin in [0.0_f32, -5.0, 5.0] {
+                let mut row = row_with_advances(&[10.0; 13]);
+                row.reversed_p = reversed;
+                row.pixel_x = origin;
+                let plan = GraphicalRightEdgeMarkerPlan::for_row(&row, 140.0, 10.0, 10.0)
+                    .expect("marker fits the lane");
+                // TextRowGeometry clamps a negative LTR origin and right-aligns
+                // RTL by the final glyph advance, independently of pixel_x.
+                let physical_origin = if reversed { 0.0 } else { origin.max(0.0) };
+                assert_eq!(
+                    physical_origin + plan.retained_advance + plan.padding_advance + 10.0,
+                    140.0,
+                    "reversed={reversed}, origin={origin}: marker reaches the physical lane edge"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn graphical_right_marker_trims_whole_wide_padding_groups_and_mirrors_them_together() {
+        let mut row = row_with_advances(&[10.0, 20.0]);
+        row.glyphs[GlyphArea::Text.index()][1].wide = true;
+        row.glyphs[GlyphArea::Text.index()].push(Glyph::padding_for(FaceId::new(0), 1));
+        let original = row.glyphs[GlyphArea::Text.index()].clone();
+        mirror_text_glyph_units(&mut row);
+        assert!(row.glyphs[GlyphArea::Text.index()][0].wide);
+        assert!(row.glyphs[GlyphArea::Text.index()][1].padding);
+        mirror_text_glyph_units(&mut row);
+        assert_eq!(row.glyphs[GlyphArea::Text.index()], original);
+        let plan = GraphicalRightEdgeMarkerPlan::for_row(&row, 35.0, 10.0, 10.0).unwrap();
+        assert_eq!(plan.retained_glyphs, 1);
+        assert_eq!(plan.retained_advance, 10.0);
+    }
+
+    #[test]
+    fn graphical_right_marker_preserves_an_image_that_would_have_to_be_removed() {
+        use neomacs_display_protocol::image::{
+            ImageGlyphPresentation, ImageMargins, ImageOpaqueBackground, ImageSourceRect,
+        };
+        let mut row = row_with_advances(&[10.0, 25.0]);
+        let margins = row
+            .intern_image_margins(ImageMargins::new(0.0, 0.0))
+            .unwrap();
+        row.glyphs[GlyphArea::Text.index()][1].glyph_type = GlyphType::Image {
+            image_id: 9,
+            width_cols: 3,
+            source_rect: ImageSourceRect::FULL,
+            margins,
+            opaque_background: ImageOpaqueBackground::new(None),
+            presentation: ImageGlyphPresentation::Texture,
+        };
+        assert!(GraphicalRightEdgeMarkerPlan::for_row(&row, 40.0, 10.0, 10.0).is_none());
+        assert!(matches!(
+            row.glyphs[GlyphArea::Text.index()][1].glyph_type,
+            GlyphType::Image { .. }
+        ));
+        let plan = GraphicalRightEdgeMarkerPlan::for_row(&row, 50.0, 10.0, 10.0).unwrap();
+        assert_eq!(plan.retained_glyphs, 2);
+        assert_eq!(plan.padding_advance, 5.0);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,6 +590,9 @@ pub(crate) fn text_window_right_edge_marker_decorations(
 
 struct TextWindowRightEdgeMarkerMutation<'base, 'services, 'emit, 'face> {
     decoration: TextWindowRightEdgeMarkerDecoration,
+    physical_left: bool,
+    row_width_px: f32,
+    graphical_lane_width: Option<f32>,
     face_id: FaceId,
     char_width: f32,
     base_face: &'base ResolvedFace,
@@ -293,17 +603,38 @@ impl DisplayWindowRowMutation for TextWindowRightEdgeMarkerMutation<'_, '_, '_, 
     type Output = ();
 
     fn apply(self, row: &mut GlyphRow, matrix_cols: usize) -> Self::Output {
-        install_right_edge_marker_from_source_request(
-            row,
-            self.decoration.target_col,
-            self.decoration.marker,
-            self.face_id,
-            self.base_face,
-            self.char_width,
-            matrix_cols,
-            self.decoration.marker_fill_padding,
-            self.render_services,
-        );
+        if self.physical_left {
+            mirror_text_glyph_units(row);
+        }
+        if let Some(lane_width) = self.graphical_lane_width {
+            install_graphical_right_edge_marker(
+                row,
+                lane_width,
+                self.decoration.marker,
+                self.face_id,
+                self.base_face,
+                self.char_width,
+                matrix_cols,
+                self.render_services,
+            );
+        } else {
+            install_right_edge_marker_from_source_request(
+                row,
+                self.decoration.target_col,
+                self.decoration.marker,
+                self.face_id,
+                self.base_face,
+                self.char_width,
+                matrix_cols,
+                self.decoration.marker_fill_padding,
+                self.render_services,
+            );
+        }
+        if self.physical_left {
+            mirror_text_glyph_units(row);
+        }
+        row.rebuild_pointer_runs(self.char_width, self.row_width_px);
+        row.hash = 0;
     }
 }
 
@@ -471,11 +802,35 @@ pub(crate) fn install_text_window_right_edge_markers(
     mut render_services: ChromeRowRenderServices<'_, '_>,
     request: TextWindowRightEdgeMarkers<'_>,
 ) {
+    let row_width_px = output_builder.current_window_pixel_bounds().width;
+    let graphical_lane_width = request.graphical_fringe_widths.map(|_| {
+        let border = if request.column == TextWindowRightEdgeMarkerColumn::BeforeRightBorder {
+            request.char_width
+        } else {
+            0.0
+        };
+        (output_builder.current_window_text_pixel_bounds().width - border).max(0.0)
+    });
     for decoration in text_window_right_edge_marker_decorations(&request) {
+        let Some(row) = output_builder.current_window_row(decoration.display_row_index) else {
+            continue;
+        };
+        let physical_left = if let Some((left, right)) = request.graphical_fringe_widths {
+            let corresponding = if row.reversed_p { left } else { right };
+            if corresponding > 0.0 {
+                continue;
+            }
+            row.reversed_p
+        } else {
+            false
+        };
         let _ = output_builder.apply_current_window_row_mutation(
             decoration.display_row_index,
             TextWindowRightEdgeMarkerMutation {
                 decoration,
+                physical_left,
+                row_width_px,
+                graphical_lane_width,
                 face_id: request.face_id,
                 char_width: request.char_width,
                 base_face: request.face,

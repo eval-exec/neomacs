@@ -110,10 +110,17 @@ fn local_chrome_alias_binding_repaints_bound_and_restored_formats() {
 
 #[test]
 fn non_chrome_local_bindings_do_not_publish_chrome() {
-    for (name, projected) in [
-        ("tab-width", true),
-        ("fill-column", false),
-        ("ttykey-local-control", false),
+    // `tab-width` is a non-chrome display-affecting variable: binding and
+    // restoring it must invalidate body layout caches (`display_var_change_count`
+    // and `redisplay_generation`) without dirtying chrome (`chrome_dirty`).
+    // Projected non-display (`frame-alpha-lower-limit`) and unprojected
+    // non-display (`case-fold-search`, `ttykey-local-control`) local bindings
+    // must leave all three counters untouched.
+    for (name, projected, affects_display) in [
+        ("tab-width", true, true),
+        ("frame-alpha-lower-limit", true, false),
+        ("case-fold-search", false, false),
+        ("ttykey-local-control", false, false),
     ] {
         let mut eval = crate::test_utils::new_context();
         eval.eval_str(&format!("(set (make-local-variable '{name}) 8)"))
@@ -133,6 +140,7 @@ fn non_chrome_local_bindings_do_not_publish_chrome() {
             eval.redisplay_generation(),
             eval.display_var_change_count_for_test(),
         );
+        let before_chrome = eval.chrome_dirty().all_generation();
         let scope = eval.specpdl_len_for_test();
         eval.specbind_uncached(sym, bound).expect("local binding");
         assert_eq!(
@@ -141,13 +149,25 @@ fn non_chrome_local_bindings_do_not_publish_chrome() {
             "the actual {name} binding must be installed"
         );
         assert_eq!(
-            (
-                eval.redisplay_generation(),
-                eval.display_var_change_count_for_test(),
-            ),
-            before,
-            "a conservative mask positive must still reject non-chrome {name}"
+            eval.chrome_dirty().all_generation(),
+            before_chrome,
+            "binding non-chrome {name} must not dirty chrome"
         );
+        let after_bind = (
+            eval.redisplay_generation(),
+            eval.display_var_change_count_for_test(),
+        );
+        if affects_display {
+            assert!(
+                after_bind.0 > before.0 && after_bind.1 > before.1,
+                "binding display-affecting {name} must invalidate layout caches"
+            );
+        } else {
+            assert_eq!(
+                after_bind, before,
+                "a conservative mask positive must still reject non-display {name}"
+            );
+        }
         eval.unbind_to(scope);
         assert_eq!(
             eval.variable_value_in_buffer(eval.edit.buffers.get(buffer), sym),
@@ -155,12 +175,24 @@ fn non_chrome_local_bindings_do_not_publish_chrome() {
             "the actual {name} binding must be restored"
         );
         assert_eq!(
-            (
-                eval.redisplay_generation(),
-                eval.display_var_change_count_for_test(),
-            ),
-            before,
+            eval.chrome_dirty().all_generation(),
+            before_chrome,
             "restoring non-chrome {name} must not publish chrome"
         );
+        let after_unwind = (
+            eval.redisplay_generation(),
+            eval.display_var_change_count_for_test(),
+        );
+        if affects_display {
+            assert!(
+                after_unwind.0 > after_bind.0 && after_unwind.1 > after_bind.1,
+                "restoring display-affecting {name} must invalidate layout caches"
+            );
+        } else {
+            assert_eq!(
+                after_unwind, before,
+                "restoring non-display {name} must not invalidate layout caches"
+            );
+        }
     }
 }

@@ -1251,6 +1251,7 @@ impl ClaimExtension for EnabledClaims {
                     ChunkClass::Marker => <MarkerObj as PagedObject>::SLOT_BYTES,
                     ChunkClass::Bignum => <BignumObj as PagedObject>::SLOT_BYTES,
                     ChunkClass::SymbolWithPos => <SymbolWithPosObj as PagedObject>::SLOT_BYTES,
+                    ChunkClass::BoolVector => <BoolVectorObj as PagedObject>::SLOT_BYTES,
                     _ => unreachable!("leaf snapshot returned a non-leaf class"),
                 };
                 debug_assert_eq!((addr - base) % stride, 0, "misaligned leaf page value");
@@ -1274,8 +1275,9 @@ impl ClaimExtension for EnabledClaims {
                         logs.queue_snapshot_child(unsafe { (*object).sym }, gray);
                         logs.queue_snapshot_child(unsafe { (*object).pos }, gray);
                     }
-                    // Marker chains and bignum limb buffers are mutable host
-                    // state, with no Lisp children: do not read either here.
+                    // Marker chains, bignum limb buffers, and bool-vector bit
+                    // words are mutable host state with no Lisp children: do
+                    // not read any of them here.
                 }
                 return Some(true);
             }

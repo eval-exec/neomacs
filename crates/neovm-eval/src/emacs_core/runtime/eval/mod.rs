@@ -2351,7 +2351,7 @@ fn install_core_eval_symbols(obarray: &mut Obarray, reset_runtime_values: bool) 
     // Every symbol whose value cell this `Context` mirrors: the bind/unbind
     // fast tiers refuse them on `SymbolFlags::runtime_projected`, so a `let`
     // of one still republishes the cached copy (and `buffer-undo-list` still
-    // reaches its shared undo state).  A dump image decomposes the flags byte
+    // reaches its shared undo state). A dump image decomposes the flags byte
     // into named fields and does not carry this bit, so it is re-armed here,
     // on both the fresh and the image construction paths.
     for projected in [
@@ -2368,6 +2368,15 @@ fn install_core_eval_symbols(obarray: &mut Obarray, reset_runtime_values: bool) 
         ns_confirm_quit_symbol(),
     ] {
         obarray.mark_runtime_projected_id(projected);
+    }
+    // Every layout/display-invalidating variable (`WindowLayoutVariable`):
+    // armed on its dedicated `display_affecting` byte inside the 32-bit
+    // `SYMCELL_INLINE_WRITE_MASK` write window, so fast bind/unbind/write
+    // tiers refuse them with zero extra instructions for non-display
+    // variables while keeping `SymbolFlags::runtime_projected` (and parallel
+    // symbol admission's `host_projected` check) completely unchanged.
+    for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars() {
+        obarray.mark_display_affecting_id(var.sym_id());
     }
 
     let runtime_projection_mask = runtime_projection::runtime_projection_mask_for(&[
@@ -4096,6 +4105,59 @@ pub struct Context {
     /// side-table cache, live mutation guard, and lazy backtrace reconstruction
     /// state. Boxed (8 bytes) and appended last so every earlier offset stays put.
     pub(crate) itu: Box<itu::ItuState>,
+    /// Open-era `nmjit` handles (`registry`, `ring_waiter`, `turn_stats`) cached
+    /// directly on Main's `Context` while a live parallel era is open (`None`
+    /// outside an era). Boxed (8 bytes, niche-optimized) and appended after `itu`
+    /// so every pinned offset in `context_layout_test` stays put.
+    #[cfg(feature = "jit")]
+    pub(crate) cached_nmjit_era: Option<Box<NmjitMainEraCache>>,
+}
+
+/// Open-era `nmjit` handles cached on Main's `Context` so `probe_nmjit_on_main`
+/// avoids per-call `RefCell::borrow` and `Arc::clone` while keeping `Context`
+/// growth to one niche-optimized pointer (+8 B).
+#[cfg(feature = "jit")]
+pub(crate) struct NmjitMainEraCache {
+    pub(crate) registry: std::sync::Arc<crate::emacs_core::jit::parallel::NmjitCodeRegistry>,
+    pub(crate) ring_waiter: Option<std::sync::Arc<parallel_entry::driver_core::RingWaiter>>,
+    pub(crate) turn_stats: std::sync::Arc<parallel_entry::driver_core::TurnStats>,
+    /// Live `NativeFrameAnchor` heads (stored as `usize` addresses behind a
+    /// `Mutex` so `NmjitMainEraCache` stays `Send + Sync` and adds zero auto-trait
+    /// `!Send`/`!Sync` noise to `Context`) pushed during Main's `nmjit` `on_poll`
+    /// safepoints (covering both `maybe_quit_slow` Lisp hooks and `green_yield`
+    /// parks across arbitrary keeper stops). Walked by `Context::trace_roots`
+    /// using the exact same `push_native_roots` scanner parallel owners use (`F1`).
+    pub(crate) active_native_anchors: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+}
+#[cfg(feature = "jit")]
+static_assertions::assert_impl_all!(NmjitMainEraCache: Send, Sync);
+
+impl Context {
+    /// Retire any compiled Slice 3.1 `nmjit` loop entry associated with
+    /// `prev_fn` when a symbol's function cell is overwritten or unbound
+    /// (`fset`, `fmakunbound`, `unload-feature`, `defalias`, `DefaliasAction::CallHook`; `N6`).
+    ///
+    /// Uses Main's cached `NmjitMainEraCache` fast path when present, and falls
+    /// back to `live_era_nmjit_registry()` when called on a green carrier or
+    /// parallel-owner serial turn so redefinitions from any thread retire code.
+    #[inline]
+    pub(crate) fn retire_nmjit_for_fn(&self, prev_fn: Value) {
+        #[cfg(feature = "jit")]
+        {
+            use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+            if let Some(old_bc) = prev_fn.bytecode_data_if_materialized() {
+                if let Some(cache) = self.cached_nmjit_era.as_deref() {
+                    cache.registry.retire_for_bytecode(old_bc);
+                } else if self.legacy_jit_withdrawn()
+                    && let Some(registry) = self.live_era_nmjit_registry()
+                {
+                    registry.retire_for_bytecode(old_bc);
+                }
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let _ = prev_fn;
+    }
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.
@@ -5198,6 +5260,45 @@ impl Context {
         self.mark_redisplay_dirty_if_display_var_resolved(resolved);
     }
 
+    /// Buffer-local counterpart of [`Self::publish_runtime_binding_write_by_resolved_id`]
+    /// when a write landed in `buffer`'s own local slot or BLV entry.
+    #[doc(hidden)]
+    pub fn publish_buffer_local_binding_write_by_resolved_id(
+        &mut self,
+        buffer: neovm_edit::buffer::BufferId,
+        resolved: SymId,
+        value: Value,
+    ) {
+        self.sync_cached_runtime_binding_by_id(resolved, value);
+        self.sync_keyboard_runtime_binding_by_id(resolved, value);
+        self.refresh_gc_runtime_settings_after_change_by_id(resolved);
+        self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer, resolved);
+    }
+
+    /// Whether a just-completed write to `resolved` with buffer `buf_id`
+    /// landed in `buf_id`'s own local storage (a `BufferObjFwd` slot or a
+    /// `Localized` BLV entry found in `buf_id`) rather than global/default storage.
+    pub(super) fn binding_write_was_buffer_local(
+        &self,
+        resolved: SymId,
+        buf_id: neovm_edit::buffer::BufferId,
+    ) -> bool {
+        use neovm_value::forward::ForwardSlot;
+        use neovm_value::symbol::ValueCell;
+
+        let Some(sym) = self.obarray.get_by_id(resolved) else {
+            return false;
+        };
+        match sym.value_cell() {
+            ValueCell::Forwarded(fwd) => matches!(
+                fwd.slot(),
+                ForwardSlot::BufferObj(buf_fwd) if buf_fwd.buffer_slot().is_some()
+            ),
+            ValueCell::Localized(_) => sym.blv_cache_hit(buf_id).is_some_and(|hit| hit.found()),
+            _ => false,
+        }
+    }
+
     /// GNU `set_internal`'s `SYMBOL_PLAINVAL` arm — `SET_SYMBOL_VAL` and
     /// return — for the one shape where neomacs' general write path would
     /// reach the same single store: an interned, plain, untrapped cell that
@@ -5793,7 +5894,10 @@ impl Context {
             {
                 buf.slots_mut()[offset] = value;
                 self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
-                self.mark_redisplay_dirty_if_display_var(sym_id);
+                let resolved =
+                    builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id)
+                        .unwrap_or(sym_id);
+                self.mark_buffer_redisplay_dirty_if_display_var_resolved(buf_id, resolved);
                 return;
             }
         }
@@ -5926,7 +6030,7 @@ impl Context {
                 .buffers
                 .set_buffer_local_property_by_sym_id(buffer_id, resolved, value);
             // Finding 6: `setq-local`/`set` on a display-affecting slot.
-            self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+            self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
             return Ok(());
         }
 
@@ -5963,7 +6067,7 @@ impl Context {
             None,
         );
         // Finding 6: a LOCALIZED display var set buffer-locally.
-        self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+        self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
         Ok(())
     }
 
@@ -6155,7 +6259,19 @@ impl Context {
     }
 
     /// Lisp-visible variable evaluation: unlike optional internal state reads,
-    /// an unbound cell signals `void-variable`.
+    /// an unbound cell constructs a pinned `void-variable` error.
+    ///
+    /// NO_GC/NO_LISP/NO_PARK: lookup, including lexical/BLV cache misses,
+    /// aliases, typed forwarder loads and owner projections, neither collects
+    /// nor runs Lisp nor enters an owner safepoint/parking transition. A BLV
+    /// miss may allocate a buffer handle through `Value::make_buffer`, whose
+    /// allocation contract forbids collection and capability minting. Error
+    /// creation only allocates native Flow storage and an in-flight root pin.
+    ///
+    /// Signal delivery is outside this boundary. Callers deferring traversal
+    /// roots across lookup must publish them before dispatching an error to
+    /// hooks or the debugger. Future getter callbacks or safepoints must keep
+    /// that publication boundary; a shared Context borrow alone is no proof.
     #[doc(hidden)]
     pub fn eval_symbol_by_id(&self, sym_id: SymId) -> EvalResult {
         match self.lookup_symbol_value_by_id(sym_id)? {
@@ -6632,7 +6748,15 @@ pub(crate) fn set_runtime_binding_in_state(
     // callers route writes through this entry point. Mark redisplay dirty for
     // display-affecting vars so byte-compiled assignment repaints exactly like
     // the tree-walk interpreter.
-    ctx.mark_redisplay_dirty_if_display_var(sym_id);
+    let resolved =
+        builtins::resolve_variable_alias_id_in_obarray(&ctx.obarray, sym_id).unwrap_or(sym_id);
+    if let Some(buf_id) = locus
+        && ctx.binding_write_was_buffer_local(resolved, buf_id)
+    {
+        ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buf_id, resolved);
+    } else {
+        ctx.mark_redisplay_dirty_if_display_var_resolved(resolved);
+    }
     Ok(locus)
 }
 
@@ -7262,7 +7386,15 @@ impl Context {
                 )
             })
         };
-        self.publish_runtime_binding_write_by_id(sym_id, value);
+        let resolved =
+            builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id).unwrap_or(sym_id);
+        if let Some(buf_id) = locus
+            && self.binding_write_was_buffer_local(resolved, buf_id)
+        {
+            self.publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, value);
+        } else {
+            self.publish_runtime_binding_write_by_resolved_id(resolved, value);
+        }
         Ok(locus)
     }
 
@@ -7281,9 +7413,7 @@ impl Context {
                 obarray.makunbound_canonical(CanonicalAccess::STORAGE, sym_id)
             });
         }
-        self.sync_cached_runtime_binding_by_id(sym_id, Value::NIL);
-        self.sync_keyboard_runtime_binding_by_id(sym_id, Value::NIL);
-        self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
+        self.publish_runtime_binding_write_by_resolved_id(sym_id, Value::NIL);
     }
 
     /// Return whether an exact lexical or dynamic binding is active.
@@ -7857,6 +7987,9 @@ mod tree_walk;
 use dispatch_class::{CallTarget, EvalDispatch, FormHead};
 pub(crate) use form_head_cache::FormHeadCache;
 
+#[cfg(test)]
+#[path = "tests/carrier_root_policy_test.rs"]
+mod carrier_root_policy_tests;
 #[cfg(test)]
 #[path = "tests/saved_state_scope_test.rs"]
 mod saved_state_scope_test;

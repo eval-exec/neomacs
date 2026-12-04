@@ -166,7 +166,8 @@ fn l67b_b3_world_seat_refuses_enter_when_peer_holds_world_carriers_a1() {
 
         peer_release_rx.recv().expect("signal peer release");
         let _ = turn.end().ok().expect("peer detaches back to Stowed");
-        drop(state);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test(state);
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
     });
 
     let baton = baton_back_rx.recv().expect("baton back");
@@ -241,7 +242,8 @@ fn l67b_b3_world_seat_stows_and_alternates_with_unseated_serial_host() {
             ev.display_var_change_count = 88;
         });
         let _ = turn.end().ok().expect("peer detaches back to Stowed");
-        drop(state);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test(state);
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
         peer_done_tx.send(()).expect("peer done");
     });
 

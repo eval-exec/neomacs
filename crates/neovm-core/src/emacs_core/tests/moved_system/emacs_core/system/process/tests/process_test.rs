@@ -12160,8 +12160,8 @@ fn adaptive_read_command_input_wakes_during_skip_delay() {
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
     ev.eval_str("(setq process-adaptive-read-buffering t)")
         .expect("enable adaptive read buffering");
-    let (_slow, slow_pid) = arm_skipping_sleeper(&mut ev, "adaptive-key-skip-a", 50);
-    let (_fast, fast_pid) = arm_skipping_sleeper(&mut ev, "adaptive-key-skip-b", 50);
+    let (slow_id, slow_pid) = arm_skipping_sleeper(&mut ev, "adaptive-key-skip-a", 50);
+    let (fast_id, fast_pid) = arm_skipping_sleeper(&mut ev, "adaptive-key-skip-b", 50);
     let _kill = KillChildren(vec![slow_pid, fast_pid]);
 
     let input_owner = InputGateOwner::install(&mut ev);
@@ -12172,23 +12172,34 @@ fn adaptive_read_command_input_wakes_during_skip_delay() {
     ]);
     gate.arm(&mut ev, WaitWitness::InputWaitEntered);
 
-    let started = Instant::now();
     let completion = ev.wait_for_command_input(Some(Instant::now() + Duration::from_secs(1)));
-    let elapsed = started.elapsed();
+    let observed = publication.finish().expect("keyboard wait was entered");
+    assert_eq!(observed.witness, WaitWitness::InputWaitEntered);
+    // Prove structurally (without a brittle wall-clock threshold across the
+    // cross-thread `InputGate` handshake) that:
+    // 1. Both 50ms skippers were deferred into the single shared wait rather
+    //    than slept out before wait entry (which would clear `read_output_skip`
+    //    and leave the 1s command deadline unshortened).
+    // 2. Keyboard notifications stayed in the poll interest alongside the
+    //    adaptive process deferral (GNU `src/process.c:5623-5624`, `:5701`).
     assert_eq!(
-        publication
-            .finish()
-            .expect("keyboard wait was entered")
-            .witness,
-        WaitWitness::InputWaitEntered
+        observed.entry.requested_timeout(),
+        Duration::from_millis(50),
+        "adaptive skippers must bound the single shared wait to their 50ms delay"
+    );
+    assert_eq!(
+        observed.entry.interest(),
+        ProcessWaitBackendInterest::NotificationsAndProcesses,
+        "command input wait must keep keyboard notifications in the poll set while skipping processes"
     );
     assert_eq!(
         completion.expect("command input"),
         CommandInputWaitOutcome::InputPending
     );
     assert!(
-        elapsed < Duration::from_millis(75),
-        "keyboard input waited out the skippers: {elapsed:?}"
+        !ev.processes().get(slow_id).expect("slow").read_output_skip
+            && !ev.processes().get(fast_id).expect("fast").read_output_skip,
+        "adaptive skip flags must be cleared when the shared wait returns"
     );
 }
 

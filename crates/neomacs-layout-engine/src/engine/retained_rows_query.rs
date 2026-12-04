@@ -49,6 +49,12 @@ impl LayoutEngine {
             return None;
         }
 
+        // The published body rows use body-relative row numbering. A walk
+        // counts accepted header and tab rows before the first body row.
+        if accepted.regions.header_line.is_some() || accepted.regions.tab_line.is_some() {
+            return None;
+        }
+
         let recorded = accepted.layout_freshness.as_ref()?;
         let current = evaluator.window_display_snapshot_freshness(frame, window, buffer_id)?;
         let mut aligned = current.clone();

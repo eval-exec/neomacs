@@ -19,8 +19,9 @@
 //! send on a full grant channel would itself be a protocol break.
 
 pub use loom::sync::Arc;
+pub use loom::sync::Mutex;
 pub use loom::sync::atomic;
-use loom::sync::{Mutex, MutexGuard};
+use loom::sync::MutexGuard;
 use loom::thread::Thread;
 use std::collections::VecDeque;
 use std::time::Duration;

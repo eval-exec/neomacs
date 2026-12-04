@@ -23,6 +23,7 @@ pub(crate) struct BufferSourceLoopRequestContext {
     buffer_id: BufferId,
     text_start_byte: usize,
     accessible_end: i64,
+    walk_end: i64,
     read_boundary: crate::buffer_source::window_source::BufferWindowReadBoundary,
     point_charpos: i64,
     /// The position a synchronous `Position` query asks about (layout
@@ -70,6 +71,7 @@ impl BufferSourceLoopRequestContext {
             buffer_id,
             text_start_byte,
             accessible_end,
+            walk_end: accessible_end,
             read_boundary:
                 crate::buffer_source::window_source::BufferWindowReadBoundary::WindowRows,
             point_charpos,
@@ -115,6 +117,11 @@ impl BufferSourceLoopRequestContext {
         boundary: crate::buffer_source::window_source::BufferWindowReadBoundary,
     ) -> Self {
         self.read_boundary = boundary;
+        self
+    }
+
+    pub(crate) fn with_walk_end(mut self, walk_end: i64) -> Self {
+        self.walk_end = walk_end;
         self
     }
 
@@ -174,7 +181,7 @@ impl BufferSourceLoopRequestContext {
     ) -> BufferSourceInvisibleTextRenderContext<'a> {
         BufferSourceInvisibleTextRenderContext::new(
             text,
-            self.accessible_end,
+            self.walk_end,
             self.point_charpos,
             append_surface,
             active_face_state,
@@ -283,6 +290,7 @@ impl BufferSourceLoopRequestContext {
             overlay_context,
             active_face_state,
         )
+        .with_walk_end(self.walk_end)
     }
 
     pub(crate) fn buffer_id(self) -> BufferId {

@@ -394,7 +394,7 @@ fn miri_0c_reentrant_whole_object_mutator_panics_without_header_aliasing() {
             reenter.is_err(),
             "re-entrant with_bool_vector_mut must panic before reading VecLikeHeader::type_tag"
         );
-        outer.words[0] = 0x5a;
+        outer.words_mut()[0] = 0x5a;
     })
     .unwrap();
 

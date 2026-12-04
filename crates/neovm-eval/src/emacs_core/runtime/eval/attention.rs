@@ -161,6 +161,15 @@ impl Context {
         self.attention & mask.0 == 0
     }
 
+    /// Whether `throw-on-input` is currently bound non-nil (`while-no-input`).
+    /// When `true`, compiled `nmjit` loops on Main poll every safepoint so
+    /// pending input interrupts circular lists and long loops identically to
+    /// GNU's `maybe_quit()` (`src/eval.c:1800-1834`).
+    #[inline(always)]
+    pub(crate) fn throw_on_input_bound(&self) -> bool {
+        !self.throw_on_input.is_nil()
+    }
+
     /// True when neither this Context's attention word under MASK nor the
     /// process's asynchronous word asks for attention: two loads, GNU's
     /// `!NILP (Vquit_flag) || pending_signals` shape.

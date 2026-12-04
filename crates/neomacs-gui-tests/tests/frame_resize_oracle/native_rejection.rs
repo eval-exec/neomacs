@@ -31,10 +31,6 @@ fn paired_rejection(backend: GuiBackend) {
         neomacs_gui_tests::unique_nonce()
     ));
     fs::create_dir_all(&artifacts).unwrap();
-    assert!(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").is_some(),
-        "set NEOVM_FORCE_ORACLE_PATH to the prescribed tmp/gnu-emacs-oracle/bin/emacs"
-    );
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU GUI oracle");
     let gnu = oracle.executable_path();

@@ -253,12 +253,13 @@ fn pin_packages(name: &str, note: Option<String>) -> Result<String, String> {
     let identity = environment.package_state()?;
     let digest = neomacs_infra::config_env::package_state::digest(&identity.to_record());
     let note = note.unwrap_or_else(|| "pinned from the sealed fixture".to_owned());
-    neomacs_infra::config_env::common::Spec::pin_packages(
-        &neomacs_infra::crate_root!(),
-        name,
-        &digest,
-        &note,
-    )?;
+    let crate_root = neomacs_infra::crate_root!();
+    neomacs_infra::config_env::common::Spec::pin_packages(&crate_root, name, &digest, &note)?;
+    if let neomacs_infra::config_env::package_state::PackageStateIdentity::Straight { ref repos } =
+        identity
+    {
+        neomacs_infra::config_env::common::Spec::pin_straight_repos(&crate_root, name, repos)?;
+    }
     Ok(digest)
 }
 

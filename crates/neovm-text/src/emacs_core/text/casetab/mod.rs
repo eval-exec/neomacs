@@ -290,11 +290,9 @@ pub fn current_case_table_for_buffer_in_state_with_symbols(
 
 /// The case-fold canon char-table to use as the search translate table for a
 /// search in `buf` -- GNU's `BVAR (current_buffer, case_canon_table)` used as
-/// the search `trt`. Returns `None` when `buf` uses the standard case table
-/// (the hot default path), so the search engine keeps its fast hardwired
-/// Unicode folding; returns `Some(canon)` only when a custom
-/// `set-case-syntax-pair` table is installed, so a custom pair (e.g. `[`/`]`)
-/// folds during search just as `char-equal` already does.
+/// the search `trt`. Standard and buffer-local tables both supply their actual
+/// canon table: standard-table identity does not imply Rust lowercase rules,
+/// and Lisp can modify the standard table's equivalence classes too.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn buffer_case_canon_table(buf: &neovm_edit::buffer::Buffer) -> Option<Value> {
     buffer_case_canon_table_with_symbols(buf, SymbolMode::Bare)
@@ -306,17 +304,10 @@ pub(crate) fn buffer_case_canon_table_with_symbols(
 ) -> Option<Value> {
     use neovm_edit::buffer::buffer::BUFFER_SLOT_CASE_TABLE;
     let table = buf.slots()[BUFFER_SLOT_CASE_TABLE.index()];
-    // Standard table (by object identity): fold via the hardwired path.
-    // Both invalid and valid standard tables return None, so their purpose
-    // and extras do not need validation or collection dependencies here.
-    let standard = STANDARD_CASE_TABLE_OBJECT.with(|slot| *slot.borrow());
-    if standard.is_some_and(|s| s.bits() == table.bits()) {
-        return None;
-    }
     if !is_case_table_with_symbols(&table, mode) {
         return None;
     }
-    // Custom table: the canon subsidiary lives in extras[1] (derived by
+    // The canon subsidiary lives in extras[1] (derived by
     // `set-case-table`). Only use it if it is a usable char-table.
     let canon = case_table_extra(table, 1);
     super::chartable::is_char_table(&canon).then_some(canon)

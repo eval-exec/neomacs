@@ -77,17 +77,17 @@ pub fn resolve_write_coding_system_symbol(
 ) -> SymId {
     // 1. Check coding-system-for-write
     let coding_system_for_write = eval.visible_variable_value_or_nil("coding-system-for-write");
-    if let Some(name) = coding_system_value_to_name(&coding_system_for_write) {
-        return intern(&name);
+    if let Some(symbol) = coding_system_value_to_symbol(&coding_system_for_write) {
+        return symbol;
     }
 
     // 2. Read the visible per-buffer slot, not only an explicitly local
     // override.  GNU's BVAR accessor sees the inherited slot value too.
     if let Some(buf) = eval.edit.buffers.get(buffer_id)
         && let Some(val) = buf.buffer_local_value("buffer-file-coding-system")
-        && let Some(name) = coding_system_value_to_name(&val)
+        && let Some(symbol) = coding_system_value_to_symbol(&val)
     {
-        return intern(&name);
+        return symbol;
     }
 
     match fallback {
@@ -115,6 +115,25 @@ pub fn coding_system_value_to_name(val: &Value) -> Option<String> {
                 None
             } else {
                 Some(name)
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Preserve the actual coding symbol at runtime selection boundaries.
+/// Legacy textual inputs are interned once; symbol inputs keep EQ identity.
+pub fn coding_system_value_to_symbol(value: &Value) -> Option<SymId> {
+    match value.kind() {
+        ValueKind::Nil => None,
+        ValueKind::Symbol(symbol) => Some(symbol),
+        ValueKind::String => {
+            let string = value.as_lisp_string()?;
+            let name = neovm_value::emacs_char::to_utf8_lossy(string.as_bytes());
+            if name.is_empty() || name == "nil" {
+                None
+            } else {
+                Some(intern(&name))
             }
         }
         _ => None,

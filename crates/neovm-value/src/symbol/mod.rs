@@ -991,6 +991,31 @@ impl CanonicalDispatchCells {
         self.function_epoch.load(Ordering::Acquire)
     }
 
+    /// Compute the read-only raw pointer to the canonical atomic
+    /// `function_epoch` word from a raw pointer to [`CanonicalDispatchCells`]
+    /// without forming an intermediate `&Obarray` or `&CanonicalDispatchCells`
+    /// shared reference (preserving provenance across later `&mut Obarray`
+    /// writes).
+    ///
+    /// # Safety
+    /// - `ptr` must point to a live, properly aligned `CanonicalDispatchCells`
+    ///   embedded in a pinned `Obarray` (such as `World`'s pinned
+    ///   `Box<UnsafeCell<Obarray>>` projection via
+    ///   `OBARRAY_DISPATCH_CELLS_OFFSET`) that will neither move nor drop while
+    ///   the returned pointer is dereferenced.
+    /// - Rust-side readers MUST access the returned address only through
+    ///   `AtomicU64::from_ptr(addr.cast_mut())` (`Acquire`), never a plain or
+    ///   volatile non-atomic read; only JIT-emitted machine code may issue an
+    ///   aligned 64-bit load synchronized with the runtime's `Acquire` edge.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub unsafe fn function_epoch_word_ptr_from_raw(ptr: *const Self) -> *const u64 {
+        // SAFETY: caller guarantees `ptr` points to a live, pinned
+        // `CanonicalDispatchCells`; `addr_of!` projects the inline atomic field
+        // without creating a shared reference.
+        unsafe { std::ptr::addr_of!((*ptr).function_epoch).cast::<u64>() }
+    }
+
     /// Detached clock domain for the current owner's admission mirror.
     #[inline(always)]
     #[doc(hidden)]
@@ -1292,30 +1317,34 @@ pub const LISP_SYMBOL_WRITE_WINDOW_OFFSET: usize = LISP_SYMBOL_FLAGS_OFFSET & !3
 
 /// The bits of a symbol's [`LispSymbol::write_window`] every inline or
 /// cached symbol-cell write tests: the redirect, the trapped-write state, the
-/// host-projection bit, and the whole `interned_global` byte. P1.3's watch
-/// byte joins the mask in the commit that adds it.
+/// host-projection bit, the `interned_global` byte, and the dedicated
+/// `display_affecting` byte (byte 31, leaving `function_unbound` at byte 30
+/// masked out). Keeping `display_affecting` separate from
+/// `SymbolFlags::RUNTIME_PROJECTED_BIT` lets display-affecting variables refuse
+/// fast-path writes/binds without changing parallel admission (`host_projected`).
 #[doc(hidden)]
-pub const SYMCELL_INLINE_WRITE_MASK: u16 = (SymbolFlags::REDIRECT_MASK
+pub const SYMCELL_INLINE_WRITE_MASK: u32 = (SymbolFlags::REDIRECT_MASK
     | SymbolFlags::TRAPPED_WRITE_MASK
-    | SymbolFlags::RUNTIME_PROJECTED_BIT) as u16
-    | 0xFF00;
+    | SymbolFlags::RUNTIME_PROJECTED_BIT) as u32
+    | 0x0000_FF00
+    | 0xFF00_0000;
 /// The masked window of a symbol a store may write without the general
-/// path: untrapped (no watcher, not a constant), not host-projected, and an
-/// interned member of the obarray, with redirect `Plainval`. For another
-/// redirect OR its code in: [`symcell_inline_write_value`].
-pub(crate) const SYMCELL_INLINE_WRITE_VALUE: u16 = 1 << 8;
+/// path: untrapped (no watcher, not a constant), not host-projected, not
+/// display-affecting, and an interned member of the obarray, with redirect
+/// `Plainval`. For another redirect OR its code in: [`symcell_inline_write_value`].
+pub(crate) const SYMCELL_INLINE_WRITE_VALUE: u32 = 1 << 8;
 
 /// [`SYMCELL_INLINE_WRITE_VALUE`] for a cell of REDIRECT.
 #[inline(always)]
 #[doc(hidden)]
-pub const fn symcell_inline_write_value(redirect: SymbolRedirect) -> u16 {
-    SYMCELL_INLINE_WRITE_VALUE | redirect as u16
+pub const fn symcell_inline_write_value(redirect: SymbolRedirect) -> u32 {
+    SYMCELL_INLINE_WRITE_VALUE | redirect as u32
 }
 
 const _: () = {
     assert!(std::mem::size_of::<bool>() == 1);
     assert!(SymbolTrappedWrite::Untrapped as u8 == 0);
-    assert!(SYMCELL_INLINE_WRITE_MASK == 0xFF8F);
+    assert!(SYMCELL_INLINE_WRITE_MASK == 0xFF00_FF8F);
     assert!(LISP_SYMBOL_INTERNED_GLOBAL_OFFSET == LISP_SYMBOL_FLAGS_OFFSET + 1);
     assert!(LISP_SYMBOL_INTERNED_GLOBAL_OFFSET & !3 == LISP_SYMBOL_WRITE_WINDOW_OFFSET);
     assert!(LISP_SYMBOL_WRITE_WINDOW_OFFSET + 4 <= LISP_SYMBOL_SIZE);
@@ -2837,8 +2866,11 @@ impl Obarray {
     #[inline]
     #[doc(hidden)]
     pub fn is_plain_value_cell_id(&self, id: SymId) -> bool {
-        self.slot(id)
-            .is_some_and(|sym| sym.flags().is_plain_untrapped_unprojected() && sym.interned_global)
+        self.slot(id).is_some_and(|sym| {
+            sym.flags().is_plain_untrapped_unprojected()
+                && sym.interned_global
+                && !sym.display_affecting
+        })
     }
 
     /// Mark `id` as carrying a host projection (see
@@ -2847,6 +2879,23 @@ impl Obarray {
     #[doc(hidden)]
     pub fn mark_runtime_projected_id(&mut self, id: SymId) {
         self.ensure_slot(id).set_runtime_projected(true);
+    }
+
+    /// Mark `id` as governing cached display/layout state
+    /// (`LispSymbol::display_affecting`). Armed at `Context` construction
+    /// (both fresh and pdump), refusing fast-path inline/cached writes and
+    /// `let` binds/unwinds via `SYMCELL_INLINE_WRITE_MASK` without setting
+    /// `SymbolFlags::RUNTIME_PROJECTED_BIT` (preserving parallel admission).
+    #[doc(hidden)]
+    pub fn mark_display_affecting_id(&mut self, id: SymId) {
+        self.ensure_slot(id).set_display_affecting(true);
+    }
+
+    /// Whether `id` is marked display-affecting in this obarray.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_display_affecting_id(&self, id: SymId) -> bool {
+        self.slot(id).is_some_and(|sym| sym.display_affecting())
     }
 
     /// GNU `SET_SYMBOL_VAL` on `id`'s cell -- watched, host-projected and

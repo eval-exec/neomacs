@@ -672,6 +672,63 @@ pub(crate) fn reorder_row_bidi(row: &mut GlyphRow, phys_cursor_col: Option<u16>)
     reorder_row_bidi_with_direction(row, phys_cursor_col, ParagraphDirection::Auto)
 }
 
+/// A resolved paragraph decision, independent of whether visual reordering ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedRowParagraphDirection {
+    Off,
+    LeftToRight,
+    RightToLeft,
+}
+
+impl ResolvedRowParagraphDirection {
+    pub(crate) fn is_reversed(self) -> bool {
+        self == Self::RightToLeft
+    }
+
+    pub(crate) fn paragraph_direction(self) -> ParagraphDirection {
+        match self {
+            Self::Off => ParagraphDirection::Off,
+            Self::LeftToRight => ParagraphDirection::LeftToRight,
+            Self::RightToLeft => ParagraphDirection::RightToLeft,
+        }
+    }
+}
+
+fn resolve_paragraph_direction_from_chars(
+    chars: &str,
+    configured: ParagraphDirection,
+) -> ResolvedRowParagraphDirection {
+    match configured {
+        ParagraphDirection::Off => ResolvedRowParagraphDirection::Off,
+        ParagraphDirection::LeftToRight => ResolvedRowParagraphDirection::LeftToRight,
+        ParagraphDirection::RightToLeft => ResolvedRowParagraphDirection::RightToLeft,
+        ParagraphDirection::Auto => {
+            if bidi::paragraph_base_level(chars, BidiDir::Auto) & 1 == 1 {
+                ResolvedRowParagraphDirection::RightToLeft
+            } else {
+                ResolvedRowParagraphDirection::LeftToRight
+            }
+        }
+    }
+}
+
+/// Freeze Auto's decision before neutral row decorations replace source glyphs.
+/// This inspects existing glyph representatives; it does not reorder the row.
+pub(crate) fn resolve_row_paragraph_direction(
+    row: &GlyphRow,
+    configured: ParagraphDirection,
+) -> ResolvedRowParagraphDirection {
+    if configured != ParagraphDirection::Auto {
+        return resolve_paragraph_direction_from_chars("", configured);
+    }
+    let units = collect_bidi_units(&row.glyphs[GlyphArea::Text.index()]);
+    if LtrBidiUnits::certify(&units).is_some() {
+        return ResolvedRowParagraphDirection::LeftToRight;
+    }
+    let chars: String = units.iter().map(|unit| unit.ch).collect();
+    resolve_paragraph_direction_from_chars(&chars, configured)
+}
+
 /// Rewrite the row into visual order under the buffer's requested paragraph
 /// direction (GNU `it->paragraph_embedding`, `src/xdisp.c:3600-3611`).
 pub(crate) fn reorder_row_bidi_with_direction(
@@ -723,8 +780,14 @@ pub(crate) fn reorder_row_bidi_with_direction(
         return identity.finish(row, phys_cursor_col);
     }
     let chars: String = units.iter().map(|unit| unit.ch).collect();
-    let levels = bidi::resolve_levels(&chars, base_dir);
-    let reversed_p = bidi::paragraph_base_level(&chars, base_dir) & 1 == 1;
+    let resolved = resolve_paragraph_direction_from_chars(&chars, paragraph_direction);
+    let fixed_base = if resolved.is_reversed() {
+        BidiDir::RTL
+    } else {
+        BidiDir::LTR
+    };
+    let levels = bidi::resolve_levels(&chars, fixed_base);
+    let reversed_p = resolved.is_reversed();
     if levels.len() != units.len() {
         return None;
     }

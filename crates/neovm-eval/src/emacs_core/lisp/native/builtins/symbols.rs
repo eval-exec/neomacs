@@ -509,8 +509,7 @@ pub(crate) fn defvaralias_impl(
     {
         let target = resolve_variable_alias_id_in_obarray(&ctx.obarray, old_symbol)?;
         ctx.store_variable(target, alias_value);
-        ctx.sync_cached_runtime_binding_by_id(target, alias_value);
-        ctx.refresh_gc_runtime_settings_after_change_by_id(target);
+        ctx.publish_runtime_binding_write_by_resolved_id(target, alias_value);
     }
     // GNU's fifth refusal, and it is deliberately down here: the specpdl scan
     // runs AFTER the value migration above and after the "Overwriting value"
@@ -806,6 +805,11 @@ pub(crate) fn builtin_fset_2(
         ));
     }
     eval.note_macro_expansion_mutation();
+    if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol)
+        && prev_fn != def
+    {
+        eval.retire_nmjit_for_fn(prev_fn);
+    }
     eval.obarray_mut().set_symbol_function_id_for(
         symbol,
         def,
@@ -954,6 +958,9 @@ pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) ->
         return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
     }
     eval.note_macro_expansion_mutation();
+    if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol) {
+        eval.retire_nmjit_for_fn(prev_fn);
+    }
     eval.obarray_mut().fmakunbound_id(symbol);
     Ok(args[0])
 }

@@ -364,7 +364,7 @@ fn e7p1_nmjit_registry_multi_owner_concurrent_leaf_across_two_stops_and_grace_re
             let final_stats = registry.stats().unwrap();
             assert_eq!(final_stats.active, 1);
             assert_eq!(final_stats.retired, 0);
-            assert_eq!(final_stats.active_calls, 0);
+            assert_eq!(final_stats.live_on_stack, 0);
 
             drop(admission);
             let (collector, keeper) = era.finish().unwrap();
@@ -457,9 +457,12 @@ fn e7p1_nmjit_registry_refuses_wrong_heap_busy_and_retains_on_poison() {
 
             let mut stop_a = era_a.stop().unwrap();
             let mut receipt_a = stop_a.mint_grace_receipt().unwrap();
-            let busy = registry_a
-                .hold_active_call_for_test(|| registry_a.reclaim_with_grace(&mut receipt_a));
-            assert!(matches!(busy, Err(NmjitRegistryError::Busy)));
+            if let Some((_, id2)) = compiled_a {
+                let busy = registry_a.pin_stack_liveness_for_test(id2, || {
+                    registry_a.reclaim_with_grace(&mut receipt_a)
+                });
+                assert!(matches!(busy, Err(NmjitRegistryError::Busy)));
+            }
             let mutex_busy = registry_a
                 .hold_state_lock_for_test(|| registry_a.reclaim_with_grace(&mut receipt_a));
             assert!(matches!(mutex_busy, Err(NmjitRegistryError::Busy)));

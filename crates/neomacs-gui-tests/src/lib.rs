@@ -100,10 +100,8 @@ pub enum Capability {
     ScreenCapture,
     /// A harness-owned compositor (Xvfb, Weston) that the test may start.
     CompositorControl,
-    /// A GNU Emacs executable is configured for comparisons
-    /// (`NEOMACS_GUI_TEST_GNU_EMACS`). The harness does not attest it:
-    /// CI's oracle action provisions the pinned build, and a local run is
-    /// only as trustworthy as the executable it points at.
+    /// The shared resolver has attested the explicitly configured GNU oracle.
+    /// Snapshot mode does not probe a binary and does not offer this capability.
     GnuOracle,
     /// The window server will actually make a window drawable: an unlocked
     /// console, an awake display, and a window on the active Space. Without
@@ -267,7 +265,12 @@ fn host_capabilities(backend: GuiBackend) -> CapabilitySet {
 
 fn probe_host_capabilities(backend: GuiBackend) -> CapabilitySet {
     let mut capabilities = backend.capabilities();
-    if std::env::var_os("NEOMACS_GUI_TEST_GNU_EMACS").is_some_and(|value| !value.is_empty()) {
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .unwrap_or_else(|error| panic!("GUI oracle mode: {error}"));
+    if neomacs_test_oracle::gnu::try_gnu_oracle_for_mode(mode)
+        .unwrap_or_else(|error| panic!("GUI oracle capability: {error}"))
+        .is_some()
+    {
         capabilities.insert(Capability::GnuOracle);
     }
     if screen_presentable(backend) {

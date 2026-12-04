@@ -1807,3 +1807,72 @@ fn text_window_redisplay_positions_end_a_truncated_last_row_at_the_next_line() {
         "clamped to ZV (layout 29 is Lisp 30)"
     );
 }
+
+#[test]
+fn text_window_redisplay_positions_clamps_insertion_boundary_end_to_walk_end() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval.frame_manager_mut().create_frame(
+        "output-emitter-text-extent-window-end",
+        320,
+        120,
+        buf_id,
+    );
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 2, 10, Rect::new(0.0, 0.0, 80.0, 32.0), true);
+    let mut emitter = WindowOutputEmitter::new(frame_id, window_id, 0, 0.0, 0.0);
+    emitter.begin_update(&mut eval);
+
+    begin_text_window_row(
+        TextWindowOutputTarget::from_builder(&mut builder),
+        &mut emitter,
+        &mut eval,
+        DisplayTextRowBegin {
+            display_row_index: 0,
+            row: 0,
+            col: 0,
+            y: 0.0,
+            x: 0.0,
+            start_charpos: LayoutCharPos0::new(0),
+        },
+    );
+    // Simulate a TextExtent walk [1, 5) (0-based walk_end = 4) inside a larger
+    // buffer: chars 1..=4 are drawn, then the artificial insertion boundary is
+    // pushed at Lisp position 5 (`end_buffer_pos = Some(5)`).
+    emitter.note_display_buffer_pos(LispCharPos1::new(4));
+    emitter.push_text_insertion_boundary(LispCharPos1::new(5), 32.0, 0.0, 8.0, 16.0, 0, 4);
+    finish_text_window_row(
+        TextWindowOutputTarget::from_builder(&mut builder),
+        &mut emitter,
+        DisplayTextRowMetrics {
+            line_spacing: 0.0,
+            y: 0.0,
+            height: 16.0,
+            ascent: 12.0,
+        },
+    );
+    builder.end_row();
+
+    let positions = TextWindowRedisplayPositions::from_output_rows(&emitter, 0, 4, |pos| {
+        EmacsBytePos::new(pos.get())
+    });
+    assert_eq!(
+        positions.window_end_lisp(),
+        LispCharPos1::new(5),
+        "insertion boundary at walk_end must not leak walk_end + 1 into query.end()"
+    );
+    assert_eq!(
+        positions.window_end_position().anchor().emacs_byte_pos(),
+        EmacsBytePos::new(4)
+    );
+}

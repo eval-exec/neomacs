@@ -255,21 +255,22 @@ fn b18_row4_active_call_busy_defers_reclaim_without_poison_and_next_stop_drains(
             .expect("compile leaf");
         registry.retire(id).expect("retire leaf");
 
-        // Hold an active call across a real stopped collection: must record a
-        // Busy deferral, keep the retired mapping alive, and NOT poison the era.
-        registry.hold_active_call_for_test(|| {
+        // Pin the retired code id on a stopped stack across a real stopped
+        // collection: must record a Busy deferral, keep the retired mapping
+        // alive, and NOT poison the era (`JIT-MODERN-r1` D2 stack-scan liveness).
+        registry.pin_stack_liveness_for_test(id, || {
             let _ = eval_printed(&mut ctx, "(garbage-collect)");
         });
 
         let during = registry.stats().expect("stats after Busy deferral");
         assert_eq!(
             during.retired, 1,
-            "retired leaf must remain retained while active_calls > 0"
+            "retired leaf must remain retained while live on a stopped stack"
         );
         let grace_busy = ctx.live_era_grace_stats().expect("grace stats");
         assert!(
             grace_busy.busy_deferrals >= 1,
-            "active_calls > 0 must increment busy_deferrals without poisoning"
+            "stack-pinned retired entry must increment busy_deferrals without poisoning"
         );
         assert_eq!(grace_busy.nmjit_leaves_reclaimed, 0);
 

@@ -791,7 +791,11 @@ pub fn message_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalRe
 #[doc(hidden)]
 pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_aliases(&eval.coding_systems, args, mode)
+    neovm_text::emacs_core::coding::builtin_coding_system_aliases(
+        &mut eval.coding_systems,
+        args,
+        mode,
+    )
 }
 #[doc(hidden)]
 pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
@@ -871,6 +875,23 @@ pub fn define_coding_system_internal(
             mode,
             quoting_style,
         )?;
+    // The World remains exclusive and no callback or park occurs between
+    // successful registration and reading its exact stored publication IDs.
+    let name = args[0].as_symbol_id(mode).ok_or_else(|| {
+        signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("symbolp"), args[0]],
+        )
+    })?;
+    let names = eval
+        .coding_systems
+        .definition_publication_names(name)
+        .ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string("Missing successful coding-system definition")],
+            )
+        })?;
     // SAFETY: the completed coding-system registration is recorded in
     // symbol value/property cells and in obarray membership (GNU interns the
     // `make_subsidiaries` names). This helper is noncalling and preserves
@@ -879,9 +900,7 @@ pub fn define_coding_system_internal(
     unsafe {
         eval.obarray.with_legacy_value_write(|obarray| {
             let mut vars = super::eval::VariableStore::new(obarray, Some(owner));
-            neovm_text::emacs_core::coding::record_lisp_define_coding_system_internal(
-                &mut vars, &args, mode,
-            );
+            neovm_text::emacs_core::coding::record_lisp_coding_system_names(&mut vars, &names);
         });
     }
     Ok(result)

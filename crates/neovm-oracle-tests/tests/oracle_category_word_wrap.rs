@@ -58,6 +58,60 @@ fn category_word_wrap_custom_ascii_table_obeys_kinsoku() {
     assert_interactive_parity(&form, expect_test::expect![["(15 24 24 23 24 23)"]]);
 }
 
+/// #18068 / #18533: warm-cache invalidation parity against GNU Emacs 31.1.
+/// Warms the buffer's category word-wrap policy and layout cache via
+/// `(redisplay t)` + `(vertical-motion 1)`, then mutates the SAME buffer's
+/// category table in place via BOTH `(aset (char-category-set ?x) ?| t)` and
+/// (separately) `(modify-category-entry ?x ?|)`, re-runs `(redisplay t)` and
+/// `(vertical-motion 1)`, and asserts identical wrap points before/after.
+#[test]
+fn category_word_wrap_warm_cache_invalidates_on_in_place_aset_and_modify_category_entry() {
+    let form = format!(
+        r#"(progn {SUPPORT}
+(let ((text (concat "supertag v0.4 " (make-string 60 ?x))))
+ (let ((warm-aset
+        (progn
+          (switch-to-buffer (get-buffer-create "*wrap-warm-aset*"))
+          (erase-buffer)
+          (insert text)
+          (set-category-table (copy-category-table))
+          (setq-local word-wrap t truncate-lines nil truncate-partial-width-windows nil word-wrap-by-category t)
+          (goto-char 1)
+          (set-window-start (selected-window) 1 t)
+          (let ((noninteractive nil) before after)
+            (redisplay t)
+            (vertical-motion 1)
+            (setq before (point))
+            (aset (char-category-set ?x) ?| t)
+            (goto-char 1)
+            (redisplay t)
+            (vertical-motion 1)
+            (setq after (point))
+            (list before after))))
+       (warm-modify
+        (progn
+          (switch-to-buffer (get-buffer-create "*wrap-warm-modify*"))
+          (erase-buffer)
+          (insert text)
+          (set-category-table (copy-category-table))
+          (setq-local word-wrap t truncate-lines nil truncate-partial-width-windows nil word-wrap-by-category t)
+          (goto-char 1)
+          (set-window-start (selected-window) 1 t)
+          (let ((noninteractive nil) before after)
+            (redisplay t)
+            (vertical-motion 1)
+            (setq before (point))
+            (modify-category-entry ?x ?|)
+            (goto-char 1)
+            (redisplay t)
+            (vertical-motion 1)
+            (setq after (point))
+            (list before after)))))
+   (list warm-aset warm-modify))))"#
+    );
+    assert_interactive_parity(&form, expect_test::expect![["((15 24) (15 24))"]]);
+}
+
 #[test]
 fn invisible_ellipsis_wrap_matches_gnu_with_word_wrap_on_and_off() {
     return_if_neovm_enable_oracle_proptest_not_set!();

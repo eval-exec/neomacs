@@ -1336,32 +1336,24 @@ pub(super) fn execute_restored_main_job(
             ticket,
             request,
         } => {
-            #[cfg(not(any(test, feature = "test-support")))]
-            {
-                let _ = (ctx, key, slice, ticket);
-                match request {}
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
-                    crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
-                }) {
-                    Ok(reply) => transport::NativeOutcome::Reply(
-                        crate::host_effect::native_outcome::NativeReply::Returned(
-                            crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
-                        ),
+            let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
+                crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
+            }) {
+                Ok(reply) => transport::NativeOutcome::Reply(
+                    crate::host_effect::native_outcome::NativeReply::Returned(
+                        crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
                     ),
-                    // D7 fail-closed: if `inhibit-quit` specbind fails, never
-                    // run the MainJob body unbound; settle HostClosed cleanly.
-                    Err(_) => transport::NativeOutcome::HostClosed,
-                };
-                let baton = ctx
-                    .green_seat()
-                    .and_then(|seat| seat.baton_ref())
-                    .expect("restored main holds the Baton");
-                scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
-                slice
-            }
+                ),
+                // D7 fail-closed: if `inhibit-quit` specbind fails, never
+                // run the MainJob body unbound; settle HostClosed cleanly.
+                Err(_) => transport::NativeOutcome::HostClosed,
+            };
+            let baton = ctx
+                .green_seat()
+                .and_then(|seat| seat.baton_ref())
+                .expect("restored main holds the Baton");
+            scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
+            slice
         }
     }
 }
@@ -1574,6 +1566,92 @@ pub(super) fn abort_pending_owner_resume(
                 tracing::error!(error = %refusal.error, "abort_pending_owner_resume transport retire rejected");
             }
         });
+    }
+}
+
+/// Production `thread-signal` cancellation for a worker parked in
+/// `Wait::HostRequest(key)` (S3b.3 F8 + B1 + S3).
+///
+/// Requires `&TurnRight` (the held Baton) so the check-then-act sequence
+/// (`is_service_reserved` -> `cancel_before_service`) cannot race with a
+/// concurrent main service turn.
+///
+/// - When `key` is still `ServicePhase::Reserved` and cancellable
+///   (`!native.defers_cancellation()`), suppresses it before dispatch via
+///   [`scheduling::ServiceRuntime::cancel_for_target_signal`], settles its
+///   `HostRegistry` record, and wakes the requester via
+///   [`super::scheduler::Control::cancel_before_service`] without ever running
+///   the native callback.
+/// - When `key` is uncancellable (`native.defers_cancellation()`) or already
+///   dispatched (`Serving`, `PendingNative`, `RealWait`, etc.), records
+///   `CancelReason::TargetSignal` on the transport actor and nudges main's
+///   native pump if `key` is in a pump-driven wait.
+pub(super) fn cancel_host_request_for_signal(
+    baton: &TurnRight,
+    requester: ThreadKey,
+    key: HostRequestKey,
+) {
+    let runtime = baton.green_runtime();
+    let Some(runtime) = runtime.as_ref() else {
+        return;
+    };
+    enum CancelAction {
+        SuppressReserved {
+            slice: super::scheduler::ReservedServiceSlice,
+            settled: SettledHostCall,
+            control: std::sync::Arc<super::scheduler::Control>,
+        },
+        NudgeInFlight {
+            control: std::sync::Arc<super::scheduler::Control>,
+        },
+        None,
+    }
+
+    let action = {
+        let control = std::sync::Arc::clone(&runtime.control);
+        let mut parked = runtime.parked.borrow_mut();
+        match parked.services.cancel_for_target_signal(key, &control) {
+            scheduling::TargetSignalCancel::SuppressedBeforeDispatch(slice) => {
+                debug_assert_eq!(slice.requester(), requester);
+                match parked.hosts().settle(key) {
+                    Ok(settled) => CancelAction::SuppressReserved {
+                        slice,
+                        settled,
+                        control,
+                    },
+                    Err(error) => {
+                        tracing::error!(
+                            ?key,
+                            %error,
+                            "cancel_host_request_for_signal failed to settle host record for suppressed request"
+                        );
+                        std::process::abort();
+                    }
+                }
+            }
+            scheduling::TargetSignalCancel::InFlight => CancelAction::NudgeInFlight { control },
+            scheduling::TargetSignalCancel::Ignored => CancelAction::None,
+        }
+    };
+
+    match action {
+        CancelAction::SuppressReserved {
+            slice,
+            settled,
+            control,
+        } => {
+            if let Err(refusal) = control.cancel_before_service(slice, settled) {
+                tracing::error!(
+                    reason = ?refusal.reason,
+                    "cancel_before_service refused an already-suppressed reserved request"
+                );
+                std::process::abort();
+            }
+        }
+        CancelAction::NudgeInFlight { control } => {
+            control.nudge_for_host_request_cancel(key);
+        }
+        CancelAction::None => {}
     }
 }
 

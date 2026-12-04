@@ -564,7 +564,7 @@ impl Context {
         values: &[Value],
         f: impl FnOnce(&mut Self) -> Result<T, Flow>,
     ) -> Result<T, Flow> {
-        if self.display_host.is_some() || !self.has_frame_host_route() {
+        if !self.is_hosted_green_worker() {
             return f(self);
         }
         let scope = self.save_specpdl_roots();
@@ -593,7 +593,7 @@ impl Context {
                 Err(reason) => ConnectionAdmission::Refused(reason),
             });
         }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
+        if !self.is_hosted_green_worker() {
             return Ok(ConnectionAdmission::NoHost);
         }
         Ok(
@@ -627,7 +627,6 @@ impl Context {
     /// (directly or routed). Callers that build a request only to discard
     /// it can skip the work when this is false.
     pub fn has_frame_host_route(&self) -> bool {
-        self.display_host.is_some()
-            || (self.is_green_worker_owner() && self.in_hosted_green_session())
+        self.display_host.is_some() || self.is_hosted_green_worker()
     }
 }

@@ -1209,6 +1209,124 @@ impl WindowLayoutVariable {
             symbols
         })[self as usize]
     }
+
+    /// Whether a write, dynamic bind/unwind, `kill-local-variable`,
+    /// `makunbound`, or thread switch of this variable must invalidate
+    /// cached display/layout state (`display_var_change_count`,
+    /// `redisplay_generation`, and the symbol's `display_affecting` write-
+    /// window bit).
+    ///
+    /// Single source of truth derived exhaustively from every
+    /// [`WindowLayoutVariable`] that layout and display read. Adding a new
+    /// layout-read variable forces an explicit classification here rather than
+    /// letting cached layout queries silently serve stale rows.
+    pub const fn invalidates_display_cache(self) -> bool {
+        match self {
+            // Attested GNU contract (`xdisp.c:17115-17127`, `:20557-20563`,
+            // `:20920-20931`, `:18135`): bare `setq` or marker moves on
+            // `overlay-arrow-string` / `overlay-arrow-position` keep retained
+            // rows until `force-window-update`.
+            Self::OverlayArrowPosition | Self::OverlayArrowString => false,
+            // Pure scroll-step / scroll-margin knobs: GNU consults them only
+            // when choosing where the *next* scroll lands, never invalidating
+            // the layout of text currently on screen.
+            Self::MaximumScrollMargin
+            | Self::ScrollConservatively
+            | Self::ScrollMargin
+            | Self::ScrollMinibufferConservatively
+            | Self::ScrollStep => false,
+            // Every remaining variable read by layout/display/chrome/cursor
+            // invalidates cached display rows on any binding transition.
+            Self::AutoCompositionFunction
+            | Self::AutoCompositionMode
+            | Self::BidiDisplayReordering
+            | Self::BidiParagraphDirection
+            | Self::BidiParagraphSeparateRe
+            | Self::BidiParagraphStartRe
+            | Self::BufferDisplayTable
+            | Self::BufferInvisibilitySpec
+            | Self::CharPropertyAliasAlist
+            | Self::CompactBarMode
+            | Self::CtlArrow
+            | Self::CursorInNonSelectedWindows
+            | Self::CursorType
+            | Self::DefaultTextProperties
+            | Self::DisplayFillColumnIndicator
+            | Self::DisplayFillColumnIndicatorCharacter
+            | Self::DisplayFillColumnIndicatorColumn
+            | Self::DisplayLineNumbers
+            | Self::DisplayLineNumbersCurrentAbsolute
+            | Self::DisplayLineNumbersMajorTick
+            | Self::DisplayLineNumbersMinorTick
+            | Self::DisplayLineNumbersOffset
+            | Self::DisplayLineNumbersWiden
+            | Self::DisplayLineNumbersWidth
+            | Self::FaceRemappingAlist
+            | Self::FillColumn
+            | Self::FringeCursorAlist
+            | Self::FringeIndicatorAlist
+            | Self::FringesOutsideMargins
+            | Self::GlyphlessCharDisplay
+            | Self::HeaderLineFormat
+            | Self::HeaderLineIndentWidth
+            | Self::HorizontalScrollBar
+            | Self::ImageScalingFactor
+            | Self::IndicateBufferBoundaries
+            | Self::IndicateEmptyLines
+            | Self::LargeHscrollThreshold
+            | Self::LeftFringeWidth
+            | Self::LeftMargin
+            | Self::LeftMarginWidth
+            | Self::LinePrefix
+            | Self::LineSpacing
+            | Self::MaxMiniWindowHeight
+            | Self::MenuBarFinalItems
+            | Self::ModeLineFormat
+            | Self::NeomacsCursorEffect
+            | Self::NeomacsToolbarIconDirectory
+            | Self::NeomacsToolbarIconTheme
+            | Self::NeomacsVisualCursors
+            | Self::NobreakCharDisplay
+            | Self::OverlayArrowVariableList
+            | Self::RedisplayAdhocScrollInResizeMiniWindows
+            | Self::ResizeMiniWindows
+            | Self::RightFringeWidth
+            | Self::RightMarginWidth
+            | Self::ScrollBarHeight
+            | Self::ScrollBarWidth
+            | Self::ScrollDownAggressively
+            | Self::ScrollUpAggressively
+            | Self::SelectiveDisplay
+            | Self::SelectiveDisplayEllipses
+            | Self::ShowTrailingWhitespace
+            | Self::StandardDisplayTable
+            | Self::TabBarButtonMargin
+            | Self::TabBarButtonRelief
+            | Self::TabLineFormat
+            | Self::TabStopList
+            | Self::TabWidth
+            | Self::ToolBarMap
+            | Self::TruncateLines
+            | Self::TruncatePartialWidthWindows
+            | Self::VerticalScrollBar
+            | Self::WordWrap
+            | Self::WordWrapByCategory
+            | Self::WrapPrefix
+            | Self::XCursorForePixel
+            | Self::XStretchCursor => true,
+        }
+    }
+
+    /// Iterate over every [`WindowLayoutVariable`] that invalidates display
+    /// caches on change.
+    pub fn display_invalidating_vars() -> impl Iterator<Item = Self> {
+        use strum::VariantArray;
+
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .filter(|var| var.invalidates_display_cache())
+    }
 }
 
 /// Live-window history state that GNU Emacs stores directly on `struct window`.

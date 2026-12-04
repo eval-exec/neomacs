@@ -1,5 +1,6 @@
 //! Windows output mode and screen-buffer ownership.
 //! Crossterm owns handles; the cursor adapter uses Microsoft windows-sys bindings.
+use super::super::tty_init;
 use crossterm::Command;
 use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
@@ -161,6 +162,27 @@ impl Drop for Session {
 
 pub(crate) fn check() -> Result<(), String> {
     with_session(|_| Ok(())).map_err(|error| error.to_string())
+}
+
+/// Query the visible Windows console window dimensions in character cells
+/// (`srWindow.Right - srWindow.Left + 1`, `srWindow.Bottom - srWindow.Top + 1`),
+/// matching GNU `get_tty_size` (`src/sysdep.c:1424-1434`) and
+/// `initialize_w32_display` (`src/w32console.c:1111-1114`).
+///
+/// Queries the active console screen buffer (`CONOUT$`) first so processes
+/// attached to a console with redirected stdout still see their viewport, and
+/// falls back to `GetStdHandle(STD_OUTPUT_HANDLE)` when `CONOUT$` is
+/// unavailable (for example under an inherited ConPTY handle). Uses `srWindow`,
+/// never the scrollback buffer size `dwSize`, and does not initialize the
+/// thread-local output `Session`.
+pub(crate) fn console_window_size_cells() -> io::Result<(u32, u32)> {
+    match ScreenBuffer::current() {
+        Ok(screen) => match console_info::window_size_cells((*screen.handle()).cast()) {
+            Ok(size) => Ok(size),
+            Err(_) => console_info::std_output_window_size_cells(),
+        },
+        Err(_) => console_info::std_output_window_size_cells(),
+    }
 }
 pub(crate) fn attributes() -> TtyAttributeCapabilities {
     let vt = with_session(|session| Ok(session.vt)).unwrap_or(false);
@@ -362,5 +384,43 @@ mod cursor_info {
         } else {
             Ok((info.dwSize, info.bVisible != 0))
         }
+    }
+}
+
+mod console_info {
+    use super::*;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+
+    pub(super) fn window_size_cells(handle: HANDLE) -> io::Result<(u32, u32)> {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::from_raw_os_error(6)); // ERROR_INVALID_HANDLE
+        }
+        // SAFETY: `CONSOLE_SCREEN_BUFFER_INFO` is a plain Win32 C struct.
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: `handle` is borrowed for this synchronous call and `info` is
+        // valid writable storage; Windows retains no pointer after return.
+        if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let window = info.srWindow;
+        Ok(tty_init::console_window_rect_cells(
+            window.Left,
+            window.Top,
+            window.Right,
+            window.Bottom,
+        ))
+    }
+
+    pub(super) fn std_output_window_size_cells() -> io::Result<(u32, u32)> {
+        // SAFETY: `GetStdHandle` returns a borrowed process standard handle
+        // that must not be closed.
+        let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        window_size_cells(handle)
     }
 }

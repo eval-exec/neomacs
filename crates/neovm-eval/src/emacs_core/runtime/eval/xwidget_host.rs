@@ -11,7 +11,7 @@
 //!   over the C4b host-service hop, which main serves even while parked;
 //! - an owner with no host and no hosted session keeps today's behaviour.
 //!
-//! `DestroyWebkit` (`kill-xwidget`) defers quit (`defers_quit()`), matching
+//! `DestroyWebkit` (`kill-xwidget`) defers cancellation (`defers_cancellation()`), matching
 //! GNU `Fkill_xwidget`'s `block_input ()` release with no `QUIT`, so a
 //! concurrent quit never leaks a native webview.
 //!

@@ -206,6 +206,7 @@ pub(super) fn snapshot(heap: &TaggedHeap, marks_final: bool) -> MemoryInventory 
     arena!(bignum_arena, |object: &BignumObj| {
         TaggedHeap::bignum_payload_layout(&object.value)
     });
+    arena!(bool_vector_arena, TaggedHeap::bool_vector_payload_layout);
 
     // List ownership is disjoint, including each detached sweep cursor.
     for head in [
@@ -570,13 +571,7 @@ unsafe fn header_payload(heap: &TaggedHeap, header: *const GcHeader) -> PayloadL
                         TaggedHeap::bignum_payload_layout(&(*(v as *const BignumObj)).value)
                     }
                     VecLikeType::BoolVector => {
-                        let bytes = size_of_val((*(v as *const BoolVectorObj)).words());
-                        PayloadLayout {
-                            logical_bytes: bytes,
-                            capacity_bytes: bytes,
-                            owned: true,
-                            mapped: false,
-                        }
+                        TaggedHeap::bool_vector_payload_layout(&*(v as *const BoolVectorObj))
                     }
                     VecLikeType::Font => {
                         let mut payload = TaggedHeap::veclike_payload_layout(v);

@@ -22,6 +22,8 @@ fn host_invalid_nan_result() -> &'static str {
     // value is the compiler's canonical NaN, while the runtime instruction
     // produces the target's default NaN (negative x86, positive arm64).
     let zero = std::hint::black_box(0.0f64);
+    // Deliberate 0.0 / 0.0 via `black_box` to observe the target's runtime NaN sign.
+    #[allow(clippy::eq_op)]
     if (zero / zero).is_sign_negative() {
         "OK -0.0e+NaN"
     } else {

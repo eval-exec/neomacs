@@ -394,16 +394,11 @@ fn gnu_editor_uses_attested_oracle_program() {
         "attested GNU oracle program must resolve to an absolute path, got {}",
         editor.program.display()
     );
-    if let Some(forced) = std::env::var_os("NEOVM_FORCE_ORACLE_PATH") {
-        let canonical_forced =
-            std::fs::canonicalize(&forced).unwrap_or_else(|_| PathBuf::from(&forced));
-        let canonical_actual =
-            std::fs::canonicalize(&editor.program).unwrap_or_else(|_| editor.program.clone());
-        assert_eq!(
-            canonical_actual, canonical_forced,
-            "GNU editor program must honor NEOVM_FORCE_ORACLE_PATH rather than substituting PATH emacs"
-        );
-    }
+    assert_eq!(
+        editor.program,
+        neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
+        "the TUI wrapper must preserve the shared resolver's checked executable"
+    );
     assert!(
         !neomacs_tui_tests::oracle::gnu_oracle_stamp().is_empty(),
         "attested GNU oracle stamp must be non-empty"

@@ -703,10 +703,10 @@ fn a_workers_make_terminal_frame_on_the_selected_terminal_matches_mains() {
     assert_eq!(on_main(&mut ev, shape), main_shape);
 }
 
-/// Opening a new tty installs a native terminal host that main must own;
-/// a worker is refused explicitly and its draft frame is removed.
+/// When main has no `tty_frame_host_factory`, a worker's `OpenTty` MainJob
+/// receives the same unavailable error as main and rolls back its draft frame.
 #[test]
-fn a_workers_new_tty_open_is_refused_and_rolled_back() {
+fn a_workers_new_tty_open_without_factory_fails_and_rolls_back() {
     let host = RecordingDisplayHost::new();
     let mut ev = hosted_on(host);
     let frames = on_main(&mut ev, "(length (frame-list))");
@@ -715,9 +715,566 @@ fn a_workers_new_tty_open_is_refused_and_rolled_back() {
             &mut ev,
             "(make-terminal-frame '((tty . \"/dev/pts/neo-test\") (tty-type . \"xterm\")))"
         ),
-        "(err \"A new terminal must be opened by the main thread\")"
+        "(err \"TTY frame host unavailable\")"
     );
     assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+}
+
+/// S3b.3 case 3c: when main owns a `tty_frame_host_factory`, a hosted Green
+/// worker's `(make-terminal-frame '((tty . ...) (tty-type . ...)))` routes
+/// `MainJobRequest::OpenTty` to main's restored Context, opens and installs
+/// the native TTY host on main's OS thread, runs any deferred batch redisplay
+/// installer on main, publishes `tty-erase-char` on the worker without
+/// clobbering main's active `let` binding (F9), and reuses the existing
+/// terminal on a subsequent worker call for the same device.
+#[test]
+fn worker_make_terminal_frame_opens_new_tty_via_main_job() {
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MockTerminalHost;
+    impl TerminalHost for MockTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct MockFactory {
+        open_count: std::sync::Arc<AtomicUsize>,
+        deferred_runs: std::sync::Arc<AtomicUsize>,
+        opened_on_main: std::sync::Arc<AtomicUsize>,
+        main_thread_id: std::thread::ThreadId,
+        deferred_armed: bool,
+    }
+
+    impl TtyFrameHostFactory for MockFactory {
+        fn open_tty(
+            &mut self,
+            _request: TtyFrameOpenRequest,
+        ) -> Result<OpenedTtyFrameHost, String> {
+            self.open_count.fetch_add(1, Ordering::Relaxed);
+            if std::thread::current().id() == self.main_thread_id {
+                self.opened_on_main.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(96, 30).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x08,
+                Box::new(MockTerminalHost),
+            ))
+        }
+
+        fn take_deferred_redisplay(&mut self) -> Option<Box<dyn FnOnce(&mut Context)>> {
+            if !self.deferred_armed {
+                return None;
+            }
+            self.deferred_armed = false;
+            let runs = std::sync::Arc::clone(&self.deferred_runs);
+            let main_id = self.main_thread_id;
+            Some(Box::new(move |ctx| {
+                assert_eq!(std::thread::current().id(), main_id);
+                assert!(!ctx.is_hosted_green_worker());
+                runs.fetch_add(1, Ordering::Relaxed);
+            }))
+        }
+    }
+
+    let open_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let deferred_runs = std::sync::Arc::new(AtomicUsize::new(0));
+    let opened_on_main = std::sync::Arc::new(AtomicUsize::new(0));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    // GNU `init_sys_modes` (`src/sysdep.c:1112-1115`) sets `tty-erase-char` to
+    // nil when `noninteractive` is truthy; mark this hosted GUI session
+    // interactive so the worker's `OpenTty` publishes the terminal's `0x08`
+    // VERASE byte.
+    ev.set_variable("noninteractive", Value::NIL);
+    ev.set_tty_frame_host_factory(Box::new(MockFactory {
+        open_count: std::sync::Arc::clone(&open_count),
+        deferred_runs: std::sync::Arc::clone(&deferred_runs),
+        opened_on_main: std::sync::Arc::clone(&opened_on_main),
+        main_thread_id: std::thread::current().id(),
+        deferred_armed: true,
+    }));
+
+    // F9 dynamic-extent safety: even while main holds an active `let` binding
+    // of `tty-erase-char = 99` across `(thread-join w)`, the worker's OpenTty
+    // must leave main's dynamic binding at 99 while updating the global
+    // `tty-erase-char` to 8 (matching GNU `Vtty_erase_char` + thread switch).
+    let dynamic_check = on_main(
+        &mut ev,
+        "(let ((inside (let ((tty-erase-char 99))
+                         (let ((w (make-thread
+                                   (lambda ()
+                                     (setq s3b3-f1
+                                           (make-terminal-frame
+                                            '((tty . \"/dev/pts/neo-worker\")
+                                              (tty-type . \"xterm-256color\"))))
+                                     tty-erase-char))))
+                           (list (thread-join w) tty-erase-char)))))
+           (list inside tty-erase-char))",
+    );
+    assert_eq!(dynamic_check, "((8 99) 8)");
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(opened_on_main.load(Ordering::Relaxed), 1);
+    assert_eq!(deferred_runs.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep s3b3-f1) (frame-live-p s3b3-f1) \
+                   (terminal-name (frame-terminal s3b3-f1)) \
+                   (tty-type (frame-terminal s3b3-f1)) \
+                   tty-erase-char \
+                   (frame-text-cols s3b3-f1))"
+        ),
+        "(t t \"/dev/pts/neo-worker\" \"xterm-256color\" 8 96)"
+    );
+    // Opening a second frame on the same tty device from a worker reuses the
+    // already-open terminal (GNU get_named_terminal) without re-opening.
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(setq s3b3-f2 (make-terminal-frame '((tty . \"/dev/pts/neo-worker\") (tty-type . \"xterm-256color\"))))"
+        ),
+        "ok"
+    );
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(eq (frame-terminal s3b3-f1) (frame-terminal s3b3-f2))"
+        ),
+        "t"
+    );
+}
+
+/// S3b.3 S1 / N-a / N-c: if a worker's `make-terminal-frame` fails AFTER main
+/// already ran `OpenTty` and installed the terminal (here: `green_park_impl`
+/// parked-root retirement failure for that exact worker thread key discarding
+/// the decoded `Opened` outcome), the error rollback must close and mark the
+/// newly opened terminal deleted (`delete_terminal` called once, terminal
+/// absent from active registry) as well as deleting the draft frame, AND keep
+/// GNU's strictly monotonic terminal numbering (next open gets a strictly
+/// greater terminal ID, never reusing the rolled-back ID).
+#[test]
+fn s1_worker_make_terminal_frame_rolls_back_opened_tty_on_post_open_error() {
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use neovm_eval::test_support::authority::{
+        fail_next_parked_root_retirement_for_thread_for_test, thread_id_of_for_test,
+    };
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    struct CountingTerminalHost {
+        delete_count: Arc<AtomicUsize>,
+    }
+    impl TerminalHost for CountingTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_terminal(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            self.delete_count.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    struct FailingAfterOpenFactory {
+        opened_ids: Arc<Mutex<Vec<u64>>>,
+        delete_count: Arc<AtomicUsize>,
+        target_worker_id: Arc<AtomicU64>,
+    }
+    impl TtyFrameHostFactory for FailingAfterOpenFactory {
+        fn open_tty(&mut self, request: TtyFrameOpenRequest) -> Result<OpenedTtyFrameHost, String> {
+            self.opened_ids.lock().unwrap().push(request.terminal_id());
+            // N-c: key-scoped hook targeting ONLY `s1-worker`'s own
+            // `retire_parked_roots` right after `finish_owner_reply` decodes
+            // `Ok(Opened)` (never affecting main or sibling threads).
+            let target = self.target_worker_id.swap(u64::MAX, Ordering::SeqCst);
+            if target != u64::MAX {
+                fail_next_parked_root_retirement_for_thread_for_test(Some(target));
+            }
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(80, 24).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x7f,
+                Box::new(CountingTerminalHost {
+                    delete_count: Arc::clone(&self.delete_count),
+                }),
+            ))
+        }
+    }
+
+    let opened_ids = Arc::new(Mutex::new(Vec::new()));
+    let delete_count = Arc::new(AtomicUsize::new(0));
+    let target_worker_id = Arc::new(AtomicU64::new(u64::MAX));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    ev.set_tty_frame_host_factory(Box::new(FailingAfterOpenFactory {
+        opened_ids: Arc::clone(&opened_ids),
+        delete_count: Arc::clone(&delete_count),
+        target_worker_id: Arc::clone(&target_worker_id),
+    }));
+
+    let frames_before = ev.frame_manager().frame_list().len();
+    on_main(
+        &mut ev,
+        "(setq s1-worker
+               (make-thread
+                (lambda ()
+                  (condition-case err
+                      (make-terminal-frame '((tty . \"/dev/pts/s1-orphan\")
+                                             (tty-type . \"xterm-256color\")))
+                    (error (list 'caught (car err)))))))",
+    );
+    let worker_id = thread_id_of_for_test(&ev, "s1-worker");
+    target_worker_id.store(worker_id, Ordering::SeqCst);
+    let result = on_main(&mut ev, "(thread-join s1-worker)");
+    fail_next_parked_root_retirement_for_thread_for_test(None);
+
+    assert_eq!(result, "(caught error)");
+    assert_eq!(opened_ids.lock().unwrap().len(), 1);
+    assert_eq!(
+        delete_count.load(Ordering::Relaxed),
+        1,
+        "S1: opened terminal must be closed via delete_terminal when post-open error occurs"
+    );
+    assert_eq!(
+        ev.frame_manager().frame_list().len(),
+        frames_before,
+        "S1: draft frame must be rolled back"
+    );
+    assert!(
+        crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/s1-orphan")
+            .is_none(),
+        "S1: rolled-back terminal must not remain active in terminal registry"
+    );
+
+    // N-a: a subsequent TTY open must allocate a strictly greater terminal ID
+    // (GNU monotonic numbering; rollback kept the tombstone instead of retain).
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(setq s1-f2 (make-terminal-frame '((tty . \"/dev/pts/s1-after\") (tty-type . \"xterm-256color\"))))"
+        ),
+        "ok"
+    );
+    let ids = opened_ids.lock().unwrap().clone();
+    assert_eq!(ids.len(), 2);
+    assert!(
+        ids[1] > ids[0],
+        "N-a: terminal IDs must remain strictly monotonic after rollback, got {ids:?}"
+    );
+}
+
+/// S3b.3 R1: two Green workers concurrently opening distinct new TTYs must
+/// allocate distinct, strictly monotonic terminal IDs on main inside the
+/// `OpenTty` MainJob (never pre-allocating colliding IDs on the workers before
+/// parking). Both terminals stay live without overwriting each other's host,
+/// and deleting the first terminal leaves the second intact.
+#[test]
+fn r1_two_workers_opening_distinct_new_ttys_concurrently_get_distinct_monotonic_ids() {
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct TaggedTerminalHost {
+        device: String,
+        deleted: Arc<Mutex<Vec<String>>>,
+    }
+    impl TerminalHost for TaggedTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_terminal(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            self.deleted.lock().unwrap().push(self.device.clone());
+            Ok(())
+        }
+    }
+
+    struct RecordingFactory {
+        opened: Arc<Mutex<Vec<(u64, String)>>>,
+        deleted: Arc<Mutex<Vec<String>>>,
+        frames_at_first_open: Arc<std::sync::atomic::AtomicUsize>,
+        deferred_armed: bool,
+    }
+    impl TtyFrameHostFactory for RecordingFactory {
+        fn open_tty(&mut self, request: TtyFrameOpenRequest) -> Result<OpenedTtyFrameHost, String> {
+            self.opened
+                .lock()
+                .unwrap()
+                .push((request.terminal_id(), request.device().to_owned()));
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(80, 24).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x7f,
+                Box::new(TaggedTerminalHost {
+                    device: request.device().to_owned(),
+                    deleted: Arc::clone(&self.deleted),
+                }),
+            ))
+        }
+
+        fn take_deferred_redisplay(&mut self) -> Option<Box<dyn FnOnce(&mut Context)>> {
+            if !self.deferred_armed {
+                return None;
+            }
+            self.deferred_armed = false;
+            let frames_at_first_open = Arc::clone(&self.frames_at_first_open);
+            Some(Box::new(move |ctx| {
+                // Runs on main right after the 1st `open_tty`: proves w2 already
+                // created its draft frame inside `builtin_make_terminal_frame`
+                // before main served w1's first `OpenTty` (the exact R1 window).
+                frames_at_first_open.store(
+                    ctx.frame_manager().frame_list().len(),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+            }))
+        }
+    }
+
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let deleted = Arc::new(Mutex::new(Vec::new()));
+    let frames_at_first_open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    let frames_before = ev.frame_manager().frame_list().len();
+    ev.set_tty_frame_host_factory(Box::new(RecordingFactory {
+        opened: Arc::clone(&opened),
+        deleted: Arc::clone(&deleted),
+        frames_at_first_open: Arc::clone(&frames_at_first_open),
+        deferred_armed: true,
+    }));
+
+    // Defer `MainJob` dispatch until BOTH workers have queued `OpenTty`,
+    // proving deterministically that both workers created their draft frames
+    // and parked inside `builtin_make_terminal_frame` before main opens either
+    // TTY (the exact pre-R1 collision window).
+    neovm_eval::test_support::authority::defer_main_job_until_queued_for_test(&ev, 2);
+    on_main(
+        &mut ev,
+        "(let* ((w1 (make-thread
+                     (lambda ()
+                       (setq r1-f1 (make-terminal-frame
+                                    '((tty . \"/dev/pts/r1-a\")
+                                      (tty-type . \"xterm-256color\")))))))
+                (w2 (make-thread
+                     (lambda ()
+                       (setq r1-f2 (make-terminal-frame
+                                    '((tty . \"/dev/pts/r1-b\")
+                                      (tty-type . \"xterm-256color\"))))))))
+           (thread-join w1)
+           (thread-join w2))",
+    );
+    neovm_eval::test_support::authority::defer_main_job_until_queued_for_test(&ev, 0);
+
+    assert_eq!(
+        frames_at_first_open.load(std::sync::atomic::Ordering::SeqCst),
+        frames_before + 2,
+        "R1: both workers must have created draft frames before main finished the 1st OpenTty"
+    );
+
+    let opened_records = opened.lock().unwrap().clone();
+    assert_eq!(
+        opened_records.len(),
+        2,
+        "R1: both distinct devices must be opened on main"
+    );
+    assert!(
+        opened_records[0].0 < opened_records[1].0,
+        "R1: terminal IDs must be strictly monotonic and distinct, got {opened_records:?}"
+    );
+    assert!(
+        deleted.lock().unwrap().is_empty(),
+        "R1: neither terminal host may be deleted/overwritten during concurrent open"
+    );
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (frame-live-p r1-f1) (frame-live-p r1-f2) \
+                   (eq (frame-terminal r1-f1) (frame-terminal r1-f2)) \
+                   (terminal-name (frame-terminal r1-f1)) \
+                   (terminal-name (frame-terminal r1-f2)))"
+        ),
+        "(t t nil \"/dev/pts/r1-a\" \"/dev/pts/r1-b\")"
+    );
+    assert!(
+        crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/r1-a")
+            .is_some()
+            && crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/r1-b")
+                .is_some(),
+        "R1: both terminals must remain active in the terminal registry"
+    );
+
+    // Deleting the first terminal closes only /dev/pts/r1-a and leaves r1-f2 live.
+    on_main(&mut ev, "(delete-terminal (frame-terminal r1-f1))");
+    assert_eq!(*deleted.lock().unwrap(), vec!["/dev/pts/r1-a".to_string()]);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (frame-live-p r1-f1) (frame-live-p r1-f2) \
+                   (terminal-name (frame-terminal r1-f2)))"
+        ),
+        "(nil t \"/dev/pts/r1-b\")"
+    );
+}
+
+/// S3b.3 R1 defense-in-depth: `install_opened_tty` refuses any `terminal_id`
+/// already present in `TerminalManager`, closes the rejected host cleanly via
+/// `delete_terminal`, and leaves the existing terminal untouched.
+#[test]
+fn r1_install_opened_tty_refuses_already_present_terminal_id() {
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingHost(Arc<AtomicUsize>);
+    impl TerminalHost for CountingHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn delete_terminal(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    let _ev = hosted_on(RecordingDisplayHost::new());
+    let first_deletes = Arc::new(AtomicUsize::new(0));
+    let dup_deletes = Arc::new(AtomicUsize::new(0));
+    let id = crate::emacs_core::terminal::pure::allocate_terminal_id();
+
+    let first_req = TtyFrameOpenRequest::new(
+        id,
+        neovm_value::display_vocab::FrameId(101),
+        "/dev/pts/r1-dup-first".to_string(),
+        "xterm-256color".to_string(),
+    )
+    .expect("valid request");
+    let first_host = OpenedTtyFrameHost::new(
+        TtyFrameSize::new(80, 24).expect("valid size"),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+        0x7f,
+        Box::new(CountingHost(Arc::clone(&first_deletes))),
+    );
+    assert!(crate::emacs_core::terminal::pure::install_opened_tty(&first_req, first_host).is_ok());
+
+    let dup_req = TtyFrameOpenRequest::new(
+        id,
+        neovm_value::display_vocab::FrameId(102),
+        "/dev/pts/r1-dup-second".to_string(),
+        "xterm-256color".to_string(),
+    )
+    .expect("valid request");
+    let dup_host = OpenedTtyFrameHost::new(
+        TtyFrameSize::new(80, 24).expect("valid size"),
+        neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+        0x7f,
+        Box::new(CountingHost(Arc::clone(&dup_deletes))),
+    );
+    let err = crate::emacs_core::terminal::pure::install_opened_tty(&dup_req, dup_host)
+        .expect_err("R1: duplicate terminal_id must be refused");
+    assert!(
+        err.contains("already registered"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        dup_deletes.load(Ordering::Relaxed),
+        1,
+        "R1: rejected duplicate host must be closed via delete_terminal"
+    );
+    assert_eq!(
+        first_deletes.load(Ordering::Relaxed),
+        0,
+        "R1: existing terminal host must not be disturbed"
+    );
+    assert_eq!(
+        crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/r1-dup-first"),
+        Some(id)
+    );
+    assert_eq!(
+        crate::emacs_core::terminal::pure::active_tty_terminal_id_by_name("/dev/pts/r1-dup-second"),
+        None
+    );
+}
+
+/// S3b.3 S2 / N-b: Main with a `display_host` installed and no
+/// `tty_frame_host_factory` must NOT route `make-terminal-frame` to itself as
+/// a `MainJob` (which failed as `MainIsRequester` / `"Main-Context job refused:
+/// host is closed"`). Both routing and GC hop-rooting use
+/// `is_hosted_green_worker()`, so main runs directly and signals
+/// `"TTY frame host unavailable"`.
+#[test]
+fn s2_main_with_display_host_and_no_tty_factory_reports_tty_unavailable() {
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    assert!(ev.has_frame_host_route());
+    assert!(!ev.is_hosted_green_worker());
+    let result = on_main(
+        &mut ev,
+        "(condition-case err
+           (make-terminal-frame '((tty . \"/dev/pts/s2-main\") (tty-type . \"xterm-256color\")))
+         (error (car (cdr err))))",
+    );
+    assert_eq!(result, "\"TTY frame host unavailable\"");
+}
+
+/// S3b.3 B1 end-to-end: real `(delete-frame f2)` from a worker hit by real
+/// `(thread-signal ...)` while parked across its native release hops must NOT
+/// suppress `RetireAlpha` or `Destroy`: both run on main exactly once, the
+/// frame is deleted cleanly, and the signal is raised at the worker's next
+/// yield point afterward.
+#[test]
+fn b1_thread_signal_during_workers_frame_release_keeps_the_release() {
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (mut ev, host) = hosted_with_connection();
+    on_main(&mut ev, "(setq f2 (x-create-frame '((name . \"two\"))))");
+    let f2 = frame_id_of(&mut ev, "f2");
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "b1-delete-worker",
+        "(condition-case err
+           (progn
+             (delete-frame f2)
+             (list 'released
+                   (condition-case sig
+                       (progn (thread-yield) 'no-signal)
+                     (error (list 'after-yield sig)))))
+         (error (list 'aborted err)))",
+    );
+    on_main(
+        &mut ev,
+        "(thread-signal b1-delete-worker 'error '(\"b1-delete-frame\"))",
+    );
+    let join_result = on_main(
+        &mut ev,
+        "(condition-case err
+           (thread-join b1-delete-worker)
+         (error (list 'join-err err)))",
+    );
+    assert_eq!(join_result, "(join-err (error \"b1-delete-frame\"))");
+    assert_eq!(on_main(&mut ev, "(frame-live-p f2)"), "nil");
+    assert_eq!(*host.retired_alpha.borrow(), vec![f2]);
+    assert_eq!(*host.destroyed_gui_frames.borrow(), vec![f2]);
 }
 
 /// GNU `src/xfns.c:2309-2390` (`x_set_name` / `x_set_title`):

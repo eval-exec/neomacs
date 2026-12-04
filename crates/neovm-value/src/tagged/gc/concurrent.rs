@@ -706,6 +706,7 @@ impl TaggedHeap {
             start_count[ChunkClass::Bignum as usize] = self.bignum_arena.pages.len();
             start_count[ChunkClass::SymbolWithPos as usize] =
                 self.symbol_with_pos_arena.pages.len();
+            start_count[ChunkClass::BoolVector as usize] = self.bool_vector_arena.pages.len();
             return chunk_map::LeafPageSnapshot::default();
         }
         fn bases<T: PagedObject>(arena: &ObjectArena<T>) -> FxHashSet<usize> {
@@ -720,6 +721,7 @@ impl TaggedHeap {
             bases(&self.marker_arena),
             bases(&self.bignum_arena),
             bases(&self.symbol_with_pos_arena),
+            bases(&self.bool_vector_arena),
         )
     }
 
@@ -1039,6 +1041,7 @@ impl TaggedHeap {
         std::mem::forget(std::mem::take(&mut self.symbol_with_pos_arena.pages));
         std::mem::forget(std::mem::take(&mut self.marker_arena.pages));
         std::mem::forget(std::mem::take(&mut self.bignum_arena.pages));
+        std::mem::forget(std::mem::take(&mut self.bool_vector_arena.pages));
         std::mem::forget(std::mem::take(&mut self.retired_vector_buffers));
         if self.concurrent_claims() {
             self.retain_concurrent_hash_storage_for_abandonment();

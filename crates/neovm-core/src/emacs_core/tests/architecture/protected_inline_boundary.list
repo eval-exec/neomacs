@@ -74,6 +74,20 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::pad_bytecode_frame_base	run_loop	# #
 never	emacs_core/runtime/bytecode/vm.rs	Vm::drop_underflowed_frame_handlers	run_loop	# #[cold] #[inline(never)]: an underflow backstop drops this frame's handlers before the error propagates
 never	emacs_core/runtime/bytecode/vm.rs	Vm::reject_bytecode_frame_for_budget	run_loop	# #[cold] #[inline(never)]: the bytecode-stack-overflow reject is a cold exit, never inlined into run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::run_checked_interpreter	run_loop	# checked monomorph only; #[inline(never)] #[cold] so it does not share run_loop's registers. Verified run_interpreter_driver stays #[inline(always)] inside run_loop
+never	emacs_core/runtime/bytecode/vm.rs	Vm::run_owner_interpreter	run_loop	# INTERPRETER-r0 step 1: the owner monomorph, out of line like the checked one so the verified fetch keeps run_loop's registers; #[inline(never)]
+always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_mode_active	run_loop,inline	# INTERPRETER-r0 step 1: `owner.is_some() && !owner_attached`, two field loads once per run_loop entry; #[inline(always)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_flush_counters	run_loop	# INTERPRETER-r0 step 1: once per run_loop exit in owner mode only (folded away on Main: the call is under `if owner_mode`); #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin	run_loop	# INTERPRETER-r0 step 1: owner mode only (`if OWNER`), #[cold] #[inline(never)]: the ticket bracket's request
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the ticket bracket's give-back
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end_or_abort	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_stop_or_interrupt	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the poll's slow path
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_note_call_escape	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_serial_stack_call	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the serial Bcall under a ticket
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_primitive_arm	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[inline(never)]: the catalog arm of a resolved builtin
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_resolve_call_target	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[inline(never)]: Call resolution without shared writes
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_warm_callee	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: a cold admission cell, under a ticket
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_lifecycle_closing	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the 1-in-1024 Closing sample of the owner poll (takes the scheduler lock)
+exempt	emacs_core/runtime/bytecode/vm.rs	Vm::dispatch_builtin_subr_from_stack_args_unchecked	run_loop	# INTERPRETER-r0 step 1: the owner Direct arm calls the undispatched builtin entry (`if OWNER`); Main's call sites reach it through call_resolved_builtin_from_stack_args, whose hint is theirs to tune; no hint pinned here
 never	emacs_core/runtime/bytecode/vm.rs	Vm::resolve_stack_call_target	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::resume_flow_out_of_line	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	invalid_bytecode_flow	run_loop
@@ -480,3 +494,5 @@ exempt	emacs_core/lisp/native/builtins/cons_list.rs	bytecode_elt_values_in_state
 exempt	emacs_core/runtime/eval/apply.rs	Context::save_specpdl_roots	funcall_general_untraced	# existing root helper reached only by the new positioned-function cold arm; retain existing attributes pending protected codegen census
 exempt	emacs_core/runtime/eval/apply.rs	Context::push_specpdl_root	funcall_general_untraced	# existing root helper reached only by the new positioned-function cold arm; retain existing attributes pending protected codegen census
 exempt	emacs_core/runtime/eval/apply.rs	Context::restore_specpdl_roots	funcall_general_untraced	# existing root helper reached only by the new positioned-function cold arm; retain existing attributes pending protected codegen census
+exempt	emacs_core/runtime/eval/apply.rs	Context::probe_nmjit_on_main	apply1	# parallel-era nmjit fast probe reached only when legacy_jit_withdrawn() is true; retain #[inline(always)] pending protected codegen census
+exempt	emacs_core/runtime/eval/apply.rs	Context::run_nmjit_dispatch_on_main	apply1	# cold parallel-era nmjit dispatch helper reached only when legacy_jit_withdrawn() is true and probe_nmjit_on_main hits; retain #[cold] #[inline(never)] pending protected codegen census

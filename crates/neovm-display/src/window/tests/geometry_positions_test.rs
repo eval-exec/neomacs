@@ -58,6 +58,54 @@ fn view(window: &PresentationWindow) -> SnapshotWindowGeometry<'_> {
 }
 
 #[test]
+fn query_anchors_do_not_change_eager_or_deferred_hits_or_last_row_fallback() {
+    let mut marker = point(13, 0, 0, 0);
+    marker.role = DisplayPointRole::OverlaidMarker;
+    let visible = vec![marker, point(13, 0, 4, 32), point(14, 0, 5, 40)];
+    let baseline = make_snapshot(
+        vec![DisplayPointRow::from_points(visible.clone())],
+        vec![mapping(0, 0, 0)],
+    );
+    let mut anchor = point(13, 0, 0, -8);
+    anchor.role = DisplayPointRole::QueryAnchor;
+    let mut anchored_points = vec![anchor];
+    anchored_points.extend(visible);
+    let mut later_anchor = point(20, 1, 0, -8);
+    later_anchor.role = DisplayPointRole::QueryAnchor;
+    let anchored = make_snapshot(
+        vec![
+            DisplayPointRow::from_points(anchored_points),
+            DisplayPointRow::from_points(vec![later_anchor]),
+        ],
+        vec![mapping(0, 0, 0), mapping(1, 1, 30)],
+    );
+    let (baseline_eager, baseline_deferred) = pair(&baseline);
+    let (anchored_eager, anchored_deferred) = pair(&anchored);
+    for (baseline_window, anchored_window) in [
+        (&baseline_eager, &anchored_eager),
+        (&baseline_deferred, &anchored_deferred),
+    ] {
+        let query = view(anchored_window)
+            .point_for_buffer_pos(LispCharPos1::new(13))
+            .unwrap()
+            .unwrap();
+        assert_eq!(query.in_text_body().x().get(), -8.0);
+        assert_eq!(query.role(), DisplayPointRole::QueryAnchor);
+        // Window-local y=16 hits the text row; 40 and 100 exercise the
+        // last-row fallback, including a later row containing only an anchor.
+        for y in [16, 40, 100] {
+            for x in [-8, 0, 7, 8, 31, 32, 39, 40, 48, 64] {
+                assert_eq!(
+                    view(anchored_window).point_at_window_coords(x, y),
+                    view(baseline_window).point_at_window_coords(x, y),
+                    "x={x}, y={y}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn deferred_positions_match_hidden_bidi_coordinate_and_mixed_height_queries() {
     let mut marker = point(4, 0, 1, 8);
     marker.role = DisplayPointRole::OverlaidMarker;

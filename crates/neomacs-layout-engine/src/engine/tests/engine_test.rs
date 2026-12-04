@@ -14,6 +14,9 @@ mod probe_row_engine_test;
 #[path = "live_overlay_engine_test.rs"]
 mod live_overlay_engine_test;
 
+#[path = "right_clipped_replacement_test.rs"]
+mod right_clipped_replacement_test;
+
 /// A surface point in a presentation composed with nothing in motion.
 ///
 /// The production path builds the same value by mapping through the projection
@@ -1945,6 +1948,7 @@ fn test_window_params() -> WindowParams {
         measurement_width: None,
         source_extent: crate::types::WindowSourceExtent::Viewport,
         measurement_pixels: None,
+        measurement_end_charpos: None,
         measurement_stop_after_charpos: None,
         query_target: None,
         force_start: false,
@@ -7013,6 +7017,67 @@ fn a_cursor_only_replay_publishes_the_same_line_number_field_as_the_walk_it_reus
         .expect("the replay reported the reused rows' field");
 
     assert_eq!(replay_field, full_walk_field);
+}
+
+#[test]
+fn absolute_line_numbers_reuse_wrapped_rows_within_the_current_buffer_line() {
+    let long_line = "wrapped text ".repeat(12);
+    let text = format!("before\n{long_line}\n{}", "after\n".repeat(20));
+    let setup = || {
+        let (mut eval, frame, buffer, _) = incr_editing_frame(&text, 360, 320);
+        realize_test_gui_frame(&mut eval, frame);
+        install_test_gnu_line_number_face_inheritance(&mut eval);
+        eval.eval_str(
+            "(internal-set-lisp-face-attribute
+               'line-number-current-line :weight 'bold (selected-frame))",
+        )
+        .expect("set the current line number apart from the rest");
+        eval.buffer_manager_mut()
+            .get_mut(buffer)
+            .expect("buffer")
+            .set_buffer_local("display-line-numbers", Value::T);
+        (eval, frame, buffer)
+    };
+    let move_point = |eval: &mut Context, buffer, byte| {
+        eval.buffer_manager_mut()
+            .get_mut(buffer)
+            .expect("buffer")
+            .goto_emacs_byte_pos(EmacsBytePos::new(byte))
+    };
+    let next_line = 8 + long_line.len();
+    let expected = [72, 10, next_line].map(|point| {
+        let (mut eval, frame, buffer) = setup();
+        move_point(&mut eval, buffer, point);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        selected_window_layout_trace(&eval, &engine, frame)
+    });
+
+    let (mut eval, frame, buffer) = setup();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    move_point(&mut eval, buffer, 10);
+    engine.layout_frame_rust(&mut eval, frame);
+    // Let the character tables initialized on the first walk settle.
+    engine.layout_frame_rust(&mut eval, frame);
+    let mut previous_row = selected_window_layout_trace(&eval, &engine, frame)
+        .phys_cursor
+        .expect("initial cursor")
+        .row;
+
+    for ((point, cursor_only), reference) in
+        [(72, 1), (10, 1), (next_line, 0)].into_iter().zip(expected)
+    {
+        move_point(&mut eval, buffer, point);
+        engine.layout_frame_rust(&mut eval, frame);
+        assert_eq!(engine.last_layout_stats().cursor_only_windows, cursor_only);
+        let trace = selected_window_layout_trace(&eval, &engine, frame);
+        let row = trace.phys_cursor.as_ref().expect("moved cursor").row;
+        if cursor_only == 1 {
+            assert_ne!(row, previous_row);
+        }
+        assert_eq!(trace, reference);
+        previous_row = row;
+    }
 }
 
 #[test]
@@ -41487,4 +41552,415 @@ fn text_extent_partial_static_composition_preserves_real_point_like_gnu() {
         w_pt_inside > w_pt_start,
         "real PT strictly inside 3-char composition must decompose (3 ASCII chars > 1 wide glyph): inside={w_pt_inside}, start={w_pt_start}"
     );
+}
+
+/// Regression test for the typed `measurement_end_charpos` vs `buffer_size` (`ZV`)
+/// split in `WindowLayoutQueryScope::TextExtent` (#18154):
+/// 1. Overlay `after-string` / `before-string` anchored AT `TO` is included when
+///    the walk lands at `charpos == measurement_end` (matching GNU `window_text_pixel_size`).
+/// 2. When a static composition starting before `TO` overshoots `TO` (`charpos >
+///    measurement_end`), an overlay `before-string` anchored past `TO` at the
+///    composition's end is NOT included.
+/// 3. An empty `TextExtent` (`start == end < ZV`) still publishes the text
+///    insertion boundary at `TO` so `point_for_buffer_pos(TO)` resolves.
+/// 4. Trailing whitespace inspection (`buffer_trailing_whitespace_p`) uses real
+///    `ZV`, not `TO`, so `"   x"` measured over `1..4` is NOT treated as
+///    trailing whitespace at EOB.
+#[test]
+fn text_extent_keeps_real_zv_separate_from_measurement_end() {
+    use neovm_core::buffer::{CharPos0, LispCharPos1};
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("wtps-zv-split", 640, 240, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    assert!(eval.frame_manager_mut().select_frame(frame_id));
+    let win_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+
+    let run_query = |engine: &mut LayoutEngine,
+                     eval: &mut neovm_core::emacs_core::Context,
+                     start: i64,
+                     end: i64| {
+        engine
+            .query_window_layout(
+                eval,
+                frame_id,
+                win_id,
+                WindowLayoutQueryScope::TextExtent {
+                    buffer: buf_id,
+                    start: LispCharPos1::new(start),
+                    end: LispCharPos1::new(end),
+                    width: None,
+                    height: None,
+                },
+            )
+            .expect("TextExtent query")
+            .into_geometry()
+            .expect("geometry")
+    };
+
+    let mut engine = LayoutEngine::new_without_font_metrics();
+
+    // Case 1: overlay after-string anchored at TO = 3 in "abcd" IS included.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcd")
+             (let ((ov (make-overlay 1 3)))
+               (overlay-put ov 'after-string "ZZZZZ"))
+             (goto-char 1))"#,
+    )
+    .expect("setup overlay after-string at TO");
+    let g_after_1_3 = run_query(&mut engine, &mut eval, 1, 3);
+    let g_after_1_5 = run_query(&mut engine, &mut eval, 1, 5);
+    assert_eq!(
+        g_after_1_3.rows[0].end_x,
+        7 * 8,
+        "after-string anchored at TO=3 must be included (2 + 5 chars)"
+    );
+    assert_eq!(
+        g_after_1_5.rows[0].end_x,
+        9 * 8,
+        "full 1..5 extent must include all 4 + 5 chars"
+    );
+
+    // Case 2: composition [1,4) -> "界" overshoots TO=2 to pos 4; an overlay
+    // before-string anchored at pos 4 (past TO) must NOT be included in 1..2,
+    // while 1..4 (where TO == 4) DOES include it.
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcd")
+             (put-text-property 1 4 'composition '((3 . "界")))
+             (let ((ov (make-overlay 4 5)))
+               (overlay-put ov 'before-string "ZZZZZ"))
+             (goto-char 5))"#,
+    )
+    .expect("setup composition overshoot + overlay at pos 4");
+    let g_comp_1_2 = run_query(&mut engine, &mut eval, 1, 2);
+    let g_comp_1_4 = run_query(&mut engine, &mut eval, 1, 4);
+    assert!(
+        g_comp_1_4.rows[0].end_x > g_comp_1_2.rows[0].end_x + 30,
+        "overlay anchored past TO (at pos 4) must be excluded when composition overshoots TO=2: 1..2={}, 1..4={}",
+        g_comp_1_2.rows[0].end_x,
+        g_comp_1_4.rows[0].end_x
+    );
+
+    // Case 3: empty TextExtent [3, 3) with TO < ZV still publishes insertion boundary at pos 3.
+    eval.eval_str(r#"(progn (erase-buffer) (insert "abcd") (goto-char 1))"#)
+        .expect("setup empty TextExtent");
+    let g_empty = run_query(&mut engine, &mut eval, 3, 3);
+    assert!(
+        g_empty.point_for_buffer_pos(LispCharPos1::new(3)).is_some(),
+        "empty TextExtent [3, 3) must publish insertion boundary at TO=3"
+    );
+
+    // Case 4: trailing-whitespace check on snapshot keeps real ZV ("   x" is not trailing).
+    eval.eval_str(r#"(progn (erase-buffer) (insert "   x") (goto-char 1))"#)
+        .expect("setup trailing whitespace check");
+    let snapshot = crate::neovm_bridge::LayoutBufferSnapshot::from_buffer(
+        eval.buffer_manager().get(buf_id).expect("buffer"),
+    );
+    assert!(
+        !crate::display_row::trailing_whitespace::buffer_trailing_whitespace_p(
+            &snapshot,
+            0,
+            CharPos0::ZERO,
+        ),
+        "spaces before 'x' must not be classified as trailing whitespace"
+    );
+}
+
+#[path = "hscroll_marker_direction_test.rs"]
+mod hscroll_marker_direction_test;
+
+#[test]
+fn graphical_hscroll_line_number_query_marker_preserves_iterator_hits() {
+    use neovm_core::window::{DisplayPointRole, WindowDisplaySnapshot};
+    for (text, hscroll, first_pos, next_pos, is_vector, is_eol) in [
+        ("0123456789abcdefghij\n", 5usize, 6i64, 7i64, false, false),
+        ("0123456789\rZ\n", 10, 11, 11, true, false),
+        ("01234\nnext\n", 5, 6, 6, false, true),
+    ] {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buffer = eval.buffer_manager().current_buffer().expect("buffer").id();
+        {
+            let mut buffers = eval.buffer_manager_mut();
+            let buffer = buffers.get_mut(buffer).expect("buffer");
+            buffer.insert(text);
+            buffer.set_buffer_local("truncate-lines", Value::T);
+            buffer.set_buffer_local("display-line-numbers", Value::T);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new((first_pos - 1) as usize));
+        }
+        let frame_id = eval.frame_manager_mut().create_frame(
+            "graphical-hscroll-query-marker",
+            640,
+            180,
+            buffer,
+        );
+        {
+            let mut frames = eval.frame_manager_mut();
+            let frame = frames.get_mut(frame_id).expect("frame");
+            // The old generic trace helper leaves this unset and exercises
+            // the categorical path, which already publishes query markers.
+            frame.set_window_system(Some(Value::symbol("neo")));
+            frame.set_parameter(Value::symbol("left-fringe"), Value::fixnum(8));
+            frame.set_parameter(Value::symbol("right-fringe"), Value::fixnum(8));
+            let selected = frame.selected_window;
+            if let neovm_core::window::Window::Leaf {
+                hscroll: offset,
+                window_start,
+                ..
+            } = frame.find_window_mut(selected).expect("window")
+            {
+                *offset = hscroll;
+                *window_start = LispCharPos1::ONE;
+            }
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        let markers: Vec<_> = trace
+            .points
+            .iter()
+            .filter(|point| point.row == 0 && point.role == DisplayPointRole::OverlaidMarker)
+            .collect();
+        assert_eq!(
+            markers.len(),
+            1,
+            "{text:?}: one query marker: {:?}",
+            trace.points
+        );
+        let marker = markers[0];
+        assert_eq!(
+            (marker.buffer_pos.as_i64(), marker.x, marker.col),
+            (first_pos, 0, 0)
+        );
+        let cw = marker.width;
+        assert!(cw > 0);
+        let first = trace
+            .points
+            .iter()
+            .find(|point| {
+                point.row == 0 && point.role.is_position() && point.buffer_pos.as_i64() == first_pos
+            })
+            .expect("retain ordinary source/newline point past gutter");
+        let gutter = first.x;
+        let gutter_cols = first.col;
+        assert!(gutter >= 2 * cw);
+        assert_eq!(gutter, gutter_cols * cw);
+        let snapshot = WindowDisplaySnapshot {
+            points: trace.points.clone(),
+            rows: trace.output_rows.clone(),
+            ..WindowDisplaySnapshot::default()
+        };
+        // Half a primitive is resolved before GNU inserts the line number.
+        let hit = snapshot
+            .point_at_coords(text_area_at(cw / 2, first.y))
+            .expect("half-cell hit");
+        assert_eq!((hit.buffer_pos.as_i64(), hit.col, hit.x), (first_pos, 0, 0));
+        for x in [gutter - cw, gutter] {
+            let hit = snapshot
+                .point_at_coords(text_area_at(x, first.y))
+                .expect("gutter hit");
+            if is_eol {
+                // Public PV still uses the ordinary insertion point at gutter;
+                // query iterator origin is zero, yielding dx == clicked x.
+                assert_eq!((hit.buffer_pos.as_i64(), hit.x), (first_pos, 0));
+                assert_eq!(hit.column_for_click(x, cw), x / cw);
+            } else {
+                assert_eq!(hit.buffer_pos.as_i64(), next_pos);
+                assert_eq!(
+                    (hit.x, hit.col),
+                    (gutter + cw, gutter_cols + 1),
+                    "{text:?}, x={x}, vector={is_vector}"
+                );
+            }
+        }
+        // Geometry-only query marker must not become a painted '$' with fringes.
+        assert!(
+            !engine
+                .last_frame_display_state
+                .as_ref()
+                .expect("display state")
+                .window_matrices
+                .iter()
+                .flat_map(|window| &window.matrix.rows)
+                .filter(|row| row.role == GlyphRowRole::Text)
+                .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+                .any(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: '$' }))
+        );
+    }
+}
+
+#[test]
+fn graphical_partial_tab_hscroll_keeps_final_cursor_and_raster_at_query_origin() {
+    use neomacs_display_protocol::glyph_matrix::{TextRowGeometry, VisualTextGlyphIndex};
+    use neovm_core::window::WindowDisplaySnapshot;
+    for (line_numbers, point_on_tab) in [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+        {
+            let mut buffers = eval.buffer_manager_mut();
+            let buffer = buffers.get_mut(buffer_id).unwrap();
+            buffer.insert("first line\n\t\rabcdefghijklmno\nlast line\n");
+            buffer.set_buffer_local("truncate-lines", Value::T);
+            buffer.set_buffer_local("auto-hscroll-mode", Value::NIL);
+            buffer.set_buffer_local("mode-line-format", Value::NIL);
+            buffer.set_buffer_local(
+                "display-line-numbers",
+                if line_numbers { Value::T } else { Value::NIL },
+            );
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(if point_on_tab { 11 } else { 12 }));
+        }
+        let frame_id =
+            eval.frame_manager_mut()
+                .create_frame("partial-tab-raster", 640, 180, buffer_id);
+        let window;
+        {
+            let mut frames = eval.frame_manager_mut();
+            let frame = frames.get_mut(frame_id).unwrap();
+            frame.set_window_system(Some(Value::symbol("neo")));
+            frame.set_parameter(Value::symbol("left-fringe"), Value::fixnum(8));
+            frame.set_parameter(Value::symbol("right-fringe"), Value::fixnum(8));
+            window = frame.selected_window;
+            if let neovm_core::window::Window::Leaf {
+                hscroll,
+                window_start,
+                ..
+            } = frame.find_window_mut(window).unwrap()
+            {
+                *hscroll = 3;
+                *window_start = LispCharPos1::ONE;
+            }
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let trace = selected_window_layout_trace(&eval, &engine, frame_id);
+        let cursor = trace.phys_cursor.as_ref().expect("physical TAB/CR cursor");
+        let cr = trace
+            .points
+            .iter()
+            .find(|point| point.role.is_position() && point.buffer_pos.as_i64() == 13)
+            .expect("canonical first CR glyph");
+        let snapshot = eval
+            .frame_manager()
+            .get(frame_id)
+            .unwrap()
+            .redisplay_snapshot(window)
+            .unwrap();
+        let bounds = snapshot.regions.text_body;
+        let state = engine.last_frame_display_state.as_ref().unwrap();
+        let matrix = &state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id.get() == window.0 as i64)
+            .unwrap()
+            .matrix;
+        let (row, caret_index) = matrix
+            .rows
+            .iter()
+            .find_map(|row| {
+                if row.role != GlyphRowRole::Text {
+                    return None;
+                }
+                row.glyphs[GlyphArea::Text.index()]
+                    .iter()
+                    .position(|glyph| {
+                        !glyph.padding
+                            && glyph.provenance.buffer_charpos() == Some(12)
+                            && matches!(glyph.glyph_type, GlyphType::Char { ch: '^' })
+                    })
+                    .map(|index| (row, index))
+            })
+            .expect("final retained CR caret primitive");
+        let geometry = TextRowGeometry::new(row, bounds, cr.width as f32);
+        let raster_x = geometry
+            .x_at_glyph(VisualTextGlyphIndex::new(caret_index as u16))
+            .expect("final raster caret x")
+            - bounds.x;
+        assert_eq!(
+            raster_x.round() as i64,
+            cr.x,
+            "LN={line_numbers}: final raster differs from canonical query, pixel_x={}, points={:?}",
+            row.pixel_x,
+            trace.points
+        );
+        if point_on_tab {
+            let tab_index = row.glyphs[GlyphArea::Text.index()]
+                .iter()
+                .position(|glyph| {
+                    !glyph.padding
+                        && glyph.provenance.buffer_charpos() == Some(11)
+                        && matches!(glyph.glyph_type, GlyphType::Stretch { .. })
+                })
+                .expect("retained partial TAB primitive");
+            let tab_x = geometry
+                .x_at_glyph(VisualTextGlyphIndex::new(tab_index as u16))
+                .expect("final raster TAB x")
+                - bounds.x;
+            assert_eq!(
+                cursor.x,
+                tab_x.round() as i64,
+                "LN={line_numbers}: partial TAB cursor uses its actual clipped raster origin"
+            );
+        } else {
+            assert_eq!(
+                cursor.x, cr.x,
+                "LN={line_numbers}: final CR cursor remap shares canonical caret origin"
+            );
+        }
+        let hits = WindowDisplaySnapshot {
+            points: trace.points.clone(),
+            rows: trace.output_rows.clone(),
+            ..WindowDisplaySnapshot::default()
+        };
+        let after_vector = 2 * cr.width + 1;
+        let mut click_inputs = vec![cr.x + after_vector];
+        if !point_on_tab {
+            click_inputs.push(cursor.x + after_vector);
+        }
+        for click_x in click_inputs {
+            let hit = hits.point_at_coords(text_area_at(click_x, cr.y)).unwrap();
+            assert_eq!(
+                hit.buffer_pos.as_i64(),
+                14,
+                "LN={line_numbers}: same absolute click after the vector hits a, x={click_x}"
+            );
+        }
+        let logical_tab = engine
+            .query_window_layout(
+                &mut eval,
+                frame_id,
+                window,
+                neovm_core::window::WindowLayoutQueryScope::Position {
+                    target: LispCharPos1::new(12),
+                },
+            )
+            .expect("signed TAB query")
+            .into_geometry()
+            .unwrap();
+        let hidden_tab = logical_tab
+            .point_for_buffer_pos(LispCharPos1::new(12))
+            .expect("hidden logical TAB target remains addressable");
+        assert!(
+            hidden_tab.x < 0 && hidden_tab.col < 0,
+            "LN={line_numbers}: do not turn clipped physical TAB origin into logical X: {hidden_tab:?}"
+        );
+    }
 }

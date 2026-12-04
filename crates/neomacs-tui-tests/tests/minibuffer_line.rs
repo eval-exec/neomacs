@@ -17,20 +17,19 @@
 
 use crate::support;
 use neomacs_infra::packages;
+use neomacs_melpa_test_support::EmacsRuntime;
 use std::time::Duration;
 use support::*;
 
 /// Provision the package once from the ELPA lock row into the shared cache.
-fn mount_minibuffer_line(
-    driver: &packages::PathGnuDriver,
-) -> neomacs_infra::packages::ProvisionedPackage {
+fn mount_minibuffer_line(driver: &EmacsRuntime) -> neomacs_infra::packages::ProvisionedPackage {
     packages::provision(&packages::pin("minibuffer-line", "0.1"), driver)
         .expect("provision minibuffer-line from GNU ELPA")
 }
 
 #[test]
 fn minibuffer_line_mode_displays_the_format_in_the_miniwindow() {
-    let driver = packages::PathGnuDriver::resolve().expect("resolve the install editor");
+    let driver = EmacsRuntime::gnu_emacs();
     let provisioned = mount_minibuffer_line(&driver);
     let (mut gnu, mut neo) = boot_pair(&format!("-l {}", provisioned.source_file().display()));
     // Deterministic format: the package default embeds the hostname and
@@ -60,7 +59,7 @@ fn minibuffer_line_mode_displays_the_format_in_the_miniwindow() {
 
 #[test]
 fn minibuffer_line_updates_on_its_refresh_timer() {
-    let driver = packages::PathGnuDriver::resolve().expect("resolve the install editor");
+    let driver = EmacsRuntime::gnu_emacs();
     let provisioned = mount_minibuffer_line(&driver);
     let (mut gnu, mut neo) = boot_pair(&format!("-l {}", provisioned.source_file().display()));
     // A 1s refresh interval with a counting marker proves the refresh timer

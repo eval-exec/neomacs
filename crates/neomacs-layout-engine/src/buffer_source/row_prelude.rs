@@ -14,6 +14,7 @@ use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::walk_state::{
     FaceScanCheckpoint, LineNumberFieldLayout, LineNumberRenderState,
 };
+use crate::display_source_progress::DisplaySourceVisualRowProgress;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::types::{DisplayLineNumbersMode, WindowParams};
 
@@ -61,6 +62,75 @@ impl BufferSourceContinuationRowPreludeRequest {
 }
 
 impl BufferSourceRowPreludeRequestContext {
+    /// Re-seat an ordinary or pushed source row after its structural line
+    /// number has been produced and before its line-/wrap-prefix is consumed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_canonical_graphical_hscroll<FS: crate::neovm_bridge::FaceServices>(
+        self,
+        source_render: &mut TextRowSourceRenderState<'_, FS>,
+        progress: &mut DisplaySourceVisualRowProgress<'_>,
+        row_geometry: &DisplayRowGeometryState,
+        append_surface: &DisplayRowAppendSurface,
+        active_face: &DisplayRowActiveFaceState,
+        face_ids: &FrameFaceAttempt,
+        params: &WindowParams,
+        configured_columns: usize,
+    ) -> bool {
+        if configured_columns == 0
+            || !source_render
+                .measurement_mode()
+                .uses_concrete_font_geometry()
+            || source_render
+                .output_emitter()
+                .has_canonical_graphical_hscroll(row_geometry.row())
+        {
+            return false;
+        }
+        let settings = source_render
+            .output_emitter()
+            .canonical_graphical_hscroll_settings();
+        let (scroll_px, columns, char_width, marker) = settings.unwrap_or_else(|| {
+            // Auto is resolved from canonical retained glyphs at row finish.
+            // Preserve a candidate for either possible hscroll-side fringe.
+            let marker = (params.left_fringe_width <= 0.0 || params.right_fringe_width <= 0.0)
+                .then(|| {
+                    crate::display_row::source_append::BufferSyntheticTextRenderContext::with_face_attempt(
+                        append_surface,
+                        active_face,
+                        0.0,
+                        self.fallback_metrics,
+                        face_ids.clone(),
+                    )
+                    .hscroll_truncation_glyph(source_render, row_geometry)
+                })
+                .flatten();
+            (
+                configured_columns as f32 * params.char_width.max(1.0),
+                configured_columns,
+                params.char_width.max(1.0),
+                marker,
+            )
+        });
+        let protected = source_render.capture_glyph_checkpoint().text_glyph_count();
+        source_render
+            .output_emitter()
+            .begin_canonical_graphical_hscroll(
+                row_geometry.row(),
+                append_surface.content_x(),
+                append_surface.text_area_left(),
+                row_geometry.y(),
+                scroll_px,
+                columns,
+                char_width,
+                protected,
+                marker,
+                params.left_fringe_width,
+                params.right_fringe_width,
+            );
+        progress.begin_canonical_hscroll(scroll_px);
+        true
+    }
+
     pub(crate) fn new(
         line_number_mode: DisplayLineNumbersMode,
         line_number_current_absolute: bool,

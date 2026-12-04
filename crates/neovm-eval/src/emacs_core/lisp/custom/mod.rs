@@ -660,6 +660,7 @@ pub(crate) fn builtin_kill_local_variable_impl(
                 if let Some(default_value) = default_value {
                     buf.slots_mut()[offset] = default_value;
                 }
+                ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
             }
             return Ok(KillLocalVariableOutcome {
                 result: args[0],
@@ -718,6 +719,10 @@ pub(crate) fn builtin_kill_local_variable_impl(
                 .flatten()
                 .is_some();
         }
+    }
+
+    if removed && let Some(buffer_id) = buffer_id {
+        ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
     }
 
     Ok(KillLocalVariableOutcome {

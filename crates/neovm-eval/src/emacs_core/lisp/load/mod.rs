@@ -4358,6 +4358,16 @@ fn collect_value_symbol_names(
         ValueKind::Symbol(id) => {
             symbol_names.insert(resolve_sym(id).to_string());
         }
+        ValueKind::String => {
+            if !seen.insert(value.bits()) {
+                return;
+            }
+            if let Some(string) = value.as_lisp_string() {
+                string.intervals().for_each_root(|root| {
+                    collect_value_symbol_names(root, symbol_names, seen);
+                });
+            }
+        }
         ValueKind::Cons => {
             let key = value.bits();
             if !seen.insert(key) {
@@ -4907,6 +4917,12 @@ pub(crate) fn collect_runtime_referenced_symbol_names(
             collect_value_symbol_names(plist, &mut symbol_names, &mut seen);
         }
     }
+
+    // Coding attributes and escaped native alias lists are live Lisp graphs,
+    // even when no Lisp variable also references their contents.
+    eval.coding_systems.trace_roots_with(&mut |value| {
+        collect_value_symbol_names(value, &mut symbol_names, &mut seen);
+    });
 
     symbol_names
 }
@@ -6568,7 +6584,7 @@ pub fn bootstrap_evaluator_for_loadup(
     refuse_stale_lisp_bytecode(&lisp_dir);
     let built = stacker::maybe_grow(128 * 1024, 2 * 1024 * 1024, || {
         maybe_trace_bootstrap_step("create_bootstrap_evaluator_with_features: enter");
-        let mut eval = super::eval::Context::new(proof);
+        let mut eval = super::eval::Context::new_before_lisp_loadup(proof);
         maybe_trace_bootstrap_step("create_bootstrap_evaluator_with_features: evaluator-new");
         // GNU 31.1 emacs.c skips set_initial_environment when will_dump_p().
         match invocation {

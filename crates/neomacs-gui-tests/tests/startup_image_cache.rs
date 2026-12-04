@@ -20,9 +20,7 @@ use std::{
 #[test]
 fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let forced = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH").expect("set NEOVM_FORCE_ORACLE_PATH"),
-    );
+    let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),

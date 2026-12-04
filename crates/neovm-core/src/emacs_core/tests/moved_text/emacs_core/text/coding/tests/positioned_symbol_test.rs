@@ -88,13 +88,86 @@ fn positioned_coding_metadata_cache_never_bypasses_disabled_symbol_checks() {
         Value::NIL
     );
     assert!(
-        builtin_coding_system_aliases(ctx.coding_systems(), vec![coding], SymbolMode::Positioned)
-            .unwrap()
-            .is_cons()
+        builtin_coding_system_aliases(
+            ctx.coding_systems_mut(),
+            vec![coding],
+            SymbolMode::Positioned
+        )
+        .unwrap()
+        .is_cons()
     );
     wrong_symbol_operand(
-        builtin_coding_system_aliases(ctx.coding_systems(), vec![coding], SymbolMode::Bare),
+        builtin_coding_system_aliases(ctx.coding_systems_mut(), vec![coding], SymbolMode::Bare),
         coding,
+    );
+}
+
+#[test]
+fn positioned_nil_coding_queries_are_independent_of_raw_nil_cache_order() {
+    let mut ctx = crate::test_utils::new_context();
+    let positioned_nil = positioned(&mut ctx, "nil");
+    let mut changed = Vec::new();
+    let coding_error = |result: EvalResult| match result {
+        Err(error) => match error.into_kind() {
+            FlowKind::Signal(signal) => {
+                signal.symbol_name() == "coding-system-error" && signal.data == vec![positioned_nil]
+            }
+            _ => false,
+        },
+        Ok(_) => false,
+    };
+    for (name, operation) in [
+        (
+            "base",
+            builtin_coding_system_base
+                as fn(&CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult,
+        ),
+        ("plist", builtin_coding_system_plist),
+        ("type", builtin_coding_system_type),
+    ] {
+        assert!(
+            coding_error(operation(
+                ctx.coding_systems(),
+                vec![positioned_nil],
+                SymbolMode::Positioned
+            )),
+            "the uncached positioned-NIL query must preserve its actual operand: {name}"
+        );
+        operation(
+            ctx.coding_systems(),
+            vec![Value::NIL],
+            SymbolMode::Positioned,
+        )
+        .expect("raw NIL has its operation-specific query rule");
+        if !coding_error(operation(
+            ctx.coding_systems(),
+            vec![positioned_nil],
+            SymbolMode::Positioned,
+        )) {
+            changed.push(name);
+        }
+    }
+    let before = builtin_coding_system_eol_type(
+        ctx.coding_systems(),
+        &[positioned_nil],
+        SymbolMode::Positioned,
+    )
+    .expect("uncached positioned-NIL EOL query");
+    assert!(before.is_nil());
+    builtin_coding_system_eol_type(ctx.coding_systems(), &[Value::NIL], SymbolMode::Positioned)
+        .expect("raw NIL EOL query");
+    let after = builtin_coding_system_eol_type(
+        ctx.coding_systems(),
+        &[positioned_nil],
+        SymbolMode::Positioned,
+    )
+    .expect("cached positioned-NIL EOL query");
+    if before != after {
+        changed.push("eol");
+    }
+    assert!(
+        changed.is_empty(),
+        "raw NIL cache entries changed positioned-NIL queries: {changed:?}"
     );
 }
 
@@ -182,7 +255,7 @@ fn positioned_coding_definition_resolves_nested_symbol_inputs() {
     );
     let info = ctx.coding_systems().get("issue-554-defined").unwrap();
     assert_eq!(info.coding_type, intern("utf-8"));
-    assert_eq!(info.charset_list, vec![intern("ascii")]);
+    assert_eq!(info.charset_list.as_slice(), &[intern("ascii")]);
     assert_eq!(info.post_read_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.pre_write_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.eol_type, EolType::Unix);
@@ -190,12 +263,16 @@ fn positioned_coding_definition_resolves_nested_symbol_inputs() {
         info.properties.get(&intern(":issue-554-property")),
         Some(&Value::fixnum(7))
     );
+    let names = ctx
+        .coding_systems()
+        .definition_publication_names(name.as_symbol_id(SymbolMode::Positioned).unwrap())
+        .expect("completed positioned definition");
     // SAFETY: registration is complete; this noncalling recorder only writes
     // coding metadata values/properties, preserving canonical dispatch state.
     unsafe {
         ctx.obarray_view_mut().with_legacy_value_write(|obarray| {
             let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, None);
-            record_lisp_define_coding_system_internal(&mut vars, &args, SymbolMode::Positioned);
+            record_lisp_coding_system_names(&mut vars, &names);
         });
     }
     let names = ctx
@@ -368,13 +445,26 @@ fn coding_system_subsidiaries_are_obarray_members() {
         Value::NIL,
         Value::NIL,
     );
+    assert_eq!(
+        builtin_define_coding_system_internal(
+            ctx.coding_systems_mut(),
+            args.clone(),
+            SymbolMode::Bare,
+        )
+        .expect("register actual subsidiary fixture"),
+        Value::NIL,
+    );
+    let names = ctx
+        .coding_systems()
+        .definition_publication_names(args[0].as_symbol_id(SymbolMode::Bare).unwrap())
+        .expect("completed subsidiary definition");
     // SAFETY: registration is complete; this noncalling recorder writes
     // coding metadata values/properties and obarray membership, preserving
     // canonical dispatch state.
     unsafe {
         ctx.obarray_view_mut().with_legacy_value_write(|obarray| {
             let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, None);
-            record_lisp_define_coding_system_internal(&mut vars, &args, SymbolMode::Bare);
+            record_lisp_coding_system_names(&mut vars, &names);
         });
     }
     let variable_names = list_to_vec(

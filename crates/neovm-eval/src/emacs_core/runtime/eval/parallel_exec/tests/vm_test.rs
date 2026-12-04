@@ -574,6 +574,9 @@ impl VmEscape for RecordingEscape {
                 },
                 EscapeCompletion::Flow(flow) => UnwindCompletion::Flow(flow),
                 EscapeCompletion::Retry => unreachable!("the harness scripts no Retry unwind"),
+                EscapeCompletion::InvalidBytecode => {
+                    unreachable!("the harness scripts no malformed-code unwind")
+                }
             },
             None => UnwindCompletion::Completed {
                 popped_handlers: Vec::new(),
@@ -1267,6 +1270,7 @@ where
     match outcome {
         VmOutcome::Done { pending } => engine.take(pending).expect("done root"),
         VmOutcome::Signaled(flow) => panic!("signaled {}", signal_key(&flow).0),
+        VmOutcome::InvalidBytecode => panic!("invalid byte-code"),
         VmOutcome::VoidVariable { symbol } => panic!("void-variable {symbol:?}"),
         VmOutcome::MissingCore { name } => panic!("missing core {name}"),
         VmOutcome::Fault(fault) => panic!("fault {fault:?}"),
@@ -2164,17 +2168,10 @@ fn vm_an_escape_requested_without_its_operands_signals_invalid_byte_code_before_
     for (name, ops) in cases {
         let mut engine = harness();
         let outcome = engine.run(&mut ctx, program(&ops));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!("{name}: expected a signal, got {other:?}"),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{name}"
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{name}: expected malformed code, got {outcome:?}"
         );
         assert_eq!(
             engine.escape_handler().requests.len(),
@@ -3528,17 +3525,10 @@ fn vm_malformed_scalar_programs_signal_invalid_byte_code_instead_of_panicking() 
     for (name, ops) in cases {
         let mut engine = harness();
         let outcome = engine.run(&mut ctx, program(&ops));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!("{name}: expected a signal, got {other:?}"),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{name}"
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{name}: expected malformed code, got {outcome:?}"
         );
         assert_clear(&engine);
         let outcome = engine.run(&mut ctx, program(&[Op::Nil, Op::Return]));
@@ -3750,20 +3740,10 @@ fn vm_an_arith_opcode_with_too_few_operands_signals_invalid_byte_code_before_the
         let ops = arith_program(op, &operands);
         let mut engine = arithmetic_harness();
         let outcome = engine.run(&mut ctx, program_with(&ops, &operands));
-        let flow = match outcome {
-            VmOutcome::Signaled(flow) => flow,
-            other => panic!(
-                "{kind:?} with {} operand(s): expected a signal, got {other:?}",
-                operands.len()
-            ),
-        };
-        assert_eq!(
-            signal_key(&flow),
-            (
-                "error".to_string(),
-                vec![Value::string("Invalid byte-code")]
-            ),
-            "{kind:?} with {} operand(s)",
+        // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+        assert!(
+            matches!(outcome, VmOutcome::InvalidBytecode),
+            "{kind:?} with {} operand(s): expected malformed code, got {outcome:?}",
             operands.len()
         );
         assert!(
@@ -4182,6 +4162,8 @@ fn outcome_result(engine: &mut Harness, outcome: VmOutcome) -> EvalResult {
     match outcome {
         VmOutcome::Done { .. } => Ok(done_value(engine, outcome)),
         VmOutcome::Signaled(flow) => Err(flow),
+        // The owner's caller builds this signal under the ticket.
+        VmOutcome::InvalidBytecode => Err(crate::emacs_core::bytecode::vm::invalid_bytecode_flow()),
         VmOutcome::VoidVariable { symbol } => {
             Err(signal(LispCondition::VoidVariable, vec![symbol]))
         }
@@ -4689,10 +4671,12 @@ fn vm_a_refused_key_escapes_once_with_zero_slot_access() {
     let mut engine = harness_with_plain(RecordingEscape::mirroring_return(), plain);
     let ops = [Op::VarSet(0), Op::Nil, Op::Return];
     let outcome = engine.run(&mut ctx, program_with(&ops, &[xs]));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(signal_key(&flow).0, "error");
+    // Malformed code ends the detached run payload-free; the owner's caller
+    // builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
+    );
     assert_eq!(
         engine.plain_handler().accesses(),
         (0, 0, 0, 0, 0),
@@ -6003,15 +5987,10 @@ fn vm_unbind_beyond_the_frame_records_signals_invalid_byte_code_and_unbinds_noth
     let mut engine = value_harness(plain);
     let ops = [Op::Constant(1), Op::VarBind(0), Op::Unbind(2), Op::Return];
     let outcome = engine.run(&mut ctx, program_with(&ops, &[xs, one]));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(
-        signal_key(&flow),
-        (
-            "error".to_string(),
-            vec![Value::string("Invalid byte-code")]
-        )
+    // Malformed code ends the detached run payload-free; the owner's caller builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
     );
     assert!(engine.escape_handler().requests.is_empty());
     assert!(engine.poll_handler().edges.is_empty());
@@ -6029,10 +6008,12 @@ fn vm_unbind_beyond_the_frame_records_signals_invalid_byte_code_and_unbinds_noth
     let mut engine = harness();
     let ops = [Op::Unbind(1), Op::Return];
     let outcome = engine.run(&mut ctx, program(&ops));
-    let VmOutcome::Signaled(flow) = outcome else {
-        panic!("got {outcome:?}")
-    };
-    assert_eq!(signal_key(&flow).0, "error");
+    // Malformed code ends the detached run payload-free; the owner's caller
+    // builds GNU's `Invalid byte-code` under the ticket.
+    assert!(
+        matches!(outcome, VmOutcome::InvalidBytecode),
+        "got {outcome:?}"
+    );
     assert_clear(&engine);
 }
 
@@ -11109,6 +11090,47 @@ fn vm_a_setq_of_a_call_env_variable_escapes() {
     let debug_sym = intern("debug-on-next-call");
     let overrides_sym = intern(INTERNAL_COMPILER_FUNCTION_OVERRIDES);
 
+    // S3 (#18479): verify no `WindowLayoutVariable` display-invalidating symbol
+    // (including `char-property-alias-alist`, `standard-display-table`, and
+    // `nobreak-char-display`) carries `SymbolFlags::RUNTIME_PROJECTED_BIT`, and
+    // collect every untrapped `Plainval` display-invalidating variable so we
+    // can assert below that parallel symbol admission still admits all of them.
+    let plain_display_vars: Vec<_> = {
+        let probe = Context::new(crate::test_utils::unit_runtime());
+        let mut plain = Vec::new();
+        for var in neovm_value::display_vocab::WindowLayoutVariable::display_invalidating_vars() {
+            let sym = probe
+                .obarray()
+                .get_by_id(var.sym_id())
+                .unwrap_or_else(|| panic!("{} must exist in bootstrap obarray", var.name()));
+            assert!(
+                !sym.flags().runtime_projected(),
+                "{}: display-invalidating variable must use display_affecting, not RUNTIME_PROJECTED_BIT",
+                var.name()
+            );
+            assert!(
+                probe.obarray().is_display_affecting_id(var.sym_id()),
+                "{}: display-invalidating variable must carry display_affecting",
+                var.name()
+            );
+            if sym.redirect() == neovm_value::symbol::SymbolRedirect::Plainval
+                && sym.trapped_write() == neovm_value::symbol::SymbolTrappedWrite::Untrapped
+            {
+                plain.push(var);
+            }
+        }
+        plain
+    };
+    assert!(
+        plain_display_vars
+            .iter()
+            .any(|v| v.name() == "tab-stop-list")
+            && plain_display_vars
+                .iter()
+                .any(|v| v.name() == "neomacs-visual-cursors"),
+        "expected plain display-affecting variables to include tab-stop-list and neomacs-visual-cursors, got {plain_display_vars:?}"
+    );
+
     Context::with_test_mutator_era(|era| {
         // Positive control: an ordinary non-forwarded, non-projected plain
         // bootstrap symbol is admitted in the same era, so the three refusals
@@ -11128,6 +11150,18 @@ fn vm_a_setq_of_a_call_env_variable_escapes() {
                 result,
                 Err(RegistrationError::Publication),
                 "{name}: real SymbolBacking::classify must refuse every CallEnv variable"
+            );
+        }
+        // S3 (#18479): every untrapped Plainval display-affecting variable
+        // carries the dedicated `display_affecting` write-window byte instead
+        // of `SymbolFlags::RUNTIME_PROJECTED_BIT`, so parallel symbol admission
+        // still admits it unchanged.
+        for var in &plain_display_vars {
+            let result = era.admit_plain_symbol(var.sym_id());
+            assert!(
+                result.is_ok(),
+                "{}: plain display-affecting symbol must still be admitted by parallel symbol authority, got {result:?}",
+                var.name()
             );
         }
         finish(era);

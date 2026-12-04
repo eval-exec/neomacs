@@ -4462,7 +4462,7 @@ impl LayoutEngine {
                             |params| {
                                 let start = params.window_start.clamp(
                                     params.accessible_start_charpos().get(),
-                                    params.accessible_end_charpos().get(),
+                                    params.walk_end_charpos().get(),
                                 );
                                 crate::coords::layout_i64_char_pos_to_lisp_char_pos(start)
                             },
@@ -6265,13 +6265,17 @@ impl LayoutEngine {
             return None;
         }
         let curr_key = RetainedWindowKey::from_params(params, layout_box, evaluator);
+        let live_buffer = if prev.key.point != curr_key.point {
+            evaluator
+                .buffer_manager()
+                .get(neovm_core::buffer::BufferId(params.buffer_id))
+        } else {
+            None
+        };
         // GNU `composition_break_at_point` (`src/xdisp.c:17235-17263`, `20562`):
         // moving point strictly into or out of a valid static composition
         // decomposes or recomposes the row, so cursor-only replay must decline.
-        if prev.key.point != curr_key.point
-            && let Some(buffer) = evaluator
-                .buffer_manager()
-                .get(neovm_core::buffer::BufferId(params.buffer_id))
+        if let Some(buffer) = live_buffer
             && crate::neovm_bridge::point_breaks_static_composition(
                 buffer,
                 neovm_core::buffer::CharPos0::new(prev.key.point.max(0) as usize),
@@ -6280,7 +6284,8 @@ impl LayoutEngine {
         {
             return None;
         }
-        let mut replay = match prev.cursor_only_replay(&curr_key) {
+        let replay = prev.cursor_only_replay_with_forced_start(&curr_key, false, live_buffer);
+        let mut replay = match replay {
             Ok(replay) => replay,
             Err(reason) => {
                 // The edit path reports why it declined; without the same
@@ -7135,7 +7140,7 @@ impl LayoutEngine {
         // run Lisp ahead of this window's scroll hook.
         evaluator.setup_thread_locals();
         let accessible_start = params.accessible_start_charpos().get();
-        let accessible_end = params.accessible_end_charpos().get();
+        let walk_end = params.walk_end_charpos().get();
         let window_start = params.window_start_charpos().get().max(accessible_start);
         let max_rows = i64::try_from(params.source_interpretation_rows()).unwrap_or(i64::MAX);
         // GNU reads `w->window_end_valid` once, at the start of
@@ -7156,7 +7161,7 @@ impl LayoutEngine {
         // then owns GNU's visible-stop schedule.
         let mut fontify_end = window_start
             .saturating_add(max_rows.saturating_mul(200))
-            .min(accessible_end);
+            .min(walk_end);
         let Some(freshness_before_fontification) =
             evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id)
         else {
@@ -7300,7 +7305,7 @@ impl LayoutEngine {
             {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(accessible_end);
+                    .min(walk_end);
                 let condition_end =
                     mini_source_stop::condition_end_boundary(evaluator, params, scan_end);
                 crate::display_when::evaluate_window_display_when_forms_at_end(
@@ -7315,7 +7320,7 @@ impl LayoutEngine {
             } else {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(accessible_end);
+                    .min(walk_end);
                 crate::display_when::evaluate_window_display_when_forms(
                     evaluator,
                     buf_id,
@@ -7433,9 +7438,6 @@ impl LayoutEngine {
                     &evaluator.owned_root_retainer(),
                     overlay_source,
                 )
-                .with_accessible_end(neovm_core::buffer::CharPos0::new(
-                    params.accessible_end_charpos().get().max(0) as usize,
-                ))
                 .with_display_when(display_when)
             }
             None => {

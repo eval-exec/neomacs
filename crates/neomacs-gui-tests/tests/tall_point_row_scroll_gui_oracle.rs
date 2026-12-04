@@ -121,6 +121,31 @@ fn parse_records(output: &str) -> Vec<TallRowRecord> {
 }
 
 fn assert_cursor_clipped_to_text_body(png: &Path, output: &str, backend: GuiBackend) {
+    let serial_line = output
+        .lines()
+        .find_map(|line| line.strip_prefix("PAINT-CLIP-SERIAL "))
+        .unwrap_or_else(|| panic!("missing PAINT-CLIP-SERIAL on {}\n{output}", backend.slug()));
+    let mut target_serial: Option<u64> = None;
+    let mut observed_serial: Option<u64> = None;
+    for tok in serial_line.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("target=") {
+            target_serial = v.parse().ok();
+        } else if let Some(v) = tok.strip_prefix("observed=") {
+            observed_serial = v.parse().ok();
+        }
+    }
+    let (Some(target_serial), Some(observed_serial)) = (target_serial, observed_serial) else {
+        panic!(
+            "malformed PAINT-CLIP-SERIAL on {}: {serial_line}",
+            backend.slug()
+        );
+    };
+    assert!(
+        target_serial > 0 && observed_serial >= target_serial,
+        "readback PNG on {} predates final redisplay: target={target_serial} observed={observed_serial}",
+        backend.slug()
+    );
+
     let bounds_line = output
         .lines()
         .find_map(|line| line.strip_prefix("PAINT-CLIP-BOUNDS "))
@@ -216,8 +241,13 @@ fn observe(
     )
     .with_env("GSETTINGS_BACKEND", "memory");
     if paint_proof {
+        let serial_path = artifacts.join("readback.serial");
         plan = plan
             .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
+            .with_env(
+                "NEOMACS_DEBUG_SURFACE_READBACK_SERIAL_FILE",
+                serial_path.to_string_lossy().into_owned(),
+            )
             .with_env("NEOMACS_TPR_PAINT_PROOF", "1");
     } else {
         plan = plan.without_paint_proof();

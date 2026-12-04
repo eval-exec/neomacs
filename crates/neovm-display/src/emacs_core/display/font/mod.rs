@@ -839,7 +839,7 @@ fn sync_live_frame_font_state_rooted(
     // A second font change can arrive before the first native resize completes.
     // Carry the requested grid forward instead of dividing the old allocation
     // by metrics which already belong to the newer font.
-    let (cols, lines) = frame.pending_gui_resize.as_ref().map_or_else(
+    let (cols, lines) = frame.active_pending_gui_resize().as_ref().map_or_else(
         || {
             (
                 (super::window_cmds::frame_text_width_pixels_in_state(
@@ -986,6 +986,7 @@ fn sync_live_frame_font_state_rooted(
             .max(min_inner_height),
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
+    let sent_deadline = super::frame::sent_resize_deadline(eval)?;
     eval.sync_pending_resize_events();
     if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
         super::frame::request_live_gui_frame_resize_and_keep_pending(
@@ -995,6 +996,7 @@ fn sync_live_frame_font_state_rooted(
             frame_id,
             super::window_cmds::FrameResizeRequest::TextPixels { width, height },
             true,
+            sent_deadline,
         )
     }) {
         tracing::warn!(
@@ -1121,6 +1123,12 @@ pub(crate) fn install_live_frame_font_in_state(
     if geometry_changed {
         frame.sync_tab_bar_height_from_parameters();
         frame.sync_bar_heights_from_parameters();
+        // A font metric change at an unchanged pixel allocation on a
+        // single-window frame with no minibuffer keeps root bounds and char
+        // edges identical, so `sync_window_area_bounds` legitimately treats
+        // window geometry as unchanged; invalidate cached glyph snapshots and
+        // cursor/window-end geometry explicitly for the new font metrics.
+        frame.invalidate_display_state();
     }
 
     let mut geometry_hints = None;
@@ -3637,10 +3645,20 @@ fn face_remapping_value_for_buffer(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
 ) -> Value {
-    // Buffer-local binding takes priority
+    let sym_id = neovm_value::intern::intern("face-remapping-alist");
+    // When an active Green owner holds a live `OwnerSlab` binding for
+    // `face-remapping-alist`, observe it directly; otherwise read canonical
+    // buffer-local/global storage so admitted Worlds without an active binding
+    // and unit fixtures without `make-local-variable` behave identically.
+    if let Some(owner_bound) = eval
+        .variables()
+        .owner_display_binding_in_buffer(Some(buffer), sym_id)
+    {
+        return owner_bound.unwrap_or(Value::NIL);
+    }
     buffer
-        .get_buffer_local("face-remapping-alist")
-        .or_else(|| eval.builtin_var_value_by_name("face-remapping-alist"))
+        .buffer_local_value_id(sym_id)
+        .or_else(|| eval.builtin_var_value(sym_id))
         .unwrap_or(Value::NIL)
 }
 

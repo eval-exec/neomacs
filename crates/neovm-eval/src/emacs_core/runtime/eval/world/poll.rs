@@ -47,6 +47,7 @@ pub(crate) fn poll_vm_back_edge(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
 ) -> Result<PollOutcome, RendezvousError> {
+    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_vm_back_edge");
     owner.poll(roots)
 }
 
@@ -57,6 +58,7 @@ pub(crate) fn poll_vm_call(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
 ) -> Result<PollOutcome, RendezvousError> {
+    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_vm_call");
     owner.poll(roots)
 }
 
@@ -68,6 +70,19 @@ pub(crate) fn poll_serial_request(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
 ) -> Result<PollOutcome, RendezvousError> {
+    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_serial_request");
+    owner.poll(roots)
+}
+
+/// Called by the `nmjit` `CallConv::PreserveAll` safepoint slow path
+/// (`JIT-MODERN-r1` Q3) after linking `NativeFrameAnchor` into
+/// `OwnerRuntimeV2::last_native_frame`, so `roots` publishes BOTH `FrameArena`
+/// and exact Cranelift `UserStackMap` native roots.
+pub(crate) fn poll_nmjit_safepoint(
+    owner: &mut Mutator<'_>,
+    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
+) -> Result<PollOutcome, RendezvousError> {
+    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_nmjit_safepoint");
     owner.poll(roots)
 }
 

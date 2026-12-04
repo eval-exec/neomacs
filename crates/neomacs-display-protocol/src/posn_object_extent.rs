@@ -26,11 +26,19 @@ pub enum PosnPointRole {
     /// stop on `buffer_pos` across the overlay string's visual columns, matching
     /// GNU `move_it_in_display_line_to` (`src/xdisp.c:10385-10406`).
     OverlayString,
+    /// Logical source-query origin without a painted glyph or motion stop.
+    /// Its rectangle must never participate in coordinate hit selection.
+    QueryAnchor,
 }
 
 impl PosnPointRole {
     pub const fn is_position(self) -> bool {
-        !matches!(self, Self::OverlaidMarker | Self::OverlayString)
+        match self {
+            Self::Glyph | Self::InsertionBoundary | Self::SyntheticBoundary | Self::QueryAnchor => {
+                true
+            }
+            Self::OverlaidMarker | Self::OverlayString => false,
+        }
     }
 
     pub const fn is_goal_stop(self, admit_edge: bool) -> bool {
@@ -40,6 +48,18 @@ impl PosnPointRole {
             | Self::SyntheticBoundary
             | Self::OverlayString => true,
             Self::OverlaidMarker => admit_edge,
+            Self::QueryAnchor => false,
+        }
+    }
+
+    pub const fn is_hit_testable(self) -> bool {
+        match self {
+            Self::Glyph
+            | Self::OverlaidMarker
+            | Self::InsertionBoundary
+            | Self::SyntheticBoundary
+            | Self::OverlayString => true,
+            Self::QueryAnchor => false,
         }
     }
 

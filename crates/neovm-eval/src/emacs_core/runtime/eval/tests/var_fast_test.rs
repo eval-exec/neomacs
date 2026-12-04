@@ -1012,7 +1012,8 @@ fn set_tier_stores_cached_shapes_and_refuses_the_rest() {
         "vft-lint",          // likewise, with an Int forwarder
         "vft-watched",       // a watcher
         "vft-alias",         // an alias
-        "fill-column",       // a per-buffer slot
+        "buffer-read-only",  // a non-display per-buffer slot
+        "fill-column",       // a display-affecting per-buffer slot (early window refusal)
         "case-fold-search",  // local_if_set, no binding here
         "gc-cons-threshold", // republished to the GC pacer
         "inhibit-quit",      // host-projected
@@ -1020,6 +1021,16 @@ fn set_tier_stores_cached_shapes_and_refuses_the_rest() {
     ] {
         let refused_before = var_cache_event_count(VarCacheEvent::SetRefused);
         assert!(!set(&mut ev, var, n), "{var}: the general path's");
+        if var == "fill-column" {
+            // `fill-column` governs display-fill-column-indicator, so its
+            // `display_affecting` write-window byte refuses before the set
+            // tier records a miss.
+            assert_eq!(
+                var_cache_event_count(VarCacheEvent::SetRefused) - refused_before,
+                0,
+                "display-affecting per-buffer slot refuses before the miss counter"
+            );
+        }
         if var == "gc-cons-threshold" {
             // Parity marks the canonical GC cell as runtime-projected, so
             // its write window refuses before the set tier records a miss.

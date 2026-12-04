@@ -8,7 +8,7 @@ use crate::buffer_source::render::{
 };
 use crate::buffer_source::row_lifecycle::{
     BufferSourceHscrollSkipRenderContext, BufferSourceInvisibleTextRenderContext,
-    BufferSourceInvisibleTextRenderOutcome,
+    BufferSourceInvisibleTextRenderOutcome, LongLineHscrollJump,
 };
 use crate::buffer_source::row_prelude::BufferSourceRowPreludeRequestContext;
 use crate::buffer_source::walk::*;
@@ -58,6 +58,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         // needs no invalidation — point does not move during a walk, and a
         // window the walk has passed can never cover a later position.
         let mut route_refusals = crate::buffer_source::row_route::RouteRefusalWindow::default();
+        let tty_glyphless = crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
         while self.progress.byte_idx() < text.len()
             && self
                 .row_build
@@ -67,6 +68,13 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             if loop_context.glyph_matrix_capacity_exhausted(&self.row_build.row_geometry) {
                 return BufferSourceVisibleLoopOutcome::GlyphMatrixCapacityExhausted;
             }
+            self.begin_canonical_graphical_hscroll_if_needed(
+                source_walk,
+                row_prelude_context,
+                text,
+                params,
+                active_face_state,
+            );
             self.render_row_prelude(row_prelude_context, params, active_face_state, buffer);
             if let Some(deferred) = self.invisible_text_checkpoint.take_deferred_ellipsis() {
                 if let BufferSourceInvisibleTextRenderOutcome::EllipsisContinuesOnNextRow(
@@ -188,6 +196,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         face_resolution_context,
                         text,
                         params,
+                        tty_glyphless,
                     ),
                     source_walk,
                     active_face_state,
@@ -343,6 +352,94 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             self.render_row_prelude(row_prelude_context, params, active_face_state, buffer);
         }
         BufferSourceVisibleLoopOutcome::Complete
+    }
+
+    /// Graphical hscroll uses the ordinary source dispatcher and its owned
+    /// pushed-string sessions. The complete working row survives until final
+    /// shaping and newline resolution; publication clips only afterward.
+    /// Terminal rows retain their categorical cell/marker implementation.
+    fn begin_canonical_graphical_hscroll_if_needed<'request, B: LayoutBufferView>(
+        &mut self,
+        source_walk: &BufferSourceWalk<'request, B>,
+        row_prelude_context: BufferSourceRowPreludeRequestContext,
+        text: &'request [u8],
+        params: &WindowParams,
+        active_face_state: &DisplayRowActiveFaceState,
+    ) {
+        if !self
+            .source_render
+            .measurement_mode()
+            .uses_concrete_font_geometry()
+            || !self.row_carryover.hscroll_skip.should_skip()
+            || self.row_carryover.hscroll_skip.consumed_columns() != 0
+        {
+            return;
+        }
+
+        // Preserve GNU's deliberate far-hscroll shortcut before admitting any
+        // source primitive. Probe a copy; the existing skip arm owns applying
+        // that jump and its truncation boundary exactly once.
+        let mut jump_probe = *self.row_carryover.hscroll_skip;
+        if !matches!(
+            source_walk.try_long_line_hscroll_jump(
+                text,
+                self.progress.source_position(),
+                &mut jump_probe,
+                params.query_target.map(|target| target.get()),
+            ),
+            LongLineHscrollJump::NotApplicable
+        ) {
+            return;
+        }
+
+        // Line numbers are structural TEXT_AREA content. GNU produces them
+        // after the hidden-source walk; protect their already-owned glyphs.
+        // Line-/wrap-prefix strings, on the other hand, use the shifted pen.
+        self.render_pending_line_number_prefix(row_prelude_context);
+        let columns = self.row_carryover.hscroll_skip.configured_columns().max(0) as usize;
+        row_prelude_context.begin_canonical_graphical_hscroll(
+            &mut self.source_render,
+            &mut self.progress.visual_row_progress(),
+            self.row_build.row_geometry,
+            self.surface.append_surface,
+            active_face_state,
+            self.face_ids,
+            params,
+            columns,
+        );
+        self.source_render.output_emitter().note_row_walk_start(
+            neovm_core::buffer::LispCharPos1::new(self.progress.charpos().saturating_add(1)),
+        );
+        // Normal replacement contexts read the configured offset through this
+        // state, while the raw-character skipper stays out of the source path.
+        self.row_carryover.hscroll_skip.complete_hidden_line();
+    }
+
+    /// An owned pushed-string session can start another row without returning
+    /// to the outer buffer loop. Re-arm its clipping between the two preludes.
+    pub(crate) fn render_nested_row_prelude<B: LayoutBufferView>(
+        &mut self,
+        context: BufferSourceRowPreludeRequestContext,
+        params: &WindowParams,
+        active_face_state: &DisplayRowActiveFaceState,
+        buffer: &B,
+    ) {
+        self.render_pending_line_number_prefix(context);
+        if self.row_carryover.hscroll_skip.should_skip()
+            && context.begin_canonical_graphical_hscroll(
+                &mut self.source_render,
+                &mut self.progress.visual_row_progress(),
+                self.row_build.row_geometry,
+                self.surface.append_surface,
+                active_face_state,
+                self.face_ids,
+                params,
+                self.row_carryover.hscroll_skip.configured_columns().max(0) as usize,
+            )
+        {
+            self.row_carryover.hscroll_skip.complete_hidden_line();
+        }
+        self.render_row_prelude(context, params, active_face_state, buffer);
     }
 
     pub(crate) fn render_row_prelude<B: LayoutBufferView>(

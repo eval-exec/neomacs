@@ -16,6 +16,10 @@ pub(super) enum ResizeRequestOutcome {
         size: PhysicalSize<u32>,
         resize_request_id: Option<GuiResizeRequestId>,
     },
+    Unchanged {
+        window: WindowId,
+        resize_request_id: Option<GuiResizeRequestId>,
+    },
     AwaitingConfigure,
     PendingRealization,
 }
@@ -58,6 +62,16 @@ impl RenderApp {
             } => {
                 self.apply_native_surface_resize_with_completion(window, size, resize_request_id);
             }
+            ResizeRequestOutcome::Unchanged {
+                window,
+                resize_request_id,
+            } => {
+                let emacs_fid = self
+                    .frame_windows
+                    .event_frame_for_winit(window)
+                    .unwrap_or(0);
+                publish_resize_request_completion(&self.comms, emacs_fid, resize_request_id);
+            }
             ResizeRequestOutcome::AwaitingConfigure | ResizeRequestOutcome::PendingRealization => {}
         }
     }
@@ -67,7 +81,11 @@ impl RenderApp {
         window: WindowId,
         size: PhysicalSize<u32>,
     ) {
-        self.apply_native_surface_resize_with_completion(window, size, None);
+        let matched_request_id = self
+            .frame_windows
+            .get_by_winit_mut(window)
+            .and_then(|ws| ws.take_matching_pending_configure_request(size));
+        self.apply_native_surface_resize_with_completion(window, size, matched_request_id);
     }
 
     fn apply_native_surface_resize_with_completion(
@@ -111,6 +129,7 @@ impl RenderApp {
             // The evaluator's relaid presentation arrives asynchronously
             // here; withhold the superseded extent until it does.
             ws.render.note_native_resize(width, height);
+            ws.note_published_content_size(emacs_fid, width, height, scale_factor);
             publish_native_resize(
                 &self.comms,
                 width,
@@ -122,6 +141,26 @@ impl RenderApp {
             ws.observe_and_publish_outer_position(&self.comms, emacs_fid);
             ws.observe_and_publish_fullscreen(&self.comms, emacs_fid);
         }
+    }
+}
+
+/// Complete a resize request whose native allocation is already at the
+/// published size and scale.
+///
+/// Emits only `WindowResizeRequestCompleted` (no spurious untagged
+/// `WindowResize`), so a late reply to an already-timed-out no-op request
+/// cannot prematurely retire a newer pending resize request via
+/// `PendingGuiResize::after_native_size_applied`.
+fn publish_resize_request_completion(
+    comms: &RenderComms,
+    emacs_frame_id: u64,
+    resize_request_id: Option<GuiResizeRequestId>,
+) {
+    if let Some(request_id) = resize_request_id {
+        comms.send_input(InputEvent::WindowResizeRequestCompleted {
+            request_id,
+            emacs_frame_id,
+        });
     }
 }
 
@@ -142,12 +181,7 @@ fn publish_native_resize(
         scale_factor,
         emacs_frame_id,
     });
-    if let Some(request_id) = resize_request_id {
-        comms.send_input(InputEvent::WindowResizeRequestCompleted {
-            request_id,
-            emacs_frame_id,
-        });
-    }
+    publish_resize_request_completion(comms, emacs_frame_id, resize_request_id);
 }
 
 #[cfg(test)]
@@ -200,5 +234,343 @@ mod tests {
             }
         ));
         assert!(emacs.input_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn unchanged_resize_completion_publishes_only_tagged_request_completion() {
+        let (emacs, render) = ThreadComms::new().split();
+        let expected_id = GuiResizeRequestId::new(7).unwrap();
+        publish_resize_request_completion(&render, 99, Some(expected_id));
+        match emacs.input_rx.try_recv().unwrap() {
+            InputEvent::WindowResizeRequestCompleted {
+                request_id,
+                emacs_frame_id,
+            } => {
+                assert_eq!(request_id, expected_id);
+                assert_eq!(emacs_frame_id, 99);
+            }
+            other => panic!("expected serial-only resize completion, got {other:?}"),
+        }
+        assert!(
+            emacs.input_rx.try_recv().is_err(),
+            "unchanged resize must not emit a spurious untagged WindowResize"
+        );
+
+        publish_resize_request_completion(&render, 99, None);
+        assert!(emacs.input_rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn published_surface_unchanged_requires_matching_published_allocation_and_no_pending_scale() {
+        use super::super::frame_windows::surface_size_matches_published;
+
+        let size = PhysicalSize::new(656, 459);
+        let published = Some((656, 459, 1.0_f64.to_bits()));
+
+        assert!(surface_size_matches_published(
+            size,
+            size,
+            size,
+            size,
+            false,
+            false,
+            (656, 459),
+            1.0,
+            1.0,
+            published,
+        ));
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                size,
+                false,
+                false,
+                (656, 459),
+                1.0,
+                1.0,
+                None,
+            ),
+            "never-published surface must still emit initial WindowResize"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                size,
+                true,
+                false,
+                (656, 459),
+                1.0,
+                1.0,
+                published,
+            ),
+            "pending scale factor must run full resize"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                size,
+                false,
+                true,
+                (656, 459),
+                1.0,
+                1.0,
+                published,
+            ),
+            "in-flight configure request must not short-circuit as unchanged"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                PhysicalSize::new(0, 0),
+                size,
+                size,
+                false,
+                false,
+                (656, 459),
+                1.0,
+                1.0,
+                published,
+            ),
+            "suspended cached surface size must not short-circuit as unchanged"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                size,
+                false,
+                false,
+                (656, 459),
+                1.0,
+                2.0,
+                published,
+            ),
+            "live scale factor mismatch must not short-circuit as unchanged"
+        );
+        assert!(
+            !surface_size_matches_published(
+                PhysicalSize::new(496, 391),
+                size,
+                size,
+                size,
+                false,
+                false,
+                (656, 459),
+                1.0,
+                1.0,
+                published,
+            ),
+            "changed native surface size must run full resize"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                PhysicalSize::new(496, 391),
+                false,
+                false,
+                (656, 459),
+                1.0,
+                1.0,
+                published,
+            ),
+            "unconfigured swapchain size must run full resize"
+        );
+        assert!(
+            !surface_size_matches_published(
+                size,
+                size,
+                size,
+                size,
+                false,
+                false,
+                (656, 459),
+                2.0,
+                2.0,
+                published,
+            ),
+            "changed scale factor must run full resize"
+        );
+    }
+
+    #[test]
+    fn adopted_window_same_size_resize_publishes_only_tagged_completion() {
+        use super::super::frame_windows::{NativeResizeDecision, NativeResizeTracker};
+        use neomacs_display_protocol::ContentInsets;
+
+        let (emacs, render) = ThreadComms::new().split();
+        let initial = PhysicalSize::new(656, 459);
+        let mut tracker = NativeResizeTracker::default();
+        tracker.seed_at_adoption(0x1000, initial, initial, ContentInsets::default(), 1.0);
+
+        let id1 = GuiResizeRequestId::new(1).unwrap();
+        let decision = tracker.request_inner_size(
+            (656, 459),
+            Some(id1),
+            initial,
+            initial,
+            initial,
+            ContentInsets::default(),
+            1.0,
+            1.0,
+            false,
+            |_| panic!("same-size adopted request must not invoke platform request_surface_size"),
+        );
+        assert_eq!(
+            decision,
+            NativeResizeDecision::Unchanged {
+                resize_request_id: Some(id1),
+            }
+        );
+        if let NativeResizeDecision::Unchanged { resize_request_id } = decision {
+            publish_resize_request_completion(&render, 0x1000, resize_request_id);
+        }
+
+        match emacs.input_rx.try_recv().unwrap() {
+            InputEvent::WindowResizeRequestCompleted {
+                request_id,
+                emacs_frame_id,
+            } => {
+                assert_eq!(request_id, id1);
+                assert_eq!(emacs_frame_id, 0x1000);
+            }
+            other => panic!("expected serial-only completion after adoption, got {other:?}"),
+        }
+        assert!(
+            emacs.input_rx.try_recv().is_err(),
+            "first same-size ResizeWindow after adoption must emit zero WindowResize events"
+        );
+    }
+
+    #[test]
+    fn async_configure_retires_only_matching_serial_and_blocks_noop_shortcut_while_in_flight() {
+        use super::super::frame_windows::{NativeResizeDecision, NativeResizeTracker};
+        use neomacs_display_protocol::ContentInsets;
+
+        let initial = PhysicalSize::new(656, 459);
+        let target_a = PhysicalSize::new(496, 391);
+        let mut tracker = NativeResizeTracker::default();
+        tracker.seed_at_adoption(0x1000, initial, initial, ContentInsets::default(), 1.0);
+
+        let id1 = GuiResizeRequestId::new(1).unwrap();
+        let mut platform_calls = 0usize;
+        let decision_1 = tracker.request_inner_size(
+            (496, 391),
+            Some(id1),
+            initial,
+            initial,
+            initial,
+            ContentInsets::default(),
+            1.0,
+            1.0,
+            false,
+            |_| {
+                platform_calls += 1;
+                None
+            },
+        );
+        assert_eq!(decision_1, NativeResizeDecision::AwaitingConfigure);
+        assert_eq!(platform_calls, 1);
+
+        // Request N+1 asks back for the old size (656x459) while N (496x391) is
+        // still awaiting X11 ConfigureNotify. Must NOT short-circuit as Unchanged:
+        // must send a new platform resize request so the window does not end at N.
+        let id2 = GuiResizeRequestId::new(2).unwrap();
+        let decision_2 = tracker.request_inner_size(
+            (656, 459),
+            Some(id2),
+            initial,
+            initial,
+            initial,
+            ContentInsets::default(),
+            1.0,
+            1.0,
+            false,
+            |_| {
+                platform_calls += 1;
+                None
+            },
+        );
+        assert_eq!(decision_2, NativeResizeDecision::AwaitingConfigure);
+        assert_eq!(platform_calls, 2);
+
+        // Late SurfaceResized from N (496x391) must NOT consume N+1's serial.
+        assert_eq!(
+            tracker.take_matching_pending_configure_request(target_a),
+            None
+        );
+
+        // SurfaceResized for N+1 (656x459) retires N+1.
+        assert_eq!(
+            tracker.take_matching_pending_configure_request(initial),
+            Some(id2)
+        );
+        assert_eq!(
+            tracker.take_matching_pending_configure_request(initial),
+            None
+        );
+    }
+
+    #[test]
+    fn suspended_or_pending_scale_window_never_short_circuits_as_unchanged() {
+        use super::super::frame_windows::{NativeResizeDecision, NativeResizeTracker};
+        use neomacs_display_protocol::ContentInsets;
+
+        let initial = PhysicalSize::new(656, 459);
+        let mut tracker = NativeResizeTracker::default();
+        tracker.seed_at_adoption(0x1000, initial, initial, ContentInsets::default(), 1.0);
+
+        let id1 = GuiResizeRequestId::new(1).unwrap();
+        // Suspended cached size (0x0) while platform restored current size to 656x459
+        // before SurfaceResized ran.
+        let suspended_decision = tracker.request_inner_size(
+            (656, 459),
+            Some(id1),
+            PhysicalSize::new(0, 0),
+            initial,
+            initial,
+            ContentInsets::default(),
+            1.0,
+            1.0,
+            false,
+            |_| unreachable!(),
+        );
+        assert_eq!(
+            suspended_decision,
+            NativeResizeDecision::Applied {
+                size: initial,
+                resize_request_id: Some(id1),
+            }
+        );
+
+        // Pending scale change must also force Applied.
+        let id2 = GuiResizeRequestId::new(2).unwrap();
+        let scale_decision = tracker.request_inner_size(
+            (656, 459),
+            Some(id2),
+            initial,
+            initial,
+            initial,
+            ContentInsets::default(),
+            1.0,
+            1.0,
+            true,
+            |_| unreachable!(),
+        );
+        assert_eq!(
+            scale_decision,
+            NativeResizeDecision::Applied {
+                size: initial,
+                resize_request_id: Some(id2),
+            }
+        );
     }
 }

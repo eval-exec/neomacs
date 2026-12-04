@@ -51,8 +51,9 @@ use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
 use crate::emacs_core::eval::world::poll::{
-    PollOutcome, poll_serial_request, poll_vm_back_edge, poll_vm_call,
+    PollOutcome, poll_nmjit_safepoint, poll_serial_request, poll_vm_back_edge, poll_vm_call,
 };
+use crate::emacs_core::jit::parallel::NmjitPollStatus;
 use crate::emacs_core::subr::effect_schema::{
     DispatchSlot, ParallelArm, SealedAuthority, WorldSplit,
 };
@@ -80,6 +81,9 @@ pub(crate) trait OwnerSerial {
         &mut self,
         f: impl FnOnce(&mut Mutator<'_>) -> R,
     ) -> Result<R, RendezvousError>;
+
+    /// Acquire load of this owner's rendezvous `poll_word` (`JIT-MODERN-r1` Q4).
+    fn poll_word_load(&mut self) -> Result<u64, RendezvousError>;
 
     /// Take a serial ticket, run `f` on the attached `Context`, give the
     /// ticket back. `roots` is the arena's scan, published for the stop that
@@ -209,6 +213,27 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
         );
         Err(RendezvousError::Loan)
     }
+
+    fn nmjit_safepoint(
+        &mut self,
+        build_roots: &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<NmjitPollStatus, RendezvousError> {
+        let mut section = self.section.borrow_mut();
+        let heap = section.heap();
+        let _outcome = section.with_running_mutator(|mutator| {
+            let mut roots = || build_roots(heap);
+            poll_nmjit_safepoint(mutator, &mut roots)
+        })??;
+        let word = section.poll_word_load()?;
+        if word
+            & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
+                | neovm_value::tagged::gc::MutatorEntry::POLL_CLOSING)
+            != 0
+        {
+            return Ok(NmjitPollStatus::Deopt);
+        }
+        Ok(NmjitPollStatus::Continue)
+    }
 }
 
 /// The owner's serial side of an escape: one ticket per escape.
@@ -310,10 +335,9 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
             (EscapeWhy::World(WorldSplit::Escape), Op::Call(n)) => {
                 let consumed = usize::from(*n) + 1;
                 let Some(start) = segment.len().checked_sub(consumed) else {
-                    return EscapeCompletion::Flow(signal(
-                        "error",
-                        vec![Value::string("Invalid byte-code")],
-                    ));
+                    // Detached: no allocation before `self.serial` takes
+                    // the ticket (lead #18676).
+                    return EscapeCompletion::InvalidBytecode;
                 };
                 let designator = segment[start];
                 let args: Vec<Value> = segment[start + 1..].to_vec();
@@ -339,10 +363,9 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 };
                 let nargs = kind.arity();
                 let Some(start) = segment.len().checked_sub(nargs) else {
-                    return EscapeCompletion::Flow(signal(
-                        "error",
-                        vec![Value::string("Invalid byte-code")],
-                    ));
+                    // Detached: no allocation before `self.serial` takes
+                    // the ticket (lead #18676).
+                    return EscapeCompletion::InvalidBytecode;
                 };
                 let args: Vec<Value> = segment[start..].to_vec();
                 let consumed = static_stack_effect(op).consumed;
@@ -614,6 +637,20 @@ pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
 /// escapes to the serial `funcall` instead of pushing a frame. A callee that
 /// is a subr whose catalog arm [`admits_owner_primitive`] runs owner-locally
 /// through its production `SubrFn` ([`CallClass::Primitive`]).
+/// Optional Slice 3.1 `nmjit` loop execution hook attached to [`OwnerCode`] so
+/// `owner_ports.rs` remains `#![forbid(unsafe_code)]`.
+pub(crate) trait OwnerNmjitDispatch {
+    fn try_run_loop(
+        &self,
+        callee_code: Value,
+        args: &[Value],
+        arena: &FrameArena,
+        safepoint: &mut dyn FnMut(
+            &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
+        ) -> Result<NmjitPollStatus, RendezvousError>,
+    ) -> Option<Result<Value, RendezvousError>>;
+}
+
 pub(crate) struct OwnerCode<F> {
     cells: F,
     /// The owner-local arm of each subr this owner has called, by symbol:
@@ -623,6 +660,8 @@ pub(crate) struct OwnerCode<F> {
     /// which lands with INTERPRETER step (2) (lead #17948), so nothing is
     /// added to this path beyond the arm.
     primitive_arms: RefCell<HashMap<SymId, Option<PrimitiveArm>>>,
+    /// Optional Slice 3.1 `nmjit` loop executor for this parallel owner.
+    nmjit: Option<Box<dyn OwnerNmjitDispatch>>,
 }
 
 impl<F: FunctionCellRead> OwnerCode<F> {
@@ -630,14 +669,20 @@ impl<F: FunctionCellRead> OwnerCode<F> {
         Self {
             cells,
             primitive_arms: RefCell::new(HashMap::new()),
+            nmjit: None,
         }
+    }
+
+    pub(crate) fn with_nmjit(mut self, runner: Box<dyn OwnerNmjitDispatch>) -> Self {
+        self.nmjit = Some(runner);
+        self
     }
 
     /// The owner-local arm of the subr named by `sym`, if the catalog admits
     /// one: a Scalar or Sealed-read row runs the subr directly; a row with
     /// the numeric arithmetic split runs the owner's integer kernel for that
     /// name (phase 4 slice 2 item 2b), and only when a kernel exists for it.
-    fn admitted_primitive_arm(&self, sym: SymId) -> Option<PrimitiveArm> {
+    pub(crate) fn admitted_primitive_arm(&self, sym: SymId) -> Option<PrimitiveArm> {
         *self
             .primitive_arms
             .borrow_mut()
@@ -734,6 +779,9 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                     .bytecode_data_if_materialized()
                     .is_some_and(admits_owner_local) =>
             {
+                // Single shared admission predicate across interpreter and
+                // `nmjit` (`F2`): functions touching World conses (`Op::Cdr`)
+                // or other non-owner-local ops escape cleanly to a serial turn.
                 CallClass::Escape(CallEscape::Ineligible)
             }
             // `debug-on-next-call` and compiler overrides were refused
@@ -775,5 +823,22 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                 Some(Vm::call_builtin_subr_on_context(ctx, function?, args))
             }
         }
+    }
+
+    fn try_nmjit_loop<P: VmPoll>(
+        &self,
+        code: Value,
+        args: &[Value],
+        arena: &FrameArena,
+        poll: &mut P,
+    ) -> Option<Result<Value, RendezvousError>> {
+        let runner = self.nmjit.as_ref()?;
+        let mut safepoint = |build_roots: &mut dyn FnMut(
+            HeapIdentity,
+        ) -> Result<
+            Vec<SharedRoot>,
+            RendezvousError,
+        >| { poll.nmjit_safepoint(build_roots) };
+        runner.try_run_loop(code, args, arena, &mut safepoint)
     }
 }

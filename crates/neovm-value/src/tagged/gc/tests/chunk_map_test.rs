@@ -82,6 +82,10 @@ fn one_of_each(heap: &mut TaggedHeap) -> Vec<(ChunkClass, TaggedValue)> {
             heap.alloc_bignum(Integer::from(1u64 << 62)),
         ),
         (
+            ChunkClass::BoolVector,
+            heap.alloc_bool_vector(128, vec![0x55, 0xaa]),
+        ),
+        (
             ChunkClass::None,
             heap.alloc_hash_table(LispHashTable::new(HashTableTest::Eq)),
         ),
@@ -291,6 +295,7 @@ fn entries_pack_class_and_index() {
         ChunkClass::SymbolWithPos,
         ChunkClass::Marker,
         ChunkClass::Bignum,
+        ChunkClass::BoolVector,
     ] {
         for index in [0usize, 1, 4096, ChunkEntry::MAX_INDEX] {
             let entry = ChunkEntry::new(class, index);
@@ -301,7 +306,7 @@ fn entries_pack_class_and_index() {
         }
     }
     assert_eq!(ChunkEntry::NONE.class(), ChunkClass::None);
-    assert_eq!(CHUNK_CLASS_COUNT, 12);
+    assert_eq!(CHUNK_CLASS_COUNT, 13);
 }
 
 /// Every block and page class is registered with its class and its index

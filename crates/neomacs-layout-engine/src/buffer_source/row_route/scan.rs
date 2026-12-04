@@ -160,8 +160,8 @@ pub(super) struct RoutedLineScan {
 /// before committing. `tail` evolves as the writer's row view would: a
 /// pushed char becomes `(ch, lone-regional-indicator)`, a merged extender
 /// becomes the cluster's last char, a tab's stretch glyph clears it.
-pub(super) fn routed_line_scan<B: LayoutBufferView + ?Sized>(
-    buffer: &B,
+pub(super) fn routed_line_scan(
+    tty_glyphless: crate::neovm_bridge::TtyGlyphlessCharDisplay,
     text: &[u8],
     byte_idx: usize,
     fit: RowRouteFit<'_>,
@@ -284,9 +284,7 @@ pub(super) fn routed_line_scan<B: LayoutBufferView + ?Sized>(
         // A glyphless-char-display entry changes both the emitted text and
         // its width.  Leave this row to the typed buffer pipeline, which has
         // the Lisp table and GNU's TTY-branch semantics.
-        if crate::neovm_bridge::buffer_glyphless_char_display(buffer, EmacsChar::from_char(ch))
-            .is_some()
-        {
+        if tty_glyphless.method_for(EmacsChar::from_char(ch)).is_some() {
             return Err(RouteRefusal::ScanChar);
         }
         // Pipeline decision order: non-Text chars break the text run into
@@ -382,27 +380,244 @@ pub(super) fn routed_line_scan<B: LayoutBufferView + ?Sized>(
     })
 }
 
-/// Overlay properties the routed row class accepts on an intersecting
-/// overlay. `face` merges through the SAME resolver seam the pipeline's
-/// checkpoint uses (GNU `face_at_buffer_position`'s ascending-priority
-/// overlay loop), `priority` orders that merge, and `evaporate` is
-/// buffer-maintenance-only. `before-string`/`after-string` joined the list at
-/// P4.6 sub-step 3b: the producer owns their collection and GNU ordering, and
-/// the routed commit delegates the append to the pipeline's OWN session
-/// through [`RoutedRowOverlayStrings`] — the routable-shape and anchor-
-/// position conditions are enforced by [`routed_row_overlay_string_scan`],
-/// not by keeping the properties off this list. EVERYTHING else refuses the
-/// route: `display`/`invisible` rewrite content, `mouse-face`/`line-prefix`/
-/// `line-height` and friends have pipeline machinery, `window` restricts
-/// applicability per window, and `category` indirects to arbitrary props.
-/// Unknown properties are conservatively refused (allow-list, not deny-list).
-pub(super) const ROUTE_SAFE_OVERLAY_PROPS: [&str; 5] = [
+/// Display-affecting overlay properties consulted by GNU Emacs 31.1
+/// (`src/xdisp.c`, `src/xfaces.c`, `src/indent.c`) that `row_route` does not
+/// replicate directly and therefore must refuse (`RouteRefusal::Overlay`).
+///
+/// Properties handled directly by `row_route`:
+/// - `face` (and `char-property-alias-alist` aliases of `face`, e.g.
+///   `font-lock-face`): merged through the canonical face resolver, and its
+///   overlay endpoints cut face segments.
+/// - `before-string` / `after-string`: collected and validated by
+///   [`routed_row_overlay_string_scan`] on the direct overlay plist.
+/// - `category` (`src/intervals.c:1722-1727`): resolved through
+///   [`LayoutBufferView::layout_category_symbol_plist`] and validated with the
+///   exact same display-affecting table (conservative refusal when uncaptured).
+///
+/// Everything outside these display-affecting properties (and outside active
+/// `char-property-alias-alist` aliases of them) is package/editing metadata
+/// (`magit-section`, `magit-hunk`, `magit-file`, `evaporate`, `priority`,
+/// `flycheck-overlay`, hooks, keymaps, etc.) that GNU's display iterator never
+/// reads, so metadata-only overlays neither refuse the route nor split face
+/// segments.
+pub(super) const ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS: [&str; 14] = [
+    "display",                      // xdisp.c:1018, 4557, 5763, 6776, 7629
+    "invisible",                    // xdisp.c:1019, 3970, 5227, 7165
+    "composition",                  // xdisp.c:1020
+    "fontified",                    // xdisp.c:1014, 4685, 4785
+    "mouse-face",                   // xfaces.c:6910, xdisp.c:37263
+    "window",                       // xdisp.c:7158, 7598, xfaces.c:6993
+    "line-prefix",                  // xdisp.c:22888, 25198
+    "wrap-prefix",                  // xdisp.c:22891, 25191
+    "line-height",                  // xdisp.c:24259, 33767
+    "line-spacing",                 // xdisp.c:24294, 33840
+    "display-line-numbers-disable", // xdisp.c:25786
+    "cursor",                       // xdisp.c:18766, 18850, 19038
+    "help-echo",                    // xdisp.c:36854, 37409
+    "pointer",                      // xdisp.c:37473, 37496
+];
+
+/// Conservative fallback allow-list used only when `char-property-alias-alist`
+/// is malformed or exceeds the bounded scan cap.
+const ROUTE_FALLBACK_ALLOW_OVERLAY_PROPS: [&str; 5] = [
     "face",
     "priority",
     "evaporate",
     "before-string",
     "after-string",
 ];
+
+const MAX_OVERLAY_PLIST_PAIRS: usize = 128;
+const MAX_ALIAS_ALIST_ENTRIES: usize = 32;
+const MAX_ALIAS_ALIST_ALIASES: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OverlayPropEffect {
+    /// Affects face resolution (`face` or an alias of `face`).
+    Face,
+    /// Anchors an overlay display string (`before-string` / `after-string`).
+    OverlayString,
+    /// Indirects to a symbol plist (`category`, GNU `src/intervals.c:1722`).
+    Category,
+    /// Non-display metadata ignored by GNU's display iterator.
+    Metadata,
+    /// Display-affecting property not handled by `row_route` -> refuse.
+    Refuse,
+}
+
+enum OverlayAliasPolicy {
+    /// `char-property-alias-alist` is nil or GNU's default `((face font-lock-face))`.
+    Standard { font_lock_face_is_face: bool },
+    /// Custom bounded `char-property-alias-alist` entries.
+    Custom {
+        face_aliases: Vec<neovm_core::emacs_core::intern::SymId>,
+        refused_aliases: Vec<neovm_core::emacs_core::intern::SymId>,
+    },
+    /// Malformed or oversized `char-property-alias-alist` -> fall back to strict allow-list.
+    Unsupported,
+}
+
+impl OverlayAliasPolicy {
+    fn from_buffer<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
+        let Some(alist) = buffer
+            .layout_buffer_local_value(crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist)
+        else {
+            return Self::Standard {
+                font_lock_face_is_face: false,
+            };
+        };
+        if alist.is_nil() {
+            return Self::Standard {
+                font_lock_face_is_face: false,
+            };
+        }
+        // Fast path for GNU's standard single-entry `((face font-lock-face))`.
+        if alist.is_cons() && alist.cons_cdr().is_nil() {
+            let entry = alist.cons_car();
+            if entry.is_cons()
+                && entry.cons_car().as_bare_symbol_name() == Some("face")
+                && entry.cons_cdr().is_cons()
+                && entry.cons_cdr().cons_car().as_bare_symbol_name() == Some("font-lock-face")
+                && entry.cons_cdr().cons_cdr().is_nil()
+            {
+                return Self::Standard {
+                    font_lock_face_is_face: true,
+                };
+            }
+        }
+        let mut face_aliases = Vec::new();
+        let mut refused_aliases = Vec::new();
+        let mut tail = alist;
+        let mut entry_count = 0usize;
+        while !tail.is_nil() {
+            if entry_count >= MAX_ALIAS_ALIST_ENTRIES || !tail.is_cons() {
+                return Self::Unsupported;
+            }
+            entry_count += 1;
+            let entry = tail.cons_car();
+            if !entry.is_cons() {
+                return Self::Unsupported;
+            }
+            let Some(canonical) = entry.cons_car().as_bare_symbol_name() else {
+                return Self::Unsupported;
+            };
+            let is_face = canonical == "face";
+            let is_refused_canonical = ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&canonical)
+                || canonical == "before-string"
+                || canonical == "after-string"
+                || canonical == "category";
+            let mut rest = entry.cons_cdr();
+            let mut alias_count = 0usize;
+            while !rest.is_nil() {
+                if alias_count >= MAX_ALIAS_ALIST_ALIASES || !rest.is_cons() {
+                    return Self::Unsupported;
+                }
+                alias_count += 1;
+                let Some(alias_id) = rest.cons_car().as_bare_symbol_id() else {
+                    return Self::Unsupported;
+                };
+                if is_refused_canonical {
+                    refused_aliases.push(alias_id);
+                } else if is_face {
+                    face_aliases.push(alias_id);
+                }
+                rest = rest.cons_cdr();
+            }
+            tail = tail.cons_cdr();
+        }
+        Self::Custom {
+            face_aliases,
+            refused_aliases,
+        }
+    }
+
+    fn classify(&self, prop: Value) -> Option<OverlayPropEffect> {
+        let name = prop.as_bare_symbol_name()?;
+        match self {
+            Self::Unsupported => {
+                if !ROUTE_FALLBACK_ALLOW_OVERLAY_PROPS.contains(&name) {
+                    return Some(OverlayPropEffect::Refuse);
+                }
+                Some(match name {
+                    "face" => OverlayPropEffect::Face,
+                    "before-string" | "after-string" => OverlayPropEffect::OverlayString,
+                    _ => OverlayPropEffect::Metadata,
+                })
+            }
+            Self::Standard {
+                font_lock_face_is_face,
+            } => Some(match name {
+                "face" => OverlayPropEffect::Face,
+                "font-lock-face" if *font_lock_face_is_face => OverlayPropEffect::Face,
+                "before-string" | "after-string" => OverlayPropEffect::OverlayString,
+                "category" => OverlayPropEffect::Category,
+                _ if ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name) => {
+                    OverlayPropEffect::Refuse
+                }
+                _ => OverlayPropEffect::Metadata,
+            }),
+            Self::Custom {
+                face_aliases,
+                refused_aliases,
+            } => {
+                let id = prop.as_bare_symbol_id()?;
+                if ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS.contains(&name)
+                    || refused_aliases.contains(&id)
+                {
+                    return Some(OverlayPropEffect::Refuse);
+                }
+                Some(match name {
+                    "face" => OverlayPropEffect::Face,
+                    "before-string" | "after-string" => OverlayPropEffect::OverlayString,
+                    "category" => OverlayPropEffect::Category,
+                    _ if face_aliases.contains(&id) => OverlayPropEffect::Face,
+                    _ => OverlayPropEffect::Metadata,
+                })
+            }
+        }
+    }
+}
+
+/// Inspect a `category` symbol's captured plist using the same display-property
+/// policy. Returns `None` (refusing the route) if the category is uncaptured,
+/// malformed, nested, or carries any display hazard or overlay string; returns
+/// `Some(affects_face)` otherwise.
+fn inspect_category_symbol_plist<B: LayoutBufferView + ?Sized>(
+    buffer: &B,
+    category: Value,
+    aliases: &OverlayAliasPolicy,
+) -> Option<bool> {
+    if category.is_nil() {
+        return Some(false);
+    }
+    let plist = buffer.layout_category_symbol_plist(category)?;
+    let mut tail = plist;
+    let mut pairs = 0usize;
+    let mut affects_face = false;
+    while !tail.is_nil() {
+        if pairs >= MAX_OVERLAY_PLIST_PAIRS || !tail.is_cons() {
+            return None;
+        }
+        pairs += 1;
+        let prop = tail.cons_car();
+        let rest = tail.cons_cdr();
+        if !rest.is_cons() {
+            return None;
+        }
+        match aliases.classify(prop)? {
+            OverlayPropEffect::Face => affects_face = true,
+            OverlayPropEffect::Metadata => {}
+            // Overlay strings inside `category` are not collected by
+            // `routed_row_overlay_string_scan`, and nested `category` or any
+            // display hazard stays on the canonical buffer pipeline.
+            OverlayPropEffect::OverlayString
+            | OverlayPropEffect::Category
+            | OverlayPropEffect::Refuse => return None,
+        }
+        tail = rest.cons_cdr();
+    }
+    Some(affects_face)
+}
 
 /// The overlay properties that anchor a Lisp-string INSERTION at an overlay
 /// endpoint (before-string at its start, after-string at its end).
@@ -468,7 +683,8 @@ impl RoutedRowOverlayStrings {
 /// endpoints included: an overlay ending at the row start or starting at the
 /// coverage end can anchor strings there). Returns `None` — refusing the
 /// route — when any intersecting overlay carries a property outside
-/// [`ROUTE_SAFE_OVERLAY_PROPS`]. Boundary positions mirror GNU
+/// [`ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS`] (or an aliased/category display
+/// hazard). Boundary positions mirror GNU
 /// `next_overlay_change` feeding `compute_stop_pos`: every overlay start or
 /// end strictly inside the coverage becomes a face-segment boundary (an empty
 /// overlay contributes its single position).
@@ -491,6 +707,7 @@ pub(super) fn routed_row_overlay_scan<B: LayoutBufferView + ?Sized>(
     if overlays.is_empty() {
         return Some(scan);
     }
+    let aliases = OverlayAliasPolicy::from_buffer(buffer);
     for overlay in overlays_possibly_intersecting(overlays, start_byte, coverage_end_byte) {
         let (Some(ov_start), Some(ov_end)) = (
             overlays.overlay_start_emacs_byte_pos(overlay),
@@ -502,30 +719,47 @@ pub(super) fn routed_row_overlay_scan<B: LayoutBufferView + ?Sized>(
         if ov_start > coverage_end_byte || ov_end < start_byte {
             continue;
         }
-        // Every property of an intersecting overlay must be on the
-        // allow-list; a non-symbol key or malformed plist refuses too.
         let plist = overlays.overlay_plist(overlay)?;
         let mut tail = plist;
-        while tail.is_cons() {
+        let mut pairs = 0usize;
+        let mut affects_face = false;
+        let mut has_string_anchor = false;
+        while !tail.is_nil() {
+            if pairs >= MAX_OVERLAY_PLIST_PAIRS || !tail.is_cons() {
+                return None;
+            }
+            pairs += 1;
             let prop = tail.cons_car();
             let rest = tail.cons_cdr();
             if !rest.is_cons() {
                 return None;
             }
-            let name = prop.as_bare_symbol_name()?;
-            if !ROUTE_SAFE_OVERLAY_PROPS.contains(&name) {
-                return None;
+            let val = rest.cons_car();
+            match aliases.classify(prop)? {
+                OverlayPropEffect::Face => affects_face = true,
+                OverlayPropEffect::OverlayString => has_string_anchor = true,
+                OverlayPropEffect::Category => {
+                    if inspect_category_symbol_plist(buffer, val, &aliases)? {
+                        affects_face = true;
+                    }
+                }
+                OverlayPropEffect::Metadata => {}
+                OverlayPropEffect::Refuse => return None,
             }
             tail = rest.cons_cdr();
         }
-        scan.has_overlay = true;
-        for boundary in [ov_start, ov_end] {
-            if boundary > start_byte && boundary < coverage_end_byte {
-                let char_offset = buffer
-                    .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(boundary))
-                    .get()
-                    .checked_sub(row_charpos.max(0) as usize)?;
-                scan.boundaries.push(char_offset);
+        if affects_face {
+            scan.has_overlay = true;
+        }
+        if affects_face || has_string_anchor {
+            for boundary in [ov_start, ov_end] {
+                if boundary > start_byte && boundary < coverage_end_byte {
+                    let char_offset = buffer
+                        .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(boundary))
+                        .get()
+                        .checked_sub(row_charpos.max(0) as usize)?;
+                    scan.boundaries.push(char_offset);
+                }
             }
         }
     }
@@ -775,7 +1009,7 @@ pub(super) struct RoutedRowDisplayScan {
 /// properties, bounded by the line end.
 ///
 /// The scan reads only text properties, and that is sound rather than lucky:
-/// `display` is not in [`ROUTE_SAFE_OVERLAY_PROPS`], so an overlay carrying one
+/// `display` is in [`ROUTE_REFUSED_DISPLAY_OVERLAY_PROPS`], so an overlay carrying one
 /// refuses the route outright, well before this scan runs. The source reaching
 /// the constructor from here is therefore always `overlay: None`.
 pub(super) struct RoutedScanExtentLookup<'a, B: ?Sized> {

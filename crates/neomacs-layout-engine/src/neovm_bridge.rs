@@ -417,11 +417,6 @@ pub(crate) trait LayoutBufferView {
     fn layout_long_line_optimizations_p(&self) -> bool {
         false
     }
-    /// Readable context for complete display elements. A measurement stop can
-    /// fall inside a composition; actual buffer narrowing still bounds it.
-    fn layout_measurement_context_end(&self) -> Option<CharPos0> {
-        None
-    }
     fn layout_total_emacs_byte_len(&self) -> EmacsByteLen;
     fn layout_char_pos_to_emacs_byte_pos(&self, charpos: CharPos0) -> EmacsBytePos;
     fn layout_emacs_byte_pos_to_char_pos(&self, bytepos: EmacsBytePos) -> CharPos0;
@@ -463,6 +458,13 @@ pub(crate) trait LayoutBufferView {
     /// immutable layout view. Live-buffer test adapters have no evaluator
     /// symbol environment and therefore use the default empty implementation.
     fn layout_category_symbol_property(&self, _category: Value, _property: Value) -> Option<Value> {
+        None
+    }
+    /// Return CATEGORY's full symbol plist as captured for this immutable
+    /// layout view (`Some(Value::NIL)` means captured and empty; `None` means
+    /// uncaptured or no symbol environment is available, so callers must
+    /// treat the category conservatively).
+    fn layout_category_symbol_plist(&self, _category: Value) -> Option<Value> {
         None
     }
     fn layout_next_text_prop_change_after_emacs_byte_pos(
@@ -1879,6 +1881,11 @@ pub(crate) fn buffer_display_table_glyph_vector_p<B: LayoutBufferView + ?Sized>(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TtyGlyphlessCharDisplay {
     table: Option<Value>,
+    /// Bit `c` is set when ASCII code point `c < 128` resolves to a
+    /// non-`None` [`GlyphlessMethod`] in `table`. Under GNU's default
+    /// `glyphless-char-display` this mask is `0`, letting the per-character
+    /// hot path return `None` without touching the char-table.
+    ascii_non_none_mask: u128,
 }
 
 impl TtyGlyphlessCharDisplay {
@@ -1894,17 +1901,31 @@ impl TtyGlyphlessCharDisplay {
                 .as_char_table_obj()
                 .is_some_and(|table| !table.extras.is_empty())
         });
-        Self { table }
+        let mut ascii_non_none_mask = 0u128;
+        if let Some(table_val) = table {
+            for code in 0u32..128 {
+                if Self::method_for_table(table_val, code).is_some() {
+                    ascii_non_none_mask |= 1u128 << code;
+                }
+            }
+        }
+        Self {
+            table,
+            ascii_non_none_mask,
+        }
     }
 
-    pub(crate) fn method_for(
-        self,
-        character: neovm_core::emacs_core::emacs_char::EmacsChar,
-    ) -> Option<GlyphlessMethod> {
-        let mut method =
-            neovm_core::emacs_core::chartable::ct_ref(&self.table?, i64::from(character.code()));
+    #[inline]
+    fn method_for_table(table: Value, code: u32) -> Option<GlyphlessMethod> {
+        let mut method = neovm_core::emacs_core::chartable::ct_ref(&table, i64::from(code));
+        if method.is_nil() {
+            return None;
+        }
         if method.is_cons() {
             method = method.cons_cdr();
+            if method.is_nil() {
+                return None;
+            }
         }
         match method.as_bare_symbol_name() {
             Some("zero-width") => Some(GlyphlessMethod::ZeroWidth),
@@ -1916,6 +1937,18 @@ impl TtyGlyphlessCharDisplay {
                 .and_then(|text| GlyphlessAcronym::from_ascii(&text))
                 .map(GlyphlessMethod::Acronym),
         }
+    }
+
+    #[inline]
+    pub(crate) fn method_for(
+        self,
+        character: neovm_core::emacs_core::emacs_char::EmacsChar,
+    ) -> Option<GlyphlessMethod> {
+        let code = character.code();
+        if code < 128 && (self.ascii_non_none_mask & (1u128 << code)) == 0 {
+            return None;
+        }
+        Self::method_for_table(self.table?, code)
     }
 }
 
@@ -2726,6 +2759,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         measurement_width: None,
         source_extent: crate::types::WindowSourceExtent::Viewport,
         measurement_pixels: None,
+        measurement_end_charpos: None,
         measurement_stop_after_charpos: None,
         query_target: None,
         force_start,

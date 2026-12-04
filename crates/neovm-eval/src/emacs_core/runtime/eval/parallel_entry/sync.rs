@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) use std::sync::Arc;
+pub(crate) use std::sync::Mutex;
 pub(crate) use std::sync::atomic;
 pub(crate) use std::sync::mpsc;
 /// The clock the backoff measures its contention bound on.

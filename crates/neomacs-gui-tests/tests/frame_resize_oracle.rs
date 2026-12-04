@@ -23,11 +23,7 @@ fn gnu_width_only_resize_preserves_native_height() {
             root.join("crates/neomacs-gui-tests/fixtures/frame-resize-oracle.el"),
         ),
     )
-    .with_program(
-        std::env::var_os("NEOMACS_GNU_GUI_BINARY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("emacs")),
-    )
+    .with_program(neomacs_test_oracle::gnu::gnu_oracle().executable_path())
     .with_env("GDK_BACKEND", "x11");
     for (key, value) in session.env() {
         plan = plan.with_env(key, value);

@@ -131,3 +131,63 @@ fn native_legacy_console_restores_the_original_screen_and_mode() {
         session.original_mode
     );
 }
+
+/// Issue #935: on a real attached Windows console (`CREATE_NEW_CONSOLE` in CI),
+/// `console_window_size_cells`, `initial_tty_winsize_cells`, and
+/// `initial_tty_startup_cells` read the visible `srWindow` viewport (never the
+/// scrollback buffer height `dwSize`), work with `TERM` unset, and match GNU's
+/// `CONOUT$` / `19200` baud defaults (`src/sysdep.c:1424-1434`, `src/term.c:4741`).
+#[test]
+fn native_console_window_size_reads_srwindow_not_scrollback_buffer() {
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo,
+    };
+
+    if !require_attached_console() {
+        return;
+    }
+    let screen = ScreenBuffer::current().unwrap();
+    // SAFETY: `CONSOLE_SCREEN_BUFFER_INFO` is a plain Win32 C struct and
+    // `screen` owns a live console handle for the duration of this call.
+    let mut raw_info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+    assert_ne!(
+        unsafe { GetConsoleScreenBufferInfo((*screen.handle()).cast(), &mut raw_info) },
+        0,
+        "GetConsoleScreenBufferInfo must succeed on attached console"
+    );
+    let expected_cols =
+        u32::try_from(i32::from(raw_info.srWindow.Right) - i32::from(raw_info.srWindow.Left) + 1)
+            .expect("positive srWindow width");
+    let expected_rows =
+        u32::try_from(i32::from(raw_info.srWindow.Bottom) - i32::from(raw_info.srWindow.Top) + 1)
+            .expect("positive srWindow height");
+    assert!(
+        expected_cols >= 3 && expected_rows >= 3,
+        "attached console viewport must be at least 3x3, got {expected_cols}x{expected_rows}"
+    );
+    assert_eq!(
+        console_window_size_cells().unwrap(),
+        (expected_cols, expected_rows)
+    );
+    assert_eq!(
+        tty_init::initial_tty_winsize_cells(),
+        (expected_cols, expected_rows)
+    );
+    assert_eq!(tty_init::initial_tty_open_failure(), None);
+    assert_eq!(
+        tty_init::initial_tty_startup_cells(),
+        Ok((expected_cols, expected_rows))
+    );
+    assert_eq!(tty_init::default_controlling_tty_name(), "CONOUT$");
+    assert_eq!(tty_init::detect_baud_rate(), 19200);
+    // When the attached console has a taller scrollback buffer (the cmd.exe /
+    // conhost default), verify we returned the viewport height, not dwSize.Y.
+    let buffer_rows = u32::try_from(raw_info.dwSize.Y).unwrap_or(0);
+    if buffer_rows > expected_rows {
+        assert_ne!(
+            tty_init::initial_tty_winsize_cells().1,
+            buffer_rows,
+            "initial_tty_winsize_cells must report srWindow height, not dwSize.Y scrollback"
+        );
+    }
+}

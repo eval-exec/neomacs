@@ -7,10 +7,15 @@
 //! Keeps a single runner so `scripts/check_compile_contracts.py` `EXPECTED`
 //! remains unchanged.
 
+#[cfg(feature = "contract-fixtures")]
+#[path = "thread_safety_ui/support/trybuild_lock.rs"]
+mod trybuild_lock;
+
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn heap_capability_u1_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.pass("tests/heap_capability_pass/*.rs");
-    cases.compile_fail("tests/heap_capability_ui/*.rs");
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/heap_capability_pass/*.rs");
+        cases.compile_fail("tests/heap_capability_ui/*.rs");
+    });
 }

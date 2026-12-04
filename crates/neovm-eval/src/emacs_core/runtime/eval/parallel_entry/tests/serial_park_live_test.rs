@@ -13,7 +13,10 @@ use super::super::owned_source::era_fixture::{
 };
 use super::super::serial_ticket::{LocalSerialOwner, ReceiveReason, StoppedSerialTicket};
 use super::super::serial_turn::OwnerSerialState;
-use super::{Grant, KeeperPort, PortRefusal, SerialHome, begin_turn};
+use super::{
+    Grant, KeeperPort, PortRefusal, SerialHome, begin_turn,
+    drop_shared_owner_state_without_ticket_for_test, retire_dormant_state_under_ticket_for_test,
+};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::print::print_value;
 use neovm_value::intern::intern;
@@ -3459,7 +3462,6 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
             let (ready_tx, ready_rx) = mpsc::channel::<()>();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -3541,16 +3543,15 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
                         );
                         assert_eq!(eval(ev, "sp-l67c-a"), "92");
                     });
-                    t2.end(&mut port).ok().expect("Turn 2 ends cleanly");
+                    t2.finish_for_release_for_test()
+                        .ok()
+                        .expect("Turn 2 detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-
-                    retire_rx.recv_timeout(BOUND).expect("teardown signal");
-                    drop(state);
                 });
 
                 ready_rx.recv_timeout(BOUND).expect("serial owner ready");
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow owner drop");
                 runner.join().expect("serial owner joined");
             });
 
@@ -3613,7 +3614,6 @@ fn l67c_b_serial_turn_cons_without_safepoint_closes_alloc_regions_on_detach() {
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
             let (ready_tx, ready_rx) = mpsc::channel::<()>();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -3642,16 +3642,15 @@ fn l67c_b_serial_turn_cons_without_safepoint_closes_alloc_regions_on_detach() {
                     t1.with_world(|ev| {
                         assert_eq!(eval(ev, "(setq sp-l67c-cons (cons 42 99))"), "(42 . 99)");
                     });
-                    t1.end(&mut port).ok().expect("Turn 1 ends");
+                    t1.finish_for_release_for_test()
+                        .ok()
+                        .expect("Turn 1 detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-
-                    retire_rx.recv_timeout(BOUND).expect("teardown signal");
-                    drop(state);
                 });
 
                 ready_rx.recv_timeout(BOUND).expect("serial owner ready");
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow owner drop");
                 runner.join().expect("serial owner joined");
             });
 
@@ -3858,8 +3857,6 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
             let (b_idle_tx, b_idle_rx) = mpsc::channel::<()>();
             let (o_holding_tx, o_holding_rx) = mpsc::channel::<()>();
             let (b_sent_tx, b_sent_rx) = mpsc::channel::<()>();
-            let (retire_o_tx, retire_o_rx) = mpsc::channel::<()>();
-            let (retire_b_tx, retire_b_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -3900,10 +3897,11 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         assert_eq!(eval(ev, "(setq l67c-peer-ran t)"), "t");
                     });
                     peer_ran.store(true, Ordering::Release);
-                    tb.end(&mut port).ok().expect("B ends");
+                    tb.finish_for_release_for_test()
+                        .ok()
+                        .expect("B detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_b_rx.recv_timeout(BOUND).expect("B teardown");
-                    drop(state);
                 });
 
                 let owner_o = scope.spawn(move || {
@@ -4006,19 +4004,18 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         assert_eq!(eval(ev, "l67c-peer-ran"), "nil");
                         log.lock().expect("log").push("O-after-bytecode");
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     let grants = port.grants();
                     let calls = port.calls.clone();
                     retire(raw_port.exit());
-                    retire_o_rx.recv_timeout(BOUND).expect("O teardown");
-                    drop(state);
                     (grants, calls)
                 });
 
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_o_tx.send(()).expect("allow O drop");
                 let (grants, calls) = owner_o.join().expect("O joined");
-                retire_b_tx.send(()).expect("allow B drop");
                 owner_b.join().expect("B joined");
                 assert_eq!(
                     *log.lock().expect("log"),
@@ -4059,7 +4056,6 @@ fn l67c_c_serial_turn_garbage_collect_preserves_parked_turn_only_roots_and_recla
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4114,13 +4110,13 @@ fn l67c_c_serial_turn_garbage_collect_preserves_parked_turn_only_roots_and_recla
                             "parked RootBatchLease must retire cleanly on resume (Q2)"
                         );
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 owner.join().expect("O joined");
             });
         },
@@ -4143,7 +4139,6 @@ fn l67c_c_serial_turn_inner_inhibit_suppresses_explicit_garbage_collect() {
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4193,15 +4188,15 @@ fn l67c_c_serial_turn_inner_inhibit_suppresses_explicit_garbage_collect() {
                         );
                         assert_eq!(ev.tagged_heap.gc_collections(), gc0 + 1);
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     let grants = port.grants();
                     retire(raw_port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                     grants
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 let grants = owner.join().expect("O joined");
                 assert_eq!(
                     grants.len(),
@@ -4235,7 +4230,6 @@ fn l67c_c_q4b_outer_and_nested_inhibit_base_preservation() {
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4291,15 +4285,15 @@ fn l67c_c_q4b_outer_and_nested_inhibit_base_preservation() {
                         );
                         assert_eq!(ev.tagged_heap.gc_collections(), gc0 + 1);
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     let grants = port.grants();
                     retire(raw_port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                     grants
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 let grants = owner.join().expect("O joined");
                 assert_eq!(
                     grants.len(),
@@ -4326,7 +4320,6 @@ fn l67c_c_serial_turn_garbage_collect_maybe_routes_through_keeper_when_threshold
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4377,15 +4370,15 @@ fn l67c_c_serial_turn_garbage_collect_maybe_routes_through_keeper_when_threshold
                         );
                         assert_eq!(ev.tagged_heap.gc_collections(), gc0 + 1);
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     let grants = port.grants();
                     retire(raw_port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                     grants
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 let grants = owner.join().expect("O joined");
                 assert_eq!(grants.len(), 2, "initial grant + 1 collect re-grant");
             });
@@ -4475,7 +4468,8 @@ fn l67c_c_serial_turn_collect_poisoned_era_fails_closed_without_direct_gc() {
                     let tls_down = !neovm_value::tagged::gc::tagged_heap_is_installed();
                     let dormant_detached = state.is_detached_for_test();
                     drop(port.exit());
-                    drop(state);
+                    drop_shared_owner_state_without_ticket_for_test(state);
+                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     (
                         unwound.is_err(),
                         tls_down,
@@ -4587,7 +4581,6 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
             let (o_holding_tx, o_holding_rx) = mpsc::channel::<()>();
             let (b_sent_tx, b_sent_rx) = mpsc::channel::<()>();
             let (retire_o_tx, retire_o_rx) = mpsc::channel::<()>();
-            let (retire_b_tx, retire_b_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4622,10 +4615,11 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                         assert_eq!(eval(ev, "(setq l67c-row6-b-ran t)"), "t");
                         ev.tagged_heap.gc_collections()
                     });
-                    tb.end(&mut port).ok().expect("B ends");
+                    tb.finish_for_release_for_test()
+                        .ok()
+                        .expect("B detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_b_rx.recv_timeout(BOUND).expect("B teardown");
-                    drop(state);
                     gc_seen_by_b
                 });
 
@@ -4668,7 +4662,8 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                     let dormant_detached = state.is_detached_for_test();
                     retire(raw_port.exit());
                     retire_o_rx.recv_timeout(BOUND).expect("O teardown");
-                    drop(state);
+                    drop_shared_owner_state_without_ticket_for_test(state);
+                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     (
                         unwound.is_err(),
                         saw_gb,
@@ -4682,7 +4677,6 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                 retire_o_tx.send(()).expect("allow O drop");
                 let (unwound_err, saw_gb, abandoned, tls_down, dormant_detached) =
                     owner_o.join().expect("O joined");
-                retire_b_tx.send(()).expect("allow B drop");
                 let gc_seen_by_b = owner_b.join().expect("B joined");
                 assert!(unwound_err, "Row 6 must unwind during head_hold window");
                 assert!(saw_gb, "O must have sent GiveBackToCollect");
@@ -4751,7 +4745,6 @@ fn l67c_c_serial_turn_collect_preserves_jit_redefined_function_pin() {
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4793,13 +4786,13 @@ fn l67c_c_serial_turn_collect_preserves_jit_redefined_function_pin() {
                             "F1: pinned old bytecode function must stay alive across the second collect while frame was live"
                         );
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 owner.join().expect("O joined");
             });
         },
@@ -4919,7 +4912,6 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
             let (o_holding_tx, o_holding_rx) = mpsc::channel::<()>();
             let (b_sent_tx, b_sent_rx) = mpsc::channel::<()>();
             let (retire_o_tx, retire_o_rx) = mpsc::channel::<()>();
-            let (retire_b_tx, retire_b_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -4954,10 +4946,11 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                         assert_eq!(eval(ev, "(setq l67c-f2-b-ran t)"), "t");
                         ev.tagged_heap.gc_collections()
                     });
-                    tb.end(&mut port).ok().expect("B ends");
+                    tb.finish_for_release_for_test()
+                        .ok()
+                        .expect("B detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_b_rx.recv_timeout(BOUND).expect("B teardown");
-                    drop(state);
                     gc_seen_by_b
                 });
 
@@ -5001,7 +4994,8 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                     let dormant_detached = state.is_detached_for_test();
                     retire(raw_port.exit());
                     retire_o_rx.recv_timeout(BOUND).expect("O teardown");
-                    drop(state);
+                    drop_shared_owner_state_without_ticket_for_test(state);
+                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     (
                         unwound.is_err(),
                         attempts,
@@ -5015,7 +5009,6 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                 retire_o_tx.send(()).expect("allow O drop");
                 let (unwound_err, attempts, abandoned, tls_down, dormant_detached) =
                     owner_o.join().expect("O joined");
-                retire_b_tx.send(()).expect("allow B drop");
                 let gc_seen_by_b = owner_b.join().expect("B joined");
                 assert!(unwound_err, "F2: permanent port failure must fail closed");
                 assert_eq!(
@@ -5060,7 +5053,6 @@ fn l67c_c_raw_with_world_inhibits_explicit_gc_and_direct_collect() {
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -5118,13 +5110,13 @@ fn l67c_c_raw_with_world_inhibits_explicit_gc_and_direct_collect() {
                             neovm_value::tagged::gc::MarkPhase::Idle
                         );
                     });
-                    turn.end(&mut port).ok().expect("O ends");
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("O detaches for release")
+                        .give_back_releasing(&mut port, state);
                     retire(port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 owner.join().expect("O joined");
             });
         },
@@ -5143,7 +5135,6 @@ fn phase_0c_detach_serial_owner_for_collect_panics_inside_heap_mut_closure() {
             drop(inbox);
 
             let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
-            let (retire_tx, retire_rx) = mpsc::channel::<()>();
 
             std::thread::scope(|scope| {
                 let _panic_guard = KeeperPanicGuard { keeper: era };
@@ -5183,16 +5174,14 @@ fn phase_0c_detach_serial_owner_for_collect_panics_inside_heap_mut_closure() {
                         })
                         .expect("vector mutation succeeded");
                     });
-                    turn.end(&mut port)
+                    turn.finish_for_release_for_test()
                         .ok()
-                        .expect("O ends cleanly after caught panic");
+                        .expect("O detaches for release after caught panic")
+                        .give_back_releasing(&mut port, state);
                     drop(port);
                     retire(raw_port.exit());
-                    retire_rx.recv_timeout(BOUND).expect("teardown");
-                    drop(state);
                 });
                 assert_eq!(driver.run(), DriverEnd::Drained);
-                retire_tx.send(()).expect("allow drop");
                 owner.join().expect("O joined");
             });
         },
@@ -5205,4 +5194,136 @@ fn l67a_with_live_era_propagates_body_panic_without_recv_error_masking() {
     with_live_era("l67a-panic-prop", |_era| {
         panic!("sentinel body panic must surface");
     });
+}
+
+#[test]
+fn shared_owner_serial_state_dropped_off_ticket_panics_immediately() {
+    use crate::emacs_core::eval::ThreadingMode;
+
+    let mut main =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    let baton = main.start_green_runtime().expect("start Green runtime");
+    let main_state: State = OwnerSerialState::new(1, Box::new(main))
+        .ok()
+        .expect("detach main and stow World carriers");
+    let (to_main, from_worker) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        baton.enter();
+        let owner = Context::new_green_owner(&baton);
+        let state: State = OwnerSerialState::new(91, Box::new(owner))
+            .ok()
+            .expect("peer detaches cleanly");
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            drop(state);
+        }));
+        let payload =
+            caught.expect_err("dropping shared-World OwnerSerialState off-ticket must panic");
+        let msg = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("");
+        assert!(
+            msg.contains(
+                "shared-World OwnerSerialState<Context, _> dropped without holding a serial ticket"
+            ),
+            "unexpected panic message: {msg:?}"
+        );
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
+        to_main.send(baton).expect("return baton");
+    });
+    let baton = from_worker.recv().expect("baton returns");
+    worker.join().expect("worker joined");
+    drop_shared_owner_state_without_ticket_for_test(main_state);
+    drop(baton);
+}
+
+#[test]
+fn held_release_ticket_and_retire_dormant_state_drop_shared_owners_under_ticket() {
+    with_l67c_c_green_era(
+        "typed-harness-giveback",
+        |_src| {},
+        |era| {
+            let (inbox, inbox_rx) = mpsc::channel();
+            let mut driver = Driver::new(era, inbox_rx);
+            let a_kit = enroll_driver(era, &mut driver, &inbox, O);
+            let b_kit = enroll_driver(era, &mut driver, &inbox, B);
+            drop(inbox);
+
+            let wh_a = era.keeper_baton_for_test().test_world_handle_for_test();
+            let wh_b = era.keeper_baton_for_test().test_world_handle_for_test();
+            let (a_setup_tx, a_setup_rx) = mpsc::channel::<()>();
+            let (b_setup_tx, b_setup_rx) = mpsc::channel::<()>();
+
+            std::thread::scope(|scope| {
+                let _panic_guard = KeeperPanicGuard { keeper: era };
+                // Owner A retires its OwnerSerialState via `HeldReleaseTicket::give_back_releasing`.
+                let owner_a = scope.spawn(move || {
+                    let ctx = wh_a.spawn_unseated_serial_context_for_test();
+                    let mut state = OwnerSerialState::new(a_kit.home.owner, Box::new(ctx))
+                        .ok()
+                        .expect("A detaches");
+                    a_setup_tx.send(()).expect("A setup done");
+                    b_setup_rx.recv_timeout(BOUND).expect("wait B setup done");
+                    let home = a_kit.home;
+                    let mut port = ChannelPort::new(
+                        home.owner,
+                        activate(a_kit.permit, home.heap, home.owner),
+                        a_kit.inbox,
+                        a_kit.grants,
+                        a_kit.publishing_owners,
+                    );
+                    let granted = port.request_turn().ok().expect("A granted");
+                    let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
+                        .ok()
+                        .expect("A begins");
+                    turn.with_world(|ev| {
+                        assert_eq!(eval(ev, "(setq typed-giveback-a 11)"), "11");
+                    });
+                    turn.finish_for_release_for_test()
+                        .ok()
+                        .expect("A detaches for release")
+                        .give_back_releasing(&mut port, state);
+                    retire(port.exit());
+                });
+
+                // Owner B ends its turn normally and retires its dormant state via
+                // `retire_dormant_state_under_ticket_for_test`, concurrently with A.
+                let owner_b = scope.spawn(move || {
+                    a_setup_rx.recv_timeout(BOUND).expect("wait A setup");
+                    let ctx = wh_b.spawn_unseated_serial_context_for_test();
+                    let mut state = OwnerSerialState::new(b_kit.home.owner, Box::new(ctx))
+                        .ok()
+                        .expect("B detaches");
+                    b_setup_tx.send(()).expect("B setup done");
+                    let home = b_kit.home;
+                    let mut port = ChannelPort::new(
+                        home.owner,
+                        activate(b_kit.permit, home.heap, home.owner),
+                        b_kit.inbox,
+                        b_kit.grants,
+                        b_kit.publishing_owners,
+                    );
+                    let granted = port.request_turn().ok().expect("B granted");
+                    let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
+                        .ok()
+                        .expect("B begins");
+                    turn.with_world(|ev| {
+                        assert_eq!(eval(ev, "(setq typed-giveback-b 22)"), "22");
+                    });
+                    turn.end(&mut port).ok().expect("B ends turn");
+                    retire_dormant_state_under_ticket_for_test(
+                        state, home, &mut port, BOUND, standalone,
+                    )
+                    .ok()
+                    .expect("B retires dormant state under final ticket");
+                    retire(port.exit());
+                });
+
+                assert_eq!(driver.run(), DriverEnd::Drained);
+                owner_a.join().expect("A joined");
+                owner_b.join().expect("B joined");
+            });
+        },
+    );
 }

@@ -656,7 +656,8 @@ impl SnapshotPointGeometry {
             crate::window::DisplayPointRole::InsertionBoundary
             | crate::window::DisplayPointRole::SyntheticBoundary
             | crate::window::DisplayPointRole::OverlaidMarker
-            | crate::window::DisplayPointRole::OverlayString => glyph_x,
+            | crate::window::DisplayPointRole::OverlayString
+            | crate::window::DisplayPointRole::QueryAnchor => glyph_x,
         };
         if click_x < end_x {
             return self.column;
@@ -788,6 +789,7 @@ impl<'a> SnapshotWindowGeometry<'a> {
             .positions
             .as_slice()
             .iter()
+            .filter(|point| point.role.is_hit_testable())
             .filter(|point| {
                 body_y >= point.body_y
                     && body_y < point.body_y.saturating_add(point.row_height.max(1))
@@ -800,14 +802,19 @@ impl<'a> SnapshotWindowGeometry<'a> {
             let all = self.window_geometry.positions.as_slice();
             let last_row_bottom = all
                 .iter()
+                .filter(|point| point.role.is_hit_testable())
                 .map(|point| point.body_y.saturating_add(point.row_height.max(1)))
                 .max();
             if last_row_bottom.is_some_and(|bottom| body_y >= bottom)
-                && let Some(last_row) = all.iter().map(|point| point.body_row).max()
+                && let Some(last_row) = all
+                    .iter()
+                    .filter(|point| point.role.is_hit_testable())
+                    .map(|point| point.body_row)
+                    .max()
             {
                 let mut last_points: Vec<_> = all
                     .iter()
-                    .filter(|point| point.body_row == last_row)
+                    .filter(|point| point.role.is_hit_testable() && point.body_row == last_row)
                     .collect();
                 last_points.sort_by_key(|point| (point.x, point.col, point.buffer_pos));
                 return last_points

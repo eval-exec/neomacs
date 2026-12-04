@@ -537,7 +537,7 @@ fn l67c_nit1_active_serial_collect_scope_refuses_same_address_same_heap_foreign_
     let mut main =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     let baton = main.start_green_runtime().expect("start the Green runtime");
-    let _main_state: State = OwnerSerialState::new(1, Box::new(main))
+    let main_state: State = OwnerSerialState::new(1, Box::new(main))
         .ok()
         .expect("detach main and stow World carriers");
     let (to_main, from_worker) = std::sync::mpsc::channel();
@@ -627,14 +627,17 @@ fn l67c_nit1_active_serial_collect_scope_refuses_same_address_same_heap_foreign_
                 owner_b
             },
         );
-        live.end(&mut port).ok().expect("end live serial turn");
+        live.finish_for_release_for_test()
+            .ok()
+            .expect("detach live serial turn for release")
+            .give_back_releasing(&mut port, state);
         assert!(names_no_heap());
         drop(owner_b);
-        drop(state);
         to_main.send(baton).expect("return baton to main");
     });
 
     let baton = from_worker.recv().expect("baton returns from worker");
     worker.join().expect("worker thread finishes cleanly");
+    super::drop_shared_owner_state_without_ticket_for_test(main_state);
     drop(baton);
 }

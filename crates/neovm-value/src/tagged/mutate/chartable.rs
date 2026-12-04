@@ -207,6 +207,9 @@ pub(crate) fn with_sub_char_table_write<R>(
     }
     LispCollectionRevision::changed(value);
     let object = NonNull::new(value.as_veclike_ptr()?.cast_mut().cast::<SubCharTableObj>())?;
+    // SAFETY: `object` is a live `SubCharTableObj` protected by `_guard`.
+    let watched = unsafe { object.as_ref().header.gc.is_category_watched() };
+    let _bump = super::CategoryWatchedBumpGuard::new(watched);
     note_heap_write(value, HeapWriteKind::SubCharTableData);
     Some(f(&mut SubCharTableWrite {
         object,

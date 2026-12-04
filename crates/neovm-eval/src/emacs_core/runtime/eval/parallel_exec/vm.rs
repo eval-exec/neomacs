@@ -216,6 +216,20 @@ pub(crate) trait VmPoll {
         arena: &FrameArena,
         class: NumericClass,
     ) -> Result<PollOutcome, RendezvousError>;
+
+    /// Safepoint invoked by `nmjit_poll_slow_rust` (`JIT-MODERN-r1` Q3) after
+    /// `NativeFrameAnchor` has been published on `OwnerRuntimeV2::last_native_frame`.
+    fn nmjit_safepoint(
+        &mut self,
+        _build_roots: &mut dyn FnMut(
+            neovm_value::tagged::gc::HeapIdentity,
+        ) -> Result<
+            Vec<neovm_value::tagged::transport::SharedRoot>,
+            RendezvousError,
+        >,
+    ) -> Result<crate::emacs_core::jit::parallel::NmjitPollStatus, RendezvousError> {
+        Err(RendezvousError::Busy)
+    }
 }
 
 /// The sealed cons authorities this slice runs through the serial core:
@@ -433,6 +447,12 @@ pub(crate) enum EscapeCompletion {
     /// The serial side signaled or threw past every owner handler (V8 L7).
     /// Structurally carries no record or handler deltas.
     Flow(Flow),
+    /// The escaped operation found malformed code before it took a ticket
+    /// (an operand segment shorter than the opcode consumes). Payload-free,
+    /// so a detached owner builds no signal; it ends the run as
+    /// [`VmOutcome::InvalidBytecode`], whose caller builds GNU's
+    /// `Invalid byte-code` under the ticket.
+    InvalidBytecode,
     /// The serial side changed only shared read-only state the owner's
     /// classification depends on (phase 4: it initialized a callee's lazy
     /// admission cell on a `CallEscape::ColdAdmission`) and asks the VM to
@@ -695,6 +715,17 @@ pub(crate) trait VmCode {
         None
     }
 
+    /// Optional Slice 3.1 looping `nmjit` entry hook (`JIT-MODERN-r1`).
+    fn try_nmjit_loop<P: VmPoll>(
+        &self,
+        _code: Value,
+        _args: &[Value],
+        _arena: &FrameArena,
+        _poll: &mut P,
+    ) -> Option<Result<Value, RendezvousError>> {
+        None
+    }
+
     /// Run the subr that [`Self::classify_call`] returned as
     /// [`CallClass::Primitive`] on `args`, owner-locally (phase 4 slice 2
     /// item 2). `None` when this port has no primitive dispatch: the call
@@ -925,6 +956,12 @@ pub(crate) enum VmOutcome {
         pending: RootHandle,
     },
     Signaled(Flow),
+    /// Malformed code (an out-of-range constant, a stack shape the verifier
+    /// should have refused): GNU's `Invalid byte-code`. A payload-free
+    /// outcome because the stepper runs detached and cannot allocate the
+    /// signal's string; the caller raises it under the ticket, as for
+    /// `VoidVariable`.
+    InvalidBytecode,
     /// A `VarRef` whose effective value is void: an owner slot that is a
     /// local void binding, or no owner binding and an unbound canonical
     /// value. GNU's bare-symbol read reaches `Fsymbol_value`, which signals
@@ -982,6 +1019,9 @@ pub(crate) struct VmExec<'era, E, S, A, V, P> {
     /// Count of calls served directly by Tier-1 bounded leaf `nmjit` entries
     /// during the most recent run (E7-P.1).
     tier1_leaf_hits: u64,
+    /// Count of calls executed natively by Slice 3.1 looping `nmjit` kernels
+    /// during the most recent run (`JIT-MODERN-r1`).
+    nmjit_dispatches: u64,
     /// Opcodes stepped owner-locally since the last [`Self::take_run_counters`]:
     /// every `step` that did not end in an escape. The owner's half of
     /// `TurnStats::owner_local_dispatches` (phase 4 slice 1b).
@@ -994,6 +1034,8 @@ pub(crate) struct VmExec<'era, E, S, A, V, P> {
     /// the production structure). A key survives runs; its validity is
     /// checked at use against the port's generation.
     keys: Vec<(SymId, EffectivePlainKey<'era>)>,
+    #[cfg(feature = "jit")]
+    loop_heat_counter: u8,
     /// The borrow the cached keys are valid in. Production passes the era
     /// the lease lends the stepper (E6-P), so no key outlives it; the
     /// harness passes `&()`.
@@ -1001,12 +1043,10 @@ pub(crate) struct VmExec<'era, E, S, A, V, P> {
 }
 
 fn invalid() -> Step {
-    // The serial VM's `invalid_bytecode_flow`: the reason goes to its trace
-    // site, the signal carries the same single datum.
-    Step::Stop(VmOutcome::Signaled(signal(
-        "error",
-        vec![Value::string("Invalid byte-code")],
-    )))
+    // The stepper runs detached and must not allocate: the signal (the serial
+    // VM's `invalid_bytecode_flow`, one string datum) is built by the caller
+    // once the owner holds its ticket again.
+    Step::Stop(VmOutcome::InvalidBytecode)
 }
 
 /// The serial core's name for each sealed cons opcode, under the authority
@@ -1059,9 +1099,12 @@ where
             call_escapes: Vec::new(),
             max_depth: 0,
             tier1_leaf_hits: 0,
+            nmjit_dispatches: 0,
             dispatches: 0,
             escapes: 0,
             keys: Vec::new(),
+            #[cfg(feature = "jit")]
+            loop_heat_counter: 0,
             era,
         }
     }
@@ -1073,6 +1116,11 @@ where
             std::mem::take(&mut self.dispatches),
             std::mem::take(&mut self.escapes),
         )
+    }
+
+    /// Count of Slice 3.1 `nmjit` native kernel entries since the previous call, then zero.
+    pub(crate) fn take_nmjit_dispatches(&mut self) -> u64 {
+        std::mem::take(&mut self.nmjit_dispatches)
     }
 
     /// Count one escape: the op was counted as a dispatch when `step`
@@ -1301,6 +1349,7 @@ where
                 | EngineFault::DispatchContract(_),
             ) => self.state = RunState::Poisoned,
             VmOutcome::Signaled(_)
+            | VmOutcome::InvalidBytecode
             | VmOutcome::VoidVariable { .. }
             | VmOutcome::MissingCore { .. }
             | VmOutcome::Fault(_) => {
@@ -1503,6 +1552,18 @@ where
             return Step::Stop(VmOutcome::Fault(fault));
         }
         if target <= branch_pc {
+            #[cfg(feature = "jit")]
+            {
+                use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+                self.loop_heat_counter = self.loop_heat_counter.wrapping_add(1);
+                if self.loop_heat_counter == 0
+                    && let Some(frame_code) = self.arena.vm(frame).map(|vm| vm.code)
+                    && let Some(bc) = frame_code.bytecode_data_if_materialized()
+                    && let Some(rt) = bc.runtime().as_ref()
+                {
+                    rt.note_loop_work();
+                }
+            }
             self.stop_state = OwnerStopState::Stopped;
             let poll = self.poll.vm_back_edge(&self.arena);
             if let Err(error) = poll {
@@ -2241,6 +2302,48 @@ where
             return Self::stop(self.store(frame, branch_pc, func_slot, &[result]));
         }
 
+        // Slice 3.1: try looping `nmjit` kernel execution turn-free (`JIT-MODERN-r1`).
+        // Re-check `max-lisp-eval-depth` room explicitly (`Item 6(c)`) so a
+        // parallel owner calling a compiled loop at the depth ceiling ALWAYS
+        // escapes identically to GNU Emacs instead of bypassing depth charge.
+        let mut nmjit_args_stack = [Value::NIL; 4];
+        let nmjit_outcome = if nargs <= nmjit_args_stack.len()
+            && self.arena.depth().saturating_add(1) <= self.call_env.depth_limit
+        {
+            {
+                let segment = self.arena.operand_segment(operands);
+                nmjit_args_stack[..nargs].copy_from_slice(&segment[func_slot + 1..]);
+            }
+            code.try_nmjit_loop(
+                callee_code,
+                &nmjit_args_stack[..nargs],
+                &self.arena,
+                &mut self.poll,
+            )
+        } else {
+            None
+        };
+        if let Some(outcome) = nmjit_outcome {
+            match outcome {
+                Ok(result) => {
+                    // Count one real call dispatch (`T8`); compiled loop
+                    // iterations are reported via `nmjit_dispatches`, not
+                    // fabricated into `owner_local_dispatches`.
+                    self.nmjit_dispatches = self.nmjit_dispatches.saturating_add(1);
+                    self.dispatches = self.dispatches.saturating_add(1);
+                    return Self::stop(self.store(frame, branch_pc, func_slot, &[result]));
+                }
+                Err(error) => {
+                    return Step::Stop(VmOutcome::Fault(EngineFault::Poll(error)));
+                }
+            }
+        }
+        // If `nmjit` deopted due to a pending signal or closing runtime,
+        // deliver it right away before pushing an interpreted child frame.
+        if let Some(flow) = self.escape.interrupt(ctx, &self.arena) {
+            return Step::Stop(VmOutcome::Signaled(flow));
+        }
+
         let args_src_start = operands.base() + func_slot + 1;
         let child_base = self.arena.operand_len();
         let child_frame = VmFrame::new(
@@ -2358,6 +2461,7 @@ where
         let debug_updates = self.escape.take_debug_on_exit_updates();
         let (consumed, produced, jump, records, handlers) = match completion {
             EscapeCompletion::Flow(flow) => return Step::Stop(VmOutcome::Signaled(flow)),
+            EscapeCompletion::InvalidBytecode => return Step::Stop(VmOutcome::InvalidBytecode),
             EscapeCompletion::Retry => {
                 if !debug_updates.is_empty() {
                     let mut stopped = StoppedOwnerBacktrace::from_escape_park(&mut self.arena);

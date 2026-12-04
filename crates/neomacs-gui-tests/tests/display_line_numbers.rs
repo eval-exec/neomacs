@@ -87,10 +87,7 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
     use std::{fs, process::Command};
 
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
-    let forced = PathBuf::from(
-        std::env::var_os("NEOVM_FORCE_ORACLE_PATH")
-            .expect("set NEOVM_FORCE_ORACLE_PATH to the pinned GNU GUI executable"),
-    );
+    let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     assert!(forced.is_absolute() && forced.is_file(), "{forced:?}");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "the GNU comparison must be attested");

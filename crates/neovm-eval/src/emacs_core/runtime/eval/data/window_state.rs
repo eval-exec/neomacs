@@ -651,7 +651,7 @@ impl WindowStartCommit {
 /// Character-grid dimensions assigned by GNU's pixel-to-total pass.
 /// Pixel mutations invalidate only the affected axis; until the next grid
 /// assignment, callers derive its initial extent from the frame's metrics.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowCellDimensions {
     pub(crate) columns: Option<i64>,
     pub(crate) lines: Option<i64>,
@@ -1332,13 +1332,55 @@ pub struct PendingGuiResize {
     pub delivery: GuiResizeDelivery,
 }
 
+/// Expiration bound for a dispatched GUI resize request (`Sent`).
+///
+/// Derived from GNU's `x-wait-for-event-timeout` at dispatch time (`nil` or
+/// non-positive expires immediately; positive float expires at `now + timeout`).
+/// Readers query [`Frame::active_pending_gui_resize`] so an expired `Sent`
+/// request is treated as gone on every path, including when no synchronous wait
+/// ran (`x-wait-for-event-timeout nil` or `!can_wait_for_live_gui_configure`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum SentResizeDeadline {
+    Expired,
+    /// Staged while the primary native window is still opening; does not
+    /// expire against `x-wait-for-event-timeout` before the window exists.
+    PendingOpening,
+    Until(std::time::Instant),
+}
+
+impl SentResizeDeadline {
+    pub fn from_timeout(timeout: Option<std::time::Duration>) -> Self {
+        match timeout {
+            Some(duration) if !duration.is_zero() => {
+                Self::Until(std::time::Instant::now() + duration)
+            }
+            _ => Self::Expired,
+        }
+    }
+
+    pub fn is_expired_at(self, now: std::time::Instant) -> bool {
+        match self {
+            Self::Expired => true,
+            Self::PendingOpening => false,
+            Self::Until(deadline) => now >= deadline,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum GuiResizeDelivery {
     /// Intent not yet handed to the native layer survives native allocation.
     Queued,
-    /// A native allocation or this request's exact completion retires intent.
-    Sent { width: u32, height: u32, wait: bool },
+    /// Dispatched request; retires on its tagged completion, its matching outer
+    /// pixel size, or once `deadline` elapses.
+    Sent {
+        width: u32,
+        height: u32,
+        wait: bool,
+        deadline: SentResizeDeadline,
+    },
 }
 
 // --- E5-FM-3a snapshot/row records (stage-4 W2/E5) ---
@@ -1574,6 +1616,8 @@ pub(crate) enum PointCellRole {
     InsertionBoundary,
     SyntheticBoundary,
     OverlayString,
+    /// Source queries only; no physical hit or goal-column stop.
+    QueryAnchor,
 }
 
 /// The usual glyph/insertion slot: exactly sixteen bytes, with checked bounds.
@@ -4676,7 +4720,7 @@ impl WindowDisplaySnapshot {
         let end = row.end_buffer_pos?;
         if let Some(point) = self
             .iter_row_points(row.row)
-            .filter(|point| point.buffer_pos == end)
+            .filter(|point| point.buffer_pos == end && point.role.is_hit_testable())
             .last()
         {
             return Some(point);
@@ -4753,7 +4797,8 @@ impl WindowDisplaySnapshot {
         let mut row_points = std::iter::from_fn(move || match &mut compact_points {
             Some(points) => points.next(),
             None => flat_points.next(),
-        });
+        })
+        .filter(|point| point.role.is_hit_testable());
         let Some(p0) = row_points.next() else {
             return fallback_row.and_then(|row| {
                 row.start_buffer_pos.map(|buffer_pos| DisplayPointSnapshot {
@@ -5015,9 +5060,33 @@ impl Default for WindowDisplaySnapshot {
 }
 
 impl PendingGuiResize {
+    pub fn is_expired_at(self, now: std::time::Instant) -> bool {
+        match self.delivery {
+            GuiResizeDelivery::Queued => false,
+            GuiResizeDelivery::Sent { deadline, .. } => deadline.is_expired_at(now),
+        }
+    }
+
+    pub fn is_expired(self) -> bool {
+        self.is_expired_at(std::time::Instant::now())
+    }
+
+    pub fn with_sent_deadline(mut self, new_deadline: SentResizeDeadline) -> Self {
+        if let GuiResizeDelivery::Sent { deadline, wait, .. } = &mut self.delivery {
+            *deadline = new_deadline;
+            if matches!(new_deadline, SentResizeDeadline::Expired) {
+                *wait = false;
+            }
+        }
+        self
+    }
+
     /// A completion terminates only the dispatched request that produced it.
     /// Queued intent has not been sent and cannot have a native completion.
-    pub(crate) fn after_request_completion(self, request_id: GuiResizeRequestId) -> Option<Self> {
+    pub fn after_request_completion(self, request_id: GuiResizeRequestId) -> Option<Self> {
+        if self.is_expired() {
+            return None;
+        }
         if self.request_id == request_id && matches!(self.delivery, GuiResizeDelivery::Sent { .. })
         {
             None
@@ -5034,18 +5103,48 @@ impl PendingGuiResize {
     pub fn take_native_wait(&mut self) -> bool {
         match &mut self.delivery {
             GuiResizeDelivery::Queued => false,
-            GuiResizeDelivery::Sent { wait, .. } => std::mem::take(wait),
+            GuiResizeDelivery::Sent { wait, deadline, .. } => {
+                if deadline.is_expired_at(std::time::Instant::now()) {
+                    *wait = false;
+                    false
+                } else {
+                    std::mem::take(wait)
+                }
+            }
         }
     }
 
-    pub(crate) fn after_native_size_applied(self) -> Option<Self> {
-        // GNU change_frame_size_1 (dispnew.c:6714-6728) consumes pending size
-        // before applying actual native geometry, even if a request was
-        // rejected or another allocation arrived first. Unsent intent remains
-        // ours to dispatch; it cannot have been answered by the native layer.
+    pub(crate) fn after_native_size_applied(
+        mut self,
+        applied_width: u32,
+        applied_height: u32,
+        committed_cols: i64,
+        committed_lines: i64,
+        committed_text_width: u32,
+        committed_text_height: u32,
+    ) -> Option<Self> {
+        if self.is_expired() {
+            return None;
+        }
+        // Retire a Sent request only on its own evidence: its tagged
+        // `ResizeRequestCompleted { request_id }` or an untagged native resize
+        // whose outer size matches this request's target (or once its
+        // `SentResizeDeadline` elapses). A late ConfigureNotify from an earlier
+        // request updates committed frame geometry without prematurely retiring
+        // a newer unexpired request.
         match self.delivery {
-            GuiResizeDelivery::Queued => Some(self),
-            GuiResizeDelivery::Sent { .. } => None,
+            GuiResizeDelivery::Sent { width, height, .. }
+                if width == applied_width && height == applied_height =>
+            {
+                None
+            }
+            GuiResizeDelivery::Queued | GuiResizeDelivery::Sent { .. } => {
+                self.committed_cols = committed_cols;
+                self.committed_lines = committed_lines;
+                self.committed_text_width = committed_text_width;
+                self.committed_text_height = committed_text_height;
+                Some(self)
+            }
         }
     }
 }
@@ -5054,7 +5153,10 @@ impl PendingGuiResize {
 mod gui_resize_request_tests {
     use super::*;
 
-    fn dispatched(request_id: GuiResizeRequestId) -> PendingGuiResize {
+    fn dispatched_with_deadline(
+        request_id: GuiResizeRequestId,
+        deadline: SentResizeDeadline,
+    ) -> PendingGuiResize {
         PendingGuiResize {
             request_id,
             width_cols: 101,
@@ -5067,8 +5169,18 @@ mod gui_resize_request_tests {
                 width: 1042,
                 height: 690,
                 wait: true,
+                deadline,
             },
         }
+    }
+
+    fn dispatched(request_id: GuiResizeRequestId) -> PendingGuiResize {
+        dispatched_with_deadline(
+            request_id,
+            SentResizeDeadline::Until(
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            ),
+        )
     }
 
     #[test]
@@ -5081,8 +5193,11 @@ mod gui_resize_request_tests {
 
     #[test]
     fn duplicate_targets_remain_distinct_requests() {
-        let first = dispatched(GuiResizeRequestId::FIRST);
-        let duplicate = dispatched(first.request_id.next());
+        let deadline = SentResizeDeadline::Until(
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        );
+        let first = dispatched_with_deadline(GuiResizeRequestId::FIRST, deadline);
+        let duplicate = dispatched_with_deadline(first.request_id.next(), deadline);
         assert_eq!(first.delivery, duplicate.delivery);
         assert_eq!(
             duplicate.after_request_completion(first.request_id),
@@ -5092,6 +5207,29 @@ mod gui_resize_request_tests {
             duplicate.after_request_completion(duplicate.request_id),
             None
         );
+    }
+
+    #[test]
+    fn expired_sent_request_is_treated_as_gone_by_every_transition() {
+        let expired =
+            dispatched_with_deadline(GuiResizeRequestId::FIRST, SentResizeDeadline::Expired);
+        assert!(expired.is_expired());
+        assert_eq!(
+            expired.after_native_size_applied(800, 600, 91, 32, 728, 512),
+            None
+        );
+        assert_eq!(
+            expired.after_request_completion(GuiResizeRequestId::FIRST.next()),
+            None
+        );
+
+        let now = std::time::Instant::now();
+        let future = dispatched_with_deadline(
+            GuiResizeRequestId::FIRST,
+            SentResizeDeadline::Until(now + std::time::Duration::from_secs(5)),
+        );
+        assert!(!future.is_expired_at(now));
+        assert!(future.is_expired_at(now + std::time::Duration::from_secs(5)));
     }
 
     #[test]
@@ -5107,11 +5245,30 @@ mod gui_resize_request_tests {
     }
 
     #[test]
-    fn authoritative_native_size_retires_sent_intent_even_when_rejected() {
+    fn matching_native_size_retires_sent_intent() {
         let pending = dispatched(GuiResizeRequestId::FIRST);
-        // GNU dispnew.c:6714-6728 clears pending size on every applied
-        // allocation. Equality with the requested target is not required.
-        assert_eq!(pending.after_native_size_applied(), None);
+        assert_eq!(
+            pending.after_native_size_applied(1042, 690, 101, 40, 808, 640),
+            None
+        );
+    }
+
+    #[test]
+    fn mismatched_native_size_keeps_sent_intent_pending_and_updates_committed_geometry() {
+        let pending = dispatched(GuiResizeRequestId::FIRST.next());
+        let updated = pending
+            .after_native_size_applied(800, 600, 91, 32, 728, 512)
+            .expect(
+                "late untagged resize from an earlier request must not retire a newer Sent request",
+            );
+        assert_eq!(updated.request_id, pending.request_id);
+        assert_eq!(updated.delivery, pending.delivery);
+        assert_eq!(updated.width_cols, pending.width_cols);
+        assert_eq!(updated.total_lines, pending.total_lines);
+        assert_eq!(updated.committed_cols, 91);
+        assert_eq!(updated.committed_lines, 32);
+        assert_eq!(updated.committed_text_width, 728);
+        assert_eq!(updated.committed_text_height, 512);
     }
 
     #[test]
@@ -5120,7 +5277,10 @@ mod gui_resize_request_tests {
             delivery: GuiResizeDelivery::Queued,
             ..dispatched(GuiResizeRequestId::FIRST)
         };
-        assert_eq!(queued.after_native_size_applied(), Some(queued));
+        assert_eq!(
+            queued.after_native_size_applied(1042, 690, 100, 35, 800, 560),
+            Some(queued)
+        );
     }
 
     #[test]
@@ -7717,9 +7877,14 @@ impl Frame {
         }
     }
 
-    pub fn window_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
-        let frame_w = self.width as f32;
-        let frame_h = self.height as f32;
+    pub fn window_area_bounds_for_size(
+        &self,
+        width: u32,
+        height: u32,
+        reserve_chrome: bool,
+    ) -> Rect {
+        let frame_w = width as f32;
+        let frame_h = height as f32;
         // The menu / tab / tool bars reduce the window text area only when they
         // are actually displayed.  GNU realizes `FRAME_MENU_BAR_LINES` (and the
         // tab/tool bars) into the frame's top margin only on a frame that is
@@ -7745,6 +7910,53 @@ impl Frame {
             (frame_w - 2.0 * horizontal_border).max(0.0),
             content_height,
         )
+    }
+
+    pub fn window_area_bounds_with_chrome(&self, reserve_chrome: bool) -> Rect {
+        self.window_area_bounds_for_size(self.width, self.height, reserve_chrome)
+    }
+
+    /// Return this frame's pending GUI resize if it is still active (`Queued`,
+    /// or `Sent` whose `SentResizeDeadline` has not elapsed). Every reader of
+    /// `pending_gui_resize` goes through this accessor so an expired `Sent`
+    /// request is treated as gone consistently across font, chrome, and
+    /// geometry paths.
+    pub fn active_pending_gui_resize(&self) -> Option<PendingGuiResize> {
+        self.pending_gui_resize
+            .filter(|pending| !pending.is_expired())
+    }
+
+    /// Committed logical/pixel text dimensions derived from the frame's
+    /// current native pixel allocation and chrome heights.
+    pub fn committed_text_geometry_snapshot(&self) -> (i64, i64, u32, u32) {
+        let non_text_w = (self.horizontal_non_text_width().max(0) as u32)
+            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let non_text_h = self
+            .menu_bar_height
+            .saturating_add(self.reserved_tool_bar_height())
+            .saturating_add(self.tab_bar_height)
+            .saturating_add((self.internal_border_width().max(0) as u32).saturating_mul(2));
+        let committed_text_width = self.width.saturating_sub(non_text_w).max(1);
+        let committed_text_height = self.height.saturating_sub(non_text_h).max(1);
+        let cw = self.char_width.max(1.0);
+        let ch = self.char_height.max(1.0);
+        let committed_cols = ((committed_text_width as f32) / cw).floor().max(1.0) as i64;
+        let committed_lines = ((committed_text_height as f32) / ch).floor().max(1.0) as i64;
+        (
+            committed_cols,
+            committed_lines,
+            committed_text_width,
+            committed_text_height,
+        )
+    }
+
+    pub fn invalidate_display_state(&mut self) {
+        if let Some(mini) = self.minibuffer_leaf.as_mut() {
+            mini.invalidate_display_state();
+        }
+        self.tree.invalidate_display_state();
+        self.redisplay_cache.clear();
+        self.scroll_carried_cache.clear();
     }
 
     pub fn reposition_minibuffer_below_root(&mut self) {
@@ -7785,12 +7997,9 @@ impl Frame {
             ));
             mini.set_top_line(mini_top_line);
             mini.set_left_col(root_left_col);
-            mini.invalidate_display_state();
         }
 
-        self.tree.invalidate_display_state();
-        self.redisplay_cache.clear();
-        self.scroll_carried_cache.clear();
+        self.invalidate_display_state();
     }
 
     pub fn live_window_ids_with_minibuffer(&self) -> Vec<WindowId> {

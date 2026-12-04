@@ -16,19 +16,77 @@
 
 use std::time::Duration;
 
+use neomacs_tui_tests::TuiSession;
 use neomacs_tui_tests::pair::{
-    assert_pair_exact_display, boot_pair, eval_expression, read_both, resize_both,
+    assert_pair_exact_display, boot_pair, eval_expression_within, read_both, resize_both,
+    wait_for_both,
 };
+
+/// Resize both PTYs and wait fail-closed until both editors have repainted the
+/// resized `*scratch*` mode line at row `rows - 2`.
+fn resize_and_wait(gnu: &mut TuiSession, neo: &mut TuiSession, rows: u16, cols: u16) {
+    resize_both(gnu, neo, rows, cols);
+    let target_rows = usize::from(rows);
+    let mode_line_row = target_rows - 2;
+    let resized = |grid: &[String]| {
+        grid.len() == target_rows
+            && grid
+                .get(mode_line_row)
+                .is_some_and(|row| row.contains("*scratch*"))
+    };
+    wait_for_both(gnu, neo, Duration::from_secs(10), resized);
+    for (label, session) in [("GNU", &*gnu), ("Neomacs", &*neo)] {
+        let grid = session.text_grid();
+        assert!(
+            resized(&grid),
+            "{label} did not repaint resized {rows}x{cols} *scratch* frame:\n{}",
+            grid.join("\n")
+        );
+    }
+    read_both(gnu, neo, Duration::from_millis(300));
+}
+
+/// Evaluate an `M-:` form that ends with `(message "<TAG>=%S" ...)` and wait
+/// fail-closed until both editors display the quoted return value `"<TAG>=(`
+/// in the echo area.
+///
+/// Waiting only for `eval_expression`'s `minibuffer_exited` barrier plus a
+/// fixed `read_both` timeout races under load: any `(redisplay t)` inside the
+/// `progn` (such as `(eshell) (redisplay t)` before a 50-command loop) clears
+/// `Eval:`/`Minibuf` and satisfies `minibuffer_exited` while the loop is still
+/// executing. The quoted `"<TAG>=(` echo-area string is printed by
+/// `eval-expression` only after the entire `progn` finishes, and cannot match
+/// the unsubmitted `"<TAG>=%S"` source text.
+fn eval_and_wait_result(
+    gnu: &mut TuiSession,
+    neo: &mut TuiSession,
+    expression: &str,
+    tag: &str,
+    timeout: Duration,
+) {
+    eval_expression_within(gnu, neo, expression, timeout);
+    let needle = format!("\"{tag}=(");
+    let done = |grid: &[String]| grid.last().is_some_and(|row| row.contains(needle.as_str()));
+    wait_for_both(gnu, neo, timeout, done);
+    for (label, session) in [("GNU", &*gnu), ("Neomacs", &*neo)] {
+        let grid = session.text_grid();
+        assert!(
+            done(&grid),
+            "{label} did not display completion marker {needle:?} within {timeout:?}:\n{}",
+            grid.join("\n")
+        );
+    }
+    read_both(gnu, neo, Duration::from_millis(300));
+}
 
 #[test]
 fn scroll_margin_end_of_buffer_and_recenter_match_gnu_display() {
     let (mut gnu, mut neo) = boot_pair("");
     // 42x80 gives a 39-40 row body where `scroll-margin = 9` is unclipped
     // under the default `maximum-scroll-margin = 0.25`.
-    resize_both(&mut gnu, &mut neo, 42, 80);
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    resize_and_wait(&mut gnu, &mut neo, 42, 80);
 
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -45,11 +103,12 @@ fn scroll_margin_end_of_buffer_and_recenter_match_gnu_display() {
                                      (line-number-at-pos)
                                      (line-number-at-pos (window-start))
                                      (cdr (posn-col-row (posn-at-point))))))"#,
+        "EOB",
+        Duration::from_secs(10),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
     assert_pair_exact_display("issue-898-end-of-buffer-42x80", &gnu, &neo);
 
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -58,11 +117,12 @@ fn scroll_margin_end_of_buffer_and_recenter_match_gnu_display() {
              (redisplay t)
              (message "REC1=%S" (list (line-number-at-pos (window-start))
                                       (cdr (posn-col-row (posn-at-point))))))"#,
+        "REC1",
+        Duration::from_secs(10),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
     assert_pair_exact_display("issue-898-recenter-minus-1-42x80", &gnu, &neo);
 
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -71,13 +131,14 @@ fn scroll_margin_end_of_buffer_and_recenter_match_gnu_display() {
              (redisplay t)
              (message "REC0=%S" (list (line-number-at-pos (window-start))
                                       (cdr (posn-col-row (posn-at-point))))))"#,
+        "REC0",
+        Duration::from_secs(10),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
     assert_pair_exact_display("issue-898-recenter-0-42x80", &gnu, &neo);
 
     // Jumping straight to `point-max` without `recenter` must recenter to the
     // middle of the window and not cascade down.
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -88,18 +149,18 @@ fn scroll_margin_end_of_buffer_and_recenter_match_gnu_display() {
              (redisplay t)
              (message "GOTO=%S" (list (line-number-at-pos (window-start))
                                       (cdr (posn-col-row (posn-at-point))))))"#,
+        "GOTO",
+        Duration::from_secs(10),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
     assert_pair_exact_display("issue-898-goto-point-max-42x80", &gnu, &neo);
 }
 
 #[test]
 fn scroll_margin_eshell_output_and_eob_match_gnu_display() {
     let (mut gnu, mut neo) = boot_pair("");
-    resize_both(&mut gnu, &mut neo, 42, 80);
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    resize_and_wait(&mut gnu, &mut neo, 42, 80);
 
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -119,11 +180,12 @@ fn scroll_margin_eshell_output_and_eob_match_gnu_display() {
                                      (line-number-at-pos)
                                      (line-number-at-pos (window-start))
                                      (cdr (posn-col-row (posn-at-point))))))"#,
+        "ESH",
+        Duration::from_secs(25),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(900));
     assert_pair_exact_display("issue-898-eshell-after-50-commands", &gnu, &neo);
 
-    eval_expression(
+    eval_and_wait_result(
         &mut gnu,
         &mut neo,
         r#"(progn
@@ -134,7 +196,8 @@ fn scroll_margin_eshell_output_and_eob_match_gnu_display() {
              (message "ESHEOB=%S" (list (line-number-at-pos)
                                         (line-number-at-pos (window-start))
                                         (cdr (posn-col-row (posn-at-point))))))"#,
+        "ESHEOB",
+        Duration::from_secs(10),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
     assert_pair_exact_display("issue-898-eshell-after-eob", &gnu, &neo);
 }

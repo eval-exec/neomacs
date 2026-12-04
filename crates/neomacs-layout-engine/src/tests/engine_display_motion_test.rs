@@ -858,6 +858,428 @@ fn redisplay_keeps_a_fully_visible_cursor_row_when_its_source_line_continues() {
 }
 
 #[test]
+fn line_pixel_height_includes_hscrolled_prefix_metrics() {
+    assert_hscrolled_prefix_metrics("(put-text-property 5 6 'face '(:height 2.0))");
+}
+
+#[test]
+fn line_pixel_height_includes_hscrolled_content_with_newline_height_t() {
+    assert_hscrolled_prefix_metrics(
+        "(put-text-property 5 6 'face '(:height 2.0))
+         (put-text-property 301 302 'line-height t)",
+    );
+}
+
+#[test]
+fn line_pixel_height_includes_hscrolled_glyph_after_overlay_before_string() {
+    assert_hscrolled_prefix_metrics(
+        "(put-text-property 5 6 'face '(:height 2.0))
+         (overlay-put (make-overlay 5 6) 'before-string \"p\")",
+    );
+}
+
+#[test]
+fn line_pixel_height_includes_hscrolled_overlay_string_metrics() {
+    assert_hscrolled_prefix_metrics(
+        "(overlay-put (make-overlay 5 6) 'before-string
+                      (propertize \"p\" 'face '(:height 2.0)))",
+    );
+}
+
+#[test]
+fn line_pixel_height_includes_hscrolled_display_replacement_metrics() {
+    assert_hscrolled_prefix_metrics(
+        "(put-text-property 5 6 'display
+                            (propertize \"Y\" 'face '(:height 2.0)))",
+    );
+}
+
+#[test]
+fn hscrolled_row_does_not_inherit_the_previous_rows_tall_face() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    let text = format!("{}\n{}\n", "x".repeat(300), "x".repeat(300));
+    let (mut eval, frame, window) = position_query_fixture(&text, 640, 408);
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.eval_str(
+        "(setq truncate-lines t auto-hscroll-mode nil)
+         (goto-char 500) (set-window-hscroll nil 180)",
+    )
+    .unwrap();
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    let row_heights = |eval: &Context| {
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .expect("real redisplay must publish fresh rows");
+        let point = snapshot
+            .point_for_buffer_pos(LispCharPos1::new(500))
+            .expect("the second-row target must be visible");
+        (
+            snapshot.rows.first().expect("first row").height,
+            snapshot.row_metrics(point.row).expect("target row").height,
+        )
+    };
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let plain = row_heights(&eval);
+
+    // Include visible first-row text and its newline, so the active face is
+    // tall when that row ends. The next row has no face or height properties.
+    eval.eval_str("(put-text-property 200 302 'face '(:height 2.0))")
+        .unwrap();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let tall_first = row_heights(&eval);
+    assert!(
+        tall_first.0 > plain.0,
+        "the first row must realize its tall face"
+    );
+    assert_eq!(
+        tall_first.1, plain.1,
+        "row metrics must reset at the newline"
+    );
+    assert_eq!(
+        eval.eval_str("(line-pixel-height)").unwrap(),
+        Value::fixnum(plain.1)
+    );
+}
+
+#[test]
+fn right_clipped_replacement_keeps_its_later_newline_for_position_queries() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    fn sample(prefix: usize) -> (String, String) {
+        let (mut eval, frame, window) = position_query_fixture("X\n", 640, 408);
+        let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+        eval.eval_str(&format!(
+            r#"(setq truncate-lines t auto-hscroll-mode nil)
+               (put-text-property 1 2 'display (concat (make-string {prefix} ?p) "\nx"))
+               (goto-char 2) (set-window-start nil 1 t)"#,
+        ))
+        .unwrap();
+        let mut query = crate::font::metrics::test_catalog::query_engine();
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            match query.query_window_layout(eval, frame, window, scope) {
+                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .unwrap();
+        let visible = |eval: &mut Context| {
+            eval.eval_str(
+                "(let ((noninteractive nil))
+                   (prin1-to-string (pos-visible-in-window-p 2 nil t)))",
+            )
+            .unwrap()
+            .as_runtime_string_owned()
+            .unwrap()
+        };
+        let direct = visible(&mut eval);
+        let mut display = crate::font::metrics::test_catalog::layout_engine();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+        let retained = visible(&mut eval);
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .expect("redisplay must publish a fresh snapshot");
+        let target = snapshot
+            .point_for_buffer_pos(LispCharPos1::new(2))
+            .expect("the buffer newline after the replacement must be visible");
+        assert_eq!(target.row, 1, "the owned newline must advance one row");
+        assert_ne!(direct, "nil");
+        assert_eq!(direct, retained, "direct and retained query must agree");
+        (direct, retained)
+    }
+
+    // Right clipping skips the rest of this display row, rather than the
+    // enclosing replacement. GNU forward_to_next_line_start keeps its newline.
+    assert_eq!(sample(300), sample(3));
+}
+
+#[test]
+fn hscroll_preserves_a_zero_height_stretch_advance_before_visible_glyphs() {
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphRow, GlyphType};
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    // GNU produce_stretch_glyph (xdisp.c:32970-33002) emits no glyph for
+    // :height 0 while retaining its pixel_width. A later painted primitive
+    // therefore need not start at the sum of preceding materialized widths.
+    let (mut eval, frame, window) = position_query_fixture("Xabc\n", 640, 408);
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.eval_str(
+        "(setq truncate-lines t auto-hscroll-mode nil)
+         (put-text-property 1 2 'display '(space :width (100) :height (0)))
+         (goto-char 3)",
+    )
+    .unwrap();
+    let neovm_core::window::Window::Leaf { display, .. } = eval
+        .frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .find_window_mut(window)
+        .unwrap()
+    else {
+        panic!("text window");
+    };
+    // A real fringe excludes the separate text-marker overwrite policy.
+    display.left_fringe_width = 8;
+    display.right_fringe_width = 8;
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let capture = |eval: &Context, engine: &LayoutEngine| {
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .expect("real redisplay must publish fresh rows");
+        let point = snapshot
+            .point_for_buffer_pos(LispCharPos1::new(2))
+            .expect("a after the glyphless stretch must remain visible");
+        let matrix = engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("frame output")
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id.get() == window.0 as i64)
+            .expect("selected window matrix");
+        let row: GlyphRow = matrix
+            .matrix
+            .rows
+            .iter()
+            .find(|row| row.enabled && row.role == GlyphRowRole::Text && row.displays_text)
+            .expect("first text row")
+            .as_ref()
+            .clone();
+        (row, point)
+    };
+
+    engine.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &engine, frame);
+    let (control, control_point) = capture(&eval, &engine);
+    let first_source = |row: &GlyphRow| {
+        row.glyphs[GlyphArea::Text.index()]
+            .iter()
+            .find_map(|glyph| match glyph.glyph_type {
+                GlyphType::Char { ch } => Some((ch, glyph.provenance.buffer_charpos())),
+                _ => None,
+            })
+    };
+    assert_eq!(first_source(&control), Some(('a', Some(1))));
+    // This is Neo's unscrolled source-query control. GNU's query mover
+    // separately repeats the zero-height advance when checking row height;
+    // its exported painted row nevertheless begins with `a` at body x=0.
+    assert_eq!(control_point.x, 100);
+
+    let column_width = eval
+        .eval_str("(frame-char-width)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert!(column_width > 0 && column_width < control_point.x);
+    eval.eval_str("(set-window-hscroll nil 1)").unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &engine, frame);
+    let (scrolled, scrolled_point) = capture(&eval, &engine);
+    assert_eq!(
+        scrolled_point.x,
+        control_point.x - column_width,
+        "the public source point must retain the glyphless advance"
+    );
+    assert_eq!(
+        first_source(&scrolled),
+        first_source(&control),
+        "hscroll inside a glyphless advance must not remove visible source glyphs"
+    );
+    assert!(
+        scrolled.pixel_x.abs() < 0.01,
+        "GNU paints the retained first glyph at body x=0, row_x={}",
+        scrolled.pixel_x
+    );
+}
+
+#[test]
+fn hscrolled_replacement_rearms_clipping_after_an_explicit_string_newline() {
+    assert_hscrolled_nested_source_rows("(put-text-property 1 2 'display nested)");
+}
+
+#[test]
+fn hscrolled_overlay_rearms_clipping_after_an_explicit_string_newline() {
+    assert_hscrolled_nested_source_rows("(overlay-put (make-overlay 1 1) 'before-string nested)");
+}
+
+fn assert_hscrolled_nested_source_rows(install: &str) {
+    let (mut eval, frame, window) = position_query_fixture("X\n", 640, 408);
+    eval.eval_str(&format!(
+        r#"(setq truncate-lines t auto-hscroll-mode nil)
+           (let ((nested (concat (make-string 300 ?p) "\n" "Z" (make-string 299 ?x))))
+             (put-text-property 301 302 'face '(:height 2.0) nested)
+             {install})
+           (set-window-start nil 1 t)
+           (set-window-hscroll nil 180)"#,
+    ))
+    .unwrap();
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let matrix = &display
+        .last_frame_display_state
+        .as_ref()
+        .expect("frame output")
+        .window_matrices
+        .iter()
+        .find(|entry| entry.window_id.get() == window.0 as i64)
+        .expect("selected window matrix")
+        .matrix;
+    let rows: Vec<_> = matrix
+        .rows
+        .iter()
+        .filter(|row| row.enabled && row.role == GlyphRowRole::Text && row.displays_text)
+        .take(2)
+        .collect();
+    assert_eq!(
+        rows.len(),
+        2,
+        "both pushed-string rows must be rendered; actual rows: {:?}",
+        matrix
+            .rows
+            .iter()
+            .filter(|row| row.enabled && row.role == GlyphRowRole::Text)
+            .map(|row| (
+                row.start_charpos,
+                row.end_charpos,
+                row.height_px,
+                row.displays_text,
+                row.total_glyphs()
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        rows[1].height_px > rows[0].height_px,
+        "the hidden tall glyph must still contribute to the second row's metrics"
+    );
+    let second = &rows[1].glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()];
+    assert!(
+        second.iter().any(|glyph| matches!(
+            glyph.glyph_type,
+            neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: 'x' }
+        )),
+        "the second row must retain the visible tail of the same string"
+    );
+    assert!(
+        !second.iter().any(|glyph| matches!(
+            glyph.glyph_type,
+            neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: 'Z' }
+        )),
+        "the second row must reapply horizontal clipping before publication"
+    );
+}
+
+fn assert_hscrolled_prefix_metrics(setup: &str) {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+    use std::{cell::Cell, rc::Rc};
+
+    // GNU display_line keeps metrics produced while glyph_row == NULL during
+    // the left-prefix walk (xdisp.c:10334, 25924, 25981-25986). Moving the
+    // same tall glyph off the left edge must not shrink its physical row.
+    let (mut eval, frame, window) =
+        position_query_fixture(&format!("{}\n", "x".repeat(300)), 640, 408);
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    eval.eval_str("(setq truncate-lines t auto-hscroll-mode nil)")
+        .unwrap();
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    let row_metrics = |eval: &Context, display: &LayoutEngine, pos: LispCharPos1| {
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .expect("real redisplay must publish fresh rows");
+        let point = snapshot.point_for_buffer_pos(pos).expect("visible point");
+        let row = snapshot.row_metrics(point.row).expect("point's row");
+        let state = display
+            .last_frame_display_state
+            .as_ref()
+            .expect("frame output");
+        let matrix = state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id.get() == window.0 as i64)
+            .expect("selected window matrix");
+        let output_row = matrix
+            .matrix
+            .rows
+            .iter()
+            .find(|row| row.enabled && row.role == GlyphRowRole::Text && row.displays_text)
+            .expect("first text row");
+        // DisplayRowSnapshot exports height; ascent stays on the actual glyph row.
+        assert_eq!(row.height, output_row.height_px.round() as i64);
+        (row.height, output_row.ascent_px.round() as i64)
+    };
+
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let plain = row_metrics(&eval, &display, LispCharPos1::ONE);
+    eval.eval_str(setup).unwrap();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let visible = row_metrics(&eval, &display, LispCharPos1::ONE);
+    assert!(
+        visible.0 > plain.0 && visible.1 > plain.1,
+        "the prefix glyph must enlarge the unscrolled row: plain={plain:?}, visible={visible:?}"
+    );
+    assert_eq!(
+        eval.eval_str("(line-pixel-height)").unwrap(),
+        Value::fixnum(visible.0)
+    );
+
+    let calls = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&calls);
+    let mut query = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        observed.set(observed.get() + 1);
+        match query.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install the public measurement adapter");
+
+    eval.eval_str("(goto-char 200) (set-window-hscroll nil 180)")
+        .unwrap();
+    assert!(
+        eval.fresh_window_display_snapshot(frame, window, buffer)
+            .is_none(),
+        "changing the horizontal scroll must invalidate retained geometry"
+    );
+    let stale = eval.eval_str("(line-pixel-height)").unwrap();
+    assert!(
+        calls.get() > 0,
+        "stale rows must use the installed layout query"
+    );
+
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    let scrolled = row_metrics(&eval, &display, LispCharPos1::new(200));
+    calls.set(0);
+    let fresh = eval.eval_str("(line-pixel-height)").unwrap();
+    assert_eq!(
+        calls.get(),
+        0,
+        "fresh rows must answer without a second layout"
+    );
+    assert_eq!(
+        eval.eval_str("(window-hscroll)").unwrap(),
+        Value::fixnum(180)
+    );
+    assert_eq!(eval.eval_str("(point)").unwrap(), Value::fixnum(200));
+    assert_eq!(
+        (stale, fresh, scrolled),
+        (Value::fixnum(visible.0), Value::fixnum(visible.0), visible),
+        "hscroll must retain skipped glyph ascent/descent in both measured and retained rows; plain={plain:?}"
+    );
+}
+
+#[test]
 fn line_pixel_height_measures_only_its_complete_screen_row() {
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     use std::{cell::RefCell, rc::Rc};
@@ -981,7 +1403,9 @@ fn small_vertical_motion_measures_only_the_needed_rows() {
     let observed = counts.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. } = &scope {
+        if let WindowLayoutQueryScope::Rows { count, .. }
+        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        {
             observed.borrow_mut().push(count.get());
         }
         match query.query_window_layout(eval, frame, window, scope) {
@@ -1027,7 +1451,9 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
     let observed = counts.clone();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if let WindowLayoutQueryScope::Rows { count, .. } = &scope {
+        if let WindowLayoutQueryScope::Rows { count, .. }
+        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        {
             observed.borrow_mut().push(count.get());
         }
         match query.query_window_layout(eval, frame, window, scope) {
@@ -1394,7 +1820,7 @@ fn scrolling_restarts_after_fontification_moves_source_positions() {
 #[test]
 fn vertical_motion_resumes_after_a_preview_after_string_at_its_anchor() {
     let (mut eval, _, _) = position_query_fixture("\\[ x \\]\nnext line\nlast line\n", 400, 240);
-    eval.eval_str("(overlay-put (make-overlay 1 8) 'after-string \"\\n​ \" )")
+    eval.eval_str("(overlay-put (make-overlay 1 8) 'after-string \"\\n\u{200b} \" )")
         .unwrap();
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
@@ -2687,6 +3113,129 @@ fn bounded_gui_rows_reuse_published_layout_after_point_motion() {
 }
 
 #[test]
+fn bounded_gui_rows_walk_across_display_variable_let_transitions() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+    eval.eval_str("(setq truncate-lines nil) (set-window-point nil 2)")
+        .unwrap();
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str("(set-window-point nil 3)").unwrap();
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+        count: NonZeroUsize::new(3).unwrap(),
+    };
+    probe::reset();
+    engine
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert_eq!(probe::attempts(), 0, "the published rows start eligible");
+
+    let depth = eval.specpdl().len();
+    eval.specbind_resolved(
+        neovm_core::emacs_core::intern::intern("truncate-lines"),
+        Value::T,
+    )
+    .unwrap();
+    for binding in ["active", "unwound"] {
+        if binding == "unwound" {
+            eval.unbind_to(depth);
+        }
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert!(
+            probe::attempts() > 0,
+            "{binding} let must reject published rows"
+        );
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert_eq!(actual.rows, expected.rows);
+        assert_eq!(actual.body_rows, expected.body_rows);
+        assert_eq!(actual.regions, expected.regions);
+    }
+}
+
+#[test]
+fn bounded_gui_rows_walk_when_top_chrome_changes_the_row_origin() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 350);
+    eval.eval_str(
+        "(setq header-line-format
+                 '(:eval (propertize \"header\" 'face
+                                     (list :height (if (= (point) 2) 1.0 3.0)))))
+          (set-window-point nil 2)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    let accepted_header_height = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(window)
+        .unwrap()
+        .header_line_height;
+    assert!(accepted_header_height > 0);
+    eval.eval_str("(set-window-point nil 3)").unwrap();
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+        count: NonZeroUsize::new(3).unwrap(),
+    };
+    probe::reset();
+    crate::display_status_line::reset_mode_line_eval_count();
+    let actual = engine
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert!(
+        probe::attempts() > 0,
+        "top chrome needs the canonical Rows origin"
+    );
+    assert_eq!(crate::display_status_line::header_line_eval_count(), 0);
+    let mut fresh = WindowLayoutQueryEngine::for_test_catalog();
+    probe::reset();
+    let expected = fresh
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert!(probe::attempts() > 0);
+    assert_eq!(crate::display_status_line::header_line_eval_count(), 0);
+    assert_eq!(actual.end(), expected.end());
+    let actual = actual.into_geometry().unwrap();
+    let expected = expected.into_geometry().unwrap();
+    assert_eq!(actual.rows, expected.rows);
+    assert_eq!(actual.body_rows, expected.body_rows);
+    assert_eq!(actual.regions, expected.regions);
+    let position = fresh
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(3),
+            },
+        )
+        .unwrap()
+        .into_geometry()
+        .unwrap();
+    assert!(position.header_line_height > accepted_header_height);
+}
+
+#[test]
 fn bounded_gui_rows_remeasure_explicit_string_cursor() {
     use crate::engine::viewport_retry_depth_probe as probe;
     use neovm_core::window::WindowLayoutQueryScope;
@@ -2878,7 +3427,7 @@ fn bounded_gui_rows_walk_at_unproven_source_boundaries() {
 fn bounded_gui_rows_preserve_lisp_vertical_motion() {
     use crate::engine::viewport_retry_depth_probe as probe;
     use neovm_core::window::WindowLayoutQueryScope;
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     let (mut eval, frame, _) = position_query_fixture(&"ordinary row\n".repeat(80), 400, 240);
     eval.eval_str("(set (make-local-variable 'display-line-numbers) nil) (goto-char 2)")
@@ -2886,13 +3435,15 @@ fn bounded_gui_rows_preserve_lisp_vertical_motion() {
     let mut engine = LayoutEngine::new_without_font_metrics();
     engine.layout_frame_rust(&mut eval, frame);
     engine.layout_frame_rust(&mut eval, frame);
-    let requests = Rc::new(Cell::new(0));
+    let requests = Rc::new(RefCell::new(Vec::new()));
     let observed = requests.clone();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
-        if matches!(scope, WindowLayoutQueryScope::Rows { .. }) {
-            observed.set(observed.get() + 1);
-        }
-        match engine.query_window_layout(eval, frame, window, scope) {
+        let before = probe::attempts();
+        let result = engine.query_window_layout(eval, frame, window, scope);
+        observed
+            .borrow_mut()
+            .push((scope, probe::attempts() - before));
+        match result {
             Ok(query) => WindowLayoutQueryOutcome::Ready(query),
             Err(error) => WindowLayoutQueryOutcome::Failed(error),
         }
@@ -2911,8 +3462,25 @@ fn bounded_gui_rows_preserve_lisp_vertical_motion() {
         neovm_core::emacs_core::print::print_value(&result),
         "(1 44 -1 31)"
     );
-    assert!(requests.get() > 0, "must exercise the bounded query route");
-    assert_eq!(probe::attempts(), 0, "motion should use the published rows");
+    let requests = requests.borrow();
+    assert!(
+        requests.iter().any(
+            |(scope, walks)| matches!(scope, WindowLayoutQueryScope::Rows { .. }) && *walks == 0
+        ),
+        "forward motion must reuse a bounded published slice: {requests:?}"
+    );
+    assert!(
+        requests.iter().any(|(scope, walks)| matches!(
+            scope,
+            WindowLayoutQueryScope::RowsUntil { .. }
+        ) && *walks == 1),
+        "backward motion must use the canonical RowsUntil walk: {requests:?}"
+    );
+    assert_eq!(
+        probe::attempts(),
+        1,
+        "only the RowsUntil query needs a walk"
+    );
 }
 
 #[test]
@@ -5713,7 +6281,12 @@ fn scroll_down_tty_reuses_backward_walk_for_screen_line_viewport() {
         let calls = recorded.borrow().clone();
         let rows_queries = calls
             .iter()
-            .filter(|s| matches!(s, WindowLayoutQueryScope::Rows { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowsUntil { .. }
+                )
+            })
             .count();
         assert_eq!(
             rows_queries, 1,
@@ -6116,6 +6689,234 @@ fn scroll_up_tty_burst_runs_one_walk_per_scroll() {
 }
 
 #[test]
+fn scroll_down_tty_wrapped_lines_avoids_doubling_retry_via_rows_until() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-down-linenum-wrap", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    // Match #914's display-line-numbers + wrapped `@@` hunk headers:
+    // ~10% of lines wrap to 2 display rows at 94-col text width (100 - 6 gutter).
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   display-line-numbers t
+                   scroll-preserve-screen-position nil)
+             (let ((i 1))
+               (while (<= i 450)
+                 (if (= (mod i 12) 0)
+                     (insert (format "@@ -%d,28 +%d,30 @@ fn layout_window_rows_%03d(ctx: &mut Context, frame: FrameId) -> Result<bool>\n" i i i))
+                   (insert (format "     let row_state_%03d = snapshot.row_geometry_at(frame_id, window_id, %d, %d);\n" i i i)))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup wrapped linenum tty buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, usize)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        let outcome = match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                let row_count = query.geometry().map(|g| g.rows.len()).unwrap_or(0);
+                sink.borrow_mut().push((scope, row_count));
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        };
+        outcome
+    })
+    .expect("install layout query");
+
+    for _ in 0..6 {
+        eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+            .unwrap();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+
+    let mut gutter_transition_steps = 0usize;
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+            .unwrap();
+        let calls = recorded.borrow().clone();
+        let backward_calls: Vec<_> = calls
+            .iter()
+            .filter(|(scope, _)| matches!(scope, WindowLayoutQueryScope::RowsUntil { .. }))
+            .collect();
+        let backward_rows: usize = backward_calls.iter().map(|(_, n)| *n).sum();
+        assert_eq!(
+            backward_calls.len(),
+            1,
+            "TTY scroll-down with wrapped lines step {step} must avoid doubling retries and settle backward motion in 1 RowsUntil walk, got {}: {calls:?}",
+            backward_calls.len()
+        );
+        assert!(
+            backward_rows <= 30,
+            "TTY scroll-down step {step} must stop at origin without walking past it (got {backward_rows} backward rows across {calls:?})"
+        );
+        if calls.len() > 1 {
+            // Crossing the 3-digit -> 2-digit `display-line-numbers` width
+            // boundary legitimately declines snapshot splice because the wider
+            // text area can unwrap a line; at most one step crosses line 100.
+            assert_eq!(
+                calls.len(),
+                2,
+                "step {step} may add at most 1 viewport re-walk on gutter width change, got {calls:?}"
+            );
+            gutter_transition_steps += 1;
+        }
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+    }
+    assert!(
+        gutter_transition_steps <= 1,
+        "at most 1 scroll-down step crosses the 100-line gutter-width boundary, got {gutter_transition_steps}"
+    );
+    let final_start = eval
+        .eval_str("(window-start)")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        final_start, 1,
+        "6 scroll-up + 6 scroll-down with wrapped line numbers must return to point-min"
+    );
+}
+
+#[test]
+fn scroll_up_tty_burst_preserve_runs_at_most_one_walk_per_scroll() {
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-up-burst-preserve", 100, 40, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   scroll-preserve-screen-position t)
+             (let ((i 1))
+               (while (<= i 450)
+                 (insert (format "line %04d: tty burst preserve scroll-up single-walk payload\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (forward-line 12)
+             (set-window-point nil (point))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup tty preserve burst buffer");
+
+    let mut display = crate::font::metrics::test_catalog::layout_engine();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    let recorded: Rc<RefCell<Vec<WindowLayoutQueryScope>>> = Rc::new(RefCell::new(Vec::new()));
+    let sink = recorded.clone();
+    let mut query_engine = crate::font::metrics::test_catalog::query_engine();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        sink.borrow_mut().push(scope);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install layout query");
+
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil)) (scroll-up nil) (setq last-command 'scroll-up))",
+        )
+        .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "TTY burst scroll-up with scroll-preserve-screen-position=t step {step} must perform <= 1 walk by carrying the forward viewport, got {}: {calls:?}",
+            calls.len()
+        );
+        // Point must remain 12 visual lines below window-start on every step.
+        let line_delta = eval
+            .eval_str("(- (line-number-at-pos (point)) (line-number-at-pos (window-start)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert_eq!(
+            line_delta, 12,
+            "step {step} must preserve screen row 12 under burst scroll-up"
+        );
+    }
+
+    // Also verify `goal.y == 0` (point == window-start) carries the forward
+    // viewport without backtracking 1 source line behind `new_start`.
+    eval.eval_str(
+        "(progn (goto-char (point-min)) (set-window-point nil (point-min)) (set-window-start nil (point-min) t) (setq last-command nil))",
+    )
+    .unwrap();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    for step in 0..6 {
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil)) (scroll-up nil) (setq last-command 'scroll-up))",
+        )
+        .unwrap();
+        let calls = recorded.borrow().clone();
+        assert!(
+            calls.len() <= 1,
+            "TTY burst scroll-up with preserve=t at top row (goal.y=0) step {step} must perform <= 1 walk, got {}: {calls:?}",
+            calls.len()
+        );
+        let line_delta = eval
+            .eval_str("(- (line-number-at-pos (point)) (line-number-at-pos (window-start)))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert_eq!(
+            line_delta, 0,
+            "step {step} must preserve top screen row 0 under burst scroll-up"
+        );
+    }
+}
+
+#[test]
 fn cursor_geometry_stays_in_its_row_with_raised_small_text_and_preview_lines() {
     for raise in [-0.5, 0.5] {
         let text = "ordinary text\nx_{-1}=exp(-rh)\nfollowing\n".repeat(3);
@@ -6149,6 +6950,162 @@ fn cursor_geometry_stays_in_its_row_with_raised_small_text_and_preview_lines() {
                 cursor.y >= y - 0.01 && cursor.y + cursor.height <= y + height + 0.01,
                 "pos={pos}, raise={raise}, cursor={cursor:?}, cell=({y},{height})"
             );
+        }
+    }
+}
+
+#[test]
+fn hscroll_retains_hidden_control_character_cursor_authority() {
+    use neovm_core::window::display::WindowDisplayContextExt;
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    for (point_display, line_numbers) in [("\r", false), ("\r", true), ("Q", false), ("Q", true)] {
+        let (mut eval, frame, window) = position_query_fixture(
+            &format!("first line\nabcdefghij{{{point_display}xyz\nlast line\n"),
+            640,
+            408,
+        );
+        let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+        eval.eval_str(&format!(
+            "(setq truncate-lines t auto-hscroll-mode nil)
+             (setq display-line-numbers {})
+             (goto-char 23)
+             (set-window-start nil 1 t)
+             (set-window-hscroll nil 14)",
+            if line_numbers { "t" } else { "nil" },
+        ))
+        .unwrap();
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &engine, frame);
+        // The injected catalog realizes its own frame grid; the evaluator's
+        // pre-layout fallback can still be the initial eight-pixel default.
+        let column_width = engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("realized frame")
+            .char_width
+            .round() as i64;
+        assert!(column_width > 0);
+        let snapshot = eval
+            .fresh_window_display_snapshot(frame, window, buffer)
+            .unwrap();
+        assert!(
+            snapshot.logical_cursor.is_some(),
+            "left-hidden point still needs cursor authority; display={point_display:?}, lnum={line_numbers}"
+        );
+        // Do not assert logical or physical cursor X: GNU's selected-row
+        // approximation is separate from its signed position-query re-walk.
+        let mut query = crate::font::metrics::test_catalog::query_engine();
+        let positioned = query
+            .query_window_layout(
+                &mut eval,
+                frame,
+                window,
+                WindowLayoutQueryScope::Position {
+                    target: LispCharPos1::new(23),
+                },
+            )
+            .unwrap();
+        let point = positioned
+            .geometry()
+            .unwrap()
+            .point_for_buffer_pos(LispCharPos1::new(23))
+            .unwrap();
+        assert_eq!(point.x, -3 * column_width);
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            match query.query_window_layout(eval, frame, window, scope) {
+                Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .unwrap();
+        let result = eval
+            .eval_str(
+                "(list (null (posn-at-point))
+                   (car (pos-visible-in-window-p nil nil t)))",
+            )
+            .unwrap();
+        assert_eq!(
+            neovm_core::emacs_core::print::print_value(&result),
+            format!("(t {})", -3 * column_width),
+        );
+    }
+}
+
+#[test]
+fn hscroll_keeps_a_split_control_characters_first_owned_query_position() {
+    use neovm_core::window::display::WindowDisplayContextExt;
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    for (point_text, scroll, expected_columns) in [("\r", 2, -1), ("Q", 3, -2), ("中", 4, -3)] {
+        for line_numbers in [false, true] {
+            let (mut eval, frame, window) = position_query_fixture(
+                &format!("first line\n{{{point_text}abcdefghijklmno\nlast line\n"),
+                640,
+                408,
+            );
+            let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+            eval.eval_str(&format!(
+                "(setq truncate-lines t auto-hscroll-mode nil display-line-numbers {})
+             (goto-char 13) (set-window-start nil 1 t) (set-window-hscroll nil {scroll})",
+                if line_numbers { "t" } else { "nil" },
+            ))
+            .unwrap();
+            let target = LispCharPos1::new(13);
+            let mut query = crate::font::metrics::test_catalog::query_engine();
+            let cold = query
+                .query_window_layout(
+                    &mut eval,
+                    frame,
+                    window,
+                    WindowLayoutQueryScope::Position { target },
+                )
+                .unwrap();
+            let cold_x = cold
+                .geometry()
+                .unwrap()
+                .point_for_buffer_pos(target)
+                .unwrap()
+                .x;
+            let mut display = crate::font::metrics::test_catalog::layout_engine();
+            display.layout_frame_rust(&mut eval, frame);
+            let column_width = display
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .char_width
+                .round() as i64;
+            assert_eq!(
+                cold_x,
+                expected_columns * column_width,
+                "a targeted walk must preserve the hidden owned head's query start",
+            );
+            activate_last_engine_presentation(&mut eval, &display, frame);
+            assert!(
+                eval.fresh_window_display_snapshot(frame, window, buffer)
+                    .unwrap()
+                    .logical_cursor
+                    .is_some()
+            );
+            eval.install_window_layout_query(move |eval, frame, window, scope| {
+                match query.query_window_layout(eval, frame, window, scope) {
+                    Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+                    Err(error) => WindowLayoutQueryOutcome::Failed(error),
+                }
+            })
+            .unwrap();
+            let actual = eval
+                .eval_str(
+                    "(list (null (posn-at-point))
+                   (car (pos-visible-in-window-p nil nil t)))",
+                )
+                .unwrap();
+            assert_eq!(
+                neovm_core::emacs_core::print::print_value(&actual),
+                format!("(t {})", expected_columns * column_width),
+                "retained geometry must use the first owned primitive, lnum={line_numbers}",
+            );
+            // No physical cursor-X assertion: the visible M remains the final
+            // row's cursor/paint candidate, while GNU's query coordinate is -8.
         }
     }
 }

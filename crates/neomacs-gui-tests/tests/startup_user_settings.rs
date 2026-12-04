@@ -82,7 +82,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
     let target = match init_directory {
         InitDirectory::Explicit => None,
         InitDirectory::Home | InitDirectory::HomeBeforeXdg => Some(home.join(".emacs.d")),
-        InitDirectory::Xdg => Some(xdg.join("emacs")),
+        InitDirectory::Xdg => Some(xdg.join("emacs/")),
     };
     if let Some(target) = target {
         std::fs::create_dir_all(&target).unwrap();
@@ -91,7 +91,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
         }
     }
     if matches!(init_directory, InitDirectory::HomeBeforeXdg) {
-        std::fs::create_dir_all(xdg.join("emacs")).unwrap();
+        std::fs::create_dir_all(xdg.join("emacs/")).unwrap();
         std::fs::write(
             xdg.join("emacs/early-init.el"),
             "(error \"XDG init must not override an existing ~/.emacs.d\")",
@@ -108,7 +108,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
             "(setq issue-600-command-line-ran t)".into(),
         ]);
     }
-    let mut env = session.env().to_vec();
+    let mut env = Vec::new();
     for (key, path) in [
         ("HOME", home),
         ("XDG_CONFIG_HOME", xdg),
@@ -132,7 +132,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
     )
     .with_program(binary)
     .with_args(args.clone());
-    for (key, value) in &env {
+    for (key, value) in session.env().iter().chain(&env) {
         plan = plan.with_env(key.clone(), value.clone());
     }
     let result = plan
@@ -152,18 +152,30 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
         CommandLine::EvalAction => "(t 0 0 nil t)",
     };
     assert_eq!(state["setup"], expected, "{state}");
-    if let Some(gnu_binary) = std::env::var_os("NEOMACS_GUI_STARTUP_ORACLE_BINARY") {
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env().expect("valid oracle mode");
+    if let Some(gnu) = neomacs_test_oracle::gnu::try_gnu_oracle_for_mode(mode)
+        .unwrap_or_else(|error| panic!("startup GNU comparison: {error}"))
+    {
         // The same init directory is valid in GNU. Its GUI does not produce
         // Neomacs's readbacks, so compare its hook witness and process result.
+        // The Linux oracle is GTK3/X11 even when Neomacs uses Wayland.
+        let oracle_backend = match backend {
+            GuiBackend::LinuxWayland => GuiBackend::LinuxX11,
+            other => other,
+        };
+        let oracle_session = DisplayHarness::for_backend(oracle_backend)
+            .start_session(&artifacts.join("gnu-session"))
+            .expect("start the GNU oracle display");
         let mut oracle = GuiTestPlan::new(
-            backend,
+            oracle_backend,
             &root,
             artifacts.join("gnu"),
             GuiScenario::new(name, fixture.join("init.el")),
         )
-        .with_program(PathBuf::from(gnu_binary))
+        .without_paint_proof()
+        .with_program(gnu.executable_path())
         .with_args(args);
-        for (key, value) in &env {
+        for (key, value) in oracle_session.env().iter().chain(&env) {
             oracle = oracle.with_env(key.clone(), value.clone());
         }
         let oracle = oracle
@@ -174,6 +186,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
             .unwrap();
         assert!(!oracle.timed_out, "{oracle:#?}");
         assert_eq!(oracle.exit_code, Some(0), "{oracle:#?}");
+        assert_eq!(oracle.status, GuiRunStatus::Passed, "{oracle:#?}");
         assert_eq!(oracle.gui_state, Some(state.clone()), "GNU hook witness");
     }
     let snapshot: serde_json::Value =

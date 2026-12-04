@@ -919,6 +919,19 @@ pub fn builtin_neomacs_heap_layout_stats(args: Vec<Value>) -> EvalResult {
             .collect(),
     );
 
+    let overflow = neovm_value::tagged::collection_reads::capture_overflow_stats();
+    let collection_reads = Value::list(vec![
+        layout_stat_pair("read-overflows", overflow.read_overflows as usize),
+        layout_stat_pair("depth-overflows", overflow.depth_overflows as usize),
+        layout_stat_pair("journal-overflows", overflow.journal_overflows as usize),
+        layout_stat_pair("foreign-rejections", overflow.foreign_rejections as usize),
+        layout_stat_pair(
+            "coherence-rejections",
+            overflow.coherence_rejections as usize,
+        ),
+        layout_stat_pair("total-overflows", overflow.total() as usize),
+    ]);
+
     Ok(Value::list(vec![
         layout_stat_pair("allocated-objects", stats.allocated_objects),
         layout_stat_pair("managed-live-bytes", stats.managed_live_bytes),
@@ -931,6 +944,7 @@ pub fn builtin_neomacs_heap_layout_stats(args: Vec<Value>) -> EvalResult {
         Value::cons(Value::symbol("arenas"), arenas),
         Value::cons(Value::symbol("mapped"), mapped),
         Value::cons(Value::symbol("boxed"), boxed),
+        Value::cons(Value::symbol("collection-reads"), collection_reads),
     ]))
 }
 

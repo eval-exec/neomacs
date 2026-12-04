@@ -887,6 +887,10 @@ impl DisplayRowAppendFrame {
         self.row
     }
 
+    pub(crate) fn line_wrap(&self) -> DisplayRowLineWrap {
+        self.line_wrap
+    }
+
     pub(crate) fn glyph_y(&self) -> f32 {
         self.glyph_y
     }

@@ -1114,6 +1114,39 @@ impl Context {
         }
     }
 
+    /// Buffer-local counterpart of [`Self::mark_redisplay_dirty_if_display_var_resolved`].
+    ///
+    /// Under GNU redisplay scoping (`gnu_redisplay_hooks_enabled()`), writing or
+    /// killing a buffer-local display variable in `buffer` (such as
+    /// `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
+    /// inside `kill-all-local-variables`, `lisp/font-core.el:174-183`) must
+    /// invalidate layout/query/composition caches only for `buffer` via
+    /// `mark_buffer_body_redisplay(buffer)` rather than bumping global
+    /// `display_var_change_count`, which would invalidate unrelated windows'
+    /// `RetainedWindowKey` and force them to re-evaluate their mode-lines.
+    #[doc(hidden)]
+    pub fn mark_buffer_redisplay_dirty_if_display_var_resolved(
+        &mut self,
+        buffer: BufferId,
+        resolved: SymId,
+    ) {
+        if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_redisplay();
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
+                if gnu_redisplay_hooks_enabled() {
+                    self.gnu_mark_buffer_chrome_cache(buffer);
+                } else {
+                    self.chrome_dirty.mark_all();
+                }
+            }
+            if gnu_redisplay_hooks_enabled() {
+                self.mark_buffer_body_redisplay(buffer);
+            } else {
+                self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn redisplay_with_force(&mut self, force: bool) -> Result<(), Flow> {
         self.redisplay_with_force_flow(force).map(|_| ())
@@ -1796,6 +1829,9 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn gc_collect_from_current_roots_body(&mut self, force_complete: bool) -> Result<(), Flow> {
+        crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call(
+            "gc_collect_from_current_roots_body",
+        );
         // GNU `garbage_collect' shortens every live buffer's undo list before
         // it marks anything: "Don't keep undo information around forever. Do
         // this early on, so it is no problem if the user quits."
@@ -3503,6 +3539,26 @@ impl Context {
         self.set_variable("debug-on-quit", Value::T);
         self.set_variable("inhibit-quit", Value::NIL);
         self.set_quit_flag_value(Value::T);
+    }
+
+    /// GNU's `kbd_buffer_store_buffered_event` (`src/keyboard.c:3869-3871`)
+    /// `throw-on-input` side effect for a `QueueEvent`-class user signal
+    /// (`SIGUSR1`, or `SIGUSR2` when `debug-on-event` does not name it).
+    ///
+    /// Called only from `drain_pending_os_signals` when a queued user signal
+    /// remains pending and no `EnterDebugger` signal armed `quit-flag = t`:
+    /// `EnterDebugger` signals eat the event and signal `quit` instead, and
+    /// fatal termination signals (`SIGTERM`/`SIGHUP`/`SIGINT`) are already
+    /// handled before user signals.
+    #[doc(hidden)]
+    pub fn note_queued_user_signal_for_throw_on_input(&mut self) {
+        if self.unwind_cleanup_depth != 0 || !self.quit_flag.is_nil() {
+            return;
+        }
+        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
+        if !throw_on_input.is_nil() {
+            self.set_quit_flag_value(throw_on_input);
+        }
     }
 
     #[inline(always)]

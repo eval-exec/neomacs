@@ -2,12 +2,14 @@ use crate::display_item::{DisplayLineHeightPolicy, DisplayRowBreak};
 use crate::display_row::builder::DisplayRowVerticalMetrics;
 use crate::display_row::builder::{
     DisplayRowAppendProgress, DisplayRowAppendStatus, DisplayRowGlyphSlot, DisplayRowPosition,
-    apply_display_row_source_slot_bounds, merge_display_row_source_slot_bounds,
+    DisplayTabCoordinates, apply_display_row_source_slot_bounds,
+    merge_display_row_source_slot_bounds,
 };
 use crate::display_row::finalizer::{RowTrailingFaceFill, RowTrailingFaceFillResult};
 use crate::display_row::geometry::{
     DisplayRowGeometryState, DisplayRowMaxX, DisplayRowTextAreaOrigin,
 };
+use crate::display_row::hscroll_clip::DisplayRowGlyphlessAdvance;
 use crate::frame_face_arena::RealizedFrameFace;
 use crate::glyph_row_writer;
 #[cfg(test)]
@@ -22,6 +24,7 @@ pub(crate) struct DisplayRowOutputProgress {
     end_col: i64,
     y: f32,
     height: f32,
+    tab_coordinates: DisplayTabCoordinates,
 }
 
 impl DisplayRowOutputProgress {
@@ -31,6 +34,7 @@ impl DisplayRowOutputProgress {
             end_col,
             y,
             height,
+            tab_coordinates: DisplayTabCoordinates::ScreenLine,
         }
     }
 
@@ -264,6 +268,7 @@ pub(crate) enum DisplayRowRenderStop {
 
 pub(crate) struct DisplayRowRenderIntoRowResult {
     resolved_row_metrics: Option<DisplayRowVerticalMetrics>,
+    glyphless_advances: Vec<DisplayRowGlyphlessAdvance>,
     progress: DisplayRowOutputProgress,
     source_slots: Vec<DisplayRowGlyphSlot>,
     faces: Vec<RealizedFrameFace>,
@@ -279,6 +284,7 @@ impl DisplayRowRenderIntoRowResult {
     ) -> Self {
         Self {
             resolved_row_metrics: None,
+            glyphless_advances: Vec::new(),
             progress,
             source_slots,
             faces,
@@ -297,6 +303,18 @@ impl DisplayRowRenderIntoRowResult {
 
     pub(crate) fn resolved_row_metrics(&self) -> Option<DisplayRowVerticalMetrics> {
         self.resolved_row_metrics
+    }
+
+    pub(crate) fn with_glyphless_advances(
+        mut self,
+        advances: Vec<DisplayRowGlyphlessAdvance>,
+    ) -> Self {
+        self.glyphless_advances = advances;
+        self
+    }
+
+    pub(crate) fn glyphless_advances(&self) -> &[DisplayRowGlyphlessAdvance] {
+        &self.glyphless_advances
     }
 
     pub(crate) fn faces(&self) -> &[RealizedFrameFace] {
@@ -492,9 +510,17 @@ pub(crate) fn display_row_output_end_position(
     progress: DisplayRowOutputProgress,
 ) -> DisplayRowPosition {
     DisplayRowPosition::new(
-        progress.end_x().max(0.0),
+        if matches!(
+            progress.tab_coordinates,
+            DisplayTabCoordinates::HscrolledPhysicalLine { .. }
+        ) {
+            progress.end_x()
+        } else {
+            progress.end_x().max(0.0)
+        },
         usize::try_from(progress.end_col().max(0)).unwrap_or(usize::MAX),
     )
+    .with_tab_coordinates(progress.tab_coordinates)
 }
 
 pub(crate) fn display_row_progress(
@@ -502,10 +528,50 @@ pub(crate) fn display_row_progress(
     y: f32,
     height: f32,
 ) -> DisplayRowOutputProgress {
-    DisplayRowOutputProgress::new(
-        end.x_px().max(0.0),
-        end.col().min(i64::MAX as usize) as i64,
+    DisplayRowOutputProgress {
+        end_x: if end.is_hscrolled_source() {
+            end.x_px()
+        } else {
+            end.x_px().max(0.0)
+        },
+        end_col: end.col().min(i64::MAX as usize) as i64,
         y,
         height,
-    )
+        tab_coordinates: end.tab_coordinates(),
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+    use crate::display_row::builder::{DisplayPhysicalLineTabState, DisplayTabPolicy};
+
+    #[test]
+    fn hscroll_progress_round_trip_preserves_signed_pen_and_tab_domain() {
+        let mut physical_line = DisplayPhysicalLineTabState::default();
+        physical_line.set_hscroll_offset(24.0);
+        let end =
+            DisplayRowPosition::new(-24.0, 0).with_tab_coordinates(physical_line.coordinates());
+        let progress = display_row_progress(end, 0.0, 16.0)
+            .with_y(7.0)
+            .with_height(18.0);
+        assert_eq!(progress.end_x(), -24.0);
+        assert_eq!(progress.y(), 7.0);
+        assert_eq!(progress.height(), 18.0);
+        let restored = display_row_output_end_position(progress);
+        assert_eq!(restored, end);
+        let advance = DisplayTabPolicy::every(8).advance_from(restored, 8.0);
+        assert_eq!(advance.pixel_width, 64.0);
+        assert_eq!(advance.width_cols, 8);
+    }
+
+    #[test]
+    fn hscroll_progress_preserves_the_existing_screen_line_clamp() {
+        let end = DisplayRowPosition::new(-24.0, 0);
+        assert_eq!(display_row_progress(end, 0.0, 16.0).end_x(), 0.0);
+        assert_eq!(
+            display_row_output_end_position(DisplayRowOutputProgress::new(-24.0, 0, 0.0, 16.0)),
+            DisplayRowPosition::new(0.0, 0),
+        );
+    }
 }

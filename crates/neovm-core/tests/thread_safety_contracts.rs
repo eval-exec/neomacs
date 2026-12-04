@@ -5,6 +5,10 @@
 mod fixture_target;
 
 #[cfg(feature = "contract-fixtures")]
+#[path = "thread_safety_ui/support/trybuild_lock.rs"]
+mod trybuild_lock;
+
+#[cfg(feature = "contract-fixtures")]
 fn context_cases(target: fixture_target::FixtureTarget) -> &'static str {
     use fixture_target::FixtureTarget;
     match target {
@@ -18,29 +22,30 @@ fn context_cases(target: fixture_target::FixtureTarget) -> &'static str {
 fn thread_safety_compile_contracts() {
     use fixture_target::FixtureTarget;
 
-    let cases = trybuild::TestCases::new();
-    let target = FixtureTarget::current();
-    // An ARM diagnostic overlay includes the unchanged common fixture body.
-    // Overlays compile only on their own target: the macOS compile-contracts
-    // job gates them, and a Linux bless can never rewrite a macOS golden.
-    for fixture in target.fixtures(
-        "tests/thread_safety_ui",
-        "tests/thread_safety_ui/arm64_macos/generic",
-    ) {
-        cases.compile_fail(fixture);
-    }
-    // This control must compile: missing GC shim dependencies must never be
-    // accepted as a confinement failure, including during snapshot overwrite.
-    cases.pass("tests/thread_safety_ui/support/scan_contract_pass.rs");
-    // A completed method has no public retirement Drop obligation to leak.
-    // This fixture type-checks only; runtime coherence is admission_header coverage.
-    cases.pass("tests/thread_safety_pass/obarray_writer_method_forget.rs");
-    cases.pass("tests/thread_safety_pass/host_input_publisher.rs");
-    // Context's diagnostics reflect the platform's field bounds.
-    cases.compile_fail(context_cases(target));
-    // A ticketed owner escape may return only a type that names the Lisp
-    // values it holds outside the Context (`EscapeRoots`, no fallback impl).
-    cases.compile_fail("tests/thread_safety_ui/escape_roots_requires_an_impl.rs");
+    trybuild_lock::with_cases(|cases| {
+        let target = FixtureTarget::current();
+        // An ARM diagnostic overlay includes the unchanged common fixture body.
+        // Overlays compile only on their own target: the macOS compile-contracts
+        // job gates them, and a Linux bless can never rewrite a macOS golden.
+        for fixture in target.fixtures(
+            "tests/thread_safety_ui",
+            "tests/thread_safety_ui/arm64_macos/generic",
+        ) {
+            cases.compile_fail(fixture);
+        }
+        // This control must compile: missing GC shim dependencies must never be
+        // accepted as a confinement failure, including during snapshot overwrite.
+        cases.pass("tests/thread_safety_ui/support/scan_contract_pass.rs");
+        // A completed method has no public retirement Drop obligation to leak.
+        // This fixture type-checks only; runtime coherence is admission_header coverage.
+        cases.pass("tests/thread_safety_pass/obarray_writer_method_forget.rs");
+        cases.pass("tests/thread_safety_pass/host_input_publisher.rs");
+        // Context's diagnostics reflect the platform's field bounds.
+        cases.compile_fail(context_cases(target));
+        // `escape_roots_requires_an_impl.rs` (a ticketed owner escape may return
+        // only a type that names the Lisp values it holds outside the Context:
+        // `EscapeRoots`, no fallback impl) runs through the directory scan above.
+    });
 }
 
 // RB-B1: the non-swappable obarray-view capability. Kept in its own runner so
@@ -49,10 +54,11 @@ fn thread_safety_compile_contracts() {
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn obarray_view_swap_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.compile_fail("tests/thread_safety_ui/obarray_view_cannot_be_swapped.rs");
-    // E0499: the nest borrows the outer Context for the whole scope.
-    cases.compile_fail("tests/thread_safety_ui/nest_foreign_heap_borrows_the_context.rs");
+    trybuild_lock::with_cases(|cases| {
+        cases.compile_fail("tests/thread_safety_ui/obarray_view_cannot_be_swapped.rs");
+        // E0499: the nest borrows the outer Context for the whole scope.
+        cases.compile_fail("tests/thread_safety_ui/nest_foreign_heap_borrows_the_context.rs");
+    });
 }
 
 // rt A3 2c (d): non-swappable BufferManagerMut / EditRuntimeMut capabilities.
@@ -60,9 +66,10 @@ fn obarray_view_swap_compile_contracts() {
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn buffer_manager_view_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.pass("tests/buffer_manager_view_pass/*.rs");
-    cases.compile_fail("tests/buffer_manager_view_ui/*.rs");
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/buffer_manager_view_pass/*.rs");
+        cases.compile_fail("tests/buffer_manager_view_ui/*.rs");
+    });
 }
 
 // The sole-owner eval phase's fixtures sit next to its unit tests, but the
@@ -71,9 +78,10 @@ fn buffer_manager_view_compile_contracts() {
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn sole_owner_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.pass("../neovm-eval/src/emacs_core/runtime/eval/tests/sole_owner_pass/*.rs");
-    cases.compile_fail("../neovm-eval/src/emacs_core/runtime/eval/tests/sole_owner_ui/*.rs");
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("../neovm-eval/src/emacs_core/runtime/eval/tests/sole_owner_pass/*.rs");
+        cases.compile_fail("../neovm-eval/src/emacs_core/runtime/eval/tests/sole_owner_ui/*.rs");
+    });
 }
 
 // The parallel-Lisp contract runners below lived in the `core` binary, which
@@ -129,26 +137,28 @@ mod poller_registration_contracts;
 #[test]
 #[cfg(feature = "contract-fixtures")]
 fn p15_threading_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    // The lower-source fixtures compile the production payload/id definitions;
-    // private facade fixtures additionally name the actual allocator/handles.
-    // The pass control ensures a missing shim dependency is never accepted as
-    // the intended identity, constructor or ownership rejection. Completion
-    // cases include the real token/consuming manager methods and the unchanged
-    // Control::finish source; scheduler/World neighbours are compile-only glue.
-    cases.pass("tests/p15_threading_pass/*.rs");
-    for fixture in fixture_target::FixtureTarget::current().fixtures(
-        "tests/p15_threading_ui",
-        "tests/p15_threading_ui/arm64_macos",
-    ) {
-        cases.compile_fail(fixture);
-    }
+    trybuild_lock::with_cases(|cases| {
+        // The lower-source fixtures compile the production payload/id definitions;
+        // private facade fixtures additionally name the actual allocator/handles.
+        // The pass control ensures a missing shim dependency is never accepted as
+        // the intended identity, constructor or ownership rejection. Completion
+        // cases include the real token/consuming manager methods and the unchanged
+        // Control::finish source; scheduler/World neighbours are compile-only glue.
+        cases.pass("tests/p15_threading_pass/*.rs");
+        for fixture in fixture_target::FixtureTarget::current().fixtures(
+            "tests/p15_threading_ui",
+            "tests/p15_threading_ui/arm64_macos",
+        ) {
+            cases.compile_fail(fixture);
+        }
+    });
 }
 
 #[cfg(feature = "contract-fixtures")]
 #[test]
 fn split_t2_storage_compile_contracts() {
-    let cases = trybuild::TestCases::new();
-    cases.pass("tests/split_t2_pass/metadata_only.rs");
-    cases.compile_fail("tests/split_t2_ui/*.rs");
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/split_t2_pass/metadata_only.rs");
+        cases.compile_fail("tests/split_t2_ui/*.rs");
+    });
 }

@@ -108,18 +108,43 @@
   (neo-tpr-record label))
 
 (defvar neo-tpr-readback-deadline 0)
+(defvar neo-tpr-readback-target-serial 0)
+
+(defun neo-tpr-read-serial (path)
+  "Return the integer presentation serial published at PATH, or nil."
+  (when (and path (file-regular-p path))
+    (ignore-errors
+      (with-temp-buffer
+        (insert-file-contents path)
+        (let ((text (replace-regexp-in-string "[ \t\n\r]+" "" (buffer-string))))
+          (when (string-match-p "\\`[0-9]+\\'" text)
+            (string-to-number text)))))))
 
 (defun neo-tpr-await-readback ()
-  "Wait for NEOMACS_DEBUG_SURFACE_READBACK_PNG to be written, then exit."
+  "Wait for NEOMACS_DEBUG_SURFACE_READBACK_PNG to publish a frame at least as
+new as `neo-tpr-readback-target-serial', then exit."
   (condition-case err
       (let* ((png (getenv "NEOMACS_DEBUG_SURFACE_READBACK_PNG"))
-             (written (and png
-                           (file-regular-p png)
-                           (> (file-attribute-size (file-attributes png)) 0))))
+             (serial-file (getenv "NEOMACS_DEBUG_SURFACE_READBACK_SERIAL_FILE"))
+             (observed-serial (neo-tpr-read-serial serial-file))
+             (png-ready (and png
+                             (file-regular-p png)
+                             (> (file-attribute-size (file-attributes png)) 0)))
+             (serial-ready (or (null serial-file)
+                               (and observed-serial
+                                    (>= observed-serial neo-tpr-readback-target-serial)))))
         (cond
-         ((or (null png) written) (kill-emacs 0))
+         ((or (null png) (and png-ready serial-ready))
+          (when serial-file
+            (neo-tpr-emit (format "PAINT-CLIP-SERIAL target=%d observed=%S"
+                                  neo-tpr-readback-target-serial
+                                  observed-serial)))
+          (kill-emacs 0))
          ((> (float-time) neo-tpr-readback-deadline)
-          (neo-tpr-emit (format "COMMIT-EDITING-FAIL readback-timeout %S" png))
+          (neo-tpr-emit (format "COMMIT-EDITING-FAIL readback-timeout png=%S target=%d observed=%S"
+                                png
+                                neo-tpr-readback-target-serial
+                                observed-serial))
           (kill-emacs 1))
          (t (run-at-time 0.02 nil #'neo-tpr-await-readback))))
     (error
@@ -338,6 +363,22 @@
                         (getenv "NEOMACS_DEBUG_SURFACE_READBACK_PNG"))))
           (if (not png)
               (kill-emacs 0)
+            ;; Prepare the cursorless lower buffer and make it the sole buffer
+            ;; BEFORE enabling the magenta cursor or calling `neo-tpr-move-onto':
+            ;; `neo-tpr-setup' calls `split-window-below', which inherits the
+            ;; previously selected buffer into the lower window. Leaving the
+            ;; prior `*tpr-m1-w16-sc101-l10*' tall-glyph buffer in the lower
+            ;; window while the cursor is `#ff00ff' lets `neo-tpr-move-onto's
+            ;; intermediate redisplays paint a magenta hollow cursor in the
+            ;; lower window onto the readback PNG before the final redisplay.
+            (let ((lbuf (get-buffer-create "*tpr-paint-lower*")))
+              (with-current-buffer lbuf
+                (erase-buffer)
+                (insert "lower window body\n")
+                (setq-local cursor-type nil
+                            cursor-in-non-selected-windows nil))
+              (delete-other-windows)
+              (switch-to-buffer lbuf))
             (set-face-attribute 'default nil :foreground "#101010" :background "#ffffff")
             (set-face-attribute 'mode-line nil :foreground "#101010" :background "#d0d0d0")
             (set-face-attribute 'mode-line-inactive nil :foreground "#101010" :background "#e0e0e0")
@@ -345,15 +386,21 @@
             (neo-tpr-move-onto "paint-clip" 0 0 6 10.0 8)
             (setq-local cursor-type 'box
                         cursor-in-non-selected-windows t)
-            (let ((lower (next-window))
-                  (lbuf (get-buffer-create "*tpr-paint-lower*")))
-              (with-current-buffer lbuf
-                (erase-buffer)
-                (insert "lower window body\n")
-                (setq-local cursor-type nil
-                            cursor-in-non-selected-windows nil))
-              (set-window-buffer lower lbuf))
+            ;; Force a visible change in the cursorless lower window so the
+            ;; final `(redisplay t)' is guaranteed to allocate and present a
+            ;; fresh PresentationId (rather than being a no-op frame whose
+            ;; next capture could be a blink-off tick).
+            (with-current-buffer "*tpr-paint-lower*"
+              (goto-char (point-max))
+              (insert " ready"))
             (redisplay t)
+            (setq neo-tpr-readback-target-serial
+                  (if (fboundp 'neomacs--frame-snapshot)
+                      (let* ((debug-json (neomacs--frame-snapshot nil 'display-debug))
+                             (parsed (json-parse-string debug-json :object-type 'alist))
+                             (serial (cdr (assq 'last_interaction_presentation parsed))))
+                        (if (integerp serial) serial 0))
+                    0))
             (let ((edges (window-inside-pixel-edges (selected-window))))
               (neo-tpr-emit
                (format "PAINT-CLIP-BOUNDS %d %d %d %d %d %d"
@@ -374,22 +421,24 @@
 (defvar neo-tpr-settle-deadline 0)
 
 (defun neo-tpr-settle ()
-  "Wait for initial frame geometry to hold steady before running cases.
-GNU GTK3 on Xvfb can still deliver initial ConfigureNotify events during
-`window-setup-hook'; waiting until `(frame-pixel-width)',
-`(frame-pixel-height)', and `(window-inside-pixel-edges)' settle avoids
-splitting a window mid-configure."
+  "Wait for initial frame geometry and focus to hold steady before running cases.
+GNU GTK3 under Xvfb/openbox can deliver initial ConfigureNotify/FocusIn events
+after `window-setup-hook'; waiting until `(frame-pixel-width)',
+`(frame-pixel-height)', `(window-inside-pixel-edges)', and `(frame-focus-state)'
+hold steady avoids splitting a window or invalidating `current_matrix' mid-case."
   (condition-case err
       (let ((geometry (list (frame-pixel-width)
                             (frame-pixel-height)
-                            (window-inside-pixel-edges))))
+                            (window-inside-pixel-edges)
+                            (and (fboundp 'frame-focus-state)
+                                 (frame-focus-state)))))
         (redisplay t)
         (if (equal geometry neo-tpr-geometry)
             (setq neo-tpr-stable-polls (1+ neo-tpr-stable-polls))
           (setq neo-tpr-geometry geometry
                 neo-tpr-stable-polls 0))
         (cond
-         ((>= neo-tpr-stable-polls 5) (neo-tpr-run))
+         ((>= neo-tpr-stable-polls 8) (neo-tpr-run))
          ((> (float-time) neo-tpr-settle-deadline)
           (neo-tpr-emit (format "COMMIT-EDITING-FAIL settle-timeout %S" geometry))
           (kill-emacs 1))

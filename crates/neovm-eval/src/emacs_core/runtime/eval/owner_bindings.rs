@@ -1628,6 +1628,9 @@ impl Context {
         if let Some(buf) = self.edit.buffers.get_mut(buffer) {
             buf.slots_mut()[off] = stored;
         }
+        if self.runtime_binding_has_projection(resolved) {
+            self.publish_projected_binding_write(resolved, stored);
+        }
         Ok(())
     }
 

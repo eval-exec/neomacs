@@ -114,7 +114,8 @@ pub enum DisplayLineNumbersMode {
 pub enum PointMotionBodyDependency {
     /// No retained body glyph depends on point.
     Independent,
-    /// Only decoration of the display row containing point can change.
+    /// Absolute-number decoration follows the current buffer line. Detached
+    /// replay conservatively requires point to stay on the same display row.
     CurrentDisplayRow,
     /// Point contributes to values throughout the visible window.
     EntireWindow,
@@ -280,6 +281,12 @@ pub struct WindowParams {
     pub source_extent: WindowSourceExtent,
     /// Explicit pixel extent for a synchronous query, independent of the viewport.
     pub measurement_pixels: Option<std::num::NonZeroUsize>,
+    /// Exclusive 0-based character stop (`TO`) for a `TextExtent` query
+    /// (`window-text-pixel-size`, GNU `move_it_to`'s `to_charpos`,
+    /// `src/xdisp.c:11798, 11936`). Distinct from `buffer_size` (`ZV`,
+    /// GNU `it->end_charpos`), so `buffer_size` always carries the real
+    /// narrowed buffer end.
+    pub measurement_end_charpos: Option<LayoutCharPos0>,
     /// Stop an offscreen pixel query immediately after completing the row
     /// covering this 0-based character position.
     pub measurement_stop_after_charpos: Option<LayoutCharPos0>,
@@ -590,6 +597,14 @@ impl WindowParams {
 
     pub fn accessible_end_charpos(&self) -> LayoutCharPos0 {
         LayoutCharPos0::new(self.buffer_size)
+    }
+
+    /// Exclusive 0-based walk stop: `measurement_end_charpos` when a
+    /// `TextExtent` query bounds the walk before `ZV`, otherwise real `ZV`.
+    pub fn walk_end_charpos(&self) -> LayoutCharPos0 {
+        self.measurement_end_charpos
+            .map(|end| LayoutCharPos0::new(end.get().clamp(self.buffer_begv, self.buffer_size)))
+            .unwrap_or_else(|| self.accessible_end_charpos())
     }
 }
 

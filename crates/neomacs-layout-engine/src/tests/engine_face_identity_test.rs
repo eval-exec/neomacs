@@ -16,7 +16,9 @@ fn scaled_buffer_synthetic_glyphs_have_their_own_realized_default_face() {
                 Value::symbol("default"),
             ])]),
         );
-    let neovm_core::window::Window::Leaf { hscroll, .. } = eval
+    let neovm_core::window::Window::Leaf {
+        hscroll, display, ..
+    } = eval
         .frame_manager_mut()
         .get_mut(frame_id)
         .unwrap()
@@ -26,6 +28,10 @@ fn scaled_buffer_synthetic_glyphs_have_their_own_realized_default_face() {
         panic!("text window");
     };
     *hscroll = 3;
+    // GNU emits a text truncation marker only without the corresponding
+    // fringe (xdisp.c:26717). This test observes that marker's realized face.
+    display.left_fringe_width = 0;
+    display.right_fringe_width = 0;
 
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
@@ -90,7 +96,9 @@ fn hscroll_faces_remain_distinct_across_scaled_and_unscaled_windows() {
         )
         .unwrap();
     for window_id in [main, side] {
-        let neovm_core::window::Window::Leaf { hscroll, .. } = eval
+        let neovm_core::window::Window::Leaf {
+            hscroll, display, ..
+        } = eval
             .frame_manager_mut()
             .get_mut(frame_id)
             .unwrap()
@@ -100,6 +108,9 @@ fn hscroll_faces_remain_distinct_across_scaled_and_unscaled_windows() {
             panic!("text window");
         };
         *hscroll = 3;
+        // Exercise the marker-producing path in both windows explicitly.
+        display.left_fringe_width = 0;
+        display.right_fringe_width = 0;
     }
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     crate::font::metrics::test_catalog::enable_metrics(&mut engine);
@@ -205,8 +216,16 @@ fn marker_and_body(
     let marker = glyphs()
         .find(|glyph| glyph.provenance == GlyphProvenance::LeftTruncation)
         .expect("horizontal-scroll marker must be present");
-    let body = glyphs()
-        .find(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: 'e' }))
-        .expect("visible source text");
+    let is_body = |glyph: &&Glyph| {
+        matches!(glyph.provenance, GlyphProvenance::Buffer { .. })
+            && matches!(glyph.glyph_type, GlyphType::Char { .. })
+    };
+    let body = glyphs().find(is_body).expect("visible source text");
+    assert!(
+        glyphs()
+            .filter(is_body)
+            .all(|glyph| glyph.face_id == body.face_id),
+        "all visible unstyled source glyphs must share the realized body face"
+    );
     (marker, body)
 }
