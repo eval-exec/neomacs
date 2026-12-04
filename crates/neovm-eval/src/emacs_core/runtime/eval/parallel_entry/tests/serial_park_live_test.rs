@@ -3973,7 +3973,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         assert_eq!(eval(ev, "l67c-peer-ran"), "nil");
                         log.lock().expect("log").push("O-after-subr");
 
-                        // 2. Bytecode `(garbage-collect)` (`builtin_garbage_collect_shared`).
+                        // 2. Bytecode GC uses the registered native entry.
                         let stats2 = ev
                             .eval_str(
                                 r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#,

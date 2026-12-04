@@ -18,3 +18,4 @@ mod optional_nil_defaults_lock;
 mod optional_nil_defaults_text;
 
 mod fixed_dispatch_frames;
+mod fixed_width_vm_special_public;

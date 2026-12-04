@@ -1381,7 +1381,7 @@ fn l67b_b44_inhibited_gc_in_era_does_not_end_interval_or_stop_keeper() {
 }
 
 /// b4.4 Row 1 (plan §4): explicit `(garbage-collect)` via both the subr and
-/// the bytecode VM (`builtin_garbage_collect_shared`) inside an open era routes
+/// the bytecode VM's native entry inside an open era routes
 /// through `ActiveWorldSeat::exit` -> `Control::collect_era_interval` ->
 /// `ParkedWorldSeat::enter`. The keeper collects BEFORE a queued parallel owner
 /// runs, re-lends the World to the Baton group at ring HEAD (so the caller
@@ -1506,7 +1506,7 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
             );
             assert_eq!(eval(main, "b44-peer-ran"), "nil");
 
-            // 2. Bytecode `(garbage-collect)` (`builtin_garbage_collect_shared`):
+            // 2. Bytecode `(garbage-collect)` uses the same native entry:
             //    same guarantees.
             let stats2 = main
                 .eval_str(r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#)

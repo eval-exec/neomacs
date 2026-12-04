@@ -9141,16 +9141,6 @@ impl<'a> Vm<'a> {
         }
     }
 
-    #[doc(hidden)]
-    pub fn builtin_call_last_kbd_macro_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::kmacro_hooks::call_last_kbd_macro(&mut *self.ctx, args.to_vec())
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_execute_kbd_macro_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::kmacro_hooks::execute_kbd_macro(&mut *self.ctx, args.to_vec())
-    }
-
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
     pub fn case_fold_search_enabled(&mut self) -> bool {
@@ -11727,17 +11717,60 @@ impl<'a> Vm<'a> {
     /// holds. `neovm_jit_named_builtin` did exactly that: 241,116 of
     /// `dhrystone`'s `lookup_interned` calls came through here.
     ///
-    /// Only the thirteen VM-special builtins need the name, because only they
-    /// are matched as strings; everything else goes straight to
-    /// `funcall_general`, which is what the by-name path would have reached
-    /// anyway.
+    /// Only three internal operations need the name. Registered native
+    /// primitives use one copied entry, retaining its function and arity
+    /// together through callbacks without adding a funcall frame. As in GNU
+    /// `funcall_subr`, check supplied arity before padding physical slots.
     #[doc(hidden)]
     pub fn dispatch_vm_builtin_id(&mut self, id: SymId, args: impl Into<LispArgVec>) -> EvalResult {
         if Self::vm_special_builtin_ids().contains(&id) {
             return self.dispatch_vm_builtin(resolve_sym(id), args);
         }
+        let args = args.into();
+        if let Some(entry) = lookup_global_subr_entry(id)
+            && entry.dispatch_kind == SubrDispatchKind::Builtin
+            && let Some(function) = entry.function
+        {
+            let nargs = args.len();
+            let start = self.ctx.bc_buf.len();
+            self.ctx.bc_buf.extend_from_slice(&args);
+            // These Rust/JIT facades validate supplied arity before padding.
+            // Compiler primitive opcodes keep their separate unchecked path.
+            let result = if nargs < usize::from(entry.min_args)
+                || entry.max_args.is_some_and(|max| nargs > usize::from(max))
+            {
+                Err(signal(
+                    LispCondition::WrongNumberOfArguments,
+                    vec![
+                        <Value as SubrValueExt>::subr_from_sym_id(id),
+                        Value::fixnum(nargs as i64),
+                    ],
+                ))
+            } else {
+                // SAFETY: the supplied prefix is staged above and remains
+                // rooted until all native return and signal hooks finish.
+                unsafe {
+                    Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                        self.ctx,
+                        function,
+                        entry.max_args,
+                        start,
+                        nargs,
+                    )
+                }
+            };
+            let result = match result {
+                Ok(value) => Ok(value),
+                Err(flow) => {
+                    let flow = self.ctx.validate_throw(flow);
+                    self.ctx.dispatch_signal_flow_cold(flow)
+                }
+            };
+            self.ctx.bc_buf.truncate(start);
+            return result;
+        }
         self.ctx
-            .funcall_general(<Value as SubrValueExt>::subr_from_sym_id(id), args.into())
+            .funcall_general(<Value as SubrValueExt>::subr_from_sym_id(id), args)
     }
 
     #[doc(hidden)]
@@ -11745,10 +11778,9 @@ impl<'a> Vm<'a> {
         self.dispatch_vm_builtin_unrooted(name, args.into())
     }
 
-    /// The builtins `dispatch_vm_builtin_unrooted` special-cases by NAME (VM-
-    /// level implementations that need `&mut Vm`); everything else is an
-    /// ordinary subr. Keyed by `SymId` so the hot dispatch below never resolves
-    /// the symbol to a string.
+    /// Cache a fixed primitive's name as an ID. The internal-operation table
+    /// uses the same rule, so ordinary by-id dispatch never resolves a symbol
+    /// to a string.
     /// One `OnceLock` per FIXED builtin name, so a hot path never re-resolves
     /// a name known at compile time. Mirrors `cached_symbol_id!` in
     /// `runtime/eval`, which is not in scope here.
@@ -11761,8 +11793,8 @@ impl<'a> Vm<'a> {
     }
 
     #[doc(hidden)]
-    pub fn vm_special_builtin_ids() -> &'static [SymId; 13] {
-        static IDS: std::sync::OnceLock<[SymId; 13]> = std::sync::OnceLock::new();
+    pub fn vm_special_builtin_ids() -> &'static [SymId; 3] {
+        static IDS: std::sync::OnceLock<[SymId; 3]> = std::sync::OnceLock::new();
         IDS.get_or_init(|| crate::emacs_core::eval::VM_SPECIAL_BUILTIN_NAMES.map(intern))
     }
 
@@ -11800,7 +11832,7 @@ impl<'a> Vm<'a> {
     /// Dispatch an `Op::CallBuiltinSym` from the operand stack. Kept out of
     /// `run_loop`'s body so the giant dispatch match stays small: a registered
     /// builtin takes GNU's inline-opcode path (direct primitive call, no
-    /// backtrace frame, no arity check); everything else keeps the framed
+    /// backtrace frame, no arity check); everything else keeps the rooted
     /// [`Self::dispatch_vm_builtin_by_id_from_stack`] path.
     /// Arguments live in `ctx.bc_buf[args_start..]`;
     /// the caller truncates and pushes the result.
@@ -11832,8 +11864,8 @@ impl<'a> Vm<'a> {
 
     /// The Rust primitive a GNU inline opcode calls directly (bytecode.c
     /// `Bpoint`..`Bwiden`, `Bset_marker`..`Bdowncase`): the symbol's registered
-    /// builtin entry. `None` for the VM-owned specials, which need `self`, and
-    /// for anything not registered as a plain builtin; those keep the framed
+    /// builtin entry. `None` for internal operations and anything not
+    /// registered as a plain builtin; those keep the rooted
     /// path of [`Self::dispatch_vm_builtin_by_id_from_stack`].
     #[inline]
     #[doc(hidden)]
@@ -11989,38 +12021,9 @@ impl<'a> Vm<'a> {
 
     #[doc(hidden)]
     pub fn dispatch_vm_builtin_unrooted(&mut self, name: &str, args: LispArgVec) -> EvalResult {
-        // VM-internal bytecode operations that are not real Elisp builtins.
+        // These operations have exact VM operands and no native declaration.
+        // Real Lisp primitives always use their registered native descriptor.
         match name {
-            "call-interactively" => return self.builtin_call_interactively_shared(&args),
-            "start-kbd-macro" => {
-                return crate::emacs_core::eval::kmacro_hooks::start_kbd_macro(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "end-kbd-macro" => {
-                return crate::emacs_core::eval::kmacro_hooks::end_kbd_macro(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "call-last-kbd-macro" => return self.builtin_call_last_kbd_macro_shared(&args),
-            "execute-kbd-macro" => return self.builtin_execute_kbd_macro_shared(&args),
-            "garbage-collect" => return self.builtin_garbage_collect_shared(&args),
-            "mapatoms" => return self.builtin_mapatoms_shared(&args),
-            "maphash" => return self.builtin_maphash_shared(&args),
-            "store-kbd-macro-event" => {
-                return crate::emacs_core::eval::kmacro_hooks::store_kbd_macro_event(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "cancel-kbd-macro-events" => {
-                return crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
             "%%defvar" => {
                 if args.len() >= 2 {
                     let sym_name = args[1].as_bare_symbol_name().unwrap_or("nil").to_string();
@@ -12063,154 +12066,9 @@ impl<'a> Vm<'a> {
             _ => {}
         }
 
-        // All real builtins go through funcall_general → dispatch_subr.
-        // This matches GNU Emacs where the bytecode VM delegates to
-        // funcall_general for everything except bytecoded closures.
-        self.ctx.funcall_general(
-            <Value as SubrValueExt>::subr_from_sym_id(Self::builtin_name_id(name)),
-            args,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_call_interactively_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::interactive_registry::validate_call_interactively_args(args)?;
-        let command_identity =
-            crate::emacs_core::eval::call_interactively::CallInteractivelyCommandIdentity::capture(
-                self.ctx,
-            );
-        self.with_vm_root_scope(|vm| {
-            for value in args.iter().copied() {
-                vm.push_dynamic_vm_root(value);
-            }
-            for value in command_identity.values() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let interactive_form = vm.call_function_with_roots(
-                crate::emacs_core::eval::interactive_registry::InteractiveFormSymbol::value(),
-                &[args[0]],
-            )?;
-            vm.push_dynamic_vm_root(interactive_form);
-            let mut plan =
-                crate::emacs_core::eval::call_interactively::plan_call_interactively_after_interactive_form_in_state(
-                    &vm.ctx.obarray,
-                    vm.ctx.read_command_keys(),
-                    args,
-                    interactive_form,
-                    command_identity,
-                    vm.ctx.symbol_mode(),
-                )?;
-            for value in plan.gc_roots() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let (_function, call_args) =
-                crate::emacs_core::eval::call_interactively::resolve_call_interactively_target_and_args(
-                    vm.ctx,
-                    &mut plan,
-                )?;
-            for value in call_args.iter().copied() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let invocation = plan.restore_for_invocation(vm.ctx);
-            let funcall_args = invocation.into_funcall_args(call_args);
-            vm.call_function_with_roots(Value::symbol("funcall-interactively"), &funcall_args)
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_garbage_collect_shared(&mut self, args: &[Value]) -> EvalResult {
-        builtins::expect_args("garbage-collect", args, 0)?;
-        if self.ctx.is_explicit_gc_inhibited() {
-            return Ok(Value::NIL);
-        }
-        self.ctx.tagged_heap.request_gc_object_counts();
-        self.ctx.gc_collect_exact_flow()?;
-        crate::emacs_core::builtins_extra::builtin_garbage_collect_stats()
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_mapatoms_shared(&mut self, args: &[Value]) -> EvalResult {
-        let (func, symbols) = crate::emacs_core::builtins::symbols::collect_mapatoms_symbols(
-            self.ctx,
-            args.to_vec(),
-        )?;
-        self.with_dynamic_vm_roots(|vm| {
-            vm.push_dynamic_vm_root(func);
-            // `symbols` contains immediate IDs backed by the append-only
-            // global symbol registry, not GC-managed heap pointers.
-            for sym in symbols {
-                vm.call_function1(func, sym)?;
-            }
-            Ok(Value::NIL)
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_maphash_shared(&mut self, args: &[Value]) -> EvalResult {
-        let (func, table) = neovm_value::hashtab::validate_maphash_args(args)?;
-        let callee = crate::emacs_core::builtins::maphash::MaphashCallee::resolve(func);
-        self.with_dynamic_vm_roots(|vm| {
-            vm.push_dynamic_vm_root(func);
-            vm.push_dynamic_vm_root(table);
-            let mut slot = 0_usize;
-            loop {
-                let Some((key, value)) = neovm_value::hashtab::maphash_entry_at_slot(table, slot)
-                else {
-                    if slot >= neovm_value::hashtab::maphash_slot_len(table) {
-                        break;
-                    }
-                    slot += 1;
-                    continue;
-                };
-                vm.push_dynamic_vm_root(key);
-                vm.push_dynamic_vm_root(value);
-                match callee {
-                    crate::emacs_core::builtins::maphash::MaphashCallee::Generic(function) => {
-                        vm.call_function2(function, key, value)?;
-                    }
-                    #[cfg(feature = "jit")]
-                    crate::emacs_core::builtins::maphash::MaphashCallee::ByteCode(function) => {
-                        vm.call_maphash_bytecode::<true>(function, key, value)?;
-                    }
-                    #[cfg(feature = "jit")]
-                    crate::emacs_core::builtins::maphash::MaphashCallee::UnobservedByteCode(
-                        function,
-                    ) => {
-                        vm.call_maphash_bytecode::<false>(function, key, value)?;
-                    }
-                }
-                slot += 1;
-            }
-            Ok(Value::NIL)
-        })
-    }
-
-    /// Keep the VM callback's existing backtrace and signal/pop protocol,
-    /// while handing an armed bytecode leaf two rooted local argument words.
-    /// Each activation is owned by this VM's mutator and publishes no cache.
-    #[cfg(feature = "jit")]
-    #[inline]
-    #[doc(hidden)]
-    pub fn call_maphash_bytecode<const OBSERVED: bool>(
-        &mut self,
-        function: Value,
-        key: Value,
-        value: Value,
-    ) -> EvalResult {
-        let bt_count = self.ctx.specpdl.len();
-        let args = [key, value];
-        self.ctx.push_backtrace_frame(function, &args);
-        let bc_data = if OBSERVED {
-            function.get_bytecode_data()
-        } else {
-            debug_assert!(!neovm_value::tagged::collection_reads::is_active());
-            function.get_bytecode_data_unobserved()
-        }
-        .expect("a selected bytecode callback");
-        let result = self.ctx.execute_bytecode_call_2(bc_data, &args, function);
-        let result = self.ctx.dispatch_signal_result_if_needed(result);
-        self.ctx
-            .pop_bytecode_backtrace_frame_with_result(bt_count, result)
+        // This is the cold by-name facade. By-id callers retain their ID and
+        // ordinary natives use the same frozen descriptor and physical slots.
+        self.dispatch_vm_builtin_id(Self::builtin_name_id(name), args)
     }
 }
 

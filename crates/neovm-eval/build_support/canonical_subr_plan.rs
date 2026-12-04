@@ -793,7 +793,7 @@ fn parse_subr_spec_at(
     ))
 }
 
-/// Value of a `FixedMinN` variant (`Zero`..=`Six`); `N` bounds the variant
+/// Value of a `FixedMinN` variant (`Zero`..=`Eight`); `N` bounds the variant
 /// by the constructor, this maps its name to the arity it stands for.
 fn fixed_minimum_value(variant: &str) -> Option<u16> {
     Some(match variant {
@@ -804,6 +804,8 @@ fn fixed_minimum_value(variant: &str) -> Option<u16> {
         "Four" => 4,
         "Five" => 5,
         "Six" => 6,
+        "Seven" => 7,
+        "Eight" => 8,
         _ => return None,
     })
 }
@@ -1435,7 +1437,7 @@ fn literal_spec(expression: &syn::Expr, call: &str) -> Result<ParsedSpec, String
             Some((min, max))
         } else {
             let max = kind.strip_prefix("fixed")?.parse::<u16>().ok()?;
-            if max > 6 {
+            if max > 8 {
                 return None;
             }
             if max == 0 && constructor.args.len() == 2 {
@@ -2241,6 +2243,29 @@ pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
 #[cfg(test)]
 mod provider_tests {
     use super::*;
+
+    #[test]
+    fn fixed_seven_and_eight_registration_metadata_is_closed_and_literal() {
+        for (width, minimum, expected_min) in [(7, "Six", 6), (8, "Seven", 7), (8, "Eight", 8)] {
+            let declaration = format!(
+                "SubrSpec::fixed{width}(\"wide\", |ctx, a| entry(ctx, a), FixedMin{width}::{minimum})"
+            );
+            let declaration = format!("crate::emacs_core::subr::world_subr!({declaration})");
+            let spec = registration_spec(Path::new("unused"), &declaration).unwrap();
+            assert_eq!((spec.min, spec.max), (expected_min, Some(width)));
+        }
+        for declaration in [
+            "SubrSpec::fixed7(\"wide\", entry, FixedMin7::Eight)",
+            "SubrSpec::fixed8(\"wide\", entry, FixedMin7::Seven)",
+            "SubrSpec::fixed9(\"wide\", entry, FixedMin9::Eight)",
+        ] {
+            let declaration = format!("crate::emacs_core::subr::world_subr!({declaration})");
+            assert!(
+                registration_spec(Path::new("unused"), &declaration).is_err(),
+                "{declaration}"
+            );
+        }
+    }
 
     const PROVIDER_CALL: &str = "neovm_eval::emacs_core::builtins::misc_pure::identity_subr_spec()";
     const PROVIDER_FILE: &str =

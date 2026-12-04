@@ -786,33 +786,19 @@ pub(crate) fn register_global_subr_entry(sym_id: SymId, entry: SubrEntry) {
     callback::publish_native_registration();
 }
 
-/// Look up a subr entry by SymId.
-/// The builtins `Vm::dispatch_vm_builtin_unrooted` implements at VM level
-/// (they need `&mut Vm`); every other registered `Builtin` subr may be
-/// called straight off the bytecode stack. Single source for both the
-/// registration-time projection and the VM's by-id check.
-pub(crate) const VM_SPECIAL_BUILTIN_NAMES: [&str; 13] = [
-    "call-interactively",
-    "start-kbd-macro",
-    "end-kbd-macro",
-    "call-last-kbd-macro",
-    "execute-kbd-macro",
-    "garbage-collect",
-    "mapatoms",
-    "maphash",
-    "store-kbd-macro-event",
-    "cancel-kbd-macro-events",
-    "%%defvar",
-    "%%defconst",
-    "%%unimplemented-elc-bytecode",
-];
+/// VM-internal operations with exact operands rather than registered native
+/// calling conventions. Ordinary builtins, including callback drivers, use
+/// their registered function and physical width. Single source for both the
+/// registration-time exclusion and the VM's internal by-id check.
+pub(crate) const VM_SPECIAL_BUILTIN_NAMES: [&str; 3] =
+    ["%%defvar", "%%defconst", "%%unimplemented-elc-bytecode"];
 
 /// How the bytecode interpreter runs a `CallBuiltinSym` for one symbol —
 /// the analogue of GNU `exec_byte_code`'s dedicated `CASE`s for the inline
 /// opcodes (`Bpoint`, `Bcurrent_buffer`, ...), decided once at registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum InlineSubrKind {
-    /// Not a plain builtin (VM-special, Lisp-only, or unregistered).
+    /// General native signature, VM-internal operation, Lisp-only or unregistered.
     #[default]
     Generic,
     /// A fixed-arity subr of at most three arguments: the VM calls its
@@ -932,13 +918,6 @@ pub(crate) fn inline_subr(sym_id: SymId) -> InlineSubr {
             .copied()
             .unwrap_or_default()
     })
-}
-
-/// The function pointer to call straight off the stack for `sym_id`, or
-/// `None` when the symbol is not a registered plain builtin.
-#[inline]
-pub(crate) fn inline_subr_function(sym_id: SymId) -> Option<SubrFn> {
-    inline_subr(sym_id).function
 }
 
 /// The registration-time reentry answer for `sym_id`; unregistered symbols

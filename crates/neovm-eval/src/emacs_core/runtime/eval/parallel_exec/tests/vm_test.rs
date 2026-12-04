@@ -13818,3 +13818,6 @@ fn e8p2_c2_poll_region_refill_preserves_published_root_and_falsifies_omitted_roo
     run_c2_poll_edge_gc_check(PollEdge::VmRefill, true);
     run_c2_poll_edge_gc_check(PollEdge::VmRefill, false);
 }
+
+#[path = "fixed_width_owner_route_test.rs"]
+mod fixed_width_owner_route_tests;

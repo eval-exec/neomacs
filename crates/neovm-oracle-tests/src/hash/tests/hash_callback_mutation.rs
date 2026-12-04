@@ -556,7 +556,7 @@ fn oracle_hash_callback_interpreted_gc_and_gc_maybe_are_inhibited() {
 #[test]
 fn oracle_hash_callback_bytecode_hash_and_compare_suppress_explicit_gc() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    // This call-zero opcode reaches Vm::builtin_garbage_collect_shared.
+    // This call-zero opcode reaches the registered native GC entry.
     let form = r#"
 (progn
   (defvar gp-gc-result nil)

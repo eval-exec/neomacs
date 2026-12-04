@@ -1923,14 +1923,12 @@ fn subr_spec_kind(binding: Value, site_sym: SymId, nargs: usize) -> Option<SpecC
     }
 }
 
-/// The `dispatch_vm_builtin_unrooted` special names (vm.rs) — VM-internal
-/// bytecode operations that are NOT real Elisp subrs (they are handled by an
-/// explicit string switch BEFORE `funcall_general`). A CBSym site whose name is
-/// one of these must never be intrinsified: the fast shim funnels through
-/// `funcall_general`, which would resolve the name-canonical static subr
-/// entry — a DIFFERENT dispatch than the special-name arm. None of the R2 ship
-/// set collides with these (asserted by `cbsym_shipset_excludes_special_names`
-/// in the tests), but the classifier denylists them anyway for defence.
+/// Conservative CBSym specialization exclusions. The three `%%` operations
+/// have exact internal operands rather than native declarations. The other
+/// names are ordinary native entries; their generic named facade captures
+/// the function and arity and uses the shared fixed-slot dispatcher. Retain
+/// their existing specialization policy while migrating the entry ABI;
+/// widening callback/GC specialization is a separate audit.
 const CBSYM_SPECIAL_NAMES: &[&str] = &[
     "call-interactively",
     "start-kbd-macro",

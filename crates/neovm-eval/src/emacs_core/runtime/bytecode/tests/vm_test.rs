@@ -7756,14 +7756,14 @@ fn vm_inline_opcode_builtins_dispatch_directly_like_gnu() {
     }
     assert_eq!(direct, 1);
 
-    // VM-owned specials need the interpreter itself and keep the framed path.
+    // GC uses the same ordinary native entry as other primitive opcodes.
     let (result, direct) = run(
         &mut eval,
         vec![],
         vec![Op::CallBuiltinSym(intern("garbage-collect"), 0), Op::Return],
     );
     result.expect("garbage-collect");
-    assert_eq!(direct, 0, "VM specials do not take the inline path");
+    assert_eq!(direct, 1, "GC takes the ordinary native inline path");
 }
 
 /// The stack-call cache lives in the Context, not the Vm: a Bcall to a builtin
@@ -8449,3 +8449,9 @@ fn vm_signal_payload_survives_gc_in_signal_hook_function() {
         "OK (arith-error (\"xxx\" (1 . 2)))"
     );
 }
+
+#[path = "fixed_width_inline_route_test.rs"]
+mod fixed_width_inline_route_tests;
+
+#[path = "fixed_width_vm_special_test.rs"]
+mod fixed_width_vm_special_tests;

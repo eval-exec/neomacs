@@ -6745,14 +6745,14 @@ pub fn builtin_mapatoms(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     for arg in &args {
         eval.push_specpdl_root(*arg);
     }
-    let (func, symbols) = collect_mapatoms_symbols(eval, args)?;
-    eval.push_specpdl_root(func);
-    // The snapshot contains only immediate `SymId` values. Symbols live in
-    // the process-global append-only registry, so they cannot be reclaimed by
-    // a callback-triggered GC and do not belong in the managed-object root
-    // stack. Rooting every symbol made one Doom startup permanently retain a
-    // multi-megabyte root-vector capacity after `mapatoms` returned.
     let result = (|| -> EvalResult {
+        // Validation can signal before the first callback. Keep it inside
+        // the cleanup boundary even when the native call has no trace frame.
+        let (func, symbols) = collect_mapatoms_symbols(eval, args)?;
+        eval.push_specpdl_root(func);
+        // The snapshot contains only immediate `SymId` values. Symbols live in
+        // the process-global append-only registry, so they cannot be reclaimed
+        // by callback-triggered GC and need no managed-object root slots.
         for sym in symbols {
             eval.apply1(func, sym)?;
         }
