@@ -263,12 +263,16 @@ fn positioned_coding_definition_resolves_nested_symbol_inputs() {
         info.properties.get(&intern(":issue-554-property")),
         Some(&Value::fixnum(7))
     );
+    let names = ctx
+        .coding_systems()
+        .definition_publication_names(name.as_symbol_id(SymbolMode::Positioned).unwrap())
+        .expect("completed positioned definition");
     // SAFETY: registration is complete; this noncalling recorder only writes
     // coding metadata values/properties, preserving canonical dispatch state.
     unsafe {
         ctx.obarray_view_mut().with_legacy_value_write(|obarray| {
             let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, None);
-            record_lisp_define_coding_system_internal(&mut vars, &args, SymbolMode::Positioned);
+            record_lisp_coding_system_names(&mut vars, &names);
         });
     }
     let names = ctx
@@ -441,13 +445,26 @@ fn coding_system_subsidiaries_are_obarray_members() {
         Value::NIL,
         Value::NIL,
     );
+    assert_eq!(
+        builtin_define_coding_system_internal(
+            ctx.coding_systems_mut(),
+            args.clone(),
+            SymbolMode::Bare,
+        )
+        .expect("register actual subsidiary fixture"),
+        Value::NIL,
+    );
+    let names = ctx
+        .coding_systems()
+        .definition_publication_names(args[0].as_symbol_id(SymbolMode::Bare).unwrap())
+        .expect("completed subsidiary definition");
     // SAFETY: registration is complete; this noncalling recorder writes
     // coding metadata values/properties and obarray membership, preserving
     // canonical dispatch state.
     unsafe {
         ctx.obarray_view_mut().with_legacy_value_write(|obarray| {
             let mut vars = crate::emacs_core::eval::VariableStore::new(obarray, None);
-            record_lisp_define_coding_system_internal(&mut vars, &args, SymbolMode::Bare);
+            record_lisp_coding_system_names(&mut vars, &names);
         });
     }
     let variable_names = list_to_vec(

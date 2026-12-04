@@ -4156,11 +4156,7 @@ fn quote_value(value: Value) -> Value {
     Value::list(vec![Value::symbol("quote"), value])
 }
 
-/// Encode or decode `args[0]` through a coding system whose conversion is
-/// implemented by an elisp `:pre-write-conversion` / `:post-read-conversion`
-/// hook (e.g. `vietnamese-viqr`).  Mirrors GNU: encoding runs the pre-write
-/// hook first and then encodes the transformed text with the base
-/// `:coding-type`; decoding decodes with the base `:coding-type` first and then/// Standard UTF-8 encoding of a Lisp string (GNU `CHAR_STRING` per character):
+/// Standard UTF-8 encoding of a Lisp string (GNU `CHAR_STRING` per character):
 /// eight-bit characters become their single raw byte, everything else its
 /// plain UTF-8 bytes. This is what raw-text/no-conversion and the UTF-8 codec
 /// emit for the character payload.

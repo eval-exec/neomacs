@@ -6,6 +6,7 @@ mod basic;
 mod ctext_extensions;
 mod decode_multibyte;
 mod default_char;
+mod definition_publication;
 mod detection_state;
 mod eol_decode_matrix;
 mod find_coding_systems;
@@ -26,3 +27,5 @@ mod utf8_test_availability_semantics;
 #[cfg(test)]
 #[path = "tests/prepared_mule.rs"]
 mod prepared_mule;
+
+mod detection_identity;

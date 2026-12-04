@@ -1,8 +1,5 @@
 use super::*;
 
-#[path = "catalog_a_fixture.rs"]
-mod frozen_catalog_a;
-
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 use neovm_value::intern::{intern, resolve_sym};
@@ -50,79 +47,96 @@ fn builtin_coding_catalog_ignores_canonical_symbol_identity_changes() {
             .all(|target| descriptors.systems.contains_key(target.as_ref()))
     );
     let catalog = BuiltinCodingCatalog::from_bootstrap(&detached);
-    let declared: FxHashSet<&str> = descriptors
-        .systems
-        .keys()
-        .chain(descriptors.aliases.keys())
-        .map(|name| name.as_ref())
-        .collect();
-    assert_eq!(
-        declared,
-        frozen_catalog_a::DECLARED
-            .iter()
-            .copied()
-            .collect::<FxHashSet<_>>()
-    );
-    let candidates = frozen_catalog_a::recorded_candidates();
-    assert_eq!(candidates.len(), 7560);
-    for candidate in candidates {
+    let manager = mgr();
+    for candidate in builtin_coding_catalog_candidates(&manager, &catalog) {
         assert_eq!(
             catalog.contains(&candidate),
-            frozen_catalog_a::expected(&candidate),
-            "frozen-A membership despite changed IDs for {candidate:?}",
+            manager.is_known_or_derived(&candidate),
+            "live default membership despite changed IDs for {candidate:?}",
         );
     }
     assert!(catalog.contains("cp65001-mac"));
 }
 
-#[test]
-fn builtin_coding_catalog_matches_frozen_a_language_for_names_and_near_misses() {
-    assert_eq!(frozen_catalog_a::DECLARED.len(), 99);
-    assert_eq!(frozen_catalog_a::ACCEPTED.len(), 175);
-    let mut candidates = frozen_catalog_a::recorded_candidates();
-    assert_eq!(candidates.len(), 7560);
-    // Preserve the previous test's entire candidate recipe, now seeded by A's
-    // captured declarations instead of B's intentionally broader registry.
-    for &name in frozen_catalog_a::DECLARED {
-        candidates.insert(name.to_owned());
-        candidates.insert(name.to_ascii_uppercase());
-        candidates.insert(format!(" {name}"));
-        candidates.insert(format!("{name} "));
-        candidates.insert(format!("{name}-unknown"));
-        for first in [EolType::Unix, EolType::Dos, EolType::Mac] {
-            let derived = format!("{name}{}", first.suffix());
-            candidates.insert(derived.clone());
-            for second in [EolType::Unix, EolType::Dos, EolType::Mac] {
-                candidates.insert(format!("{derived}{}", second.suffix()));
-            }
-        }
-    }
+/// Generate the full two-suffix/case/whitespace near-miss universe from live
+/// defaults. Include catalog keys so an unintended extra catalog entry cannot
+/// escape the independent manager comparison.
+fn builtin_coding_catalog_candidates(
+    manager: &CodingSystemManager,
+    catalog: &BuiltinCodingCatalog,
+) -> std::collections::BTreeSet<String> {
+    let mut seeds: std::collections::BTreeSet<String> = manager
+        .lisp_visible_names()
+        .into_iter()
+        .map(str::to_owned)
+        .chain(catalog.names.iter().map(|name| name.to_string()))
+        .collect();
     for name in [
         "",
         "nil",
+        "binary",
+        "no-conversion",
         "NIL",
+        "Binary",
+        "nil-dos",
         "nil-unix",
-        "binary-unix",
-        "emacs-internal-dos",
-        "utf-8-unix-dos",
+        "nil-mac",
+        "utf-8--dos",
+        "unknown-coding",
         "utf-8\0",
+        "utf-8\"",
+        "utf-8\\",
+        "é",
+        "utf-8-é",
         "no-conversion-multibyte",
         "perfboard-catalog-local-utf8",
     ] {
-        candidates.insert(name.to_owned());
+        seeds.insert(name.to_owned());
     }
-    assert_eq!(
-        candidates.len(),
-        7661,
-        "captured plus original near-miss universe"
-    );
-    for name in candidates {
+    let mut candidates = std::collections::BTreeSet::new();
+    for seed in seeds {
+        candidates.insert(seed.clone());
+        candidates.insert(format!("{seed}-unknown"));
+        for first in ["-unix", "-dos", "-mac"] {
+            let once = format!("{seed}{first}");
+            candidates.insert(once.clone());
+            for second in ["-unix", "-dos", "-mac"] {
+                candidates.insert(format!("{once}{second}"));
+            }
+        }
+    }
+    for candidate in candidates.iter().cloned().collect::<Vec<_>>() {
+        candidates.insert(candidate.to_ascii_uppercase());
+        candidates.insert(format!(" {candidate}"));
+        candidates.insert(format!("{candidate} "));
+        candidates.insert(format!("\t{candidate}"));
+        candidates.insert(format!("{candidate}\n"));
+    }
+    candidates
+}
+
+#[test]
+fn builtin_coding_catalog_matches_default_resolver_for_names_and_near_misses() {
+    let manager = mgr();
+    let catalog = BuiltinCodingCatalog::from_default_manager();
+    for name in builtin_coding_catalog_candidates(&manager, &catalog) {
         assert_eq!(
             is_builtin_coding_system(&name),
-            frozen_catalog_a::expected(&name),
-            "frozen-A catalog membership for {name:?}",
+            manager.is_known_or_derived(&name),
+            "live default catalog membership for {name:?}",
         );
     }
+    // Undecided native UTF-16 specs publish their actual fixed-EOL children,
+    // including alias subsidiaries. The default catalog follows that surface.
+    for name in [
+        "utf-16-dos",
+        "utf-16be-with-signature-unix",
+        "utf-16-le-mac",
+    ] {
+        assert!(manager.is_known_or_derived(name));
+        assert!(is_builtin_coding_system(name));
+    }
+    assert!(!is_builtin_coding_system("utf-16-dos-mac"));
 }
 
 #[test]
@@ -501,24 +515,25 @@ fn canonical_name_for_detected_eol_preserves_fixed_alias_like_gnu() {
     let m = mgr();
 
     assert_eq!(
-        m.canonical_name_for_detected_eol("cn-gb-2312", "-dos")
-            .as_deref(),
+        m.canonical_name_for_detected_eol(intern("cn-gb-2312"), FixedEol::Dos)
+            .map(resolve_sym),
         Some("chinese-iso-8bit-dos")
     );
     assert_eq!(
-        m.canonical_name_for_detected_eol("big5", "-mac").as_deref(),
+        m.canonical_name_for_detected_eol(intern("big5"), FixedEol::Mac)
+            .map(resolve_sym),
         Some("chinese-big5-mac")
     );
     assert_eq!(
-        m.canonical_name_for_detected_eol("no-conversion", "-dos")
-            .as_deref(),
+        m.canonical_name_for_detected_eol(intern("no-conversion"), FixedEol::Dos)
+            .map(resolve_sym),
         Some("no-conversion")
     );
     // GNU preserves an explicitly selected fixed-EOL alias; detection only
     // substitutes a subsidiary when the selected EOL field is a vector.
     assert_eq!(
-        m.canonical_name_for_detected_eol("cn-gb-2312-unix", "-dos")
-            .as_deref(),
+        m.canonical_name_for_detected_eol(intern("cn-gb-2312-unix"), FixedEol::Dos)
+            .map(resolve_sym),
         Some("cn-gb-2312-unix")
     );
 }

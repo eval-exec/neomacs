@@ -82,7 +82,7 @@ static_assertions::assert_impl_all!(BuiltinCodingDescriptors: Send, Sync);
 
 impl BuiltinCodingDescriptors {
     fn from_bootstrap(manager: &bootstrap::BootstrapDefinitions) -> Self {
-        Self {
+        let mut descriptors = Self {
             systems: manager
                 .systems
                 .iter()
@@ -102,6 +102,41 @@ impl BuiltinCodingDescriptors {
                     )
                 })
                 .collect(),
+        };
+        descriptors.add_native_subsidiaries();
+        descriptors
+    }
+
+    /// Mirror the native constructor's default binding surface using only
+    /// owned names. Runtime definitions and identity remain World-local.
+    fn add_native_subsidiaries(&mut self) {
+        let undecided: Vec<_> = self
+            .systems
+            .iter()
+            .filter(|(_, eol)| **eol == EolType::Undecided)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in undecided {
+            for eol in [EolType::Unix, EolType::Dos, EolType::Mac] {
+                let child = format!("{name}{}", eol.suffix());
+                self.systems.entry(child.into_boxed_str()).or_insert(eol);
+            }
+        }
+        let aliases: Vec<_> = self
+            .aliases
+            .iter()
+            .map(|(alias, target)| (alias.clone(), target.clone()))
+            .collect();
+        for (alias, target) in aliases {
+            if self.systems.get(target.as_ref()) != Some(&EolType::Undecided) {
+                continue;
+            }
+            for eol in [EolType::Unix, EolType::Dos, EolType::Mac] {
+                self.aliases.insert(
+                    format!("{alias}{}", eol.suffix()).into_boxed_str(),
+                    format!("{target}{}", eol.suffix()).into_boxed_str(),
+                );
+            }
         }
     }
 
@@ -1894,6 +1929,21 @@ impl CodingSystemManager {
         }
     }
 
+    /// Exact names published by the completed definition, in GNU's cons order.
+    /// The World caller reads this immediately after registration, without a
+    /// callback or park between mutation and query. Missing bindings are an
+    /// invariant failure for that caller, rather than an empty publication.
+    #[doc(hidden)]
+    pub fn definition_publication_names(&self, name: SymId) -> Option<Vec<SymId>> {
+        let spec = self.registry.spec(self.registry.binding(name)?)?;
+        let mut names = match spec.eol {
+            RegisteredEol::Fixed(_) => Vec::with_capacity(1),
+            RegisteredEol::Subsidiaries(children) => Vec::from(children),
+        };
+        names.push(name);
+        Some(names)
+    }
+
     /// Base-name metadata only. The returned public name can now be bound to
     /// a different spec: never resolve it again to select a conversion.
     /// Runtime selection uses the original exact symbol or bound_name below.
@@ -2023,37 +2073,24 @@ impl CodingSystemManager {
             || self.big5_coding == Some(symbol)
     }
 
-    /// Return the canonical coding system with EOL detected from file bytes.
+    /// Select the detected EOL from the actual spec's subsidiary vector.
     pub(crate) fn canonical_name_for_detected_eol(
         &self,
-        name: &str,
-        eol_suffix: &str,
-    ) -> Option<String> {
-        let normalized = normalize_coding_name_for_lookup(name);
-        if EolType::from_suffix(normalized).is_some() {
-            return resolve_runtime_name(self, normalized);
-        }
-
-        // A coding system whose eol_type is already a concrete value (e.g. the
-        // bare `unix`/`dos`/`mac` EOL codings, or `coding-system-for-read 'unix`)
-        // must NOT have its EOL overridden by detection: GNU only rewrites the
-        // EOL when eol_type is a vector (undecided). Otherwise reading a CRLF
-        // file with an explicit `unix` coding would wrongly strip the CR.
-        if let Some(info) = self.get(normalized)
-            && info.eol_type.specified_index().is_some()
-        {
-            return canonical_runtime_name(self, normalized);
-        }
-
-        let eol = match eol_suffix {
-            "-unix" => 0,
-            "-dos" => 1,
-            "-mac" => 2,
-            _ => return canonical_runtime_name(self, normalized),
-        };
-        let canonical_base = self.bound_name(normalized)?;
-        derive_coding_for_eol(resolve_sym(canonical_base), eol)
-            .or_else(|| canonical_runtime_name(self, normalized))
+        symbol: SymId,
+        eol: FixedEol,
+    ) -> Option<SymId> {
+        let spec = self.registry.spec(self.registry.binding(symbol)?)?;
+        Some(match spec.eol {
+            RegisteredEol::Fixed(_) => symbol,
+            RegisteredEol::Subsidiaries(names) => {
+                let index = match eol {
+                    FixedEol::Unix => 0,
+                    FixedEol::Dos => 1,
+                    FixedEol::Mac => 2,
+                };
+                names[index]
+            }
+        })
     }
 
     pub fn add_alias(&mut self, alias: &str, target: &str) {
@@ -2484,30 +2521,14 @@ fn coding_name_value(name: &str) -> Value {
     Value::from_sym_id(intern(name))
 }
 
-/// Mirror GNU `define-coding-system-internal`'s updates to
-/// `Vcoding_system_list` and `Vcoding_system_alist` in `src/coding.c`.
-/// When EOL is unspecified, GNU records the three subsidiary systems first
-/// and then the base coding system, all by consing onto the front.
+/// Publish exact registered names on `coding-system-list` and
+/// `coding-system-alist`. Definitions and aliases supply their stored
+/// subsidiary identities first, then the original definition/alias symbol.
 #[doc(hidden)]
-pub fn record_lisp_define_coding_system_internal<S: TextVariableStore>(
-    vars: &mut S,
-    args: &[Value],
-    mode: SymbolMode,
-) {
-    if args.len() < 13 {
-        return;
+pub fn record_lisp_coding_system_names<S: TextVariableStore>(vars: &mut S, names: &[SymId]) {
+    for &name in names {
+        record_coding_system_name(vars, name);
     }
-    let Some(name_id) = args[0].as_symbol_id(mode) else {
-        return;
-    };
-    let name = resolve_sym(name_id);
-    let eol_unspecified = args[12].is_nil();
-    if eol_unspecified && EolType::from_suffix(name).is_none() {
-        for suffix in ["-unix", "-dos", "-mac"] {
-            record_coding_system_name(vars, intern(&format!("{name}{suffix}")));
-        }
-    }
-    record_coding_system_name(vars, name_id);
 }
 
 /// Mirror GNU `define-coding-system-alias`: append alias metadata in the
@@ -2537,9 +2558,7 @@ pub fn record_lisp_define_coding_system_alias_with_subsidiaries<S: TextVariableS
     vars: &mut S,
     names: &[SymId],
 ) {
-    for name in names {
-        record_coding_system_name(vars, *name);
-    }
+    record_lisp_coding_system_names(vars, names);
 }
 
 impl neovm_value::gc_trace::GcTrace for CodingSystemManager {
@@ -5102,8 +5121,9 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
         }
     }
 
-    // arg[12]: eol-type (symbol: unix/dos/mac, nil, or vector for auto-detect)
-    let eol_type = if args[12].is_nil() || args[12].as_vector_data().is_some() {
+    // GNU coding.c:11452-11458 accepts only nil or unix/dos/mac.
+    // Subsidiary vectors are output metadata, never valid definition input.
+    let eol_type = if args[12].is_nil() {
         EolType::Undecided
     } else {
         EolType::from_specified_symbol_value(&args[12], mode)
@@ -6649,28 +6669,17 @@ fn apply_detected_eol(
     bytes: &[u8],
     highest: bool,
 ) -> Value {
-    let eol_suffix = match detect_eol_seen(bytes) {
-        DetectedEol::Lf => Some("-unix"),
-        DetectedEol::Crlf => Some("-dos"),
-        DetectedEol::Cr => Some("-mac"),
-        DetectedEol::None => None,
+    let eol = match detect_eol_seen(bytes) {
+        DetectedEol::Lf => FixedEol::Unix,
+        DetectedEol::Crlf => FixedEol::Dos,
+        DetectedEol::Cr => FixedEol::Mac,
+        DetectedEol::None => return detected,
     };
-    let Some(eol_suffix) = eol_suffix else {
-        return detected;
-    };
-    let rewrite = |sym: Value| -> Value {
-        let Some(name) = sym.as_bare_symbol_name() else {
-            return sym;
-        };
-        // A coding system that already names a concrete EOL is left untouched
-        // (GNU rewrites only when `VECTORP (eol_type)`).
-        if EolType::from_suffix(name).is_some() {
-            return sym;
-        }
-        match mgr.canonical_name_for_detected_eol(name, eol_suffix) {
-            Some(resolved) => coding_name_value(&resolved),
-            None => sym,
-        }
+    let rewrite = |value: Value| -> Value {
+        value
+            .as_bare_symbol_id()
+            .and_then(|symbol| mgr.canonical_name_for_detected_eol(symbol, eol))
+            .map_or(value, Value::from_sym_id)
     };
     if highest {
         return rewrite(detected);
