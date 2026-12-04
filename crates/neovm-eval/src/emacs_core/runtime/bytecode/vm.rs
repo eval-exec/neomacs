@@ -3026,7 +3026,13 @@ impl<'a> Vm<'a> {
         let sole_owner = ctx.obarray.sole_owner_registration().into_vm();
         #[cfg(feature = "jit")]
         let tier_policy = if ctx.legacy_jit_withdrawn() {
-            BytecodeTierPolicy::InterpreterOnly
+            if ctx.cached_nmjit_era.is_some()
+                && super::super::eval::parallel_entry::owner_local::nmjit_enabled()
+            {
+                knobs.tier_policy
+            } else {
+                BytecodeTierPolicy::InterpreterOnly
+            }
         } else {
             knobs.tier_policy
         };
@@ -5211,9 +5217,20 @@ impl<'a> Vm<'a> {
         #[cfg(feature = "jit")]
         if self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
             || self.bcall_tier_skipped
-            || self.ctx.legacy_jit_withdrawn()
         {
             return BytecodeStackCallDispatch::Interpret;
+        }
+        #[cfg(feature = "jit")]
+        if self.ctx.legacy_jit_withdrawn() {
+            if self.ctx.cached_nmjit_era.is_none() {
+                return BytecodeStackCallDispatch::Interpret;
+            }
+            // Open-era `nmjit` dispatch on Bcall (`Slice 3.2b`):
+            // `dispatch_bytecode_call_from_stack` routes strictly to `nmjit`
+            // (never legacy JIT) when `legacy_jit_withdrawn()` is true.
+            return self
+                .ctx
+                .dispatch_bytecode_call_from_stack(func, args_start, nargs, callee);
         }
 
         self.ctx
@@ -11222,7 +11239,12 @@ impl<'a> Vm<'a> {
         let ResolvedStackCallTarget::ByteCode { callee } = target else {
             return target;
         };
-        if !self.uses_interpreter_only_tier() {
+        let interpreter_only = self.uses_interpreter_only_tier();
+        #[cfg(feature = "jit")]
+        let open_era_nmjit = !interpreter_only && self.ctx.cached_nmjit_era.is_some();
+        #[cfg(not(feature = "jit"))]
+        let open_era_nmjit = false;
+        if !interpreter_only && !open_era_nmjit {
             return target;
         }
         // Peek without passing the observed `get_bytecode_data` chokepoint (or
@@ -11236,9 +11258,28 @@ impl<'a> Vm<'a> {
         if !self.can_enter_interpreter_frame_iteratively(code, nargs) {
             return target;
         }
+        // In an open era (`S4`), non-`nmjit` callees memoize `INELIGIBLE` on
+        // their own `LazyGnuCode` cell (same cache line as `iterative_admission`),
+        // so polymorphic misses never re-probe the registry or bump heat;
+        // eligible candidates fall into the cold `probe_nmjit_bcall_tier` helper
+        // and stay uncached in `recent_interpreter_call`.
+        let mut cacheable = true;
+        #[cfg(feature = "jit")]
+        if open_era_nmjit && !code.is_nmjit_ssa_ineligible_fast() {
+            use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+            match self.ctx.probe_nmjit_bcall_tier(code) {
+                NmjitBcallProbe::Ineligible => {}
+                NmjitBcallProbe::Warming => {
+                    cacheable = false;
+                }
+                NmjitBcallProbe::DispatchNmjit => {
+                    return target;
+                }
+            }
+        }
 
         let call = PreparedInterpreterCall::new(callee, code);
-        if !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
+        if cacheable && !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
             self.recent_interpreter_call
                 .replace(func_val, nargs, function_epoch, call);
         }
@@ -11252,7 +11293,7 @@ impl<'a> Vm<'a> {
         {
             self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
                 || self.bcall_cache_forced
-                || self.ctx.legacy_jit_withdrawn()
+                || (self.ctx.cached_nmjit_era.is_none() && self.ctx.legacy_jit_withdrawn())
         }
         #[cfg(not(feature = "jit"))]
         {

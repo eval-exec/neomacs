@@ -45,6 +45,7 @@ use super::loop_compiler::{
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, MAX_DEOPT_SPILL_WORDS,
     NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases, itu_invalidation_seq,
+    nmjit_alloc_float, nmjit_aset_vector,
 };
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -85,6 +86,14 @@ pub(crate) struct SsaCompileOptions {
     /// When `None`, `compile_opt_ssa` captures the current sequence at compile
     /// time so invalidations between compile and a later call are caught too.
     pub(crate) compile_itu_seq: Option<u64>,
+    /// True when `float_lift` inlined one or more `'sqrt` calls into native
+    /// `f64::sqrt` instructions. The runtime caller (`run_nmjit_dispatch_on_main`)
+    /// verifies `sqrt` is still bound to the primitive subr (with no overrides,
+    /// `debug-on-next-call`, or `max-lisp-eval-depth` overflow) before entry AND
+    /// after every `on_poll` safepoint (catching cross-thread `fset 'sqrt` across
+    /// `green_yield`). Also forces `needs_world_heap = true` so parallel owners
+    /// (which cannot read `obarray` outside a ticket) deopt cleanly at pc=0.
+    pub(crate) inlines_sqrt: bool,
 }
 
 impl SsaCompileOptions {
@@ -93,8 +102,33 @@ impl SsaCompileOptions {
             source_constants_len,
             emit_polls: true,
             compile_itu_seq: None,
+            inlines_sqrt: false,
         }
     }
+
+    pub(crate) const fn with_inlines_sqrt(mut self, inlines_sqrt: bool) -> Self {
+        self.inlines_sqrt = inlines_sqrt;
+        self
+    }
+}
+
+/// Find every `Opcode::Opaque(Op::Call(1))` in `func` whose callee operand
+/// resolves to a source constant equal to symbol `'sqrt`.
+fn collect_sqrt_call_pcs(func: &ir::Func, constants: &[Value]) -> HashSet<u32> {
+    let sqrt_sym = Value::symbol("sqrt");
+    let mut pcs = HashSet::new();
+    for inst in &func.insts {
+        if matches!(inst.op, ir::Opcode::Opaque(Op::Call(1)))
+            && inst.args.len() == 2
+            && let Some(callee_val) = func.resolve(inst.args[0])
+            && let ir::ValueDef::Inst(def_id) = func.values[callee_val.index()].def
+            && let ir::Opcode::Const(cidx) = func.insts[def_id.index()].op
+            && constants.get(cidx as usize).copied() == Some(sqrt_sym)
+        {
+            pcs.insert(inst.pc);
+        }
+    }
+    pcs
 }
 
 /// GC-independent SSA build snapshot captured from a [`ByteCodeFunction`]
@@ -111,6 +145,7 @@ impl SsaCompileOptions {
 pub(crate) struct SsaBuildSnapshot {
     func: ir::Func,
     feedback: Vec<crate::emacs_core::jit::NumericFeedback>,
+    sqrt_sites: HashSet<u32>,
     source_constants_len: usize,
     pub(crate) compile_itu_seq: u64,
     pub(crate) dynamic_prefix: usize,
@@ -170,9 +205,11 @@ impl SsaBuildSnapshot {
             osr: None,
         })
         .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
+        let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
         Ok(Self {
             func,
             feedback: feedback.to_vec(),
+            sqrt_sites,
             source_constants_len: constants.len(),
             compile_itu_seq,
             dynamic_prefix,
@@ -183,14 +220,18 @@ impl SsaBuildSnapshot {
     /// Lisp heap object or holding `RunAccess`.
     pub(crate) fn compile(mut self) -> Result<CompiledLoopCode, ParallelCompileError> {
         let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
+        let float_stats = passes::float_lift::run(&mut self.func, &self.feedback, &self.sqrt_sites);
+        let used_sqrt = float_stats.as_ref().is_ok_and(|s| s.lifted_sqrt > 0);
         let _ = passes::fold::run(&mut self.func);
         let _ = passes::bools::run(&mut self.func);
         let _ = passes::gvn::run(&mut self.func);
         let _ = passes::range::run(&mut self.func);
         let _ = passes::licm::run(&mut self.func);
         let _ = passes::reps::run(&mut self.func);
+        let _ = passes::float_lift::unbox_floats(&mut self.func);
 
-        let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len);
+        let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len)
+            .with_inlines_sqrt(used_sqrt);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
         compile_opt_ssa(&self.func, opts)
     }
@@ -199,9 +240,9 @@ impl SsaBuildSnapshot {
 /// Build an optimized pointer-free [`ir::Func`] from a [`ByteCodeFunction`] and
 /// compile it to an `nmjit` [`CompiledLoopCode`].
 ///
-/// Runs `Cfg::analyze` -> `opt::build::build` -> `reps_lift` (when `feedback`
-/// is supplied or defaults empty) -> `fold` -> `bools` -> `gvn` -> `range` ->
-/// `licm` -> `reps` -> [`compile_opt_ssa`].
+/// Runs `Cfg::analyze` -> `opt::build::build` -> `reps_lift` -> `float_lift` ->
+/// `fold` -> `bools` -> `gvn` -> `range` -> `licm` -> `reps` ->
+/// `float_lift::unbox_floats` -> [`compile_opt_ssa`].
 #[cfg(test)]
 pub(crate) fn compile_bytecode_ssa(
     bc: &ByteCodeFunction,
@@ -234,7 +275,12 @@ pub(crate) fn compile_opt_ssa(
         ));
     }
 
-    let min_constants_len = validate_ssa_func(func, options.source_constants_len)?;
+    let (min_constants_len, mut needs_world_heap) =
+        validate_ssa_func(func, options.source_constants_len)?;
+    // If `sqrt` was inlined, require Main's `world_heap != null` (parallel
+    // owners cannot validate `'sqrt`'s obarray cell outside a ticket and
+    // safely deopt at pc=0 before any side effects).
+    needs_world_heap |= options.inlines_sqrt;
     let poll_roots = compute_poll_roots(func);
     let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
     let has_itu_guard = func
@@ -268,6 +314,10 @@ pub(crate) fn compile_opt_ssa(
 
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
     jit_builder.symbol("nmjit_poll_trampoline", tramp.addr() as *const u8);
+    if needs_world_heap {
+        jit_builder.symbol("nmjit_alloc_float", nmjit_alloc_float as *const u8);
+        jit_builder.symbol("nmjit_aset_vector", nmjit_aset_vector as *const u8);
+    }
     let mut memory = LoopExecutableMemory {
         module: ManuallyDrop::new(JITModule::new(jit_builder)),
     };
@@ -283,6 +333,29 @@ pub(crate) fn compile_opt_ssa(
         .declare_function("nmjit_poll_trampoline", Linkage::Import, &poll_sig)
         .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
 
+    let (alloc_float_id, aset_vector_id) = if needs_world_heap {
+        let mut af_sig = Signature::new(c_conv);
+        af_sig.params.push(AbiParam::new(types::I64));
+        af_sig.params.push(AbiParam::new(types::F64));
+        af_sig.returns.push(AbiParam::new(types::I64));
+        let af_id = module
+            .declare_function("nmjit_alloc_float", Linkage::Import, &af_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+        let mut av_sig = Signature::new(c_conv);
+        av_sig.params.push(AbiParam::new(types::I64));
+        av_sig.params.push(AbiParam::new(types::I64));
+        av_sig.params.push(AbiParam::new(types::I64));
+        av_sig.params.push(AbiParam::new(types::I64));
+        av_sig.returns.push(AbiParam::new(types::I32));
+        let av_id = module
+            .declare_function("nmjit_aset_vector", Linkage::Import, &av_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        (Some(af_id), Some(av_id))
+    } else {
+        (None, None)
+    };
+
     let mut sig = Signature::new(c_conv);
     sig.params.push(AbiParam::new(types::I64));
     sig.params.push(AbiParam::new(types::I64));
@@ -296,6 +369,10 @@ pub(crate) fn compile_opt_ssa(
     let mut context = module.make_context();
     context.func.signature = sig;
     let poll_ref = module.declare_func_in_func(poll_id, &mut context.func);
+    let alloc_float_ref =
+        alloc_float_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let aset_vector_ref =
+        aset_vector_id.map(|id| module.declare_func_in_func(id, &mut context.func));
 
     let target_config = module.target_config();
     let mut deopt_descs = Vec::new();
@@ -307,6 +384,9 @@ pub(crate) fn compile_opt_ssa(
             func,
             options,
             poll_ref,
+            alloc_float_ref,
+            aset_vector_ref,
+            needs_world_heap,
             &poll_roots,
             max_poll_roots,
             compile_itu_seq,
@@ -376,6 +456,7 @@ pub(crate) fn compile_opt_ssa(
         min_constants_len,
         false,
         true,
+        options.inlines_sqrt,
         safepoints,
         deopt_descs,
         Vec::new(),
@@ -401,7 +482,7 @@ fn clif_type_for_rep(rep: ir::Rep) -> Result<types::Type, ParallelCompileError> 
 fn validate_ssa_func(
     func: &ir::Func,
     source_constants_len: usize,
-) -> Result<usize, ParallelCompileError> {
+) -> Result<(usize, bool), ParallelCompileError> {
     for val in &func.values {
         if !matches!(val.def, ir::ValueDef::Alias(_)) {
             clif_type_for_rep(val.rep)?;
@@ -410,7 +491,7 @@ fn validate_ssa_func(
     for frame in &func.frames {
         if frame.handlers != 0 || frame.binds != 0 {
             return Err(ParallelCompileError::Define(
-                "frames with active handlers or dynamic binds are not supported in Slice 3.2a"
+                "frames with active handlers or dynamic binds are not supported in Slice 3.2b"
                     .into(),
             ));
         }
@@ -423,6 +504,7 @@ fn validate_ssa_func(
     }
 
     let mut min_constants_len = 0usize;
+    let mut needs_world_heap = false;
     let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
 
     for (b_idx, block) in func.blocks.iter().enumerate() {
@@ -439,7 +521,7 @@ fn validate_ssa_func(
             | ir::Term::Deopt(_) => {}
             ir::Term::Switch { .. } => {
                 return Err(ParallelCompileError::Define(
-                    "Term::Switch is not supported in Slice 3.2a".into(),
+                    "Term::Switch is not supported in Slice 3.2b".into(),
                 ));
             }
         }
@@ -464,6 +546,8 @@ fn validate_ssa_func(
                     | ir::Opcode::CheckBounds
                     | ir::Opcode::CheckEq(_)
                     | ir::Opcode::CheckNoOverflow
+                    | ir::Opcode::UnboxF64
+                    | ir::Opcode::StoreVecElem
                     | ir::Opcode::ItuGuard(_)
                     | ir::Opcode::Poll
                     | ir::Opcode::Opaque(_)
@@ -478,15 +562,18 @@ fn validate_ssa_func(
             match &inst.op {
                 ir::Opcode::AllocFloat => {
                     // Terminal `AllocFloat` immediately feeding `Term::Return` is
-                    // fused into `NmjitLoopExit::ReturnedF64` (zero native alloc).
+                    // fused into `NmjitLoopExit::ReturnedF64` (zero native alloc);
+                    // non-terminal `AllocFloat` uses `nmjit_alloc_float` under Main's
+                    // `world_heap` prologue guard.
                     let is_terminal_return = Some(inst_id) == last_inst
                         && inst.result.is_some()
                         && inst.result.map(|v| func.resolve(v).unwrap_or(v)) == terminal_return_val;
                     if !is_terminal_return {
-                        return Err(ParallelCompileError::Define(
-                            "non-terminal AllocFloat requires Slice 3.2b heap alloc".into(),
-                        ));
+                        needs_world_heap = true;
                     }
+                }
+                ir::Opcode::StoreVecElem => {
+                    needs_world_heap = true;
                 }
                 ir::Opcode::Const(idx) => {
                     let i = *idx as usize;
@@ -571,19 +658,22 @@ fn validate_ssa_func(
                 ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => {
                     if !opaque_op_supported(op, array_offsets_ok) {
                         return Err(ParallelCompileError::Define(format!(
-                            "unsupported opaque op {op:?} in Slice 3.2a"
+                            "unsupported opaque op {op:?} in Slice 3.2b"
                         )));
+                    }
+                    if matches!(op, Op::Aset) {
+                        needs_world_heap = true;
                     }
                 }
                 other => {
                     return Err(ParallelCompileError::Define(format!(
-                        "unsupported SSA opcode {other:?} in Slice 3.2a"
+                        "unsupported SSA opcode {other:?} in Slice 3.2b"
                     )));
                 }
             }
         }
     }
-    Ok(min_constants_len)
+    Ok((min_constants_len, needs_world_heap))
 }
 
 fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
@@ -615,7 +705,8 @@ fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
         | Op::Leq
         | Op::Geq
         | Op::Max
-        | Op::Min => true,
+        | Op::Min
+        | Op::Aset => true,
         Op::Aref => array_offsets_ok,
         _ => false,
     }
@@ -674,6 +765,9 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
                 set.insert(rv);
                 if let Some(orig) = orig_float_source(func, rv) {
                     set.insert(orig);
+                }
+                if let Some(&orig_phi) = func.raw_f64_orig_tagged.get(&rv) {
+                    set.insert(resolve(orig_phi));
                 }
             }
             frame = f.parent;
@@ -771,6 +865,9 @@ struct SsaLowerer<'a, 'b> {
     func: &'a ir::Func,
     options: SsaCompileOptions,
     poll_ref: cranelift_codegen::ir::FuncRef,
+    alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
+    aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+    needs_world_heap: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
     /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
     /// = live heap roots across `Opcode::Poll`.
@@ -799,6 +896,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         func: &'a ir::Func,
         options: SsaCompileOptions,
         poll_ref: cranelift_codegen::ir::FuncRef,
+        alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
+        aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+        needs_world_heap: bool,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
         compile_itu_seq: Option<u64>,
@@ -853,6 +953,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             func,
             options,
             poll_ref,
+            alloc_float_ref,
+            aset_vector_ref,
+            needs_world_heap,
             poll_roots,
             root_slots,
             vars,
@@ -938,6 +1041,25 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(bad_arity, self.arity_deopt_blk, &[], after_arity, &[]);
 
         self.fb.switch_to_block(after_arity);
+        // Optional `world_heap != null` prologue guard when the body contains
+        // non-terminal `AllocFloat`, vector `Aset`, or inlined `sqrt`: turn-free
+        // parallel owner threads (which pass `world_heap == null`) deopt cleanly
+        // at pc=0 with zero partial mutation, while Main under `BatonWorldTurn`
+        // (having verified `sqrt` primitive cell + depth before entry) proceeds.
+        if self.needs_world_heap {
+            let heap_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_WORLD_HEAP,
+            );
+            let no_heap = self.fb.ins().icmp_imm(IntCC::Equal, heap_ptr, 0);
+            let after_heap = self.fb.create_block();
+            self.fb
+                .ins()
+                .brif(no_heap, self.arity_deopt_blk, &[], after_heap, &[]);
+            self.fb.switch_to_block(after_heap);
+        }
         let callee = self.fb.ins().load(
             types::I64,
             MemFlagsData::trusted(),
@@ -1184,6 +1306,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         // slots carrying the same canonical `RawF64` share ONE spill slot and
         // box ONE `FloatObj` (`(eq y z)` -> `t` on deopt).
         let mut f64_spill_slots: HashMap<ir::Value, u16> = HashMap::new();
+        let mut f64_orig_spill_slots: HashMap<ir::Value, DeoptValueLoc> = HashMap::new();
 
         for frame_id in chain {
             let f = &self.func.frames[frame_id.index()];
@@ -1206,6 +1329,38 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         let orig_cv = self.use_val(orig_tagged);
                         spill_vals.push(orig_cv);
                         operands.push(DeoptValueLoc::SpillSlot(idx as u16));
+                        continue;
+                    }
+                    // B2: If this `RawF64` is a promoted loop phi with a
+                    // companion `Rep::Tagged` `orig_phi` (carrying the entry
+                    // `FloatObj` before reassignment, or `nil` after), spill
+                    // both so zero-trip / iter-0 deopts preserve exact `eq`
+                    // identity and post-reassignment deopts box lazily once.
+                    if let Some(&orig_phi) = self.func.raw_f64_orig_tagged.get(&canonical) {
+                        if let Some(&existing) = f64_orig_spill_slots.get(&canonical) {
+                            operands.push(existing);
+                            continue;
+                        }
+                        let idx = spill_vals.len();
+                        if idx + 1 >= MAX_DEOPT_SPILL_WORDS {
+                            return Err(ParallelCompileError::Define(
+                                "deopt spill exceeds MAX_DEOPT_SPILL_WORDS".into(),
+                            ));
+                        }
+                        let orig_cv = self.use_val(self.resolve(orig_phi));
+                        let f64_cv = self.use_val(canonical);
+                        let f64_bits =
+                            self.fb
+                                .ins()
+                                .bitcast(types::I64, MemFlagsData::new(), f64_cv);
+                        spill_vals.push(orig_cv);
+                        spill_vals.push(f64_bits);
+                        let loc = DeoptValueLoc::TaggedOrF64SpillSlot {
+                            tagged_slot: idx as u16,
+                            f64_slot: (idx + 1) as u16,
+                        };
+                        f64_orig_spill_slots.insert(canonical, loc);
+                        operands.push(loc);
                         continue;
                     }
                     if let Some(&existing_slot) = f64_spill_slots.get(&canonical) {
@@ -1716,7 +1871,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let tagged = self.use_val(inst.args[0]);
                 Some(self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT)))
             }
-            ir::Opcode::UnboxF64 | ir::Opcode::LoadF64 => {
+            ir::Opcode::LoadF64 => {
                 let arg = inst.args[0];
                 let tagged = self.use_val(arg);
                 if !self.val_ty(arg).is_subset(opt_types::TypeSet::FLOAT) {
@@ -1731,6 +1886,69 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     ptr,
                     FLOAT_VALUE_OFFSET,
                 ))
+            }
+            ir::Opcode::UnboxF64 => {
+                let arg = inst.args[0];
+                let tagged = self.use_val(arg);
+                if self.val_ty(arg).is_subset(opt_types::TypeSet::FLOAT) {
+                    let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                    Some(self.fb.ins().load(
+                        types::F64,
+                        MemFlagsData::trusted(),
+                        ptr,
+                        FLOAT_VALUE_OFFSET,
+                    ))
+                } else {
+                    // Accept both `Float` and exact-precision `Fixnum` (GNU
+                    // `extract_float` for `sqrt` etc.); deopt on anything else.
+                    let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+                    let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+                    let flt_blk = self.fb.create_block();
+                    let fix_blk = self.fb.create_block();
+                    let join_blk = self.fb.create_block();
+                    self.fb.append_block_param(join_blk, types::F64);
+                    self.fb.ins().brif(is_flt, flt_blk, &[], fix_blk, &[]);
+                    self.fb.switch_to_block(flt_blk);
+                    let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                    let fv = self.fb.ins().load(
+                        types::F64,
+                        MemFlagsData::trusted(),
+                        ptr,
+                        FLOAT_VALUE_OFFSET,
+                    );
+                    self.fb.ins().jump(join_blk, &[BlockArg::Value(fv)]);
+                    self.fb.switch_to_block(fix_blk);
+                    let is_fix = self.emit_is_fixnum(tagged);
+                    self.guard_require(is_fix, inst.frame, DeoptReason::TypeOrOverflow)?;
+                    let raw_i = self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT));
+                    let converted = self.fb.ins().fcvt_from_sint(types::F64, raw_i);
+                    self.fb.ins().jump(join_blk, &[BlockArg::Value(converted)]);
+                    self.fb.switch_to_block(join_blk);
+                    Some(self.fb.block_params(join_blk)[0])
+                }
+            }
+            ir::Opcode::AllocFloat => {
+                let raw_f = self.use_val(inst.args[0]);
+                let rt = self.fb.use_var(self.v_rt);
+                let af_ref = self
+                    .alloc_float_ref
+                    .expect("AllocFloat helper declared when needs_world_heap");
+                let call = self.fb.ins().call(af_ref, &[rt, raw_f]);
+                Some(self.fb.inst_results(call)[0])
+            }
+            ir::Opcode::StoreVecElem => {
+                let vec = self.use_val(inst.args[0]);
+                let idx = self.require_fixnum_raw(inst.args[1], inst.frame)?;
+                let item = self.use_val(inst.args[2]);
+                let rt = self.fb.use_var(self.v_rt);
+                let av_ref = self
+                    .aset_vector_ref
+                    .expect("Aset helper declared when needs_world_heap");
+                let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, inst.frame, DeoptReason::TypeOrOverflow)?;
+                inst.result.map(|_| item)
             }
             ir::Opcode::BoolToLisp => {
                 let flag = self.use_val(inst.args[0]);
@@ -2356,6 +2574,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 self.fb
                     .ins()
                     .load(types::I64, MemFlagsData::trusted(), elem_ptr, 0)
+            }
+            Op::Aset => {
+                let vec = self.use_val(args[0]);
+                let idx = self.require_fixnum_raw(args[1], frame)?;
+                let item = self.use_val(args[2]);
+                let rt = self.fb.use_var(self.v_rt);
+                let av_ref = self
+                    .aset_vector_ref
+                    .expect("Aset helper declared when needs_world_heap");
+                let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                item
             }
             other => {
                 return Err(ParallelCompileError::Define(format!(

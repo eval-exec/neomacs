@@ -2722,6 +2722,46 @@ impl Context {
     /// `RefCell::borrow`, ZERO `Arc::clone`, ZERO `Arc::drop`). Ineligible
     /// callees return `None` in ONE `Acquire` load without staging arguments or
     /// calling out of line.
+    /// Per-callee check (`S1` / `S2`) verifying `'sqrt` still resolves to the
+    /// primitive `sqrt` subr with no compiler overrides or `debug-on-next-call`.
+    /// Unrelated `fset`/`defun`/`defalias`/`advice-add` mutations leave this
+    /// returning `true` without invalidating compiled `sqrt` leaves.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn sqrt_primitive_active(&self) -> bool {
+        static SQRT_SYM: std::sync::OnceLock<neovm_value::intern::SymId> =
+            std::sync::OnceLock::new();
+        let sqrt_id = *SQRT_SYM.get_or_init(|| neovm_value::intern::intern("sqrt"));
+        !self.compiler_function_overrides_active()
+            && !self.obarray.debug_on_next_call_armed_fast()
+            && self
+                .obarray
+                .symbol_function_id(sqrt_id)
+                .and_then(|v| v.as_subr_id())
+                == Some(sqrt_id)
+    }
+
+    /// Cold open-era Bcall tier probe (`S4`) for
+    /// `Vm::resolve_interpreter_stack_call_target`. Kept out of line so
+    /// `run_loop` pays only the inline 1-byte `LazyGnuCode::nmjit_ssa_memo`
+    /// check for non-candidates.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn probe_nmjit_bcall_tier(
+        &self,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+    ) -> crate::emacs_core::jit::parallel::NmjitBcallProbe {
+        use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+        if !super::parallel_entry::owner_local::nmjit_enabled() {
+            return NmjitBcallProbe::Ineligible;
+        }
+        let Some(era) = self.cached_nmjit_era.as_deref() else {
+            return NmjitBcallProbe::Ineligible;
+        };
+        era.registry.probe_bcall_tier(bc_data)
+    }
+
     #[cfg(feature = "jit")]
     #[inline(always)]
     fn probe_nmjit_on_main(
@@ -2819,6 +2859,17 @@ impl Context {
         // the interpreter's 256-iteration cadence (`N4`).
         static ALWAYS_POLL_ONE: u64 = 1;
 
+        // Per-callee `sqrt` primitive guard (`S1` + eval-depth/debugger parity):
+        // check BEFORE rooting `bc_buf` or entering native code. Unrelated
+        // `fset`/`defun`/`defalias`/`advice-add` leave `sqrt_primitive_active()`
+        // true; only redefining/advising `sqrt`, arming `debug-on-next-call`,
+        // or reaching `max-lisp-eval-depth` (where GNU's subr call increments
+        // `lisp_eval_depth`) falls back to the bytecode VM.
+        if dispatch.inlines_sqrt()
+            && (!self.sqrt_primitive_active() || self.depth >= self.max_depth)
+        {
+            return None;
+        }
         // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
         let (registry, waiter, turn_stats, active_native_anchors) = {
             let era_cache = self.cached_nmjit_era.as_deref()?;
@@ -2878,6 +2929,10 @@ impl Context {
         let turn_stats_ref = &*turn_stats;
         let active_native_anchors_ref = &active_native_anchors;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
+        // SAFETY: Main exclusively holds `BatonWorldTurn` and `ctx_ptr` is the
+        // sole provenance for `Context` across the native call; cleared before
+        // `bc_buf.truncate` below.
+        unsafe { rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap)) };
         let mut poll_flow: Option<Flow> = None;
         let mut local_poll_hits: u64 = 0;
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
@@ -2942,6 +2997,14 @@ impl Context {
                     }
                 }
             }
+            // Re-validate inlined `sqrt` after ANY poll (`S2`): another thread
+            // running during `green_yield()` (or Lisp inside `maybe_quit_slow`)
+            // may have redefined `'sqrt` or armed `debug-on-next-call`.
+            if dispatch.inlines_sqrt()
+                && (!ctx.sqrt_primitive_active() || ctx.depth >= ctx.max_depth)
+            {
+                return NmjitPollStatus::Deopt;
+            }
             #[cfg(test)]
             {
                 let reloc_fn =
@@ -2982,6 +3045,7 @@ impl Context {
                 args,
             )
         };
+        rt.clear_world_heap();
         drop(rt);
         drop(poll_ctx);
         drop(on_poll);

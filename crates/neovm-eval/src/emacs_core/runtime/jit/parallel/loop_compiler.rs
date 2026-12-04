@@ -279,6 +279,7 @@ pub(crate) struct CompiledLoopCode {
     min_constants_len: usize,
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
+    inlines_sqrt: bool,
     deopt_count: std::sync::atomic::AtomicU32,
     safepoints: Vec<SafepointEntry>,
     deopt_descs: Vec<DeoptDesc>,
@@ -339,6 +340,11 @@ impl CompiledLoopCode {
     }
 
     #[inline]
+    pub(crate) fn inlines_sqrt(&self) -> bool {
+        self.inlines_sqrt
+    }
+
+    #[inline]
     pub(crate) fn record_deopt(&self) -> u32 {
         self.deopt_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -355,6 +361,7 @@ impl CompiledLoopCode {
         min_constants_len: usize,
         is_cons_listlen: bool,
         supports_mid_body_deopt: bool,
+        inlines_sqrt: bool,
         safepoints: Vec<SafepointEntry>,
         deopt_descs: Vec<DeoptDesc>,
         reloc_roots: Vec<Value>,
@@ -370,6 +377,7 @@ impl CompiledLoopCode {
             min_constants_len,
             is_cons_listlen,
             supports_mid_body_deopt,
+            inlines_sqrt,
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
@@ -552,6 +560,7 @@ impl CompiledLoopCode {
             min_constants_len: plan.min_constants_len(),
             is_cons_listlen,
             supports_mid_body_deopt: false,
+            inlines_sqrt: false,
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,

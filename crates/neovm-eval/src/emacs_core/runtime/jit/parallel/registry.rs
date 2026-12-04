@@ -76,6 +76,7 @@ pub(crate) struct NmjitLoopDispatch {
     min_constants_len: usize,
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
+    inlines_sqrt: bool,
     id: NmjitLeafId,
 }
 
@@ -92,9 +93,34 @@ impl NmjitLoopDispatch {
     }
 
     #[inline(always)]
+    pub(crate) fn inlines_sqrt(self) -> bool {
+        self.inlines_sqrt
+    }
+
+    #[inline(always)]
     pub(crate) fn id(self) -> NmjitLeafId {
         self.id
     }
+}
+
+/// Fast-path Bcall classification for open-era bytecode-to-bytecode calls (`S4`).
+///
+/// Keeps non-`nmjit` callees on the interpreter's `RecentInterpreterCall`
+/// cache with zero atomic heat increments and zero out-of-line tier dispatch,
+/// while still warming and dispatching eligible `nmjit` candidates.
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NmjitBcallProbe {
+    /// Function is ineligible in this era; safe to run via
+    /// `InterpreterPrepared` AND cache in `RecentInterpreterCall`.
+    Ineligible,
+    /// Function is a valid `nmjit` candidate whose heat is still below
+    /// `hot_threshold()`; heat was incremented inline, run via
+    /// `InterpreterPrepared` directly without caching in `RecentInterpreterCall`.
+    Warming,
+    /// Function is compiled or just reached `hot_threshold()` / `Stale`;
+    /// route through `dispatch_bytecode_tier` -> `nmjit`.
+    DispatchNmjit,
 }
 
 /// Opaque identifier of a compiled `nmjit` code object inside one
@@ -497,9 +523,8 @@ impl NmjitCodeRegistry {
         self.lookup_or_compile_loop_fast_with_decode(bc, false, run_compile)
     }
 
-    /// Main-thread variant of [`Self::lookup_or_compile_loop_fast`]: once a
-    /// template reaches `hot_threshold()`, materializes `bc.executable_ops()`
-    /// before classifying if lazy bytecode ops were not yet decoded.
+    /// Main-thread entry point allowing lazy `.elc` opcode decoding on the cold
+    /// compile slow path.
     #[cfg(feature = "jit")]
     #[inline(always)]
     pub(crate) fn lookup_or_compile_loop_fast_on_main(
@@ -507,6 +532,73 @@ impl NmjitCodeRegistry {
         bc: &ByteCodeFunction,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
         self.lookup_or_compile_loop_fast_with_decode(bc, true, |f| Ok(f()))
+    }
+
+    /// Cold open-era Bcall probe (`S4`): classifies non-candidates as
+    /// [`NmjitBcallProbe::Ineligible`] on Call 1 (memoizing `INELIGIBLE` on
+    /// both `LazyGnuCode::nmjit_ssa_memo` and `RuntimeState::nmjit_loop_slot`
+    /// so polymorphic mixes hit in 1 byte load on `LazyGnuCode` with zero
+    /// registry probes and zero atomic heat increments), warms eligible
+    /// candidates, and routes hot / compiled candidates to
+    /// `dispatch_bytecode_tier`.
+    #[cfg(feature = "jit")]
+    pub(crate) fn probe_bcall_tier(&self, bc: &ByteCodeFunction) -> NmjitBcallProbe {
+        let Some(rt) = bc.runtime().as_deref() else {
+            bc.mark_nmjit_ssa_ineligible_memo();
+            return NmjitBcallProbe::Ineligible;
+        };
+        if rt.is_nmjit_loop_ineligible_relaxed() {
+            bc.mark_nmjit_ssa_ineligible_memo();
+            return NmjitBcallProbe::Ineligible;
+        }
+        let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        if epoch != 0 {
+            match rt.probe_nmjit_loop_slot(epoch) {
+                NmjitLoopSlotProbe::Ineligible => {
+                    bc.mark_nmjit_ssa_ineligible_memo();
+                    return NmjitBcallProbe::Ineligible;
+                }
+                NmjitLoopSlotProbe::Compiled(_) => return NmjitBcallProbe::DispatchNmjit,
+                NmjitLoopSlotProbe::Stale => {
+                    if rt.heat_ref().load(Ordering::Relaxed)
+                        < crate::emacs_core::jit::hot_threshold()
+                    {
+                        let next = rt
+                            .heat_ref()
+                            .fetch_add(1, Ordering::Relaxed)
+                            .saturating_add(1);
+                        if next < crate::emacs_core::jit::hot_threshold() {
+                            return NmjitBcallProbe::Warming;
+                        }
+                    }
+                    return NmjitBcallProbe::DispatchNmjit;
+                }
+                NmjitLoopSlotProbe::Unclassified => {}
+            }
+        }
+        if !bc.is_nmjit_ssa_candidate_memo() {
+            if !bytecode_ssa_candidate_quick(bc) {
+                bc.mark_nmjit_ssa_ineligible_memo();
+                rt.mark_nmjit_loop_ineligible();
+                return NmjitBcallProbe::Ineligible;
+            }
+            if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_some() {
+                bc.mark_nmjit_ssa_candidate_memo();
+            }
+        }
+        let prev = rt.heat_ref().load(Ordering::Relaxed);
+        let next = if prev < u32::MAX {
+            rt.heat_ref()
+                .fetch_add(1, Ordering::Relaxed)
+                .saturating_add(1)
+        } else {
+            u32::MAX
+        };
+        if next < crate::emacs_core::jit::hot_threshold() {
+            NmjitBcallProbe::Warming
+        } else {
+            NmjitBcallProbe::DispatchNmjit
+        }
     }
 
     #[cfg(feature = "jit")]
@@ -523,12 +615,21 @@ impl NmjitCodeRegistry {
         )
             -> Result<Result<CompiledLoopCode, ParallelCompileError>, RendezvousError>,
     {
+        if let Some(rt) = bc.runtime().as_deref()
+            && rt.is_nmjit_loop_ineligible_relaxed()
+        {
+            bc.mark_nmjit_ssa_ineligible_memo();
+            return Ok(None);
+        }
         let epoch = self.dispatch_epoch.load(Ordering::Acquire);
         if epoch != 0
             && let Some(rt) = bc.runtime().as_deref()
         {
             match rt.probe_nmjit_loop_slot(epoch) {
-                NmjitLoopSlotProbe::Ineligible => return Ok(None),
+                NmjitLoopSlotProbe::Ineligible => {
+                    bc.mark_nmjit_ssa_ineligible_memo();
+                    return Ok(None);
+                }
                 NmjitLoopSlotProbe::Compiled(ptr) => {
                     // SAFETY: `probe_nmjit_loop_slot` verified the seqlock
                     // `nmjit_loop_meta` matched `epoch` both before and after
@@ -542,6 +643,18 @@ impl NmjitCodeRegistry {
                     return Ok(Some(dispatch));
                 }
                 NmjitLoopSlotProbe::Unclassified => {
+                    if !bc.is_nmjit_ssa_candidate_memo() {
+                        if !bytecode_ssa_candidate_quick(bc) {
+                            bc.mark_nmjit_ssa_ineligible_memo();
+                            rt.mark_nmjit_loop_ineligible();
+                            return Ok(None);
+                        }
+                        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+                            .is_some()
+                        {
+                            bc.mark_nmjit_ssa_candidate_memo();
+                        }
+                    }
                     let prev = rt.heat_ref().load(Ordering::Relaxed);
                     let next = if prev < u32::MAX {
                         rt.heat_ref()
@@ -607,12 +720,13 @@ impl NmjitCodeRegistry {
                 match classify_nmjit_loop(bc) {
                     NmjitLoopClassification::Eligible(plan) => (Some(plan), false),
                     NmjitLoopClassification::NotYetDecoded => return Ok(None),
-                    NmjitLoopClassification::Ineligible => (None, bytecode_has_backward_branch(bc)),
+                    NmjitLoopClassification::Ineligible => (None, bytecode_ssa_eligible(bc)),
                 }
             }
-            NmjitLoopClassification::Ineligible => (None, bytecode_has_backward_branch(bc)),
+            NmjitLoopClassification::Ineligible => (None, bytecode_ssa_eligible(bc)),
         };
         if plan_opt.is_none() && !try_ssa {
+            bc.mark_nmjit_ssa_ineligible_memo();
             if let Some(rt) = bc.runtime().as_deref() {
                 rt.mark_nmjit_loop_ineligible();
             }
@@ -623,10 +737,11 @@ impl NmjitCodeRegistry {
         }
         // Key by monotonic per-template `RuntimeState::compiled_id` (`u64`),
         // NEVER by GC heap address (`func_val.bits()`). Clone the non-GC
-        // `Arc<RuntimeState>` BEFORE `run_compile` so we never dereference `&bc`
-        // after `run_compile` (which may have parked in `Mode::NativeStopped`
-        // across a moving GC).
+        // `Arc<RuntimeState>` and `Option<Arc<LazyGnuCode>>` BEFORE
+        // `run_compile` so we never dereference `&bc` after `run_compile`
+        // (which may have parked in `Mode::NativeStopped` across a moving GC).
         let rt_arc = bc.runtime();
+        let lazy_arc = bc.lazy_gnu_code().clone();
         let source_id = bc.jit_runtime().compiled_id_or_assign();
         let cur_patched_prefix = bc.jit_runtime().patched_prefix();
         {
@@ -688,13 +803,22 @@ impl NmjitCodeRegistry {
             };
             (code, cur_patched_prefix)
         } else {
-            // Capture a GC-independent `SsaBuildSnapshot` while holding
-            // `RunAccess`, then run the `opt` passes + Cranelift codegen inside
-            // `run_compile` (which parks parallel owners in `Mode::NativeStopped`
-            // so STW never waits on Cranelift; `R6`).
-            let snapshot = match SsaBuildSnapshot::capture(bc, &[]) {
+            // Capture a GC-independent `SsaBuildSnapshot` (including live
+            // `NumericFeedback` and optional epoch-guarded `sqrt` sites) while
+            // holding `RunAccess`, then run the `opt` passes + Cranelift
+            // codegen inside `run_compile` (which parks parallel owners in
+            // `Mode::NativeStopped` so STW never waits on Cranelift; `R6`).
+            let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+                .map_or(0, |ops| ops.len());
+            let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
+                .map(|pc| bc.jit_runtime().numeric_feedback(pc))
+                .collect();
+            let snapshot = match SsaBuildSnapshot::capture(bc, &feedback) {
                 Ok(snap) => snap,
                 Err(_) => {
+                    if let Some(lazy) = lazy_arc.as_deref() {
+                        lazy.set_nmjit_ssa_ineligible();
+                    }
                     if let Some(rt) = rt_arc.as_deref() {
                         rt.mark_nmjit_loop_ineligible();
                     }
@@ -710,8 +834,16 @@ impl NmjitCodeRegistry {
                 snap.compile()
             };
             let code = match run_compile(&mut work) {
-                Ok(Ok(code)) => code,
+                Ok(Ok(code)) => {
+                    if let Some(rt) = rt_arc.as_deref() {
+                        rt.note_numeric_feedback_consumed();
+                    }
+                    code
+                }
                 Ok(Err(_)) => {
+                    if let Some(lazy) = lazy_arc.as_deref() {
+                        lazy.set_nmjit_ssa_ineligible();
+                    }
                     if let Some(rt) = rt_arc.as_deref() {
                         rt.mark_nmjit_loop_ineligible();
                     }
@@ -820,6 +952,7 @@ impl NmjitCodeRegistry {
             min_constants_len: compiled.min_constants_len(),
             is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
+            inlines_sqrt: compiled.inlines_sqrt(),
             id: leaf_id,
         };
         let boxed = Box::new(dispatch);
@@ -906,8 +1039,10 @@ impl NmjitCodeRegistry {
             }
         };
         if count >= NMJIT_MAX_DEOPTS {
-            // 1. Force-mark `bc`'s per-template slot absorbing `META_INELIGIBLE`
-            //    FIRST so no concurrent reader can enter or recompile it (`S4`).
+            // 1. Force-mark `bc`'s per-template slot and `LazyGnuCode` memo
+            //    absorbing `INELIGIBLE` FIRST so no concurrent reader can enter
+            //    or recompile it (`S4`).
+            bc.mark_nmjit_ssa_ineligible_memo();
             if let Some(rt) = bc.runtime().as_deref() {
                 rt.force_mark_nmjit_loop_ineligible();
             }
@@ -1014,7 +1149,7 @@ impl NmjitCodeRegistry {
     }
 
     /// Compile and register a [`ByteCodeFunction`] through the pointer-free
-    /// `jit/opt/` SSA pipeline (`Slice 3.2a`).
+    /// `jit/opt/` SSA pipeline (`Slice 3.2a` / `Slice 3.2b`).
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn compile_ssa_bytecode(
         &self,
@@ -1151,6 +1286,7 @@ impl NmjitCodeRegistry {
                     min_constants_len: code.min_constants_len(),
                     is_cons_listlen: code.is_cons_listlen(),
                     supports_mid_body_deopt: code.supports_mid_body_deopt(),
+                    inlines_sqrt: code.inlines_sqrt(),
                     id,
                 },
                 Some(_) => {
@@ -1721,6 +1857,90 @@ impl Drop for PinnedNativeAnchorGuard<'_> {
 /// True if `bc` has decoded executable ops containing at least one backward jump
 /// (loop back-edge). Straight-line helpers stay interpreted until Slice 3.3
 /// inlining, matching `Q6` and Slice 3.1's loop-profitability discipline.
+#[cfg(feature = "jit")]
+fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+        return false;
+    };
+    if bytecode_has_backward_branch(bc) {
+        return true;
+    }
+    // Straight-line bodies qualify only when large enough (>= 32 ops, e.g.
+    // nbody's ~170-op `elb-applyforces`) to amortize native entry/exit cost;
+    // tiny 8-31 op straight-line helpers (such as Magit's `or`/addition
+    // combinators) stay negative-cached on the fast iterative interpreter path.
+    ops.len() >= 32
+}
+
+/// Fast one-pass static eligibility filter for open-era Bcall tiering (`S4`).
+///
+/// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
+/// functions are not prematurely rejected) or when every decoded opcode is in
+/// the Slice 3.2b supported subset AND `bytecode_ssa_eligible(bc)` holds.
+/// Non-candidates (e.g. recursive `fib` with non-`sqrt` `Op::Call`, dynamic
+/// bindings, `cons`-allocating helpers, or tiny `< 8`-op wrappers) are
+/// immediately marked `Ineligible` on Call 1 and cached in
+/// `Vm::recent_interpreter_call` with zero atomic heat increments.
+#[cfg(feature = "jit")]
+fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
+    use crate::emacs_core::bytecode::Op;
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+        return true;
+    };
+    if !bytecode_ssa_eligible(bc) {
+        return false;
+    }
+    let has_sqrt_const = bc.constants().as_slice().contains(&Value::symbol("sqrt"));
+    ops.iter().all(|op| match *op {
+        Op::Constant(_)
+        | Op::Nil
+        | Op::True
+        | Op::Pop
+        | Op::Dup
+        | Op::StackRef(_)
+        | Op::StackSet(_)
+        | Op::DiscardN(_)
+        | Op::Goto(_)
+        | Op::GotoIfNil(_)
+        | Op::GotoIfNotNil(_)
+        | Op::GotoIfNilElsePop(_)
+        | Op::GotoIfNotNilElsePop(_)
+        | Op::Return
+        | Op::Null
+        | Op::Not
+        | Op::Consp
+        | Op::Listp
+        | Op::Symbolp
+        | Op::Integerp
+        | Op::Numberp
+        | Op::Stringp
+        | Op::Eq
+        | Op::Car
+        | Op::Cdr
+        | Op::CarSafe
+        | Op::CdrSafe
+        | Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Rem
+        | Op::Add1
+        | Op::Sub1
+        | Op::Negate
+        | Op::Eqlsign
+        | Op::Lss
+        | Op::Gtr
+        | Op::Leq
+        | Op::Geq
+        | Op::Max
+        | Op::Min
+        | Op::Aref
+        | Op::Aset => true,
+        Op::Call(1) => has_sqrt_const,
+        _ => false,
+    })
+}
+
 #[cfg(feature = "jit")]
 fn bytecode_has_backward_branch(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;

@@ -273,6 +273,12 @@ pub(crate) enum DeoptValueLoc {
     /// Value sits in `NmjitDeoptOut::spill_words[index]` as raw IEEE-754 `f64::to_bits()`,
     /// boxed into a heap `FloatObj` back in Rust when resolving the deopt frame (`Slice 3.2a`).
     UnboxedF64SpillSlot(u16),
+    /// Promoted `RawF64` loop phi with an optional pre-reassignment tagged
+    /// identity: if `spill_words[tagged_slot]` is non-`nil`, use that exact
+    /// original `FloatObj` (preserving GNU `eq` identity on zero-trip / iter-0
+    /// deopt); otherwise box `spill_words[f64_slot]` once (deduplicated per
+    /// `f64_slot`).
+    TaggedOrF64SpillSlot { tagged_slot: u16, f64_slot: u16 },
     /// Constant tagged `Value` bits (e.g., immediate or rooted function constant).
     ConstantBits(usize),
 }
@@ -437,6 +443,10 @@ pub(crate) struct OwnerRuntimeV2 {
     /// prologue so `make-closure` instances share one compiled template and
     /// read per-closure captured constants without baking heap pointers.
     pub(crate) callee_constants_ptr: *const u64,
+    /// Offset 88: raw pointer to Main's `TaggedHeap` while Main exclusively
+    /// holds `BatonWorldTurn` (null on turn-free parallel owner threads so
+    /// heap-allocating or vector-mutating kernels cleanly deopt in prologue).
+    pub(crate) world_heap: *mut neovm_value::tagged::gc::TaggedHeap,
 }
 
 impl OwnerRuntimeV2 {
@@ -449,6 +459,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_LAST_POLL_STATUS: i32 = offset_of!(Self, last_poll_status) as i32;
     pub(crate) const OFF_CALLEE_FUNC: i32 = offset_of!(Self, callee_func) as i32;
     pub(crate) const OFF_CALLEE_CONSTANTS_PTR: i32 = offset_of!(Self, callee_constants_ptr) as i32;
+    pub(crate) const OFF_WORLD_HEAP: i32 = offset_of!(Self, world_heap) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -477,6 +488,7 @@ impl OwnerRuntimeV2 {
             last_poll_status: NmjitPollStatus::Continue as i64,
             callee_func: Value::NIL.bits() as u64,
             callee_constants_ptr: std::ptr::null(),
+            world_heap: std::ptr::null_mut(),
         }
     }
 
@@ -486,6 +498,24 @@ impl OwnerRuntimeV2 {
     pub(crate) fn set_callee(&mut self, func_value: Value, constants: &[Value]) {
         self.callee_func = func_value.bits() as u64;
         self.callee_constants_ptr = constants.as_ptr().cast::<u64>();
+    }
+
+    /// Grant this activation access to Main's `TaggedHeap` while Main holds
+    /// `BatonWorldTurn` (enabling `nmjit_alloc_float` and `nmjit_aset_vector`).
+    ///
+    /// # Safety
+    /// Caller must hold exclusive `BatonWorldTurn` on Main and clear the
+    /// pointer via [`Self::clear_world_heap`] before releasing or mutating
+    /// `Context` directly.
+    #[inline(always)]
+    pub(crate) unsafe fn set_world_heap(&mut self, heap: *mut neovm_value::tagged::gc::TaggedHeap) {
+        self.world_heap = heap;
+    }
+
+    /// Revoke heap access at the end of a native activation.
+    #[inline(always)]
+    pub(crate) fn clear_world_heap(&mut self) {
+        self.world_heap = std::ptr::null_mut();
     }
 
     /// Current head of the non-TLS [`NativeFrameAnchor`] chain.
@@ -502,9 +532,71 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_LAST_POLL_STATUS == 64);
     assert!(OwnerRuntimeV2::OFF_CALLEE_FUNC == 72);
     assert!(OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR == 80);
+    assert!(OwnerRuntimeV2::OFF_WORLD_HEAP == 88);
     assert!(WorldBases::OFF_FUNCTION_EPOCH_PTR == 0);
     assert!(WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR == 8);
 };
+
+/// Fast non-GC-triggering float allocation helper for `nmjit` SSA kernels
+/// (`Opcode::AllocFloat`).
+///
+/// Allocates directly from `(*rt).world_heap`'s open float arena region with
+/// zero TLS reads and zero GC safepoints. Returns `0` (`NIL`) if `world_heap`
+/// is null (caller guards `world_heap != null` in the function prologue).
+///
+/// Fast-path inline float allocation for `nmjit` SSA kernels (`Opcode::AllocFloat`),
+/// routed through `rt.world_heap` with zero TLS reads.
+///
+/// Returns `0` if `rt.world_heap` is null (e.g. on parallel owners), otherwise
+/// the tagged `Float` `Value` bits allocated on the Main thread's `TaggedHeap`.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call.
+pub(crate) unsafe extern "C" fn nmjit_alloc_float(rt: *mut OwnerRuntimeV2, value: f64) -> u64 {
+    // SAFETY: `rt` is pinned for the duration of the native activation.
+    let heap = unsafe { (*rt).world_heap };
+    if heap.is_null() {
+        return 0;
+    }
+    // SAFETY: `world_heap` is exclusively owned by Main under `BatonWorldTurn`.
+    unsafe { (*heap).alloc_float_inline(value).bits() as u64 }
+}
+
+/// Vector `aset` helper for `nmjit` SSA kernels (`Opcode::StoreVecElem` /
+/// `Opcode::Opaque(Op::Aset)`), firing the exact GC write barrier and
+/// collection revision bump via [`Value::set_vector_slot`] (which accesses
+/// `TAGGED_HEAP` TLS on the canonical store path).
+///
+/// Subtype (`VecLikeType::Vector`) and bounds (`index < len`) are verified
+/// BEFORE calling [`Value::set_vector_slot`] so a rejected `aset` on a record,
+/// char-table, non-vector, or out-of-range index never records a spurious
+/// journal write before deopting to the interpreter.
+///
+/// Returns `0` on success (in which case the Lisp result of `aset` is
+/// `item_bits`), or `1` if `world_heap` is null, `vec_bits` is not a plain
+/// vector, or `index` is out of range (caller deopts cleanly at `Op::Aset` PC).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call, and
+/// `vec_bits`/`item_bits` must be valid tagged Lisp `Value` bit patterns.
+pub(crate) unsafe extern "C" fn nmjit_aset_vector(
+    rt: *mut OwnerRuntimeV2,
+    vec_bits: u64,
+    index: i64,
+    item_bits: u64,
+) -> i32 {
+    if index < 0 || unsafe { (*rt).world_heap.is_null() } {
+        return 1;
+    }
+    // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
+    let vec = unsafe { Value::from_bits(vec_bits as usize) };
+    let idx = index as usize;
+    if vec.as_vector_data().is_none_or(|data| idx >= data.len()) {
+        return 1;
+    }
+    let item = unsafe { Value::from_bits(item_bits as usize) };
+    if vec.set_vector_slot(idx, item) { 0 } else { 1 }
+}
 
 /// RAII scope pushing a [`NativeFrameAnchor`] onto `last_native_frame` and
 /// popping it unconditionally on drop (`Q1(b)`).
@@ -723,6 +815,32 @@ where
                         let f = f64::from_bits(deopt_out.spill_words[i] as u64);
                         let boxed = box_float(f)?;
                         boxed_f64_slots[i] = Some(boxed);
+                        boxed
+                    }
+                }
+                DeoptValueLoc::TaggedOrF64SpillSlot {
+                    tagged_slot,
+                    f64_slot,
+                } => {
+                    let ti = tagged_slot as usize;
+                    let fi = f64_slot as usize;
+                    if ti >= deopt_out.spill_len as usize
+                        || ti >= deopt_out.spill_words.len()
+                        || fi >= deopt_out.spill_len as usize
+                        || fi >= deopt_out.spill_words.len()
+                    {
+                        return Err(RendezvousError::Publication);
+                    }
+                    // SAFETY: caller guarantees valid tagged Value word in `tagged_slot`.
+                    let orig = unsafe { Value::from_bits(deopt_out.spill_words[ti]) };
+                    if !orig.is_nil() {
+                        orig
+                    } else if let Some(existing) = boxed_f64_slots[fi] {
+                        existing
+                    } else {
+                        let f = f64::from_bits(deopt_out.spill_words[fi] as u64);
+                        let boxed = box_float(f)?;
+                        boxed_f64_slots[fi] = Some(boxed);
                         boxed
                     }
                 }

@@ -339,6 +339,16 @@ impl RuntimeState {
             .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Lock-free check whether this template is permanently ineligible for
+    /// `nmjit` SSA dispatch (`meta == META_INELIGIBLE`), valid even before any
+    /// compilation has bumped `dispatch_epoch`.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_nmjit_loop_ineligible_relaxed(&self) -> bool {
+        self.nmjit_loop_slot.is_ineligible_relaxed()
+    }
+
     /// Lock-free probe of the Slice 3.1 `nmjit` loop dispatch slot for
     /// `expected_epoch` (a non-zero `u32` registry generation).
     #[cfg(feature = "jit")]

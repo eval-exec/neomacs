@@ -1739,6 +1739,13 @@ impl Context {
                 turn_stats: Arc::clone(&live_era.turn_stats),
                 active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
             }));
+            // Invalidate any `Vm::recent_interpreter_call` entries cached while
+            // the era was closed (post-teardown) so newly opened eras can tier
+            // up eligible candidates without carrying an `nmjit_epoch` on the
+            // hot Bcall hit path (`S4`).
+            self.obarray.invalidate_all_function_bindings(
+                neovm_value::symbol::FunctionEpochBump::InternalCellWrite,
+            );
         }
 
         self.with_green_runtime(|runtime| {

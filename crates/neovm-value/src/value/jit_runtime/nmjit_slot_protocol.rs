@@ -61,6 +61,13 @@ impl NmjitLoopSlot {
         (u64::from(epoch) << 32) | low
     }
 
+    /// Lock-free check for permanently ineligible templates (`meta == 1`),
+    /// valid regardless of whether any era has published (`epoch == 0`).
+    #[inline(always)]
+    pub fn is_ineligible_relaxed(&self) -> bool {
+        self.meta.load(Ordering::Relaxed) == Self::META_INELIGIBLE
+    }
+
     /// Lock-free hot probe:
     /// - 1 `Acquire` load for permanently ineligible functions;
     /// - 3 `Acquire` loads (seqlock `meta1 -> slot -> meta2`) for compiled hits;

@@ -77,15 +77,30 @@ pub struct LazyGnuCode {
     /// Source-invariant iterative admission, excluding the per-instance env.
     /// Append only: decoded/proof offsets are used by inlined VM projections.
     pub(crate) iterative_admission: OnceLock<Option<IterativeArgRange>>,
+    /// Source-invariant `nmjit` SSA candidacy memo, appended beside
+    /// `iterative_admission` so polymorphic non-candidates hit on the same
+    /// cache line with one relaxed byte load and zero registry probes:
+    /// - `0`: unknown (first open-era call classifies once)
+    /// - `1`: permanently ineligible (absorbing)
+    /// - `2`: eligible SSA candidate
+    pub(crate) nmjit_ssa_memo: std::sync::atomic::AtomicU8,
 }
 
 impl LazyGnuCode {
+    #[doc(hidden)]
+    pub const NMJIT_SSA_MEMO_UNKNOWN: u8 = 0;
+    #[doc(hidden)]
+    pub const NMJIT_SSA_MEMO_INELIGIBLE: u8 = 1;
+    #[doc(hidden)]
+    pub const NMJIT_SSA_MEMO_CANDIDATE: u8 = 2;
+
     #[doc(hidden)]
     pub fn new() -> Self {
         Self {
             decoded: OnceLock::new(),
             proof: OnceLock::new(),
             iterative_admission: OnceLock::new(),
+            nmjit_ssa_memo: std::sync::atomic::AtomicU8::new(Self::NMJIT_SSA_MEMO_UNKNOWN),
         }
     }
 
@@ -120,6 +135,38 @@ impl LazyGnuCode {
     #[doc(hidden)]
     pub fn iterative_admission(&self) -> Option<&Option<IterativeArgRange>> {
         self.iterative_admission.get()
+    }
+
+    /// Lock-free read of the per-source `nmjit` SSA candidacy memo.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn nmjit_ssa_memo(&self) -> u8 {
+        self.nmjit_ssa_memo
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Permanently memoize this GNU source as ineligible for `nmjit` SSA
+    /// compilation (absorbing).
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_nmjit_ssa_ineligible(&self) {
+        self.nmjit_ssa_memo.store(
+            Self::NMJIT_SSA_MEMO_INELIGIBLE,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
+    /// Memoize this GNU source as an eligible `nmjit` SSA candidate if not
+    /// already marked permanently ineligible.
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_nmjit_ssa_candidate(&self) {
+        let _ = self.nmjit_ssa_memo.compare_exchange(
+            Self::NMJIT_SSA_MEMO_UNKNOWN,
+            Self::NMJIT_SSA_MEMO_CANDIDATE,
+            std::sync::atomic::Ordering::Release,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     /// Layout pin. The field stays `pub(crate)`.
@@ -1038,6 +1085,58 @@ impl ByteCodeFunction {
     #[doc(hidden)]
     pub fn lazy_gnu_code(&self) -> &Option<std::sync::Arc<LazyGnuCode>> {
         &self.lazy_gnu_code
+    }
+
+    /// Lock-free fast-path check for open-era Bcall tiering (`S4`): true when
+    /// this callee is already memoized as permanently ineligible for `nmjit`
+    /// SSA compilation. For GNU-backed `.elc` functions this reads the
+    /// `nmjit_ssa_memo` byte right beside `LazyGnuCode::iterative_admission`
+    /// (already hot in L1 from iterative admission); eager hand-assembled
+    /// functions fall back to `RuntimeState::is_nmjit_loop_ineligible_relaxed`.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_nmjit_ssa_ineligible_fast(&self) -> bool {
+        if let Some(lazy) = self.lazy_gnu_code.as_deref() {
+            lazy.nmjit_ssa_memo() == LazyGnuCode::NMJIT_SSA_MEMO_INELIGIBLE
+        } else if let Some(rt) = self.runtime.as_deref() {
+            rt.is_nmjit_loop_ineligible_relaxed()
+        } else {
+            true
+        }
+    }
+
+    /// Lock-free check whether this GNU source was already classified as an
+    /// eligible `nmjit` SSA candidate (avoids re-scanning ops while warming).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_nmjit_ssa_candidate_memo(&self) -> bool {
+        self.lazy_gnu_code
+            .as_deref()
+            .is_some_and(|lazy| lazy.nmjit_ssa_memo() == LazyGnuCode::NMJIT_SSA_MEMO_CANDIDATE)
+    }
+
+    /// Mirror permanent `nmjit` SSA ineligibility onto the per-source
+    /// `LazyGnuCode` memo cell when present.
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn mark_nmjit_ssa_ineligible_memo(&self) {
+        if let Some(lazy) = self.lazy_gnu_code.as_deref() {
+            lazy.set_nmjit_ssa_ineligible();
+        }
+    }
+
+    /// Record positive `nmjit` SSA candidacy onto the per-source `LazyGnuCode`
+    /// memo cell when present (never overwrites `INELIGIBLE`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn mark_nmjit_ssa_candidate_memo(&self) {
+        if let Some(lazy) = self.lazy_gnu_code.as_deref() {
+            lazy.set_nmjit_ssa_candidate();
+        }
     }
     #[inline]
     #[doc(hidden)]
