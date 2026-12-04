@@ -95,14 +95,16 @@ const BOOT_EXTRA_WINDOWS: u8 = 4;
 ///
 /// The citation is data, not prose, so `boot_extra_citations_drift_from_the_pinned_source`
 /// can re-read the pinned GNU checkout and fail when a cited line moves or no
-/// longer names the spelling. `source_needle` always contains `spelling`, and
-/// `source_line` is 1-based.
+/// longer proves the spelling. Literal citations contain the full spelling;
+/// derived citations name the exact base declaration and its generation rule.
+/// `source_line` is 1-based and counts LF-delimited source lines.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug)]
 struct GnuBootExtraDefsym {
     /// The obarray spelling.
     spelling: &'static str,
-    /// Attested host profiles (`BOOT_EXTRA_*` bits).
+    origin: GnuBootSpellingOrigin,
+    /// Applicable host profiles (`BOOT_EXTRA_*` bits); observations are below.
     host_mask: u8,
     /// GNU source file, relative to the checkout root.
     source_file: &'static str,
@@ -112,14 +114,44 @@ struct GnuBootExtraDefsym {
     source_needle: &'static str,
 }
 
+/// How the cited startup path creates this exact spelling.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug)]
+enum GnuBootSpellingOrigin {
+    Literal,
+    CodingSubsidiary { base: &'static str },
+}
+
+#[cfg(feature = "test-support")]
+impl GnuBootExtraDefsym {
+    fn has_valid_citation_shape(&self) -> bool {
+        if self.source_line == 0 || self.source_file.is_empty() {
+            return false;
+        }
+        match self.origin {
+            GnuBootSpellingOrigin::Literal => self.source_needle.contains(self.spelling),
+            GnuBootSpellingOrigin::CodingSubsidiary { base } => {
+                !base.is_empty()
+                    && self.source_file.starts_with("lisp/")
+                    && self.source_file.ends_with(".el")
+                    && self.source_needle.strip_prefix("(define-coding-system '") == Some(base)
+                    && matches!(
+                        self.spelling.strip_prefix(base),
+                        Some("-unix" | "-dos" | "-mac")
+                    )
+            }
+        }
+    }
+}
+
 /// Spellings that are boot obarray members although this profile does not
 /// compile their `DEFSYM`, because preloaded Lisp or C startup interns them
 /// while reading/initializing. This is an explicit, cited exception list, not
 /// a general "gate absent => member" allowance: a member that is not listed
 /// here still fails the profile-set test.
 ///
-/// Each row names the startup path that reaches the spelling on both attested
-/// profiles (linux-gtk3 and macos-ns):
+/// The original eighteen rows name startup paths observed on both profiles
+/// (linux-gtk3 and macos-ns):
 ///
 /// * `wheel-*`: lisp/loadup.el:263 unconditionally loads `mouse`, whose
 ///   `mouse-wheel-buttons` defcustom (lisp/mouse.el:137-138) is a quoted
@@ -137,16 +169,24 @@ struct GnuBootExtraDefsym {
 ///   quoted symbol (`dnd.el`, `format.el`, `faces.el`, `mule-conf.el`,
 ///   `subr.el`), which the reader interns.
 ///
-/// Host-masked to the two attested profiles until a Windows oracle probe
-/// exists. Attested GNU 31.1 startup, string-only probe (nothing in the probe
-/// form interns the names):
+/// Attested GNU 31.1 startup for the original eighteen rows, string-only
+/// probe (nothing in the probe form interns the names):
 ///
 /// linux-gtk3: all eighteen => t; `fontsize` => nil, `access` => t.
 /// macos-ns: all eighteen => t.
+///
+/// The additional `utf-16le-dos` row is generated from the preloaded
+/// `utf-16le` definition (mule-conf.el:1420), whose omitted EOL property makes
+/// coding.c:11453-11464 call make_subsidiaries (coding.c:10968-10983).
+/// Its Linux string-only `(intern-soft name)` / nearby-name probe returned
+/// `(t nil)`. macOS applicability follows that unconditional source path;
+/// the new row has no macOS oracle observation. Its host mask is not an
+/// attestation claim and adds no Windows exception.
 #[cfg(feature = "test-support")]
 const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     GnuBootExtraDefsym {
         spelling: "wheel-down",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS | BOOT_EXTRA_WINDOWS,
         source_file: "lisp/mouse.el",
         source_line: 138,
@@ -154,6 +194,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "wheel-up",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS | BOOT_EXTRA_WINDOWS,
         source_file: "lisp/mouse.el",
         source_line: 138,
@@ -161,6 +202,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "wheel-left",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS | BOOT_EXTRA_WINDOWS,
         source_file: "lisp/mouse.el",
         source_line: 138,
@@ -168,6 +210,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "wheel-right",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS | BOOT_EXTRA_WINDOWS,
         source_file: "lisp/mouse.el",
         source_line: 138,
@@ -175,6 +218,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "condensed",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/font.c",
         source_line: 103,
@@ -182,6 +226,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "expanded",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/font.c",
         source_line: 107,
@@ -189,6 +234,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "reverse-italic",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/font.c",
         source_line: 90,
@@ -196,6 +242,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "reverse-oblique",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/font.c",
         source_line: 89,
@@ -203,6 +250,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "frame-title-format",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/xdisp.c",
         source_line: 38656,
@@ -210,6 +258,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "icon-title-format",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/xdisp.c",
         source_line: 38664,
@@ -217,6 +266,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "tool-bar-style",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/xdisp.c",
         source_line: 38817,
@@ -224,6 +274,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "lcms2",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "src/lcms.c",
         source_line: 601,
@@ -231,6 +282,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "link",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/dnd.el",
         source_line: 545,
@@ -238,6 +290,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "unknown",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/format.el",
         source_line: 562,
@@ -245,6 +298,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "warning",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/faces.el",
         source_line: 3103,
@@ -252,6 +306,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "underline",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/faces.el",
         source_line: 2458,
@@ -259,6 +314,7 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "latin-1",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/international/mule-conf.el",
         source_line: 1371,
@@ -266,10 +322,19 @@ const GNU_BOOT_EXTRA_DEFSYMS: &[GnuBootExtraDefsym] = &[
     },
     GnuBootExtraDefsym {
         spelling: "overriding-text-conversion-style",
+        origin: GnuBootSpellingOrigin::Literal,
         host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
         source_file: "lisp/subr.el",
         source_line: 3968,
         source_needle: "(defvar overriding-text-conversion-style)",
+    },
+    GnuBootExtraDefsym {
+        spelling: "utf-16le-dos",
+        origin: GnuBootSpellingOrigin::CodingSubsidiary { base: "utf-16le" },
+        host_mask: BOOT_EXTRA_LINUX | BOOT_EXTRA_MACOS,
+        source_file: "lisp/international/mule-conf.el",
+        source_line: 1420,
+        source_needle: "(define-coding-system 'utf-16le",
     },
 ];
 
@@ -310,11 +375,7 @@ pub(crate) fn is_gnu_defsym_spelling_boot_member_for_this_profile(name: &str) ->
         // member. `boot_extra_citations_drift_tests` re-reads the pinned
         // source for the full check; this keeps the data self-describing in
         // every test-support build.
-        row.spelling == name
-            && row.host_mask & host != 0
-            && row.source_line != 0
-            && !row.source_file.is_empty()
-            && row.source_needle.contains(row.spelling)
+        row.spelling == name && row.host_mask & host != 0 && row.has_valid_citation_shape()
     })
 }
 
