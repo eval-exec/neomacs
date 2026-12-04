@@ -32,8 +32,12 @@
   (select-frame-set-input-focus (selected-frame))
   (redisplay t)
   (add-hook 'post-command-hook #'cursor265-after-command)
-  (with-temp-file (concat (getenv "CURSOR265_RESULT") ".ready")
-    (insert (number-to-string (emacs-pid)))))
+  ;; The driver treats existence as readiness, so publish only a complete PID.
+  (let* ((ready (concat (getenv "CURSOR265_RESULT") ".ready"))
+         (pending (concat ready ".pending")))
+    (with-temp-file pending
+      (insert (number-to-string (emacs-pid))))
+    (rename-file pending ready t)))
 (defun cursor265-after-command ()
   (when (memq this-command '(move-beginning-of-line move-end-of-line))
     (remove-hook 'post-command-hook #'cursor265-after-command)
