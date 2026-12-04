@@ -313,6 +313,53 @@ fn cursor_info_defect(record: &DrawRecord<'_>, neo_output: &str) -> Option<Strin
     })
 }
 
+/// The `presentation=N` id in a `stage=draw` line.
+fn draw_presentation(line: &str) -> Option<u64> {
+    line.split(" stage=draw presentation=")
+        .nth(1)?
+        .split(' ')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The step's target presentation id (`last_interaction_presentation` sampled
+/// right after its `(redisplay t)` and `window-cursor-info`), emitted as
+/// `CURSOR-ROW-WALK-TARGET CASE STEP PRESENTATION`.
+fn target_presentation_record(output: &str, case: &str, step: &str) -> Option<u64> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("CURSOR-ROW-WALK-TARGET "))
+        .find_map(|record| {
+            let fields: Vec<&str> = record.split_whitespace().collect();
+            let [rec_case, rec_step, pres] = fields[..] else {
+                return None;
+            };
+            (rec_case == case && rec_step == step)
+                .then(|| pres.parse().ok())
+                .flatten()
+        })
+}
+
+/// Every captured `stage=draw` line must belong to the step's post-redisplay
+/// presentation (`draw >= target`), never an in-flight pre-step draw delayed
+/// under load. Fails closed if either presentation id is missing.
+fn presentation_defect(record: &DrawRecord<'_>, neo_output: &str) -> Option<String> {
+    let target = target_presentation_record(neo_output, record.case, record.step);
+    let drawn = draw_presentation(record.line);
+    match (drawn, target) {
+        (Some(drawn), Some(target)) if drawn >= target => None,
+        (Some(drawn), Some(target)) => Some(format!(
+            "  {} {}: stale draw presentation={drawn} < target presentation={target}\n    {}",
+            record.case, record.step, record.line
+        )),
+        _ => Some(format!(
+            "  {} {}: missing presentation ids (drawn={drawn:?}, target={target:?})\n    {}",
+            record.case, record.step, record.line
+        )),
+    }
+}
+
 fn walk_matches_gnu(neo_backend: GuiBackend) {
     let root = neomacs_infra::workspace_root();
     let artifacts = root
@@ -377,7 +424,11 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
     assert_eq!(draws.len(), gnu.len(), "one Neomacs draw line per step");
     let misdrawn: Vec<String> = draws
         .iter()
-        .filter_map(|draw| draw_defect(draw).or_else(|| cursor_info_defect(draw, &neo_output)))
+        .filter_map(|draw| {
+            draw_defect(draw)
+                .or_else(|| presentation_defect(draw, &neo_output))
+                .or_else(|| cursor_info_defect(draw, &neo_output))
+        })
         .collect();
     let diverging: Vec<String> = gnu
         .iter()
@@ -463,5 +514,38 @@ fn cursor_info_defect_catches_a_drawn_cursor_away_from_window_cursor_info() {
     assert!(
         cursor_info_defect(&record, "").is_some(),
         "a step without its window-cursor-info record fails closed"
+    );
+}
+
+/// A `stage=draw` line from an earlier presentation than the step's recorded
+/// `last_interaction_presentation` (e.g. an in-flight pre-step draw flushed
+/// under heavy load) must fail closed, while a draw at or after the target
+/// passes.
+#[test]
+fn presentation_defect_catches_a_stale_draw_presentation() {
+    let stale_line = "frame=4294967297 stage=draw presentation=559 window=3 charpos=1943 \
+        style=Hollow layout=(row=18 col=6 slot=18,6 x=56.0 y=357.0 w=8.0 h=17.0 \
+        ascent=13.0) drawn=(56.0,357.0 8.0x17.0) drawn_in_row=true \
+        text_area=(8.0,51.0 640.0x595.0) row=(role=Text top=357.0 h=17.0 pixel_y=306.0 \
+        ascent=13.0 spacing=0.0 chars=1942..1943 cursor_col=6 damage=Reused) glyph=missing";
+    let fresh_line = stale_line.replace("presentation=559", "presentation=560");
+    let newer_line = stale_line.replace("presentation=559", "presentation=562");
+    let target_out = "CURSOR-ROW-WALK-TARGET mid-one-paren-elisp-doom down-2 560\n";
+    let record = |line| DrawRecord {
+        case: "mid-one-paren-elisp-doom",
+        step: "down-2",
+        line,
+    };
+    assert_eq!(presentation_defect(&record(&fresh_line), target_out), None);
+    assert_eq!(presentation_defect(&record(&newer_line), target_out), None);
+    let defect = presentation_defect(&record(stale_line), target_out)
+        .expect("stale pre-step presentation must fail");
+    assert!(
+        defect.contains("presentation=559") && defect.contains("presentation=560"),
+        "defect must name both presentation ids: {defect}"
+    );
+    assert!(
+        presentation_defect(&record(&fresh_line), "").is_some(),
+        "missing target presentation record must fail closed"
     );
 }

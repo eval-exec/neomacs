@@ -229,8 +229,13 @@ starts in *scratch* (see `neo-row-walk-note-buffer')."
 ;; Neomacs also logs where the cursor is DRAWN (`neomacs::cursor_geometry',
 ;; stage=draw), which `window-cursor-info' cannot show: the renderer places
 ;; the cursor from the glyph in its slot, not from layout's rectangle.  Each
-;; step waits for a draw line newer than the step's stimulus and copies the
-;; latest one as CURSOR-ROW-WALK-DRAW CASE STEP LINE.  GNU has no such log.
+;; step samples `last_interaction_presentation' right after its `(redisplay t)'
+;; (matching `window-cursor-info') and waits for a `stage=draw' line with
+;; `presentation >= TARGET' before copying it as
+;; CURSOR-ROW-WALK-DRAW CASE STEP LINE.  Matching by presentation id rather
+;; than raw log line count prevents an in-flight pre-step draw (or buffered
+;; non-blocking log flush under heavy host load) from being paired with the
+;; next step's `window-cursor-info'.  GNU has no such log.
 (defun neo-row-walk-draw-lines ()
   "The stage=draw lines of NEOMACS_LOG_FILE, oldest first; nil on GNU."
   (let ((path (getenv "NEOMACS_LOG_FILE")))
@@ -246,21 +251,46 @@ starts in *scratch* (see `neo-row-walk-note-buffer')."
             (forward-line 1))
           (nreverse lines))))))
 
-(defun neo-row-walk-after-draw (name step before continuation)
-  "On Neomacs, wait for a draw line past BEFORE and copy it; then CONTINUATION."
+(defun neo-row-walk-draw-presentation (line)
+  "Return the integer presentation id in draw LINE, or nil."
+  (when (and (stringp line)
+             (string-match " stage=draw presentation=\\([0-9]+\\)" line))
+    (string-to-number (match-string 1 line))))
+
+(defun neo-row-walk-target-presentation ()
+  "Return Neomacs's latest published presentation id, or nil on GNU.
+Called once right after the step's `(redisplay t)' and `neo-row-walk-record':
+`display-debug' samples `last_interaction_presentation' before its internal
+snapshot pass allocates a discarded id, so the returned id names the exact
+frame that populated `window-cursor-info'."
+  (when (fboundp 'neomacs--frame-snapshot)
+    (let* ((json (neomacs--frame-snapshot nil 'display-debug))
+           (parsed (json-parse-string json :object-type 'alist))
+           (serial (cdr (assq 'last_interaction_presentation parsed))))
+      (unless (and (integerp serial) (> serial 0))
+        (error "Missing last_interaction_presentation in display-debug: %S" serial))
+      serial)))
+
+(defun neo-row-walk-after-draw (name step target-presentation continuation)
+  "On Neomacs, wait for a draw line at or past TARGET-PRESENTATION; then CONTINUATION."
   (condition-case err
       (if (not (fboundp 'neomacs--frame-snapshot))
           (run-at-time 0.05 nil continuation)
-        (let ((lines (neo-row-walk-draw-lines)))
+        (let* ((lines (neo-row-walk-draw-lines))
+               (latest (car (last lines)))
+               (latest-pres (neo-row-walk-draw-presentation latest)))
           (cond
-           ((> (length lines) before)
+           ((and latest latest-pres (>= latest-pres target-presentation))
             (neo-row-walk-emit
-             (format "CURSOR-ROW-WALK-DRAW %s %s %s" name step (car (last lines))))
+             (format "CURSOR-ROW-WALK-TARGET %s %s %d" name step target-presentation))
+            (neo-row-walk-emit
+             (format "CURSOR-ROW-WALK-DRAW %s %s %s" name step latest))
             (run-at-time 0.05 nil continuation))
            ((> (float-time) neo-row-walk-deadline)
-            (error "Readiness expired: no cursor_geometry draw line for %s %s" name step))
+            (error "Readiness expired: no cursor_geometry draw line >= presentation %S for %s %s (latest=%S)"
+                   target-presentation name step latest-pres))
            (t (run-at-time 0.05 nil #'neo-row-walk-after-draw
-                           name step before continuation)))))
+                           name step target-presentation continuation)))))
     (error (neo-row-walk-fail err))))
 
 ;; Each phase of a step runs in a fresh timer callback on both editors.
@@ -288,17 +318,14 @@ starts in *scratch* (see `neo-row-walk-note-buffer')."
      (lambda ()
        (condition-case err
            (pcase-let* ((`(,label . ,action) (car steps))
-                        (_ (neo-row-walk-note-buffer name label 'act))
-                        (count (length (neo-row-walk-draw-lines)))
-                        ;; A step with no stimulus accepts the latest line.
-                        (drawn (if action count (max 0 (1- count)))))
+                        (_ (neo-row-walk-note-buffer name label 'act)))
              (when action (funcall action))
              (neo-row-walk-after-redisplay
               (lambda ()
                 (neo-row-walk-note-buffer name label 'record)
                 (neo-row-walk-record name label)
                 (neo-row-walk-after-draw
-                 name label drawn
+                 name label (neo-row-walk-target-presentation)
                  (lambda () (neo-row-walk-steps name (cdr steps) rest))))))
          (error (neo-row-walk-fail err)))))))
 
