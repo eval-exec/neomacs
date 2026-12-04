@@ -65,9 +65,10 @@ impl ExplicitEphemeronGcGuard {
     fn commit(
         &mut self,
         reclaimed_frames: Vec<u64>,
+        reclaimed_windows: Vec<u64>,
         reclaimed_processes: Vec<neovm_value::heap_types::ProcessId>,
         reclaimed_buffers: Vec<neovm_edit::buffer::BufferId>,
-        window_materialized: impl Fn(u64) -> bool,
+        window_still_registered: impl Fn(u64) -> bool,
     ) {
         self.committed = true;
         let taken_frames = std::mem::take(&mut self.taken_frames);
@@ -81,7 +82,8 @@ impl ExplicitEphemeronGcGuard {
             (*self.frames).commit_reclaimed_deleted_frames(
                 taken_frames,
                 &reclaimed_frames,
-                window_materialized,
+                &reclaimed_windows,
+                window_still_registered,
             );
             (*self.processes)
                 .restore_reached_retired_processes(taken_processes, reclaimed_processes);
@@ -1972,16 +1974,18 @@ impl Context {
                 let frames_ptr = self.frames.provenance_root().as_ptr();
                 let processes_ptr = self.processes.cell().as_ptr();
                 let buffers_ptr = std::ptr::addr_of_mut!(self.edit.buffers);
-                let (frame_ephemerons, taken_frames) = self
-                    .frames
-                    .take_deleted_frames_for_gc(|id| (*heap_ptr).window_object_registered(id));
-                (*heap_ptr).arm_deleted_frame_ephemerons(frame_ephemerons);
+                let deleted_frames_arm = self.frames.take_deleted_frames_for_gc(
+                    |id| (*heap_ptr).registered_frame_value(id),
+                    |id| (*heap_ptr).registered_window_value(id),
+                );
+                (*heap_ptr).arm_deleted_frame_ephemerons(deleted_frames_arm.frame_ephemerons);
+                (*heap_ptr).arm_deleted_window_ephemerons(deleted_frames_arm.window_ephemerons);
                 let mut ephemeron_guard = ExplicitEphemeronGcGuard {
                     frames: frames_ptr,
                     processes: processes_ptr,
                     buffers: buffers_ptr,
                     heap: heap_ptr,
-                    taken_frames,
+                    taken_frames: deleted_frames_arm.taken,
                     taken_processes: retired_processes,
                     taken_buffers: killed_buffers,
                     committed: false,
@@ -2008,13 +2012,15 @@ impl Context {
                 // Take every reclaimed-id list before commit. Commit uses
                 // the manager pointers; this heap use does not overlap that.
                 let reclaimed_frames = (*heap_ptr).take_reclaimed_frame_ids();
+                let reclaimed_windows = (*heap_ptr).take_reclaimed_window_ids();
                 let reclaimed_processes = (*heap_ptr).take_reclaimed_process_ids();
                 let reclaimed_buffers = (*heap_ptr).take_reclaimed_buffer_ids();
                 ephemeron_guard.commit(
                     reclaimed_frames,
+                    reclaimed_windows,
                     reclaimed_processes,
                     reclaimed_buffers,
-                    |id| (*heap_ptr).window_object_registered(id),
+                    |id| (*heap_ptr).registered_window_value(id).is_some(),
                 );
                 cycle_completed = true;
             } else {

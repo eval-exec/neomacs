@@ -88,6 +88,7 @@ fn arm_unreferenced_records(ev: &mut Context) -> ArmedRecords {
         .insert(window, vec![(Value::symbol("unwind-marker"), marker)]);
     let _ = frames;
     let _ = Value::mint_frame(frame.0);
+    let _ = Value::make_window(window.0);
 
     assert!(
         ev.buffer_manager()
@@ -195,6 +196,12 @@ fn panic_inside_the_armed_window_restores_records_and_the_next_collection_reclai
     assert!(
         ev.tagged_heap.buffer_value(armed.buffer).is_none(),
         "the killed buffer's registry entry survived"
+    );
+    assert!(
+        ev.tagged_heap
+            .registered_window_value(armed.window.0)
+            .is_none(),
+        "the deleted frame's materialized window registry entry survived"
     );
     assert!(ev.tagged_heap.explicit_ephemeron_arm_is_clear());
 }

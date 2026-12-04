@@ -446,3 +446,86 @@ fn window_list_on_dead_frame_preserves_selected_window_eq_identity() {
         Value::list(vec![Value::T, Value::T])
     );
 }
+
+#[test]
+fn window_list_on_dead_frame_preserves_eq_across_gc_and_reclaims_when_dropped() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("ephemeral-eq-gc", 80, 24, buf);
+    let wid = root_window(&ev, id);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("dead-f", frame);
+
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    // Materialize the deleted frame's selected window via `(window-list dead-f)`
+    // without keeping any Lisp reference to the window object itself.
+    let signaled_before = ev
+        .eval_str("(condition-case e (window-list dead-f) (error (car (cdr (cdr e)))))")
+        .expect("first window-list on dead frame");
+    assert_eq!(Value::registered_window(wid.0), Some(signaled_before));
+
+    // Phase 1: `dead-f` is still rooted, so GC must keep both `dead-f` and its
+    // materialized `selected_window` alive, preserving `eq` across GC.
+    ev.eval_str("(garbage-collect)")
+        .expect("gc while dead-f rooted");
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert_eq!(Value::registered_window(wid.0), Some(signaled_before));
+    let signaled_after = ev
+        .eval_str("(condition-case e (window-list dead-f) (error (car (cdr (cdr e)))))")
+        .expect("second window-list on dead frame after gc");
+    assert_eq!(
+        signaled_after, signaled_before,
+        "selected window must remain eq across GC while its dead frame is reachable"
+    );
+
+    // Phase 2: drop `dead-f`; neither frame nor materialized window is rooted,
+    // so GC must reclaim both registry entries and manager records.
+    ev.set_variable("dead-f", Value::NIL);
+    ev.eval_str("(garbage-collect)")
+        .expect("gc after dropping dead-f");
+    assert!(
+        Value::registered_frame(id.0).is_none(),
+        "deleted frame must not stay pinned in frame_registry after (window-list dead-f)"
+    );
+    assert!(
+        Value::registered_window(wid.0).is_none(),
+        "deleted frame's window must not stay pinned in window_registry after drop"
+    );
+    assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&wid));
+}
+
+#[test]
+fn materialized_window_and_deleted_frame_cycle_reclaimed_when_both_dropped() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("cycle-dead", 80, 24, buf);
+    let wid = root_window(&ev, id);
+    let frame = Value::make_frame(id.0);
+    let window = Value::make_window(wid.0);
+    ev.frame_manager_mut().set_window_parameter(
+        wid,
+        Value::symbol("self-cycle"),
+        Value::cons(frame, window),
+    );
+    assert!(ev.frame_manager_mut().delete_frame(id).was_deleted());
+
+    // Neither frame nor window is referenced from any Lisp root; their mutual
+    // cycle through `deleted_window_parameters` and `w->frame` must not pin.
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    assert!(Value::registered_frame(id.0).is_none());
+    assert!(Value::registered_window(wid.0).is_none());
+    assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&wid)
+    );
+}

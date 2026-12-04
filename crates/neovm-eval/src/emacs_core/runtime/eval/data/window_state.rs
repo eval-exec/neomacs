@@ -3506,6 +3506,14 @@ pub(crate) struct DeletedFrameGcRecord {
     pub(crate) windows: Vec<DeletedFrameWindowRecord>,
 }
 
+/// Armed deleted-frame and deleted-window ephemerons plus the taken manager
+/// records for one explicit stop-the-world collection.
+pub(crate) struct DeletedFramesGcArm {
+    pub(crate) frame_ephemerons: Vec<(u64, Vec<Value>)>,
+    pub(crate) window_ephemerons: Vec<(u64, Vec<Value>)>,
+    pub(crate) taken: Vec<DeletedFrameGcRecord>,
+}
+
 /// What a deleted window remembers on the window object GNU keeps alive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeletedWindowRecord {
@@ -8407,49 +8415,83 @@ impl FrameManager {
         a_z.cmp(&b_z).then_with(|| a.0.cmp(&b.0))
     }
 
-    /// Pull dead-frame window records out of the traced maps for one explicit
-    /// full collection.
+    /// Pull dead-frame and dead-frame-window records out of the traced maps
+    /// for one explicit full collection.
     ///
     /// The set of frames is the tombstone map. Grouping `deleted_windows` by
     /// owner would skip a deleted frame that has no window record, and that
     /// frame would stay an unconditional registry root. A tombstone is armed
     /// with whatever fields it has, including an empty list.
     ///
-    /// A dead frame that owns any materialized window object is not armed.
-    /// GNU `mark_window` marks `w->frame`, and the window registry keeps that
-    /// window object for the session, so the frame stays an ordinary root and
-    /// its parameter records stay in the traced maps. Windows deleted from a
-    /// frame that is still live stay in the maps as well.
+    /// Materialized window objects owned by a deleted frame are armed as
+    /// `deleted_window_ephemerons` rather than pinning `window_registry`
+    /// unconditionally:
+    /// - Reaching a deleted window marks its owning deleted frame (`w->frame`,
+    ///   mirroring GNU `mark_window`) and its `deleted_window_parameters`.
+    /// - Reaching a deleted frame marks its materialized `selected_window`
+    ///   (mirroring GNU `mark_frame`), so `(window-list DEAD)` preserves GNU
+    ///   `eq` object identity across GC while `DEAD` is reachable.
+    /// - When neither the deleted frame nor any of its windows is reachable,
+    ///   both the frame and all of its materialized windows are reclaimed.
+    ///
+    /// Windows deleted from a frame that is still live stay in the traced maps.
     pub(crate) fn take_deleted_frames_for_gc(
         &mut self,
-        window_materialized: impl Fn(u64) -> bool,
-    ) -> (Vec<(u64, Vec<Value>)>, Vec<DeletedFrameGcRecord>) {
+        frame_value: impl Fn(u64) -> Option<Value>,
+        window_value: impl Fn(u64) -> Option<Value>,
+    ) -> DeletedFramesGcArm {
         let frame_ids: Vec<FrameId> = self.deleted_frames.keys().copied().collect();
-        let mut ephemerons = Vec::new();
+        let mut frame_ephemerons = Vec::new();
+        let mut window_ephemerons = Vec::new();
         let mut taken = Vec::new();
         for frame_id in frame_ids {
             if self.frames.contains_key(&frame_id) {
                 continue;
             }
+            let tombstone = self.deleted_frames[&frame_id];
+            let frame_obj = frame_value(frame_id.0);
             let windows: Vec<WindowId> = self
                 .deleted_windows
                 .iter()
                 .filter_map(|(wid, record)| (record.owner == Some(frame_id)).then_some(*wid))
                 .collect();
-            if windows.iter().any(|wid| window_materialized(wid.0)) {
-                continue;
-            }
-            let mut fields = Vec::new();
+            let mut frame_fields = Vec::new();
             let mut records = Vec::new();
+            let selected_wid = tombstone.selected_window();
+            let mut armed_selected = false;
+            if selected_wid.0 != 0
+                && let Some(selected_val) = window_value(selected_wid.0)
+            {
+                // GNU `mark_frame` marks `f->selected_window`; keep the
+                // materialized selected window alive while its dead frame is
+                // reachable so `(window-list DEAD)` preserves `eq` across GC.
+                frame_fields.push(selected_val);
+            }
             for wid in windows {
                 let Some(record) = self.deleted_windows.remove(&wid) else {
                     continue;
                 };
                 let parameters = self.deleted_window_parameters.remove(&wid);
-                if let Some(params) = parameters.as_ref() {
+                if window_value(wid.0).is_some() {
+                    let mut win_fields = Vec::new();
+                    if let Some(fval) = frame_obj {
+                        // GNU `mark_window` marks `w->frame`.
+                        win_fields.push(fval);
+                    }
+                    if let Some(params) = parameters.as_ref() {
+                        for (key, value) in params {
+                            win_fields.push(*key);
+                            win_fields.push(*value);
+                        }
+                    }
+                    window_ephemerons.push((wid.0, win_fields));
+                    if wid == selected_wid {
+                        armed_selected = true;
+                    }
+                } else if let Some(params) = parameters.as_ref() {
                     for (key, value) in params {
-                        fields.push(*key);
-                        fields.push(*value);
+                        frame_fields.push(*key);
+                        frame_fields.push(*value);
                     }
                 }
                 records.push(DeletedFrameWindowRecord {
@@ -8458,13 +8500,24 @@ impl FrameManager {
                     parameters,
                 });
             }
-            ephemerons.push((frame_id.0, fields));
+            if !armed_selected && selected_wid.0 != 0 && window_value(selected_wid.0).is_some() {
+                let mut win_fields = Vec::new();
+                if let Some(fval) = frame_obj {
+                    win_fields.push(fval);
+                }
+                window_ephemerons.push((selected_wid.0, win_fields));
+            }
+            frame_ephemerons.push((frame_id.0, frame_fields));
             taken.push(DeletedFrameGcRecord {
                 frame_id: frame_id.0,
                 windows: records,
             });
         }
-        (ephemerons, taken)
+        DeletedFramesGcArm {
+            frame_ephemerons,
+            window_ephemerons,
+            taken,
+        }
     }
 
     /// Put an uncommitted batch back. A panicking collection calls this from
@@ -8491,30 +8544,38 @@ impl FrameManager {
         self.deleted_frames.remove(&frame_id);
     }
 
-    /// Apply one collection's reclaimed frame ids.
+    /// Apply one collection's reclaimed frame and window ids.
     ///
-    /// Reached frames get their window records back. A reclaimed frame drops
-    /// `deleted_windows` and `deleted_window_parameters` only for windows that
-    /// have no materialized window object. A materialized window keeps its
-    /// records even if its frame id was reported reclaimed.
+    /// Reached frames get back their non-reclaimed window records (windows of
+    /// that frame whose materialized handles were unreachable are dropped).
+    /// Reclaimed frames drop their tombstones and all of their window records
+    /// except any window still registered in `window_registry` (defensive
+    /// backstop; by fixpoint invariant any surviving window marked its frame).
     pub(crate) fn commit_reclaimed_deleted_frames(
         &mut self,
         taken: Vec<DeletedFrameGcRecord>,
-        reclaimed: &[u64],
-        window_materialized: impl Fn(u64) -> bool,
+        reclaimed_frames: &[u64],
+        reclaimed_windows: &[u64],
+        window_still_registered: impl Fn(u64) -> bool,
     ) {
-        let reclaimed: HashSet<u64> = reclaimed.iter().copied().collect();
+        let reclaimed_frames: HashSet<u64> = reclaimed_frames.iter().copied().collect();
+        let reclaimed_windows: HashSet<u64> = reclaimed_windows.iter().copied().collect();
         for frame in taken {
-            if reclaimed.contains(&frame.frame_id) {
+            if reclaimed_frames.contains(&frame.frame_id) {
                 self.forget_reclaimed_frame(FrameId(frame.frame_id));
                 let (keep, drop_these): (Vec<_>, Vec<_>) = frame
                     .windows
                     .into_iter()
-                    .partition(|window| window_materialized(window.window.0));
+                    .partition(|window| window_still_registered(window.window.0));
                 drop(drop_these);
                 self.put_back_deleted_frame_windows(keep);
             } else {
-                self.put_back_deleted_frame_windows(frame.windows);
+                let (drop_these, keep): (Vec<_>, Vec<_>) = frame
+                    .windows
+                    .into_iter()
+                    .partition(|window| reclaimed_windows.contains(&window.window.0));
+                drop(drop_these);
+                self.put_back_deleted_frame_windows(keep);
             }
         }
     }
