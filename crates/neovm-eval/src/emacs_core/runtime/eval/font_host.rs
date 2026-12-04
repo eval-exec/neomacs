@@ -17,7 +17,7 @@
 use super::Context;
 use super::protocol::{DisplayHost, FontOpeningSize, PositiveFontScalar, SystemFontRole};
 pub use crate::host_effect::font_host::{
-    FontCoverageRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
+    FontCoverageRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
     GraphicalFaceAttributeRepr, OtfSideRepr,
 };
 use neovm_value::display_vocab::FrameId;
@@ -125,6 +125,19 @@ pub(crate) fn perform_font_host(
                 Ok(super::protocol::FontCoverage::NeedsOpening) => {
                     FontHostReply::Coverage(FontCoverageRepr::NeedsOpening)
                 }
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::GlyphMetrics(encoded) => {
+            let wire = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire,
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(request) = wire.into_request() else {
+                return FontHostReply::HostError("invalid glyph metrics request".to_owned());
+            };
+            match host.font_glyph_metrics(request) {
+                Ok(metrics) => FontHostReply::GlyphMetrics(metrics),
                 Err(message) => FontHostReply::HostError(message),
             }
         }
@@ -723,6 +736,36 @@ impl CoverageRequestWire {
             frame_id: FrameId(self.frame),
             target,
             character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
+        })
+    }
+}
+
+/// The exact opened realization and one batch of Emacs character codes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GlyphMetricsRequestWire {
+    identity: neomacs_display_protocol::font::ResolvedFontIdentity,
+    pixel_size: u32,
+    characters: Vec<u32>,
+}
+
+impl GlyphMetricsRequestWire {
+    pub fn from_request(request: &super::protocol::FontGlyphMetricsRequest) -> Self {
+        Self {
+            identity: request.identity.clone(),
+            pixel_size: request.pixel_size.get(),
+            characters: request.characters.iter().map(|ch| ch.code()).collect(),
+        }
+    }
+
+    fn into_request(self) -> Option<super::protocol::FontGlyphMetricsRequest> {
+        Some(super::protocol::FontGlyphMetricsRequest {
+            identity: self.identity,
+            pixel_size: NonZeroU32::new(self.pixel_size)?,
+            characters: self
+                .characters
+                .into_iter()
+                .map(neovm_value::emacs_char::EmacsChar::from_code)
+                .collect::<Option<Vec<_>>>()?,
         })
     }
 }

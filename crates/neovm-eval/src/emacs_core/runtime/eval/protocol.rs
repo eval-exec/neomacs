@@ -334,6 +334,14 @@ pub struct FontCoverageRequest {
     pub character: EmacsChar,
 }
 
+/// All characters are measured on this retained opened identity and size.
+#[derive(Clone, Debug)]
+pub struct FontGlyphMetricsRequest {
+    pub identity: ResolvedFontIdentity,
+    pub pixel_size: std::num::NonZeroU32,
+    pub characters: Vec<EmacsChar>,
+}
+
 /// Fully qualified GNU resource keys. Native backends own their database
 /// precedence, including whether explicit resources bypass inhibition.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -709,6 +717,12 @@ pub trait DisplayHost {
         _request: FontCoverageRequest,
     ) -> Result<FontCoverage, String> {
         Ok(FontCoverage::NeedsOpening)
+    }
+    fn font_glyph_metrics(
+        &mut self,
+        _request: FontGlyphMetricsRequest,
+    ) -> Result<Vec<Option<crate::host_effect::font_host::FontGlyphMetricsRepr>>, String> {
+        Err("opened-font glyph metrics are unavailable".to_owned())
     }
     /// GNU `font_pixel_size` for a point size on the selected frame: the
     /// frame's resolution converts points to pixels. `None` when the host has

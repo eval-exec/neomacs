@@ -506,6 +506,10 @@ pub enum EntityMetricsPayload {}
 #[derive(Debug)]
 pub enum CoverageRequestPayload {}
 
+/// Marker: an exact opened font's unshaped glyph metrics request.
+#[derive(Debug)]
+pub enum GlyphMetricsRequestPayload {}
+
 /// Marker: an `Encoded` character font request (`font-at`,
 /// `internal-char-font`, `face-font`).
 #[derive(Debug)]
@@ -599,6 +603,17 @@ pub enum FontCoverageRepr {
     NeedsOpening,
 }
 
+/// One encoded glyph and its integer logical-pixel driver metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontGlyphMetricsRepr {
+    pub code: u32,
+    pub width: i64,
+    pub lbearing: i64,
+    pub rbearing: i64,
+    pub ascent: i64,
+    pub descent: i64,
+}
+
 /// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
 /// data; the host answers from its font catalog and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -619,6 +634,8 @@ pub enum FontHostRequest {
     OtfCapability { file: String, index: u32 },
     /// Whether one font covers one character.
     Coverage(Encoded<CoverageRequestPayload>),
+    /// `font-get-glyphs`: one batch on the exact opened font, without fallback.
+    GlyphMetrics(Encoded<GlyphMetricsRequestPayload>),
     /// The font for one character of one face (class 1b-iii).
     ResolveForChar(Encoded<CharFontRequestPayload>),
     /// The font a frame or face font request opens (class 1b-iv).
@@ -664,6 +681,8 @@ pub enum FontHostReply {
     /// GSUB and GPOS, if the file has an OpenType capability.
     Otf(Option<(OtfSideRepr, OtfSideRepr)>),
     Coverage(FontCoverageRepr),
+    /// A missing glyph is a nil entry, distinct from a present zero-width glyph.
+    GlyphMetrics(Vec<Option<FontGlyphMetricsRepr>>),
     /// The match for a `ResolveForChar` request, if any.
     CharMatch(Option<Encoded<CharFontMatchPayload>>),
     /// The font for a `ResolveFrameFont` request, if any.

@@ -422,6 +422,56 @@ std::cfg_select! {
                 ch: char,
             ) -> Result<DeviceGlyphProbe, DeviceFontProbeError> {
                 let flags = device_load_flags(request)?;
+                let face = self.sized_face(request)?;
+                measure_device_glyph(face, request.size, flags, ch)
+            }
+
+            /// Unshaped glyph codes and ink extents from one exact sized face.
+            /// Missing coverage is distinct from a present zero-advance glyph.
+            pub(crate) fn glyph_text_metrics(
+                &mut self,
+                request: &ExactDeviceFontRequest<'_>,
+                characters: &[u32],
+                scale: neomacs_display_protocol::geometry::DeviceScale,
+            ) -> Result<Vec<Option<neomacs_font_materializer::GlyphTextMetrics>>, DeviceFontProbeError> {
+                let flags = device_load_flags(request)?;
+                let face = self.sized_face(request)?;
+                characters.iter().map(|&character| {
+                    // Cairo's UTF-8 encoder cannot encode these Emacs characters.
+                    let Some(ch) = char::from_u32(character) else {
+                        return Ok(None);
+                    };
+                    let Some(code) = face.get_char_index(ch as usize) else {
+                        return Ok(None);
+                    };
+                    face.load_glyph(code, flags)?;
+                    let slot = face.glyph();
+                    let metrics = slot.metrics();
+                    let fixed = |value: freetype::ffi::FT_Pos| value as f64 / 64.0;
+                    let x_bearing = fixed(metrics.horiBearingX);
+                    let y_bearing = -fixed(metrics.horiBearingY);
+                    let ink_width = fixed(metrics.width);
+                    let ink_height = fixed(metrics.height);
+                    let logical = |pixels: f64| pixels as f32 / scale.get();
+                    // GNU ftcrfont_glyph_extents: round the advance separately
+                    // from ink, and retain signed bearings and descent.
+                    Ok(Some(neomacs_font_materializer::GlyphTextMetrics {
+                        code,
+                        extents: neomacs_font_materializer::GlyphTextExtents {
+                            advance_px: logical(fixed(slot.advance().x).round()),
+                            lbearing_px: logical(x_bearing.floor()),
+                            rbearing_px: logical((x_bearing + ink_width).ceil()),
+                            ascent_px: logical((-y_bearing - 1.0 / 256.0).ceil()),
+                            descent_px: logical((ink_height + y_bearing).ceil()),
+                        },
+                    }))
+                }).collect()
+            }
+
+            fn sized_face(
+                &mut self,
+                request: &ExactDeviceFontRequest<'_>,
+            ) -> Result<&freetype::Face, DeviceFontProbeError> {
                 if let Some(index) = self.faces.iter().position(|face| face.matches(request)) {
                     let face = self.faces.remove(index).expect("matched face is present");
                     self.faces.push_front(face);
@@ -442,7 +492,7 @@ std::cfg_select! {
                         face,
                     });
                 }
-                measure_device_glyph(&self.faces[0].face, request.size, flags, ch)
+                Ok(&self.faces[0].face)
             }
         }
 

@@ -437,3 +437,7 @@ mod set_frame_size_sync_gui_oracle;
 
 #[path = "optional_scroll_bar_defaults_gui_oracle.rs"]
 mod optional_scroll_bar_defaults_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "font_get_glyphs_gui_oracle.rs"]
+mod font_get_glyphs_gui_oracle;

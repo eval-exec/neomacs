@@ -420,11 +420,9 @@ fn font_c_pure_primitives_validate_and_project_font_values() {
     assert!(items[2].is_bare_symbol_named(":height"));
     assert_eq!(items[3], Value::fixnum(100));
 
-    assert_eq!(
-        font_get_glyphs(vec![font_object, Value::fixnum(0), Value::fixnum(1)])
-            .expect("font-get-glyphs"),
-        Value::NIL
-    );
+    // font-get-glyphs is context-dependent: GNU rejects a buffer region
+    // starting at zero. Its registered main/worker route and exact error are
+    // covered in window_cmds/tests/font_host_route_test.rs.
     assert_eq!(
         font_has_char_p(
             &mut Context::new(crate::test_utils::unit_runtime()),

@@ -103,3 +103,151 @@ fn distinct_native_glyph_probes_share_one_face_open() {
     assert_eq!(service.device_glyph_advance(&font, 'α'), width);
     assert_eq!(crate::font::probe::exact_face_opens() - before, 2);
 }
+
+/// #938: an opened font's glyph metrics retain its source and sized face across
+/// batches; missing characters must not acquire a fallback font.
+#[test]
+fn opened_identity_glyph_metrics_preserve_ink_coverage_and_reuse() {
+    let file = neomacs_test_fonts::dejavu_2_37().mono_regular();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned DejaVu Sans Mono")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let identity = ResolvedFontIdentity::from_file(file.to_str().unwrap(), 0, None);
+    let before = crate::font::probe::exact_face_opens();
+    let characters = ['x' as u32, ' ' as u32, 'α' as u32, '中' as u32, 0x110000];
+    let metrics = service
+        .font_glyph_metrics_in_identity(&identity, 16.0, &characters)
+        .expect("exact opened-font metrics");
+    assert_eq!(metrics.len(), characters.len());
+    // Attested #938 exact-string-red x glyph, SHA256 b4a6c3e4...d3c582.
+    let x = metrics[0].expect("x glyph");
+    assert_eq!(x.code, 91);
+    assert_eq!(x.extents.advance_px, 10.0);
+    assert_eq!(x.extents.lbearing_px, 0.0);
+    assert_eq!(x.extents.rbearing_px, 10.0);
+    assert_eq!(x.extents.ascent_px, 9.0);
+    assert_eq!(x.extents.descent_px, 0.0);
+    let space = metrics[1].expect("space is a present glyph without ink");
+    assert!(space.extents.advance_px > 0.0);
+    assert_eq!(space.extents.lbearing_px, space.extents.rbearing_px);
+    assert_eq!(space.extents.ascent_px, 0.0);
+    assert_eq!(space.extents.descent_px, 0.0);
+    assert!(metrics[2].is_some(), "the exact font covers Greek alpha");
+    assert!(metrics[3].is_none(), "no CJK fallback for an opened font");
+    assert!(
+        metrics[4].is_none(),
+        "Emacs characters beyond Unicode stay missing"
+    );
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 1);
+
+    assert_eq!(
+        service
+            .font_glyph_metrics_in_identity(&identity, 16.0, &characters)
+            .expect("retained exact face"),
+        metrics
+    );
+    service
+        .font_glyph_metrics_in_identity(&identity, 16.0, &['β' as u32, 'γ' as u32])
+        .expect("new characters reuse the sized face");
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 1);
+    service.clear_local_caches();
+    assert_eq!(
+        service
+            .font_glyph_metrics_in_identity(&identity, 16.0, &characters)
+            .expect("same metrics after invalidation"),
+        metrics
+    );
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 2);
+}
+
+#[test]
+fn opened_identity_glyph_metrics_ignore_layout_device_scale() {
+    let file = neomacs_test_fonts::dejavu_2_37().mono_regular();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned DejaVu Sans Mono")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let identity = ResolvedFontIdentity::from_file(file.to_str().unwrap(), 0, None);
+    let characters = ['x' as u32, 'j' as u32, 'α' as u32, ' ' as u32];
+    let before = crate::font::probe::exact_face_opens();
+    let original = service
+        .font_glyph_metrics_in_identity(&identity, 16.0, &characters)
+        .expect("original opened-font metrics");
+    service.set_device_scale(neomacs_display_protocol::geometry::DeviceScale::new(2.0).unwrap());
+    assert_eq!(
+        service
+            .font_glyph_metrics_in_identity(&identity, 16.0, &characters)
+            .expect("same opened font after layout scale change"),
+        original,
+        "GNU ftcrfont retains the object's pixel-size font matrix and identity CTM"
+    );
+    assert_eq!(crate::font::probe::exact_face_opens() - before, 1);
+}
+
+#[test]
+fn opened_identity_glyph_metrics_keep_zero_advance_and_signed_ink() {
+    let file = neomacs_test_fonts::free_serif();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned FreeSerif")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let identity = ResolvedFontIdentity::from_file(file.to_str().unwrap(), 0, None);
+    let metrics = service
+        .font_glyph_metrics_in_identity(&identity, 14.0, &[0x0301])
+        .expect("combining mark metrics");
+    let mark = metrics[0].expect("zero advance does not mean missing");
+    // Checked GNU 31.1 direct font-get-glyphs, 14px ftcrhb, with the same
+    // target=pattern hintslight rule as TestFontconfig::new. Evidence:
+    // tmp/font-get-glyphs/freeserif-pattern-hintslight/results.json.
+    // FreeSerif SHA256: 658563c732eafdc851de2b3f38b27d0afcde5674b2f93440971b9693438c6494.
+    assert_eq!(mark.code, 708);
+    assert_eq!(mark.extents.advance_px, 0.0);
+    assert_eq!(mark.extents.lbearing_px, -4.0);
+    assert_eq!(mark.extents.rbearing_px, 0.0);
+    assert_eq!(mark.extents.ascent_px, 11.0);
+    assert_eq!(mark.extents.descent_px, -8.0);
+}
+
+#[test]
+fn opened_identity_glyph_metrics_refuse_unreplayable_realizations() {
+    let file = neomacs_test_fonts::dejavu_2_37().mono_regular();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned DejaVu Sans Mono")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let identity = ResolvedFontIdentity::from_file(file.to_str().unwrap(), 0, None);
+    for size in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert!(
+            service
+                .font_glyph_metrics_in_identity(&identity, size, &['x' as u32])
+                .is_err()
+        );
+    }
+    let mut missing_asset = identity.clone();
+    missing_asset.file_path = None;
+    assert!(
+        service
+            .font_glyph_metrics_in_identity(&missing_asset, 16.0, &['x' as u32])
+            .is_err(),
+        "an unavailable exact asset cannot become a family query"
+    );
+    let unsupported_axis = ResolvedFontIdentity::from_file_with_variations(
+        file.to_str().unwrap(),
+        0,
+        None,
+        vec![
+            neomacs_display_protocol::font::FontVariationCoord::try_new(
+                u32::from_be_bytes(*b"wdth"),
+                90.0,
+            )
+            .unwrap(),
+        ],
+    );
+    assert!(
+        service
+            .font_glyph_metrics_in_identity(&unsupported_axis, 16.0, &['x' as u32])
+            .is_err(),
+        "unsupported instance coordinates cannot silently measure the default"
+    );
+}

@@ -81,7 +81,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "font-get-glyphs",
-        NativeFn::NoContextVec(font_get_glyphs),
+        NativeFn::ContextVec(font_get_glyphs),
         SubrArity::new(3, Some(4)),
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(

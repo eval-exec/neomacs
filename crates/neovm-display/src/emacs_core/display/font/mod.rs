@@ -5294,27 +5294,163 @@ fn expect_font_character(value: Value) -> Result<char, Flow> {
     }
 }
 
-pub(crate) fn font_get_glyphs(args: Vec<Value>) -> EvalResult {
+pub(crate) fn font_get_glyphs(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    use neovm_eval::emacs_core::eval::font_host::{
+        FontHostReply, FontHostRequest, GlyphMetricsRequestWire,
+    };
+    use neovm_eval::emacs_core::eval::protocol::FontGlyphMetricsRequest;
+    use neovm_value::emacs_char::EmacsChar;
+
     expect_args_range("font-get-glyphs", &args, 3, 4)?;
-    if !is_font_object(&args[0]) {
+    let Some(opened) = OpenedFont::decode(&args[0]) else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-object"), args[0]],
         ));
+    };
+    let identity = opened.data.identity.clone();
+    let opened_size = opened.data.metrics.pixel_size;
+    let object = args.get(3).copied().unwrap_or(Value::NIL);
+    // GNU validate_region for the current buffer; validate_subarray for the
+    // explicit string/vector. These existing primitives retain the original
+    // operands in errors and preserve unibyte/multibyte representation.
+    let selected = if object.is_nil() {
+        neovm_edit::emacs_core::editfns::builtin_buffer_substring_no_properties(
+            eval,
+            vec![args[1], args[2]],
+        )?
+    } else if object.is_string() || object.is_vector() {
+        // GNU validate_subarray checks both endpoint types before bounds.
+        // substring_impl checks bounds while normalizing each endpoint, so
+        // validate types first to retain GNU's error order for mixed errors.
+        for endpoint in [args[1], args[2]] {
+            if !endpoint.is_nil() && endpoint.as_fixnum().is_none() {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("integerp"), endpoint],
+                ));
+            }
+        }
+        // The substring core's array-capable operation accepts both strings
+        // and vectors; preserve_props=false avoids copying text properties.
+        neovm_value::strings_core::substring_impl(
+            "substring",
+            &[object, args[1], args[2]],
+            false,
+        )?
+    } else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), object],
+        ));
+    };
+    let characters: Vec<EmacsChar> = if let Some(string) = selected.as_lisp_string() {
+        if string.is_multibyte() {
+            let mut bytes = string.as_bytes();
+            (0..string.schars())
+                .map(|_| {
+                    let (character, length) =
+                        neovm_value::heap_types::decode_declared_multibyte_char(bytes);
+                    bytes = &bytes[length..];
+                    character
+                })
+                .collect()
+        } else {
+            // GNU uses the unsigned byte value, not a multibyte raw-byte code.
+            string
+                .as_bytes()
+                .iter()
+                .map(|&byte| EmacsChar::from_char(char::from(byte)))
+                .collect()
+        }
+    } else if let Some(vector) = selected.as_vector_data() {
+        vector
+            .iter()
+            .map(|value| {
+                value
+                    .as_fixnum()
+                    .and_then(|code| u32::try_from(code).ok())
+                    .and_then(EmacsChar::from_code)
+                    .ok_or_else(|| {
+                        signal(
+                            LispCondition::WrongTypeArgument,
+                            vec![Value::symbol("characterp"), value],
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), selected],
+        ));
+    };
+    if characters.is_empty() {
+        return Ok(Value::NIL);
     }
-    let _ = args[1].as_int().ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[1]],
+    let pixel_size = u32::try_from(opened_size)
+        .ok()
+        .and_then(std::num::NonZeroU32::new)
+        .ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string("Invalid opened font pixel size")],
+            )
+        })?;
+    let request = FontGlyphMetricsRequest {
+        identity,
+        pixel_size,
+        characters,
+    };
+    let mut roots = args;
+    roots.push(selected);
+    let metrics = eval.with_host_hop_roots(&roots, |eval| {
+        let encoded = neovm_eval::host_effect::encoded::encode(
+            &GlyphMetricsRequestWire::from_request(&request),
         )
+        .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        match eval.font_host_reply(FontHostRequest::GlyphMetrics(encoded))? {
+            Some(FontHostReply::GlyphMetrics(metrics)) => Ok(metrics),
+            Some(FontHostReply::HostError(message)) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            _ => Err(signal(
+                "error",
+                vec![Value::string("Opened-font glyph metrics are unavailable")],
+            )),
+        }
     })?;
-    let _ = args[2].as_int().ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[2]],
-        )
-    })?;
-    Ok(Value::NIL)
+    if metrics.len() != request.characters.len() {
+        return Err(signal(
+            "error",
+            vec![Value::string("Invalid glyph metrics response length")],
+        ));
+    }
+    Ok(Value::vector(
+        metrics
+            .into_iter()
+            .zip(request.characters)
+            .enumerate()
+            .map(|(index, (metrics, character))| match metrics {
+                None => Value::NIL,
+                Some(metrics) => Value::vector(vec![
+                    Value::fixnum(index as i64),
+                    Value::fixnum(index as i64),
+                    Value::fixnum(i64::from(character.code())),
+                    Value::fixnum(i64::from(metrics.code)),
+                    Value::fixnum(metrics.width),
+                    Value::fixnum(metrics.lbearing),
+                    Value::fixnum(metrics.rbearing),
+                    Value::fixnum(metrics.ascent),
+                    Value::fixnum(metrics.descent),
+                    Value::NIL,
+                ]),
+            })
+            .collect(),
+    ))
 }
 
 pub(crate) fn font_has_char_p(

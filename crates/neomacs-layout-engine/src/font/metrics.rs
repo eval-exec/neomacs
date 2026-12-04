@@ -1976,6 +1976,41 @@ impl FontMetricsService {
         self.font_has_char_in_asset(&asset, ch)
     }
 
+    /// Unshaped metrics of the exact opened font, without fontset fallback.
+    /// The provided font's pixel size uses an identity CTM, independently of
+    /// the layout service's current device scale. Sized native faces are retained
+    /// across batches until cache invalidation or eviction. Rendering options
+    /// currently follow the service: the opened object does not retain them.
+    pub fn font_glyph_metrics_in_identity(
+        &mut self,
+        identity: &ResolvedFontIdentity,
+        font_size: f32,
+        characters: &[u32],
+    ) -> Result<Vec<Option<neomacs_font_materializer::GlyphTextMetrics>>, String> {
+        #[cfg(target_os = "linux")]
+        {
+            if !font_size.is_finite() || font_size <= 0.0 {
+                return Err("opened font pixel size must be finite and positive".to_owned());
+            }
+            let scale = neomacs_display_protocol::geometry::DeviceScale::ONE;
+            let size = crate::font_backend::FontSelectionSize::new(font_size, scale);
+            let request = crate::font::probe::ExactDeviceFontRequest::new(identity, size)
+                .map_err(|error| error.to_string())?;
+            let options = self
+                .native_render_options(identity, size)
+                .ok_or_else(|| "selected font rendering policy is unavailable".to_owned())?;
+            self.device_faces
+                .get_mut()
+                .glyph_text_metrics(&request.with_render_options(options), characters, scale)
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (identity, font_size, characters);
+            Err("this target has no exact opened-font glyph metric backend".to_owned())
+        }
+    }
+
     pub fn open_font_entity(
         &self,
         query: &crate::font::resolver::FontEntityQuery,
@@ -2369,13 +2404,13 @@ impl FontMetricsService {
     fn native_render_options(
         &self,
         identity: &ResolvedFontIdentity,
-        font_size: f32,
+        size: crate::font_backend::FontSelectionSize,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
         self.font_resolver
             .render_options(
                 identity.file_path.as_deref()?,
                 identity.freetype_selector()?,
-                self.selection_size(font_size).rounded_device_px() as f32,
+                size.rounded_device_px() as f32,
                 identity
                     .variation_coords
                     .iter()
@@ -2396,7 +2431,9 @@ impl FontMetricsService {
         )
         .ok()?;
         #[cfg(target_os = "linux")]
-        let request = request.with_render_options(self.native_render_options(identity, font_size)?);
+        let request = request.with_render_options(
+            self.native_render_options(identity, self.selection_size(font_size))?,
+        );
         crate::font::probe::probe_device_ascii_advances_for_request(&request)
             .ok()
             .map(std::sync::Arc::new)
@@ -3508,7 +3545,8 @@ impl FontMetricsService {
             }
         });
         #[cfg(target_os = "linux")]
-        let render_options = self.native_render_options(&font.identity, font.pixel_size);
+        let render_options =
+            self.native_render_options(&font.identity, self.selection_size(font.pixel_size));
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FacePrimary,
@@ -4111,7 +4149,8 @@ impl FontMetricsService {
                 }
             });
         #[cfg(target_os = "linux")]
-        let render_options = self.native_render_options(&font.identity, font.pixel_size);
+        let render_options =
+            self.native_render_options(&font.identity, self.selection_size(font.pixel_size));
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FontsetFallback,

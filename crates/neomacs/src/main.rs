@@ -189,7 +189,8 @@ use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display::gui_window_system_symbol;
 use neovm_core::emacs_core::display_host::{
     AvailableFontFamilyName, FontCoverage, FontCoverageRequest, FontCoverageTarget,
-    FontEntityHandle, FontResolveRequest, FrameFontRequest, XwidgetScriptRequestId,
+    FontEntityHandle, FontGlyphMetricsRepr, FontGlyphMetricsRequest, FontResolveRequest,
+    FrameFontRequest, XwidgetScriptRequestId,
 };
 #[cfg(feature = "neo-term")]
 use neovm_core::emacs_core::display_host::{
@@ -3013,6 +3014,36 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             Some(false) => FontCoverage::Absent,
             None => FontCoverage::NeedsOpening,
         })
+    }
+
+    fn font_glyph_metrics(
+        &mut self,
+        request: FontGlyphMetricsRequest,
+    ) -> Result<Vec<Option<FontGlyphMetricsRepr>>, String> {
+        let characters: Vec<_> = request.characters.iter().map(|ch| ch.code()).collect();
+        let metrics = self
+            .synchronized_font_metrics()
+            .font_glyph_metrics_in_identity(
+                &request.identity,
+                request.pixel_size.get() as f32,
+                &characters,
+            )?;
+        Ok(metrics
+            .into_iter()
+            .map(|metrics| {
+                metrics.map(|metrics| {
+                    let extents = metrics.extents;
+                    FontGlyphMetricsRepr {
+                        code: metrics.code,
+                        width: extents.advance_px.round() as i64,
+                        lbearing: extents.lbearing_px.round() as i64,
+                        rbearing: extents.rbearing_px.round() as i64,
+                        ascent: extents.ascent_px.round() as i64,
+                        descent: extents.descent_px.round() as i64,
+                    }
+                })
+            })
+            .collect())
     }
 
     fn font_opening_pixel_size(
