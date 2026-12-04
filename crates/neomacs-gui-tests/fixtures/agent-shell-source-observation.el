@@ -17,6 +17,8 @@
 (defvar dispgh832-finishing nil)
 (defvar dispgh832-opening nil)
 (defvar dispgh832-samples nil)
+(defvar dispgh832-poll-timer nil)
+(defvar dispgh832-settled nil)
 
 (unless (and dispgh832-root (file-name-absolute-p dispgh832-root))
   (error "Exec must provide absolute owned NEOMACS_832_ROOT"))
@@ -82,9 +84,44 @@
                 (end . ,(and window (window-end window nil))))
               dispgh832-samples)))))
 
+(defun dispgh832-settled-p ()
+  "Return non-nil once ACP init, resumed session, body, and cached window-end are present."
+  (when (buffer-live-p dispgh832-buffer)
+    (with-current-buffer dispgh832-buffer
+      (let ((window (get-buffer-window (current-buffer) t))
+            (text (buffer-substring-no-properties (point-min) (point-max))))
+        (and (map-elt agent-shell--state :init-finished)
+             (equal (map-nested-elt agent-shell--state '(:session :id))
+                    "832-local-session")
+             (string-match-p "Local resumed session" text)
+             window
+             (> (or (window-end window nil) 0) 1))))))
+
+(defun dispgh832-confirm-stable ()
+  "Take the post-redisplay stability sample and exit cleanly."
+  (unless dispgh832-finishing
+    (redisplay)
+    (dispgh832-sample 'settled-2)
+    (dispgh832-finish 0)))
+
+(defun dispgh832-poll-settled ()
+  "Wait deterministically for ACP resume to paint before sampling stability."
+  (when (and (not dispgh832-finishing)
+             (not dispgh832-settled)
+             (dispgh832-settled-p))
+    (setq dispgh832-settled t)
+    (when (timerp dispgh832-poll-timer)
+      (cancel-timer dispgh832-poll-timer)
+      (setq dispgh832-poll-timer nil))
+    (dispgh832-sample 'settled-1)
+    (push (run-at-time 0.25 nil #'dispgh832-confirm-stable) dispgh832-timers)))
+
 (defun dispgh832-finish (&optional exit-code)
   (unless dispgh832-finishing
     (setq dispgh832-finishing t)
+    (when (timerp dispgh832-poll-timer)
+      (cancel-timer dispgh832-poll-timer)
+      (setq dispgh832-poll-timer nil))
     (dispgh832-adopt-partial-shell)
     (dispgh832-sample 'before-cleanup)
     (when (and (eq window-system 'x)
@@ -169,8 +206,7 @@
         :agent-shell-version (and (boundp 'agent-shell-version) agent-shell-version)
         :shell-maker-version shell-maker-version :acp-version acp-package-version)
       (dispgh832-sample 'initial)
-      (dolist (delay '(0.2 0.7 1.5 3.0 5.0))
-        (push (run-at-time delay nil #'dispgh832-sample delay) dispgh832-timers))
+      (setq dispgh832-poll-timer (run-at-time 0.05 0.05 #'dispgh832-poll-settled))
       (push (run-at-time (string-to-number (or (getenv "NEOMACS_832_SECONDS") "8"))
                          nil #'dispgh832-finish 0)
             dispgh832-timers))
