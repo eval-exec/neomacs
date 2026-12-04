@@ -6991,7 +6991,9 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
         let (mut eval, frame, window) =
             position_query_fixture("ordinary text\nx_{-1}=exp(-rh)\nfollowing\n", 400, 240);
         eval.eval_str(&format!(
-            "(put-text-property 18 19 'face '(:height 0.5))
+            "(set (make-local-variable 'cursor-type) 'box)
+             (set (make-local-variable 'cursor-in-non-selected-windows) 'box)
+             (put-text-property 18 19 'face '(:height 0.5))
              (put-text-property 18 19 'display '(raise {raise}))"
         ))
         .unwrap();
@@ -7086,4 +7088,36 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
             assert_eq!(eval.eval_str("(point)").unwrap().as_fixnum(), Some(18));
         }
     }
+}
+
+#[test]
+fn gui_hollow_cursor_keeps_row_alignment_on_unshifted_small_text() {
+    use neomacs_display_protocol::frame_glyphs::CursorStyle;
+
+    let (mut eval, frame, _) = position_query_fixture("abcdefsghij\nfollowing\n", 400, 240);
+    eval.eval_str(
+        "(set (make-local-variable 'cursor-type) 'hollow)
+         (put-text-property 7 8 'face '(:height 0.5))
+         (set-window-point nil 7)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mut rectangle = |follow_glyph| {
+        eval.eval_str(&format!(
+            "(set (make-local-variable 'neomacs-cursor-follow-glyph) {follow_glyph})"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let cursor = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!(cursor.charpos, 6);
+        assert_eq!(cursor.style, CursorStyle::Hollow);
+        (cursor.y, cursor.height, cursor.ascent)
+    };
+    assert_eq!(rectangle("t"), rectangle("nil"));
 }

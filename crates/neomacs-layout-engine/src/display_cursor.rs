@@ -771,11 +771,12 @@ impl CursorVisualColumnResolutionRequest {
         Self::resolve_row_slot(row, point)?.glyph(row)
     }
 
-    /// Row-relative top, height and ascent of the selected buffer glyph's font box.
+    /// Row-relative top, height and ascent for a cursor that follows the point glyph.
     pub(crate) fn point_glyph_font_box(
         row: &GlyphRow,
         point: usize,
         display_col: u16,
+        style: CursorStyle,
     ) -> Option<(f32, f32, f32)> {
         use neomacs_display_protocol::glyph_matrix::GlyphType;
 
@@ -795,6 +796,11 @@ impl CursorVisualColumnResolutionRequest {
             || glyph.pixel_height <= 0.0
             || glyph.pixel_ascent <= 0.0
         {
+            return None;
+        }
+        // GNU's hollow cursor retains the row's top and a frame-line minimum
+        // height on baseline-aligned small text (get_phys_cursor_geometry).
+        if style.is_hollow() && glyph.vertical_offset_px == 0.0 {
             return None;
         }
         let height = glyph.pixel_height.max(1.0);

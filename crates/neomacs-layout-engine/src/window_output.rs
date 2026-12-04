@@ -1331,6 +1331,7 @@ impl TextWindowCursorPublication {
                             row,
                             cursor.captured.charpos,
                             cursor.col(),
+                            cursor.captured.style,
                         )
                 {
                     cursor.captured.y = cursor.captured.window_top + row.pixel_y + top;

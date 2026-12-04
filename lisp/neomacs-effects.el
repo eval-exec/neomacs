@@ -409,7 +409,8 @@ Mirrors `blink-cursor-interval'; see `neomacs-cursor-blink-enabled'."
 (defcustom neomacs-cursor-follow-glyph t
   "Whether to align the graphical cursor with the point glyph's font box.
 The cursor follows the baseline and size of raised, lowered and mixed-size
-text independently of cursor motion effects.
+text independently of cursor motion effects.  Hollow cursors keep row
+alignment on text with no baseline shift.
 
 To use row alignment in the current buffer, evaluate
   (setq-local neomacs-cursor-follow-glyph nil)
