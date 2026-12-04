@@ -7230,21 +7230,13 @@ fn function_epoch_never_equals_disarmed_sentinel() {
     }
 }
 
-/// COMMIT A compile-time assert: not one `SubrFn::Many` allowlist name is a
-/// known `ManySlice` variadic — the two sets are disjoint by construction, so
-/// no arithmetic/list ManySlice builtin can ever leak onto the allowlist.
+/// Legacy `SubrFn::Many` allowlist names stay disjoint from the known
+/// `ManySlice` variadics. Finite entries migrated to fixed slots do not belong
+/// in the variadic set, even when their helper still takes a slice.
 #[test]
 fn subr_spec_many_allowlist_disjoint_from_manyslice() {
     const MANYSLICE: &[&str] = &[
-        "+",
-        "logand",
-        "logior",
-        "logxor",
-        "list",
-        "vector",
-        "append",
-        "nconc",
-        "string-match",
+        "+", "logand", "logior", "logxor", "list", "vector", "append", "nconc",
     ];
     for name in SUBR_MANY_ALLOWLIST {
         assert!(
@@ -7254,13 +7246,10 @@ fn subr_spec_many_allowlist_disjoint_from_manyslice() {
     }
 }
 
-/// COMMIT A ManySlice-rejection: the classifier ACCEPTS every allowlisted
-/// `SubrFn::Many` builtin (as `SubrGeneral`) at a representative in-range
-/// arity, and REJECTS every registered `ManySlice` variadic
-/// (`+`/logand/logior/logxor/list/vector/append/nconc/string-match). The
-/// `SubrFn::Many` match in `subr_spec_kind` — NOT the allowlist — does the
-/// ManySlice exclusion, so no ManySlice subr ever classifies regardless of
-/// what the allowlist names.
+/// The classifier accepts the fixed-slot entries whose names remain on the
+/// legacy Many allowlist, and the migrated fixed-slot `string-match`, at valid
+/// arities. Genuine `ManySlice` variadics remain excluded from `SubrGeneral`;
+/// the bitwise arithmetic intrinsics have separate classification coverage.
 #[test]
 fn subr_spec_kind_rejects_registered_manyslice() {
     use crate::emacs_core::eval::Context;
@@ -7269,7 +7258,7 @@ fn subr_spec_kind_rejects_registered_manyslice() {
         neovm_value::value::ValueKind::Symbol(id) => id,
         _ => panic!("symbol"),
     };
-    // ACCEPT: each allowlisted Many builtin classifies as SubrGeneral.
+    // ACCEPT: these allowlist names now use fixed-slot native entries.
     for (name, nargs) in [
         ("re-search-forward", 1usize),
         ("looking-at", 1),
@@ -7282,27 +7271,72 @@ fn subr_spec_kind_rejects_registered_manyslice() {
         ("syntax-table", 0),
         ("set-syntax-table", 1),
         ("put-text-property", 4),
+        ("get-text-property", 2),
     ] {
         let id = sid(name);
         let binding = ev
             .obarray
             .symbol_function_id(id)
             .unwrap_or_else(|| panic!("{name} fbound"));
+        let (_, entry) = subr_entry_from_value(binding).expect("native subr binding");
+        assert!(
+            matches!(
+                entry.function,
+                Some(
+                    SubrFn::A0(_)
+                        | SubrFn::A1(_)
+                        | SubrFn::A2(_)
+                        | SubrFn::A3(_)
+                        | SubrFn::A4(_)
+                        | SubrFn::A5(_)
+                        | SubrFn::A6(_)
+                        | SubrFn::A7(_)
+                        | SubrFn::A8(_)
+                )
+            ),
+            "{name} must exercise the fixed-slot classification arm"
+        );
         assert_eq!(
             subr_spec_kind(binding, id, nargs),
             Some(SpecCalleeKind::SubrGeneral),
-            "{name} (allowlisted Many) must classify as SubrGeneral"
+            "{name} (fixed-slot native) must classify as SubrGeneral"
         );
     }
-    // REJECT: every registered ManySlice variadic (EXCEPT the bitwise-arith
-    // intrinsics logand/logior/logxor, checked separately below) stays generic
-    // at any arity.
-    for name in ["+", "list", "vector", "append", "nconc", "string-match"] {
+    // A slice helper does not imply a ManySlice entry: string-match migrated
+    // to four typed slots and must classify at each valid supplied count.
+    let id = sid("string-match");
+    let binding = ev
+        .obarray
+        .symbol_function_id(id)
+        .expect("string-match fbound");
+    let (_, entry) = subr_entry_from_value(binding).expect("string-match native subr");
+    assert!(matches!(entry.function, Some(SubrFn::A4(_))));
+    assert_eq!((entry.min_args, entry.max_args), (2, Some(4)));
+    for nargs in 0usize..=5 {
+        assert_eq!(
+            subr_spec_kind(binding, id, nargs),
+            (2..=4)
+                .contains(&nargs)
+                .then_some(SpecCalleeKind::SubrGeneral),
+            "fixed-slot string-match classification (nargs={nargs})"
+        );
+    }
+
+    // REJECT: genuine ManySlice variadics stay generic at every sampled
+    // arity. Assert the registered shape so a migration cannot silently turn
+    // this exclusion proof into a test of a different calling convention.
+    for name in ["+", "list", "vector", "append", "nconc"] {
         let id = sid(name);
         let binding = ev
             .obarray
             .symbol_function_id(id)
             .unwrap_or_else(|| panic!("{name} fbound"));
+        let (_, entry) = subr_entry_from_value(binding).expect("native subr binding");
+        assert!(
+            matches!(entry.function, Some(SubrFn::ManySlice(_))),
+            "{name}"
+        );
+        assert_eq!((entry.min_args, entry.max_args), (0, None), "{name}");
         for nargs in [0usize, 2, 4] {
             assert_eq!(
                 subr_spec_kind(binding, id, nargs),
