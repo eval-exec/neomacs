@@ -1063,6 +1063,19 @@ fn s3b_lift_gate_6e_worker_frame_resizes_match_real_window_manager() {
   (defun s3b-await-file (path)
     (while (not (file-exists-p path))
       (sit-for 0.02)))
+  (defun s3b-await-frame-px-change (f prev-px)
+    ;; GNU Emacs 31.1 (`src/gtkutil.c:1255-1275`, `src/xterm.c:28432-28476`):
+    ;; when `x-wait-for-event-timeout` (default 0.1s) expires under CPU load
+    ;; before ConfigureNotify arrives, `frame-pixel-width`/`height` still
+    ;; report the previous size until Emacs processes the resize event.
+    ;; `s1-ack`/`s2-ack` only prove Xorg applied the resize (`xwininfo`), not
+    ;; that Emacs has drained ConfigureNotify yet; settle boundedly in Lisp.
+    (let ((deadline (+ (float-time) 5.0))
+          (cur (list (frame-pixel-width f) (frame-pixel-height f))))
+      (while (and (equal cur prev-px) (< (float-time) deadline))
+        (sit-for 0.02)
+        (setq cur (list (frame-pixel-width f) (frame-pixel-height f))))
+      cur))
   (let* ((steps (getenv "S3B_STEPS"))
          (f (selected-frame))
          (body
@@ -1073,11 +1086,11 @@ fn s3b_lift_gate_6e_worker_frame_resizes_match_real_window_manager() {
               (set-frame-size f 90 30)
               (with-temp-file (expand-file-name "s1-done" steps) (insert "1"))
               (s3b-await-file (expand-file-name "s1-ack" steps))
-              (let ((s1-px (list (frame-pixel-width f) (frame-pixel-height f))))
+              (let ((s1-px (s3b-await-frame-px-change f init-px)))
                 (modify-frame-parameters f '((width . 100) (height . 35)))
                 (with-temp-file (expand-file-name "s2-done" steps) (insert "1"))
                 (s3b-await-file (expand-file-name "s2-ack" steps))
-                (let ((s2-px (list (frame-pixel-width f) (frame-pixel-height f))))
+                (let ((s2-px (s3b-await-frame-px-change f s1-px)))
                   (list init-px s1-px s2-px)))))))
     (redisplay t)
     (let ((out {runner_form}))
