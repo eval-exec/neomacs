@@ -534,6 +534,11 @@ impl NmjitCodeRegistry {
         self.lookup_or_compile_loop_fast_with_decode(bc, true, |f| Ok(f()))
     }
 
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn swap_dispatch_epoch_for_test(&self, new_epoch: u32) -> u32 {
+        self.dispatch_epoch.swap(new_epoch, Ordering::AcqRel)
+    }
+
     /// Cold open-era Bcall probe (`S4`): classifies non-candidates as
     /// [`NmjitBcallProbe::Ineligible`] on Call 1 (memoizing `INELIGIBLE` on
     /// both `LazyGnuCode::nmjit_ssa_memo` and `RuntimeState::nmjit_loop_slot`
@@ -816,11 +821,13 @@ impl NmjitCodeRegistry {
             let snapshot = match SsaBuildSnapshot::capture(bc, &feedback) {
                 Ok(snap) => snap,
                 Err(_) => {
-                    if let Some(lazy) = lazy_arc.as_deref() {
-                        lazy.set_nmjit_ssa_ineligible();
-                    }
                     if let Some(rt) = rt_arc.as_deref() {
                         rt.mark_nmjit_loop_ineligible();
+                        if rt.is_nmjit_loop_ineligible_relaxed()
+                            && let Some(lazy) = lazy_arc.as_deref()
+                        {
+                            lazy.set_nmjit_ssa_ineligible();
+                        }
                     }
                     return Ok(None);
                 }
@@ -841,11 +848,13 @@ impl NmjitCodeRegistry {
                     code
                 }
                 Ok(Err(_)) => {
-                    if let Some(lazy) = lazy_arc.as_deref() {
-                        lazy.set_nmjit_ssa_ineligible();
-                    }
                     if let Some(rt) = rt_arc.as_deref() {
                         rt.mark_nmjit_loop_ineligible();
+                        if rt.is_nmjit_loop_ineligible_relaxed()
+                            && let Some(lazy) = lazy_arc.as_deref()
+                        {
+                            lazy.set_nmjit_ssa_ineligible();
+                        }
                     }
                     return Ok(None);
                 }
@@ -1877,10 +1886,10 @@ fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
 /// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
 /// functions are not prematurely rejected) or when every decoded opcode is in
 /// the Slice 3.2b supported subset AND `bytecode_ssa_eligible(bc)` holds.
-/// Non-candidates (e.g. recursive `fib` with non-`sqrt` `Op::Call`, dynamic
-/// bindings, `cons`-allocating helpers, or tiny `< 8`-op wrappers) are
-/// immediately marked `Ineligible` on Call 1 and cached in
-/// `Vm::recent_interpreter_call` with zero atomic heat increments.
+/// Non-candidates (e.g. dynamic bindings, `cons`-allocating helpers, or tiny
+/// `< 32`-op straight-line wrappers) are immediately marked `Ineligible` on
+/// Call 1 and cached in `Vm::recent_interpreter_call` with zero atomic heat
+/// increments.
 #[cfg(feature = "jit")]
 fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;

@@ -4231,9 +4231,10 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     ctx.green_teardown();
 }
 
-/// 11. S4: open-era Bcall keeps non-`nmjit` callees (e.g. recursive `fib` with
-///     non-`sqrt` `Op::Call`, tiny `< 8`-op helpers) on `RecentInterpreterCall`
-///     with ZERO atomic heat increments and ZERO out-of-line `nmjit` probes.
+/// 11. S4: open-era Bcall keeps non-`nmjit` callees (e.g. `cons`-allocating
+///     helpers, tiny `< 32`-op straight-line helpers) on `RecentInterpreterCall`
+///     and `LazyGnuCode::nmjit_ssa_memo` with ZERO atomic heat increments and
+///     ZERO out-of-line `nmjit` probes.
 #[test]
 fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
     let mut ctx = green_context();
@@ -4335,10 +4336,10 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
         "S4: non-candidate recursive fib MUST incur 0 atomic heat increments across 1219 Bcalls"
     );
 
-    // Polymorphic GNU-backed `.elc` helpers (1-entry cache misses every call,
-    // `dispatch_epoch == 0`): each memoizes `NMJIT_SSA_MEMO_INELIGIBLE` on its
-    // own `LazyGnuCode` cell beside `iterative_admission` on Call 1 and incurs
-    // 0 heat bumps across 300 alternating polymorphic calls.
+    // Polymorphic GNU-backed `.elc` helpers (1-entry cache misses every call):
+    // each memoizes `NMJIT_SSA_MEMO_INELIGIBLE` on its own `LazyGnuCode` cell
+    // beside `iterative_admission` on Call 1 and incurs 0 heat bumps across
+    // 300 alternating polymorphic calls.
     eval_printed(
         &mut ctx,
         r#"(progn
@@ -4406,9 +4407,56 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
                 .heat_ref()
                 .load(Ordering::Relaxed),
             0,
-            "S4: polymorphic GNU helper {name} MUST incur 0 heat increments even with dispatch_epoch == 0"
+            "S4: polymorphic GNU helper {name} MUST incur 0 heat increments across alternating Bcalls"
         );
     }
+
+    // Explicitly exercise the `dispatch_epoch == 0` defensive fallback (u32
+    // exhaustion / zero-epoch registry): an already-ineligible template MUST
+    // hit `is_nmjit_loop_ineligible_relaxed()` and mirror `INELIGIBLE` onto
+    // `LazyGnuCode` without re-scanning ops or bumping heat (would panic in
+    // `probe_nmjit_loop_slot` or re-scan without the relaxed pre-check).
+    let registry = ctx.live_era_nmjit_registry().expect("open era registry");
+    let saved_epoch = registry.swap_dispatch_epoch_for_test(0);
+    assert_eq!(registry.dispatch_epoch(), 0);
+    eval_printed(
+        &mut ctx,
+        r#"(fset 's32b-poly-ep0 (make-byte-code 257 "\000\124\207" [] 2))"#,
+    );
+    let ep0_val = ctx
+        .obarray
+        .symbol_function("s32b-poly-ep0")
+        .expect("s32b-poly-ep0");
+    let ep0_bc = ep0_val.get_bytecode_data().expect("bytecode");
+    // Pre-mark the runtime slot ineligible while leaving LazyGnuCode memo UNKNOWN:
+    ep0_bc
+        .runtime()
+        .as_deref()
+        .unwrap()
+        .mark_nmjit_loop_ineligible();
+    assert_eq!(
+        ep0_bc.lazy_gnu_code().as_deref().unwrap().nmjit_ssa_memo(),
+        neovm_value::tagged::bytecode::chunk::LazyGnuCode::NMJIT_SSA_MEMO_UNKNOWN
+    );
+    assert_eq!(
+        registry.probe_bcall_tier(ep0_bc),
+        crate::emacs_core::jit::parallel::NmjitBcallProbe::Ineligible
+    );
+    assert_eq!(
+        ep0_bc.lazy_gnu_code().as_deref().unwrap().nmjit_ssa_memo(),
+        neovm_value::tagged::bytecode::chunk::LazyGnuCode::NMJIT_SSA_MEMO_INELIGIBLE,
+        "S4: dispatch_epoch == 0 probe MUST mirror META_INELIGIBLE onto LazyGnuCode"
+    );
+    assert_eq!(
+        ep0_bc
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .heat_ref()
+            .load(Ordering::Relaxed),
+        0
+    );
+    let _ = registry.swap_dispatch_epoch_for_test(saved_epoch);
     ctx.green_teardown();
 }
 

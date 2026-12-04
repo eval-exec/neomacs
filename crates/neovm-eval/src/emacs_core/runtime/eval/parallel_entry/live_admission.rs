@@ -692,6 +692,18 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
         self.inner.0.ctx.tagged_heap.heap_root().as_ptr()
     }
 
+    #[cfg(feature = "jit")]
+    fn invalidate_function_bindings_for_era_open(&mut self) {
+        // Bump `function_epoch` while Main still holds strict Solo exclusivity
+        // (before `transfer_to_keeper`) so any live `Vm::recent_interpreter_call`
+        // entry cached prior to era entry is invalidated without carrying an
+        // `nmjit_epoch` on the hot Bcall hit path (`S4`). Note: a `Vm` created
+        // after era teardown stays `InterpreterOnly` for life (`vm.rs:3028`).
+        self.inner.0.ctx.obarray.invalidate_all_function_bindings(
+            neovm_value::symbol::FunctionEpochBump::InternalCellWrite,
+        );
+    }
+
     fn pull_observations_to_tls(&mut self) {
         if !self.inner.1.observations_pulled_out {
             self.inner
@@ -1716,6 +1728,8 @@ impl Context {
         // era, and `freeze_live_legacy_roots` mints `MayBeActive` inside
         // `eval/world/` (`keeper_world_designator_seam_guard`).
         let frozen = unsafe { freeze_live_legacy_roots(guard.baton_ref()) };
+        #[cfg(feature = "jit")]
+        guard.invalidate_function_bindings_for_era_open();
 
         let (guard, ready_rx, pending_spawns) =
             guard.transfer_to_keeper(admission, frozen, world_handle)?;
@@ -1739,13 +1753,6 @@ impl Context {
                 turn_stats: Arc::clone(&live_era.turn_stats),
                 active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
             }));
-            // Invalidate any `Vm::recent_interpreter_call` entries cached while
-            // the era was closed (post-teardown) so newly opened eras can tier
-            // up eligible candidates without carrying an `nmjit_epoch` on the
-            // hot Bcall hit path (`S4`).
-            self.obarray.invalidate_all_function_bindings(
-                neovm_value::symbol::FunctionEpochBump::InternalCellWrite,
-            );
         }
 
         self.with_green_runtime(|runtime| {

@@ -2754,6 +2754,7 @@ impl Context {
     ) -> crate::emacs_core::jit::parallel::NmjitBcallProbe {
         use crate::emacs_core::jit::parallel::NmjitBcallProbe;
         if !super::parallel_entry::owner_local::nmjit_enabled() {
+            bc_data.mark_nmjit_ssa_ineligible_memo();
             return NmjitBcallProbe::Ineligible;
         }
         let Some(era) = self.cached_nmjit_era.as_deref() else {
