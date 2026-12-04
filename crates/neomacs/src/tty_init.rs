@@ -207,7 +207,13 @@ pub fn detect_baud_rate() -> i64 {
         let converted = BAUD_CONVERT.get(ospeed as usize).copied().unwrap_or(9600);
         if converted == 0 { 1200 } else { converted }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // GNU `init_tty` (`src/term.c:4741`) sets `baud_rate = 19200` on
+        // Windows consoles (`WINDOWSNT`).
+        19200
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         9600
     }
@@ -275,22 +281,34 @@ pub fn query_terminal_size_cells() -> Option<(u32, u32)> {
 
 /// GNU `init_tty` picks this text when the controlling terminal cannot be
 /// used (`term.c:4464-4470`). `open_failed` is `fd < 0`. The other arm is an
-/// fd that opened and then failed `isatty`. `name` is `DEV_TTY`, `/dev/tty`
-/// (`keyboard.c:94`). The initial terminal passes `must_succeed`, so `vfatal`
-/// prints `emacs: ` and this string.
+/// fd that opened and then failed `isatty`. `name` is `DEV_TTY`: `"/dev/tty"`
+/// on Unix (`keyboard.c:94`) and `"CONOUT$"` on Windows (`keyboard.c:92`).
+/// The initial terminal passes `must_succeed`, so `vfatal` prints `emacs: `
+/// and this string.
 pub(crate) fn initial_tty_open_diagnostic(open_failed: bool) -> &'static str {
-    if open_failed {
-        "Could not open file: /dev/tty"
-    } else {
-        "Not a tty device: /dev/tty"
+    #[cfg(windows)]
+    {
+        if open_failed {
+            "Could not open file: CONOUT$"
+        } else {
+            "Not a tty device: CONOUT$"
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if open_failed {
+            "Could not open file: /dev/tty"
+        } else {
+            "Not a tty device: /dev/tty"
+        }
     }
 }
 
-/// `None` when `/dev/tty` opened and is a terminal.
+/// `None` when the controlling terminal opened and is a usable console/tty.
 ///
 /// GNU's initial terminal is `init_tty` with a null name, so it opens
-/// `dev_tty` and fatals on failure (`term.c:4404-4470`). A later
-/// `make-terminal-frame` does not use this check.
+/// `dev_tty` and fatals on failure (`term.c:4404-4470`, `w32console.c:1075-1081`).
+/// A later `make-terminal-frame` does not use this check.
 pub(crate) fn initial_tty_open_failure() -> Option<&'static str> {
     #[cfg(unix)]
     {
@@ -309,7 +327,15 @@ pub(crate) fn initial_tty_open_failure() -> Option<&'static str> {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        if super::tty_output::windows::console_window_size_cells().is_ok() {
+            None
+        } else {
+            Some(initial_tty_open_diagnostic(true))
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         None
     }
@@ -325,12 +351,35 @@ fn open_dev_tty() -> std::io::Result<std::fs::File> {
         .open("/dev/tty")
 }
 
+/// Convert a Windows `CONSOLE_SCREEN_BUFFER_INFO.srWindow` rectangle
+/// (`left`, `top`, `right`, `bottom`) into visible character cells, matching
+/// GNU `get_tty_size` (`src/sysdep.c:1424-1434`) and `initialize_w32_display`
+/// (`src/w32console.c:1111-1114`).
+///
+/// Uses the visible console window rectangle (`srWindow`), never the scrollback
+/// buffer dimensions (`dwSize`). An inverted or empty rectangle yields `0` on
+/// that axis.
+#[cfg(any(windows, test))]
+pub(crate) fn console_window_rect_cells(
+    left: i16,
+    top: i16,
+    right: i16,
+    bottom: i16,
+) -> (u32, u32) {
+    let cols = i32::from(right) - i32::from(left) + 1;
+    let rows = i32::from(bottom) - i32::from(top) + 1;
+    (
+        u32::try_from(cols).unwrap_or(0),
+        u32::try_from(rows).unwrap_or(0),
+    )
+}
+
 /// Winsize for a root `make-terminal-frame` on the initial terminal.
 ///
-/// GNU `get_tty_size` (`src/sysdep.c:1396-1408`) is one `TIOCGWINSZ` on the
-/// initial terminal's input fd (`/dev/tty`, opened by `init_tty`). Failure
-/// and a successful 0×0 are both `(0, 0)`. There is no crossterm or `tput`
-/// fallback. The frame clamp turns that into a live frame.
+/// GNU `get_tty_size` (`src/sysdep.c:1396-1434`) performs one `TIOCGWINSZ` on
+/// Unix (`/dev/tty`) and `GetConsoleScreenBufferInfo` (`srWindow` rectangle)
+/// on Windows. Failure and a successful 0×0 are both `(0, 0)`. There is no
+/// `tput` fallback. The frame clamp turns that into a live frame.
 pub fn initial_tty_winsize_cells() -> (u32, u32) {
     #[cfg(unix)]
     {
@@ -339,7 +388,11 @@ pub fn initial_tty_winsize_cells() -> (u32, u32) {
         };
         winsize_from_fd(std::os::fd::AsRawFd::as_raw_fd(&file))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        super::tty_output::windows::console_window_size_cells().unwrap_or((0, 0))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         (0, 0)
     }
@@ -405,21 +458,70 @@ pub(crate) fn initial_tty_cells_from_ioctl(
     ))
 }
 
+/// Initial-terminal cells on Windows, where GNU `init_tty` skips termcap
+/// (`src/term.c:4710-4815`, `#ifndef DOS_NT`) and reads the console viewport
+/// via `GetConsoleScreenBufferInfo` (`src/w32console.c:1040-1114`).
+///
+/// A positive console dimension wins; only a zero dimension falls back to a
+/// positive `COLUMNS`/`LINES` environment override. Neither side ever falls
+/// back to termcap `-1`. Either side below 3 is rejected as too small.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_initial_tty_cells(
+    console_cols: u32,
+    console_rows: u32,
+    env_columns: Option<String>,
+    env_lines: Option<String>,
+) -> Result<(u32, u32), InitialTtySizeError> {
+    let cols = if console_cols > 0 {
+        reported_tty_dimension(console_cols)
+    } else {
+        parse_positive_u32(env_columns).map_or(0, reported_tty_dimension)
+    };
+    let rows = if console_rows > 0 {
+        reported_tty_dimension(console_rows)
+    } else {
+        parse_positive_u32(env_lines).map_or(0, reported_tty_dimension)
+    };
+    if cols < 3 || rows < 3 {
+        return Err(InitialTtySizeError { cols, rows });
+    }
+    Ok((
+        u32::try_from(cols).unwrap_or(u32::MAX),
+        u32::try_from(rows).unwrap_or(u32::MAX),
+    ))
+}
+
 /// Size of the initial interactive terminal.
 ///
-/// A positive ioctl wins, so an 80×24 pty stays 80×24. A non-positive side
-/// reads `co` or `li` through neomacs-terminfo (`tgetnum`). A missing number
-/// is -1, the same answer GNU's `tgetnum` gives, and then fails the 3×3 check.
+/// On Unix, a positive ioctl wins, so an 80×24 pty stays 80×24; a non-positive
+/// side reads `co` or `li` through neomacs-terminfo (`tgetnum`), where a
+/// missing number is -1 and fails the 3×3 check.
+///
+/// On Windows, GNU `init_tty` (`src/term.c:4710-4815`) skips termcap and reads
+/// the console `srWindow` viewport via `GetConsoleScreenBufferInfo`.
 pub(crate) fn initial_tty_startup_cells() -> Result<(u32, u32), InitialTtySizeError> {
-    let (ioctl_cols, ioctl_rows) = initial_tty_winsize_cells();
-    let ioctl_cols = reported_tty_dimension(ioctl_cols);
-    let ioctl_rows = reported_tty_dimension(ioctl_rows);
-    let (co, li) = if ioctl_cols <= 0 || ioctl_rows <= 0 {
-        termcap_co_li()
-    } else {
-        (0, 0)
-    };
-    initial_tty_cells_from_ioctl(ioctl_cols, ioctl_rows, co, li)
+    #[cfg(windows)]
+    {
+        let (console_cols, console_rows) = initial_tty_winsize_cells();
+        windows_initial_tty_cells(
+            console_cols,
+            console_rows,
+            std::env::var("COLUMNS").ok(),
+            std::env::var("LINES").ok(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let (ioctl_cols, ioctl_rows) = initial_tty_winsize_cells();
+        let ioctl_cols = reported_tty_dimension(ioctl_cols);
+        let ioctl_rows = reported_tty_dimension(ioctl_rows);
+        let (co, li) = if ioctl_cols <= 0 || ioctl_rows <= 0 {
+            termcap_co_li()
+        } else {
+            (0, 0)
+        };
+        initial_tty_cells_from_ioctl(ioctl_cols, ioctl_rows, co, li)
+    }
 }
 
 fn reported_tty_dimension(value: u32) -> i32 {
@@ -427,6 +529,7 @@ fn reported_tty_dimension(value: u32) -> i32 {
 }
 
 /// Termcap `co` and `li` for `TERM`, or -1 when the name or the number is absent.
+#[cfg(not(windows))]
 fn termcap_co_li() -> (i32, i32) {
     let Some(term) = detect_tty_type() else {
         return (-1, -1);
