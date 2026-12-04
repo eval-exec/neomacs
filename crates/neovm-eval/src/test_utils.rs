@@ -4103,6 +4103,13 @@ mod plan_consistency {
                 ),
                 ("w32-get-codepage-charset", 1, Some(1), "system", "windows"),
                 ("w32-shell-execute", 2, Some(4), "system", "windows"),
+                (
+                    "w32-use-virtual-terminal-p",
+                    0,
+                    Some(0),
+                    "display",
+                    "windows"
+                ),
             ],
             "the canonical plan must retain the cfg(windows) registrar"
         );

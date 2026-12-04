@@ -633,6 +633,7 @@ Primitive	get-internal-run-time	World	World	None	None
 Primitive	get-load-suffixes	World	World	None	None
 Primitive	get-pos-property	World	World	None	None
 Primitive	get-process	World	World	None	None
+Primitive	get-screen-color	World	World	None	None
 Primitive	get-text-property	World	World	None	None
 Primitive	get-truename-buffer	World	World	None	None
 Primitive	get-unicode-property-internal	World	World	None	None
@@ -1278,6 +1279,7 @@ Primitive	set-process-thread	World	World	None	None
 Primitive	set-process-window-size	World	World	None	None
 Primitive	set-quit-char	World	World	None	None
 Primitive	set-safe-terminal-coding-system-internal	World	World	None	None
+Primitive	set-screen-color	World	World	None	None
 Primitive	set-standard-case-table	World	World	None	None
 Primitive	set-syntax-table	World	World	None	None
 Primitive	set-terminal-coding-system-internal	World	World	None	None
@@ -1563,6 +1565,7 @@ Primitive	w32-set-console-codepage	World	World	None	None
 Primitive	w32-set-console-output-codepage	World	World	None	None
 Primitive	w32-shell-execute	World	World	None	None
 Primitive	w32-short-file-name	World	World	None	None
+Primitive	w32-use-virtual-terminal-p	World	World	None	None
 Primitive	w32notify-add-watch	World	World	None	None
 Primitive	w32notify-rm-watch	World	World	None	None
 Primitive	w32notify-valid-p	World	World	None	None

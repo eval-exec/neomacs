@@ -891,10 +891,10 @@ pub(crate) const POST_P3_WORLD_REGISTRATIONS: &[&str] = &[
     "w32-shell-execute",
 ];
 
-/// Canonical P3 totals over the 1,715 classified names (18 retired `TierI::*`
+/// Canonical P3 totals over the 1,718 classified names (18 retired `TierI::*`
 /// opcodes removed with `tier_i`).
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const CANONICAL_WORLD_NAMES: usize = 1_640;
+pub(crate) const CANONICAL_WORLD_NAMES: usize = 1_643;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const CANONICAL_SEALED_NAMES: usize = 41;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
@@ -902,9 +902,9 @@ pub(crate) const CANONICAL_SCALAR_NAMES: usize = 34;
 
 /// Exact generated-table expectations (all inventory entries and kinds).
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_INVENTORY_ENTRIES: usize = 1_730;
+pub(crate) const EXPECTED_INVENTORY_ENTRIES: usize = 1_733;
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_PRIMITIVE_ENTRIES: usize = 1_587;
+pub(crate) const EXPECTED_PRIMITIVE_ENTRIES: usize = 1_590;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_OPCODE_ENTRIES: usize = 89;
 #[allow(dead_code)] // Read by the architecture gate.
@@ -920,14 +920,14 @@ pub(crate) const EXPECTED_SEALED_ENTRIES: usize = 41;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_SCALAR_ENTRIES: usize = 34;
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_655;
+pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_658;
 
-/// Exact canonical dispatch-arm expectations over the 1,715 names. The
+/// Exact canonical dispatch-arm expectations over the 1,718 names. The
 /// canonical P3 class stays World for the typed splits; these counts name the
 /// ARM each canonical name resolves to, so a projection or count drift fails
 /// the closed-world gate.
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_598;
+pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_601;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_RETURN_SPLIT_NAMES: usize = 1;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
@@ -941,7 +941,7 @@ pub(crate) const EXPECTED_CANNOT_REENTER_NAMES: usize = 5;
 
 /// Exact declaration and canonical-name expectations.
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_CANONICAL_NAMES: usize = 1_715;
+pub(crate) const EXPECTED_CANONICAL_NAMES: usize = 1_718;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_SEALED_DECLARATIONS: usize = 38;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.

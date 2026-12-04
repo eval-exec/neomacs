@@ -6,6 +6,9 @@ use crossterm_winapi::{Console, ConsoleMode, ScreenBuffer};
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
 use neomacs_display_runtime::backend::tty::rif::painter::TtyPainter;
 use neomacs_display_runtime::backend::tty::rif::{CellAttrs, TerminalCursorShape, TtyCell, TtyRif};
+use neovm_core::emacs_core::terminal::w32console::{
+    W32VirtualTerminalMode, w32_console_legacy_char_attr,
+};
 use std::cell::RefCell;
 use std::io;
 
@@ -184,6 +187,28 @@ pub(crate) fn console_window_size_cells() -> io::Result<(u32, u32)> {
         Err(_) => console_info::std_output_window_size_cells(),
     }
 }
+/// Snapshot of the probed Windows console state for Lisp `w32console`
+/// primitives and `w32--terminal-is-conhost` (`src/w32console.c:1034-1038`,
+/// `:1082-1084`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct W32ConsoleInitSnapshot {
+    pub(crate) vt_mode: W32VirtualTerminalMode,
+    pub(crate) initial_attributes: u16,
+    pub(crate) is_conhost: bool,
+}
+
+pub(crate) fn console_init_snapshot() -> Option<W32ConsoleInitSnapshot> {
+    with_session(|session| {
+        let virt_flags = PROCESSED_OUTPUT | VIRTUAL_TERMINAL_PROCESSING;
+        Ok(W32ConsoleInitSnapshot {
+            vt_mode: W32VirtualTerminalMode::from_enabled(session.vt),
+            initial_attributes: session.original_attributes,
+            is_conhost: (session.original_mode & virt_flags) != virt_flags,
+        })
+    })
+    .ok()
+}
+
 pub(crate) fn attributes() -> TtyAttributeCapabilities {
     let vt = with_session(|session| Ok(session.vt)).unwrap_or(false);
     let mut caps =
@@ -242,10 +267,12 @@ impl TtyPainter for LegacyPainter<'_> {
     fn row(&mut self, row: usize, cells: &[TtyCell]) -> io::Result<()> {
         self.session.move_to(row, 0)?;
         let console = self.session.console();
+        let default_attributes =
+            w32_console_legacy_char_attr().unwrap_or(self.session.original_attributes);
         let mut last = None;
         let mut text = String::new();
         for cell in cells.iter().filter(|cell| !cell.padding()) {
-            let attributes = legacy_attributes(&cell.attrs(), self.session.original_attributes);
+            let attributes = legacy_attributes(&cell.attrs(), default_attributes);
             if last != Some(attributes) {
                 if !text.is_empty() {
                     console.write_char_buffer(text.as_bytes())?;
@@ -265,9 +292,11 @@ impl TtyPainter for LegacyPainter<'_> {
         Ok(())
     }
     fn finish(&mut self, cursor: Option<(u16, u16, TerminalCursorShape)>) -> io::Result<()> {
+        let default_attributes =
+            w32_console_legacy_char_attr().unwrap_or(self.session.original_attributes);
         self.session
             .console()
-            .set_text_attribute(self.session.original_attributes)?;
+            .set_text_attribute(default_attributes)?;
         if let Some((row, col, shape)) = cursor {
             self.session.move_to(usize::from(row), usize::from(col))?;
             // Legacy consoles specify horizontal cursor height, not a vertical
@@ -283,19 +312,19 @@ impl TtyPainter for LegacyPainter<'_> {
 }
 
 fn legacy_attributes(attrs: &CellAttrs, default: u16) -> u16 {
-    // Neomacs' realized indexed palette is ANSI ordered; the native console
-    // uses BGR bits. Invalid realized indices retain the original default.
+    // GNU `w32_face_attributes` (`src/w32console.c:830-861`): with
+    // `lisp/term/w32console.el` active and VTP disabled, `tty-color-alist`
+    // already defines VGA BGR indices (0..15: blue=1, red=4), so pass valid
+    // realized indices directly into the Win32 attribute word without swapping
+    // R/B bits. Invalid indices retain the default attribute nibble.
     let bits = |color: neomacs_display_protocol::TerminalColor| {
         let index = color.realized_pixel();
-        (index < 16).then(|| {
-            let index = index as u16;
-            (index & 2) | ((index & 1) << 2) | ((index & 4) >> 2) | (index & 8)
-        })
+        (index < 16).then_some(index as u16)
     };
     // GNU reverses defaults first. Explicit foreground/background colors have
     // already been reversed during face realization and must not swap again.
-    let mut foreground = default & 15;
-    let mut background = (default >> 4) & 15;
+    let mut foreground = default & 0x000f;
+    let mut background = (default >> 4) & 0x000f;
     if attrs.inverse {
         std::mem::swap(&mut foreground, &mut background);
     }
@@ -305,7 +334,7 @@ fn legacy_attributes(attrs: &CellAttrs, default: u16) -> u16 {
     if let Some(color) = attrs.bg.and_then(bits) {
         background = color;
     }
-    foreground | (background << 4)
+    (default & 0xff00) | foreground | (background << 4)
 }
 
 pub(crate) fn popup_line(row: usize, col: usize, text: &str, inverse: bool) -> io::Result<()> {
@@ -322,13 +351,13 @@ pub(crate) fn popup_line(row: usize, col: usize, text: &str, inverse: bool) -> i
                 inverse,
                 ..CellAttrs::default()
             };
+            let default_attributes =
+                w32_console_legacy_char_attr().unwrap_or(session.original_attributes);
             session
                 .console()
-                .set_text_attribute(legacy_attributes(&attrs, session.original_attributes))?;
+                .set_text_attribute(legacy_attributes(&attrs, default_attributes))?;
             let result = session.console().write_char_buffer(text.as_bytes());
-            let restored = session
-                .console()
-                .set_text_attribute(session.original_attributes);
+            let restored = session.console().set_text_attribute(default_attributes);
             result?;
             restored?;
         }

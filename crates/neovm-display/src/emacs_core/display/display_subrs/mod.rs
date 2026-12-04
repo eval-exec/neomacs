@@ -1057,6 +1057,29 @@ const SPEC_FRAME_PARAMETER_20: SubrSpec = neovm_eval::emacs_core::subr::world_su
     NativeFn::ContextVec(crate::emacs_core::display::builtin_x_display_monitor_attributes_list),
     SubrArity::new(0, Some(1)),
 ));
+#[cfg(windows)]
+const SPEC_FRAME_PARAMETER_W32_USE_VIRTUAL_TERMINAL_P: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "w32-use-virtual-terminal-p",
+        NativeFn::ContextVec(
+            crate::emacs_core::terminal::w32console::builtin_w32_use_virtual_terminal_p,
+        ),
+        SubrArity::new(0, Some(0)),
+    ));
+#[cfg(windows)]
+const SPEC_FRAME_PARAMETER_GET_SCREEN_COLOR: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "get-screen-color",
+        NativeFn::ContextVec(crate::emacs_core::terminal::w32console::builtin_get_screen_color),
+        SubrArity::new(0, Some(1)),
+    ));
+#[cfg(windows)]
+const SPEC_FRAME_PARAMETER_SET_SCREEN_COLOR: SubrSpec =
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+        "set-screen-color",
+        NativeFn::ContextVec(crate::emacs_core::terminal::w32console::builtin_set_screen_color),
+        SubrArity::new(2, Some(3)),
+    ));
 #[doc(hidden)]
 pub fn register_frame_parameter(ctx: &mut Context) {
     ctx.register_subr(SPEC_FRAME_PARAMETER_00);
@@ -1081,6 +1104,12 @@ pub fn register_frame_parameter(ctx: &mut Context) {
     ctx.register_subr(SPEC_FRAME_PARAMETER_19);
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(SPEC_FRAME_PARAMETER_20);
+    #[cfg(windows)]
+    ctx.register_subr(SPEC_FRAME_PARAMETER_W32_USE_VIRTUAL_TERMINAL_P);
+    #[cfg(windows)]
+    ctx.register_subr(SPEC_FRAME_PARAMETER_GET_SCREEN_COLOR);
+    #[cfg(windows)]
+    ctx.register_subr(SPEC_FRAME_PARAMETER_SET_SCREEN_COLOR);
 }
 
 /// Canonical display step `internal_lisp_face_p` (3 registrations).

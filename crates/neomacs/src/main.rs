@@ -5879,6 +5879,8 @@ pub unsafe fn run(mode: RuntimeMode) {
         // this must NOT run there -- `baud-rate' stays at the 0 the bootstrap
         // seeded, which is what GNU reports.
         evaluator.set_variable("baud-rate", Value::fixnum(tty_init::detect_baud_rate()));
+        #[cfg(windows)]
+        tty_init::initialize_w32_console_state(&mut evaluator);
     } else {
         reset_terminal_host();
         reset_terminal_runtime();
