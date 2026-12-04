@@ -193,7 +193,12 @@ fn fixed_physical_width_slice_survives_reentry_stack_growth_and_exact_gc() {
 }
 
 #[cfg(feature = "jit")]
-fn collect_with_original_frame(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+fn collect_with_original_frame(
+    ctx: &mut Context,
+    first: Value,
+    second: Value,
+    third: Value,
+) -> EvalResult {
     let (function, visible, _debug, unevalled) = ctx
         .specpdl
         .iter()
@@ -203,25 +208,27 @@ fn collect_with_original_frame(ctx: &mut Context, args: Vec<Value>) -> EvalResul
     assert_eq!(function.as_bare_symbol_id(), Some(intern("intern-soft")));
     assert!(!unevalled);
     assert_eq!(visible.as_slice(), &[Value::fixnum(71)]);
-    Ok(Value::list(args))
+    Ok(Value::list(vec![first, second, third]))
 }
 
 #[cfg(feature = "jit")]
 #[test]
-fn fixed_physical_width_armed_legacy_spec_keeps_original_frame_count() {
+fn fixed_physical_width_armed_typed_spec_keeps_original_frame_count() {
     use crate::emacs_core::jit::compile::{
-        NativeRun, ProfitGateTestPolicy, compile_bytecode_function_with,
+        NativeRun, ProfitGateTestPolicy, SpecSlotKind, compile_bytecode_function_with,
         replace_profit_gate_for_test, subr_spec_fast_count_for_test,
         subr_spec_generic_count_for_test,
     };
     crate::test_utils::init_test_tracing();
     let mut ctx = Context::new_vm_runtime_harness(crate::test_utils::unit_runtime());
-    // Exercise the existing allowlisted legacy-vector arm rather than a
-    // typed A2 fast entry. Registration captures this function and width.
-    ctx.register_subr(SubrSpec::native(
+    // Ordinary Op::Call speculation now accepts typed fixed entries. Legacy
+    // count-bearing overrides stay generic; the tests above retain their
+    // padding coverage. This armed site must receive three physical values
+    // while its frame exposes only the single original operand.
+    ctx.register_subr(SubrSpec::fixed3(
         "intern-soft",
-        SubrFn::Many(collect_with_original_frame),
-        SubrArity::new(1, Some(3)),
+        collect_with_original_frame,
+        crate::emacs_core::subr::FixedMin3::One,
     ));
     let mut code = ByteCodeFunction::new(LambdaParams::simple(vec![intern("physical-width-arg")]));
     code.set_lexical(true);
@@ -237,7 +244,9 @@ fn fixed_physical_width_armed_legacy_spec_keeps_original_frame_count() {
     let old_policy = replace_profit_gate_for_test(ProfitGateTestPolicy::Bypass);
     let compilation = compile_bytecode_function_with(&code, Some(&ctx.obarray));
     replace_profit_gate_for_test(old_policy);
-    let leaf = compilation.expect("the existing armed legacy site compiles");
+    let leaf = compilation.expect("the armed typed fixed site compiles");
+    assert_eq!(leaf.spec_slots.len(), 1, "one armed Op::Call site");
+    assert_eq!(leaf.spec_slot_kinds.as_ref(), &[SpecSlotKind::Subr]);
     let fast_before = subr_spec_fast_count_for_test();
     let generic_before = subr_spec_generic_count_for_test();
     // SAFETY: the live Context and one tagged argument outlive this leaf call.
