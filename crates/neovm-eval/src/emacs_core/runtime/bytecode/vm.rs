@@ -5098,32 +5098,33 @@ impl<'a> Vm<'a> {
             }
             ResolvedStackCallTarget::ByteCode { callee } => {
                 let func = callee.code();
-                let callee = callee.value();
+                let mut callee = callee.value();
                 let backtrace = self
                     .ctx
                     .push_backtrace_frame_from_bc_stack(func_val, args_start, nargs);
-                match self.dispatch_bytecode_tier(func, args_start, nargs, callee) {
-                    BytecodeStackCallDispatch::Interpret
-                        if self.can_enter_interpreter_frame_iteratively(func, nargs) =>
-                    {
-                        InterpreterStackCall::Enter {
-                            callee: PreparedInterpreterCallee::new(
-                                callee,
-                                func,
-                                ActiveCodeView::of(func),
-                            ),
-                            root_slot: ConsumedCallOperandRootSlot::from_args_start(args_start),
-                            nargs,
-                            backtrace,
-                        }
-                    }
+                match self.dispatch_bytecode_tier(func, args_start, nargs, &mut callee) {
                     BytecodeStackCallDispatch::Interpret => {
-                        let result = self.execute_from_stack_args(func, args_start, nargs, callee);
-                        let result = self.ctx.dispatch_signal_result_if_needed(result);
-                        InterpreterStackCall::Complete(
-                            self.ctx
-                                .pop_bytecode_backtrace_token_fast_or_slow(backtrace, result),
-                        )
+                        let func = callee.get_bytecode_data().unwrap_or(func);
+                        if self.can_enter_interpreter_frame_iteratively(func, nargs) {
+                            InterpreterStackCall::Enter {
+                                callee: PreparedInterpreterCallee::new(
+                                    callee,
+                                    func,
+                                    ActiveCodeView::of(func),
+                                ),
+                                root_slot: ConsumedCallOperandRootSlot::from_args_start(args_start),
+                                nargs,
+                                backtrace,
+                            }
+                        } else {
+                            let result =
+                                self.execute_from_stack_args(func, args_start, nargs, callee);
+                            let result = self.ctx.dispatch_signal_result_if_needed(result);
+                            InterpreterStackCall::Complete(
+                                self.ctx
+                                    .pop_bytecode_backtrace_token_fast_or_slow(backtrace, result),
+                            )
+                        }
                     }
                     BytecodeStackCallDispatch::Complete(result) => {
                         let result = self.ctx.dispatch_signal_result_if_needed(result);
@@ -5183,7 +5184,7 @@ impl<'a> Vm<'a> {
         func: &ByteCodeFunction,
         args_start: usize,
         nargs: usize,
-        callee: Value,
+        callee: &mut Value,
     ) -> BytecodeStackCallDispatch {
         #[cfg(feature = "jit")]
         if self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly

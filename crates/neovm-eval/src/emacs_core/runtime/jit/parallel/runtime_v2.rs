@@ -371,7 +371,7 @@ impl NmjitDeoptOut {
     pub(crate) const fn empty() -> Self {
         Self {
             deopt_id: 0,
-            reason: 0,
+            reason: DeoptReason::Fallback as u32,
             spill_len: 0,
             _pad: 0,
             spill_words: [0; MAX_DEOPT_SPILL_WORDS],

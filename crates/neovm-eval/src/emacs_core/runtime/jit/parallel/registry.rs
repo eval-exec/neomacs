@@ -36,7 +36,7 @@ use neovm_value::value::jit_runtime::{NmjitLoopSlotProbe, set_nmjit_loop_slot_wo
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 /// Explicit per-era upper bound on active compiled looping `nmjit` kernels
 /// (`JIT-MODERN-r1` Item 3(c) memory-bound policy). When full, the oldest
@@ -131,6 +131,7 @@ pub(crate) struct NmjitRegistryStats {
 pub(crate) enum NmjitRegistryError {
     Compile(ParallelCompileError),
     Entry(ParallelEntryError),
+    Rendezvous(RendezvousError),
     WrongHeap,
     RetiredOrMissing,
     Busy,
@@ -287,11 +288,18 @@ pub(crate) struct NmjitCodeRegistry {
     /// per-function caches; `0` means exhausted (fail-closed, never matches).
     dispatch_epoch: AtomicU32,
     /// Deduplicates concurrent compiles of the same `source_id` across
-    /// parallel owners (`R6`): the first owner compiles and publishes while
-    /// concurrent waiters wait on the condvar outside `RunAccess` and then
-    /// reuse the published leaf.
+    /// parallel owners and Main (`R6` / `S1`): ONLY the winner compiles and
+    /// publishes; any concurrent caller seeing `source_id` already in flight
+    /// immediately returns `Ok(None)` and runs the bytecode VM for that call
+    /// (zero waiting, zero deadlock with Main/keeper stops).
     #[cfg(feature = "jit")]
-    compiling_sources: Mutex<HashMap<u64, std::sync::Arc<(Mutex<bool>, Condvar)>>>,
+    compiling_sources: Mutex<HashSet<u64>>,
+    /// Test-only hook invoked inside the compile closure (outside `RunAccess`
+    /// on parallel owners) to test deterministic races: prefix widening during
+    /// compile (`S3`), keeper stop during owner compile (`S1`), and
+    /// Main-as-loser non-blocking fallback (`S1`).
+    #[cfg(all(test, feature = "jit"))]
+    test_compile_hook: Mutex<Option<Box<dyn FnMut(u64) + Send>>>,
 }
 
 static_assertions::assert_impl_all!(NmjitCodeRegistry: Send, Sync);
@@ -331,7 +339,9 @@ impl NmjitCodeRegistry {
             retired_count: AtomicUsize::new(0),
             dispatch_epoch: AtomicU32::new(initial_epoch),
             #[cfg(feature = "jit")]
-            compiling_sources: Mutex::new(HashMap::new()),
+            compiling_sources: Mutex::new(HashSet::new()),
+            #[cfg(all(test, feature = "jit"))]
+            test_compile_hook: Mutex::new(None),
         }
     }
 
@@ -566,23 +576,16 @@ impl NmjitCodeRegistry {
             -> Result<Result<CompiledLoopCode, ParallelCompileError>, RendezvousError>,
     {
         use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
-        /// RAII guard removing `source_id` from `compiling_sources` and waking
-        /// any waiting concurrent owners on every exit (success, error, or panic).
+        /// RAII guard removing `source_id` from `compiling_sources` on every
+        /// exit (success, error, or panic).
         struct InFlightGuard<'a> {
-            map: &'a Mutex<HashMap<u64, std::sync::Arc<(Mutex<bool>, Condvar)>>>,
+            set: &'a Mutex<HashSet<u64>>,
             source_id: u64,
-            done: std::sync::Arc<(Mutex<bool>, Condvar)>,
         }
         impl Drop for InFlightGuard<'_> {
             fn drop(&mut self) {
-                {
-                    let mut m = self.map.lock().unwrap_or_else(|e| e.into_inner());
-                    m.remove(&self.source_id);
-                }
-                let (lock, cv) = &*self.done;
-                let mut finished = lock.lock().unwrap_or_else(|e| e.into_inner());
-                *finished = true;
-                cv.notify_all();
+                let mut s = self.set.lock().unwrap_or_else(|e| e.into_inner());
+                s.remove(&self.source_id);
             }
         }
 
@@ -642,82 +645,53 @@ impl NmjitCodeRegistry {
                     // cross-registry publications internally.
                     let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
                 }
+                // SAFETY: `self.state` lock is held (`state`), preventing
+                // `reclaim_with_grace` from freeing any entry in
+                // `state.dispatch_handles`, so `handle_ptr` points to a live
+                // pinned `Box<NmjitLoopDispatch>`.
                 let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
                 return Ok(Some(dispatch));
             }
         }
-        // Deduplicate concurrent compiles of the same `source_id` (`R6`):
-        // if another owner is already compiling it, wait on its condvar
-        // completely outside `RunAccess` (via `run_compile`) and then reuse the
-        // published dispatch without burning duplicate Cranelift work.
-        let waiter_opt = {
+        // Non-blocking compile deduplication (`S1`): NEVER block on another
+        // thread's compile. If `source_id` is already in flight, immediately
+        // return `Ok(None)` so this caller runs the bytecode VM for this call
+        // while the single winner compiles and publishes.
+        {
             let mut in_flight = self
                 .compiling_sources
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if let Some(existing) = in_flight.get(&source_id) {
-                Some(std::sync::Arc::clone(existing))
-            } else {
-                let done = std::sync::Arc::new((Mutex::new(false), Condvar::new()));
-                in_flight.insert(source_id, std::sync::Arc::clone(&done));
-                None
+            if !in_flight.insert(source_id) {
+                return Ok(None);
             }
-        };
-        if let Some(waiter) = waiter_opt {
-            let mut wait_work = move || -> Result<CompiledLoopCode, ParallelCompileError> {
-                let (lock, cv) = &*waiter;
-                let mut finished = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while !*finished {
-                    finished = cv.wait(finished).unwrap_or_else(|e| e.into_inner());
-                }
-                Err(ParallelCompileError::Define("waited for winner".into()))
-            };
-            let _ = run_compile(&mut wait_work);
-            let state = self.read_state_blocking()?;
-            if let Some(&(existing_id, handle_ptr, compiled_prefix)) =
-                state.by_source_id.get(&source_id)
-                && state.active.contains_key(&existing_id)
-                && compiled_prefix >= cur_patched_prefix
-            {
-                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
-                return Ok(Some(dispatch));
-            }
-            return Ok(None);
         }
-        let my_done = {
-            let in_flight = self
-                .compiling_sources
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            std::sync::Arc::clone(
-                in_flight
-                    .get(&source_id)
-                    .expect("just inserted in-flight entry"),
-            )
-        };
         let _in_flight_guard = InFlightGuard {
-            map: &self.compiling_sources,
+            set: &self.compiling_sources,
             source_id,
-            done: my_done,
         };
 
         let (compiled, compiled_prefix) = if let Some(plan) = plan_opt {
             let mut plan_cell = Some(plan);
-            let mut work = move || {
+            let mut work = || {
+                #[cfg(test)]
+                self.invoke_test_compile_hook(source_id);
                 let p = plan_cell.take().expect("compile work invoked once");
                 CompiledLoopCode::compile(&p)
             };
             let code = match run_compile(&mut work) {
                 Ok(Ok(code)) => code,
                 Ok(Err(e)) => return Err(NmjitRegistryError::Compile(e)),
-                Err(_) => return Ok(None),
+                // Fail-closed (`S1`): never swallow a `RendezvousError` (e.g.
+                // failed `leave_native` leaving an owner `NativeStopped`).
+                Err(err) => return Err(NmjitRegistryError::Rendezvous(err)),
             };
             (code, cur_patched_prefix)
         } else {
-            // Capture a pointer-free `SsaBuildSnapshot` while holding `RunAccess`,
-            // then run the `opt` passes + Cranelift codegen inside `run_compile`
-            // (which parks parallel owners in `Mode::NativeStopped` so STW never
-            // waits on Cranelift; `R6`).
+            // Capture a GC-independent `SsaBuildSnapshot` while holding
+            // `RunAccess`, then run the `opt` passes + Cranelift codegen inside
+            // `run_compile` (which parks parallel owners in `Mode::NativeStopped`
+            // so STW never waits on Cranelift; `R6`).
             let snapshot = match SsaBuildSnapshot::capture(bc, &[]) {
                 Ok(snap) => snap,
                 Err(_) => {
@@ -729,7 +703,9 @@ impl NmjitCodeRegistry {
             };
             let snap_prefix = snapshot.dynamic_prefix;
             let mut snap_cell = Some(snapshot);
-            let mut work = move || {
+            let mut work = || {
+                #[cfg(test)]
+                self.invoke_test_compile_hook(source_id);
                 let snap = snap_cell.take().expect("ssa compile work invoked once");
                 snap.compile()
             };
@@ -741,12 +717,29 @@ impl NmjitCodeRegistry {
                     }
                     return Ok(None);
                 }
-                Err(_) => return Ok(None),
+                // Fail-closed (`S1`): propagate `RendezvousError` directly so
+                // an owner never interprets while `NativeStopped`.
+                Err(err) => return Err(NmjitRegistryError::Rendezvous(err)),
             };
             (code, snap_prefix)
         };
         let mut state = self.write_state_blocking()?;
         let mut epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        // Re-check permanent ineligibility and dynamic prefix width under the
+        // state lock (`S3`/`S4`): discard the compiled leaf if another thread
+        // force-marked this source ineligible OR widened `patched_prefix` while
+        // we were compiling outside `RunAccess`.
+        if let Some(rt) = rt_arc.as_deref() {
+            if matches!(
+                rt.probe_nmjit_loop_slot(epoch),
+                NmjitLoopSlotProbe::Ineligible
+            ) {
+                return Ok(None);
+            }
+            if rt.patched_prefix() > compiled_prefix {
+                return Ok(None);
+            }
+        }
         if let Some(&(existing_id, handle_ptr, existing_prefix)) =
             state.by_source_id.get(&source_id)
             && state.active.contains_key(&existing_id)
@@ -758,6 +751,10 @@ impl NmjitCodeRegistry {
                     // SAFETY: pinned `Box<NmjitLoopDispatch>` owned by `self`.
                     let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
                 }
+                // SAFETY: `self.state` write lock is held (`state`), preventing
+                // `reclaim_with_grace` from freeing any entry in
+                // `state.dispatch_handles`, so `handle_ptr` points to a live
+                // pinned `Box<NmjitLoopDispatch>`.
                 let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
                 return Ok(Some(dispatch));
             }
@@ -888,9 +885,11 @@ impl NmjitCodeRegistry {
         true
     }
 
-    /// Record a non-interrupt deopt on `leaf_id`; once the leaf exceeds
-    /// [`NMJIT_MAX_DEOPTS`], retire it and mark `bc` negatively cached so a
-    /// chronically deopting function stops paying native+rerun overhead (`R6`).
+    /// Record a real runtime deopt on `leaf_id`; once the leaf reaches
+    /// [`NMJIT_MAX_DEOPTS`], permanently mark `bc`'s slot ineligible FIRST and
+    /// then retire ONLY this source's leaf (per-source retirement, WITHOUT
+    /// re-minting the era-wide `dispatch_epoch`, so every other compiled
+    /// function stays on its lock-free fast path; `R6` / `S4`).
     #[cfg(feature = "jit")]
     pub(crate) fn record_deopt_and_maybe_retire(
         &self,
@@ -907,13 +906,81 @@ impl NmjitCodeRegistry {
             }
         };
         if count >= NMJIT_MAX_DEOPTS {
-            let retired = self.retire_for_bytecode(bc);
+            // 1. Force-mark `bc`'s per-template slot absorbing `META_INELIGIBLE`
+            //    FIRST so no concurrent reader can enter or recompile it (`S4`).
             if let Some(rt) = bc.runtime().as_deref() {
                 rt.force_mark_nmjit_loop_ineligible();
             }
-            return retired;
+            // 2. Retire ONLY this source's active leaf under `state` without
+            //    bumping `self.dispatch_epoch`: `force_mark_nmjit_loop_ineligible`
+            //    already closed this slot's lock-free fast path, and any
+            //    in-flight reader blocks `AllStopped` until after it finishes
+            //    reading `dispatch_handles`.
+            let Some(source_id) = bc.runtime().as_ref().and_then(|rt| rt.compiled_id()) else {
+                return false;
+            };
+            let Ok(mut state) = self.write_state_blocking() else {
+                return false;
+            };
+            let Some((cur_leaf_id, _, _)) = state.by_source_id.remove(&source_id) else {
+                return false;
+            };
+            let Some(leaf) = state.active.remove(&cur_leaf_id) else {
+                return false;
+            };
+            state.loop_order.retain(|&(_, id)| id != cur_leaf_id);
+            let handle_idx = state.active_handle_idx.remove(&cur_leaf_id);
+            state.retired.push(RetiredEntry {
+                id: cur_leaf_id,
+                leaf,
+                handle_idx,
+            });
+            self.retired_count
+                .store(state.retired.len(), Ordering::Release);
+            return true;
         }
         false
+    }
+
+    /// Test-only: install a callback invoked inside the compile closure (outside
+    /// `RunAccess` on parallel owners) for deterministic concurrency tests.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn set_test_compile_hook(&self, hook: Option<Box<dyn FnMut(u64) + Send>>) {
+        *self
+            .test_compile_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    #[cfg(all(test, feature = "jit"))]
+    fn invoke_test_compile_hook(&self, source_id: u64) {
+        let hook = self
+            .test_compile_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(mut f) = hook {
+            f(source_id);
+        }
+    }
+
+    /// Test-only: hold `source_id` in `compiling_sources` to simulate another
+    /// thread mid-compile for non-blocking loser tests (`S1`).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn insert_in_flight_for_test(&self, source_id: u64) {
+        self.compiling_sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(source_id);
+    }
+
+    /// Test-only: release `source_id` from `compiling_sources`.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn remove_in_flight_for_test(&self, source_id: u64) {
+        self.compiling_sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&source_id);
     }
 
     /// Test-only: number of slots allocated in `dispatch_handles` (`N5` slot reuse proof).

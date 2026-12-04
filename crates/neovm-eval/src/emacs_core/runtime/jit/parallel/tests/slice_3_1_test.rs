@@ -989,6 +989,11 @@ fn nmjit_r1_hot_loop_main_open_era_n0_and_n1_parked() {
 fn nmjit_r1_hot_loop_four_parallel_owners_turn_free_with_concurrent_gc() {
     let mut ctx = green_context();
     assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    // Open the live era and publish `s31-hot-loop` once before spawning 4
+    // concurrent owners so all 4 owners exercise compiled native execution
+    // under concurrent GC without racing as non-blocking compile losers (`S1`).
+    ctx.ensure_live_parallel_era().unwrap();
+    let _ = eval_printed(&mut ctx, "(s31-hot-loop 1)");
 
     let out = eval_printed(
         &mut ctx,
@@ -1384,6 +1389,11 @@ fn nmjit_lock_free_negative_cache_and_zero_mutex_call_heavy_dispatch() {
 fn nmjit_parallel_owner_keeper_stop_gc_roots_native_list_via_publish_scan() {
     let mut ctx = green_context();
     assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    // Open the live era and compile `s31-const-str` once before spawning the 2
+    // concurrent owners so both owners run natively across real keeper stops
+    // without one falling back as a non-blocking compile loser (`S1`).
+    ctx.ensure_live_parallel_era().unwrap();
+    let _ = eval_printed(&mut ctx, "(s31-const-str 1)");
     let out = eval_printed(
         &mut ctx,
         r#"(let* ((ths (mapcar (lambda (_)

@@ -97,14 +97,22 @@ impl SsaCompileOptions {
     }
 }
 
-/// Pointer-free, GC-independent SSA build snapshot captured from a
-/// [`ByteCodeFunction`] so the `opt` pass pipeline and Cranelift codegen can
-/// run completely outside `RunAccess` (e.g., inside `Mutator::with_native_extent`
-/// in `Mode::NativeStopped`, never delaying STW).
+/// GC-independent SSA build snapshot captured from a [`ByteCodeFunction`]
+/// under `RunAccess` / `BatonWorldTurn` so the `opt` pass pipeline and
+/// Cranelift codegen can run completely outside `RunAccess` (e.g., inside
+/// `Mutator::with_native_extent` in `Mode::NativeStopped`, never delaying STW).
+///
+/// Note on constants: `func.consts` stores raw `ValueBits` solely so the
+/// validator/compiler can inspect immediate tag bits (`is_heap_object()`)
+/// without ever dereferencing a Lisp heap pointer. All heap-object constants
+/// are loaded live from `rt.callee_constants_ptr[idx]` at runtime, and
+/// `Opcode::CheckEq` rejects any heap-object constant so compiled code never
+/// bakes a GC heap address.
 pub(crate) struct SsaBuildSnapshot {
     func: ir::Func,
     feedback: Vec<crate::emacs_core::jit::NumericFeedback>,
     source_constants_len: usize,
+    pub(crate) compile_itu_seq: u64,
     pub(crate) dynamic_prefix: usize,
 }
 
@@ -113,6 +121,10 @@ impl SsaBuildSnapshot {
         bc: &ByteCodeFunction,
         feedback: &[crate::emacs_core::jit::NumericFeedback],
     ) -> Result<Self, ParallelCompileError> {
+        // Snapshot the ITU invalidation sequence while holding `RunAccess` /
+        // `BatonWorldTurn` (`S6`) so any invalidation during out-of-RunAccess
+        // compilation is caught by `Opcode::ItuGuard`.
+        let compile_itu_seq = itu_invalidation_seq().load(std::sync::atomic::Ordering::Acquire);
         let ops = ready_bytecode_ops(bc)
             .ok_or_else(|| ParallelCompileError::Define("bytecode ops not ready".into()))?;
         let shape = bc
@@ -162,12 +174,13 @@ impl SsaBuildSnapshot {
             func,
             feedback: feedback.to_vec(),
             source_constants_len: constants.len(),
+            compile_itu_seq,
             dynamic_prefix,
         })
     }
 
-    /// Run the pointer-free `opt` passes and Cranelift codegen without touching
-    /// any Lisp heap object or `RunAccess`.
+    /// Run the `opt` passes and Cranelift codegen without dereferencing any
+    /// Lisp heap object or holding `RunAccess`.
     pub(crate) fn compile(mut self) -> Result<CompiledLoopCode, ParallelCompileError> {
         let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
         let _ = passes::fold::run(&mut self.func);
@@ -177,10 +190,9 @@ impl SsaBuildSnapshot {
         let _ = passes::licm::run(&mut self.func);
         let _ = passes::reps::run(&mut self.func);
 
-        compile_opt_ssa(
-            &self.func,
-            SsaCompileOptions::for_source_constants(self.source_constants_len),
-        )
+        let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len);
+        opts.compile_itu_seq = Some(self.compile_itu_seq);
+        compile_opt_ssa(&self.func, opts)
     }
 }
 
@@ -532,7 +544,6 @@ fn validate_ssa_func(
                 | ir::Opcode::CheckType(_)
                 | ir::Opcode::CheckNonZero
                 | ir::Opcode::CheckBounds
-                | ir::Opcode::CheckEq(_)
                 | ir::Opcode::CheckNoOverflow
                 | ir::Opcode::Refine(_)
                 | ir::Opcode::LoadCar
@@ -540,6 +551,15 @@ fn validate_ssa_func(
                 | ir::Opcode::ItuGuard(_)
                 | ir::Opcode::Poll
                 | ir::Opcode::PublishRoot => {}
+                ir::Opcode::CheckEq(bits) => {
+                    // SAFETY: inspecting immediate tag bits only, never dereferencing.
+                    let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
+                    if is_heap {
+                        return Err(ParallelCompileError::Define(
+                            "CheckEq with heap-object constant is not GC-independent".into(),
+                        ));
+                    }
+                }
                 ir::Opcode::LoadVecLen
                 | ir::Opcode::LoadVecSlots
                 | ir::Opcode::LoadVecElem

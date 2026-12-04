@@ -792,15 +792,18 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             return None;
         }
         let bc = callee_code.bytecode_data_if_materialized()?;
-        // Lock-free per-template fast path (`S2` / `D2` / `Q6` / `R6`):
+        // Lock-free per-template fast path (`S2` / `D2` / `Q6` / `R6` / `S1`):
         // - ineligible functions return `None` in 1 Acquire load (zero mutex);
         // - compiled loops return a dispatch handle in 3 Acquire loads (zero mutex);
+        // - if another thread is already compiling this source, returns `None`
+        //   immediately without waiting so this call runs the bytecode VM;
         // - on tier-up compile, runs Cranelift inside `Mode::NativeStopped`
-        //   (`with_native_extent`) so concurrent GC STW never blocks on it, then
-        //   returns `None` for that single call so `VmExec` reloads freshly
-        //   traced operands from `FrameArena` (and the very next call hits the
-        //   lock-free compiled slot).
-        let dispatch = self
+        //   (`with_native_extent`) so concurrent GC STW never blocks on it,
+        //   publishes the leaf, and executes the newly compiled kernel directly
+        //   once `Mode::Running` is restored (failing closed with `Some(Err(e))`
+        //   if `enter_native`/`leave_native` returns a `RendezvousError` so the
+        //   owner NEVER interprets bytecode while `NativeStopped`).
+        let dispatch = match self
             .registry
             .lookup_or_compile_loop_fast_outside_run_access(bc, |compile_work| {
                 let mut result = None;
@@ -809,9 +812,14 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 };
                 poll.run_outside_run_access(arena, &mut body)?;
                 Ok(result.expect("compile body ran inside native extent"))
-            })
-            .ok()
-            .flatten()?;
+            }) {
+            Ok(Some(dispatch)) => dispatch,
+            Ok(None) => return None,
+            Err(crate::emacs_core::jit::parallel::NmjitRegistryError::Rendezvous(err)) => {
+                return Some(Err(err));
+            }
+            Err(_) => return None,
+        };
         // Re-read `bc` after returning to `Mode::Running` (objects are
         // non-moving while rooted in `arena`, and this avoids carrying any
         // borrow across `with_native_extent`).
@@ -875,18 +883,17 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
 
         match outcome {
             Ok(NmjitRunOutcome::Returned(result)) => Some(Ok(result)),
-            // Parallel owners do not allocate on the World heap turn-free;
-            // unboxed f64 returns and non-interrupt deopts count toward the
-            // per-leaf deopt cap (`R6`) and fall back cleanly to the VM.
-            Ok(NmjitRunOutcome::ReturnedF64(_)) => {
-                let _ = self
-                    .registry
-                    .record_deopt_and_maybe_retire(dispatch.id(), bc);
-                None
-            }
+            // Parallel owners do not allocate on the World heap turn-free:
+            // unboxed f64 returns fall back to the VM WITHOUT counting toward
+            // the era-wide deopt cap (Main boxes `ReturnedF64` on the fast path;
+            // `S4`). Only real runtime deopts (excluding `InterruptOrClosing`
+            // and `Fallback`) count toward per-source retirement.
+            Ok(NmjitRunOutcome::ReturnedF64(_)) => None,
             Ok(NmjitRunOutcome::Deopt) => {
                 if deopt_out.reason
                     != crate::emacs_core::jit::parallel::DeoptReason::InterruptOrClosing as u32
+                    && deopt_out.reason
+                        != crate::emacs_core::jit::parallel::DeoptReason::Fallback as u32
                 {
                     let _ = self
                         .registry

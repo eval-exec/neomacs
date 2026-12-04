@@ -118,7 +118,20 @@ fn restore_failed_callback_roots(saved_len: usize) {
     restore_scratch_gc_roots(saved_len);
 }
 
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_POLL_RELOC_FUNC: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_POLL_RELOC_ARG0: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl Context {
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_poll_relocate_and_deopt_for_test(new_func: Value, new_arg0: Value) {
+        TEST_NMJIT_POLL_RELOC_FUNC.store(new_func.bits(), std::sync::atomic::Ordering::Release);
+        TEST_NMJIT_POLL_RELOC_ARG0.store(new_arg0.bits(), std::sync::atomic::Ordering::Release);
+    }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
     pub fn make_interpreted_closure_with_expr_runtime_hook(
@@ -2929,6 +2942,25 @@ impl Context {
                     }
                 }
             }
+            #[cfg(test)]
+            {
+                let reloc_fn =
+                    TEST_NMJIT_POLL_RELOC_FUNC.swap(0, std::sync::atomic::Ordering::AcqRel);
+                let reloc_arg0 =
+                    TEST_NMJIT_POLL_RELOC_ARG0.swap(0, std::sync::atomic::Ordering::AcqRel);
+                if reloc_fn != 0 || reloc_arg0 != 0 {
+                    ctx.gc_collect_exact();
+                    if reloc_fn != 0 {
+                        // SAFETY: test passes a valid live `Value` bit pattern.
+                        ctx.bc_buf[saved_bc_buf] = unsafe { Value::from_bits(reloc_fn) };
+                    }
+                    if reloc_arg0 != 0 && saved_bc_buf + 1 < ctx.bc_buf.len() {
+                        // SAFETY: test passes a valid live `Value` bit pattern.
+                        ctx.bc_buf[saved_bc_buf + 1] = unsafe { Value::from_bits(reloc_arg0) };
+                    }
+                    return NmjitPollStatus::Deopt;
+                }
+            }
             NmjitPollStatus::Continue
         };
         let mut poll_ctx = NmjitPollContext {
@@ -2954,11 +2986,14 @@ impl Context {
         drop(poll_ctx);
         drop(on_poll);
         // Write back GC-traced (potentially relocated) copies of `func_value`
-        // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun
-        // after a moving GC during `on_poll` sees live post-GC words (`R5`).
+        // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun or
+        // mid-body resume after a moving GC during `on_poll` sees live post-GC
+        // words (`R5` / `S5`). Re-derive `bc_data` from the written-back
+        // `func_value` for all post-call uses.
         *func_value = self.bc_buf[saved_bc_buf];
         args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
         self.bc_buf.truncate(saved_bc_buf);
+        let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
 
         if matches!(
             outcome,
@@ -2983,9 +3018,12 @@ impl Context {
                 Some(Ok(Value::make_float(f)))
             }
             Ok(NmjitRunOutcome::Deopt) => {
-                // Count non-interrupt deopts toward retirement/negative-cache
-                // so a chronically deopting function stops paying native+rerun (`R6`).
-                if deopt_out.reason != DeoptReason::InterruptOrClosing as u32 {
+                // Count only real runtime deopts (excluding `InterruptOrClosing`
+                // and `Fallback`/arity fallbacks) toward per-source retirement
+                // and negative caching (`R6` / `S4`).
+                if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                {
                     let _ = registry.record_deopt_and_maybe_retire(dispatch.id(), bc_data);
                 }
                 // Positive mid-body `DeoptDesc` resumption gate (`Slice 3.2a` / `R1`):
@@ -3066,6 +3104,7 @@ impl Context {
                 {
                     return res;
                 }
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 return vm.execute_with_func_value(bc_data, args, func_value);
             }
@@ -3177,6 +3216,7 @@ impl Context {
             {
                 return res;
             }
+            let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             let mut vm = super::super::bytecode::Vm::from_context(self);
             return vm.execute_with_func_value(bc_data, args, func_value);
         }
@@ -3586,6 +3626,7 @@ impl Context {
                 }
                 arg0 = one[0];
             }
+            let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             let mut args = LispArgVec::new();
             args.push(arg0);
             let mut vm = super::super::bytecode::Vm::from_context(self);
@@ -3838,10 +3879,11 @@ impl Context {
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args_start: usize,
         nargs: usize,
-        func_value: Value,
+        mut func_value: Value,
     ) -> EvalResult {
-        match self.dispatch_bytecode_call_from_stack(bc_data, args_start, nargs, func_value) {
+        match self.dispatch_bytecode_call_from_stack(bc_data, args_start, nargs, &mut func_value) {
             BytecodeStackCallDispatch::Interpret => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 vm.execute_from_stack_args(bc_data, args_start, nargs, func_value)
             }
@@ -3853,7 +3895,8 @@ impl Context {
     ///
     /// This is the typed seam used by the bytecode interpreter's iterative
     /// `Bcall` transition.  `Interpret` means the caller must install a Tier-0
-    /// frame; `Complete` means native code either returned or raised a flow.
+    /// frame (using the GC-updated `*func_value`); `Complete` means native code
+    /// either returned or raised a flow.
     #[inline(never)]
     #[doc(hidden)]
     pub fn dispatch_bytecode_call_from_stack(
@@ -3861,11 +3904,10 @@ impl Context {
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args_start: usize,
         nargs: usize,
-        func_value: Value,
+        func_value: &mut Value,
     ) -> BytecodeStackCallDispatch {
         #[cfg(feature = "jit")]
         {
-            let mut func_value = func_value;
             if self.legacy_jit_withdrawn() {
                 if nargs <= 4
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
@@ -3876,7 +3918,7 @@ impl Context {
                         dispatch,
                         bc_data,
                         &mut staged[..nargs],
-                        &mut func_value,
+                        func_value,
                     );
                     if let Some(res) = res {
                         return BytecodeStackCallDispatch::Complete(res);
@@ -3885,6 +3927,7 @@ impl Context {
                 }
                 return BytecodeStackCallDispatch::Interpret;
             }
+            let func_value = *func_value;
             use crate::emacs_core::jit::{Plan, cache};
             let ctx_ptr = self as *mut Context;
             // Direct entry first (slice C1): an armed slot means this function

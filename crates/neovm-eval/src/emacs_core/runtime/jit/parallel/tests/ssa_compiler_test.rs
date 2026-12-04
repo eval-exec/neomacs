@@ -2094,6 +2094,79 @@ fn nmjit_ssa_r5_gc_during_poll_then_pc0_fallback_preserves_live_args() {
         "Main native loop must have fired on_poll during peer GC ({polls_before} -> {polls_after})"
     );
 
+    // Also verify real GC inside `on_poll` FOLLOWED BY pc-0 Fallback write-back
+    // of BOTH `func_value` AND `args` across BOTH entry 1 (`execute_bytecode_call`)
+    // AND entry 4 (`execute_bytecode_call_from_stack` / `dispatch_bytecode_call_from_stack`, `S5`)!
+    // Uses Slice 3.1's exact `s31-const-str` pattern (`!supports_mid_body_deopt()`)
+    // so `on_poll -> Deopt` takes the exact pc-0 Fallback path (provably RED on 4223896c77!).
+    // (lambda (n) (let ((i 0)) (while (< i n) (setq i (1+ i))) "s31-kept"))
+    let (s31_val, _s31_bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),  // 0: i = 0
+            Op::Dup,          // 1: dup i
+            Op::StackRef(2),  // 2: n
+            Op::Lss,          // 3
+            Op::GotoIfNil(7), // 4
+            Op::Add1,         // 5
+            Op::Goto(1),      // 6
+            Op::Constant(1),  // 7: "s31-kept"
+            Op::Return,       // 8
+        ],
+        vec![Value::fixnum(0), Value::string("s31-kept")],
+        6,
+    );
+    // Replacement bytecode object (simulating a relocated `func_value` with
+    // distinct behavior: returns `(+ n 1000)` so entry 4 proves `func_value`
+    // and re-derived `bc_data` are ACTUALLY used on the pc-0 Interpret fallback!).
+    let (reloc_fn_val, _reloc_fn_bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0), // 0: n
+            Op::Constant(0), // 1: 1000
+            Op::Add,         // 2: (+ n 1000)
+            Op::Return,      // 3
+        ],
+        vec![Value::fixnum(1000)],
+        4,
+    );
+    ctx.obarray.set_symbol_function("s32-r5-pc0", s31_val);
+    ctx.obarray
+        .set_symbol_function("s32-r5-pc0-reloc", reloc_fn_val);
+    // Warm `s32-r5-pc0` so it compiles as a `!supports_mid_body_deopt` Slice 3.1 loop.
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-r5-pc0 5) (setq k (1+ k))))",
+    );
+    // Bind `throw-on-input` so `on_poll` fires at iteration 256, runs exact GC,
+    // relocates `bc_buf[saved_bc_buf]` (`func_value` -> `reloc_fn_val`) and
+    // `bc_buf[saved_bc_buf + 1]` (`arg0` -> `77`), and returns `Deopt` -> pc-0 Fallback!
+    Context::arm_nmjit_poll_relocate_and_deopt_for_test(reloc_fn_val, Value::fixnum(77));
+    let r5_entry1 = eval_printed(&mut ctx, "(let ((throw-on-input 'r5)) (s32-r5-pc0 1000))");
+    assert_eq!(
+        r5_entry1, "1077",
+        "Entry 1 pc-0 Fallback after poll GC MUST use written-back func_value (+1000) AND arg0 (77)"
+    );
+
+    // Entry 4 (`execute_bytecode_call_from_stack` / `dispatch_bytecode_call_from_stack`):
+    Context::arm_nmjit_poll_relocate_and_deopt_for_test(reloc_fn_val, Value::fixnum(88));
+    let bc_s31 = s31_val.get_bytecode_data().expect("s31 bc");
+    let _ = eval_printed(&mut ctx, "(setq throw-on-input 'r5)");
+    let args_start = ctx.bc_buf.len();
+    ctx.bc_buf.push(Value::fixnum(1000));
+    let r5_entry4 = ctx
+        .execute_bytecode_call_from_stack(bc_s31, args_start, 1, s31_val)
+        .expect("entry 4 pc-0 fallback");
+    ctx.bc_buf.truncate(args_start);
+    let _ = eval_printed(&mut ctx, "(setq throw-on-input nil)");
+    assert_eq!(
+        print_value(&r5_entry4),
+        "1088",
+        "Entry 4 pc-0 Fallback after poll GC MUST use written-back func_value (+1000) AND arg0 (88)"
+    );
+
     // Also test arity-mismatch pc-0 Fallback (non-resumable) with heap arg:
     let live_cons = Value::cons(Value::string("post-gc-surviving-arg"), Value::fixnum(123));
     let err_jit = ctx.funcall_general_untraced(fn_val, vec![live_cons]);
@@ -2617,5 +2690,513 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
         "general 3-arg SSA loop warmed on parallel owner threads MUST compile outside RunAccess and publish into lock-free slot"
     );
     let _ = fn_bc;
+    ctx.green_teardown();
+}
+
+/// S1(a): Main-as-loser non-blocking compile deduplication:
+/// When another thread holds `compiling_sources` for `source_id`, Main MUST
+/// immediately run the bytecode VM for that call without waiting or stalling.
+#[test]
+fn nmjit_ssa_s1_main_as_loser_runs_vm_without_waiting() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    let (fn_val, _fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::Constant(0),   // 1: acc = 0
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(3),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(14), // 5
+            Op::StackRef(3),   // 6: a
+            Op::StackRef(2),   // 7: i
+            Op::Add,           // 8
+            Op::Add,           // 9
+            Op::StackRef(1),   // 10: i
+            Op::Add1,          // 11
+            Op::StackSet(2),   // 12
+            Op::Goto(2),       // 13
+            Op::Return,        // 14
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-s1-loser", fn_val);
+    let bc = fn_val.get_bytecode_data().expect("bc");
+    bc.jit_runtime().set_hot_for_test();
+    let source_id = bc.jit_runtime().compiled_id_or_assign();
+
+    // Hold `source_id` in `compiling_sources` (simulating an owner mid-compile).
+    registry.insert_in_flight_for_test(source_id);
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("stats")
+        .nmjit_dispatches;
+    let t0 = std::time::Instant::now();
+    let res = eval_printed(&mut ctx, "(s32-s1-loser 10 5)");
+    let elapsed = t0.elapsed();
+    let after = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("stats")
+        .nmjit_dispatches;
+    assert_eq!(res, "60");
+    assert_eq!(
+        after, before,
+        "Main-as-loser must execute on VM without compiling or dispatching natively"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "Main-as-loser must never block on another thread's compile: {elapsed:?}"
+    );
+
+    // Release `source_id`: next call on Main compiles and runs natively.
+    registry.remove_in_flight_for_test(source_id);
+    let res2 = eval_printed(&mut ctx, "(s32-s1-loser 10 5)");
+    assert_eq!(res2, "60");
+    let ep = registry.dispatch_epoch();
+    assert!(matches!(
+        bc.runtime().as_deref().unwrap().probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Compiled(_)
+    ));
+    ctx.green_teardown();
+}
+
+/// S1(b): Keeper stop requested while a parallel owner is compiling inside
+/// `Mode::NativeStopped` (`with_native_extent`) completes promptly BEFORE the
+/// owner finishes compiling (deterministic settle, zero STW stall).
+#[test]
+fn nmjit_ssa_s1_keeper_stop_during_owner_compile_completes_promptly() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use std::sync::{Arc, Condvar, Mutex};
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    // General 3-arg SSA loop admitted by `admits_owner_local`.
+    let (own_val, _own_bc) = make_bc_fn(
+        3,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::Constant(0),   // 1: acc = 0
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(3),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(22), // 5
+            Op::StackRef(1),   // 6: i
+            Op::StackRef(5),   // 7: a
+            Op::Lss,           // 8
+            Op::GotoIfNil(14), // 9
+            Op::StackRef(1),   // 10
+            Op::StackRef(4),   // 11
+            Op::Mul,           // 12
+            Op::Goto(17),      // 13
+            Op::StackRef(1),   // 14
+            Op::StackRef(4),   // 15
+            Op::Sub,           // 16
+            Op::Add,           // 17
+            Op::StackRef(1),   // 18
+            Op::Add1,          // 19
+            Op::StackSet(2),   // 20
+            Op::Goto(2),       // 21
+            Op::Return,        // 22
+        ],
+        vec![Value::fixnum(0)],
+        10,
+    );
+    ctx.obarray.set_symbol_function("s32-s1-kstop", own_val);
+    let (drv_val, _drv_bc) = make_bc_fn(
+        0,
+        0,
+        vec![
+            Op::Constant(0), // 's32-s1-kstop
+            Op::Constant(1), // 4
+            Op::Constant(2), // 3
+            Op::Constant(3), // 10
+            Op::Call(3),
+            Op::Return,
+        ],
+        vec![
+            Value::symbol("s32-s1-kstop"),
+            Value::fixnum(4),
+            Value::fixnum(3),
+            Value::fixnum(10),
+        ],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-s1-kstop-drv", drv_val);
+    // One cold Main call warms `iterative_admission` without compiling; then
+    // arm hot heat so the parallel owner enters compile on its very first call.
+    let expected = eval_printed(&mut ctx, "(s32-s1-kstop 4 3 10)");
+    own_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+
+    let entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let entered_cb = Arc::clone(&entered);
+    let release_cb = Arc::clone(&release);
+    registry.set_test_compile_hook(Some(Box::new(move |_sid| {
+        {
+            let (l, cv) = &*entered_cb;
+            let mut g = l.lock().unwrap();
+            *g = true;
+            cv.notify_all();
+        }
+        let (l, cv) = &*release_cb;
+        let mut g = l.lock().unwrap();
+        while !*g {
+            g = cv.wait(g).unwrap();
+        }
+    })));
+
+    // Spawn parallel owner; keep handle in Lisp var so Main can park/GC while
+    // the owner is held inside `test_compile_hook` (`Mode::NativeStopped`).
+    let _ = eval_printed(
+        &mut ctx,
+        r#"(setq s32-s1-th (neomacs-make-parallel-thread (symbol-function 's32-s1-kstop-drv) "s32-s1-kstop"))"#,
+    );
+
+    // Wait (releasing Main's WorldTurn via `sleep-for` so the spawned OS thread
+    // acquires its entry ticket) until the owner has entered `test_compile_hook`
+    // in `Mode::NativeStopped`.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let is_entered = *entered.0.lock().unwrap();
+        if is_entered {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "owner did not enter compile hook within 5s"
+        );
+        let _ = eval_printed(&mut ctx, "(sleep-for 0.005)");
+    }
+
+    // While the owner is BLOCKED inside compile (`release == false`), run 3
+    // real keeper-stop `(garbage-collect)` cycles on Main! They MUST complete
+    // promptly because the compiling owner is in `Mode::NativeStopped`.
+    let gc_start = std::time::Instant::now();
+    let _ = eval_printed(
+        &mut ctx,
+        "(progn (garbage-collect) (garbage-collect) (garbage-collect) t)",
+    );
+    let gc_elapsed = gc_start.elapsed();
+    assert!(
+        gc_elapsed < std::time::Duration::from_secs(2),
+        "keeper stops during owner compile must settle promptly without waiting on compile: {gc_elapsed:?}"
+    );
+    assert!(
+        !*release.0.lock().unwrap(),
+        "GC stops must have completed BEFORE compile was released"
+    );
+
+    // Release the owner's compile and join.
+    {
+        let (l, cv) = &*release;
+        let mut g = l.lock().unwrap();
+        *g = true;
+        cv.notify_all();
+    }
+    let got = eval_printed(&mut ctx, "(thread-join s32-s1-th)");
+    assert_eq!(got, expected);
+    ctx.green_teardown();
+}
+
+/// S1(c): Forced `RendezvousError::Busy` from `nmjit_run_outside_run_access`
+/// fails closed: never swallowed as `Ok(None)`, default `VmPoll` fails closed,
+/// and `VmExec` aborts with `EngineFault::Poll(Busy)` without interpreting.
+#[test]
+fn nmjit_ssa_s1_forced_busy_from_outside_run_access_fails_closed() {
+    use crate::emacs_core::eval::parallel_exec::frames::FrameArena;
+    use crate::emacs_core::eval::parallel_exec::vm::VmPoll;
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use crate::emacs_core::jit::parallel::NmjitRegistryError;
+    use neovm_value::tagged::gc::{NumericClass, PollOutcome};
+
+    struct DefaultVmPoll;
+    impl VmPoll for DefaultVmPoll {
+        fn vm_back_edge(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+            Ok(PollOutcome::Continue)
+        }
+        fn vm_call(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+            Ok(PollOutcome::Continue)
+        }
+        fn serial_request(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
+            Ok(PollOutcome::Continue)
+        }
+        fn vm_refill(
+            &mut self,
+            _: &FrameArena,
+            _: NumericClass,
+        ) -> Result<PollOutcome, RendezvousError> {
+            Ok(PollOutcome::Continue)
+        }
+    }
+
+    // 1. Default `VmPoll::nmjit_run_outside_run_access` fails closed with `Busy`
+    //    without invoking `body`.
+    let mut default_poll = DefaultVmPoll;
+    let arena = FrameArena::new(64);
+    let mut ran = false;
+    let mut body = || {
+        ran = true;
+    };
+    let err = default_poll.nmjit_run_outside_run_access(&arena, &mut body);
+    assert_eq!(err, Err(RendezvousError::Busy));
+    assert!(
+        !ran,
+        "default fail-closed VmPoll must NOT run compile inline"
+    );
+
+    // 2. `lookup_or_compile_loop_fast_outside_run_access` propagates
+    //    `RendezvousError::Busy` as `Err(NmjitRegistryError::Rendezvous(Busy))`
+    //    (NEVER swallowed as `Ok(None)`!).
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let (fn_val, _fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(14),
+            Op::StackRef(3),
+            Op::StackRef(2),
+            Op::Add,
+            Op::Add,
+            Op::StackRef(1),
+            Op::Add1,
+            Op::StackSet(2),
+            Op::Goto(2),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    let bc = fn_val.get_bytecode_data().expect("bc");
+    bc.jit_runtime().set_hot_for_test();
+    let res = registry
+        .lookup_or_compile_loop_fast_outside_run_access(bc, |_work| Err(RendezvousError::Busy));
+    assert!(
+        matches!(
+            res,
+            Err(NmjitRegistryError::Rendezvous(RendezvousError::Busy))
+        ),
+        "forced Busy from outside-RunAccess compile MUST fail closed, got err={:?}",
+        res.err()
+    );
+    ctx.green_teardown();
+}
+
+/// S2 + S3 + S4 + S6:
+/// - S2: Permanent `Ineligible` slot survives `note_patched_prefix` widening;
+/// - S3: Prefix widening DURING compile discards the stale leaf at install;
+/// - S4: Deopt cap is per-source (does NOT re-mint era-wide `dispatch_epoch`)
+///       and excludes `Fallback` / arity fallbacks;
+/// - S6: `SsaBuildSnapshot::capture` snapshots `itu_invalidation_seq` BEFORE
+///       `compile()` so an invalidation during compile is caught by `ItuGuard`.
+#[test]
+fn nmjit_ssa_s2_s3_s4_s6_ineligible_prefix_race_per_source_cap_and_capture_itu() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    // S2: Ineligible slot MUST survive `note_patched_prefix` widening!
+    let (inelig_val, _inelig_bc) = make_bc_fn(
+        1,
+        0,
+        vec![Op::Constant(0), Op::VarBind(0), Op::Unbind(1), Op::Return],
+        vec![Value::symbol("s32-s2-dyn")],
+        4,
+    );
+    let inelig_bc = inelig_val.get_bytecode_data().expect("inelig bc");
+    inelig_bc.jit_runtime().set_hot_for_test();
+    let _ = ctx
+        .funcall_general_untraced(inelig_val, vec![Value::fixnum(1)])
+        .expect("inelig call");
+    let ep = registry.dispatch_epoch();
+    assert!(matches!(
+        inelig_bc
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+    let _ = inelig_bc.jit_runtime().note_patched_prefix(3);
+    assert!(
+        matches!(
+            inelig_bc
+                .runtime()
+                .as_deref()
+                .unwrap()
+                .probe_nmjit_loop_slot(ep),
+            NmjitLoopSlotProbe::Ineligible
+        ),
+        "S2: Ineligible slot MUST remain Ineligible after note_patched_prefix widening"
+    );
+
+    // S3: Prefix widening DURING compile discards the stale leaf at install!
+    let (s3_val, _s3_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(14),
+            Op::StackRef(3),
+            Op::StackRef(2),
+            Op::Add,
+            Op::Add,
+            Op::StackRef(1),
+            Op::Add1,
+            Op::StackSet(2),
+            Op::Goto(2),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::fixnum(1), Value::fixnum(2)],
+        8,
+    );
+    let s3_bc = s3_val.get_bytecode_data().expect("s3 bc");
+    s3_bc.jit_runtime().set_hot_for_test();
+    let s3_rt = s3_bc.runtime().as_ref().expect("s3 rt").clone();
+    let s3_rt_cb = s3_rt.clone();
+    let active_before = registry.stats().unwrap().active;
+    registry.set_test_compile_hook(Some(Box::new(move |_sid| {
+        let _ = s3_rt_cb.note_patched_prefix(1);
+    })));
+    let r = ctx
+        .funcall_general_untraced(s3_val, vec![Value::fixnum(10), Value::fixnum(5)])
+        .expect("s3 call during widen");
+    assert_eq!(r.as_fixnum(), Some(60));
+    let ep3 = registry.dispatch_epoch();
+    assert!(
+        !matches!(
+            s3_rt.probe_nmjit_loop_slot(ep3),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "S3: stale leaf compiled under prefix=0 MUST be discarded when prefix widened to 1 during compile"
+    );
+    assert_eq!(
+        registry.stats().unwrap().active,
+        active_before,
+        "S3: discarded stale leaf must not be inserted into registry.active"
+    );
+    // Next call (with prefix already 2) compiles and publishes cleanly!
+    let r2 = ctx
+        .funcall_general_untraced(s3_val, vec![Value::fixnum(10), Value::fixnum(5)])
+        .expect("s3 recompile");
+    assert_eq!(r2.as_fixnum(), Some(60));
+    assert!(matches!(
+        s3_rt.probe_nmjit_loop_slot(registry.dispatch_epoch()),
+        NmjitLoopSlotProbe::Compiled(_)
+    ));
+
+    // S4: Per-source deopt cap (no era-wide dispatch_epoch bump + arity Fallback excluded):
+    let (s4_bad_val, _s4_bad_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(14),
+            Op::StackRef(3),
+            Op::StackRef(2),
+            Op::Aref,
+            Op::Add,
+            Op::StackRef(1),
+            Op::Add1,
+            Op::StackSet(2),
+            Op::Goto(2),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-s4-bad", s4_bad_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((v [1 2 3]) (k 0)) (while (< k 1020) (s32-s4-bad v 3) (setq k (1+ k))))",
+    );
+    let ep_before_cap = registry.dispatch_epoch();
+    // 20 arity-mismatch Fallback calls on `s3_val` MUST NOT retire `s3_val`!
+    for _ in 0..20 {
+        assert!(
+            ctx.funcall_general_untraced(s3_val, vec![Value::fixnum(1)])
+                .is_err()
+        );
+    }
+    assert!(
+        matches!(
+            s3_rt.probe_nmjit_loop_slot(ep_before_cap),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "S4: arity-mismatch Fallback must NOT count toward deopt retirement"
+    );
+    // 20 real float deopts on `s32-s4-bad` retire ONLY `s32-s4-bad`, WITHOUT
+    // re-minting `registry.dispatch_epoch()` so `s3_val` stays fast-path Compiled!
+    for _ in 0..20 {
+        assert_eq!(eval_printed(&mut ctx, "(s32-s4-bad [1.5 2.5] 2)"), "4.0");
+    }
+    assert_eq!(
+        registry.dispatch_epoch(),
+        ep_before_cap,
+        "S4: per-source deopt retirement MUST NOT re-mint era-wide dispatch_epoch"
+    );
+    assert!(matches!(
+        s4_bad_val
+            .get_bytecode_data()
+            .unwrap()
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep_before_cap),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+    assert!(
+        matches!(
+            s3_rt.probe_nmjit_loop_slot(ep_before_cap),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "S4: unrelated compiled leaf must stay fast-path Compiled at unchanged epoch"
+    );
+
+    // S6: `SsaBuildSnapshot::capture` snapshots `itu_invalidation_seq` BEFORE
+    // `compile()` (so invalidation during compile is reflected in the snapshot).
+    let seq_before = itu_invalidation_seq().load(Ordering::Acquire);
+    let snap =
+        crate::emacs_core::jit::parallel::ssa_compiler::SsaBuildSnapshot::capture(s3_bc, &[])
+            .expect("capture snapshot");
+    let seq_after_bump = bump_itu_invalidation_seq();
+    assert!(seq_after_bump > seq_before);
+    assert_eq!(
+        snap.compile_itu_seq, seq_before,
+        "S6: SsaBuildSnapshot must snapshot ITU sequence at capture time (under RunAccess), not compile time"
+    );
+    let _compiled = snap.compile().expect("compile snapshot after ITU bump");
     ctx.green_teardown();
 }

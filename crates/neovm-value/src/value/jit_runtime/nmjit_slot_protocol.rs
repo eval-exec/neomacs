@@ -183,13 +183,14 @@ impl NmjitLoopSlot {
         true
     }
 
-    /// Unconditionally invalidate any published dispatch slot (e.g., when
-    /// `note_patched_prefix` widens the per-closure constant prefix after an
-    /// `nmjit` leaf was compiled under a narrower prefix).
+    /// Invalidate any published dispatch slot (e.g., when `note_patched_prefix`
+    /// widens the per-closure constant prefix after an `nmjit` leaf was
+    /// compiled under a narrower prefix). Never clears [`Self::META_INELIGIBLE`]
+    /// so permanent negative caching stays absorbing (`S2`).
     pub fn invalidate_any_with_lock(&self, lock: &Mutex<()>) -> bool {
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let cur = self.meta.load(Ordering::Acquire);
-        if cur == Self::META_UNCLASSIFIED {
+        if cur == Self::META_UNCLASSIFIED || cur == Self::META_INELIGIBLE {
             return false;
         }
         let cur_seq = ((cur & Self::SEQ_MASK) >> 1) as u32;
