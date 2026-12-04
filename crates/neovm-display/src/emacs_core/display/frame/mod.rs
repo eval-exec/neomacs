@@ -565,6 +565,7 @@ fn capture_deleted_frame_geometry(
         text_height: live_frame_text_height(frame),
         scroll_bar_width: frame.vertical_scroll_bar_area_width(),
         scroll_bar_height: frame.horizontal_scroll_bar_area_height(),
+        fringe_width: frame.total_fringe_width(),
         child_frame_border_width: frame.frame_child_frame_border_width(),
         internal_border_width: frame.internal_border_width(),
         right_divider_width: frame.effective_divider_width(FrameDivider::Right),

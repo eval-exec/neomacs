@@ -743,3 +743,143 @@ fn weak_hash_tables_with_deleted_window_match_all_weakness_kinds() {
         );
     }
 }
+
+#[test]
+fn frame_fringe_width_and_pointer_visibility_match_gnu_live_and_dead() {
+    let (mut ev, buf) = fresh();
+
+    // 1. TTY/batch frame: fringe width is always 0 even when left/right-fringe
+    // parameters are modified, and typing does not hide the pointer.
+    let tty_id = ev
+        .frame_manager_mut()
+        .create_frame("tty-fringe", 80, 24, buf);
+    ev.frame_manager_mut().select_frame(tty_id);
+    ev.set_variable("tty-f", Value::make_frame(tty_id.0));
+    ev.set_variable("make-pointer-invisible", Value::T);
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width tty-f)")
+            .expect("tty fringe"),
+        Value::fixnum(0)
+    );
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p tty-f)")
+            .expect("tty ptr"),
+        Value::T
+    );
+    ev.eval_str("(modify-frame-parameters tty-f '((left-fringe . 12) (right-fringe . 4)))")
+        .expect("modify tty fringes");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width tty-f)")
+            .expect("tty fringe after modify"),
+        Value::fixnum(0)
+    );
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p tty-f)")
+            .expect("tty ptr stays visible"),
+        Value::T
+    );
+
+    // 2. Graphical frame: default 8+8=16, respects 0, abs(-10), nil->8, and
+    // preserves total fringe width on dead frame tombstone.
+    let gui_id = ev
+        .frame_manager_mut()
+        .create_frame("gui-fringe", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(gui_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol("x")));
+    ev.frame_manager_mut().select_frame(gui_id);
+    ev.set_variable("gui-f", Value::make_frame(gui_id.0));
+
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui default fringe"),
+        Value::fixnum(16)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . 0) (right-fringe . 12)))")
+        .expect("gui 0/12");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)").expect("gui 0+12"),
+        Value::fixnum(12)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . -10)))")
+        .expect("gui -10");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui abs(-10)+12"),
+        Value::fixnum(22)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . nil)))")
+        .expect("gui nil");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui default 8+12"),
+        Value::fixnum(20)
+    );
+
+    // 3. Graphical pointer visibility transitions: respects
+    // `make-pointer-invisible`, restored unconditionally on mouse movement,
+    // and restored to `t` on frame deletion (GNU xterm.c:29612).
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr visible when make-pointer-invisible nil"),
+        Value::T
+    );
+
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr invisible after typing"),
+        Value::NIL
+    );
+
+    // Clearing `make-pointer-invisible` while hidden must still let mouse move
+    // restore visibility (GNU frame.c:6990-6997).
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.note_mouse_move_for_frame(Some(gui_id), 10, 20);
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr visible after mouse move"),
+        Value::T
+    );
+
+    // Hide again, then delete the frame: dead frame keeps fringe_width=20 and
+    // reports pointer visible (`t`).
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr invisible before delete"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str("(delete-frame gui-f)").expect("delete gui-f"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("dead gui fringe preserved"),
+        Value::fixnum(20)
+    );
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("dead gui ptr restored to t"),
+        Value::T
+    );
+
+    // 4. Non-frame arguments signal `(wrong-type-argument framep ...)`.
+    for form in ["(frame-fringe-width 42)", "(frame-pointer-visible-p 42)"] {
+        let expr = format!("(condition-case e {form} (error (list (car e) (car (cdr e)))))");
+        assert_eq!(
+            ev.eval_str(&expr).expect(form),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("framep"),
+            ])
+        );
+    }
+}

@@ -34,6 +34,7 @@
                      (frame-text-height f)
                      (frame-scroll-bar-width f)
                      (frame-scroll-bar-height f)
+                     (frame-fringe-width f)
                      (frame-child-frame-border-width f)
                      (frame-internal-border-width f)
                      (frame-right-divider-width f)
@@ -75,10 +76,40 @@
                                  (frame-text-height f)
                                  (frame-scroll-bar-width f)
                                  (frame-scroll-bar-height f)
+                                 (frame-fringe-width f)
                                  (frame-child-frame-border-width f)
                                  (frame-internal-border-width f)
                                  (frame-right-divider-width f)
                                  (frame-bottom-divider-width f)))))
+           (probe 'fringe-width-and-pointer-visibility
+                  (lambda ()
+                    (let* ((f2 (make-frame '((name . "F-FRINGE"))))
+                           (w-default (frame-fringe-width f2))
+                           (_ (modify-frame-parameters f2 '((left-fringe . 0) (right-fringe . 12))))
+                           (w-0-12 (frame-fringe-width f2))
+                           (_ (modify-frame-parameters f2 '((left-fringe . -10))))
+                           (w-neg10-12 (frame-fringe-width f2))
+                           (_ (modify-frame-parameters f2 '((left-fringe . nil))))
+                           (w-nil-12 (frame-fringe-width f2))
+                           (ptr-init (frame-pointer-visible-p f2))
+                           (_ (select-frame f2))
+                           (ptr-after-nil
+                            (progn
+                              (with-temp-buffer
+                                (let ((make-pointer-invisible nil))
+                                  (self-insert-command 1 ?a)))
+                              (frame-pointer-visible-p f2)))
+                           (ptr-after-t
+                            (progn
+                              (with-temp-buffer
+                                (let ((make-pointer-invisible t))
+                                  (self-insert-command 1 ?b)))
+                              (frame-pointer-visible-p f2)))
+                           (_ (progn (select-frame live) (delete-frame f2))))
+                      (list w-default w-0-12 w-neg10-12 w-nil-12
+                            (frame-fringe-width f2)
+                            ptr-init ptr-after-nil ptr-after-t
+                            (frame-pointer-visible-p f2)))))
            (probe 'tab-bar-height (lambda () (tab-bar-height f)))
            (probe 'tool-bar-height (lambda () (tool-bar-height f)))
            (probe 'frame-pointer-visible-p (lambda () (frame-pointer-visible-p f)))

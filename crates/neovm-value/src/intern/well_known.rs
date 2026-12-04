@@ -733,6 +733,12 @@ well_known_table! {
     KeywordAnimateTardiness = ":animate-tardiness",
     KeywordAnimatePosition = ":animate-position",
     KeywordFormat = ":format",
+
+    // GNU `DEFVAR_LISP ("make-pointer-invisible", Vmake_pointer_invisible, ...)`
+    // (src/frame.c:7495). Read on the `self-insert-command` hot path via
+    // `special_variable_value_by_id` without per-call string hashing, and
+    // retains the original symbol identity after unintern/reintern. Append only.
+    MakePointerInvisible = "make-pointer-invisible",
 }
 
 #[cfg(test)]
@@ -940,6 +946,14 @@ mod image_keyword_tests {
         );
         assert_eq!(
             WellKnown::KeywordFormat.id().0,
+            WellKnown::KeywordAnimatePosition.id().0 + 1,
+        );
+        assert_eq!(
+            WellKnown::MakePointerInvisible.id().0,
+            WellKnown::KeywordFormat.id().0 + 1,
+        );
+        assert_eq!(
+            WellKnown::MakePointerInvisible.id().0,
             FIRST_ID + WellKnown::COUNT as u32 - 1,
         );
     }

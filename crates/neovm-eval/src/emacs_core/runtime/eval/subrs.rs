@@ -3451,12 +3451,12 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "frame-fringe-width",
-        NativeFn::ContextVec(|_ctx, args| builtin_frame_fringe_width(args)),
+        NativeFn::ContextVec(builtin_frame_fringe_width),
         SubrArity::new(0, Some(1)),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "frame-pointer-visible-p",
-        NativeFn::ContextVec(|_ctx, args| builtin_frame_pointer_visible_p(args)),
+        NativeFn::ContextVec(builtin_frame_pointer_visible_p),
         SubrArity::new(0, Some(1)),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(

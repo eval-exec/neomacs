@@ -1078,13 +1078,41 @@ pub(crate) fn builtin_frame_child_frame_border_width(args: Vec<Value>) -> EvalRe
     Ok(Value::fixnum(0))
 }
 
+/// GNU `Ffringe_width` (`src/frame.c:4503-4508`):
+/// `FRAME_TOTAL_FRINGE_WIDTH (decode_any_frame (frame))`.
 #[doc(hidden)]
-pub fn builtin_frame_fringe_width(args: Vec<Value>) -> EvalResult {
+pub fn builtin_frame_fringe_width(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("frame-fringe-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
+    match args.first() {
+        None => Ok(Value::fixnum(
+            ctx.frames
+                .selected_frame()
+                .map_or(0, |f| f.total_fringe_width()),
+        )),
+        Some(v) if v.is_nil() => Ok(Value::fixnum(
+            ctx.frames
+                .selected_frame()
+                .map_or(0, |f| f.total_fringe_width()),
+        )),
+        Some(v) => {
+            if let Some(raw_id) = v.as_frame_id() {
+                let fid = neovm_value::display_vocab::FrameId(raw_id);
+                if let Some(frame) = ctx.frames.get(fid) {
+                    return Ok(Value::fixnum(frame.total_fringe_width()));
+                }
+                if let Some(tombstone) = ctx.frames.deleted_frame(fid) {
+                    return Ok(Value::fixnum(tombstone.geometry().fringe_width));
+                }
+            }
+            Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol(FrameDomain::Any.predicate()), *v],
+            ))
+        }
     }
-    Ok(Value::fixnum(0))
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1096,13 +1124,46 @@ pub(crate) fn builtin_frame_internal_border_width(args: &[Value]) -> EvalResult 
     Ok(Value::fixnum(0))
 }
 
+/// GNU `Fframe_pointer_visible_p` (`src/frame.c:7000-7008`):
+/// `decode_any_frame (frame)->pointer_invisible ? Qnil : Qt`.
+///
+/// On GUI frame destruction, GNU's backends (`xterm.c:29612`, `w32term.c:7761`,
+/// `pgtkterm.c:5761`) restore a visible pointer before tearing down the window,
+/// so dead frames report `t`.
 #[doc(hidden)]
-pub fn builtin_frame_pointer_visible_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_frame_pointer_visible_p(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("frame-pointer-visible-p", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
+    use crate::emacs_core::eval::data::window_state::FramePointerVisibility;
+    match args.first() {
+        None => Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
+            |f| f.pointer_visibility == FramePointerVisibility::Visible,
+        ))),
+        Some(v) if v.is_nil() => {
+            Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
+                |f| f.pointer_visibility == FramePointerVisibility::Visible,
+            )))
+        }
+        Some(v) => {
+            if let Some(raw_id) = v.as_frame_id() {
+                let fid = neovm_value::display_vocab::FrameId(raw_id);
+                if let Some(frame) = ctx.frames.get(fid) {
+                    return Ok(Value::bool_val(
+                        frame.pointer_visibility == FramePointerVisibility::Visible,
+                    ));
+                }
+                if ctx.frames.deleted_frame(fid).is_some() {
+                    return Ok(Value::T);
+                }
+            }
+            Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol(FrameDomain::Any.predicate()), *v],
+            ))
+        }
     }
-    Ok(Value::T)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

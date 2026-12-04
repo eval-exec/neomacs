@@ -3639,6 +3639,16 @@ pub enum ToolkitToolBar {
     Allocated,
 }
 
+/// GNU `f->pointer_invisible` (`src/frame.h:437`, `src/frame.c:6973-7008`):
+/// whether the mouse pointer on a graphical frame is currently hidden while
+/// typing (`make-pointer-invisible`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FramePointerVisibility {
+    #[default]
+    Visible,
+    Invisible,
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -3747,6 +3757,9 @@ pub struct Frame {
     pub frame_alpha: [f32; 2],
     /// Whether the frame is visible, iconified, or invisible.
     pub visibility: FrameVisibility,
+    /// Whether the mouse pointer on this frame is currently visible or hidden
+    /// while typing (GNU `f->pointer_invisible`, `src/frame.h:437`).
+    pub pointer_visibility: FramePointerVisibility,
     /// Whether the menu / tab / tool bars are actually displayed and therefore
     /// occupy rows of the window text area (mirrors GNU realizing
     /// `FRAME_MENU_BAR_LINES` into `FRAME_TOP_MARGIN` only on a shown frame).
@@ -3923,6 +3936,7 @@ pub struct DeletedFrameGeometry {
     pub text_height: i64,
     pub scroll_bar_width: i64,
     pub scroll_bar_height: i64,
+    pub fringe_width: i64,
     pub child_frame_border_width: i64,
     pub internal_border_width: i64,
     pub right_divider_width: i64,
@@ -3976,6 +3990,7 @@ impl DeletedFrameGeometry {
             },
             scroll_bar_width: 0,
             scroll_bar_height: 0,
+            fringe_width: frame.total_fringe_width(),
             child_frame_border_width: 0,
             internal_border_width: 0,
             right_divider_width: 0,
@@ -7481,22 +7496,25 @@ pub enum PresentationActivateError {
     UnknownPresentation(PresentationId),
 }
 
+/// GNU `gui_set_left_fringe` / `gui_set_right_fringe` (`src/frame.c:5805-5806`,
+/// `:5829-5830`): `RANGED_FIXNUMP (-INT_MAX, new_value, INT_MAX) ? eabs (n) : 8`.
+fn gui_fringe_side_width(value: Option<Value>) -> i32 {
+    match value.and_then(|v| v.as_fixnum()) {
+        Some(n) if (-i64::from(i32::MAX)..=i64::from(i32::MAX)).contains(&n) => {
+            n.unsigned_abs() as i32
+        }
+        _ => 8,
+    }
+}
+
 #[doc(hidden)]
 pub fn frame_default_left_fringe_width(frame: &Frame) -> i32 {
-    frame
-        .known_parameter(FrameParam::LeftFringe)
-        .and_then(|v| v.as_int())
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or(8)
+    gui_fringe_side_width(frame.known_parameter(FrameParam::LeftFringe))
 }
 
 #[doc(hidden)]
 pub fn frame_default_right_fringe_width(frame: &Frame) -> i32 {
-    frame
-        .known_parameter(FrameParam::RightFringe)
-        .and_then(|v| v.as_int())
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or(8)
+    gui_fringe_side_width(frame.known_parameter(FrameParam::RightFringe))
 }
 
 // --- E5-K2 scroll-bar/char-table/focus records (stage-4 W2/E5) ---
@@ -7954,6 +7972,7 @@ impl Frame {
             background_alpha: 1.0,
             frame_alpha: [-1.0; 2],
             visibility: FrameVisibility::Visible,
+            pointer_visibility: FramePointerVisibility::Visible,
             // Set true only once an interactive frontend displays this frame.
             displays_chrome: false,
             title: Value::NIL,
@@ -8004,6 +8023,18 @@ impl Frame {
 
     pub fn parameter_key(&self, key: FrameParamKey) -> Option<Value> {
         self.parameters.get(&key.symbol()).copied()
+    }
+
+    /// GNU `FRAME_TOTAL_FRINGE_WIDTH` (`src/frame.h:1606-1609`,
+    /// `src/frame.c:4503-4508`): 0 on TTY/batch frames; sum of left and right
+    /// fringe pixel widths on graphical frames.
+    pub fn total_fringe_width(&self) -> i64 {
+        if self.effective_window_system().is_some() {
+            i64::from(frame_default_left_fringe_width(self))
+                + i64::from(frame_default_right_fringe_width(self))
+        } else {
+            0
+        }
     }
 
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {

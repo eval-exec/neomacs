@@ -6861,6 +6861,26 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// GNU `frame_make_pointer_invisible` (`src/frame.c:6973-6985`):
+    /// when `make-pointer-invisible` is non-nil and the selected frame is a
+    /// live graphical frame, mark its mouse pointer invisible until the next
+    /// mouse movement.
+    #[doc(hidden)]
+    pub fn make_selected_frame_pointer_invisible(&mut self) {
+        if !self
+            .special_variable_value_by_id(neovm_value::intern::WellKnown::MakePointerInvisible.id())
+            .is_some_and(Value::is_truthy)
+        {
+            return;
+        }
+        if let Some(frame) = self.frames.selected_frame_mut()
+            && frame.effective_window_system().is_some()
+        {
+            frame.pointer_visibility =
+                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Invisible;
+        }
+    }
+
     #[doc(hidden)]
     pub fn note_mouse_move_for_frame(
         &mut self,
@@ -6868,6 +6888,16 @@ impl crate::emacs_core::eval::Context {
         x: i64,
         y: i64,
     ) {
+        // GNU `frame_make_pointer_visible` (`src/frame.c:6988-6998`):
+        // mouse movement restores pointer visibility unconditionally (even if
+        // `make-pointer-invisible` was cleared after the pointer was hidden).
+        let target_fid = frame_id.or_else(|| self.frames.selected_frame().map(|f| f.id));
+        if let Some(fid) = target_fid
+            && let Some(frame) = self.frames.get_mut(fid)
+        {
+            frame.pointer_visibility =
+                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Visible;
+        }
         self.record_mouse_pixel_position(frame_id, x, y);
         self.queue_mouse_help_echo_update(frame_id, x, y);
     }
