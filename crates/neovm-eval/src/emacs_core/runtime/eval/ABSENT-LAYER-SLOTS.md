@@ -65,14 +65,25 @@ changed.
   plainly contains `ABSENT-LAYER` and no eval test asserts on the value; both
   are verified below.
 
-Counts after the PEER 5795 reclassification and the (a1) deletions:
-(a) 43, (b) 42, (c) 29, (p) 2 (116 rows). The eight deleted stand-ins were classed (a) in the original
+Counts after the PEER 5795 reclassification, the (a1) deletions, and the
+native-entry routing update:
+(a) 49, (b) 36, (c) 29, (p) 2 (116 rows). The eight deleted stand-ins were classed (a) in the original
 survey; they were the three completion seams and the five case-table seams,
 and `neovm-display`'s unit runtime now installs the real eval functions in
 their place. `display::terminal.frame_terminal` moved (c) -> (b) per F-1;
 `core::wait.wait_for_duration_until_timer_deadline` moved (b) -> (c)
 subject to the F-4 premise asserts; the two poison markers moved (c) -> (p)
 per F-3.
+
+The native-entry update moves `core::call_interactively.resolve` and the five
+`core::kmacro` slots from (b) to (a): their former VM dispatch callers were
+removed. Ordinary calls and VM/JIT primitive dispatch now use the registered
+native descriptor. Core registers the command bodies directly in
+`neovm-core/src/emacs_core/builtins/subrs.rs`; eval's unit runtime registers
+the corresponding `core::<builtin-name>` refusals from
+`upper_subrs.generated.rs`. Neither path calls these six legacy hook slots.
+The installed hook tables and their publication/test-fixture users remain;
+this classification describes slot reachability, not table removal.
 
 ## system:: (37)
 
@@ -189,13 +200,13 @@ per F-3.
 | core::command.menu_bar_top_level_items | panic | lifecycle.rs:1240 | display menu-bar navigation (neovm-display/display/mod.rs:1679) | a |
 | core::command.key_binding | panic | lifecycle.rs:1245 | display menu shortcut resolver (display/menu/shortcuts.rs:30); Lisp `key-binding` registers core builtin directly | a |
 | core::command.where_is_internal | panic | lifecycle.rs:1250 | display menu shortcut resolver (shortcuts.rs:39); Lisp `where-is-internal` registers core builtin directly | a |
-| core::call_interactively.resolve | panic | call_interactively.rs:656 | eval VM `call-interactively` dispatch (vm.rs:10548); resolver body is core callint | b |
+| core::call_interactively.resolve | panic | call_interactively.rs:656 | No production caller of the legacy resolver accessor. The native `call-interactively` entry calls core interactive directly; eval unit dispatch hits `upper_subrs.generated.rs`'s `core::call-interactively` refusal instead | a |
 | core::buffer_kill.before | panic | buffer_kill.rs:74 | green_before_buffer_killed (green/api.rs:225) from core `kill-buffer`; requires a parked green thread; unit runtime registers kill-buffer as a panicking subr | a |
-| core::kmacro.start | panic | kmacro_hooks.rs:115 | eval VM dispatch of `start-kbd-macro` (vm.rs:10437); body is core kmacro | b |
-| core::kmacro.end | panic | kmacro_hooks.rs:120 | eval VM dispatch of `end-kbd-macro` (vm.rs:10443); core-owned | b |
-| core::kmacro.call_last | panic | kmacro_hooks.rs:125 | eval VM `call-last-kbd-macro` (vm.rs:7961); core-owned | b |
-| core::kmacro.execute | panic | kmacro_hooks.rs:130 | eval VM `execute-kbd-macro` (vm.rs:7966); core-owned | b |
-| core::kmacro.store_event | panic | kmacro_hooks.rs:135 | eval VM `store-kbd-macro-event` (vm.rs:10454); core-owned | b |
+| core::kmacro.start | panic | kmacro_hooks.rs:KmacroHooks::start | No production caller through the legacy slot. Native `start-kbd-macro` calls core kmacro directly; eval unit dispatch hits the generated `core::start-kbd-macro` refusal | a |
+| core::kmacro.end | panic | kmacro_hooks.rs:KmacroHooks::end | No production caller through the legacy slot. Native `end-kbd-macro` calls core kmacro directly; eval unit dispatch hits the generated `core::end-kbd-macro` refusal | a |
+| core::kmacro.call_last | panic | kmacro_hooks.rs:KmacroHooks::call_last | No production caller through the legacy slot. Native `call-last-kbd-macro` calls core kmacro directly; eval unit dispatch hits the generated `core::call-last-kbd-macro` refusal | a |
+| core::kmacro.execute | panic | kmacro_hooks.rs:KmacroHooks::execute | No production caller through the legacy slot. Native `execute-kbd-macro` calls core kmacro directly; eval unit dispatch hits the generated `core::execute-kbd-macro` refusal | a |
+| core::kmacro.store_event | panic | kmacro_hooks.rs:KmacroHooks::store_event | No production caller through the legacy slot. Native `store-kbd-macro-event` calls core kmacro directly; eval unit dispatch hits the generated `core::store-kbd-macro-event` refusal | a |
 | core::sqlite.install_finalizer_table | ASSERT-EMPTY | hooks_proof.rs:257 | eval unit_runtime install_eval_hooks publishes no finalizer table; empty premise holds | c |
 
 ### wait and timer (8) and upper-variable binder (1)

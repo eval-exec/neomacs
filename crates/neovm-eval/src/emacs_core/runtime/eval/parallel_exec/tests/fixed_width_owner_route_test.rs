@@ -9,13 +9,12 @@ use super::*;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::{FunctionCellRead, OwnerCode};
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-thread_local! {
-    static PROBE_HITS: Cell<usize> = const { Cell::new(0) };
-}
+static PROBE_HITS: AtomicUsize = AtomicUsize::new(0);
 
 fn signature(args: &[Value]) -> Value {
-    PROBE_HITS.with(|hits| hits.set(hits.get() + 1));
+    PROBE_HITS.fetch_add(1, Ordering::Relaxed);
     let mut encoded = args.len() as i64;
     for arg in args {
         encoded = encoded * 16
@@ -107,7 +106,7 @@ fn run_owner_route(
         RecordingPoll::new(),
     );
     let saved_stack = ctx.bc_buf.len();
-    PROBE_HITS.with(|hits| hits.set(0));
+    PROBE_HITS.store(0, Ordering::Relaxed);
     let outcome = engine.run_with_code(
         &mut ctx,
         &code,
@@ -119,7 +118,7 @@ fn run_owner_route(
     );
     let result = done_value(&mut engine, outcome);
     assert_eq!(
-        PROBE_HITS.with(Cell::get),
+        PROBE_HITS.load(Ordering::Relaxed),
         1,
         "the real native body must run once"
     );

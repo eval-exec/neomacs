@@ -1,18 +1,10 @@
-//! Cold keyboard-macro entry table (stage-4 K2 batch K7).
+//! Cold keyboard-macro hook descriptor published by core.
 //!
-//! The keyboard-macro command bodies stay in the core command layer
-//! (`commands/kmacro`): they drive the command loop's macro iteration through
-//! `CommandLoopHost`, publish status through the core builtin dispatcher and
-//! read the command loop's keyboard state. The evaluator's VM dispatch already
-//! owns the control flow that enters them (the `start-kbd-macro`,
-//! `end-kbd-macro`, `call-last-kbd-macro`, `execute-kbd-macro` and
-//! `store-kbd-macro-event` byte-code operations), so it reaches the five
-//! bodies through this one cold PC2 table, installed by core at
-//! `Context::new_inner` and `Context::from_dump`.
-//!
-//! Frequency: per keyboard-macro command, never per bytecode step. The table
-//! does not enumerate GC roots; every body roots its own arguments and macro
-//! values exactly as before.
+//! The command bodies stay in the core command layer (`commands/kmacro`),
+//! where they drive macro iteration through `CommandLoopHost` and read the
+//! command loop's keyboard state. Core and unit runtimes retain this table
+//! for publication and boot fixtures through `EvalHookSet`; command dispatch
+//! uses the registered native bodies rather than this legacy table.
 
 use super::*;
 use neovm_value::error::EvalResult;
@@ -22,7 +14,7 @@ use std::sync::OnceLock;
 /// One GNU keyboard-macro entry point.
 pub(crate) type KmacroCommand = fn(&mut Context, Vec<Value>) -> EvalResult;
 
-/// The five cold keyboard-macro bodies the VM dispatch calls.
+/// The five keyboard-macro bodies retained in the published descriptor.
 #[derive(Clone, Copy)]
 pub struct KmacroHooks {
     start: KmacroCommand,
@@ -97,43 +89,4 @@ pub(crate) fn install_kmacro_hooks(
 /// The installed table, if core has run one of the two pinned install seams.
 pub fn kmacro_hooks() -> Option<&'static KmacroHooks> {
     KMACRO_HOOKS.get()
-}
-
-/// Typed refusal for the unreachable uninstalled path: every call site is a
-/// VM byte-code operation that runs after construction/dump, so a missing
-/// table means the construction seam itself is broken.
-fn hooks_or_refusal() -> Result<&'static KmacroHooks, Flow> {
-    kmacro_hooks().ok_or_else(|| {
-        signal(
-            "error",
-            vec![Value::string("keyboard-macro hooks are not installed")],
-        )
-    })
-}
-
-/// Enter `start-kbd-macro` through the cold table.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn start_kbd_macro(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    (hooks_or_refusal()?.start())(ctx, args)
-}
-
-/// Enter `end-kbd-macro` through the cold table.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn end_kbd_macro(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    (hooks_or_refusal()?.end())(ctx, args)
-}
-
-/// Enter `call-last-kbd-macro` through the cold table.
-pub(crate) fn call_last_kbd_macro(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    (hooks_or_refusal()?.call_last())(ctx, args)
-}
-
-/// Enter `execute-kbd-macro` through the cold table.
-pub(crate) fn execute_kbd_macro(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    (hooks_or_refusal()?.execute())(ctx, args)
-}
-
-/// Enter `store-kbd-macro-event` through the cold table.
-pub(crate) fn store_kbd_macro_event(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
-    (hooks_or_refusal()?.store_event())(ctx, args)
 }

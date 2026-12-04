@@ -3596,42 +3596,37 @@ pub(crate) unsafe extern "C" fn neovm_jit_arith_spec(
     })
 }
 
-/// R2 Tier-B CallBuiltinSym intrinsic (dispatch-skip): reproduce the
-/// `Op::CallBuiltinSym` interpreter arm EXACTLY, skipping only the
-/// `resolve_sym` → `builtin_name_id` → `dispatch_vm_builtin_unrooted`
-/// special-name string-switch round trip. CallBuiltinSym name-dispatches the
-/// STATIC subr table (`subr_from_sym_id(builtin_name_id(resolve_sym(sym)))`,
-/// vm.rs) and is advice/fset/override IMMUNE, so there is NO epoch guard and NO
-/// `compiler_function_overrides_active` gate: the shim RE-READS the live static
-/// entry each call (`lookup_global_subr_entry`, safe against in-place rewrites)
-/// and either
+/// R2 Tier-B CallBuiltinSym intrinsic: call the registered primitive through
+/// the same inline record as the interpreter's `Op::CallBuiltinSym` arm.
+/// This dispatch bypasses the symbol's function cell and is advice/fset/override
+/// immune, so there is no epoch or `compiler_function_overrides_active` gate.
+/// Each call copies one fresh `inline_subr` record, retaining the function,
+/// kind and physical width together across callbacks, and either
 ///
-/// * `Some` + `dispatch_kind == Builtin` — dispatches via `funcall_general` on
-///   the name-canonical SUBR value (`subr_from_sym_id(sym)`; canonicalizes a
-///   name-alias, `Box::leak` process-stable). `funcall_general` IS the arm's
-///   own dispatch (vm.rs → `dispatch_vm_builtin_unrooted` → `funcall_general`),
-///   so this is byte-identical: a SUBR-value backtrace frame, the arity check
-///   vs the FRESH entry signalling `wrong-number-of-arguments` with the SUBR
-///   payload, exact-slice args (`Many` gets `into_vec`; fixed arity nil-pads
-///   after the arity gate), the debugger `dispatch_signal_result_if_needed`,
-///   and `unbind_to_with_result` — WITHOUT `with_bytecode_call_depth` (open-
-///   coded ops add no lisp-eval-depth level). The `maybe_quit` poll runs AFTER
-///   the op (GNU `Op::CallBuiltinSym` order), only on the Ok path. The R2 ship
-///   set excludes `aset`/`fillarray`, so the arm's mutating-first-arg writeback
-///   never applies and is correctly absent here.
+/// * A registered function — `Direct` records use
+///   `Vm::call_fixed_builtin_direct`; other records use
+///   `Vm::call_inline_builtin_from_stack` with the captured width. Both keep
+///   the compiler primitive's unchecked protocol: no native backtrace frame,
+///   supplied-count arity check or added Lisp evaluation depth. Fixed slots
+///   receive NIL for omitted operands; genuine MANY entries retain the exact
+///   supplied prefix. The shared helpers dispatch signals, and `maybe_quit`
+///   runs after a successful primitive return.
 /// * anything else — [`STATUS_NEED_GENERIC`]. The per-site generated fallback
 ///   re-runs the ORIGINAL general CBSym lowering (`neovm_jit_named_builtin`
-///   variant 1 → `Vm::callbuiltinsym_for_jit`), which reproduces
-///   void-function / invalid-function / the special-name arm exactly. Deferring
-///   every edge case there keeps THIS shim's correctness obligation to the
-///   clean `Some`+`Builtin` case only.
+///   variant 1 → `Vm::callbuiltinsym_for_jit` → `dispatch_vm_builtin_id`).
+///   That checked facade validates the original count for registered natives,
+///   handles the three internal `%%` operations separately, and falls through
+///   to `funcall_general` for other entries. Classification conservatively
+///   excludes the former VM-special native names as well as the internal
+///   operations; their ordinary native bodies no longer use a VM name switch.
 ///
 /// GC rooting: args are pushed onto the GC-traced `bc_buf` (rooted across the
 /// subr, which can allocate/GC/signal) — the [`neovm_jit_call_subr_spec`]
 /// scheme; the generated code rooted its residual operand stack via
-/// gc_save/gc_push before this call, and `funcall_general` additionally roots
-/// the args in its backtrace frame. `subr_from_sym_id`'s canonical subr object
-/// is `Box::leak`'d, so the callee value needs no root.
+/// gc_save/gc_push before this call. The inline call adds no backtrace roots;
+/// the staged arguments remain live until the shared helper returns from
+/// native code and signal hooks. The copied record contains no managed callee
+/// value that needs a root.
 /// # Safety
 /// `args_ptr` points to readable words owned by the caller for the duration of the call.
 /// `out` points to a writable `i64` slot owned by the calling frame.
@@ -3673,7 +3668,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
         // `Bset_marker`..`Bdowncase`) call the C primitive directly: no
         // funcall, no backtrace frame, no arity check. Dispatch the registered
         // builtin straight off the argument slot the same way the interpreter's
-        // `Op::CallBuiltinSym` arm does; the VM-owned specials and anything not
+        // `Op::CallBuiltinSym` arm does; internal operations and anything not
         // registered as a plain builtin bounce to the generic shim.
         let inline = crate::emacs_core::eval::inline_subr(sym_id);
         let inline_kind = inline.kind;

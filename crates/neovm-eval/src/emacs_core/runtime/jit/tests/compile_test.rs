@@ -4322,17 +4322,17 @@ fn named_builtin_ops_run_natively() {
 
 #[test]
 fn cbsym_classifier_selects_shipset_by_name() {
-    // `find_spec_sites` classifies CallBuiltinSym sites BY NAME, keyed at the
-    // op's own index: the read set is Tier-A, every other plain builtin is
-    // Tier-B (direct dispatch, GNU inline-opcode semantics), and only the
-    // VM-owned special names stay generic.
+    // CallBuiltinSym sites classify by name at the op's own index: the read
+    // set is Tier-A and other eligible plain builtins are Tier-B. Conservative
+    // CBSym exclusions stay generic independently of ordinary Op::Call typed
+    // entry speculation.
     use crate::emacs_core::eval::Context;
     use neovm_value::intern::intern;
     let ev = Context::new(crate::test_utils::unit_runtime());
     let point = Op::CallBuiltinSym(intern("point"), 0);
     let insert = Op::CallBuiltinSym(intern("insert"), 1);
-    let car = Op::CallBuiltinSym(intern("car"), 1); // plain builtin outside the old allowlist
-    let gc = Op::CallBuiltinSym(intern("garbage-collect"), 0); // special name
+    let car = Op::CallBuiltinSym(intern("car"), 1); // eligible plain builtin
+    let gc = Op::CallBuiltinSym(intern("garbage-collect"), 0); // conservative CBSym exclusion
     let goto = Op::CallBuiltinSym(intern("goto-char"), 1);
     let mbeg = Op::CallBuiltinSym(intern("match-beginning"), 1);
     let ops = [point, insert, car, gc, goto, mbeg, Op::Return];
@@ -4353,11 +4353,11 @@ fn cbsym_classifier_selects_shipset_by_name() {
     assert_eq!(
         sites.get(&2).map(|s| s.kind),
         Some(SpecCalleeKind::CbsymTierB),
-        "every plain builtin dispatches directly (car -> Tier-B)"
+        "eligible plain builtin car -> Tier-B"
     );
     assert!(
         !sites.contains_key(&3),
-        "garbage-collect is a dispatch_vm_builtin_unrooted special name"
+        "garbage-collect remains conservatively excluded from CBSym specialization"
     );
     assert_eq!(
         sites.get(&4).map(|s| s.kind),
@@ -4381,10 +4381,10 @@ fn cbsym_classifier_selects_shipset_by_name() {
 
 #[test]
 fn cbsym_shipset_excludes_special_and_reentrant_names() {
-    // The `dispatch_vm_builtin_unrooted` special names and reentrant names
-    // must NEVER classify: the fast shim funnels through `funcall_general`,
-    // a different dispatch than the special-name arm. Allowlist construction makes
-    // this automatic; assert it functionally (a collision would classify one).
+    // Conservative exclusions and reentrant drivers never classify on the
+    // name-canonical CBSym path. This does not exclude registered typed native
+    // entries from ordinary Op::Call SubrGeneral speculation; that classifier
+    // has its own entry/arity checks and function-cell guards.
     use crate::emacs_core::eval::Context;
     use neovm_value::intern::intern;
     let _ev = Context::new(crate::test_utils::unit_runtime());
@@ -4399,7 +4399,7 @@ fn cbsym_shipset_excludes_special_and_reentrant_names() {
         );
         assert!(
             cbsym_spec_kind(intern(name), 1).is_none(),
-            "excluded name {name:?} (1-arg) must never classify"
+            "excluded name {name:?} (1-arg) must never classify as a CBSym intrinsic"
         );
     }
 }
@@ -7230,25 +7230,9 @@ fn function_epoch_never_equals_disarmed_sentinel() {
     }
 }
 
-/// Legacy `SubrFn::Many` allowlist names stay disjoint from the known
-/// `ManySlice` variadics. Finite entries migrated to fixed slots do not belong
-/// in the variadic set, even when their helper still takes a slice.
-#[test]
-fn subr_spec_many_allowlist_disjoint_from_manyslice() {
-    const MANYSLICE: &[&str] = &[
-        "+", "logand", "logior", "logxor", "list", "vector", "append", "nconc",
-    ];
-    for name in SUBR_MANY_ALLOWLIST {
-        assert!(
-            !MANYSLICE.contains(name),
-            "{name:?} is a ManySlice variadic and must not be on SUBR_MANY_ALLOWLIST"
-        );
-    }
-}
-
-/// The classifier accepts the fixed-slot entries whose names remain on the
-/// legacy Many allowlist, and the migrated fixed-slot `string-match`, at valid
-/// arities. Genuine `ManySlice` variadics remain excluded from `SubrGeneral`;
+/// The classifier accepts representative fixed-slot entries, including
+/// `string-match` whose helper still takes a slice, at valid arities.
+/// Genuine `ManySlice` variadics remain excluded from `SubrGeneral`;
 /// the bitwise arithmetic intrinsics have separate classification coverage.
 #[test]
 fn subr_spec_kind_rejects_registered_manyslice() {
@@ -7258,7 +7242,7 @@ fn subr_spec_kind_rejects_registered_manyslice() {
         neovm_value::value::ValueKind::Symbol(id) => id,
         _ => panic!("symbol"),
     };
-    // ACCEPT: these allowlist names now use fixed-slot native entries.
+    // ACCEPT: representative fixed-slot native entries.
     for (name, nargs) in [
         ("re-search-forward", 1usize),
         ("looking-at", 1),

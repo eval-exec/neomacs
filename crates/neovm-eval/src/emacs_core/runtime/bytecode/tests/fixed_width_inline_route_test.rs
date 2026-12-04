@@ -4,16 +4,14 @@
 use super::*;
 use crate::emacs_core::eval::{Context, InlineSubrKind, inline_subr};
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PROBE_NAME: &str = "fixed-width-inline-generic-route";
 
-thread_local! {
-    static PROBE_HITS: Cell<usize> = const { Cell::new(0) };
-}
+static PROBE_HITS: AtomicUsize = AtomicUsize::new(0);
 
 fn signature(args: &[Value]) -> Value {
-    PROBE_HITS.with(|hits| hits.set(hits.get() + 1));
+    PROBE_HITS.fetch_add(1, Ordering::Relaxed);
     let mut encoded = args.len() as i64;
     for arg in args {
         encoded = encoded * 16
@@ -110,7 +108,7 @@ fn interpreted_inline(
     let code = inline_code(symbol, supplied);
     let stack_before = ctx.bc_buf.len();
     let bindings_before = ctx.specpdl.len();
-    PROBE_HITS.with(|hits| hits.set(0));
+    PROBE_HITS.store(0, Ordering::Relaxed);
     reset_inline_builtin_direct_count();
     let result = {
         let mut vm = Vm::from_context(&mut ctx);
@@ -123,7 +121,7 @@ fn interpreted_inline(
         1,
         "the Generic inline stack dispatcher must execute"
     );
-    assert_eq!(PROBE_HITS.with(Cell::get), 1);
+    assert_eq!(PROBE_HITS.load(Ordering::Relaxed), 1);
     assert_eq!(ctx.bc_buf.len(), stack_before);
     assert_eq!(ctx.specpdl.len(), bindings_before);
     result
@@ -226,7 +224,7 @@ fn native_inline(
     let count_before = cbsym_spec_count_for_test();
     let fast_before = cbsym_spec_fast_count_for_test();
     let generic_before = cbsym_spec_generic_count_for_test();
-    PROBE_HITS.with(|hits| hits.set(0));
+    PROBE_HITS.store(0, Ordering::Relaxed);
     reset_inline_builtin_direct_count();
     // SAFETY: the live Context outlives this nullary compiled fixture.
     let outcome = unsafe { leaf.call(&mut ctx as *mut Context as *mut u8, &[]) };
@@ -249,7 +247,7 @@ fn native_inline(
         1,
         "Generic inline carrier must reach the VM stack dispatcher"
     );
-    assert_eq!(PROBE_HITS.with(Cell::get), 1);
+    assert_eq!(PROBE_HITS.load(Ordering::Relaxed), 1);
     assert_eq!(ctx.bc_buf.len(), stack_before);
     assert_eq!(ctx.specpdl.len(), bindings_before);
     // SAFETY: NativeRun::Ok contains real tagged Value bits.
@@ -344,7 +342,7 @@ fn native_generic_call(maximum: Option<u16>) -> Value {
     let cbsym_before = cbsym_spec_count_for_test();
     let stack_before = ctx.bc_buf.len();
     let bindings_before = ctx.specpdl.len();
-    PROBE_HITS.with(|hits| hits.set(0));
+    PROBE_HITS.store(0, Ordering::Relaxed);
     // SAFETY: this live Context and two initialized arguments outlive the call.
     let outcome = unsafe {
         leaf.call(
@@ -355,7 +353,7 @@ fn native_generic_call(maximum: Option<u16>) -> Value {
     let NativeRun::Ok(bits) = outcome else {
         panic!("generic native Bcall route: {outcome:?}")
     };
-    assert_eq!(PROBE_HITS.with(Cell::get), 1);
+    assert_eq!(PROBE_HITS.load(Ordering::Relaxed), 1);
     assert_eq!(spec_call_count_for_test(), spec_before);
     assert_eq!(subr_spec_count_for_test(), subr_before);
     assert_eq!(cbsym_spec_count_for_test(), cbsym_before);

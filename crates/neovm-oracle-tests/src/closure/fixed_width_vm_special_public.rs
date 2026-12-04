@@ -1,4 +1,5 @@
 //! Public state/default coverage for the ordinary keyboard-macro entries.
+//! This is a public Op::Call state/default guard, not a RED-first route test.
 //! GNU31.1 macros.c:43-175,178-227: start sets the defining flag; store
 //! appends uncommitted events; cancel discards them; end publishes the
 //! committed vector and clears the flag. No command loop is needed here.

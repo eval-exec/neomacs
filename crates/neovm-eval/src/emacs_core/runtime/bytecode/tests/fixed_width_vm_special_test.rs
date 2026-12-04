@@ -5,14 +5,12 @@ use super::*;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 use neovm_value::error::{FlowKind, FlowResultExt};
-use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const NAME: &str = "garbage-collect";
 
-thread_local! {
-    static HITS: Cell<usize> = const { Cell::new(0) };
-    static EXPECT_BCALL: Cell<bool> = const { Cell::new(false) };
-}
+static HITS: AtomicUsize = AtomicUsize::new(0);
+static EXPECT_BCALL: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug)]
 enum PrimitiveRoute {
@@ -44,7 +42,7 @@ fn assert_native_frame(ctx: &Context) {
                 == Some(symbol)
         })
         .collect();
-    if EXPECT_BCALL.with(Cell::get) {
+    if EXPECT_BCALL.load(Ordering::Relaxed) {
         assert_eq!(matching.len(), 1, "Bcall owns one native call frame");
         assert_eq!(matching[0].1.as_slice(), &[Value::fixnum(7)]);
         assert!(!matching[0].3, "Bcall arguments are evaluated");
@@ -58,7 +56,7 @@ fn assert_native_frame(ctx: &Context) {
 
 fn collect_native_slots(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     assert_native_frame(ctx);
-    HITS.with(|hits| hits.set(hits.get() + 1));
+    HITS.fetch_add(1, Ordering::Relaxed);
     let mut encoded = args.len() as i64;
     for value in args {
         let digit = if value.is_nil() {
@@ -80,8 +78,8 @@ fn new_context(minimum: u16, maximum: Option<u16>) -> Context {
         NativeFn::ContextVec(collect_native_slots),
         SubrArity::new(minimum, maximum),
     ));
-    HITS.with(|hits| hits.set(0));
-    EXPECT_BCALL.with(|expected| expected.set(false));
+    HITS.store(0, Ordering::Relaxed);
+    EXPECT_BCALL.store(false, Ordering::Relaxed);
     ctx
 }
 
@@ -150,7 +148,7 @@ fn fixed_width_vm_special_finite_entry_receives_physical_slots() {
         let result = primitive_call(&mut ctx, route, &[Value::fixnum(7)])
             .expect("the registered finite native body must run");
         assert_eq!(result, Value::fixnum(14_080), "{route:?}: [7,NIL,NIL]");
-        assert_eq!(HITS.with(Cell::get), 1);
+        assert_eq!(HITS.load(Ordering::Relaxed), 1);
     }
 }
 
@@ -170,7 +168,7 @@ fn fixed_width_vm_special_many_entry_preserves_supplied_prefix() {
             Value::fixnum(624),
             "{route:?}: [7,NIL]",
         );
-        assert_eq!(HITS.with(Cell::get), 2);
+        assert_eq!(HITS.load(Ordering::Relaxed), 2);
     }
 }
 
@@ -196,7 +194,7 @@ fn fixed_width_vm_special_checks_original_arity_before_padding() {
                 result => panic!("{route:?}: original count {original}: {result:?}"),
             }
             assert_eq!(
-                HITS.with(Cell::get),
+                HITS.load(Ordering::Relaxed),
                 0,
                 "invalid calls must not reach native code"
             );
@@ -219,7 +217,7 @@ fn collect_heap_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
     ctx.gc_collect_exact_flow()?;
     assert!(ctx.tagged_heap.owns_heap_value_for_test(payload));
     assert_eq!(payload.cons_car(), Value::fixnum(71));
-    HITS.with(|hits| hits.set(hits.get() + 1));
+    HITS.fetch_add(1, Ordering::Relaxed);
     Ok(Value::fixnum(371))
 }
 
@@ -240,14 +238,14 @@ fn fixed_width_vm_special_facades_root_heap_arguments_during_exact_gc() {
             .expect("supplied heap values remain rooted through the native call");
         assert_eq!(result, Value::fixnum(371));
         assert!(ctx.gc_count > before);
-        assert_eq!(HITS.with(Cell::get), 1);
+        assert_eq!(HITS.load(Ordering::Relaxed), 1);
     }
 }
 
 #[test]
 fn fixed_width_vm_special_bcall_keeps_original_visible_operands() {
     let mut ctx = new_context(1, Some(3));
-    EXPECT_BCALL.with(|expected| expected.set(true));
+    EXPECT_BCALL.store(true, Ordering::Relaxed);
     let mut code = ByteCodeFunction::new(LambdaParams::simple(vec![]));
     let callee = code.add_constant(Value::symbol(NAME));
     let argument = code.add_constant(Value::fixnum(7));
@@ -269,7 +267,7 @@ fn fixed_width_vm_special_bcall_keeps_original_visible_operands() {
             .expect("Bcall on the registered native entry")
     };
     assert_eq!(result, Value::fixnum(14_080));
-    assert_eq!(HITS.with(Cell::get), 1);
+    assert_eq!(HITS.load(Ordering::Relaxed), 1);
     assert_eq!(ctx.bc_buf.len(), stack);
     assert_eq!(ctx.specpdl.len(), bindings);
 }
@@ -443,7 +441,7 @@ fn fixed_width_vm_special_generic_native_opcode_uses_registered_entry() {
             result,
             Value::fixnum(if maximum.is_some() { 14_080 } else { 23 })
         );
-        assert_eq!(HITS.with(Cell::get), 1);
+        assert_eq!(HITS.load(Ordering::Relaxed), 1);
         assert_eq!(cbsym_spec_count_for_test(), cbsym_before);
         assert_eq!(ctx.bc_buf.len(), stack);
         assert_eq!(ctx.specpdl.len(), bindings);
