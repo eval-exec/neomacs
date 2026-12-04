@@ -2794,7 +2794,15 @@ impl Context {
             ConstructionSurface::MinimalVm => Obarray::new(),
         };
         let features = initial_feature_ids(&mut obarray);
-        let coding_systems = CodingSystemManager::new();
+        let coding_systems = match surface {
+            ConstructionSurface::Full => CodingSystemManager::new_before_lisp_loadup(),
+            #[cfg(any(test, feature = "test-support"))]
+            ConstructionSurface::LegacyImageWithoutDefsyms => {
+                CodingSystemManager::new_before_lisp_loadup()
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            ConstructionSurface::MinimalVm => CodingSystemManager::new(),
+        };
         intern_coding_system_members(&mut obarray, &coding_systems);
         let world = world::WorldStorageBuilder {
             owned_roots: Default::default(),

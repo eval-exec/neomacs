@@ -29,6 +29,36 @@ fn raw_text_downgrade_preserves_selected_raw_text_alias_identity() {
 }
 
 #[test]
+fn read_shortcut_preserves_raw_aliases_and_requires_undecided_detection() {
+    crate::test_utils::init_test_tracing();
+    let mut manager = crate::emacs_core::coding::CodingSystemManager::new();
+    manager.add_alias("cr-read-shortcut-raw-alias", "raw-text-unix");
+    for name in [
+        "binary",
+        "no-conversion",
+        "raw-text-unix",
+        "cr-read-shortcut-raw-alias",
+    ] {
+        let coding = RuntimeCodingSystem::from_symbol(intern(name));
+        assert!(coding.read_converts_nothing(&manager), "{name}");
+    }
+    manager.add_alias("cr-read-shortcut-undecided-alias", "undecided-unix");
+    for name in [
+        "undecided-unix",
+        "prefer-utf-8-unix",
+        "cr-read-shortcut-undecided-alias",
+    ] {
+        let coding = RuntimeCodingSystem::from_symbol(intern(name));
+        assert!(coding.requires_detection(&manager), "{name}");
+        assert!(!coding.read_converts_nothing(&manager), "{name}");
+    }
+    for name in ["raw-text-dos", "raw-text-mac", "utf-8-unix"] {
+        let coding = RuntimeCodingSystem::from_symbol(intern(name));
+        assert!(!coding.read_converts_nothing(&manager), "{name}");
+    }
+}
+
+#[test]
 fn registered_codec_default_char_preserves_full_emacs_range() {
     crate::test_utils::init_test_tracing();
     let mut manager = crate::emacs_core::coding::CodingSystemManager::new();

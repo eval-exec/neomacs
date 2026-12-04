@@ -1666,6 +1666,21 @@ impl CodingSystemManager {
         Self::from_bootstrap_definitions(bootstrap::BootstrapDefinitions::new())
     }
 
+    /// Construct the native registry before Lisp loadup publishes its aliases.
+    ///
+    /// GNU initializes no-conversion without aliases in coding.c; mule-conf.el
+    /// declares binary later. Keep the complete standalone defaults in new(),
+    /// but do not pre-append that declaration to the surviving native spec.
+    /// Repeated Lisp alias declarations still append normally.
+    #[doc(hidden)]
+    pub fn new_before_lisp_loadup() -> Self {
+        let mut definitions = bootstrap::BootstrapDefinitions::new();
+        definitions
+            .aliases
+            .retain(|(alias, _)| resolve_sym(*alias) != "binary");
+        Self::from_bootstrap_definitions(definitions)
+    }
+
     fn from_bootstrap_definitions(definitions: bootstrap::BootstrapDefinitions) -> Self {
         let mut literal_symbols: FxHashMap<String, SymId> = definitions
             .systems
@@ -2605,15 +2620,9 @@ pub(crate) fn undecided_null_byte_inhibition(
     if resolve_sym(info.coding_type) != "undecided" {
         return None;
     }
-    let attrs = if info
-        .int_properties
-        .contains_key(&UNDECIDED_KEY_INHIBIT_NULL)
-        || info.int_properties.contains_key(&PLIST_VERBATIM_KEY)
-    {
-        info
-    } else {
-        mgr.get(strip_eol_suffix(&resolved)).unwrap_or(info)
-    };
+    // Generated subsidiaries already share attrs. An explicit definition of
+    // a suffixed name owns separate attrs and must not consult the old parent.
+    let attrs = info;
     let policy = match attrs.int_properties.get(&UNDECIDED_KEY_INHIBIT_NULL) {
         Some(stored) => NullByteInhibition::from_stored(Some(stored)),
         None if attrs.int_properties.contains_key(&PLIST_VERBATIM_KEY) => {

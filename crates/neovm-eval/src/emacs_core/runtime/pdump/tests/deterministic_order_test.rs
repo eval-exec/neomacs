@@ -646,9 +646,32 @@ fn deterministic_order_coding_definition_order_survives_dump_round_trip() {
     let mut m_undec = CodingSystemInfo::new("pdump-m-undec", "utf-8", 'M', EolType::Undecided);
     m_undec.charset_list = vec![intern("unicode")];
     eval.coding_systems.register(m_undec);
-    let mut m_undec_unix = CodingSystemInfo::new("pdump-m-undec-unix", "utf-8", 'M', EolType::Unix);
-    m_undec_unix.charset_list = vec![intern("unicode")];
-    eval.coding_systems.register(m_undec_unix);
+    // Undecided registration already creates the shared subsidiary. A second
+    // explicit registration would redefine it as an independent base coding,
+    // which GNU correctly includes among canonical fallback candidates.
+    {
+        let graph = eval.coding_systems.registry_snapshot();
+        let spec = |name| {
+            let index = graph
+                .bindings
+                .iter()
+                .find(|(symbol, _)| *symbol == intern(name))
+                .expect("registered coding name")
+                .1;
+            &graph.specs[index]
+        };
+        let parent = spec("pdump-m-undec");
+        let child = spec("pdump-m-undec-unix");
+        assert_eq!(
+            parent.attrs_index, child.attrs_index,
+            "fixture must use the generated shared-attrs subsidiary"
+        );
+        assert_eq!(
+            graph.attrs[child.attrs_index].base_name,
+            intern("pdump-m-undec")
+        );
+        assert_eq!(child.eol, RegisteredEol::Fixed(FixedEol::Unix));
+    }
     eval.coding_systems
         .add_alias("pdump-m-alias", "pdump-m-undec");
 

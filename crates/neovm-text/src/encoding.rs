@@ -7057,7 +7057,10 @@ impl RuntimeCodingSystem {
         systems: &crate::emacs_core::coding::CodingSystemManager,
     ) -> bool {
         systems.registered_coding(self).is_some_and(|view| {
-            matches!(view.bootstrap_recipe(), Some(BootstrapCodecRecipe::RawText))
+            // Undecided also uses the raw-text backend, but GNU setup still
+            // sets CODING_REQUIRE_DETECTION_MASK (coding.c:5708-5714).
+            view.coding_type() == intern("raw-text")
+                && matches!(view.bootstrap_recipe(), Some(BootstrapCodecRecipe::RawText))
                 && view.eol_type() == EolType::Unix
                 && view.pre_write_conversion().is_none()
                 && view.post_read_conversion().is_none()
