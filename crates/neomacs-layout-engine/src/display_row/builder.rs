@@ -1927,6 +1927,7 @@ pub(crate) struct DisplayRowProgressWriter<'layout, 'row, 'measurer> {
     text_area_origin: DisplayRowTextAreaOrigin,
     text_run_measurement: Option<DisplayTextRunMeasurement>,
     buffer_tab_admission: bool,
+    content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 #[cfg(test)]
@@ -2103,6 +2104,7 @@ impl<'layout, 'row> DisplayRowProgressWriter<'layout, 'row, '_> {
             text_area_origin: DisplayRowTextAreaOrigin::row_local(),
             text_run_measurement: None,
             buffer_tab_admission: false,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 }
@@ -2169,6 +2171,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             text_area_origin,
             text_run_measurement: None,
             buffer_tab_admission: false,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -2209,6 +2212,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             text_area_origin: DisplayRowTextAreaOrigin::row_local(),
             text_run_measurement: Some(text_run_measurement),
             buffer_tab_admission: false,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -2235,6 +2239,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
             text_area_origin,
             text_run_measurement: Some(text_run_measurement),
             buffer_tab_admission: false,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -2248,6 +2253,14 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
     /// lanes and string writers retain their own clipping policy.
     pub(crate) fn with_buffer_tab_admission(mut self) -> Self {
         self.buffer_tab_admission = true;
+        self
+    }
+
+    pub(crate) fn with_content_kind(
+        mut self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        self.content_kind = content_kind;
         self
     }
 
@@ -2813,6 +2826,163 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         } else {
             None
         };
+        // Monospace TTY geometry-only measurement mode (GNU `it->glyph_row == NULL`,
+        // `src/xdisp.c:10134`, `src/term.c:1631`): advance row position and emit
+        // source slots without constructing presentation `Glyph`s or running
+        // box/pointer-appearance mutations.
+        if self.content_kind.omits_glyph_rows() {
+            if let Some(fixed) = fixed_terminal_advances
+                && item_layout.space_width.is_none()
+                && item_layout.raise.is_none()
+                && item_layout.height.is_none()
+                && text.as_bytes().iter().all(|&b| (0x20..0x7f).contains(&b))
+            {
+                let char_w = fixed.one_column_px;
+                let total = text.len();
+                let mut fit_chars = if char_w <= 0.0 {
+                    total
+                } else if self.position.x_px >= self.max_x_px {
+                    0
+                } else {
+                    let avail = self.max_x_px - self.position.x_px;
+                    let mut n = ((avail / char_w).floor().max(0.0) as usize).min(total);
+                    // Guard floating-point rounding at the exact right edge so
+                    // admission matches the per-character loop bit-for-bit.
+                    while n < total && self.position.x_px + (n + 1) as f32 * char_w <= self.max_x_px
+                    {
+                        n += 1;
+                    }
+                    while n > 0 && self.position.x_px + n as f32 * char_w > self.max_x_px {
+                        n -= 1;
+                    }
+                    n
+                };
+                let mut clipped = fit_chars < total;
+                if clipped
+                    && self.writer.overflow_policy()
+                        != DisplayRowOverflowPolicy::RejectOverflowingGlyph
+                    && self.position.x_px + fit_chars as f32 * char_w < self.max_x_px
+                {
+                    // Admit the partially visible overflowing glyph clipped to
+                    // available width, mirroring the per-character loop.
+                    fit_chars += 1;
+                }
+                let start_x = self.position.x_px();
+                let start_col = self.position.col();
+                slots.reserve(fit_chars);
+                for char_offset in 0..fit_chars {
+                    let slot_x = start_x + char_offset as f32 * char_w;
+                    let slot_col = start_col + char_offset;
+                    let width_px = if clipped
+                        && char_offset + 1 == fit_chars
+                        && slot_x + char_w > self.max_x_px
+                    {
+                        (self.max_x_px - slot_x).max(0.0)
+                    } else {
+                        char_w
+                    };
+                    let width_cols = if width_px > 0.0 { 1 } else { 0 };
+                    slots.push(
+                        DisplayRowGlyphSlot::with_pointer_appearance(
+                            source_mapping.slot_source(&span.start, char_offset, char_offset),
+                            slot_x,
+                            slot_col,
+                            width_px,
+                            width_cols,
+                            None,
+                        )
+                        .with_text_glyph_offset(char_offset),
+                    );
+                }
+                if fit_chars > 0 {
+                    let total_px = if clipped && start_x + fit_chars as f32 * char_w > self.max_x_px
+                    {
+                        (self.max_x_px - start_x).max(0.0)
+                    } else {
+                        fit_chars as f32 * char_w
+                    };
+                    let written = DisplayRowWriteMetrics::new(total_px, fit_chars);
+                    self.advance(written);
+                    metrics.add(written);
+                }
+                return if clipped {
+                    DisplayRowAppendStatus::Clipped
+                } else {
+                    DisplayRowAppendStatus::Complete
+                };
+            }
+            if matches!(clustering, DisplayTextClustering::Independent) {
+                let mut status = DisplayRowAppendStatus::Complete;
+                let mut byte_offset = 0usize;
+                for (char_offset, ch) in text.chars().enumerate() {
+                    let char_state = DisplayRowTextCharState::independent(ch);
+                    let advance_request = DisplayRowTextCharAdvanceRequest::new(
+                        char_state,
+                        face_id,
+                        self.position,
+                        char_offset,
+                        byte_offset,
+                        &measurement,
+                    );
+                    let resolved_advance = advance_request
+                        .resolve_for_admission(&mut self.writer, fixed_terminal_advances);
+                    let advance = self.writer.item_horizontal_advance_px(
+                        ch,
+                        face_id,
+                        resolved_advance.natural_advance_px,
+                        item_layout,
+                    );
+                    let overflowing = !(self.buffer_tab_admission && ch == '\t')
+                        && advance > 0.0
+                        && self.position.x_px + advance > self.max_x_px;
+                    if overflowing
+                        && (self.writer.overflow_policy()
+                            == DisplayRowOverflowPolicy::RejectOverflowingGlyph
+                            || self.position.x_px() >= self.max_x_px)
+                    {
+                        status = DisplayRowAppendStatus::Clipped;
+                        break;
+                    }
+                    let slot_start = self.position;
+                    let width_px = if overflowing {
+                        status = DisplayRowAppendStatus::Clipped;
+                        (self.max_x_px - slot_start.x_px()).max(0.0)
+                    } else {
+                        advance
+                    };
+                    let width_cols = if width_px > 0.0 {
+                        (width_px / self.writer.layout.char_width_px.max(1.0))
+                            .round()
+                            .max(1.0) as usize
+                    } else {
+                        0
+                    };
+                    let written = DisplayRowWriteMetrics::new(width_px, width_cols);
+                    slots.push(
+                        DisplayRowGlyphSlot::with_pointer_appearance(
+                            source_mapping.slot_source(&span.start, char_offset, byte_offset),
+                            slot_start.x_px(),
+                            slot_start.col(),
+                            written.width_px(),
+                            written.width_cols(),
+                            None,
+                        )
+                        .with_default_cell_height(
+                            ch == '\t'
+                                && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
+                        )
+                        .with_text_glyph_offset(char_offset),
+                    );
+                    self.advance(written);
+                    metrics.add(written);
+                    byte_offset += ch.len_utf8();
+                    if overflowing {
+                        break;
+                    }
+                }
+                return status;
+            }
+        }
         let glyph_pointer_appearance =
             pointer_appearance.and_then(|appearance| appearance.glyph_metadata());
         let mut pointer_metadata = None;

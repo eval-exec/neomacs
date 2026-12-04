@@ -7495,6 +7495,9 @@ fn capture_line_based_scroll_goal(
         None => return Ok(((0, 0), None)),
     };
     let snapshot_goal = |snapshot: &crate::window::WindowDisplaySnapshot| -> Option<(i64, i64)> {
+        if !snapshot.content_kind.has_points() {
+            return None;
+        }
         let first_row = snapshot
             .rows
             .iter()

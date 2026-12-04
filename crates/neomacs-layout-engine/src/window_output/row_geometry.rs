@@ -40,6 +40,7 @@ pub(super) struct WindowRowGeometry {
     #[cfg(any(test, feature = "redisplay-test-policy"))]
     pub(super) test_posn_object_extent_mode: Option<neovm_core::window::PosnObjectExtentMode>,
     pub(super) source_extent: crate::types::WindowSourceExtent,
+    pub(super) content_kind: neovm_core::window::SnapshotContentKind,
     pub(super) text_row_base: i64,
     /// True first body matrix row (`top_chrome_rows`), used when projecting
     /// `PresentedBodyRowSnapshot::body_row` even if `text_row_base` was shifted
@@ -80,6 +81,7 @@ impl WindowRowGeometry {
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,
             source_extent: crate::types::WindowSourceExtent::Viewport,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             text_row_base: text_row_base as i64,
             body_row_base: text_row_base as i64,
             text_x,
@@ -159,6 +161,18 @@ impl WindowRowGeometry {
         {
             self.query_translation_exact = Some(false);
         }
+    }
+
+    pub(super) fn set_content_kind(&mut self, kind: neovm_core::window::SnapshotContentKind) {
+        self.content_kind = kind;
+        if !kind.has_points() {
+            self.point_rows = None;
+            self.points.clear();
+        }
+    }
+
+    pub(super) fn content_kind(&self) -> neovm_core::window::SnapshotContentKind {
+        self.content_kind
     }
 
     pub(super) fn set_body_row_base(&mut self, base: usize) {
@@ -590,6 +604,9 @@ impl WindowRowGeometry {
     ) {
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::OverlaidMarker,
             buffer_pos,
@@ -633,6 +650,11 @@ impl WindowRowGeometry {
         progress: &CurrentRowProgress,
         row_height: f32,
     ) -> Option<(i64, i64, i64, LispCharPos1)> {
+        if !self.content_kind.has_points() {
+            self.current_row_display_string_terminator = None;
+            self.current_row_terminator = None;
+            return None;
+        }
         if let Some(terminator) = self.current_row_display_string_terminator.take() {
             if !self.points.iter().any(|point| {
                 point.row == progress.row
@@ -697,6 +719,9 @@ impl WindowRowGeometry {
         self.note_display_buffer_pos(buffer_pos);
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::Glyph,
             buffer_pos,
@@ -748,6 +773,9 @@ impl WindowRowGeometry {
     ) {
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
         self.points.push(DisplayPointSnapshot {
             role,
             buffer_pos,
@@ -805,6 +833,9 @@ impl WindowRowGeometry {
     ) {
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
         let row_i64 = self.text_row_base + row as i64;
         let x = (glyph_x - self.text_x).round() as i64;
         let end_x = (glyph_x + width.max(0.0) - self.text_x).round() as i64;

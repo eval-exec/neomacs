@@ -87,6 +87,7 @@ impl MeasuredPositionChrome {
                 } else {
                     neomacs_display_protocol::glyph_matrix::TextGeometryUnits::TerminalCells
                 },
+                content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             },
         );
         let mut emitter = WindowOutputEmitter::new_speculative(

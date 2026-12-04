@@ -118,6 +118,62 @@ impl<'a, B: LayoutBufferView> BufferSourceFaceResolutionContext<'a, B> {
         self.buffer
     }
 
+    pub(crate) fn resolve_routed_position_face_with_next_check(
+        &self,
+        face_ids: &mut FrameFaceAttempt,
+        pos: neovm_core::buffer::CharPos0,
+    ) -> (FaceId, ResolvedFace, usize) {
+        crate::buffer_source::row_route::resolve_routed_position_face_with_next_check(
+            self.buffer,
+            self.face_resolver,
+            face_ids,
+            pos,
+        )
+    }
+
+    /// Install an already-probed active face at a routed segment checkpoint,
+    /// performing the exact same state transitions as [`Self::resolve_at_checkpoint`]
+    /// without re-querying text properties or overlays.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn install_probed_active_face_at_checkpoint<
+        FS: crate::neovm_bridge::FaceServices,
+    >(
+        &self,
+        source_render: &mut TextRowSourceRenderState<'_, FS>,
+        face_scan: &mut FaceScanCheckpoint,
+        active_face_state: &mut DisplayRowActiveFaceState,
+        row_geometry: &mut DisplayRowGeometryState,
+        row_extend: &mut DisplayRowExtendState,
+        box_face: &mut BoxFaceRowState,
+        x: f32,
+        probed: DisplayRowActiveFaceState,
+        next_check: usize,
+    ) {
+        let resolved_box_type = probed.resolved_face().box_type;
+        let bound = source_render.bind_resolved_face(probed.face_id(), probed.resolved_face());
+        let installed = source_render.resolve_and_install_measured_face(
+            self.measurement_policy,
+            bound,
+            self.window_metrics.char_width(),
+            self.window_metrics,
+        );
+        *face_scan.next_check_mut() = next_check;
+        *active_face_state = installed;
+        let face_metrics = active_face_state.metrics();
+        row_geometry.include_row_extents(face_metrics.row_height(), face_metrics.ascent());
+        if let Some(fill) = active_face_state.row_extend_fill() {
+            row_extend.activate(row_geometry.current_row_marker(), fill);
+        } else {
+            row_extend.clear();
+        }
+        if box_face.is_active() && resolved_box_type == 0 {
+            box_face.clear();
+        }
+        if resolved_box_type > 0 {
+            box_face.activate(row_geometry.current_row_marker(), x);
+        }
+    }
+
     pub(crate) fn resolve_routed_position_face(
         &self,
         face_ids: &mut FrameFaceAttempt,

@@ -1000,6 +1000,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
 pub(crate) struct DisplayRowRenderer<'metrics> {
     font_metrics: &'metrics mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
+    content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 pub(crate) struct DisplayRowRenderExecutor<'metrics, 'context, 'ids> {
@@ -1082,7 +1083,16 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
         Self {
             font_metrics,
             measurement_mode,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
+    }
+
+    pub(crate) fn with_content_kind(
+        mut self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        self.content_kind = content_kind;
+        self
     }
 
     fn render_lisp_string_plan_with_context(
@@ -1406,7 +1416,8 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                             render_bounds.text_area_origin(),
                             area,
                             item_append_start_policy,
-                        );
+                        )
+                        .with_content_kind(self.content_kind);
                     row_writer.push_item_with_chrome_reuse(
                         render_item.row_item(),
                         &chrome_primitive_reuse,
@@ -1431,7 +1442,8 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                             render_bounds.text_area_origin(),
                             area,
                             item_append_start_policy,
-                        );
+                        )
+                        .with_content_kind(self.content_kind);
                     row_writer.push_item_with_chrome_reuse(
                         render_item.row_item(),
                         &chrome_primitive_reuse,

@@ -290,6 +290,10 @@ pub struct WindowParams {
     /// Stop an offscreen pixel query immediately after completing the row
     /// covering this 0-based character position.
     pub measurement_stop_after_charpos: Option<LayoutCharPos0>,
+    /// Output detail level for this walk (`FullPresentation` for redisplay and
+    /// GUI queries; `TtyGeometryWithPoints` / `TtyRowGeometryOnly` for
+    /// monospace TTY synchronous row-measurement queries).
+    pub snapshot_content_kind: neovm_core::window::SnapshotContentKind,
     /// Complete a live viewport query once its target row has been emitted.
     pub query_target: Option<LayoutCharPos0>,
     /// GNU `w->force_start`: `window_start` was set explicitly (scroll /

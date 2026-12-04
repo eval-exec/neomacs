@@ -412,27 +412,32 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             end: CharPos0,
             kind: RoutedRowPartKind<'plan>,
             active: crate::display_row::face_state::DisplayRowActiveFaceState,
+            next_check: usize,
         }
         let part_count = parts.len();
         let mut probed: Vec<ProbedSegment> = Vec::with_capacity(part_count);
         let mut carried_active: Option<crate::display_row::face_state::DisplayRowActiveFaceState> =
             None;
+        let initial_next_check = *self.face_scan.next_check_mut();
         for (index, part) in parts.into_iter().enumerate() {
             let (seg_start, seg_end) = (&part.start, &part.end);
-            let active = if index == 0 {
-                active_face_state.clone()
+            let (active, next_check) = if index == 0 {
+                (active_face_state.clone(), initial_next_check)
             } else if part.kind.is_insertion() {
                 // An insertion resolves its OWN base face per string (GNU
                 // face_for_overlay_string ignores the surrounding run), so
                 // resolving a segment face here would mint an id nothing
                 // uses. Carry the previous part's face through instead — the
                 // box-face check below still sees the row's real faces.
-                carried_active
-                    .clone()
-                    .unwrap_or_else(|| active_face_state.clone())
+                (
+                    carried_active
+                        .clone()
+                        .unwrap_or_else(|| active_face_state.clone()),
+                    initial_next_check,
+                )
             } else {
-                let (_, mut resolved) =
-                    face_resolution_context.resolve_routed_position_face(self.face_ids, *seg_start);
+                let (_, mut resolved, next_check) = face_resolution_context
+                    .resolve_routed_position_face_with_next_check(self.face_ids, *seg_start);
                 if !self
                     .source_render
                     .realize_cached_face_for_display(&mut resolved)
@@ -446,11 +451,12 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     self.face_ids,
                     &resolved,
                 );
-                face_resolution_context.probe_measured_active_face(
+                let active = face_resolution_context.probe_measured_active_face(
                     &mut self.source_render.reborrow(),
                     face_id,
                     resolved,
-                )
+                );
+                (active, next_check)
             };
             // Keep every fast-route segment box-free.  A later segment can
             // acquire a boxed face even when the row-start face was plain;
@@ -463,11 +469,11 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             }
             // The pipeline stamps glyphs with the PER-RUN face chain; refuse
             // the row if it ever diverges from the checkpoint chain.  Both
-            // currently share one buffer-aware resolver (including inherited
-            // default remapping), so divergence is an invariant violation we
-            // surface at this boundary. A replacement part's glyphs take the
-            // SESSION's base-face resolution instead — the run chain never
-            // applies there.
+            // share one buffer-aware resolver (including inherited default
+            // remapping), so divergence is an invariant violation we enforce
+            // in debug/test builds without duplicating overlay tree walks in
+            // release.
+            #[cfg(debug_assertions)]
             if matches!(part.kind, RoutedRowPartKind::Text)
                 && self.source_render.with_cached_face_realizer(|realize| {
                     face_resolution_context
@@ -490,6 +496,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 end: *seg_end,
                 kind: part.kind,
                 active,
+                next_check,
             });
         }
 
@@ -592,22 +599,19 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 }
 
                 if index > 0 {
-                    face_resolution_context.resolve_at_checkpoint_with_source_state(
-                        &mut self.source_render.reborrow(),
-                        self.face_scan,
-                        self.face_ids,
-                        active_face_state,
-                        self.row_build.row_geometry,
-                        self.row_build.row_extend,
-                        self.row_build.box_face,
-                        render_position.x_px(),
-                        segment.start.get() as i64,
-                    );
-                    debug_assert_eq!(
-                        active_face_state.face_id(),
-                        segment.active.face_id(),
-                        "probe and checkpoint face resolution must agree"
-                    );
+                    if self.face_scan.should_resolve_at(segment.start.get()) {
+                        face_resolution_context.install_probed_active_face_at_checkpoint(
+                            &mut self.source_render.reborrow(),
+                            self.face_scan,
+                            active_face_state,
+                            self.row_build.row_geometry,
+                            self.row_build.row_extend,
+                            self.row_build.box_face,
+                            render_position.x_px(),
+                            segment.active.clone(),
+                            segment.next_check,
+                        );
+                    }
                 }
 
                 // A replacement part (increment 2i): render through the
@@ -794,6 +798,48 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         .activate(self.row_build.row_geometry.current_row_marker(), fill);
                 } else {
                     self.row_build.row_extend.clear();
+                }
+
+                // Monospace TTY row-geometry-only fast path (GNU
+                // `it->glyph_row == NULL`, `src/xdisp.c:10134`,
+                // `src/term.c:1631`): for a classified single-cell text
+                // segment (no tabs, wide chars, or compositions), advance the
+                // pen and record the row's start/end buffer positions directly
+                // in O(1) without constructing `DisplayRowGlyphSlot`s or
+                // `TextOutputSpan`s.
+                if self.source_render.content_kind()
+                    == neovm_core::window::SnapshotContentKind::TtyRowGeometryOnly
+                    && !plan.has_tab
+                    && !plan.has_wide
+                    && plan.composed.is_empty()
+                {
+                    let seg_chars = segment.end.get().saturating_sub(segment.start.get());
+                    let char_w = params.char_width.max(1.0);
+                    let end_x = render_position.x_px() + seg_chars as f32 * char_w;
+                    let end_col = render_position.col() + seg_chars;
+                    if end_x > self.surface.append_surface.right_edge() {
+                        return Err(());
+                    }
+                    let end_pos = DisplayRowPosition::new(end_x, end_col);
+                    if seg_chars > 0 {
+                        let start_lisp = segment.start.to_lisp();
+                        let last_lisp = CharPos0::new(segment.end.get() - 1).to_lisp();
+                        let emitter = self.source_render.output_emitter();
+                        emitter.note_display_buffer_pos(start_lisp);
+                        if last_lisp != start_lisp {
+                            emitter.note_display_buffer_pos(last_lisp);
+                        }
+                    }
+                    self.source_render
+                        .output_render()
+                        .move_text_output_to(self.row_build.row_geometry, end_pos);
+                    self.row_build.row_geometry.include_glyph_vertical_metrics(
+                        loop_context.char_height(),
+                        active_face_state.metrics().ascent(),
+                    );
+                    render_position = end_pos;
+                    self.progress.apply_row_position(render_position);
+                    continue;
                 }
 
                 // The segment's text becomes ONE `TextRun` item and is pushed

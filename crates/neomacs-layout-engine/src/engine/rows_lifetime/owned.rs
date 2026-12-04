@@ -196,8 +196,10 @@ impl StoredRows {
         scope: WindowLayoutQueryScope,
         current: &CurrentInputs<'_>,
     ) -> Option<CertifiedRowsHit> {
-        if !matches!(scope, WindowLayoutQueryScope::Rows { .. })
-            || self.0.facts.frame != frame
+        if !matches!(
+            scope,
+            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
+        ) || self.0.facts.frame != frame
             || self.0.facts.window != window
             || self.0.facts.scope != scope
             || !self.0.owners_current(current.context)

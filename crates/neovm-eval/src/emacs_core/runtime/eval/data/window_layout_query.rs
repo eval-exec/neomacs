@@ -5,7 +5,7 @@
 //! display walk name the same boundary without reaching up into
 //! `crate::window`.
 
-use super::window_state::WindowDisplaySnapshot;
+use super::window_state::{SnapshotContentKind, WindowDisplaySnapshot};
 use neovm_edit::buffer::{BufferId, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
@@ -70,6 +70,22 @@ pub enum WindowLayoutQueryScope {
         count: std::num::NonZeroUsize,
         stop_after: LispCharPos1,
     },
+    /// Like [`Self::Rows`], but requests only row boundaries, heights,
+    /// `line_number_cols`, and `eob_overlay_motion` (no per-character display
+    /// points). On monospace TTY frames this enables
+    /// [`SnapshotContentKind::TtyRowGeometryOnly`]; GUI frames always produce
+    /// [`SnapshotContentKind::FullPresentation`].
+    RowGeometry {
+        start: LispCharPos1,
+        count: std::num::NonZeroUsize,
+    },
+    /// Like [`Self::RowsUntil`], requesting only row geometry without
+    /// per-character display points.
+    RowGeometryUntil {
+        start: LispCharPos1,
+        count: std::num::NonZeroUsize,
+        stop_after: LispCharPos1,
+    },
     /// At least this pixel extent at an explicit source start (or through EOB).
     /// A certified observation may supply a larger complete prefix. Its end
     /// and geometry always describe that returned prefix, without cropping.
@@ -86,6 +102,27 @@ pub enum WindowLayoutQueryScope {
         height: std::num::NonZeroUsize,
         stop_after: LispCharPos1,
     },
+}
+
+impl WindowLayoutQueryScope {
+    /// Snapshot content kind required to satisfy this query scope on a
+    /// monospace TTY frame (when `window_system` and font metrics are absent).
+    /// Graphical frames always require [`SnapshotContentKind::FullPresentation`].
+    pub const fn tty_content_kind(self) -> SnapshotContentKind {
+        match self {
+            Self::RowGeometry { .. } | Self::RowGeometryUntil { .. } => {
+                SnapshotContentKind::TtyRowGeometryOnly
+            }
+            Self::Rows { .. } | Self::RowsUntil { .. } => {
+                SnapshotContentKind::TtyGeometryWithPoints
+            }
+            Self::Viewport
+            | Self::Position { .. }
+            | Self::TextExtent { .. }
+            | Self::Pixels { .. }
+            | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+        }
+    }
 }
 
 /// Why an installed frontend query could not produce a coherent row walk.

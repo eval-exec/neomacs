@@ -179,6 +179,45 @@ pub(super) fn query_rows_until(
     )
 }
 
+pub(super) fn query_row_geometry(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    start: LispCharPos1,
+    count: NonZeroUsize,
+) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+    query_scope(
+        eval,
+        frame,
+        window,
+        buffer,
+        WindowLayoutQueryScope::RowGeometry { start, count },
+    )
+}
+
+pub(super) fn query_row_geometry_until(
+    eval: &mut Context,
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    start: LispCharPos1,
+    count: NonZeroUsize,
+    stop_after: LispCharPos1,
+) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+    query_scope(
+        eval,
+        frame,
+        window,
+        buffer,
+        WindowLayoutQueryScope::RowGeometryUntil {
+            start,
+            count,
+            stop_after,
+        },
+    )
+}
+
 pub(super) fn query_scope(
     eval: &mut Context,
     frame: FrameId,
@@ -273,28 +312,48 @@ pub(super) fn resolve_with_snapshot_min_rows(
         min_rows.map_or(base, |min| base.max(min.get()))
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
+    let mut needs_points = request.goal_column.is_some();
     loop {
         let Some(snapshot) = (if request.rows < 0 {
-            query_rows_until(
-                eval,
-                frame,
-                window,
-                request.buffer,
-                start,
-                count,
-                request.origin,
-            )?
-        } else {
+            if needs_points {
+                query_rows_until(
+                    eval,
+                    frame,
+                    window,
+                    request.buffer,
+                    start,
+                    count,
+                    request.origin,
+                )?
+            } else {
+                query_row_geometry_until(
+                    eval,
+                    frame,
+                    window,
+                    request.buffer,
+                    start,
+                    count,
+                    request.origin,
+                )?
+            }
+        } else if needs_points {
             query(eval, frame, window, request.buffer, start, count)?
+        } else {
+            query_row_geometry(eval, frame, window, request.buffer, start, count)?
         }) else {
             return Ok(None);
         };
         let (accessible, wrap) = motion_parameters(eval, request)
             .ok_or_else(|| failed("Buffer changed during display motion"))?;
-        if let Some(motion) =
-            vertical_motion_on_rows(&snapshot, request, accessible, wrap).settled()
-        {
-            return Ok(Some((motion, snapshot)));
+        match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
+            RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
+                return Ok(Some((motion, snapshot)));
+            }
+            RowMotion::NeedsPoints if !needs_points => {
+                needs_points = true;
+                continue;
+            }
+            RowMotion::NeedsPoints | RowMotion::NeedsMoreRows => {}
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.

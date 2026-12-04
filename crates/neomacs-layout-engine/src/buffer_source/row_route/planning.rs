@@ -139,17 +139,18 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     let display_scan =
         routed_row_replacement_scan(buffer, row.charpos, start_byte, start_byte + line_byte_len)?;
 
-    // Overlay-string anchors over the whole line, for the same reason the
-    // display scan runs first: their strings widen the pen, so the fit walk
-    // below cannot find the coverage end without them.
-    let overlay_scan_strings = routed_row_overlay_string_scan(
+    // Fused single-pass overlay scan over the line: walks the overlay
+    // interval tree and each overlay's plist ONCE for both overlay-string
+    // anchors and post-fit face/hazard classification.
+    let mut line_overlays = routed_row_line_overlay_scan(
         buffer,
         policy.overlay_string_window,
         row.charpos,
         start_byte,
         start_byte + line_byte_len,
     )?;
-    let mut overlay_strings = overlay_scan_strings.anchors;
+    let mut overlay_strings = std::mem::take(&mut line_overlays.strings.anchors);
+    let overlay_string_hazards = std::mem::take(&mut line_overlays.strings.hazards);
     // A row carries EITHER anchors OR replacements, never both: their pen
     // bookkeeping would have to interleave (an anchor exactly at a covered
     // range's start has no defined order against it), and neither the plan's
@@ -177,8 +178,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // hazard walk below). One in an over-wide line's unreached tail stays
     // with the pipeline at resume, exactly as an unroutable display prop
     // there does.
-    if overlay_scan_strings
-        .hazards
+    if overlay_string_hazards
         .iter()
         .any(|&offset| offset <= scan.char_len)
     {
@@ -251,7 +251,8 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
     // segment boundaries below. Anything else — strings, display, invisible,
     // window restriction, category indirection — keeps the buffer pipeline.
     let routed_end_byte = start_byte + scan.byte_len;
-    let overlay_scan = routed_row_overlay_scan(buffer, row.charpos, start_byte, routed_end_byte)
+    let overlay_scan = line_overlays
+        .finish_for_coverage(buffer, row.charpos, start_byte, routed_end_byte)
         .ok_or(RouteRefusal::Overlay)?;
 
     // Invisible text: accept only the plain-elision class (hidden spans that
@@ -404,12 +405,12 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
 /// drives `FaceResolver::default_base_face_for_origin`, GNU `face_at_pos` in
 /// `handle_face_prop`), stamped with the same content-addressed stable id the
 /// checkpoint would produce.
-pub(crate) fn resolve_routed_position_face<B: LayoutBufferView>(
+pub(crate) fn resolve_routed_position_face_with_next_check<B: LayoutBufferView>(
     buffer: &B,
     face_resolver: &FaceResolver,
     face_ids: &mut FrameFaceAttempt,
     pos: CharPos0,
-) -> (FaceId, ResolvedFace) {
+) -> (FaceId, ResolvedFace, usize) {
     let mut next_check = 0usize;
     let resolved = face_resolver.default_base_face_for_origin(
         Some(buffer),
@@ -417,6 +418,17 @@ pub(crate) fn resolve_routed_position_face<B: LayoutBufferView>(
         &mut next_check,
     );
     let face_id = stable_face_id_for_resolved(face_ids, &resolved);
+    (face_id, resolved, next_check)
+}
+
+pub(crate) fn resolve_routed_position_face<B: LayoutBufferView>(
+    buffer: &B,
+    face_resolver: &FaceResolver,
+    face_ids: &mut FrameFaceAttempt,
+    pos: CharPos0,
+) -> (FaceId, ResolvedFace) {
+    let (face_id, resolved, _) =
+        resolve_routed_position_face_with_next_check(buffer, face_resolver, face_ids, pos);
     (face_id, resolved)
 }
 

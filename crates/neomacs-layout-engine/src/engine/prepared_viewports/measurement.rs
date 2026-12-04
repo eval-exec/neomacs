@@ -25,6 +25,8 @@ impl PreparedViewports {
         let start = match scope {
             WindowLayoutQueryScope::Rows { start, .. }
             | WindowLayoutQueryScope::RowsUntil { start, .. }
+            | WindowLayoutQueryScope::RowGeometry { start, .. }
+            | WindowLayoutQueryScope::RowGeometryUntil { start, .. }
             | WindowLayoutQueryScope::Pixels { start, .. }
             | WindowLayoutQueryScope::PixelsUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
@@ -101,8 +103,12 @@ impl PreparedViewports {
                 _ => None,
             };
             let count = match scope {
-                WindowLayoutQueryScope::Rows { count, .. } => count.get(),
+                WindowLayoutQueryScope::Rows { count, .. }
+                | WindowLayoutQueryScope::RowGeometry { count, .. } => count.get(),
                 WindowLayoutQueryScope::RowsUntil {
+                    count, stop_after, ..
+                }
+                | WindowLayoutQueryScope::RowGeometryUntil {
                     count, stop_after, ..
                 } => available
                     .iter()
@@ -165,6 +171,11 @@ impl PreparedViewports {
                 return None;
             }
             if let WindowLayoutQueryScope::RowsUntil {
+                count: requested_count,
+                stop_after,
+                ..
+            }
+            | WindowLayoutQueryScope::RowGeometryUntil {
                 count: requested_count,
                 stop_after,
                 ..

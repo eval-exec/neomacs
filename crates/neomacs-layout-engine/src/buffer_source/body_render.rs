@@ -643,13 +643,15 @@ impl BufferSourceWalkSetup {
             params.measurement_pixels.is_some(),
             self.row_geometry_defaults,
         );
-        let source_render = output.source_render_state(
-            &mut output_emitter,
-            font_metrics,
-            DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
-            FrameFaces::new(face_resolver).for_window(buffer),
-            params.resolve_images_sync,
-        );
+        let source_render = output
+            .source_render_state(
+                &mut output_emitter,
+                font_metrics,
+                DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
+                FrameFaces::new(face_resolver).for_window(buffer),
+                params.resolve_images_sync,
+            )
+            .with_content_kind(params.snapshot_content_kind);
         let post_loop = self.render_body_and_tail(
             &mut BufferSourceWalkRenderState::new(
                 source_render,

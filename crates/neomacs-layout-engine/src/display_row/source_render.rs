@@ -164,10 +164,9 @@ impl DisplayCurrentRowMutation for InstallTrailingHscrollMarkerMutation {
     type Output = ();
 
     fn apply(self, row: &mut GlyphRow) {
-        row.glyphs[GlyphArea::Text.index()]
-            .last_mut()
-            .expect("hscroll marker must be rendered before installation")
-            .provenance = GlyphProvenance::LeftTruncation;
+        if let Some(last) = row.glyphs[GlyphArea::Text.index()].last_mut() {
+            last.provenance = GlyphProvenance::LeftTruncation;
+        }
     }
 }
 
@@ -176,16 +175,15 @@ impl DisplayCurrentRowMutation for InstallLeadingHscrollMarkerFromTailMutation {
 
     fn apply(self, row: &mut GlyphRow) -> Self::Output {
         let text = &mut row.glyphs[GlyphArea::Text.index()];
-        let mut marker = text
-            .pop()
-            .expect("hscroll marker must be materialized before installation");
-        let first = text
-            .first_mut()
-            .expect("line-number prefix must precede its hscroll marker");
-        // Replacing a structural prefix preserves that role; replacing source
-        // text instead retains LeftTruncation and counts toward body columns.
-        marker.provenance = first.provenance;
-        *first = marker;
+        let Some(mut marker) = text.pop() else {
+            return;
+        };
+        if let Some(first) = text.first_mut() {
+            // Replacing a structural prefix preserves that role; replacing source
+            // text instead retains LeftTruncation and counts toward body columns.
+            marker.provenance = first.provenance;
+            *first = marker;
+        }
     }
 }
 
@@ -407,6 +405,7 @@ struct DisplayRowCurrentTextSourceState<
     evaluator: &'emit mut Context,
     font_metrics: &'emit mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
+    content_kind: neovm_core::window::SnapshotContentKind,
     face_resolver: &'face FS,
     face_ids: &'emit mut FrameFaceAttempt,
 }
@@ -550,6 +549,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         evaluator: &'emit mut Context,
         font_metrics: &'emit mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
+        content_kind: neovm_core::window::SnapshotContentKind,
         face_resolver: &'face FS,
         face_ids: &'emit mut FrameFaceAttempt,
         automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
@@ -562,6 +562,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
             evaluator,
             font_metrics,
             measurement_mode,
+            content_kind,
             face_resolver,
             face_ids,
         }
@@ -603,7 +604,8 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
             .then_some(&realize as &dyn Fn(&mut ResolvedFace));
         let mutation = DisplayRowCurrentSourceStepMutation {
             row_request,
-            renderer: DisplayRowRenderer::new(self.font_metrics, self.measurement_mode),
+            renderer: DisplayRowRenderer::new(self.font_metrics, self.measurement_mode)
+                .with_content_kind(self.content_kind),
             source,
             source_state,
             context: DisplayRowRenderContext::new(
@@ -664,7 +666,8 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
             .then_some(&realize as &dyn Fn(&mut ResolvedFace));
         let mutation = DisplayRowCurrentSourceStepMutation {
             row_request,
-            renderer: DisplayRowRenderer::new(self.font_metrics, self.measurement_mode),
+            renderer: DisplayRowRenderer::new(self.font_metrics, self.measurement_mode)
+                .with_content_kind(self.content_kind),
             source,
             source_state,
             context: DisplayRowRenderContext::new(
@@ -960,6 +963,7 @@ impl<'a> TextRowOutputRenderState<'a> {
         &'emit mut self,
         font_metrics: &'emit mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
+        content_kind: neovm_core::window::SnapshotContentKind,
         face_resolver: &'emit FS,
         face_ids: &'emit mut FrameFaceAttempt,
     ) -> DisplayRowCurrentTextSourceState<'emit, 'emit, FS> {
@@ -968,6 +972,7 @@ impl<'a> TextRowOutputRenderState<'a> {
             self.evaluator,
             font_metrics,
             measurement_mode,
+            content_kind,
             face_resolver,
             face_ids,
             self.automatic_composition,
@@ -1107,6 +1112,7 @@ pub(crate) struct TextRowSourceRenderState<
     output_render: TextRowOutputRenderState<'a>,
     font_metrics: &'a mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
+    content_kind: neovm_core::window::SnapshotContentKind,
     faces: WindowFaces<'a, FS>,
 }
 
@@ -1129,8 +1135,21 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             output_render,
             font_metrics,
             measurement_mode,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             faces,
         }
+    }
+
+    pub(crate) fn with_content_kind(
+        mut self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        self.content_kind = content_kind;
+        self
+    }
+
+    pub(crate) fn content_kind(&self) -> neovm_core::window::SnapshotContentKind {
+        self.content_kind
     }
 
     pub(crate) fn reborrow(&mut self) -> TextRowSourceRenderState<'_, FS> {
@@ -1138,6 +1157,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             output_render: self.output_render.reborrow(),
             font_metrics: self.font_metrics,
             measurement_mode: self.measurement_mode,
+            content_kind: self.content_kind,
             faces: self.faces,
         }
     }
@@ -2282,6 +2302,7 @@ fn current_text_render_state<'emit, FS: crate::neovm_bridge::FaceServices>(
     state.output_render.current_text_render_state(
         state.font_metrics,
         state.measurement_mode,
+        state.content_kind,
         state.faces.pipeline_services(),
         face_ids,
     )
@@ -2402,6 +2423,7 @@ fn current_text_measure_state<'emit>(
         state.evaluator,
         state.font_metrics,
         state.measurement_mode,
+        neovm_core::window::SnapshotContentKind::FullPresentation,
         state.face_resolver,
         face_ids,
         state.automatic_composition,

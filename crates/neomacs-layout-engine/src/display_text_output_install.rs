@@ -39,6 +39,7 @@ pub(crate) struct DisplayOutputTextWindowBeginInstallRequest {
     row_capacity: crate::output::window_request::OutputWindowRowCapacity,
     bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +88,7 @@ impl DisplayOutputTextWindowBeginInstallRequest {
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -114,6 +116,14 @@ impl DisplayOutputTextWindowBeginInstallRequest {
         self
     }
 
+    pub(crate) fn with_content_kind(
+        mut self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        self.content_kind = content_kind;
+        self
+    }
+
     pub(crate) fn install(self, builder: &mut DisplayOutputBuilder) {
         builder.install_output_window_lifecycle(
             OutputWindowLifecycleRequest::begin(
@@ -126,6 +136,7 @@ impl DisplayOutputTextWindowBeginInstallRequest {
                 self.selected,
             )
             .with_row_capacity(self.row_capacity)
+            .with_content_kind(self.content_kind)
             .with_bidi_paragraph_directions(self.bidi_paragraph_directions)
             .with_text_geometry_units(self.text_geometry_units),
         );

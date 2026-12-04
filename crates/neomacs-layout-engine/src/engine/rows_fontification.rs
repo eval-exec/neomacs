@@ -40,7 +40,7 @@ impl RowsFontificationDemand {
     pub(super) fn for_purpose(ctx: &Context, frame: FrameId, purpose: LayoutPurpose) -> Self {
         let LayoutPurpose::SynchronousQuery {
             window_id,
-            scope: WindowLayoutQueryScope::Rows { .. },
+            scope: WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. },
         } = purpose
         else {
             return Self::Inactive;
@@ -142,29 +142,75 @@ impl RowsFontificationDemand {
                             let begv = buffer.point_min_char_pos();
                             let zv = buffer.point_max_char_pos();
                             let mut visited_source = false;
-                            let all_covered = snapshot.iter_points().all(|point| {
-                                let Some(charpos) = point
-                                    .buffer_pos
-                                    .as_i64()
-                                    .checked_sub(1)
-                                    .and_then(|position| usize::try_from(position).ok())
-                                    .map(CharPos0::new)
-                                else {
-                                    return false;
-                                };
-                                if charpos == zv {
-                                    // EOB is an insertion stop, not source text.
-                                    return true;
-                                }
-                                if charpos < begv || charpos > zv {
-                                    return false;
-                                }
-                                visited_source = true;
-                                coverage.covers(
-                                    source,
-                                    CharRange::from_start_len(charpos, CharLen::new(1)),
-                                )
-                            });
+                            let all_covered = if snapshot.content_kind.has_points() {
+                                snapshot.iter_points().all(|point| {
+                                    let Some(charpos) = point
+                                        .buffer_pos
+                                        .as_i64()
+                                        .checked_sub(1)
+                                        .and_then(|position| usize::try_from(position).ok())
+                                        .map(CharPos0::new)
+                                    else {
+                                        return false;
+                                    };
+                                    if charpos == zv {
+                                        // EOB is an insertion stop, not source text.
+                                        return true;
+                                    }
+                                    if charpos < begv || charpos > zv {
+                                        return false;
+                                    }
+                                    visited_source = true;
+                                    coverage.covers(
+                                        source,
+                                        CharRange::from_start_len(charpos, CharLen::new(1)),
+                                    )
+                                })
+                            } else {
+                                snapshot.rows.iter().all(|row| {
+                                    let (Some(start), Some(end)) =
+                                        (row.start_buffer_pos, row.end_buffer_pos)
+                                    else {
+                                        return true;
+                                    };
+                                    let Some(start) = start
+                                        .as_i64()
+                                        .checked_sub(1)
+                                        .and_then(|p| usize::try_from(p).ok())
+                                        .map(CharPos0::new)
+                                    else {
+                                        return false;
+                                    };
+                                    let Some(end) = end
+                                        .as_i64()
+                                        .checked_sub(1)
+                                        .and_then(|p| usize::try_from(p).ok())
+                                        .map(CharPos0::new)
+                                    else {
+                                        return false;
+                                    };
+                                    if start == zv && end == zv {
+                                        return true;
+                                    }
+                                    if start < begv || end > zv || end < start {
+                                        return false;
+                                    }
+                                    let exclusive_end = end.min(zv);
+                                    let span_len = if exclusive_end < zv {
+                                        exclusive_end.get().saturating_sub(start.get()) + 1
+                                    } else {
+                                        exclusive_end.get().saturating_sub(start.get())
+                                    };
+                                    if span_len == 0 {
+                                        return true;
+                                    }
+                                    visited_source = true;
+                                    coverage.covers(
+                                        source,
+                                        CharRange::from_start_len(start, CharLen::new(span_len)),
+                                    )
+                                })
+                            };
                             all_covered && visited_source
                         }
                         _ => false,

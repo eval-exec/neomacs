@@ -5293,6 +5293,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             logical_cursor_dimensions: None,
             posn_matrix: None,
             point_rows: None,
+            content_kind: Default::default(),
             window_id: w2,
             cell_origin: Default::default(),
             regions: Default::default(),
@@ -5436,6 +5437,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
             point_rows: None,
+            content_kind: Default::default(),
             window_id: w2,
             cell_origin: Default::default(),
             regions: Default::default(),
@@ -5579,6 +5581,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
             point_rows: None,
+            content_kind: Default::default(),
             window_id: w2,
             cell_origin: Default::default(),
             regions: Default::default(),
@@ -6285,6 +6288,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             logical_cursor_dimensions: None,
             posn_matrix: None,
             point_rows: None,
+            content_kind: Default::default(),
             window_id: w2,
             cell_origin: Default::default(),
             regions: Default::default(),
@@ -6423,6 +6427,7 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
         vec![neovm_display::window::WindowDisplaySnapshot {
             posn_matrix: None,
             point_rows: None,
+            content_kind: Default::default(),
             window_id: w2,
             cell_origin: Default::default(),
             regions: Default::default(),

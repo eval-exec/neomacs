@@ -184,7 +184,8 @@ impl OutputWindowBuildState {
             OutputWindowLifecycleRequest::Begin(begin) => {
                 self.current_row_grid = Some(
                     OutputWindowRowGrid::new(begin.nrows, begin.ncols)
-                        .with_row_capacity(begin.row_capacity),
+                        .with_row_capacity(begin.row_capacity)
+                        .with_content_kind(begin.content_kind),
                 );
                 self.current_window_id = begin.window_id;
                 self.current_pixel_bounds = begin.pixel_bounds;
@@ -529,6 +530,7 @@ pub(crate) struct OutputWindowRowGrid {
     pending_paragraph_directions:
         Vec<Option<crate::glyph_row_writer::ResolvedRowParagraphDirection>>,
     row_capacity: OutputWindowRowCapacity,
+    content_kind: neovm_core::window::SnapshotContentKind,
     automatic_mini_tail_height: AutomaticMiniTailHeight,
 }
 
@@ -601,12 +603,18 @@ impl OutputWindowRowGrid {
             finalized_rows: vec![false; nrows],
             pending_paragraph_directions: vec![None; nrows],
             row_capacity: OutputWindowRowCapacity::Fixed,
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
             automatic_mini_tail_height: AutomaticMiniTailHeight::CurrentRow,
         }
     }
 
     fn with_row_capacity(mut self, capacity: OutputWindowRowCapacity) -> Self {
         self.row_capacity = capacity;
+        self
+    }
+
+    fn with_content_kind(mut self, content_kind: neovm_core::window::SnapshotContentKind) -> Self {
+        self.content_kind = content_kind;
         self
     }
 
@@ -838,6 +846,12 @@ impl OutputWindowRowGrid {
         // Reorder exactly once per row. A redundant trailing-row `Finalize`
         // (see `finalized_rows`) is a true no-op, not a second reorder.
         if !self.take_unfinalized(row) {
+            return;
+        }
+        // Monospace TTY geometry-only walks omit GlyphRow cells (GNU
+        // `it->glyph_row == NULL`), so bidi reordering and pointer-run
+        // rebuilding have no presentation glyphs to finalize.
+        if self.content_kind.omits_glyph_rows() {
             return;
         }
         let paragraph_direction = self
