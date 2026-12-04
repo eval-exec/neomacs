@@ -2224,3 +2224,44 @@ fn s2b_owner_call_cache_is_not_mains_slot() {
     );
     ctx.green_teardown();
 }
+
+/// Owner-local dispatches of one owner run of `(BODY n)`, read from the
+/// era's turn counters around it.
+fn s2c_dispatches(ctx: &mut Context, body: &str, n: u64) -> u64 {
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .map_or(0, |stats| stats.owner_local_dispatches);
+    let out = eval_printed(ctx, &format!("(p4-run '{body} {n})"));
+    assert!(out.ends_with(" t)"), "{body} {n}: {out}");
+    ctx.parallel_turn_stats_snapshot()
+        .expect("an open era has counters")
+        .owner_local_dispatches
+        - before
+}
+
+/// INTERPRETER step (2) S2c: the owner dispatch counter is a driver local
+/// added to the Vm's count at every exit of the driver, and the count stays
+/// exact (lead #18037 T8: count or do not report). One owner run of a loop
+/// of n iterations dispatches `a + b*n` opcodes, b being the loop body's
+/// opcode count: 12 for `p4-loop-rem`, 13 for `p4-loop-expt`, whose `expt`
+/// call takes a ticket every iteration (the serial call runs in a fresh
+/// `Vm` and is not an owner dispatch). The rows check the slope between
+/// n = 1000, 2000 and 3000. A count lost at an exit (the run's top-level
+/// `Return` is one) reads 0; a count lost across a ticket breaks the slope.
+#[test]
+fn s2c_owner_dispatch_count_is_exact_across_exits_and_tickets() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    for (body, per_iteration) in [("p4-loop-rem", 12), ("p4-loop-expt", 13)] {
+        // Warm the owner memos: the cold first call's escape is not part of
+        // the measured runs.
+        let _ = s2c_dispatches(&mut ctx, body, 10);
+        let d1 = s2c_dispatches(&mut ctx, body, 1000);
+        let d2 = s2c_dispatches(&mut ctx, body, 2000);
+        let d3 = s2c_dispatches(&mut ctx, body, 3000);
+        assert_eq!(d2 - d1, 1000 * per_iteration, "{body}: {d1} {d2} {d3}");
+        assert_eq!(d3 - d2, 1000 * per_iteration, "{body}: {d1} {d2} {d3}");
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}

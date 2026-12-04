@@ -5966,6 +5966,18 @@ impl<'a> Vm<'a> {
         // Owner mode: `Control::close()` raises no hint, so every 1024th poll
         // samples the lifecycle (VmExec's `interrupt_pending` cadence).
         let mut owner_polls: u32 = 0;
+        // Owner mode counts dispatches in this local (a register or a stack slot
+        // of the driver, not a read-modify-write through `self` per opcode) and
+        // adds it to `owner_dispatches` at every exit; `run_owner_interpreter`
+        // flushes that to the port. The count stays exact (lead #18037 T8).
+        let mut owner_dispatches: u64 = 0;
+        macro_rules! flush_owner_dispatches {
+            () => {
+                if OWNER {
+                    self.owner_dispatches += std::mem::take(&mut owner_dispatches);
+                }
+            };
+        }
         // Capture guards are synchronous and private: callbacks finish their
         // nested scopes before this driver resumes. A reentrant driver checks
         // its own enclosing scope, so this local policy is valid for this call.
@@ -6161,6 +6173,7 @@ impl<'a> Vm<'a> {
                         }
                         ResumeFlowOutcome::Exit(result) => {
                             published.finish();
+                            flush_owner_dispatches!();
                             return result;
                         }
                     }
@@ -6195,6 +6208,7 @@ impl<'a> Vm<'a> {
                                 .save_execution_state(pc_local, osr_tried);
                             publish_phase!();
                             published.finish();
+                            flush_owner_dispatches!();
                             return Ok(value);
                         }
                         InterpreterValueCompletion::NeedsSlowCleanup(value) => {
@@ -6221,6 +6235,7 @@ impl<'a> Vm<'a> {
                                 }
                                 InterpreterFrameCompletion::Exit(result) => {
                                     published.finish();
+                                    flush_owner_dispatches!();
                                     return result;
                                 }
                             }
@@ -6562,6 +6577,7 @@ impl<'a> Vm<'a> {
                     }
                     ResumeFlowOutcome::Exit(result) => {
                         published.finish();
+                        flush_owner_dispatches!();
                         return result;
                     }
                 }
@@ -6586,6 +6602,7 @@ impl<'a> Vm<'a> {
                         .active_mut()
                         .save_execution_state(pc_local, osr_tried);
                     if let Some(result) = self.resumed_chain_probe(callers, aux_stack) {
+                        flush_owner_dispatches!();
                         return result;
                     }
                     rejoin_phase_checked!();
@@ -6593,7 +6610,7 @@ impl<'a> Vm<'a> {
                 let op = unsafe { &*ops_ptr.add(pc_local) };
                 pc_local += 1;
                 if OWNER {
-                    self.owner_dispatches += 1;
+                    owner_dispatches += 1;
                 }
                 // BYTE_CODE_SAFE's per-opcode `valid_sp`, for the checked
                 // driver only. `!VERIFIED` folds the test out of the proven
@@ -6636,7 +6653,7 @@ impl<'a> Vm<'a> {
                         if allow_skip_ops && let Op::StackRef(n) = next {
                             pc_local += 1;
                             if OWNER {
-                                self.owner_dispatches += 1;
+                                owner_dispatches += 1;
                             }
                             #[cfg(feature = "vm-profile")]
                             vm_profile::bump(next);
@@ -6725,7 +6742,7 @@ impl<'a> Vm<'a> {
                                 if top.is_fixnum() && ref_value.is_fixnum() {
                                     pc_local += 3;
                                     if OWNER {
-                                        self.owner_dispatches += 3;
+                                        owner_dispatches += 3;
                                     }
                                     if !fixnum_lt(top, ref_value) {
                                         branch_to!(*target as usize);
@@ -6771,7 +6788,7 @@ impl<'a> Vm<'a> {
                                 ensure_stack_push_capacity!();
                                 pc_local += 1;
                                 if OWNER {
-                                    self.owner_dispatches += 1;
+                                    owner_dispatches += 1;
                                 }
                                 #[cfg(feature = "vm-profile")]
                                 vm_profile::bump(next);
