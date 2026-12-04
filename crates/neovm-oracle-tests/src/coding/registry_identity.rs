@@ -201,3 +201,19 @@ fn oracle_coding_registry_duplicate_aliases_append() {
         expect![[r##""OK (registry-duplicates registry-duplicate registry-duplicate)""##]],
     );
 }
+
+#[test]
+fn oracle_coding_registry_uninterned_process_result_identity() {
+    let form = r##"(let ((coding (make-symbol "registry-io-private"))
+                 (namesake (intern "registry-io-private")))
+  (define-coding-system coding "private" :coding-type 'utf-8 :mnemonic ?I
+    :bom nil :eol-type 'dos)
+  (with-temp-buffer
+    (let ((coding-system-for-read coding) (coding-system-for-write 'no-conversion))
+      (list (call-process "sh" nil t nil "-c" "printf '\\303\\251\\r\\n'")
+        (string-to-list (buffer-string))
+        (eq last-coding-system-used coding)
+        (eq last-coding-system-used namesake)
+        (eq (coding-system-base last-coding-system-used) coding)))))"##;
+    assert_oracle_parity_expect(form, expect![[r##""OK (0 (233 10) t nil t)""##]]);
+}
