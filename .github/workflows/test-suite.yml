@@ -879,6 +879,7 @@ jobs:
           # xwidget nix shell, whose PKG_CONFIG poisons a restored target.
           cache-shared-key: linux-x86_64-release-2
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
 
       - name: Build fresh release runtime
         run: |
@@ -1113,6 +1114,17 @@ jobs:
           path: neomacs-test-runtime-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 1
+
+      # The shared test archive covers default features. Build and run this
+      # feature separately so profiler observations cannot silently break the
+      # call-cache counter tests again. Reuse this job's fresh Lisp tree and
+      # pinned GNU oracle; the packaged runtime above keeps its default build.
+      - name: Run evaluator tests with VM profiling
+        env:
+          NEOVM_ORACLE_MODE: snapshot
+          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
+        run: cargo nextest run --release -p neovm-eval --locked --features vm-profile --no-fail-fast
 
   neovm-oracle-tests:
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all') && ((needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success')) }}
