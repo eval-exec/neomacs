@@ -2394,6 +2394,10 @@ impl Context {
             quit_requested,
             #[cfg(feature = "jit")]
             cached_nmjit_era: None,
+            display_var_fingerprint_memo: Box::new(
+                crate::emacs_core::eval::data::layout_input::DisplayVarFingerprintMemo::new(),
+            ),
+            display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,

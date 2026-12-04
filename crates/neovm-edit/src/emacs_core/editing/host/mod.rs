@@ -431,6 +431,13 @@ pub trait EditHost {
     /// shows it or it is not the selected buffer. C4b.
     fn mark_buffer_redisplay(&mut self, buffer: BufferId);
 
+    /// Record that `buffer-swap-text` swapped the text and bidi display-var
+    /// slots (`bidi-display-reordering`, `bidi-paragraph-direction`,
+    /// `bidi-paragraph-separate-re`, `bidi-paragraph-start-re`) between
+    /// `current` and `other`, invalidating both buffers' body redisplay
+    /// revisions and display-variable fingerprint memo.
+    fn note_buffer_swap_text(&mut self, current: BufferId, other: BufferId);
+
     /// Refresh the typed window position caches derived from the markers
     /// of BUFFER after a character change (GNU keeps the caches inside
     /// its markers; Neomacs derives them, at the common post-edit

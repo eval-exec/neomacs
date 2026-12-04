@@ -291,12 +291,14 @@ pub struct RetainedWindowKey {
     /// `set-face-attribute` / theme load / face-remap that mutate pixels with
     /// no buffer tick.
     pub face_change_count: u64,
-    /// Global display-variable change counter (adversarial-review fix). Bumped
-    /// by `mark_redisplay_dirty_if_display_var` for the whole DISPLAY_AFFECTING
-    /// set (truncate-lines, bidi-*, ctl-arrow, buffer-display-table /
-    /// -invisibility-spec, fill-column-indicator, overlay-arrow,
-    /// display-line-numbers, …) — none of which move a buffer/face tick.
-    pub display_var_change_count: u64,
+    /// Per-buffer fail-closed structural fingerprint of body-affecting display
+    /// variables (`#18859`). Isolates windows on unrelated buffers from global
+    /// counter churn and catches in-place container mutations (`delete`,
+    /// `setcar`/`setcdr`, `aset`).
+    pub display_vars: neovm_core::window::DisplayVarFingerprint,
+    /// Per-window fail-closed structural fingerprint of `window.display_table`
+    /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
+    pub window_display_table: neovm_core::window::DisplayVarFingerprint,
 }
 
 impl RetainedWindowKey {
@@ -426,7 +428,11 @@ impl RetainedWindowKey {
                 p.left_fringe_width,
             ),
             face_change_count: evaluator.face_change_count(),
-            display_var_change_count: evaluator.display_var_change_count(),
+            display_vars: evaluator
+                .buffer_display_var_fingerprint(neovm_core::buffer::BufferId(p.buffer_id)),
+            window_display_table: evaluator.window_display_table_fingerprint_by_window(
+                neovm_core::window::WindowId(p.window_id as u64),
+            ),
         }
     }
 
@@ -571,7 +577,8 @@ impl RetainedWindowKey {
             face_overlay_coverage,
             overlay_arrows,
             face_change_count,
-            display_var_change_count,
+            display_vars,
+            window_display_table,
         )
     }
 }

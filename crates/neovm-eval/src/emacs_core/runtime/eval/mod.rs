@@ -458,17 +458,31 @@ struct RedisplaySignature {
     fontset_generation: u64,
     compositor_scrolling_enabled: bool,
     compositor_pixel_scroll: bool,
+    /// Presence tag for `active_minibuffer_window` (packed into the bool
+    /// padding alongside `compositor_pixel_scroll` so `other_visible_frames`
+    /// keeps `Option<RedisplaySignature>` at its exact 288-byte footprint and
+    /// shifts zero `Context` offsets).
+    has_active_minibuffer_window: bool,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
     selected_frame: Option<u64>,
     selected_window: Option<u64>,
     current_buffer: Option<u64>,
     current_message: Option<neovm_value::heap_types::LispString>,
-    active_minibuffer_window: Option<u64>,
+    /// `0` when `has_active_minibuffer_window == false`.
+    active_minibuffer_window: u64,
     minibuffer_selected_window: Option<u64>,
     face_change_count: u64,
     redisplay_generation: u64,
     frame: Option<RedisplayFrameSignature>,
+    /// All other redisplayable visible frames (`frame_redisplay_p`), in
+    /// deterministic `frame_list()` order (`None` without allocation in the
+    /// single-frame common case). Ensures non-chrome `let`-bound display-var
+    /// changes in a non-selected visible frame's buffer still trigger redisplay.
+    other_visible_frames: Option<Box<Vec<RedisplayFrameSignature>>>,
 }
+
+#[cfg(target_pointer_width = "64")]
+static_assertions::const_assert_eq!(std::mem::size_of::<Option<RedisplaySignature>>(), 288);
 
 /// Revision of GNU's frame menu-bar rebuild boundary.
 ///
@@ -526,7 +540,15 @@ impl RedisplaySignature {
         field!(selected_window);
         field!(current_buffer);
         field!(current_message);
-        field!(active_minibuffer_window);
+        if (
+            self.has_active_minibuffer_window,
+            self.active_minibuffer_window,
+        ) != (
+            other.has_active_minibuffer_window,
+            other.active_minibuffer_window,
+        ) {
+            moved.push("active_minibuffer_window".to_string());
+        }
         field!(minibuffer_selected_window);
         field!(face_change_count);
         field!(redisplay_generation);
@@ -554,10 +576,16 @@ impl RedisplaySignature {
                     if wa.old_point != wb.old_point {
                         moved.push(format!("window[{index}].old_point"));
                     }
+                    if wa.window_display_table != wb.window_display_table {
+                        moved.push(format!("window[{index}].window_display_table"));
+                    }
                     match (&wa.buffer, &wb.buffer) {
                         (Some(ba), Some(bb)) => {
                             if ba.layout != bb.layout {
                                 moved.push(format!("window[{index}].buffer.layout"));
+                            }
+                            if ba.display_vars != bb.display_vars {
+                                moved.push(format!("window[{index}].buffer.display_vars"));
                             }
                             if ba.save_modified_tick != bb.save_modified_tick
                                 || ba.autosave_modified_tick != bb.autosave_modified_tick
@@ -583,6 +611,9 @@ impl RedisplaySignature {
             (a, b) if a.is_some() != b.is_some() => moved.push("frame".to_string()),
             _ => {}
         }
+        if self.other_visible_frames != other.other_visible_frames {
+            moved.push("other_visible_frames".to_string());
+        }
         moved
     }
 }
@@ -601,6 +632,7 @@ struct RedisplayWindowSignature {
     layout: crate::emacs_core::eval::data::window_state::WindowLayoutInputState,
     window_end: crate::emacs_core::eval::data::window_state::WindowEndState,
     old_point: LispCharPos1,
+    window_display_table: crate::emacs_core::eval::data::layout_input::SkipDisplayVarFingerprint,
     buffer: Option<RedisplayBufferSignature>,
 }
 
@@ -608,6 +640,7 @@ struct RedisplayWindowSignature {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 struct RedisplayBufferSignature {
     layout: crate::emacs_core::eval::data::layout_input::BufferLayoutInputState,
+    display_vars: crate::emacs_core::eval::data::layout_input::SkipDisplayVarFingerprint,
     save_modified_tick: i64,
     autosave_modified_tick: i64,
     point: CharPos0,
@@ -4097,6 +4130,14 @@ pub struct Context {
     /// so every pinned offset in `context_layout_test` stays put.
     #[cfg(feature = "jit")]
     pub(crate) cached_nmjit_era: Option<Box<NmjitMainEraCache>>,
+    /// Per-redisplay-pass direct-mapped memo for `buffer_display_var_fingerprint`.
+    /// Boxed (8 bytes, `Send + Sync`) and appended last so no pinned offset shifts.
+    pub(crate) display_var_fingerprint_memo:
+        Box<crate::emacs_core::eval::data::layout_input::DisplayVarFingerprintMemo>,
+    /// Inline fast-path mirror of `display_var_fingerprint_memo.is_active()`
+    /// (1 byte + 7 tail pad, `Send + Sync`) so central Lisp re-entry doors check
+    /// memo activation with a single relaxed load and zero pointer indirection.
+    pub(crate) display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool,
 }
 
 /// Open-era `nmjit` handles cached on Main's `Context` so `probe_nmjit_on_main`
@@ -5244,6 +5285,20 @@ impl Context {
         self.sync_keyboard_runtime_binding_by_id(resolved, value);
         self.refresh_gc_runtime_settings_after_change_by_id(resolved);
         self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+    }
+
+    /// Dynamic `let` bind/unwind/thread-switch counterpart of
+    /// [`Self::publish_runtime_binding_write_by_resolved_id`].
+    ///
+    /// Keeps `display_var_change_count` as a dirty hint and invalidates
+    /// redisplay only for chrome/frame-bar variables whose full values are not
+    /// covered by per-buffer [`DisplayVarFingerprint`].
+    #[doc(hidden)]
+    pub fn publish_let_binding_write_by_resolved_id(&mut self, resolved: SymId, value: Value) {
+        self.sync_cached_runtime_binding_by_id(resolved, value);
+        self.sync_keyboard_runtime_binding_by_id(resolved, value);
+        self.refresh_gc_runtime_settings_after_change_by_id(resolved);
+        self.mark_display_var_let_transition_resolved(resolved);
     }
 
     /// Buffer-local counterpart of [`Self::publish_runtime_binding_write_by_resolved_id`]

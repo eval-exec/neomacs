@@ -1106,6 +1106,7 @@ pub enum WindowLayoutVariable {
     AutoCompositionFunction,
     AutoCompositionMode,
     BidiDisplayReordering,
+    BidiInhibitBpa,
     BidiParagraphDirection,
     BidiParagraphSeparateRe,
     BidiParagraphStartRe,
@@ -1113,6 +1114,7 @@ pub enum WindowLayoutVariable {
     BufferInvisibilitySpec,
     CharPropertyAliasAlist,
     CompactBarMode,
+    CompositionFunctionTable,
     CtlArrow,
     CursorInNonSelectedWindows,
     CursorType,
@@ -1157,6 +1159,7 @@ pub enum WindowLayoutVariable {
     OverlayArrowPosition,
     OverlayArrowString,
     OverlayArrowVariableList,
+    OverlineMargin,
     RedisplayAdhocScrollInResizeMiniWindows,
     ResizeMiniWindows,
     RightFringeWidth,
@@ -1239,6 +1242,7 @@ impl WindowLayoutVariable {
             Self::AutoCompositionFunction
             | Self::AutoCompositionMode
             | Self::BidiDisplayReordering
+            | Self::BidiInhibitBpa
             | Self::BidiParagraphDirection
             | Self::BidiParagraphSeparateRe
             | Self::BidiParagraphStartRe
@@ -1246,6 +1250,7 @@ impl WindowLayoutVariable {
             | Self::BufferInvisibilitySpec
             | Self::CharPropertyAliasAlist
             | Self::CompactBarMode
+            | Self::CompositionFunctionTable
             | Self::CtlArrow
             | Self::CursorInNonSelectedWindows
             | Self::CursorType
@@ -1287,6 +1292,7 @@ impl WindowLayoutVariable {
             | Self::NeomacsVisualCursors
             | Self::NobreakCharDisplay
             | Self::OverlayArrowVariableList
+            | Self::OverlineMargin
             | Self::RedisplayAdhocScrollInResizeMiniWindows
             | Self::ResizeMiniWindows
             | Self::RightFringeWidth
@@ -1325,6 +1331,193 @@ impl WindowLayoutVariable {
             .copied()
             .filter(|var| var.invalidates_display_cache())
     }
+
+    /// How this variable participates in per-buffer display-variable
+    /// fingerprinting (`DisplayVarFingerprint`).
+    ///
+    /// Derived exhaustively over every [`WindowLayoutVariable`] so adding a
+    /// new layout-read variable forces an explicit choice here.
+    pub const fn body_fingerprint_mode(self) -> DisplayVarBodyFingerprintMode {
+        match self {
+            // Non-invalidating variables: GNU keeps retained rows across bare
+            // `setq` / scroll-step changes (see `invalidates_display_cache`).
+            Self::OverlayArrowPosition
+            | Self::OverlayArrowString
+            | Self::MaximumScrollMargin
+            | Self::ScrollConservatively
+            | Self::ScrollMargin
+            | Self::ScrollMinibufferConservatively
+            | Self::ScrollStep => DisplayVarBodyFingerprintMode::Excluded,
+            // Frame-level chrome bar variables: never read by window body
+            // layout (and `tool-bar-map` alone is ~1,500 cons nodes in `-Q`).
+            // They remain covered by `invalidates_redisplay_on_let`.
+            Self::CompactBarMode
+            | Self::MenuBarFinalItems
+            | Self::NeomacsToolbarIconDirectory
+            | Self::NeomacsToolbarIconTheme
+            | Self::TabBarButtonMargin
+            | Self::TabBarButtonRelief
+            | Self::ToolBarMap => DisplayVarBodyFingerprintMode::Excluded,
+            // Chrome format variables: window body geometry depends only on
+            // whether the bar is present (truthy vs nil). Their full format
+            // trees often contain closures/lambdas and are tracked by
+            // `chrome_dirty` + `invalidates_redisplay_on_let`.
+            // `bidi-inhibit-bpa` is a pure boolean toggle read by bidi layout.
+            Self::HeaderLineFormat
+            | Self::ModeLineFormat
+            | Self::TabLineFormat
+            | Self::BidiInhibitBpa => DisplayVarBodyFingerprintMode::TruthyOnly,
+            // `composition-function-table` (~414 entries, ~3,500+ nodes) and
+            // `glyphless-char-display` (22 ranges / 425 char slots across ~20
+            // sub-char-tables in `-Q`) are large char-tables. Hash their object
+            // identity paired with the evaluator-thread char-table layout
+            // revision (`current_char_table_layout_revision()`), catching
+            // `setq`/`let` swaps as well as `set-char-table-range`/`aset`/
+            // `set-char-table-parent`/`set-char-table-extra-slot` in O(1)
+            // without spurious invalidation from lazy uniprop table reads.
+            // Note: an in-place `aset` into an inner rule vector or string
+            // stored inside a char-table slot (without mutating the char-table
+            // slot itself) does not bump the char-table revision and is picked
+            // up when the row is next re-laid out (GNU reads the live table on
+            // redraw; `Faset` on a vector or string sets no redisplay flag,
+            // `src/data.c:2635-2685`).
+            Self::CompositionFunctionTable | Self::GlyphlessCharDisplay => {
+                DisplayVarBodyFingerprintMode::CharTableIdentityAndTick
+            }
+            // All remaining body-affecting variables participate via bounded
+            // structural hashing of their effective per-buffer value.
+            Self::AutoCompositionFunction
+            | Self::AutoCompositionMode
+            | Self::BidiDisplayReordering
+            | Self::BidiParagraphDirection
+            | Self::BidiParagraphSeparateRe
+            | Self::BidiParagraphStartRe
+            | Self::BufferDisplayTable
+            | Self::BufferInvisibilitySpec
+            | Self::CharPropertyAliasAlist
+            | Self::CtlArrow
+            | Self::CursorInNonSelectedWindows
+            | Self::CursorType
+            | Self::DefaultTextProperties
+            | Self::DisplayFillColumnIndicator
+            | Self::DisplayFillColumnIndicatorCharacter
+            | Self::DisplayFillColumnIndicatorColumn
+            | Self::DisplayLineNumbers
+            | Self::DisplayLineNumbersCurrentAbsolute
+            | Self::DisplayLineNumbersMajorTick
+            | Self::DisplayLineNumbersMinorTick
+            | Self::DisplayLineNumbersOffset
+            | Self::DisplayLineNumbersWiden
+            | Self::DisplayLineNumbersWidth
+            | Self::FaceRemappingAlist
+            | Self::FillColumn
+            | Self::FringeCursorAlist
+            | Self::FringeIndicatorAlist
+            | Self::FringesOutsideMargins
+            | Self::HeaderLineIndentWidth
+            | Self::HorizontalScrollBar
+            | Self::ImageScalingFactor
+            | Self::IndicateBufferBoundaries
+            | Self::IndicateEmptyLines
+            | Self::LargeHscrollThreshold
+            | Self::LeftFringeWidth
+            | Self::LeftMargin
+            | Self::LeftMarginWidth
+            | Self::LinePrefix
+            | Self::LineSpacing
+            | Self::MaxMiniWindowHeight
+            | Self::NeomacsCursorEffect
+            | Self::NeomacsVisualCursors
+            | Self::NobreakCharDisplay
+            | Self::OverlayArrowVariableList
+            | Self::OverlineMargin
+            | Self::RedisplayAdhocScrollInResizeMiniWindows
+            | Self::ResizeMiniWindows
+            | Self::RightFringeWidth
+            | Self::RightMarginWidth
+            | Self::ScrollBarHeight
+            | Self::ScrollBarWidth
+            | Self::ScrollDownAggressively
+            | Self::ScrollUpAggressively
+            | Self::SelectiveDisplay
+            | Self::SelectiveDisplayEllipses
+            | Self::ShowTrailingWhitespace
+            | Self::StandardDisplayTable
+            | Self::TabWidth
+            | Self::TruncateLines
+            | Self::TruncatePartialWidthWindows
+            | Self::VerticalScrollBar
+            | Self::WordWrap
+            | Self::WordWrapByCategory
+            | Self::WrapPrefix
+            | Self::XCursorForePixel
+            | Self::XStretchCursor => DisplayVarBodyFingerprintMode::StructuralValue,
+        }
+    }
+
+    /// Whether a dynamic `let` bind/unwind/thread-switch transition on this
+    /// variable must still call `invalidate_redisplay()`.
+    ///
+    /// True only for display-invalidating variables whose full value is NOT
+    /// covered by the per-buffer structural `DisplayVarFingerprint` (the three
+    /// chrome format variables and the frame-level bar variables). Non-chrome
+    /// body variables rely on `DisplayVarFingerprint` in `RedisplaySignature`
+    /// and all layout caches, so transient `(let ((word-wrap t)) ...)` queries
+    /// that restore their prior value before `(redisplay)` incur zero extra
+    /// redisplay invalidation.
+    pub const fn invalidates_redisplay_on_let(self) -> bool {
+        if !self.invalidates_display_cache() {
+            return false;
+        }
+        match self.body_fingerprint_mode() {
+            DisplayVarBodyFingerprintMode::Excluded => true,
+            DisplayVarBodyFingerprintMode::TruthyOnly => matches!(
+                self,
+                Self::HeaderLineFormat | Self::ModeLineFormat | Self::TabLineFormat
+            ),
+            DisplayVarBodyFingerprintMode::StructuralValue
+            | DisplayVarBodyFingerprintMode::CharTableIdentityAndTick => false,
+        }
+    }
+
+    /// Cached table of `(SymId, DisplayVarBodyFingerprintMode)` for every
+    /// variable that participates in per-buffer `DisplayVarFingerprint`.
+    pub fn body_fingerprint_entries() -> &'static [(SymId, DisplayVarBodyFingerprintMode)] {
+        use std::sync::OnceLock;
+        use strum::VariantArray;
+
+        static ENTRIES: OnceLock<Box<[(SymId, DisplayVarBodyFingerprintMode)]>> = OnceLock::new();
+        ENTRIES.get_or_init(|| {
+            Self::VARIANTS
+                .iter()
+                .copied()
+                .filter_map(|var| {
+                    let mode = var.body_fingerprint_mode();
+                    (mode != DisplayVarBodyFingerprintMode::Excluded)
+                        .then_some((var.sym_id(), mode))
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        })
+    }
+}
+
+/// How a [`WindowLayoutVariable`] participates in per-buffer display-variable
+/// fingerprinting (`DisplayVarFingerprint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayVarBodyFingerprintMode {
+    /// Excluded from per-buffer body fingerprinting (non-invalidating knobs or
+    /// frame-level chrome bars).
+    Excluded,
+    /// Only truthiness (`!value.is_nil()`) affects window body geometry.
+    TruthyOnly,
+    /// Bounded structural hash of the effective value in the buffer.
+    StructuralValue,
+    /// O(1) object identity plus the evaluator-thread char-table layout
+    /// revision (`current_char_table_layout_revision()`), for large
+    /// char-tables like `composition-function-table` whose entries contain
+    /// closures/regexes.
+    CharTableIdentityAndTick,
 }
 
 /// Live-window history state that GNU Emacs stores directly on `struct window`.

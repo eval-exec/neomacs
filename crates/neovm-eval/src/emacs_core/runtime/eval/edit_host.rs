@@ -467,6 +467,11 @@ impl EditHost for Context {
         Context::gnu_mark_buffer_redisplay(self, buffer)
     }
 
+    fn note_buffer_swap_text(&mut self, current: BufferId, other: BufferId) {
+        self.mark_buffer_body_redisplay(current);
+        self.mark_buffer_body_redisplay(other);
+    }
+
     fn sync_window_positions(&mut self, buffer: BufferId) {
         // Pre-split inherent body (core window/display.rs, moved by the eval
         // split): walk every frame and refresh the leaf window caches from

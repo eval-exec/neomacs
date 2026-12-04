@@ -1424,7 +1424,8 @@ impl LayoutEngine {
             || buffer.point_max_char_pos().get() as i64 != key.buffer_size
             || buffer.point_min_char_pos().get() as i64 != key.buffer_begv
             || evaluator.face_change_count() != key.face_change_count
-            || evaluator.display_var_change_count() != key.display_var_change_count
+            || evaluator.buffer_display_var_fingerprint(buffer_id) != key.display_vars
+            || evaluator.window_display_table_fingerprint(frame, window) != key.window_display_table
             || evaluator.body_redisplay_revision(window, buffer_id) != key.body_redisplay
             || evaluator.media_generation() != key.media_generation
             || evaluator

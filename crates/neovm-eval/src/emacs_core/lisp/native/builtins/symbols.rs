@@ -394,6 +394,7 @@ pub fn builtin_defvaralias(eval: &mut super::eval::Context, args: Vec<Value>) ->
         "defvaralias",
     )?;
     install_defvaralias_state(eval, &state_change);
+    eval.invalidate_display_var_fingerprint_memo();
     eval.watchers.clear_watchers(state_change.alias_id);
     eval.obarray
         .note_watchers_changed(state_change.alias_id, false);
@@ -897,6 +898,7 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         // watcher hears of it.
         eval.obarray_mut().delete_variable_alias_id(symbol);
         eval.makunbound_runtime_binding_by_id(symbol);
+        eval.invalidate_display_var_fingerprint_memo();
         return Ok(args[0]);
     }
     // `Fset (symbol, Qunbound)`: the watchers first, then `set_internal`'s

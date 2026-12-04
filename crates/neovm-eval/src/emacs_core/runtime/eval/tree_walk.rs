@@ -111,7 +111,7 @@ impl Context {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
         match self.try_eval_atom_undispatched(form) {
             Some(result) => self.dispatch_signal_result_if_needed(result),
-            None => self.eval_cons_dispatch(form),
+            None => self.with_redisplay_lisp_reentry(|ctx| ctx.eval_cons_dispatch(form)),
         }
     }
 

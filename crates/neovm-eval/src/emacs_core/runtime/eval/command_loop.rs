@@ -885,6 +885,7 @@ impl Context {
     #[doc(hidden)]
     pub fn invalidate_redisplay(&mut self) {
         tracing::debug!(target: "neomacs::redisplay_sig", "invalidate_redisplay");
+        self.invalidate_display_var_fingerprint_memo();
         self.redisplay_generation = self.redisplay_generation.wrapping_add(1);
         *self.last_redisplay_signature = None;
     }
@@ -920,6 +921,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn mark_buffer_body_redisplay(&mut self, buffer: BufferId) {
+        self.invalidate_display_var_fingerprint_memo();
         let entry = self.body_redisplay_by_buffer.entry(buffer).or_default();
         entry.body = entry.body.wrapping_add(1);
     }
@@ -1093,25 +1095,52 @@ impl Context {
     #[doc(hidden)]
     pub fn mark_redisplay_dirty_if_display_var_resolved(&mut self, resolved: SymId) {
         if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_display_var_fingerprint_memo();
             self.invalidate_redisplay();
             // GNU covers the three chrome formats with an
             // `add-variable-watcher` calling `set-buffer-redisplay`
-            // (lisp/frame.el:3752-3779 -> xdisp.c:922-931), which raises the
-            // mode-line dirty flag. The curated display-variable set here is
-            // the same list by another name, so the chrome members of it get
-            // the chrome flag too.
-            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
-                if gnu_redisplay_hooks_enabled() {
-                    if let Some(buffer) = self.edit.buffers.current_buffer_id() {
-                        self.gnu_mark_buffer_chrome_cache(buffer);
-                    }
-                } else {
-                    self.chrome_dirty.mark_all();
-                }
+            // (lisp/frame.el:3770-3785 -> src/xdisp.c:922-931). Notably,
+            // `Fset_buffer_redisplay` unconditionally marks `current_buffer`
+            // (`bset_update_mode_line (current_buffer)`) and ignores `where`
+            // even on `setq-default` (attested GNU 31.1: `setq-default
+            // header-line-format` from buffer A does not re-evaluate buffer B's
+            // header-line on bare `(redisplay)` until `force-mode-line-update t`).
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved)
+                && let Some(buffer) = self.edit.buffers.current_buffer_id()
+            {
+                self.gnu_mark_buffer_chrome_cache(buffer);
             }
             // A display-affecting variable changed: the incremental fast paths
             // key on this counter so they re-lay instead of reusing rows shaped
             // under the old setting (the four buffer/face ticks do not move here).
+            self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+        }
+    }
+
+    /// Dynamic `let` bind/unwind/thread-switch counterpart of
+    /// [`Self::mark_redisplay_dirty_if_display_var_resolved`].
+    ///
+    /// Bumps `display_var_change_count` as a dirty hint for every display
+    /// variable, but calls `invalidate_redisplay()` only when the variable is
+    /// not structurally covered by per-buffer [`DisplayVarFingerprint`] (the
+    /// three chrome format variables and frame-level bar variables). Body
+    /// display variables are detected inside `let` via `DisplayVarFingerprint`
+    /// in `RedisplaySignature` and all four layout caches, while transient
+    /// `let` queries that restore their prior value before `(redisplay)` avoid
+    /// spurious frame/window invalidation.
+    #[doc(hidden)]
+    pub fn mark_display_var_let_transition_resolved(&mut self, resolved: SymId) {
+        if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_display_var_fingerprint_memo();
+            if neovm_edit::buffer::buffer::variable_invalidates_redisplay_on_let_by_sym_id(resolved)
+            {
+                self.invalidate_redisplay();
+            }
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved)
+                && let Some(buffer) = self.edit.buffers.current_buffer_id()
+            {
+                self.gnu_mark_buffer_chrome_cache(buffer);
+            }
             self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
         }
     }
@@ -1133,13 +1162,10 @@ impl Context {
         resolved: SymId,
     ) {
         if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_display_var_fingerprint_memo();
             self.invalidate_redisplay();
             if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
-                if gnu_redisplay_hooks_enabled() {
-                    self.gnu_mark_buffer_chrome_cache(buffer);
-                } else {
-                    self.chrome_dirty.mark_all();
-                }
+                self.gnu_mark_buffer_chrome_cache(buffer);
             }
             if gnu_redisplay_hooks_enabled() {
                 self.mark_buffer_body_redisplay(buffer);
@@ -1604,43 +1630,72 @@ impl Context {
             .collect()
     }
 
+    fn redisplay_frame_signature(
+        &self,
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+    ) -> RedisplayFrameSignature {
+        let mut window_ids = frame.window_list();
+        if let Some(minibuffer_window) = frame.minibuffer_window {
+            window_ids.push(minibuffer_window);
+        }
+        let mut windows = Vec::with_capacity(window_ids.len());
+        for window_id in window_ids {
+            let Some(window) = frame.find_window(window_id) else {
+                continue;
+            };
+            let Some(state) = window.redisplay_state() else {
+                continue;
+            };
+            let Some(layout) = frame.window_layout_inputs(window_id) else {
+                continue;
+            };
+            windows.push(RedisplayWindowSignature {
+                layout,
+                window_end: state.window_end,
+                old_point: state.old_point,
+                window_display_table: self.window_skip_display_table_fingerprint(
+                    frame.id,
+                    window_id,
+                    state.buffer_id,
+                ),
+                buffer: self.redisplay_buffer_signature_for_window(window_id, state.buffer_id),
+            });
+        }
+        RedisplayFrameSignature {
+            layout: frame.layout_inputs(),
+            selected_window: frame.selected_window.0,
+            window_state_change: frame.window_state_change,
+            windows,
+        }
+    }
+
     #[doc(hidden)]
     pub fn redisplay_signature(&self) -> RedisplaySignature {
-        let selected_frame = self.frames.selected_frame().map(|frame| frame.id.0);
+        let _memo_guard = self.enter_display_var_fingerprint_memo();
+        let selected_frame_id = self.frames.selected_frame().map(|frame| frame.id);
+        let selected_frame = selected_frame_id.map(|id| id.0);
         let selected_window = self
             .frames
             .selected_frame()
             .map(|frame| frame.selected_window.0);
-        let frame = self.frames.selected_frame().map(|frame| {
-            let mut window_ids = frame.window_list();
-            if let Some(minibuffer_window) = frame.minibuffer_window {
-                window_ids.push(minibuffer_window);
-            }
-            let mut windows = Vec::with_capacity(window_ids.len());
-            for window_id in window_ids {
-                let Some(window) = frame.find_window(window_id) else {
+        let frame = self
+            .frames
+            .selected_frame()
+            .map(|frame| self.redisplay_frame_signature(frame));
+        let mut other_visible_frames = Vec::new();
+        if self.frames.frames.len() > 1 {
+            for frame_id in self.frames.frame_list() {
+                if Some(frame_id) == selected_frame_id {
                     continue;
-                };
-                let Some(state) = window.redisplay_state() else {
+                }
+                if !self.frames.frame_redisplay_p(frame_id) {
                     continue;
-                };
-                let Some(layout) = frame.window_layout_inputs(window_id) else {
-                    continue;
-                };
-                windows.push(RedisplayWindowSignature {
-                    layout,
-                    window_end: state.window_end,
-                    old_point: state.old_point,
-                    buffer: self.redisplay_buffer_signature(state.buffer_id),
-                });
+                }
+                if let Some(other) = self.frames.get(frame_id) {
+                    other_visible_frames.push(self.redisplay_frame_signature(other));
+                }
             }
-            RedisplayFrameSignature {
-                layout: frame.layout_inputs(),
-                selected_window: frame.selected_window.0,
-                window_state_change: frame.window_state_change,
-                windows,
-            }
-        });
+        }
         RedisplaySignature {
             fontset_generation: super::display_query_hooks::fontset_generation(),
             compositor_scrolling_enabled: selected_window.is_some_and(|window| {
@@ -1662,11 +1717,17 @@ impl Context {
             selected_window,
             current_buffer: self.edit.buffers.current_buffer_id().map(|id| id.0),
             current_message: self.current_message.clone(),
-            active_minibuffer_window: self.active_minibuffer_window.map(|id| id.0),
+            has_active_minibuffer_window: self.active_minibuffer_window.is_some(),
+            active_minibuffer_window: self.active_minibuffer_window.map_or(0, |id| id.0),
             minibuffer_selected_window: self.minibuffer_selected_window.map(|id| id.0),
             face_change_count: self.face_change_count,
             redisplay_generation: self.redisplay_generation,
             frame,
+            other_visible_frames: if other_visible_frames.is_empty() {
+                None
+            } else {
+                Some(Box::new(other_visible_frames))
+            },
         }
     }
 
@@ -1675,11 +1736,23 @@ impl Context {
         &self,
         id: neovm_edit::buffer::BufferId,
     ) -> Option<RedisplayBufferSignature> {
+        self.redisplay_buffer_signature_for_window(
+            neovm_edit::emacs_core::display_metrics::WindowId(0),
+            id,
+        )
+    }
+
+    fn redisplay_buffer_signature_for_window(
+        &self,
+        window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+        id: neovm_edit::buffer::BufferId,
+    ) -> Option<RedisplayBufferSignature> {
         let buffer = self.edit.buffers.get(id)?;
         Some(RedisplayBufferSignature {
             layout: crate::emacs_core::eval::hooks_proof::display::redisplay_buffer_layout_inputs(
                 self, id,
             )?,
+            display_vars: self.buffer_skip_display_var_fingerprint(window_id, id),
             save_modified_tick: buffer.save_modified_tick(),
             autosave_modified_tick: buffer.autosave_modified_tick(),
             point: buffer.point_char_pos(),

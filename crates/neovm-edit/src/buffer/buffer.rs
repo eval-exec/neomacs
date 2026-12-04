@@ -1287,6 +1287,33 @@ pub fn variable_affects_display_by_sym_id(sym_id: SymId) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a `let` bind/unwind/thread-switch transition on `sym_id` must call
+/// `invalidate_redisplay()` (derived from
+/// [`neovm_value::display_vocab::WindowLayoutVariable::invalidates_redisplay_on_let`]).
+pub fn variable_invalidates_redisplay_on_let_by_sym_id(sym_id: SymId) -> bool {
+    use strum::VariantArray;
+
+    static LET_INVALIDATING_BY_SYM: OnceLock<Box<[bool]>> = OnceLock::new();
+    LET_INVALIDATING_BY_SYM
+        .get_or_init(|| {
+            let mut entries: Vec<bool> = Vec::new();
+            for &var in neovm_value::display_vocab::WindowLayoutVariable::VARIANTS {
+                if !var.invalidates_redisplay_on_let() {
+                    continue;
+                }
+                let index = var.sym_id().to_raw() as usize;
+                if entries.len() <= index {
+                    entries.resize(index + 1, false);
+                }
+                entries[index] = true;
+            }
+            entries.into_boxed_slice()
+        })
+        .get(sym_id.to_raw() as usize)
+        .copied()
+        .unwrap_or(false)
+}
+
 /// Neomacs stores per-buffer slots in a compact Rust table, but GNU exposes
 /// their C `struct buffer` order through `buffer-local-variables`: it walks
 /// from `name_` through `cursor_in_non_selected_windows_` and prepends each
@@ -2638,6 +2665,8 @@ pub(crate) struct AutomaticCompositionKey {
     props_tick: i64,
     table: usize,
     syntax_table: usize,
+    category_table: usize,
+    char_table_tick: u64,
 }
 
 /// Everything the visible-range composition scan reads: the text and its
@@ -5316,6 +5345,8 @@ impl Buffer {
             props_tick: self.props_modified_tick(),
             table: composition_function_table.bits(),
             syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
+            category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
+            char_table_tick: neovm_value::value::char_table_write_tick(),
         };
         if let Some((cached_key, spans)) = self.automatic_composition_cache.borrow().as_ref()
             && *cached_key == key

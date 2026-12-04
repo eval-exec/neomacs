@@ -3760,7 +3760,8 @@ impl Context {
     pub fn apply1(&mut self, function: Value, arg0: Value) -> EvalResult {
         #[cfg(feature = "jit")]
         if function.veclike_type() == Some(VecLikeType::ByteCode) {
-            return self.apply1_bytecode::<true>(function, arg0);
+            return self
+                .with_redisplay_lisp_reentry(|ctx| ctx.apply1_bytecode::<true>(function, arg0));
         }
         let mut args = LispArgVec::new();
         args.push(arg0);
@@ -3809,6 +3810,10 @@ impl Context {
         designator: Value,
         args: LispArgVec,
     ) -> EvalResult {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.apply_named_bytecode_inner(designator, args))
+    }
+
+    fn apply_named_bytecode_inner(&mut self, designator: Value, args: LispArgVec) -> EvalResult {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("apply");
         self.maybe_quit_before_gc()?;
         self.enter_interpreted_eval_depth()?;
@@ -4530,6 +4535,17 @@ impl Context {
         args: impl Into<LispArgVec>,
     ) -> EvalResult {
         let args = args.into();
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.funcall_general_with_root_inner(root, function, args)
+        })
+    }
+
+    fn funcall_general_with_root_inner(
+        &mut self,
+        root: CallableRoot<'_>,
+        function: Value,
+        args: LispArgVec,
+    ) -> EvalResult {
         match function.kind() {
             ValueKind::Veclike(VecLikeType::ByteCode) => {
                 // get_bytecode_data returns a reference into the GC-managed

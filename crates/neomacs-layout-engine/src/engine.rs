@@ -1477,14 +1477,25 @@ impl IncrementalWindowPlan {
 fn chrome_reuse_context(
     params: &WindowParams,
     evaluator: &neovm_core::emacs_core::Context,
+    prev: &RetainedWindowMatrix,
 ) -> crate::incremental_layout::ChromeReuseContext {
+    let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
+    // GNU `redisplay_window` (`src/xdisp.c:20492-20495`) includes
+    // `buffer->prevent_redisplay_optimizations_p` (raised by
+    // `set-buffer-redisplay`, `xdisp.c:929`) in per-window mode-line updates,
+    // without dirtying frame-level tool-bar/menu-bar caches.
+    let prevent_optimizations = prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
+        accuracy.redisplay_optimizations
+            != evaluator.prevent_redisplay_optimizations_revision(buffer_id)
+    });
     crate::incremental_layout::ChromeReuseContext {
-        chrome_dirty: evaluator
-            .chrome_dirty()
-            .is_dirty(neovm_core::window::WindowId(params.window_id as u64)),
+        chrome_dirty: prevent_optimizations
+            || evaluator
+                .chrome_dirty()
+                .is_dirty(neovm_core::window::WindowId(params.window_id as u64)),
         buffer_modified: evaluator
             .buffer_manager()
-            .get(neovm_core::buffer::BufferId(params.buffer_id))
+            .get(buffer_id)
             .is_some_and(|buffer| buffer.is_modified()),
     }
 }
@@ -1515,7 +1526,8 @@ struct RetainedCompositionAdvances {
     buffer_modiff: i64,
     overlay_modified_tick: i64,
     face_change_count: u64,
-    display_var_change_count: u64,
+    display_vars: neovm_core::window::DisplayVarFingerprint,
+    window_display_table: neovm_core::window::DisplayVarFingerprint,
     body_redisplay: neovm_core::window::BodyRedisplayRevision,
     fontset_generation: u64,
     window_parameters_generation: u64,
@@ -1540,12 +1552,10 @@ impl RetainedCompositionAdvances {
     /// - a per-window face parameter moves the window parameter generation,
     ///   and `char_width_bits` catches a window font-size change that only
     ///   the layout parameters record;
-    /// - `display_var_change_count` moves when a display-affecting variable
-    ///   changes without any of the above ticks — `face-remap-add-relative`
-    ///   (hence `text-scale-adjust`) writes buffer-local
-    ///   `face-remapping-alist`, and GNU re-derives the face (and therefore
-    ///   the font and the composition width) on every compute
-    ///   (src/xfaces.c:2141, 5188-5223);
+    /// - `display_vars` is the per-buffer fail-closed structural fingerprint
+    ///   of body-affecting display variables — catching both `face-remap-add-relative`
+    ///   and in-place `setcar`/`setcdr` on `face-remapping-alist`, without
+    ///   evicting unrelated windows' shaped compositions;
     /// - `body_redisplay` moves on `force-window-update`, which must re-derive
     ///   the body even when no buffer/face/font tick moved
     ///   (src/window.c:4492).
@@ -1555,7 +1565,8 @@ impl RetainedCompositionAdvances {
         buffer_modiff: i64,
         overlay_modified_tick: i64,
         face_change_count: u64,
-        display_var_change_count: u64,
+        display_vars: neovm_core::window::DisplayVarFingerprint,
+        window_display_table: neovm_core::window::DisplayVarFingerprint,
         body_redisplay: neovm_core::window::BodyRedisplayRevision,
         fontset_generation: u64,
         window_parameters_generation: u64,
@@ -1565,7 +1576,8 @@ impl RetainedCompositionAdvances {
             && self.buffer_modiff == buffer_modiff
             && self.overlay_modified_tick == overlay_modified_tick
             && self.face_change_count == face_change_count
-            && self.display_var_change_count == display_var_change_count
+            && self.display_vars == display_vars
+            && self.window_display_table == window_display_table
             && self.body_redisplay == body_redisplay
             && self.fontset_generation == fontset_generation
             && self.window_parameters_generation == window_parameters_generation
@@ -6299,8 +6311,10 @@ impl LayoutEngine {
                 return None;
             }
         };
-        if prev.chrome_reusable_after_cursor_move(&replay, chrome_reuse_context(params, evaluator))
-            && let Some(chrome) = prev.retained_chrome()
+        if prev.chrome_reusable_after_cursor_move(
+            &replay,
+            chrome_reuse_context(params, evaluator, prev),
+        ) && let Some(chrome) = prev.retained_chrome()
         {
             crate::neovm_bridge::CHROME_ROWS_REUSED
                 .fetch_add(chrome.rows.len(), std::sync::atomic::Ordering::Relaxed);
@@ -6791,7 +6805,7 @@ impl LayoutEngine {
                 .chrome_reusable_after_edit_positions(
                     &replay,
                     positions,
-                    chrome_reuse_context(params, evaluator),
+                    chrome_reuse_context(params, evaluator, prev),
                     |from, to| {
                         (from.max(0)..to.max(0)).any(|cp| {
                             let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
@@ -6870,7 +6884,7 @@ impl LayoutEngine {
             .copied()
             .unwrap_or(dirty_start);
         let frame = EditFrameFacts {
-            chrome: chrome_reuse_context(params, evaluator),
+            chrome: chrome_reuse_context(params, evaluator, prev),
             selected: params.selected,
             shows_current_buffer: evaluator.buffer_manager().current_buffer_id()
                 == Some(neovm_core::buffer::BufferId(params.buffer_id)),
@@ -7537,7 +7551,9 @@ impl LayoutEngine {
                 .map(|buffer| (buffer.modified_tick(), buffer.overlay_modified_tick()))
                 .unwrap_or((i64::MIN, i64::MIN));
             let composition_face_change_count = evaluator.face_change_count();
-            let composition_display_var_change_count = evaluator.display_var_change_count();
+            let composition_display_vars = evaluator.buffer_display_var_fingerprint(buf_id);
+            let composition_window_display_table =
+                evaluator.window_display_table_fingerprint(frame_id, window_id);
             let composition_body_redisplay = evaluator.body_redisplay_revision(window_id, buf_id);
             let composition_fontset_generation =
                 neovm_core::emacs_core::fontset::fontset_generation();
@@ -7562,7 +7578,8 @@ impl LayoutEngine {
                         previous.buffer_modiff,
                         previous.overlay_modified_tick,
                         previous.face_change_count,
-                        previous.display_var_change_count,
+                        previous.display_vars,
+                        previous.window_display_table,
                         previous.fontset_generation,
                         previous.window_parameters_generation,
                         previous.char_width_bits,
@@ -7571,7 +7588,8 @@ impl LayoutEngine {
                         composition_buffer_modiff,
                         composition_overlay_modified_tick,
                         composition_face_change_count,
-                        composition_display_var_change_count,
+                        composition_display_vars,
+                        composition_window_display_table,
                         composition_fontset_generation,
                         composition_window_parameters_generation,
                         composition_char_width_bits,
@@ -7589,7 +7607,8 @@ impl LayoutEngine {
                         composition_buffer_modiff,
                         composition_overlay_modified_tick,
                         composition_face_change_count,
-                        composition_display_var_change_count,
+                        composition_display_vars,
+                        composition_window_display_table,
                         composition_body_redisplay,
                         composition_fontset_generation,
                         composition_window_parameters_generation,
@@ -7626,7 +7645,8 @@ impl LayoutEngine {
                     buffer_modiff: composition_buffer_modiff,
                     overlay_modified_tick: composition_overlay_modified_tick,
                     face_change_count: composition_face_change_count,
-                    display_var_change_count: composition_display_var_change_count,
+                    display_vars: composition_display_vars,
+                    window_display_table: composition_window_display_table,
                     body_redisplay: composition_body_redisplay,
                     fontset_generation: composition_fontset_generation,
                     window_parameters_generation: composition_window_parameters_generation,

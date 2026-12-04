@@ -115,6 +115,7 @@ impl Context {
         });
         if has_display_binding {
             self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+            self.invalidate_display_var_fingerprint_memo();
         }
     }
 

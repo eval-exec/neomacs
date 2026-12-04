@@ -1209,6 +1209,7 @@ impl Context {
         if !previous.is_active() {
             self.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
         }
+        self.enter_display_var_fingerprint_memo_raw();
         LegacyRedisplayGuard {
             eval: self,
             previous,
@@ -1556,6 +1557,7 @@ impl Context {
             return Ok(Value::NIL);
         }
         self.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+        self.enter_display_var_fingerprint_memo_raw();
         let binding_count = self.specpdl.len();
         let restrictions = self.edit.buffers.reset_outermost_restrictions();
         let mut guard = RedisplayTransaction {
@@ -1854,6 +1856,7 @@ pub(super) struct LegacyRedisplayGuard<'a> {
 
 impl Drop for LegacyRedisplayGuard<'_> {
     fn drop(&mut self) {
+        self.eval.exit_display_var_fingerprint_memo_raw();
         self.eval.gnu_redisplay_hooks.active = self.previous;
         self.eval.gnu_redisplay_hooks.garbaged_retry_budget = self.previous_budget;
     }
@@ -1861,6 +1864,7 @@ impl Drop for LegacyRedisplayGuard<'_> {
 
 impl Drop for RedisplayTransaction<'_> {
     fn drop(&mut self) {
+        self.eval.exit_display_var_fingerprint_memo_raw();
         if let Some(callback) = self.callback.take() {
             self.eval.redisplay_fn = Some(callback);
         }

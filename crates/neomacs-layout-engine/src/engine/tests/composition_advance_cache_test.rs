@@ -13,7 +13,8 @@ fn baseline_advances() -> RetainedCompositionAdvances {
         buffer_modiff: 11,
         overlay_modified_tick: 13,
         face_change_count: 17,
-        display_var_change_count: 19,
+        display_vars: neovm_core::window::DisplayVarFingerprint::Cached(19),
+        window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
         body_redisplay: neovm_core::window::BodyRedisplayRevision::new(23, 29, 31),
         fontset_generation: 37,
         window_parameters_generation: 41,
@@ -29,7 +30,7 @@ fn current(
     buffer_modiff: i64,
     overlay_modified_tick: i64,
     face_change_count: u64,
-    display_var_change_count: u64,
+    display_vars: neovm_core::window::DisplayVarFingerprint,
     body_redisplay: neovm_core::window::BodyRedisplayRevision,
     fontset_generation: u64,
     window_parameters_generation: u64,
@@ -40,7 +41,8 @@ fn current(
         buffer_modiff,
         overlay_modified_tick,
         face_change_count,
-        display_var_change_count,
+        display_vars,
+        cache.window_display_table,
         body_redisplay,
         fontset_generation,
         window_parameters_generation,
@@ -50,7 +52,7 @@ fn current(
 
 /// Every field of the cache key is load-bearing: moving exactly one of them
 /// must reject the retained advances, including the face-remapping
-/// (`display_var_change_count`) and forced-body-redisplay (`body_redisplay`)
+/// (`display_vars`) and forced-body-redisplay (`body_redisplay`)
 /// terms that a `text-scale-adjust`/`force-window-update` moves without
 /// touching any buffer/face/font tick.
 #[test]
@@ -66,7 +68,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -82,7 +84,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff + 1,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -97,7 +99,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick + 1,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -112,7 +114,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count + 1,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -127,7 +129,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count + 1,
+            neovm_core::window::DisplayVarFingerprint::Cached(20),
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -142,7 +144,37 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            neovm_core::window::DisplayVarFingerprint::Uncacheable,
+            body,
+            cache.fontset_generation,
+            cache.window_parameters_generation,
+            bits,
+        ),
+        "an uncacheable display-var fingerprint must fail closed and reject retained advances"
+    );
+    assert!(
+        !cache.is_current_for(
+            buffer,
+            cache.buffer_modiff,
+            cache.overlay_modified_tick,
+            cache.face_change_count,
+            cache.display_vars,
+            neovm_core::window::DisplayVarFingerprint::Cached(99),
+            body,
+            cache.fontset_generation,
+            cache.window_parameters_generation,
+            bits,
+        ),
+        "a window display-table change must reject the retained advances"
+    );
+    assert!(
+        !current(
+            &cache,
+            buffer,
+            cache.buffer_modiff,
+            cache.overlay_modified_tick,
+            cache.face_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(23, 29, 32),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -157,7 +189,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(23, 30, 31),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -172,7 +204,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(24, 29, 31),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -187,7 +219,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation + 1,
             cache.window_parameters_generation,
@@ -202,7 +234,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation + 1,
@@ -217,7 +249,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -232,7 +264,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -316,15 +348,15 @@ fn composition_cache_key_tracks_real_display_inputs() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             cache.body_redisplay,
         )
     };
 
     let before = key(&engine);
     // `setq-local` is a Lisp macro from subr.el and this is an unbootstrapped
-    // VM; `set` writes the buffer-local slot through the same variable-set
-    // chokepoint (`mark_redisplay_dirty_if_display_var`).
+    // VM; `set` writes the buffer-local slot and changes the buffer's
+    // per-buffer `DisplayVarFingerprint`.
     eval.eval_str("(set 'face-remapping-alist '((default (:height 2.0))))")
         .expect("face-remapping-alist is a display-affecting buffer-local");
     engine.retained_window_matrices.clear();
@@ -332,7 +364,7 @@ fn composition_cache_key_tracks_real_display_inputs() {
     let after = key(&engine);
     assert_ne!(
         after.3, before.3,
-        "a face-remapping-alist write must move display_var_change_count"
+        "a face-remapping-alist write must move display_vars fingerprint"
     );
 
     let before = after;
@@ -373,5 +405,100 @@ fn composition_cache_key_tracks_real_display_inputs() {
     assert_eq!(
         after, before,
         "point/repaint-only motion must keep every composition input unchanged"
+    );
+}
+
+#[test]
+fn multi_window_display_var_fingerprint_isolates_unrelated_window_and_fails_closed() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let b1 = eval.buffer_manager().current_buffer().expect("b1").id();
+    let b2 = eval.buffer_manager_mut().create_buffer("*dvf-win2*");
+    eval.buffer_manager_mut()
+        .get_mut(b1)
+        .expect("b1")
+        .insert(&"alpha beta gamma delta\n".repeat(20));
+    eval.buffer_manager_mut()
+        .get_mut(b2)
+        .expect("b2")
+        .insert(&"one two three four\n".repeat(20));
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("dvf-multi-window", 800, 400, b1);
+    let w1 = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let w2 = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            w1,
+            neovm_core::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            neovm_core::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split window");
+    realize_test_gui_frame(&mut eval, frame_id);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let key_for = |engine: &LayoutEngine, w: neovm_core::window::WindowId| {
+        engine
+            .retained_window_matrices
+            .get(&DisplayWindowId::new(w.0 as i64))
+            .expect("retained window matrix")
+            .key
+            .clone()
+    };
+
+    let prev_w1 = key_for(&engine, w1);
+    let prev_w2 = key_for(&engine, w2);
+
+    // 1. Buffer-local `truncate-lines` in b1 changes w1's fingerprint only; w2
+    // stays completely still and takes the retained-row fast path.
+    eval.eval_str("(set (make-local-variable 'truncate-lines) t)")
+        .expect("local truncate-lines in b1");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let curr_w1 = key_for(&engine, w1);
+    let curr_w2 = key_for(&engine, w2);
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w1, &curr_w1).other_changed,
+        "w1 must escalate when b1's truncate-lines changes"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w2, &curr_w2).is_still(),
+        "w2 on unrelated buffer b2 must stay still when b1's display var changes"
+    );
+
+    // 2. Setting an Uncacheable value in b1 (`hash-table` in
+    // `face-remapping-alist`) fails closed on w1 while keeping w2 still.
+    let prev_w1 = curr_w1;
+    let prev_w2 = curr_w2;
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) (make-hash-table))")
+        .expect("uncacheable face-remapping-alist in b1");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let curr_w1 = key_for(&engine, w1);
+    let curr_w2 = key_for(&engine, w2);
+    assert!(
+        matches!(
+            curr_w1.display_vars,
+            neovm_core::window::DisplayVarFingerprint::Uncacheable
+        ),
+        "b1 with hash-table face-remapping-alist must be Uncacheable"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w1, &curr_w1).other_changed,
+        "w1 with Uncacheable fingerprint must fail closed"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&curr_w1, &curr_w1).other_changed,
+        "Uncacheable must never match even itself"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w2, &curr_w2).is_still(),
+        "w2 on unrelated buffer b2 must stay still when b1 becomes Uncacheable"
     );
 }

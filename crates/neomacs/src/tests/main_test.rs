@@ -11526,3 +11526,150 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
         );
     }
 }
+
+#[test]
+fn loaded_q_default_display_vars_fingerprint_as_cached() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let scratch_buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Non-vacuous check: verify the dumped `-Q` Lisp runtime actually loaded
+    // `characters.el`'s large display char-tables (`composition-function-table`
+    // and `glyphless-char-display`) rather than testing empty defaults.
+    let cft = eval
+        .eval_str("(char-table-p composition-function-table)")
+        .expect("check composition-function-table");
+    assert!(
+        cft.is_truthy(),
+        "N4: loaded -Q runtime must have char-table composition-function-table"
+    );
+    let glyphless = eval
+        .eval_str("(char-table-p glyphless-char-display)")
+        .expect("check glyphless-char-display");
+    assert!(
+        glyphless.is_truthy(),
+        "N4: loaded -Q runtime must have char-table glyphless-char-display"
+    );
+
+    // Every default `-Q` display variable on `*scratch*` must fingerprint as
+    // `Cached(_)` (never silently failing closed to `Uncacheable`).
+    let fp = eval.buffer_display_var_fingerprint(scratch_buf);
+    assert!(
+        matches!(fp, neovm_core::window::DisplayVarFingerprint::Cached(_)),
+        "N4: default -Q *scratch* display vars must fingerprint as Cached, got {fp:?}"
+    );
+    assert_eq!(
+        eval.buffer_display_var_fingerprint(scratch_buf),
+        fp,
+        "N4: repeated fingerprint of unchanged -Q *scratch* must compare equal"
+    );
+}
+
+#[test]
+fn f1_jit_inline_in_place_mutations_on_display_vars_seen_out_of_pass() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Compile three lexical-binding hot mutators covering JIT inline cons store
+    // (`setcdr`), JIT inline vector store (`aset`), and JIT inline string store
+    // (`aset`), with a trivial loop so they pass the profitability gate and
+    // compile under `NEOVM_JIT_THRESHOLD=1`.
+    eval.eval_str(
+        "(eval
+          '(progn
+             (setq face-remapping-alist (list (list 'default '(:foreground \"red\"))))
+             (setq buffer-display-table (make-char-table 'display-table))
+             (aset buffer-display-table ?a (vector ?x))
+             (setq wrap-prefix (copy-sequence \"ab\"))
+             (defalias 'f1-jit-setcdr
+               (byte-compile
+                (lambda (cell val)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (setcdr cell val)
+                      (setq i (1+ i)))))))
+             (defalias 'f1-jit-aset-vec
+               (byte-compile
+                (lambda (vec ch)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (aset vec 0 ch)
+                      (setq i (1+ i)))))))
+             (defalias 'f1-jit-aset-str
+               (byte-compile
+                (lambda (s ch)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (aset s 0 ch)
+                      (setq i (1+ i)))))))
+             (let ((cell (car face-remapping-alist))
+                   (vec (aref buffer-display-table ?a)))
+               (dotimes (_ 5)
+                 (f1-jit-setcdr cell '(:foreground \"red\"))
+                 (f1-jit-aset-vec vec ?x)
+                 (f1-jit-aset-str wrap-prefix ?a))))
+          t)",
+    )
+    .expect("compile and warm JIT mutators");
+
+    let cons_cell = eval
+        .eval_str("(car face-remapping-alist)")
+        .expect("grab cons cell");
+    let green_val = eval
+        .eval_str("'(:foreground \"green\")")
+        .expect("pre-allocate green face spec");
+    let glyph_vec = eval
+        .eval_str("(aref buffer-display-table ?a)")
+        .expect("grab glyph vector");
+    let wrap_str = eval.eval_str("wrap-prefix").expect("grab wrap-prefix");
+
+    // 1. JIT inline `setcdr` on `face-remapping-alist`.
+    // Call via `apply` (not `eval_str`) so the Lisp reader does not allocate
+    // or mutate conses between the two fingerprint queries and mask a missed
+    // JIT inline store.
+    let fp_cons_0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(fp_cons_0, fp_cons_0, "initial fingerprint must be Cached");
+    eval.apply(Value::symbol("f1-jit-setcdr"), vec![cons_cell, green_val])
+        .expect("JIT inline setcdr");
+    let fp_cons_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_cons_1, fp_cons_0,
+        "F1: JIT inline setcdr on face-remapping-alist must be seen by buffer_display_var_fingerprint"
+    );
+
+    // 2. JIT inline vector `aset` on an inner glyph vector inside
+    //    `buffer-display-table`.
+    let fp_vec_0 = eval.buffer_display_var_fingerprint(buf);
+    eval.apply(
+        Value::symbol("f1-jit-aset-vec"),
+        vec![glyph_vec, Value::fixnum(b'y' as i64)],
+    )
+    .expect("JIT inline vector aset");
+    let fp_vec_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_vec_1, fp_vec_0,
+        "F1: JIT inline vector aset on buffer-display-table glyph vector must be seen by buffer_display_var_fingerprint"
+    );
+
+    // 3. JIT inline string `aset` on `wrap-prefix`.
+    let fp_str_0 = eval.buffer_display_var_fingerprint(buf);
+    eval.apply(
+        Value::symbol("f1-jit-aset-str"),
+        vec![wrap_str, Value::fixnum(b'z' as i64)],
+    )
+    .expect("JIT inline string aset");
+    let fp_str_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_str_1, fp_str_0,
+        "F1: JIT inline string aset on wrap-prefix must be seen by buffer_display_var_fingerprint"
+    );
+}

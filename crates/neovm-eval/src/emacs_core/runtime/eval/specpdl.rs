@@ -731,7 +731,9 @@ impl Context {
             }
         };
         let visible = if unbinding { Value::NIL } else { stored };
-        if let Some(buf_id) = local_buffer {
+        if bindflag != SetInternalBind::Set {
+            self.publish_let_binding_write_by_resolved_id(resolved, visible);
+        } else if let Some(buf_id) = local_buffer {
             self.publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, visible);
         } else {
             self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
@@ -797,7 +799,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn publish_projected_binding_write(&mut self, resolved: SymId, value: Value) {
-        self.publish_runtime_binding_write_by_resolved_id(resolved, value);
+        self.publish_let_binding_write_by_resolved_id(resolved, value);
     }
 
     // A local restoration continues to display/runtime publication after the
@@ -807,7 +809,7 @@ impl Context {
     #[doc(hidden)]
     pub fn finish_local_binding_restoration(&mut self, sym_id: SymId, old_value: Value) {
         if self.runtime_binding_has_projection(sym_id) {
-            self.publish_runtime_binding_write_by_resolved_id(sym_id, old_value);
+            self.publish_let_binding_write_by_resolved_id(sym_id, old_value);
         }
         self.sync_user_test_gc_binding_by_id(sym_id);
     }

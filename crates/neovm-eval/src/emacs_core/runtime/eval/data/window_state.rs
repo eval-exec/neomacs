@@ -360,13 +360,18 @@ pub struct FrameLayoutInputState {
 }
 
 /// Existing evaluator-thread revision for direct character-table writes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CharTableLayoutRevision(u64);
 
 impl CharTableLayoutRevision {
     /// Wrap one evaluator-thread char-table mutation counter value.
     pub(crate) const fn from_counter(counter: u64) -> Self {
         Self(counter)
+    }
+
+    /// Underlying monotonic counter value.
+    pub(crate) const fn raw(self) -> u64 {
+        self.0
     }
 }
 

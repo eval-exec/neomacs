@@ -121,6 +121,9 @@ mod desktop_font_pins;
 #[path = "display_line_numbers.rs"]
 mod display_line_numbers;
 
+#[path = "display_var_fingerprint_gui_oracle.rs"]
+mod display_var_fingerprint_gui_oracle;
+
 #[path = "display_var_let_cache_gui_oracle.rs"]
 mod display_var_let_cache_gui_oracle;
 

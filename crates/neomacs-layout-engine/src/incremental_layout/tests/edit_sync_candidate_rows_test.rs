@@ -489,7 +489,8 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_overlay_coverage: Default::default(),
         overlay_arrows: Vec::new(),
         face_change_count: 5,
-        display_var_change_count: 5,
+        display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
+        window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 

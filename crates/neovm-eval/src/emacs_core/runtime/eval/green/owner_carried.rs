@@ -104,6 +104,7 @@ impl OwnerCarried {
             .set_combine_after_change_buffer(self.combine_after_change_buffer);
         owner.face_change_count = self.face_change_count;
         owner.display_var_change_count = self.display_var_change_count;
+        owner.invalidate_display_var_fingerprint_memo();
         owner.redisplay_generation = self.redisplay_generation;
         owner.body_redisplay_all = self.body_redisplay_all;
         owner.body_redisplay_by_window = self.body_redisplay_by_window;

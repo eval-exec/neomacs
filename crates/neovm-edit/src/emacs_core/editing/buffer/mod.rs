@@ -1404,9 +1404,15 @@ pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> 
         let (edit, _vars) = host.edit_and_vars();
         edit.buffers.swap_buffer_text(current_id, other_id)
     };
-    swapped
-        .map(|()| Value::NIL)
-        .map_err(|err| host.signal_c_error(neovm_value::errors::CErrorMessage::from(err.message())))
+    match swapped {
+        Ok(()) => {
+            host.note_buffer_swap_text(current_id, other_id);
+            Ok(Value::NIL)
+        }
+        Err(err) => {
+            Err(host.signal_c_error(neovm_value::errors::CErrorMessage::from(err.message())))
+        }
+    }
 }
 
 #[doc(hidden)]
