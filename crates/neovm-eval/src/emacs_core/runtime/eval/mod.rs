@@ -3252,9 +3252,12 @@ pub(crate) struct BcFrame {
 /// The interpreter owns the `Interpret` transition so a bytecode caller can
 /// install the callee frame without recursively constructing another VM.
 /// Native execution remains hidden behind `Complete`; a deopt returns
-/// `Interpret` and therefore rejoins the same Tier-0 frame protocol.
+/// `Interpret` (when no GC could have relocated `func_value`) or
+/// `InterpretRelocated` (when `nmjit` ran and fell back to pc-0 Interpret, so
+/// the caller must re-derive `bc_data` from the GC-updated `*func_value`).
 pub(crate) enum BytecodeStackCallDispatch {
     Interpret,
+    InterpretRelocated,
     Complete(EvalResult),
 }
 

@@ -2074,14 +2074,21 @@ fn nmjit_ssa_r5_gc_during_poll_then_pc0_fallback_preserves_live_args() {
         &mut ctx,
         r#"(let* ((th (neomacs-make-parallel-thread
                         (lambda ()
-                          (let ((k 0))
-                            (while (< k 400)
-                              (cons k k)
-                              (setq k (1+ k))))
-                          (garbage-collect)
+                          (let ((g 0))
+                            (while (< g 5)
+                              (let ((k 0))
+                                (while (< k 200)
+                                  (cons k k)
+                                  (setq k (1+ k))))
+                              (garbage-collect)
+                              (setq g (1+ g))))
                           'gc-done)
                         "s32-r5-gc-peer"))
-                  (r (s32-r5-gc (cons (concat "post-gc-" "surviving-arg") 123) 200000)))
+                  (r nil))
+             (while (thread-live-p th)
+               (setq r (s32-r5-gc (cons (concat "post-gc-" "surviving-arg") 123) 2000000)))
+             (if (null r)
+               (setq r (s32-r5-gc (cons (concat "post-gc-" "surviving-arg") 123) 2000000)))
              (list (thread-join th) r))"#,
     );
     assert_eq!(mid_poll_res, "(gc-done \"post-gc-surviving-arg\")");

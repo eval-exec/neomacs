@@ -2085,9 +2085,9 @@ const _: () =
 impl PreparedInterpreterCall {
     #[inline(always)]
     #[doc(hidden)]
-    pub fn new(callee: ResolvedByteCodeCallee) -> Self {
+    pub fn new(callee: ResolvedByteCodeCallee, code: &ByteCodeFunction) -> Self {
         Self {
-            code: ActiveCodeView::of(callee.code()),
+            code: ActiveCodeView::of(code),
             callee,
         }
     }
@@ -3338,7 +3338,7 @@ impl<'a> Vm<'a> {
                 {
                     (
                         ResolvedStackCallTarget::Interpreter {
-                            call: PreparedInterpreterCall::new(callee),
+                            call: PreparedInterpreterCall::new(callee, code),
                         },
                         None,
                     )
@@ -5104,6 +5104,28 @@ impl<'a> Vm<'a> {
                     .push_backtrace_frame_from_bc_stack(func_val, args_start, nargs);
                 match self.dispatch_bytecode_tier(func, args_start, nargs, &mut callee) {
                     BytecodeStackCallDispatch::Interpret => {
+                        if self.can_enter_interpreter_frame_iteratively(func, nargs) {
+                            InterpreterStackCall::Enter {
+                                callee: PreparedInterpreterCallee::new(
+                                    callee,
+                                    func,
+                                    ActiveCodeView::of(func),
+                                ),
+                                root_slot: ConsumedCallOperandRootSlot::from_args_start(args_start),
+                                nargs,
+                                backtrace,
+                            }
+                        } else {
+                            let result =
+                                self.execute_from_stack_args(func, args_start, nargs, callee);
+                            let result = self.ctx.dispatch_signal_result_if_needed(result);
+                            InterpreterStackCall::Complete(
+                                self.ctx
+                                    .pop_bytecode_backtrace_token_fast_or_slow(backtrace, result),
+                            )
+                        }
+                    }
+                    BytecodeStackCallDispatch::InterpretRelocated => {
                         let func = callee.get_bytecode_data().unwrap_or(func);
                         if self.can_enter_interpreter_frame_iteratively(func, nargs) {
                             InterpreterStackCall::Enter {
@@ -11169,13 +11191,22 @@ impl<'a> Vm<'a> {
         let ResolvedStackCallTarget::ByteCode { callee } = target else {
             return target;
         };
-        if !self.uses_interpreter_only_tier()
-            || !self.can_enter_interpreter_frame_iteratively(callee.code(), nargs)
-        {
+        if !self.uses_interpreter_only_tier() {
+            return target;
+        }
+        // Peek without passing the observed `get_bytecode_data` chokepoint (or
+        // prematurely materializing a lazy pdump stub): the caller still runs
+        // `callee.code()` once when entering the frame, and an unmaterialized
+        // stub falls back to `ByteCode { callee }` so `dispatch_interpreter_stack_call`
+        // materializes it once on its first call.
+        let Some(code) = callee.value().bytecode_data_if_materialized() else {
+            return target;
+        };
+        if !self.can_enter_interpreter_frame_iteratively(code, nargs) {
             return target;
         }
 
-        let call = PreparedInterpreterCall::new(callee);
+        let call = PreparedInterpreterCall::new(callee, code);
         if !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
             self.recent_interpreter_call
                 .replace(func_val, nargs, function_epoch, call);

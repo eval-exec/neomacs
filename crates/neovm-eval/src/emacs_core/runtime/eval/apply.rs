@@ -3094,17 +3094,18 @@ impl Context {
             let mut args = args;
             let mut func_value = func_value;
             if self.legacy_jit_withdrawn() {
-                if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
-                    && let Some(res) = self.run_nmjit_dispatch_on_main(
+                let mut bc_data = bc_data;
+                if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                    if let Some(res) = self.run_nmjit_dispatch_on_main(
                         dispatch,
                         bc_data,
                         &mut args,
                         &mut func_value,
-                    )
-                {
-                    return res;
+                    ) {
+                        return res;
+                    }
+                    bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 }
-                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 return vm.execute_with_func_value(bc_data, args, func_value);
             }
@@ -3210,13 +3211,15 @@ impl Context {
         mut func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
-            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
-                && let Some(res) =
+            let mut bc_data = bc_data;
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                if let Some(res) =
                     self.run_nmjit_dispatch_on_main(dispatch, bc_data, &mut args, &mut func_value)
-            {
-                return res;
+                {
+                    return res;
+                }
+                bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             }
-            let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             let mut vm = super::super::bytecode::Vm::from_context(self);
             return vm.execute_with_func_value(bc_data, args, func_value);
         }
@@ -3617,6 +3620,7 @@ impl Context {
         mut func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
+            let mut bc_data = bc_data;
             if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
                 let mut one = [arg0];
                 if let Some(res) =
@@ -3625,8 +3629,8 @@ impl Context {
                     return res;
                 }
                 arg0 = one[0];
+                bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             }
-            let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             let mut args = LispArgVec::new();
             args.push(arg0);
             let mut vm = super::super::bytecode::Vm::from_context(self);
@@ -3883,6 +3887,10 @@ impl Context {
     ) -> EvalResult {
         match self.dispatch_bytecode_call_from_stack(bc_data, args_start, nargs, &mut func_value) {
             BytecodeStackCallDispatch::Interpret => {
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                vm.execute_from_stack_args(bc_data, args_start, nargs, func_value)
+            }
+            BytecodeStackCallDispatch::InterpretRelocated => {
                 let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 vm.execute_from_stack_args(bc_data, args_start, nargs, func_value)
@@ -3924,6 +3932,7 @@ impl Context {
                         return BytecodeStackCallDispatch::Complete(res);
                     }
                     self.bc_buf[args_start..args_start + nargs].copy_from_slice(&staged[..nargs]);
+                    return BytecodeStackCallDispatch::InterpretRelocated;
                 }
                 return BytecodeStackCallDispatch::Interpret;
             }
