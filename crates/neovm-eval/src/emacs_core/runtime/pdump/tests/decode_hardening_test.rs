@@ -445,3 +445,132 @@ fn pdump_rejects_truncated_fixed_symbol_row() {
         super::super::DumpError::ImageFormatError(_)
     ));
 }
+
+/// One valid graph in the one-symbol dump domain installed by SymbolRemap.
+/// No runtime slot/generation ID or missing-symbol fallback is involved.
+fn coding_graph(aliases: types::DumpAliasList) -> types::DumpCodingSystemManager {
+    types::DumpCodingSystemManager {
+        attrs: vec![types::DumpCodingAttrs {
+            base_name_sym: DUMP_SYMBOL,
+            coding_type_sym: DUMP_SYMBOL,
+            mnemonic: 'U',
+            ascii_compatible_p: true,
+            charset_list_syms: Vec::new(),
+            post_read_conversion_sym: None,
+            pre_write_conversion_sym: None,
+            default_char: None,
+            for_unibyte: false,
+            properties_syms: Vec::new(),
+            int_properties: Vec::new(),
+            bootstrap_recipe: None,
+        }],
+        specs: vec![types::DumpCodingSpec {
+            attrs: 0,
+            eol: types::DumpRegisteredEol::Fixed(types::DumpFixedEol::Unix),
+            aliases,
+        }],
+        bindings: vec![(DUMP_SYMBOL, 0)],
+        definition_order_syms: vec![DUMP_SYMBOL],
+        priority_syms: Vec::new(),
+        keyboard_coding_sym: Some(DUMP_SYMBOL),
+        terminal_coding_sym: Some(DUMP_SYMBOL),
+        sjis_coding_sym: None,
+        big5_coding_sym: None,
+    }
+}
+
+#[test]
+fn pdump_coding_preflight_rejects_symbol_outside_installed_dump_map() {
+    use super::super::DumpError;
+    let symbols = SymbolRemap::new("utf-8");
+    let heap = empty_heap();
+    let mut decoder = convert::LoadDecoder::new(&heap);
+    let mut graph = coding_graph(types::DumpAliasList::Pending(vec![DUMP_SYMBOL]));
+
+    // Both checks must succeed first: an absent remap must not make this test
+    // pass simply because every ID, including the valid one, is rejected.
+    convert::validate_coding_system_manager_dump(&decoder, &graph)
+        .expect("valid graph belongs to the installed one-symbol map");
+    let baseline = convert::load_coding_system_manager(&mut decoder, &graph)
+        .expect("valid metadata and binding restore through the installed remap");
+    assert_eq!(
+        baseline.registry_snapshot().attrs[0].base_name,
+        symbols.runtime_symbol
+    );
+
+    // Only this metadata field changes; attrs/spec local indices stay valid.
+    graph.attrs[0].base_name_sym = types::DumpSymId(1);
+    let error = convert::validate_coding_system_manager_dump(&decoder, &graph).unwrap_err();
+    assert!(matches!(error, DumpError::ImageFormatError(message)
+        if message.contains("coding symbol 1 is outside dump symbol table")));
+    let error = convert::load_coding_system_manager(&mut decoder, &graph)
+        .err()
+        .expect("normal converter rejects the out-of-domain symbol too");
+    assert!(matches!(error, DumpError::ImageFormatError(message)
+        if message.contains("coding symbol 1 is outside dump symbol table")));
+}
+
+#[test]
+fn pdump_coding_restore_rejects_missing_and_wrong_kind_alias_heap_references() {
+    use super::super::DumpError;
+    use neovm_text::emacs_core::coding::AliasList;
+    let _harness = crate::test_utils::unit_harness();
+    let symbols = SymbolRemap::new("utf-8");
+    let mut heap = empty_heap();
+    heap.objects = vec![
+        types::DumpHeapObject::Cons {
+            car: types::DumpValue::Symbol(DUMP_SYMBOL),
+            cdr: types::DumpValue::Nil,
+        },
+        types::DumpHeapObject::Vector(Vec::new()),
+    ];
+    let mut decoder = convert::LoadDecoder::new(&heap);
+    let graph = coding_graph(types::DumpAliasList::Materialized(types::DumpValue::Cons(
+        types::DumpHeapRef { index: 0 },
+    )));
+    convert::validate_coding_system_manager_dump(&decoder, &graph)
+        .expect("valid alias references a cons in the installed heap domain");
+    decoder
+        .preload_tagged_heap()
+        .expect("preload the two valid fixture objects");
+    let baseline = convert::load_coding_system_manager(&mut decoder, &graph)
+        .expect("valid materialized alias head restores");
+    let native = baseline.registry_snapshot();
+    let AliasList::Materialized(head) = &native.specs[0].aliases else {
+        panic!("restoration must keep the materialized alias object");
+    };
+    assert!(head.is_cons());
+    assert_eq!(
+        head.cons_car().as_bare_symbol_id(),
+        Some(symbols.runtime_symbol)
+    );
+    assert!(head.cons_cdr().is_nil());
+
+    // Keep the Cons wire tag and every local graph index; change only its
+    // global object ID to the first slot beyond this heap's two objects.
+    let mut outside = graph.clone();
+    outside.specs[0].aliases =
+        types::DumpAliasList::Materialized(types::DumpValue::Cons(types::DumpHeapRef { index: 2 }));
+    let error = convert::validate_coding_system_manager_dump(&decoder, &outside).unwrap_err();
+    assert!(matches!(error, DumpError::ImageFormatError(message)
+        if message.contains("coding heap reference 2 is outside dump object table")));
+    let error = convert::load_coding_system_manager(&mut decoder, &outside)
+        .err()
+        .expect("normal converter refuses the missing object before loading it");
+    assert!(matches!(error, DumpError::ImageFormatError(message)
+        if message.contains("coding heap reference 2 is outside dump object table")));
+
+    // Slot 1 is in range but is a vector. Bounds-only preflight succeeds;
+    // actual conversion must reject it as a cons rather than accept a list
+    // solely because the serialized reference claims that kind.
+    let mut wrong_kind = graph;
+    wrong_kind.specs[0].aliases =
+        types::DumpAliasList::Materialized(types::DumpValue::Cons(types::DumpHeapRef { index: 1 }));
+    convert::validate_coding_system_manager_dump(&decoder, &wrong_kind)
+        .expect("wrong-kind ID is deliberately within both installed domains");
+    let error = convert::load_coding_system_manager(&mut decoder, &wrong_kind)
+        .err()
+        .expect("a vector cannot be restored as the alias cons head");
+    assert!(matches!(error, DumpError::ImageFormatError(message)
+        if message.contains("coding value tag disagrees with referenced heap object")));
+}

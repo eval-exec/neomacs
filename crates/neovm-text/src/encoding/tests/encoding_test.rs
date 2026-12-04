@@ -1387,7 +1387,7 @@ fn iso2022_define_captures_charset_identity() {
     )
     .unwrap();
     let info = mgr.get("cr-iso-alias").expect("coding system");
-    let spec = iso2022_spec(info, SymbolMode::Bare).expect("iso spec");
+    let spec = iso2022_spec(&info, SymbolMode::Bare).expect("iso spec");
     assert_eq!(
         info.charset_list
             .iter()
@@ -1473,7 +1473,7 @@ fn iso2022_full_support_freezes_members_at_define_time() {
             .collect::<Vec<_>>(),
         vec!["iso-2022"]
     );
-    let spec = iso2022_spec(info, SymbolMode::Bare).expect("iso spec");
+    let spec = iso2022_spec(&info, SymbolMode::Bare).expect("iso spec");
     let list = info.charset_list.clone();
     define_offset_charset_maybe_final("cr-early", 1, &[33, 126], None, 500);
     define_offset_charset_maybe_final("cr-after", 1, &[33, 126], Some(b'Q'), 900);
@@ -1565,7 +1565,7 @@ fn install_iso2022(
     )
     .unwrap();
     let info = mgr.get(name).expect("coding system");
-    let spec = iso2022_spec(info, SymbolMode::Bare).expect("iso spec");
+    let spec = iso2022_spec(&info, SymbolMode::Bare).expect("iso spec");
     let list = info.charset_list.clone();
     (spec, list)
 }
@@ -1905,7 +1905,7 @@ fn iso2022_priority_refreshes_only_full_support() {
     define_offset_charset("cr-z", 1, &[33, 126], b'Z', 900, None);
     let decode = |bytes: &[u8]| {
         let info = mgr.get("cr-full").unwrap();
-        let spec = iso2022_spec(info, SymbolMode::Bare).unwrap();
+        let spec = iso2022_spec(&info, SymbolMode::Bare).unwrap();
         let list = info.charset_list.clone();
         emacs_char_codes(
             &decode_via_iso2022(
@@ -1936,7 +1936,7 @@ fn iso2022_priority_refreshes_only_full_support() {
     define_offset_charset("cr-v", 1, &[33, 126], b'V', 300, None);
     builtin_set_charset_priority(vec![Value::symbol("cr-v")]).unwrap();
     let info = mgr.get("cr-rest").unwrap();
-    let spec = iso2022_spec(info, SymbolMode::Bare).unwrap();
+    let spec = iso2022_spec(&info, SymbolMode::Bare).unwrap();
     let list = info.charset_list.clone();
     let rest = |bytes: &[u8]| {
         emacs_char_codes(
@@ -2008,7 +2008,7 @@ fn iso2022_level4_accepts_a_gl_single_shift_lead() {
     install(&mut mgr, "cr-l4a", false);
     let decode = |name: &str, bytes: &[u8]| {
         let info = mgr.get(name).unwrap();
-        let spec = iso2022_spec(info, SymbolMode::Bare).unwrap();
+        let spec = iso2022_spec(&info, SymbolMode::Bare).unwrap();
         let list = info.charset_list.clone();
         emacs_char_codes(
             &decode_via_iso2022(
@@ -2085,7 +2085,7 @@ fn iso2022_c1_resets_g0_before_the_next_graphic() {
     // runs the ISO-2022 decoder.
     assert!(!mgr.is_ascii_compatible("cr-8", SymbolMode::Bare));
     let info = mgr.get("cr-8").unwrap();
-    let spec = iso2022_spec(info, SymbolMode::Bare).unwrap();
+    let spec = iso2022_spec(&info, SymbolMode::Bare).unwrap();
     let list = info.charset_list.clone();
     let decode = |bytes: &[u8]| {
         emacs_char_codes(
@@ -2426,10 +2426,10 @@ fn release_preloaded_iso2022_drops_only_the_full_support_snapshot() {
     assert!(restricted.safe_charsets.is_some());
     mgr.release_preloaded_iso2022_safe_sets();
     let full =
-        crate::emacs_core::coding::iso2022_spec(mgr.get("cr-iso-full").unwrap(), SymbolMode::Bare)
+        crate::emacs_core::coding::iso2022_spec(&mgr.get("cr-iso-full").unwrap(), SymbolMode::Bare)
             .unwrap();
     let restricted =
-        crate::emacs_core::coding::iso2022_spec(mgr.get("cr-iso-kept").unwrap(), SymbolMode::Bare)
+        crate::emacs_core::coding::iso2022_spec(&mgr.get("cr-iso-kept").unwrap(), SymbolMode::Bare)
             .unwrap();
     assert!(full.safe_charsets.is_none());
     assert!(restricted.safe_charsets.is_some());

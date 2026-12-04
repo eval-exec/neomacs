@@ -9,6 +9,7 @@ use super::*;
 use neovm_eval::host_effect::wake::{
     ControlDestination, ControlNudge, ControlNudgeOutcome, NotificationLatch,
 };
+use neovm_text::encoding::RuntimeCodingSystem;
 use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::value::SymbolMode;
 
@@ -780,11 +781,11 @@ pub(crate) enum ProcessOutputDecoding {
     /// The name is carried because the decode still REPORTS: GNU sets
     /// `Vlast_coding_system_used` from `CODING_ID_NAME (coding->id)` after every
     /// run of process output (src/process.c:6421), `binary` included.
-    Bytes(&'static str),
+    Bytes(RuntimeCodingSystem),
     /// Decode under this coding system, which is fully specified: GNU's
     /// `setup_coding_system` left `CODING_REQUIRE_DETECTION` clear, so the
     /// decoder is chosen and `coding->id` will not move under it.
-    Coding(&'static str),
+    Coding(RuntimeCodingSystem),
     /// `CODING_REQUIRE_DETECTION` (src/coding.h:553): the name here is a
     /// REQUEST, not an answer.
     ///
@@ -801,7 +802,7 @@ pub(crate) enum ProcessOutputDecoding {
     /// of it is [`ProcessOutputDecoding::detected`], which needs the bytes and
     /// the `CodingSystemManager` and answers a [`ResolvedProcessDecoding`],
     /// which is the only thing that has a `decode`.
-    Detect(&'static str),
+    Detect(RuntimeCodingSystem),
 }
 
 impl ProcessOutputDecoding {
@@ -819,7 +820,14 @@ impl ProcessOutputDecoding {
         if coding.is_nil() {
             return Self::for_name(coding_systems, "undecided");
         }
-        Self::for_name(coding_systems, process_coding_symbol_name(coding))
+        Self::for_runtime(
+            coding_systems,
+            RuntimeCodingSystem::from_symbol(
+                coding
+                    .as_bare_symbol_id()
+                    .unwrap_or_else(|| intern("utf-8-unix")),
+            ),
+        )
     }
 
     /// The three states `setup_coding_system` can leave a `struct coding_system`
@@ -833,12 +841,22 @@ impl ProcessOutputDecoding {
         coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
         name: &'static str,
     ) -> Self {
-        if process_coding_name_converts_nothing(name) {
-            Self::Bytes(name)
-        } else if neovm_text::encoding::coding_name_requires_detection(coding_systems, name) {
-            Self::Detect(name)
+        Self::for_runtime(
+            coding_systems,
+            RuntimeCodingSystem::from_symbol(intern(name)),
+        )
+    }
+
+    pub(crate) fn for_runtime(
+        coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
+        coding: RuntimeCodingSystem,
+    ) -> Self {
+        if coding.read_converts_nothing(coding_systems) {
+            Self::Bytes(coding)
+        } else if coding.requires_detection(coding_systems) {
+            Self::Detect(coding)
         } else {
-            Self::Coding(name)
+            Self::Coding(coding)
         }
     }
 
@@ -877,7 +895,7 @@ impl ProcessOutputDecoding {
                 // No selected category leaves the previous setup alone. A
                 // selected category with a nil target changes only its id;
                 // the typed selection preserves that distinction for decoding.
-                let found = neovm_text::encoding::detected_coding_name_with_null_policy(
+                let found = neovm_text::encoding::detected_coding_with_null_policy(
                     coding_systems,
                     requested,
                     bytes,
@@ -893,7 +911,7 @@ impl ProcessOutputDecoding {
                     | neovm_text::encoding::CodingReadSelection::Rebase(name)
                     | neovm_text::encoding::CodingReadSelection::IdentityOnly(name) => name,
                 };
-                if process_coding_name_converts_nothing(name) {
+                if name.read_converts_nothing(coding_systems) {
                     ResolvedProcessDecoding::Bytes(name)
                 } else {
                     ResolvedProcessDecoding::Coding(found)
@@ -926,9 +944,7 @@ impl ProcessOutputDecoding {
         // detection question rather than carrying it: measured under GNU
         // 31.0.90, a subprocess with a unibyte buffer and a nil chain reports
         // `raw-text-dos` for `caf <c3> <a9> CR LF`, not `utf-8-dos`.
-        Self::Coding(resolve_sym(
-            neovm_text::emacs_core::coding::raw_text_coding_system(coding_systems, intern(coding)),
-        ))
+        Self::Coding(coding.raw_text_equivalent(coding_systems))
     }
 
     /// GNU's `setup_process_coding_systems` (src/process.c:8380-8409): turn the
@@ -973,7 +989,7 @@ pub(crate) enum ResolvedProcessDecoding {
     /// `binary` / `no-conversion`: the child's bytes reach the buffer
     /// unchanged.  Reachable from `Detect` too -- GNU answers `Qno_conversion`
     /// for a source with a null byte in it (src/coding.c:6688).
-    Bytes(&'static str),
+    Bytes(RuntimeCodingSystem),
     /// The identity and setup operation left by this read's detection.
     Coding(neovm_text::encoding::CodingReadSelection),
 }
@@ -987,12 +1003,8 @@ impl ResolvedProcessDecoding {
     /// the DECODER `detect_coding` selected.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Bytes(name) => name,
-            Self::Coding(selection) => match selection {
-                neovm_text::encoding::CodingReadSelection::Existing(name)
-                | neovm_text::encoding::CodingReadSelection::Rebase(name)
-                | neovm_text::encoding::CodingReadSelection::IdentityOnly(name) => name,
-            },
+            Self::Bytes(coding) => resolve_sym(coding.symbol()),
+            Self::Coding(selection) => resolve_sym(selection.coding().symbol()),
         }
     }
 
@@ -1130,7 +1142,7 @@ pub(crate) struct ProcessRunCoding {
     /// unibyte-buffer `raw_text_coding_system` downgrade
     /// (`ProcessOutputDecoding::for_process`), the detected character code and
     /// the resolved end-of-line type.
-    pub(super) used: &'static str,
+    pub(super) used: RuntimeCodingSystem,
 }
 
 /// The text one run of process output decoded to, together with
@@ -1148,7 +1160,7 @@ pub(crate) struct ProcessDecodedRun {
 
 impl ProcessDecodedRun {
     /// The coding system the run is reported as having used.
-    pub(crate) fn coding_used(&self) -> &'static str {
+    pub(crate) fn coding_used(&self) -> RuntimeCodingSystem {
         self.coding.used
     }
 }
@@ -9062,7 +9074,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
     /// The write-back itself.
     fn record_process_run_coding(&mut self, id: ProcessId, coding: ProcessRunCoding) {
         let used = coding.used;
-        let used_symbol = Value::symbol(used);
+        let used_symbol = Value::from_sym_id(used.symbol());
         self.set_variable("last-coding-system-used", used_symbol);
 
         // `if (!EQ (p->decode_coding_system, Vlast_coding_system_used))`, :6423.
@@ -9078,11 +9090,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         }
         // "If a coding system for encoding is not yet decided, we set it as the
         // same as coding-system for decoding" (:6431-6433).
-        let inherited =
-            neovm_text::encoding::coding_inherit_unix_eol_type(&self.coding_systems(), used);
-        let coding = neovm_text::encoding::RuntimeCodingSystem::from_symbol(
-            neovm_value::intern::intern(&inherited),
-        );
+        let coding = used.inherit_unix_eol_type(&self.coding_systems());
         // Inheritance was derived from a registered decoder coding above.
         let state = ProcessEncodingState::initialized(
             coding,
@@ -9091,7 +9099,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         )
         .expect("inherited coding is registered");
         if let Some(proc) = self.processes_mut().get_mut(id) {
-            proc.coding_encode = Value::from_sym_id(intern((&inherited).as_ref()));
+            proc.coding_encode = Value::from_sym_id(coding.symbol());
             proc.encoding_state = state;
         }
     }

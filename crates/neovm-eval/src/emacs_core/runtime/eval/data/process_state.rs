@@ -5308,17 +5308,16 @@ impl ProcessEncodingState {
                 vec![Value::symbol(coding.symbol())],
             )
         })?;
-        let info = metadata.info();
         // setup_coding_system derives flags from effective EOL, hooks, and
         // runtime codec type (GNU coding.c:5681-5696, 5719-5870).
         let character_conversion = !matches!(
-            neovm_value::intern::resolve_sym(info.coding_type),
+            neovm_value::intern::resolve_sym(metadata.coding_type()),
             "raw-text" | "undecided"
         );
         let eol_conversion_required = eol_conversion == EolConversion::Enabled
             && matches!(metadata.eol_type(), EolType::Dos | EolType::Mac);
         let eligibility = if character_conversion
-            || info.pre_write_conversion.is_some()
+            || metadata.pre_write_conversion().is_some()
             || eol_conversion_required
         {
             ProcessEncodingEligibility::Required

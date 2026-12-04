@@ -61,7 +61,7 @@ use neovm_text::emacs_core::chartable::{
     char_table_external_slots, make_char_table_from_external_slots,
     make_sub_char_table_from_external_slots, sub_char_table_external_slots,
 };
-use neovm_text::emacs_core::coding::{CodingSystemInfo, CodingSystemManager, EolType};
+use neovm_text::emacs_core::coding::{self as coding, CodingSystemManager};
 use neovm_value::display_vocab::{FontSlant, FontWeight, FontWidth};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::{self, NameId, SymId};
@@ -4574,12 +4574,45 @@ pub(crate) fn dump_mode_registry(encoder: &mut DumpEncoder, mr: &ModeRegistry) -
     }
 }
 
-fn dump_eol_type(e: &EolType) -> DumpEolType {
-    match e {
-        EolType::Unix => DumpEolType::Unix,
-        EolType::Dos => DumpEolType::Dos,
-        EolType::Mac => DumpEolType::Mac,
-        EolType::Undecided => DumpEolType::Undecided,
+fn dump_bootstrap_recipe(recipe: coding::BootstrapCodecRecipe) -> DumpBootstrapCodecRecipe {
+    let bom = |bom| match bom {
+        coding::CodecBom::Without => DumpCodecBom::Without,
+        coding::CodecBom::Declared => DumpCodecBom::Declared,
+        coding::CodecBom::Auto => DumpCodecBom::Auto,
+    };
+    match recipe {
+        coding::BootstrapCodecRecipe::Utf8 { bom: value } => {
+            DumpBootstrapCodecRecipe::Utf8 { bom: bom(value) }
+        }
+        coding::BootstrapCodecRecipe::Utf16 { endian, bom: value } => {
+            DumpBootstrapCodecRecipe::Utf16 {
+                endian: match endian {
+                    coding::CodecEndian::Big => DumpCodecEndian::Big,
+                    coding::CodecEndian::Little => DumpCodecEndian::Little,
+                },
+                bom: bom(value),
+            }
+        }
+        coding::BootstrapCodecRecipe::RawText => DumpBootstrapCodecRecipe::RawText,
+        coding::BootstrapCodecRecipe::RawTextMultibyte => {
+            DumpBootstrapCodecRecipe::RawTextMultibyte
+        }
+        coding::BootstrapCodecRecipe::EmacsMule => DumpBootstrapCodecRecipe::EmacsMule,
+        coding::BootstrapCodecRecipe::SingleByte(value) => {
+            DumpBootstrapCodecRecipe::SingleByte(match value {
+                coding::SingleByteCodec::Iso8859_1 => DumpSingleByteCodec::Iso8859_1,
+                coding::SingleByteCodec::Iso8859_9 => DumpSingleByteCodec::Iso8859_9,
+                coding::SingleByteCodec::Iso8859_15 => DumpSingleByteCodec::Iso8859_15,
+            })
+        }
+        coding::BootstrapCodecRecipe::Ascii => DumpBootstrapCodecRecipe::Ascii,
+        coding::BootstrapCodecRecipe::EncodingRs {
+            encoding,
+            source_charset,
+        } => DumpBootstrapCodecRecipe::EncodingRs {
+            canonical_label: encoding.name().to_owned(),
+            source_charset: source_charset.map(dump_sym_id),
+        },
     }
 }
 
@@ -4587,72 +4620,89 @@ pub(crate) fn dump_coding_system_manager(
     encoder: &mut DumpEncoder,
     csm: &CodingSystemManager,
 ) -> DumpCodingSystemManager {
+    // Snapshot indices are freshly assigned in creation order, independent of
+    // reclaimed/reused registry slots. No runtime slot/generation crosses wire.
+    let snapshot = csm.registry_snapshot();
     DumpCodingSystemManager {
-        systems_syms: csm
-            .dump_ordered_systems()
-            .into_iter()
-            .map(|(k, v)| {
+        attrs: snapshot
+            .attrs
+            .iter()
+            .map(|attrs| DumpCodingAttrs {
+                base_name_sym: dump_sym_id(attrs.base_name),
+                coding_type_sym: dump_sym_id(attrs.coding_type),
+                mnemonic: attrs.mnemonic,
+                ascii_compatible_p: attrs.ascii_compatible_p,
+                charset_list_syms: attrs
+                    .charset_list
+                    .iter()
+                    .copied()
+                    .map(dump_sym_id)
+                    .collect(),
+                post_read_conversion_sym: attrs.post_read_conversion.map(dump_sym_id),
+                pre_write_conversion_sym: attrs.pre_write_conversion.map(dump_sym_id),
+                default_char: attrs.default_char,
+                for_unibyte: attrs.for_unibyte,
+                properties_syms: OrderedDumpEntries::by_key(&attrs.properties, |entry| {
+                    entry.0.to_raw()
+                })
+                .into_iter()
+                .map(|(key, value)| (dump_sym_id(*key), encoder.dump_value(value)))
+                .collect(),
+                int_properties: OrderedDumpEntries::by_key(&attrs.int_properties, |entry| *entry.0)
+                    .into_iter()
+                    .map(|(key, value)| (*key, encoder.dump_value(value)))
+                    .collect(),
+                bootstrap_recipe: attrs.bootstrap_recipe.map(dump_bootstrap_recipe),
+            })
+            .collect(),
+        specs: snapshot
+            .specs
+            .iter()
+            .map(|spec| DumpCodingSpec {
+                attrs: u32::try_from(spec.attrs_index)
+                    .expect("coding snapshot attrs index exceeds wire range"),
+                eol: match spec.eol {
+                    coding::RegisteredEol::Fixed(value) => DumpRegisteredEol::Fixed(match value {
+                        coding::FixedEol::Unix => DumpFixedEol::Unix,
+                        coding::FixedEol::Dos => DumpFixedEol::Dos,
+                        coding::FixedEol::Mac => DumpFixedEol::Mac,
+                    }),
+                    coding::RegisteredEol::Subsidiaries(names) => {
+                        DumpRegisteredEol::Subsidiaries(names.map(dump_sym_id))
+                    }
+                },
+                aliases: match &spec.aliases {
+                    coding::AliasList::Pending(names) => {
+                        DumpAliasList::Pending(names.iter().copied().map(dump_sym_id).collect())
+                    }
+                    // The SAME encoder already handling Lisp-held references is
+                    // decisive: this is an object reference, never a rebuilt list.
+                    coding::AliasList::Materialized(value) => {
+                        DumpAliasList::Materialized(encoder.dump_value(value))
+                    }
+                },
+            })
+            .collect(),
+        bindings: snapshot
+            .bindings
+            .iter()
+            .map(|(name, spec)| {
                 (
-                    dump_sym_id(k),
-                    DumpCodingSystemInfo {
-                        name_sym: Some(dump_sym_id(v.name)),
-                        name: None,
-                        coding_type_sym: Some(dump_sym_id(v.coding_type)),
-                        coding_type: None,
-                        mnemonic: v.mnemonic,
-                        eol_type: dump_eol_type(&v.eol_type),
-                        ascii_compatible_p: v.ascii_compatible_p,
-                        charset_list_syms: v
-                            .charset_list
-                            .iter()
-                            .map(|id| dump_sym_id(*id))
-                            .collect(),
-                        charset_list: Vec::new(),
-                        post_read_conversion_sym: v.post_read_conversion.map(dump_sym_id),
-                        post_read_conversion: None,
-                        pre_write_conversion_sym: v.pre_write_conversion.map(dump_sym_id),
-                        pre_write_conversion: None,
-                        default_char: v.default_char,
-                        for_unibyte: v.for_unibyte,
-                        properties_syms: OrderedDumpEntries::by_key(&v.properties, |entry| {
-                            entry.0.to_raw()
-                        })
-                        .into_iter()
-                        .map(|(k, v)| (dump_sym_id(*k), encoder.dump_value(v)))
-                        .collect(),
-                        properties: Vec::new(),
-                        int_properties: OrderedDumpEntries::by_key(&v.int_properties, |entry| {
-                            *entry.0
-                        })
-                        .into_iter()
-                        .map(|(k, v)| (*k, encoder.dump_value(v)))
-                        .collect(),
-                    },
+                    dump_sym_id(*name),
+                    u32::try_from(*spec).expect("coding snapshot spec index exceeds wire range"),
                 )
             })
             .collect(),
-        systems: Vec::new(),
-        aliases_syms: OrderedDumpEntries::by_key(&csm.aliases, |entry| entry.0.to_raw())
+        definition_order_syms: snapshot
+            .definition_order
             .into_iter()
-            .map(|(k, v)| (dump_sym_id(*k), dump_sym_id(*v)))
+            .map(dump_sym_id)
             .collect(),
-        aliases: Vec::new(),
-        alias_order_syms: OrderedDumpEntries::by_key(&csm.alias_order, |entry| entry.0.to_raw())
-            .into_iter()
-            .map(|(k, v)| {
-                (
-                    dump_sym_id(*k),
-                    v.iter().map(|id| dump_sym_id(*id)).collect(),
-                )
-            })
-            .collect(),
-        alias_order: Vec::new(),
-        priority_syms: csm.priority.iter().map(|id| dump_sym_id(*id)).collect(),
-        priority: Vec::new(),
-        keyboard_coding_sym: Some(dump_sym_id(csm.dump_keyboard_coding_sym())),
-        keyboard_coding: None,
-        terminal_coding_sym: Some(dump_sym_id(csm.dump_terminal_coding_sym())),
-        terminal_coding: None,
+        priority_syms: snapshot.priority.into_iter().map(dump_sym_id).collect(),
+        keyboard_coding_sym: snapshot.keyboard_coding.map(dump_sym_id),
+        terminal_coding_sym: snapshot.terminal_coding.map(dump_sym_id),
+        sjis_coding_sym: snapshot.sjis_coding.map(dump_sym_id),
+        big5_coding_sym: snapshot.big5_coding.map(dump_sym_id),
     }
 }
 
@@ -6924,236 +6974,349 @@ pub(crate) fn load_mode_registry(
     )
 }
 
-fn rebuild_coding_alias_order(
-    systems: &[(SymId, CodingSystemInfo)],
-    aliases: &HashMap<SymId, SymId>,
-) -> HashMap<SymId, Vec<SymId>> {
-    let mut order: HashMap<SymId, Vec<SymId>> =
-        systems.iter().map(|(id, _)| (*id, vec![*id])).collect();
-    let mut alias_pairs: Vec<(SymId, SymId)> = aliases.iter().map(|(k, v)| (*k, *v)).collect();
-    alias_pairs.sort_by(|(left, _), (right, _)| {
-        intern::resolve_sym(*left).cmp(intern::resolve_sym(*right))
+fn check_coding_symbol(id: DumpSymId) -> Result<(), DumpError> {
+    let valid = PDUMP_LOAD_SYM_REMAP.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|map| (id.0 as usize) < map.len())
     });
-    for (alias, target) in alias_pairs {
-        let aliases = order.entry(target).or_insert_with(|| vec![target]);
-        if !aliases.contains(&alias) {
-            aliases.push(alias);
+    if valid {
+        Ok(())
+    } else {
+        Err(DumpError::ImageFormatError(format!(
+            "coding symbol {} is outside dump symbol table",
+            id.0
+        )))
+    }
+}
+
+fn check_coding_value_domains(
+    decoder: &LoadDecoder<'_>,
+    value: &DumpValue,
+) -> Result<(), DumpError> {
+    if let Some(id) = dump_value_heap_ref(value) {
+        if id.index as usize >= decoder.state.objects.len()
+            || id.index as usize >= decoder.state.spans.len()
+        {
+            return Err(DumpError::ImageFormatError(format!(
+                "coding heap reference {} is outside dump object table",
+                id.index
+            )));
         }
     }
-    order
+    match value {
+        DumpValue::Symbol(id) => check_coding_symbol(*id)?,
+        DumpValue::Subr(id) => {
+            let valid = PDUMP_LOAD_NAME_REMAP.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|map| (id.0 as usize) < map.len())
+            });
+            if !valid {
+                return Err(DumpError::ImageFormatError(format!(
+                    "coding subr name {} is outside dump name table",
+                    id.0
+                )));
+            }
+        }
+        DumpValue::Int(value)
+            if *value < Value::MOST_NEGATIVE_FIXNUM || *value > Value::MOST_POSITIVE_FIXNUM =>
+        {
+            return Err(DumpError::ImageFormatError(
+                "coding integer is outside fixnum range".into(),
+            ));
+        }
+        DumpValue::Bignum(text) => {
+            let digits = text.strip_prefix('-').unwrap_or(text);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(DumpError::ImageFormatError(
+                    "coding bignum is not decimal integer text".into(),
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Validate direct coding metadata references before heap preload can resolve
+/// any of them. Nested object payloads still use the common heap loader.
+pub(crate) fn validate_coding_system_manager_dump(
+    decoder: &LoadDecoder<'_>,
+    snapshot: &DumpCodingSystemManager,
+) -> Result<(), DumpError> {
+    super::coding_system_image::validate_coding_system_manager_graph(snapshot)?;
+    for attrs in &snapshot.attrs {
+        for id in [
+            Some(attrs.base_name_sym),
+            Some(attrs.coding_type_sym),
+            attrs.post_read_conversion_sym,
+            attrs.pre_write_conversion_sym,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            check_coding_symbol(id)?;
+        }
+        for id in &attrs.charset_list_syms {
+            check_coding_symbol(*id)?;
+        }
+        for (id, value) in &attrs.properties_syms {
+            check_coding_symbol(*id)?;
+            check_coding_value_domains(decoder, value)?;
+        }
+        for (_, value) in &attrs.int_properties {
+            check_coding_value_domains(decoder, value)?;
+        }
+        if let Some(DumpBootstrapCodecRecipe::EncodingRs {
+            source_charset: Some(id),
+            ..
+        }) = &attrs.bootstrap_recipe
+        {
+            check_coding_symbol(*id)?;
+        }
+    }
+    for spec in &snapshot.specs {
+        if let DumpRegisteredEol::Subsidiaries(ids) = &spec.eol {
+            for id in ids {
+                check_coding_symbol(*id)?;
+            }
+        }
+        match &spec.aliases {
+            DumpAliasList::Pending(ids) => {
+                for id in ids {
+                    check_coding_symbol(*id)?;
+                }
+            }
+            DumpAliasList::Materialized(value) => check_coding_value_domains(decoder, value)?,
+        }
+    }
+    for (id, _) in &snapshot.bindings {
+        check_coding_symbol(*id)?;
+    }
+    for id in snapshot
+        .definition_order_syms
+        .iter()
+        .chain(&snapshot.priority_syms)
+    {
+        check_coding_symbol(*id)?;
+    }
+    for id in [
+        snapshot.keyboard_coding_sym,
+        snapshot.terminal_coding_sym,
+        snapshot.sjis_coding_sym,
+        snapshot.big5_coding_sym,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        check_coding_symbol(id)?;
+    }
+    Ok(())
+}
+
+fn load_bootstrap_recipe(
+    recipe: &DumpBootstrapCodecRecipe,
+) -> Result<coding::BootstrapCodecRecipe, DumpError> {
+    let bom = |bom| match bom {
+        DumpCodecBom::Without => coding::CodecBom::Without,
+        DumpCodecBom::Declared => coding::CodecBom::Declared,
+        DumpCodecBom::Auto => coding::CodecBom::Auto,
+    };
+    Ok(match recipe {
+        DumpBootstrapCodecRecipe::Utf8 { bom: value } => {
+            coding::BootstrapCodecRecipe::Utf8 { bom: bom(*value) }
+        }
+        DumpBootstrapCodecRecipe::Utf16 { endian, bom: value } => {
+            coding::BootstrapCodecRecipe::Utf16 {
+                endian: match endian {
+                    DumpCodecEndian::Big => coding::CodecEndian::Big,
+                    DumpCodecEndian::Little => coding::CodecEndian::Little,
+                },
+                bom: bom(*value),
+            }
+        }
+        DumpBootstrapCodecRecipe::RawText => coding::BootstrapCodecRecipe::RawText,
+        DumpBootstrapCodecRecipe::RawTextMultibyte => {
+            coding::BootstrapCodecRecipe::RawTextMultibyte
+        }
+        DumpBootstrapCodecRecipe::EmacsMule => coding::BootstrapCodecRecipe::EmacsMule,
+        DumpBootstrapCodecRecipe::SingleByte(value) => {
+            coding::BootstrapCodecRecipe::SingleByte(match value {
+                DumpSingleByteCodec::Iso8859_1 => coding::SingleByteCodec::Iso8859_1,
+                DumpSingleByteCodec::Iso8859_9 => coding::SingleByteCodec::Iso8859_9,
+                DumpSingleByteCodec::Iso8859_15 => coding::SingleByteCodec::Iso8859_15,
+            })
+        }
+        DumpBootstrapCodecRecipe::Ascii => coding::BootstrapCodecRecipe::Ascii,
+        DumpBootstrapCodecRecipe::EncodingRs {
+            canonical_label,
+            source_charset,
+        } => {
+            let encoding = encoding_rs::Encoding::for_label(canonical_label.as_bytes())
+                .filter(|encoding| encoding.name() == canonical_label.as_str())
+                .ok_or_else(|| {
+                    DumpError::ImageFormatError(
+                        "coding recipe has invalid canonical encoding label".into(),
+                    )
+                })?;
+            coding::BootstrapCodecRecipe::EncodingRs {
+                encoding,
+                source_charset: source_charset.as_ref().map(load_sym_id),
+            }
+        }
+    })
+}
+
+fn load_coding_value(decoder: &mut LoadDecoder<'_>, value: &DumpValue) -> Result<Value, DumpError> {
+    // Domain checks precede load_value, whose generic interface is infallible.
+    check_coding_value_domains(decoder, value)?;
+    let loaded = decoder.load_value(value);
+    let matches = match value {
+        DumpValue::Float(_) => matches!(loaded.kind(), ValueKind::Float),
+        DumpValue::Str(_) => matches!(loaded.kind(), ValueKind::String),
+        DumpValue::Cons(_) => matches!(loaded.kind(), ValueKind::Cons),
+        DumpValue::Vector(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Vector))
+        }
+        DumpValue::CharTable(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::CharTable))
+        }
+        DumpValue::SubCharTable(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::SubCharTable))
+        }
+        DumpValue::Record(_) => matches!(
+            loaded.kind(),
+            ValueKind::Veclike(VecLikeType::Record | VecLikeType::WindowConfiguration)
+        ),
+        DumpValue::HashTable(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::HashTable))
+        }
+        DumpValue::Obarray(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Obarray))
+        }
+        DumpValue::BoolVector(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::BoolVector))
+        }
+        DumpValue::Lambda(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Lambda))
+        }
+        DumpValue::Macro(_) => matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Macro)),
+        DumpValue::ByteCode(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::ByteCode))
+        }
+        DumpValue::Marker(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Marker))
+        }
+        DumpValue::Overlay(_) => {
+            matches!(loaded.kind(), ValueKind::Veclike(VecLikeType::Overlay))
+        }
+        DumpValue::Nil
+        | DumpValue::True
+        | DumpValue::Int(_)
+        | DumpValue::Symbol(_)
+        | DumpValue::Subr(_)
+        | DumpValue::Buffer(_)
+        | DumpValue::Window(_)
+        | DumpValue::Frame(_)
+        | DumpValue::Timer(_)
+        | DumpValue::Bignum(_)
+        | DumpValue::Unbound => true,
+    };
+    if !matches {
+        return Err(DumpError::ImageFormatError(
+            "coding value tag disagrees with referenced heap object".into(),
+        ));
+    }
+    Ok(loaded)
 }
 
 pub(crate) fn load_coding_system_manager(
     decoder: &mut LoadDecoder,
     dcsm: &DumpCodingSystemManager,
-) -> CodingSystemManager {
-    // Preserve `dcsm.systems_syms` / `dcsm.systems` Vec order so
-    // `CodingSystemManager::from_dump` restores `definition_order` faithfully.
-    let systems: Vec<(SymId, CodingSystemInfo)> = if dcsm.systems_syms.is_empty() {
-        dcsm.systems
-            .iter()
-            .map(|(k, v)| {
-                (
-                    neovm_value::intern::intern(k),
-                    CodingSystemInfo {
-                        name: neovm_value::intern::intern(
-                            v.name
-                                .as_deref()
-                                .expect("legacy coding dump entry missing name"),
-                        ),
-                        coding_type: neovm_value::intern::intern(
-                            v.coding_type
-                                .as_deref()
-                                .expect("legacy coding dump entry missing coding type"),
-                        ),
-                        mnemonic: v.mnemonic,
-                        eol_type: match v.eol_type {
-                            DumpEolType::Unix => EolType::Unix,
-                            DumpEolType::Dos => EolType::Dos,
-                            DumpEolType::Mac => EolType::Mac,
-                            DumpEolType::Undecided => EolType::Undecided,
-                        },
-                        ascii_compatible_p: v.ascii_compatible_p,
-                        charset_list: v
-                            .charset_list
-                            .iter()
-                            .map(|name| neovm_value::intern::intern(name))
-                            .collect(),
-                        post_read_conversion: v
-                            .post_read_conversion
-                            .as_ref()
-                            .map(|name| neovm_value::intern::intern(name)),
-                        pre_write_conversion: v
-                            .pre_write_conversion
-                            .as_ref()
-                            .map(|name| neovm_value::intern::intern(name)),
-                        default_char: v.default_char,
-                        for_unibyte: v.for_unibyte,
-                        properties: v
-                            .properties
-                            .iter()
-                            .map(|(k, v)| (neovm_value::intern::intern(k), decoder.load_value(v)))
-                            .collect(),
-                        int_properties: v
-                            .int_properties
-                            .iter()
-                            .map(|(k, v)| (*k, decoder.load_value(v)))
-                            .collect(),
-                    },
-                )
+) -> Result<CodingSystemManager, DumpError> {
+    validate_coding_system_manager_dump(decoder, dcsm)?;
+    let attrs = dcsm
+        .attrs
+        .iter()
+        .map(|attrs| {
+            Ok(coding::CodingAttrsSnapshot {
+                base_name: load_sym_id(&attrs.base_name_sym),
+                coding_type: load_sym_id(&attrs.coding_type_sym),
+                mnemonic: attrs.mnemonic,
+                ascii_compatible_p: attrs.ascii_compatible_p,
+                charset_list: attrs.charset_list_syms.iter().map(load_sym_id).collect(),
+                post_read_conversion: attrs.post_read_conversion_sym.as_ref().map(load_sym_id),
+                pre_write_conversion: attrs.pre_write_conversion_sym.as_ref().map(load_sym_id),
+                default_char: attrs.default_char,
+                for_unibyte: attrs.for_unibyte,
+                properties: attrs
+                    .properties_syms
+                    .iter()
+                    .map(|(key, value)| Ok((load_sym_id(key), load_coding_value(decoder, value)?)))
+                    .collect::<Result<_, DumpError>>()?,
+                int_properties: attrs
+                    .int_properties
+                    .iter()
+                    .map(|(key, value)| Ok((*key, load_coding_value(decoder, value)?)))
+                    .collect::<Result<_, DumpError>>()?,
+                bootstrap_recipe: attrs
+                    .bootstrap_recipe
+                    .as_ref()
+                    .map(load_bootstrap_recipe)
+                    .transpose()?,
             })
-            .collect()
-    } else {
-        dcsm.systems_syms
-            .iter()
-            .map(|(k, v)| {
-                (
-                    load_sym_id(k),
-                    CodingSystemInfo {
-                        name: v.name_sym.as_ref().map(load_sym_id).unwrap_or_else(|| {
-                            neovm_value::intern::intern(
-                                v.name.as_deref().expect("coding dump entry missing name"),
-                            )
-                        }),
-                        coding_type: v.coding_type_sym.as_ref().map(load_sym_id).unwrap_or_else(
-                            || {
-                                neovm_value::intern::intern(
-                                    v.coding_type
-                                        .as_deref()
-                                        .expect("coding dump entry missing coding type"),
-                                )
-                            },
-                        ),
-                        mnemonic: v.mnemonic,
-                        eol_type: match v.eol_type {
-                            DumpEolType::Unix => EolType::Unix,
-                            DumpEolType::Dos => EolType::Dos,
-                            DumpEolType::Mac => EolType::Mac,
-                            DumpEolType::Undecided => EolType::Undecided,
-                        },
-                        ascii_compatible_p: v.ascii_compatible_p,
-                        charset_list: if v.charset_list_syms.is_empty() {
-                            v.charset_list
-                                .iter()
-                                .map(|name| neovm_value::intern::intern(name))
-                                .collect()
-                        } else {
-                            v.charset_list_syms.iter().map(load_sym_id).collect()
-                        },
-                        post_read_conversion: v
-                            .post_read_conversion_sym
-                            .as_ref()
-                            .map(load_sym_id)
-                            .or_else(|| {
-                                v.post_read_conversion
-                                    .as_ref()
-                                    .map(|name| neovm_value::intern::intern(name))
-                            }),
-                        pre_write_conversion: v
-                            .pre_write_conversion_sym
-                            .as_ref()
-                            .map(load_sym_id)
-                            .or_else(|| {
-                                v.pre_write_conversion
-                                    .as_ref()
-                                    .map(|name| neovm_value::intern::intern(name))
-                            }),
-                        default_char: v.default_char,
-                        for_unibyte: v.for_unibyte,
-                        properties: if v.properties_syms.is_empty() {
-                            v.properties
-                                .iter()
-                                .map(|(k, v)| {
-                                    (neovm_value::intern::intern(k), decoder.load_value(v))
-                                })
-                                .collect()
-                        } else {
-                            v.properties_syms
-                                .iter()
-                                .map(|(k, v)| (load_sym_id(k), decoder.load_value(v)))
-                                .collect()
-                        },
-                        int_properties: v
-                            .int_properties
-                            .iter()
-                            .map(|(k, v)| (*k, decoder.load_value(v)))
-                            .collect(),
-                    },
-                )
+        })
+        .collect::<Result<Vec<_>, DumpError>>()?;
+    let specs = dcsm
+        .specs
+        .iter()
+        .map(|spec| {
+            Ok(coding::CodingSpecSnapshot {
+                attrs_index: spec.attrs as usize,
+                eol: match spec.eol {
+                    DumpRegisteredEol::Fixed(value) => coding::RegisteredEol::Fixed(match value {
+                        DumpFixedEol::Unix => coding::FixedEol::Unix,
+                        DumpFixedEol::Dos => coding::FixedEol::Dos,
+                        DumpFixedEol::Mac => coding::FixedEol::Mac,
+                    }),
+                    DumpRegisteredEol::Subsidiaries(names) => {
+                        coding::RegisteredEol::Subsidiaries(names.map(|name| load_sym_id(&name)))
+                    }
+                },
+                aliases: match &spec.aliases {
+                    DumpAliasList::Pending(names) => {
+                        coding::AliasList::Pending(names.iter().map(load_sym_id).collect())
+                    }
+                    DumpAliasList::Materialized(value) => {
+                        let value = load_coding_value(decoder, value)?;
+                        if !value.is_cons() {
+                            return Err(DumpError::ImageFormatError(
+                                "coding alias list has no cons head".into(),
+                            ));
+                        }
+                        coding::AliasList::Materialized(value)
+                    }
+                },
             })
-            .collect()
-    };
-    let aliases: HashMap<SymId, SymId> = if dcsm.aliases_syms.is_empty() {
-        dcsm.aliases
+        })
+        .collect::<Result<Vec<_>, DumpError>>()?;
+    CodingSystemManager::from_registry_snapshot(coding::RegistrySnapshot {
+        attrs,
+        specs,
+        bindings: dcsm
+            .bindings
             .iter()
-            .map(|(k, v)| {
-                (
-                    neovm_value::intern::intern(k),
-                    neovm_value::intern::intern(v),
-                )
-            })
-            .collect()
-    } else {
-        dcsm.aliases_syms
-            .iter()
-            .map(|(k, v)| (load_sym_id(k), load_sym_id(v)))
-            .collect()
-    };
-    let alias_order: HashMap<SymId, Vec<SymId>> = if dcsm.alias_order_syms.is_empty() {
-        if dcsm.alias_order.is_empty() {
-            rebuild_coding_alias_order(&systems, &aliases)
-        } else {
-            dcsm.alias_order
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        neovm_value::intern::intern(k),
-                        v.iter()
-                            .map(|name| neovm_value::intern::intern(name))
-                            .collect(),
-                    )
-                })
-                .collect()
-        }
-    } else {
-        dcsm.alias_order_syms
-            .iter()
-            .map(|(k, v)| (load_sym_id(k), v.iter().map(load_sym_id).collect()))
-            .collect()
-    };
-    CodingSystemManager::from_dump(
-        systems,
-        aliases,
-        alias_order,
-        if dcsm.priority_syms.is_empty() {
-            dcsm.priority
-                .iter()
-                .map(|name| neovm_value::intern::intern(name))
-                .collect()
-        } else {
-            dcsm.priority_syms.iter().map(load_sym_id).collect()
-        },
-        dcsm.keyboard_coding_sym
-            .as_ref()
-            .map(load_sym_id)
-            .unwrap_or_else(|| {
-                neovm_value::intern::intern(
-                    dcsm.keyboard_coding
-                        .as_deref()
-                        .expect("legacy coding dump missing keyboard coding"),
-                )
-            }),
-        dcsm.terminal_coding_sym
-            .as_ref()
-            .map(load_sym_id)
-            .unwrap_or_else(|| {
-                neovm_value::intern::intern(
-                    dcsm.terminal_coding
-                        .as_deref()
-                        .expect("legacy coding dump missing terminal coding"),
-                )
-            }),
-    )
+            .map(|(name, spec)| (load_sym_id(name), *spec as usize))
+            .collect(),
+        definition_order: dcsm.definition_order_syms.iter().map(load_sym_id).collect(),
+        priority: dcsm.priority_syms.iter().map(load_sym_id).collect(),
+        keyboard_coding: dcsm.keyboard_coding_sym.as_ref().map(load_sym_id),
+        terminal_coding: dcsm.terminal_coding_sym.as_ref().map(load_sym_id),
+        sjis_coding: dcsm.sjis_coding_sym.as_ref().map(load_sym_id),
+        big5_coding: dcsm.big5_coding_sym.as_ref().map(load_sym_id),
+    })
+    .map_err(DumpError::ImageFormatError)
 }
 
 pub(crate) fn load_charset_registry(decoder: &mut LoadDecoder, dcr: &DumpCharsetRegistry) {

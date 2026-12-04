@@ -716,7 +716,7 @@ fn write_output_target_in_state(
                 },
                 |run| run.coding_used(),
             );
-            eval.set_variable("last-coding-system-used", Value::symbol(used));
+            eval.set_variable("last-coding-system-used", Value::from_sym_id(used.symbol()));
             // Both rewrites are IN PLACE on `coding->id`, and `Fcall_process`
             // reads the child's stdout and stderr through that one
             // `struct coding_system` -- when DESTINATION is `t` they are
@@ -730,7 +730,7 @@ fn write_output_target_in_state(
             // faithful case: a first run of pure ASCII leaves `undecided`,
             // which STILL requires detection, so the second run detects on its
             // own bytes exactly as GNU's does.
-            *decoding = ProcessOutputDecoding::for_name(&eval.coding_systems(), used);
+            *decoding = ProcessOutputDecoding::for_runtime(&eval.coding_systems(), used);
             match decoded {
                 Some(run) => insert_process_output_in_state(eval, destination, &run.text),
                 None => Ok(()),

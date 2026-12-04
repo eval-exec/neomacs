@@ -15627,6 +15627,34 @@ fn runtime_cleanup_preserves_symbols_referenced_by_live_values() {
 }
 
 #[test]
+fn runtime_cleanup_preserves_symbols_nested_in_coding_attrs() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        r#"(let ((table (make-hash-table :test 'eq)))
+      (puthash 'registry-surface-hash-key 'registry-surface-hash-value table)
+      (coding-system-put 'utf-8 :registry-surface
+        (vector table (propertize "x" 'registry-surface-string-key
+                                      'registry-surface-string-value)))
+      (coding-system-put 'utf-8 :registry-direct 'registry-surface-direct))"#,
+    )
+    .expect("store symbols reachable only through live coding attributes");
+    let referenced = collect_runtime_referenced_symbol_names(&eval);
+    for name in [
+        "registry-surface-direct",
+        "registry-surface-hash-key",
+        "registry-surface-hash-value",
+        "registry-surface-string-key",
+        "registry-surface-string-value",
+    ] {
+        assert!(
+            symbol_has_runtime_surface_or_reference(&eval, intern(name), &referenced),
+            "coding attrs retain nested runtime symbol {name}"
+        );
+    }
+}
+
+#[test]
 fn bootstrap_macroexpand1_vs_all_pcase() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/cl-preloaded", true);

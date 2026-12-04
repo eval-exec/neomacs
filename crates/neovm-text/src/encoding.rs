@@ -8,9 +8,11 @@
 //! |---|---|---|
 //! | `NEOVM_EMACS_MULE_PREPARED` | off | Prepare emacs-mule encoder candidates once per conversion, honoring charset priority. |
 
-use crate::emacs_core::coding::read_detection::{
-    adjusted_coding_name, runtime_codec_name, runtime_coding_eol,
+use crate::emacs_core::coding::codec_view::{
+    BootstrapCodecRecipe, CodecBom, CodecEndian, RegisteredCodingView, SingleByteCodec,
 };
+
+use crate::emacs_core::coding::read_detection::{adjusted_coding_name, runtime_coding_eol};
 use crate::emacs_core::coding::{EolType, Iso2022Spec};
 use crate::emacs_core::text_host::TextHost;
 use neovm_value::error::LispCondition;
@@ -437,8 +439,14 @@ fn expand_source_eol(
     coding_system: &str,
     eol_conversion: crate::emacs_core::coding::EolConversion,
 ) -> Option<neovm_value::heap_types::LispString> {
+    expand_source_eol_policy(s, coding_name_eol(coding_system).for_encode(eol_conversion))
+}
+
+fn expand_source_eol_policy(
+    s: &neovm_value::heap_types::LispString,
+    eol: crate::emacs_core::coding::ResolvedEol,
+) -> Option<neovm_value::heap_types::LispString> {
     use crate::emacs_core::coding::ResolvedEol;
-    let eol = coding_name_eol(coding_system).for_encode(eol_conversion);
     if matches!(eol, ResolvedEol::Unix) {
         return None;
     }
@@ -521,7 +529,10 @@ pub fn coding_name_requires_detection(
     coding_systems: &crate::emacs_core::coding::CodingSystemManager,
     coding_system: &str,
 ) -> bool {
-    crate::emacs_core::coding::read_detection::requires_detection(coding_systems, coding_system)
+    crate::emacs_core::coding::read_detection::requires_detection(
+        coding_systems,
+        RuntimeCodingSystem::from_symbol(intern(coding_system)),
+    )
 }
 
 /// The reported coding identity selected by GNU's `detect_coding`.
@@ -553,27 +564,31 @@ pub fn detected_coding_name(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodingReadSelection {
     /// Continue the previous decoder; only its ordinary EOL pass may change its name.
-    Existing(&'static str),
+    Existing(RuntimeCodingSystem),
     /// A non-nil detector result ran `setup_coding_system`.
-    Rebase(&'static str),
+    Rebase(RuntimeCodingSystem),
     /// The priority walk changed the id, but nil `found` retained the original decoder.
-    IdentityOnly(&'static str),
+    IdentityOnly(RuntimeCodingSystem),
 }
 
 impl CodingReadSelection {
-    fn name(self) -> &'static str {
+    #[doc(hidden)]
+    pub fn coding(self) -> RuntimeCodingSystem {
         match self {
-            Self::Existing(name) | Self::Rebase(name) | Self::IdentityOnly(name) => name,
+            Self::Existing(coding) | Self::Rebase(coding) | Self::IdentityOnly(coding) => coding,
         }
+    }
+    fn name(self) -> &'static str {
+        resolve_sym(self.coding().symbol())
     }
 }
 
 /// Detect before a subprocess decoder runs, using the dynamic NUL flag read by
 /// its evaluator. Definition-time coding attributes still override this flag.
 #[doc(hidden)]
-pub fn detected_coding_name_with_null_policy(
+pub fn detected_coding_with_null_policy(
     coding_systems: &crate::emacs_core::coding::CodingSystemManager,
-    coding_system: &str,
+    coding_system: RuntimeCodingSystem,
     bytes: &[u8],
     block: crate::emacs_core::coding::SourceBlock,
     mode: neovm_value::tagged::SymbolMode,
@@ -582,6 +597,25 @@ pub fn detected_coding_name_with_null_policy(
     crate::emacs_core::coding::read_detection::select(
         coding_systems,
         coding_system,
+        bytes,
+        block,
+        mode,
+        global,
+    )
+}
+
+#[doc(hidden)]
+pub fn detected_coding_name_with_null_policy(
+    systems: &crate::emacs_core::coding::CodingSystemManager,
+    name: &str,
+    bytes: &[u8],
+    block: crate::emacs_core::coding::SourceBlock,
+    mode: neovm_value::tagged::SymbolMode,
+    global: bool,
+) -> Option<CodingReadSelection> {
+    detected_coding_with_null_policy(
+        systems,
+        RuntimeCodingSystem::from_symbol(intern(name)),
         bytes,
         block,
         mode,
@@ -612,7 +646,7 @@ pub struct DecodedProcessRun {
     pub(crate) text: neovm_value::heap_types::LispString,
     /// GNU `CODING_ID_NAME (coding->id)` once both rewrites have had their
     /// turn: the detected base carrying the resolved end-of-line type.
-    pub(crate) used: &'static str,
+    pub(crate) used: RuntimeCodingSystem,
     /// GNU `coding->carryover` (src/coding.c:7466-7474): the trailing bytes
     /// the DECODER could not consume, which
     /// `read_process_output_set_last_coding_system` copies onto the process
@@ -634,18 +668,15 @@ pub struct DecodedProcessRun {
 /// output was just decoded with (src/process.c:6442-6444).
 #[doc(hidden)]
 pub fn coding_inherit_unix_eol_type(
-    coding_systems: &crate::emacs_core::coding::CodingSystemManager,
-    coding_system: &str,
+    systems: &crate::emacs_core::coding::CodingSystemManager,
+    name: &str,
 ) -> String {
-    if !matches!(
-        runtime_coding_eol(coding_systems, coding_system),
-        EolType::Undecided
-    ) {
-        return coding_system.to_owned();
-    }
-    coding_systems
-        .canonical_name_for_detected_eol(coding_system, "-unix")
-        .unwrap_or_else(|| coding_system.to_owned())
+    resolve_sym(
+        RuntimeCodingSystem::from_symbol(intern(name))
+            .inherit_unix_eol_type(systems)
+            .symbol(),
+    )
+    .to_owned()
 }
 
 /// The decode-side mirror of `expand_source_eol`, keyed on the RESOLVED EOL type
@@ -1807,21 +1838,22 @@ fn copy_lisp_string_value(value: Value) -> Result<Value, neovm_value::error::Flo
 fn context_coding_name<H: TextHost>(
     ctx: &H,
     coding_arg: Value,
-) -> Result<String, neovm_value::error::Flow> {
-    let name = if coding_arg.is_nil() {
-        "no-conversion".to_owned()
-    } else if let Some(id) = coding_arg.as_symbol_id(ctx.symbol_mode()) {
-        resolve_sym(id).to_owned()
+) -> Result<RuntimeCodingSystem, neovm_value::error::Flow> {
+    let symbol = if coding_arg.is_nil() {
+        intern("no-conversion")
     } else {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("symbolp"), coding_arg],
-        ));
+        coding_arg.as_symbol_id(ctx.symbol_mode()).ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("symbolp"), coding_arg],
+            )
+        })?
     };
-    validate_coding_system(&name, coding_arg, |candidate| {
-        ctx.coding_systems().is_known_or_derived(candidate)
-    })?;
-    Ok(name)
+    let coding = RuntimeCodingSystem::from_symbol(symbol);
+    if ctx.coding_systems().registered_coding(coding).is_none() {
+        return Err(signal(LispCondition::CodingSystemError, vec![coding_arg]));
+    }
+    Ok(coding)
 }
 
 /// The coding-system name to store in `last-coding-system-used`.
@@ -2060,7 +2092,7 @@ impl CodingDirection {
 fn transformed_region_string_in_context<H: TextHost>(
     ctx: &mut H,
     source: neovm_value::heap_types::LispString,
-    coding: &str,
+    coding: RuntimeCodingSystem,
     direction: CodingDirection,
     target_multibyte: bool,
 ) -> Result<(Value, Option<i64>), neovm_value::error::Flow> {
@@ -2081,7 +2113,7 @@ fn transformed_region_string_in_context<H: TextHost>(
         ctx,
         vec![
             Value::heap_string(source),
-            coding_symbol_value(coding),
+            Value::from_sym_id(coding.symbol()),
             Value::NIL,
             Value::NIL,
         ],
@@ -2150,52 +2182,30 @@ fn coding_string_destination(
 /// charset lookup.
 fn general_charset_coding_list<H: TextHost>(
     ctx: &H,
-    coding: &str,
+    coding: RuntimeCodingSystem,
     for_encode: bool,
 ) -> Option<Vec<SymId>> {
-    let family = coding_system_family(coding);
-    if matches!(
-        family,
-        "utf-8"
-            | "utf-8-emacs"
-            | "undecided"
-            | "prefer-utf-8"
-            | "latin-1"
-            | "iso-8859-1"
-            | "iso-latin-1"
-            | "iso-latin-5"
-            | "iso-latin-9"
-            | "chinese-iso-8bit"
-    ) {
-        return None;
-    }
-    // Big5: the existing `encoding_rs` decoder already matches GNU, but its
-    // encoder substitutes HTML entity references for unencodable characters;
-    // route only *encode* through the charset codec, which substitutes a space.
-    if matches!(family, "chinese-big5" | "chinese-big5-hkscs") && !for_encode {
-        return None;
-    }
-    // The ASCII coding systems substitute `?` for unencodable characters on
-    // *encode* (GNU), so keep the existing encoder; on *decode* they emit
-    // eight-bit raw characters, which the general charset decoder produces.
-    if for_encode && matches!(family, "ascii" | "us-ascii") {
-        return None;
-    }
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    let info = view.attrs();
     if !matches!(resolve_sym(info.coding_type), "charset" | "big5") || info.charset_list.is_empty()
     {
         return None;
     }
-    // GNU's Big5 encoder emits only base `big5` code points (HKSCS-only code
-    // points are recognized on decode but not produced on encode), so encode
-    // every Big5 coding through `(ascii big5)` regardless of whether its charset
-    // list names `big5-hkscs`. (neomacs types chinese-big5-hkscs as `charset`,
-    // not `big5`, so gate on the family rather than the coding type.)
-    if matches!(family, "chinese-big5" | "chinese-big5-hkscs") {
-        return Some(vec![
-            neovm_value::intern::intern("ascii"),
-            neovm_value::intern::intern("big5"),
-        ]);
+    if !for_encode
+        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
+    {
+        return None;
+    }
+    if for_encode && info.charset_list.as_slice() == [intern("ascii")] {
+        return None;
+    }
+    if for_encode
+        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
+    {
+        return Some(vec![intern("ascii"), intern("big5")]);
+    }
+    if matches!(native_fallback(view), NativeFallback::SingleByte(_)) {
+        return None;
     }
     Some(info.charset_list.clone())
 }
@@ -3101,41 +3111,6 @@ fn decode_via_big5(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
 /// `None` means the fall-through really is a decoder in which every byte is a
 /// character, or a source in which every byte is ASCII -- either way one that
 /// cannot stop short, so the caller may say `SourceConsumed::all` and mean it.
-fn decode_fallthrough_source(
-    bytes: &[u8],
-    coding: &str,
-    eol: DosEolLookahead,
-) -> Option<DecodedSource> {
-    // A pure-ASCII source under an ASCII-compatible coding takes
-    // `builtin_decode_coding_string_with_known`'s NOCOPY path, which may hand
-    // back the caller's own string object; nothing here may pre-empt that, and
-    // nothing needs to, because pure ASCII cannot stop short.
-    if coding_string_trivial_ascii_nocopy(bytes, coding, false) {
-        return None;
-    }
-    if let Some((endian, bom)) = utf16_coding_variant(coding) {
-        return Some(decode_via_utf16(bytes, endian, bom, eol));
-    }
-    match coding_system_family(coding) {
-        "chinese-big5" | "chinese-big5-hkscs" => Some(decode_via_big5(bytes, eol)),
-        "utf-8" | "utf-8-emacs" => {
-            let mut src = bytes;
-            let signature = if coding_system_consumes_utf8_signature(coding)
-                && src.starts_with(&[0xEF, 0xBB, 0xBF])
-            {
-                src = &src[3..];
-                3
-            } else {
-                0
-            };
-            let mut decoded = decode_via_utf8(src, eol);
-            decoded.consumed = SourceConsumed(signature + decoded.consumed.bytes());
-            Some(decoded)
-        }
-        _ => None,
-    }
-}
-
 /// Build a decoded multibyte Lisp string from Emacs internal `bytes`, attaching
 /// the `(charset NAME)` text-property `runs` GNU's `decode_coding_*` produce.
 fn decoded_string_with_charset_runs(bytes: Vec<u8>, runs: Vec<StringTextPropertyRun>) -> Value {
@@ -3274,13 +3249,14 @@ fn decode_via_charset_list(
 /// machine (iso-2022-jp/cn/kr, 7-bit, escape designations) is not handled here.
 fn euc_iso2022_spec<H: TextHost>(
     ctx: &H,
-    coding: &str,
+    coding: RuntimeCodingSystem,
 ) -> Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)> {
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    let info = view.attrs();
     if resolve_sym(info.coding_type) != "iso-2022" {
         return None;
     }
-    let spec = crate::emacs_core::coding::iso2022_spec(info, ctx.symbol_mode())?;
+    let spec = crate::emacs_core::coding::iso2022_spec_attrs(info, ctx.symbol_mode())?;
     use crate::emacs_core::coding::IsoFlag;
     if spec.flags.contains(IsoFlag::SevenBits) || spec.flags.contains(IsoFlag::Designation) {
         return None;
@@ -3492,8 +3468,9 @@ fn sjis_to_jis(s1: u8, s2: u8) -> u32 {
 
 /// Charset list of a Shift-JIS coding system (`(ascii katakana-jisx0201
 /// japanese-jisx0208 …)`), or `None` if `coding` is not a shift-jis type.
-fn sjis_charsets<H: TextHost>(ctx: &H, coding: &str) -> Option<Vec<SymId>> {
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
+fn sjis_charsets<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> Option<Vec<SymId>> {
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    let info = view.attrs();
     if resolve_sym(info.coding_type) != "shift-jis" || info.charset_list.len() < 3 {
         return None;
     }
@@ -3590,14 +3567,6 @@ fn decode_via_sjis(bytes: &[u8], charsets: &[SymId], eol: DosEolLookahead) -> De
 }
 
 /// Returns `Some(imap)` if `coding` is utf-7 (`imap=false`) or utf-7-imap.
-fn utf7_variant(coding: &str) -> Option<bool> {
-    match coding_system_base(coding) {
-        "utf-7" => Some(false),
-        "utf-7-imap" => Some(true),
-        _ => None,
-    }
-}
-
 /// Whether a byte is in UTF-7's directly-encoded set (passed through literally).
 fn utf7_direct(c: u8, imap: bool) -> bool {
     matches!(c, b'\t' | b'\n' | b'\r')
@@ -3722,12 +3691,18 @@ fn decode_via_utf7(bytes: &[u8], imap: bool) -> Vec<u8> {
 }
 
 /// Charset list of the chinese-hz (HZ-GB-2312) coding system, or `None`.
-fn chinese_hz_charset<H: TextHost>(ctx: &H, coding: &str) -> Option<SymId> {
-    if coding_system_base(coding) != "chinese-hz" {
+fn chinese_hz_charset<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> Option<SymId> {
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    let info = view.attrs();
+    if info.coding_type != intern("utf-8") {
         return None;
     }
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
-    // charset-list = (ascii chinese-gb2312)
+    let hooks = [info.pre_write_conversion, info.post_read_conversion];
+    if hooks[0] != Some(intern("pre-write-encode-hz"))
+        && hooks[1] != Some(intern("post-read-decode-hz"))
+    {
+        return None;
+    }
     info.charset_list.get(1).copied()
 }
 
@@ -3871,10 +3846,10 @@ fn coding_source_codepoints(s: &neovm_value::heap_types::LispString) -> CodingSo
 
 /// Whether `coding` is the emacs-mule coding system (Emacs's old internal
 /// multibyte representation as a coding system).
-fn is_emacs_mule<H: TextHost>(ctx: &H, coding: &str) -> bool {
+fn is_emacs_mule<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> bool {
     ctx.coding_systems()
-        .get(coding_system_base(coding))
-        .is_some_and(|info| resolve_sym(info.coding_type) == "emacs-mule")
+        .registered_coding(coding)
+        .is_some_and(|view| view.coding_type() == intern("emacs-mule"))
 }
 
 /// Return the `:pre-write-conversion` (when `encode`) or `:post-read-conversion`
@@ -3896,21 +3871,16 @@ fn is_emacs_mule<H: TextHost>(ctx: &H, coding: &str) -> bool {
 /// it on the otherwise-generic branch.
 fn coding_conversion_hook<H: TextHost>(
     ctx: &H,
-    coding: &str,
+    coding: RuntimeCodingSystem,
     encode: bool,
-) -> Option<(SymId, String)> {
-    let canonical = ctx
-        .coding_systems()
-        .resolve(coding)
-        .map(resolve_sym)
-        .unwrap_or(coding);
-    let info = ctx.coding_systems().get(coding_system_base(canonical))?;
+) -> Option<(SymId, SymId)> {
+    let view = ctx.coding_systems().registered_coding(coding)?;
     let hook = if encode {
-        info.pre_write_conversion
+        view.pre_write_conversion()
     } else {
-        info.post_read_conversion
+        view.post_read_conversion()
     }?;
-    Some((hook, resolve_sym(info.coding_type).to_string()))
+    Some((hook, view.coding_type()))
 }
 
 /// True only when Neomacs's native Rust codec already subsumes the exact
@@ -3926,32 +3896,27 @@ fn coding_conversion_hook<H: TextHost>(
 /// `euc-jp`, `shift_jis`, `iso-2022`, `ccl`, etc.) are NOT subsumed and execute
 /// in Lisp.
 fn codec_subsumes_conversion_hook(codecs: &ResolvedCodecs, hook: SymId, encode: bool) -> bool {
-    let name = resolve_sym(hook);
     if codecs.utf7.is_some() {
         return if encode {
-            matches!(
-                name,
-                "utf-7-pre-write-conversion" | "utf-7-imap-pre-write-conversion"
-            )
+            hook == intern("utf-7-pre-write-conversion")
+                || hook == intern("utf-7-imap-pre-write-conversion")
         } else {
-            matches!(
-                name,
-                "utf-7-post-read-conversion" | "utf-7-imap-post-read-conversion"
-            )
+            hook == intern("utf-7-post-read-conversion")
+                || hook == intern("utf-7-imap-post-read-conversion")
         };
     }
     if codecs.hz.is_some() {
         return if encode {
-            name == "pre-write-encode-hz"
+            hook == intern("pre-write-encode-hz")
         } else {
-            name == "post-read-decode-hz"
+            hook == intern("post-read-decode-hz")
         };
     }
     if codecs.full_iso.is_some() || codecs.euc.is_some() {
         return if encode {
-            name == "in-is13194-pre-write-conversion"
+            hook == intern("in-is13194-pre-write-conversion")
         } else {
-            name == "in-is13194-post-read-conversion"
+            hook == intern("in-is13194-post-read-conversion")
         };
     }
     false
@@ -3964,22 +3929,15 @@ fn codec_subsumes_conversion_hook(codecs: &ResolvedCodecs, hook: SymId, encode: 
 /// encode/decode_coding_object, so the pre/post-conversion hooks do not run.
 fn coding_ascii_identity_fast_path<H: TextHost>(
     ctx: &H,
-    coding: &str,
+    coding: RuntimeCodingSystem,
     args: &[Value],
     encode: bool,
     eol_conversion: crate::emacs_core::coding::EolConversion,
 ) -> bool {
-    if !ctx
-        .coding_systems()
-        .is_ascii_compatible(coding, ctx.symbol_mode())
-    {
+    let Some(view) = ctx.coding_systems().registered_coding(coding) else {
         return false;
-    }
-    if ctx
-        .coding_systems()
-        .get(coding_system_base(coding))
-        .is_none()
-    {
+    };
+    if !view.ascii_compatible_p() {
         return false;
     }
     let Some(string) = args[0].as_lisp_string() else {
@@ -4217,275 +4175,7 @@ fn quote_value(value: Value) -> Value {
 /// implemented by an elisp `:pre-write-conversion` / `:post-read-conversion`
 /// hook (e.g. `vietnamese-viqr`).  Mirrors GNU: encoding runs the pre-write
 /// hook first and then encodes the transformed text with the base
-/// `:coding-type`; decoding decodes with the base `:coding-type` first and then
-/// runs the post-read hook on the decoded text.
-#[derive(Clone, Copy)]
-enum HookCodec<'a> {
-    Base(&'a str),
-    Utf8Signature,
-    RetainedUndecided,
-}
-
-fn run_coding_with_conversion_hook<H: TextHost>(
-    ctx: &mut H,
-    args: &[Value],
-    codec: HookCodec<'_>,
-    hook: SymId,
-    encode: bool,
-    eol: EolType,
-    dst_multibyte: bool,
-    translation: &crate::emacs_core::coding::ResolvedTranslationTables,
-    run: &mut CodingRun<'_>,
-) -> Result<
-    (
-        Value,
-        Option<crate::emacs_core::coding::DecodeEolResolution>,
-    ),
-    neovm_value::error::Flow,
-> {
-    // The base `:coding-type` symbol names the codec to apply to the text the
-    // hook produces / consumes.  GNU's mnemonic codings are utf-8 based; map
-    // any other base type by name and fall back to utf-8 (the universal
-    // multibyte codec) when the type is not itself a usable coding-system name.
-    let base_type = match codec {
-        HookCodec::Base(name) => name,
-        HookCodec::Utf8Signature => "utf-8-with-signature",
-        HookCodec::RetainedUndecided => "raw-text",
-    };
-    let base_coding = if known_coding_system(base_type) {
-        base_type
-    } else {
-        "utf-8"
-    };
-    // The EOL leg belongs to the coding system, not to the hook: GNU runs
-    // `pre-write-conversion` and then encodes the RESULT through
-    // `encode_coding_object`, whose `consume_chars` (src/coding.c:7607) still
-    // expands the newline.  So `vietnamese-viqr-dos` gets CRLF even though its
-    // conversion is an elisp hook.  Carry the leg onto the base codec name, or
-    // it is dropped here exactly the way it used to be dropped in the codec
-    // chain below.
-    let base_coding = &apply_explicit_eol_suffix(base_coding, eol);
-    if encode {
-        let transformed =
-            run_pre_write_conversion(ctx, hook, args[0], PreWriteFailurePolicy::Propagate)?;
-        let transformed_str = ctx.lisp_string(transformed).ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("stringp"), transformed],
-            )
-        })?;
-        let bytes = if !translation.is_empty() {
-            let translated = translation.translate_for_encode(
-                transformed_str,
-                eol.for_encode(ctx.eol_conversion()),
-                ctx.symbol_mode(),
-            );
-            encode_lisp_string(
-                &translated,
-                base_coding,
-                crate::emacs_core::coding::EolConversion::Inhibited,
-            )
-        } else {
-            encode_lisp_string(transformed_str, base_coding, ctx.eol_conversion())
-        };
-        Ok((
-            Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(bytes)),
-            None,
-        ))
-    } else {
-        // GNU's order is decoder, then `produce_chars` (translation table),
-        // then `decode_eol` (src/coding.c:7481), then `:post-read-conversion`
-        // (:8180-8194) -- and the middle EOL step is what names the coding
-        // system the conversion reports.
-        let body = coding_name_with_eol_spent(base_coding).into_owned();
-        // GNU decodes through the SAME `struct coding_system` the hook then
-        // runs off, so `coding->consumed` is already on it when
-        // `decode_coding_object` reaches the hook (src/coding.c:8180).  Here
-        // the base decode reaches a door that answers a Lisp string, so the
-        // count is taken from the same decoder separately -- and only for a
-        // source that may still be continued, which is a subprocess read.
-        let source_lisp_str = args[0].as_lisp_string().ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("stringp"), args[0]],
-            )
-        })?;
-        let source_bytes = lisp_string_coding_source_bytes(source_lisp_str);
-        let dos_eol = if matches!(coding_name_eol(&body), EolType::Dos)
-            && ctx.eol_conversion() == crate::emacs_core::coding::EolConversion::Enabled
-        {
-            DosEolLookahead::Required
-        } else {
-            DosEolLookahead::NotRequired
-        };
-        if matches!(
-            codec,
-            HookCodec::Utf8Signature | HookCodec::RetainedUndecided
-        ) {
-            let mut scratch = CodingDecoderState::default();
-            let native_eol = if eol == EolType::Dos
-                && ctx.eol_conversion() == crate::emacs_core::coding::EolConversion::Enabled
-            {
-                DosEolLookahead::Required
-            } else {
-                DosEolLookahead::NotRequired
-            };
-            let decoded = if lisp_string_has_literal_multibyte_chars(source_lisp_str) {
-                let segments = split_multibyte_decode_segments(source_lisp_str);
-                run.record(SourceConsumed::all(source_lisp_str.as_bytes()));
-                let mut combined = Vec::with_capacity(source_lisp_str.sbytes());
-                let sig_state = &mut run.decoder_state(&mut scratch).utf8_signature;
-                for seg in &segments {
-                    match seg {
-                        MultibyteDecodeSegment::RawBytes(raw) => match codec {
-                            HookCodec::Utf8Signature => {
-                                let mut seg_decoded =
-                                    decode_utf8_signature_source(raw, sig_state, native_eol);
-                                let tail = &raw[seg_decoded.consumed.bytes()..];
-                                if !tail.is_empty() {
-                                    flush_last_block_into(&mut seg_decoded.bytes, tail);
-                                }
-                                *sig_state = Utf8SignatureState::Started;
-                                combined.extend_from_slice(&seg_decoded.bytes);
-                            }
-                            HookCodec::RetainedUndecided => {
-                                combined.extend_from_slice(&decode_raw_text_multibyte(raw));
-                            }
-                            HookCodec::Base(_) => {
-                                unreachable!("the native hook codec was selected above")
-                            }
-                        },
-                        MultibyteDecodeSegment::LiteralMultibyte(lit) => {
-                            *sig_state = Utf8SignatureState::Started;
-                            combined.extend_from_slice(lit);
-                        }
-                    }
-                }
-                if !translation.is_empty() && matches!(codec, HookCodec::Utf8Signature) {
-                    combined = translation.translate_for_decode(&combined, ctx.symbol_mode());
-                }
-                decoded_string_with_charset_runs(combined, Vec::new())
-            } else {
-                let mut decoded = match codec {
-                    HookCodec::Utf8Signature => decode_utf8_signature_source(
-                        &source_bytes,
-                        &mut run.decoder_state(&mut scratch).utf8_signature,
-                        native_eol,
-                    ),
-                    HookCodec::RetainedUndecided => {
-                        decode_raw_text_source(&source_bytes, native_eol)
-                    }
-                    HookCodec::Base(_) => unreachable!("the native hook codec was selected above"),
-                };
-                run.record(decoded.consumed);
-                if !translation.is_empty() && matches!(codec, HookCodec::Utf8Signature) {
-                    decoded.bytes =
-                        translation.translate_for_decode(&decoded.bytes, ctx.symbol_mode());
-                }
-                if run.flushes_last_block() {
-                    flush_last_block_into(
-                        &mut decoded.bytes,
-                        &source_bytes[decoded.consumed.bytes()..],
-                    );
-                }
-                decoded_string_with_charset_runs(decoded.bytes, decoded.runs)
-            };
-            let text = ctx.lisp_string(decoded).expect("decoder returned text");
-            let resolution = eol.resolve_for_decode(text.as_bytes(), ctx.eol_conversion());
-            let converted = match resolution.eol() {
-                crate::emacs_core::coding::ResolvedEol::Unix => decoded,
-                converting => {
-                    Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
-                        decode_eol_bytes(text.as_bytes(), converting),
-                    ))
-                }
-            };
-            let (converted, produced_chars) =
-                run_post_read_conversion(ctx, hook, converted, dst_multibyte)?;
-            run.record_produced_chars(produced_chars);
-            return Ok((converted, Some(resolution)));
-        }
-        let mut decoded = if lisp_string_has_literal_multibyte_chars(source_lisp_str) {
-            let body_codecs =
-                ResolvedCodecs::resolve(ctx, &body, false, EffectiveDecoder::Configured);
-            let empty_translation = crate::emacs_core::coding::ResolvedTranslationTables::empty();
-            let (decoded_core, _) = decode_multibyte_literal_source_core(
-                ctx,
-                source_lisp_str,
-                body.clone(),
-                body.clone(),
-                EffectiveDecoder::Configured,
-                &body_codecs,
-                &empty_translation,
-                true,
-                run,
-            )?;
-            decoded_core.into_value()
-        } else {
-            let consumed = match decode_fallthrough_source(&source_bytes, &body, dos_eol) {
-                Some(decoded) => decoded.consumed,
-                None => SourceConsumed::all(&source_bytes),
-            };
-            run.record(consumed);
-            // A source that may still be continued is decoded only as far as the
-            // base decoder got: the rest is `coding->carryover` and belongs to the
-            // next read, and decoding it here would put it in the text AND in the
-            // carryover.  A `CODING_MODE_LAST_BLOCK` source keeps every byte,
-            // because its tail is flushed as characters rather than held back.
-            let source_arg = if run.flushes_last_block() || consumed.bytes() == source_bytes.len() {
-                args[0]
-            } else {
-                Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
-                    source_bytes[..consumed.bytes()].to_vec(),
-                ))
-            };
-            builtin_decode_coding_string_with_known(
-                vec![source_arg, coding_symbol_value(&body)],
-                |_| true,
-                ctx.eol_conversion(),
-                neovm_value::tagged::SymbolMode::Bare,
-            )?
-        };
-        if !translation.is_empty() {
-            let decoded_str = ctx.lisp_string(decoded).ok_or_else(|| {
-                signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("stringp"), decoded],
-                )
-            })?;
-            let translated =
-                translation.translate_for_decode(decoded_str.as_bytes(), ctx.symbol_mode());
-            decoded = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
-                translated,
-            ));
-        }
-        let decoded_str = ctx.lisp_string(decoded).ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("stringp"), decoded],
-            )
-        })?;
-        let resolution = eol.resolve_for_decode(decoded_str.as_bytes(), ctx.eol_conversion());
-        let converted = match resolution.eol() {
-            crate::emacs_core::coding::ResolvedEol::Unix => decoded,
-            converting => {
-                let bytes = decode_eol_bytes(decoded_str.as_bytes(), converting);
-                let multibyte = decoded_str.is_multibyte();
-                Value::heap_string(if multibyte {
-                    neovm_value::heap_types::LispString::from_emacs_bytes(bytes)
-                } else {
-                    neovm_value::heap_types::LispString::from_unibyte(bytes)
-                })
-            }
-        };
-        let (converted, produced_chars) =
-            run_post_read_conversion(ctx, hook, converted, dst_multibyte)?;
-        run.record_produced_chars(produced_chars);
-        Ok((converted, Some(resolution)))
-    }
-}
-
-/// Standard UTF-8 encoding of a Lisp string (GNU `CHAR_STRING` per character):
+/// `:coding-type`; decoding decodes with the base `:coding-type` first and then/// Standard UTF-8 encoding of a Lisp string (GNU `CHAR_STRING` per character):
 /// eight-bit characters become their single raw byte, everything else its
 /// plain UTF-8 bytes. This is what raw-text/no-conversion and the UTF-8 codec
 /// emit for the character payload.
@@ -4738,13 +4428,14 @@ fn decode_via_emacs_mule(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
 /// The fixed-designation 8-bit EUC profile is handled by `euc_iso2022_spec`.
 fn full_iso2022_spec<H: TextHost>(
     ctx: &H,
-    coding: &str,
+    coding: RuntimeCodingSystem,
 ) -> Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)> {
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
+    let view = ctx.coding_systems().registered_coding(coding)?;
+    let info = view.attrs();
     if resolve_sym(info.coding_type) != "iso-2022" {
         return None;
     }
-    let spec = crate::emacs_core::coding::iso2022_spec(info, ctx.symbol_mode())?;
+    let spec = crate::emacs_core::coding::iso2022_spec_attrs(info, ctx.symbol_mode())?;
     use crate::emacs_core::coding::IsoFlag;
     if !(spec.flags.contains(IsoFlag::SevenBits) || spec.flags.contains(IsoFlag::Designation)) {
         return None;
@@ -4752,20 +4443,39 @@ fn full_iso2022_spec<H: TextHost>(
     Some((spec, info.charset_list.clone()))
 }
 
-fn runtime_ccl_spec<H: TextHost>(
-    ctx: &H,
+#[cfg(any(test, feature = "test-support"))]
+fn ccl_encoding_input(source: &neovm_value::heap_types::LispString, coding: &str) -> Vec<i64> {
+    ccl_encoding_input_eol(source, coding_name_eol(coding))
+}
+#[cfg(any(test, feature = "test-support"))]
+fn decode_ccl_eol(codes: Vec<i64>, coding: &str) -> Vec<i64> {
+    decode_ccl_eol_policy(codes, coding_name_eol(coding))
+}
+#[cfg(any(test, feature = "test-support"))]
+fn encode_via_ccl(
+    source: &neovm_value::heap_types::LispString,
+    spec: crate::emacs_core::coding::CclCodingSpec,
     coding: &str,
-) -> Option<crate::emacs_core::coding::CclCodingSpec> {
-    let info = ctx.coding_systems().get(coding_system_base(coding))?;
-    (resolve_sym(info.coding_type) == "ccl")
-        .then(|| crate::emacs_core::coding::ccl_coding_spec(info))?
+    boundary: EncodingBoundary,
+    mode: neovm_value::tagged::SymbolMode,
+) -> Result<Vec<u8>, neovm_value::error::Flow> {
+    encode_via_ccl_eol(source, spec, coding_name_eol(coding), boundary, mode)
+}
+#[cfg(any(test, feature = "test-support"))]
+fn decode_via_ccl(
+    source: &[u8],
+    spec: crate::emacs_core::coding::CclCodingSpec,
+    coding: &str,
+    mode: neovm_value::tagged::SymbolMode,
+) -> Result<Vec<u8>, neovm_value::error::Flow> {
+    decode_via_ccl_eol(source, spec, coding_name_eol(coding), mode)
 }
 
-fn ccl_encoding_input(source: &neovm_value::heap_types::LispString, coding: &str) -> Vec<i64> {
+fn ccl_encoding_input_eol(source: &neovm_value::heap_types::LispString, eol: EolType) -> Vec<i64> {
     let mut input = Vec::with_capacity(source.schars());
     for code in coding_source_codepoints(source) {
         if code == u32::from(b'\n') {
-            match coding_name_eol(coding) {
+            match eol {
                 EolType::Dos => input.extend([i64::from(b'\r'), i64::from(b'\n')]),
                 EolType::Mac => input.push(i64::from(b'\r')),
                 EolType::Unix | EolType::Undecided => input.push(i64::from(code)),
@@ -4777,8 +4487,8 @@ fn ccl_encoding_input(source: &neovm_value::heap_types::LispString, coding: &str
     input
 }
 
-fn decode_ccl_eol(mut codes: Vec<i64>, coding: &str) -> Vec<i64> {
-    match coding_name_eol(coding) {
+fn decode_ccl_eol_policy(mut codes: Vec<i64>, eol: EolType) -> Vec<i64> {
+    match eol {
         EolType::Dos => {
             let mut decoded = Vec::with_capacity(codes.len());
             let mut index = 0usize;
@@ -4807,14 +4517,14 @@ fn decode_ccl_eol(mut codes: Vec<i64>, coding: &str) -> Vec<i64> {
     }
 }
 
-fn encode_via_ccl(
+fn encode_via_ccl_eol(
     source: &neovm_value::heap_types::LispString,
     spec: crate::emacs_core::coding::CclCodingSpec,
-    coding: &str,
+    eol: EolType,
     boundary: EncodingBoundary,
     mode: neovm_value::tagged::SymbolMode,
 ) -> Result<Vec<u8>, neovm_value::error::Flow> {
-    let input = ccl_encoding_input(source, coding);
+    let input = ccl_encoding_input_eol(source, eol);
     let output = crate::emacs_core::ccl::execute_compiled_ccl_with_symbols(
         spec.encoder,
         &input,
@@ -4824,10 +4534,10 @@ fn encode_via_ccl(
     Ok(output.into_iter().map(|code| code as u8).collect())
 }
 
-fn decode_via_ccl(
+fn decode_via_ccl_eol(
     source: &[u8],
     spec: crate::emacs_core::coding::CclCodingSpec,
-    coding: &str,
+    eol: EolType,
     mode: neovm_value::tagged::SymbolMode,
 ) -> Result<Vec<u8>, neovm_value::error::Flow> {
     let input = source
@@ -4840,7 +4550,7 @@ fn decode_via_ccl(
         true,
         mode,
     )?;
-    let output = decode_ccl_eol(output, coding);
+    let output = decode_ccl_eol_policy(output, eol);
     let mut bytes = Vec::with_capacity(output.len());
     let mut buffer = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
     for code in output {
@@ -5678,16 +5388,16 @@ fn apply_entry_detection<H: TextHost>(
     ctx: &H,
     entry: CodingEntry,
     bytes: &[u8],
-    coding: &mut String,
-    reported_coding: &mut String,
+    coding: &mut RuntimeCodingSystem,
+    reported_coding: &mut RuntimeCodingSystem,
     effective_decoder: &mut EffectiveDecoder,
 ) -> bool {
     let EntryDetection::Here(block) = entry.detection() else {
         return false;
     };
-    let selection = detected_coding_name_with_null_policy(
+    let selection = detected_coding_with_null_policy(
         ctx.coding_systems(),
-        coding,
+        *coding,
         bytes,
         block,
         ctx.symbol_mode(),
@@ -5698,17 +5408,133 @@ fn apply_entry_detection<H: TextHost>(
     match selection {
         None | Some(CodingReadSelection::Existing(_)) => false,
         Some(CodingReadSelection::IdentityOnly(candidate)) => {
-            *coding = candidate.to_owned();
-            *reported_coding = coding.clone();
+            *coding = candidate;
+            *reported_coding = candidate;
             *effective_decoder = EffectiveDecoder::RetainedUndecided;
             true
         }
-        Some(CodingReadSelection::Rebase(selected)) => {
-            *reported_coding = selected.to_owned();
-            *coding = runtime_codec_name(ctx.coding_systems(), selected)
-                .unwrap_or_else(|| selected.to_owned());
+        Some(CodingReadSelection::Rebase(candidate)) => {
+            *coding = candidate;
+            *reported_coding = candidate;
             *effective_decoder = EffectiveDecoder::Configured;
             true
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NativeFallback {
+    Utf8,
+    RawText,
+    SingleByte(SingleByteCharset),
+    Ascii,
+    EncodingRs(&'static encoding_rs::Encoding, Option<SymId>),
+}
+
+fn is_big5_charset_list(charsets: &[SymId]) -> bool {
+    charsets.len() == 2
+        && charsets[0] == intern("ascii")
+        && matches!(resolve_sym(charsets[1]), "big5" | "big5-hkscs")
+}
+
+fn native_fallback(view: RegisteredCodingView<'_>) -> NativeFallback {
+    let attrs = view.attrs();
+    match view.bootstrap_recipe() {
+        Some(BootstrapCodecRecipe::SingleByte(single)) => {
+            return NativeFallback::SingleByte(match single {
+                SingleByteCodec::Iso8859_1 => SingleByteCharset::Iso8859_1,
+                SingleByteCodec::Iso8859_9 => SingleByteCharset::Iso8859_9,
+                SingleByteCodec::Iso8859_15 => SingleByteCharset::Iso8859_15,
+            });
+        }
+        Some(BootstrapCodecRecipe::Ascii) => return NativeFallback::Ascii,
+        Some(BootstrapCodecRecipe::EncodingRs {
+            encoding,
+            source_charset,
+        }) => return NativeFallback::EncodingRs(encoding, source_charset),
+        _ => {}
+    }
+    if matches!(resolve_sym(attrs.coding_type), "raw-text" | "undecided") {
+        return NativeFallback::RawText;
+    }
+    if attrs.coding_type == intern("big5") || is_big5_charset_list(&attrs.charset_list) {
+        return NativeFallback::EncodingRs(BIG5, Some(intern("big5")));
+    }
+    if attrs.coding_type == intern("charset") && attrs.charset_list.len() == 1 {
+        return match resolve_sym(attrs.charset_list[0]) {
+            "iso-8859-1" => NativeFallback::SingleByte(SingleByteCharset::Iso8859_1),
+            "iso-8859-9" => NativeFallback::SingleByte(SingleByteCharset::Iso8859_9),
+            "iso-8859-15" => NativeFallback::SingleByte(SingleByteCharset::Iso8859_15),
+            "ascii" => NativeFallback::Ascii,
+            _ => NativeFallback::Utf8,
+        };
+    }
+    NativeFallback::Utf8
+}
+
+impl NativeFallback {
+    fn decode(self, bytes: &[u8]) -> String {
+        match self {
+            Self::SingleByte(charset) => bytes
+                .iter()
+                .map(|&byte| charset.decode_byte(byte))
+                .collect(),
+            Self::Ascii => bytes
+                .iter()
+                .map(|&byte| if byte < 128 { byte as char } else { '?' })
+                .collect(),
+            Self::EncodingRs(encoding, _) => encoding.decode(bytes).0.into_owned(),
+            Self::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
+            Self::RawText => {
+                neovm_value::emacs_char::to_utf8_lossy(&decode_raw_text_multibyte(bytes))
+            }
+        }
+    }
+    fn property_runs(self, decoded: &str) -> Vec<StringTextPropertyRun> {
+        match self {
+            Self::SingleByte(charset) => {
+                charset_property_runs(decoded, charset.source_charset_name(), true)
+            }
+            Self::EncodingRs(_, Some(charset)) => {
+                charset_property_runs(decoded, resolve_sym(charset), false)
+            }
+            _ => Vec::new(),
+        }
+    }
+    fn encode(
+        self,
+        source: &neovm_value::heap_types::LispString,
+        default_char: Option<u32>,
+    ) -> Vec<u8> {
+        match self {
+            Self::Utf8 => encode_utf8_plain(source),
+            Self::RawText => lisp_string_coding_source_bytes(source).into_owned(),
+            Self::EncodingRs(encoding, _) => encoding
+                .encode(&neovm_value::emacs_char::to_utf8_lossy(source.as_bytes()))
+                .0
+                .into_owned(),
+            Self::SingleByte(charset) => coding_source_codepoints(source)
+                .map(|code| {
+                    charset.encode_char(code).unwrap_or_else(|| {
+                        if neovm_value::emacs_char::char_byte8_p(code) {
+                            neovm_value::emacs_char::char_to_byte8(code)
+                        } else {
+                            default_char.unwrap_or(0x20) as u8
+                        }
+                    })
+                })
+                .collect(),
+            Self::Ascii => coding_source_codepoints(source)
+                .map(|code| {
+                    if code < 128 {
+                        code as u8
+                    } else if neovm_value::emacs_char::char_byte8_p(code) {
+                        neovm_value::emacs_char::char_to_byte8(code)
+                    } else {
+                        default_char.unwrap_or(u32::from(b'?')) as u8
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -5730,84 +5556,142 @@ struct ResolvedCodecs {
     sjis: Option<Vec<SymId>>,
     charset: Option<Vec<SymId>>,
     is_big5: bool,
+    fallback: NativeFallback,
+    ascii_compatible: bool,
+    for_unibyte: bool,
+    default_char: Option<u32>,
+    coding_type: SymId,
+    eol: EolType,
 }
 
 impl ResolvedCodecs {
     fn resolve<H: TextHost>(
         ctx: &H,
-        coding: &str,
+        coding: RuntimeCodingSystem,
         encode: bool,
         effective_decoder: EffectiveDecoder,
     ) -> Self {
-        let is_big5 = ctx
+        let view = ctx
             .coding_systems()
-            .get(coding_system_base(coding))
-            .is_some_and(|info| resolve_sym(info.coding_type) == "big5");
-        let utf8_signature = effective_decoder == EffectiveDecoder::Configured
-            && crate::emacs_core::coding::utf8_uses_signature(ctx.coding_systems(), coding);
-        let coding_type = ctx.coding_systems().coding_type_name(coding);
-        let base_known = known_coding_system(coding_system_base(coding));
-        let custom_utf8_plain = effective_decoder == EffectiveDecoder::Configured
-            && !utf8_signature
-            && !base_known
-            && coding_type == Some("utf-8");
-        let custom_utf16 = if effective_decoder == EffectiveDecoder::Configured
-            && utf16_coding_variant(coding).is_none()
+            .registered_coding(coding)
+            .expect("validated registered coding");
+        let attrs = view.attrs();
+        let configured = effective_decoder == EffectiveDecoder::Configured;
+        let utf8 = attrs.coding_type == intern("utf-8");
+        let bom = attrs.bom();
+        let utf7 = if utf8
+            && bom == CodecBom::Without
+            && attrs.charset_list.as_slice() == [intern("unicode")]
         {
-            ctx.coding_systems()
-                .utf16_spec(coding, ctx.symbol_mode())
-                .map(|(little, has_bom, detect_bom)| {
-                    let endian = if little {
-                        Utf16Endian::Little
-                    } else {
-                        Utf16Endian::Big
-                    };
-                    let bom = if detect_bom {
-                        Utf16Bom::Detect
-                    } else if has_bom {
-                        Utf16Bom::Declared
-                    } else {
-                        Utf16Bom::Without
-                    };
-                    (endian, bom)
-                })
+            let hook = if encode {
+                attrs.pre_write_conversion
+            } else {
+                attrs.post_read_conversion
+            };
+            if hook
+                == Some(intern(if encode {
+                    "utf-7-pre-write-conversion"
+                } else {
+                    "utf-7-post-read-conversion"
+                }))
+            {
+                Some(false)
+            } else if hook
+                == Some(intern(if encode {
+                    "utf-7-imap-pre-write-conversion"
+                } else {
+                    "utf-7-imap-post-read-conversion"
+                }))
+            {
+                Some(true)
+            } else {
+                None
+            }
         } else {
             None
         };
-        let custom_raw_text =
-            !is_byte_preserving_coding_system(coding) && coding_type == Some("raw-text");
+        let custom_utf16 = (configured && attrs.coding_type == intern("utf-16")).then(|| {
+            let endian = match attrs.utf16_endian() {
+                CodecEndian::Big => Utf16Endian::Big,
+                CodecEndian::Little => Utf16Endian::Little,
+            };
+            let bom = match bom {
+                CodecBom::Without => Utf16Bom::Without,
+                CodecBom::Declared => Utf16Bom::Declared,
+                CodecBom::Auto => Utf16Bom::Detect,
+            };
+            (endian, bom)
+        });
         Self {
-            utf7: utf7_variant(coding),
+            utf7,
             hz: chinese_hz_charset(ctx, coding),
             emacs_mule: is_emacs_mule(ctx, coding),
-            no_conv_multibyte: coding_system_base(coding) == "no-conversion-multibyte",
-            // utf-8-with-signature and utf-8-auto both write the BOM on encode and
-            // strip an optional BOM on decode.
-            utf8_signature,
-            custom_utf8_plain,
+            no_conv_multibyte: matches!(
+                view.bootstrap_recipe(),
+                Some(BootstrapCodecRecipe::RawTextMultibyte)
+            ),
+            utf8_signature: configured && utf8 && bom != CodecBom::Without,
+            custom_utf8_plain: configured && utf8 && bom == CodecBom::Without,
             custom_utf16,
-            custom_raw_text,
+            custom_raw_text: attrs.coding_type == intern("raw-text"),
             full_iso: full_iso2022_spec(ctx, coding),
-            ccl: runtime_ccl_spec(ctx, coding),
+            ccl: (attrs.coding_type == intern("ccl"))
+                .then(|| attrs.ccl_spec())
+                .flatten(),
             euc: euc_iso2022_spec(ctx, coding),
             sjis: sjis_charsets(ctx, coding),
             charset: general_charset_coding_list(ctx, coding, encode),
-            is_big5,
+            is_big5: attrs.coding_type == intern("big5")
+                || is_big5_charset_list(&attrs.charset_list),
+            fallback: native_fallback(view),
+            ascii_compatible: view.ascii_compatible_p(),
+            for_unibyte: view.for_unibyte(),
+            default_char: attrs.default_char.map(|ch| ch as u32),
+            coding_type: attrs.coding_type,
+            eol: view.eol_type(),
         }
     }
 
-    fn is_dedicated(&self) -> bool {
-        self.utf7.is_some()
-            || self.hz.is_some()
-            || self.emacs_mule
-            || self.no_conv_multibyte
-            || self.utf8_signature
-            || self.custom_utf16.is_some()
-            || self.ccl.is_some()
-            || self.full_iso.is_some()
-            || self.euc.is_some()
-            || self.sjis.is_some()
-            || self.charset.is_some()
+    fn trivial_ascii(&self, bytes: &[u8], encode: bool) -> bool {
+        self.ascii_compatible
+            && bytes.is_ascii()
+            && !bytes.contains(&if encode { b'\n' } else { b'\r' })
+    }
+
+    fn push_roots<H: TextHost>(&self, ctx: &mut H) {
+        ctx.push_specpdl_root(Value::from_sym_id(self.coding_type));
+        if let Some(ccl) = self.ccl {
+            for value in [ccl.decoder, ccl.encoder, ccl.valids] {
+                ctx.push_specpdl_root(value);
+            }
+        }
+        for charset in self
+            .hz
+            .iter()
+            .chain(self.sjis.iter().flatten())
+            .chain(self.charset.iter().flatten())
+        {
+            ctx.push_specpdl_root(Value::from_sym_id(*charset));
+        }
+        for (spec, charsets) in self.full_iso.iter().chain(self.euc.iter()) {
+            for &charset in charsets {
+                ctx.push_specpdl_root(Value::from_sym_id(charset));
+            }
+            for &charset in spec.initial.iter().flatten() {
+                ctx.push_specpdl_root(Value::from_sym_id(charset));
+            }
+            for &(charset, _) in &spec.request {
+                ctx.push_specpdl_root(Value::from_sym_id(charset));
+            }
+            if let Some(safe) = &spec.safe_charsets {
+                for &charset in safe {
+                    ctx.push_specpdl_root(Value::from_sym_id(charset));
+                }
+            }
+        }
+        if let NativeFallback::EncodingRs(_, Some(charset)) = self.fallback {
+            ctx.push_specpdl_root(Value::from_sym_id(charset));
+        }
     }
 }
 
@@ -6007,10 +5891,28 @@ fn multibyte_detection_bytes(segments: &[MultibyteDecodeSegment<'_>]) -> Vec<u8>
 /// (GNU `ONE_MORE_BYTE` returning `-char_code` terminates an incomplete
 /// multi-byte sequence).
 #[allow(clippy::too_many_arguments)]
+fn decode_registered_fallthrough_source(
+    bytes: &[u8],
+    codecs: &ResolvedCodecs,
+    eol: DosEolLookahead,
+) -> Option<DecodedSource> {
+    if codecs.trivial_ascii(bytes, false) {
+        return None;
+    }
+    match codecs.fallback {
+        NativeFallback::RawText => Some(decode_raw_text_source(bytes, eol)),
+        NativeFallback::Utf8 => Some(decode_via_utf8(bytes, eol)),
+        NativeFallback::EncodingRs(encoding, _) if std::ptr::eq(encoding, BIG5) => {
+            Some(decode_via_big5(bytes, eol))
+        }
+        _ => None,
+    }
+}
+
 fn decode_raw_bytes_segment<H: TextHost>(
     ctx: &H,
     bytes: &[u8],
-    coding: &str,
+    _coding: RuntimeCodingSystem,
     codecs: &ResolvedCodecs,
     decoder_state: &mut CodingDecoderState,
     dos_eol: DosEolLookahead,
@@ -6047,7 +5949,7 @@ fn decode_raw_bytes_segment<H: TextHost>(
         Some(decode_via_utf16(bytes, endian, bom, dos_eol))
     } else if let Some(spec) = &codecs.ccl {
         Some(DecodedSource::whole(
-            decode_via_ccl(bytes, spec.clone(), coding, ctx.symbol_mode())?,
+            decode_via_ccl_eol(bytes, *spec, EolType::Unix, ctx.symbol_mode())?,
             bytes,
         ))
     } else if let Some((spec, charsets)) = &codecs.full_iso {
@@ -6064,17 +5966,8 @@ fn decode_raw_bytes_segment<H: TextHost>(
         Some(decode_via_sjis(bytes, charsets, dos_eol))
     } else if let Some(charset_list) = &codecs.charset {
         Some(decode_via_charset_list(bytes, charset_list, dos_eol))
-    } else if !at_stream_start {
-        // After stream start, disable BOM stripping for UTF-8/UTF-16.
-        if let Some((endian, _)) = utf16_coding_variant(coding) {
-            Some(decode_via_utf16(bytes, endian, Utf16Bom::Without, dos_eol))
-        } else if matches!(coding_system_family(coding), "utf-8" | "utf-8-emacs") {
-            Some(decode_via_utf8(bytes, dos_eol))
-        } else {
-            decode_fallthrough_source(bytes, coding, dos_eol)
-        }
     } else {
-        decode_fallthrough_source(bytes, coding, dos_eol)
+        decode_registered_fallthrough_source(bytes, codecs, dos_eol)
     };
 
     if let Some(mut decoded) = decoded {
@@ -6086,12 +5979,8 @@ fn decode_raw_bytes_segment<H: TextHost>(
     } else {
         // Single-byte / ASCII fallback (`iso-latin-1`, etc.): inhibit EOL here
         // because the caller performs the single post-assembly `decode_eol`.
-        let decoded_str = decode_bytes(
-            bytes,
-            coding,
-            crate::emacs_core::coding::EolConversion::Inhibited,
-        );
-        let runs = fallback_charset_property_runs(&decoded_str, coding);
+        let decoded_str = codecs.fallback.decode(bytes);
+        let runs = codecs.fallback.property_runs(&decoded_str);
         Ok((decoded_str.into_bytes(), runs))
     }
 }
@@ -6103,22 +5992,15 @@ fn decode_raw_bytes_segment<H: TextHost>(
 fn decode_multibyte_literal_source_core<H: TextHost>(
     ctx: &H,
     source: &neovm_value::heap_types::LispString,
-    mut coding: String,
-    mut reported_coding: String,
+    coding: RuntimeCodingSystem,
+    mut reported_coding: RuntimeCodingSystem,
     effective_decoder: EffectiveDecoder,
     codecs: &ResolvedCodecs,
     decode_translation: &crate::emacs_core::coding::ResolvedTranslationTables,
     dst_multibyte: bool,
     run: &mut CodingRun<'_>,
-) -> Result<(DecodedCoreText, String), neovm_value::error::Flow> {
-    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), &coding);
-    let spent = coding_name_with_eol_spent(&coding);
-    if spent != coding.as_str() {
-        coding = spent.into_owned();
-    }
-    if effective_decoder == EffectiveDecoder::RetainedUndecided {
-        coding = "raw-text".to_owned();
-    }
+) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
+    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
     let dos_eol = if matches!(decoded_eol, EolType::Dos)
         && ctx.eol_conversion() == crate::emacs_core::coding::EolConversion::Enabled
     {
@@ -6136,7 +6018,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
     // false, `ONE_MORE_BYTE` returns `-char_code` and `*dst++ = (unsigned char)c`.
     if effective_decoder == EffectiveDecoder::RetainedUndecided
         || codecs.custom_raw_text
-        || is_byte_preserving_coding_system(&coding)
+        || matches!(codecs.fallback, NativeFallback::RawText)
     {
         if dst_multibyte {
             let mut combined = Vec::with_capacity(source.sbytes());
@@ -6152,7 +6034,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
             }
             let resolution = decoded_eol.resolve_for_decode(&combined, ctx.eol_conversion());
             reported_coding =
-                adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
             return Ok((
                 decoded_core_text_for_destination(
                     combined,
@@ -6180,7 +6062,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
             }
             let resolution = decoded_eol.resolve_for_decode(&unibyte, ctx.eol_conversion());
             reported_coding =
-                adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
             decode_eol_bytes_in_place(&mut unibyte, resolution.eol());
             run.record_produced_chars(unibyte.len() as i64);
             return Ok((
@@ -6204,7 +6086,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
                 let (seg_bytes, seg_runs) = decode_raw_bytes_segment(
                     ctx,
                     raw,
-                    &coding,
+                    coding,
                     codecs,
                     &mut decoder_state,
                     dos_eol,
@@ -6274,7 +6156,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
     }
 
     let resolution = decoded_eol.resolve_for_decode(&combined_bytes, ctx.eol_conversion());
-    reported_coding = adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+    reported_coding = adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
     Ok((
         decoded_core_text_for_destination(
             combined_bytes,
@@ -6299,23 +6181,23 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
 fn decode_non_hook_bytes_core<H: TextHost>(
     ctx: &H,
     bytes: &[u8],
-    mut coding: String,
-    mut reported_coding: String,
+    coding: RuntimeCodingSystem,
+    mut reported_coding: RuntimeCodingSystem,
     effective_decoder: EffectiveDecoder,
     codecs: &ResolvedCodecs,
     entry: CodingEntry,
     dst_multibyte: bool,
     run: &mut CodingRun<'_>,
     nocopy_source: Option<Value>,
-) -> Result<(DecodedCoreText, String), neovm_value::error::Flow> {
+) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
     let skips_decode_translation = effective_decoder == EffectiveDecoder::RetainedUndecided
         || codecs.custom_raw_text
-        || is_byte_preserving_coding_system(&coding)
-        || ctx.coding_systems().coding_type_name(&coding) == Some("raw-text");
+        || matches!(codecs.fallback, NativeFallback::RawText)
+        || codecs.coding_type == intern("raw-text");
     let decode_translation = if skips_decode_translation {
         crate::emacs_core::coding::ResolvedTranslationTables::empty()
     } else {
-        crate::emacs_core::coding::ResolvedTranslationTables::resolve(ctx, &coding, false)
+        crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(ctx, coding, false)
     };
 
     // GNU `decode_coding_gap` (`src/coding.c:7930-7995`) skips `decode_coding`
@@ -6327,7 +6209,8 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         && decode_translation.is_empty()
         && ctx
             .coding_systems()
-            .is_ascii_compatible(&coding, ctx.symbol_mode());
+            .registered_coding(coding)
+            .is_some_and(|view| view.ascii_compatible_p());
 
     // The decode-side mirror, and the same single-pass rule: GNU's
     // `decode_coding` (src/coding.c:7481) runs the decoder and then calls
@@ -6336,16 +6219,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // so collapsing CR LF in the SOURCE bytes would never see it.  The name is
     // spent up front so the arms and the fall-through cannot collapse a second
     // time -- decoding is not idempotent ("\r\r\n\n" collapses twice).
-    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), &coding);
-    let spent = coding_name_with_eol_spent(&coding);
-    if spent != coding.as_str() {
-        coding = spent.into_owned();
-    }
-    if effective_decoder == EffectiveDecoder::RetainedUndecided {
-        // A nil priority target changed only coding->id. Its decoder is
-        // still the original undecided coding's raw-text decoder.
-        coding = "raw-text".to_owned();
-    }
+    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
     // GNU's decoders, each of which reports `coding->consumed` for itself;
     // see `decode_units`.  The end-of-line lookahead is passed in rather
     // than derived from the name because the name's EOL leg was spent
@@ -6397,7 +6271,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             // (src/coding.c:5185), so a CCL coding system across a subprocess
             // read boundary is the one decoder still owed an answer.
             Some(DecodedSource::whole(
-                decode_via_ccl(bytes, spec.clone(), &coding, ctx.symbol_mode())?,
+                decode_via_ccl_eol(bytes, *spec, EolType::Unix, ctx.symbol_mode())?,
                 bytes,
             ))
         } else if let Some((spec, charsets)) = &codecs.full_iso {
@@ -6415,7 +6289,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         } else if let Some(charset_list) = &codecs.charset {
             Some(decode_via_charset_list(bytes, charset_list, dos_eol))
         } else {
-            decode_fallthrough_source(bytes, &coding, dos_eol)
+            decode_registered_fallthrough_source(bytes, codecs, dos_eol)
         };
 
     // The single decode-side EOL pass (GNU `decode_coding`, src/coding.c:7481).
@@ -6450,7 +6324,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             }
             let resolution = decoded_eol.resolve_for_decode(&decoded.bytes, ctx.eol_conversion());
             reported_coding =
-                adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
             decoded_core_text_for_destination(
                 decoded.bytes,
                 decoded.runs,
@@ -6465,12 +6339,10 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         // source by construction rather than by default.
         None => {
             run.record(SourceConsumed::all(bytes));
-            if decode_translation.is_empty()
-                && coding_string_trivial_ascii_nocopy(bytes, &coding, false)
-            {
+            if decode_translation.is_empty() && codecs.trivial_ascii(bytes, false) {
                 let resolution = decoded_eol.resolve_for_decode(bytes, ctx.eol_conversion());
                 reported_coding =
-                    adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                    adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
                 // Pure ASCII contains no CR (checked by trivial_ascii_nocopy), so
                 // EOL resolution never transforms bytes and char count == byte len.
                 // On non-Unix EOL rebuilds, construct a fresh LispString without
@@ -6499,7 +6371,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                     } else {
                         let ascii_str = std::str::from_utf8(bytes)
                             .expect("coding_string_trivial_ascii_nocopy guarantees ASCII");
-                        fallback_charset_property_runs(ascii_str, &coding)
+                        codecs.fallback.property_runs(ascii_str)
                     };
                     if dst_multibyte && runs.is_empty() {
                         DecodedCoreText::Owned(
@@ -6518,15 +6390,15 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                         )
                     }
                 }
-            } else if is_byte_preserving_coding_system(&coding) {
+            } else if matches!(codecs.fallback, NativeFallback::RawText) {
                 let resolution = decoded_eol.resolve_for_decode(bytes, ctx.eol_conversion());
                 reported_coding =
-                    adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                    adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
                 let mut converted = bytes.to_vec();
                 decode_eol_bytes_in_place(&mut converted, resolution.eol());
                 DecodedCoreText::Owned(neovm_value::heap_types::LispString::from_unibyte(converted))
             } else {
-                let decoded = decode_bytes(bytes, &coding, ctx.eol_conversion());
+                let decoded = codecs.fallback.decode(bytes);
                 let unannotated_trailing_cr = dos_eol == DosEolLookahead::Required
                     && has_unconsumed_trailing_cr_under_dos(bytes);
                 let annotated_slice = if unannotated_trailing_cr {
@@ -6537,7 +6409,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 let mut runs = if file_gap_ascii_opt {
                     Vec::new()
                 } else {
-                    fallback_charset_property_runs(annotated_slice, &coding)
+                    codecs.fallback.property_runs(annotated_slice)
                 };
                 let mut decoded_bytes = decoded.into_bytes();
                 if !decode_translation.is_empty() {
@@ -6553,7 +6425,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 let resolution =
                     decoded_eol.resolve_for_decode(&decoded_bytes, ctx.eol_conversion());
                 reported_coding =
-                    adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
+                    adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
                 decoded_core_text_for_destination(
                     decoded_bytes,
                     runs,
@@ -6571,6 +6443,24 @@ fn decode_non_hook_bytes_core<H: TextHost>(
 /// `if (eol_seen != EOL_SEEN_NONE)` (src/coding.c:6805), which is why
 /// `(decode-coding-string "abc" 'undecided)` still reports plain `undecided'.
 fn builtin_coding_string_in_context<H: TextHost>(
+    ctx: &mut H,
+    args: Vec<Value>,
+    direction: CodingDirection,
+    encoding_boundary: EncodingBoundary,
+    entry: CodingEntry,
+    run: &mut CodingRun<'_>,
+) -> EvalResult {
+    let roots = ctx.save_specpdl_roots();
+    for &value in &args {
+        ctx.push_specpdl_root(value);
+    }
+    let result =
+        builtin_coding_string_in_context_body(ctx, args, direction, encoding_boundary, entry, run);
+    ctx.restore_specpdl_roots(roots);
+    result
+}
+
+fn builtin_coding_string_in_context_body<H: TextHost>(
     ctx: &mut H,
     mut args: Vec<Value>,
     direction: CodingDirection,
@@ -6622,35 +6512,13 @@ fn builtin_coding_string_in_context<H: TextHost>(
     let mut coding = context_coding_name(ctx, args[1])?;
     // `last-coding-system-used' reports the name the caller passed, not the
     // system the codec resolved to, so keep it before any rewriting below.
-    let mut reported_coding = coding.clone();
+    let mut reported_coding = coding;
     let mut effective_decoder = run
         .state
         .as_deref()
         .map_or(EffectiveDecoder::Configured, |state| {
             state.effective_decoder
         });
-    // A coding system defined with `define-coding-system-alias' is, in GNU, a
-    // KEY in the same hash table as its target pointing at the SAME spec
-    // (`Fputhash (alias, spec, Vcoding_system_hash_table)`, src/coding.c), so
-    // every lookup resolves it -- encoders included.  Here the codec is chosen
-    // by matching the NAME against a static table of built-in systems, which a
-    // user-defined alias falls straight through, leaving no codec and encoding
-    // non-ASCII as `?`.
-    //
-    // Resolve subsidiaries too: an auto-coding detector can leave an alias
-    // unchanged when there is no BOM, but its decoder is still the target's
-    // decoder. Keep reported_coding separate so this lookup preserves GNU's
-    // alias reporting when detection and EOL resolution do not replace it.
-    let canonical = runtime_codec_name(ctx.coding_systems(), &coding);
-    if let Some(canonical) = canonical {
-        if canonical != coding {
-            coding = canonical;
-            // Downstream helpers re-read `args[1]` rather than `coding` (see the
-            // `undecided` rewrite below), so the resolved system has to be put
-            // back there too or the codec still selects on the alias name.
-            args[1] = coding_symbol_value(&coding);
-        }
-    }
     let destination = coding_string_destination(args.get(3).copied(), coding_symbol_mode)?;
     // GNU `code_convert_string`'s identity fast path (src/coding.c:9609-9628).
     // It runs BEFORE detection and before any conversion, and only for a `Qt`
@@ -6660,7 +6528,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
     // `make_unibyte_string` on encode (src/coding.c:9625-9627).
     if entry.has_identity_fast_path()
         && destination.is_none()
-        && coding_ascii_identity_fast_path(ctx, &coding, &args, encode, ctx.eol_conversion())
+        && coding_ascii_identity_fast_path(ctx, coding, &args, encode, ctx.eol_conversion())
     {
         // Nothing was decoded, so nothing was left over: `code_convert_string`
         // returns the argument's own bytes (src/coding.c:9609-9628).
@@ -6711,7 +6579,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
             &mut reported_coding,
             &mut effective_decoder,
         ) {
-            args[1] = coding_symbol_value(&coding);
+            args[1] = Value::from_sym_id(coding.symbol());
         }
     }
     // Charset-type coding systems (cp437, koi8-r, chinese-gbk, …) encode and
@@ -6719,20 +6587,25 @@ fn builtin_coding_string_in_context<H: TextHost>(
     // ISO-2022 coding systems (euc-jp/kr/…) through their G0-G3 designations;
     // the legacy family-based paths leave them empty / undecoded.  Other
     // families keep their existing handling.
-    let mut codecs = ResolvedCodecs::resolve(ctx, &coding, encode, effective_decoder);
+    context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
+    let mut codecs = ResolvedCodecs::resolve(ctx, coding, encode, effective_decoder);
+    ctx.push_specpdl_root(Value::from_sym_id(coding.symbol()));
+    codecs.push_roots(ctx);
     // GNU runs a coding system's :pre-write-conversion before encoding and its
     // :post-read-conversion after decoding (src/coding.c encode_coding_object /
     // decode_coding_object).  Only the built-in `utf-7` and `chinese-hz` hooks
     // are reimplemented in Rust; if a caller replaces them via
     // `coding-system-put`, drop the Rust emulation so the base `:coding-type`
     // codec (`utf-8`) runs with the caller's hook instead.
-    let active_hook = coding_conversion_hook(ctx, &coding, encode)
+    let active_hook = coding_conversion_hook(ctx, coding, encode)
         .filter(|(hook, _)| !codec_subsumes_conversion_hook(&codecs, *hook, encode));
+    if let Some((hook, _)) = active_hook {
+        ctx.push_specpdl_root(Value::from_sym_id(hook));
+    }
     if active_hook.is_some() {
         codecs.utf7 = None;
         codecs.hz = None;
     }
-    let dedicated_codec = codecs.is_dedicated();
     if encode
         && entry == CodingEntry::ProcessSend(ProcessPreWriteStage::Pending)
         && let Some((hook, _)) = active_hook.as_ref()
@@ -6758,17 +6631,6 @@ fn builtin_coding_string_in_context<H: TextHost>(
         ctx.restore_specpdl_roots(roots);
         return result;
     }
-    if encode
-        && entry == CodingEntry::ProcessSend(ProcessPreWriteStage::Prepared)
-        && !dedicated_codec
-        && let Some((_, base_type)) = active_hook.as_ref()
-    {
-        // The hook already supplied text; select its codec without running
-        // the same callback a second time.
-        let base = apply_explicit_eol_suffix(base_type, coding_name_eol(&coding));
-        args[1] = coding_symbol_value(&base);
-        coding = base;
-    }
     // GNU `decode_coding_object` (`src/coding.c:8137, 8155-8156`): for a buffer
     // destination, `dst_multibyte` comes from the buffer; for a string return
     // (`Qt`), `dst_multibyte = !CODING_FOR_UNIBYTE(coding)` (`raw-text`,
@@ -6780,138 +6642,11 @@ fn builtin_coding_string_in_context<H: TextHost>(
             .map(|buf| buf.get_multibyte())
             .unwrap_or(true),
         None if entry == CodingEntry::CodeConvertRegion => run.dst_multibyte,
-        None => !ctx.coding_systems().is_for_unibyte(&coding),
+        None => !codecs.for_unibyte,
     };
-    // A non-dedicated coding system (or `utf-8-with-signature`) with an active
-    // `:pre-write-conversion` / `:post-read-conversion` hook (e.g.
-    // `vietnamese-viqr`, `raw-text`, `no-conversion`, `utf-8`, or aliases to
-    // them) is handled here. Dedicated codecs (`charset`, `euc`, `sjis`,
-    // `iso-2022`, `ccl`, etc.) run their real native codec below with the
-    // pre-write hook before encoding / post-read hook after decoding.
-    if (!dedicated_codec || codecs.utf8_signature)
-        && entry != CodingEntry::ProcessSend(ProcessPreWriteStage::Prepared)
-        && let Some((hook, base_type)) = active_hook
-    {
-        // GNU's `code_convert_string` takes an identity fast path for an
-        // ASCII-compatible coding when the input is pure ASCII and needs no EOL
-        // conversion, returning the string unchanged WITHOUT running
-        // encode/decode_coding_object — and therefore WITHOUT the pre/post
-        // conversion hook.  So a pure-ASCII `(encode-coding-string "cafe'"
-        // 'vietnamese-viqr)` is `"cafe'"`, not the VIQR-translated `café`.
-        //
-        // It is `code_convert_string`'s fast path and nobody else's
-        // (src/coding.c:9609-9628), which is why the ENTRY has to be asked
-        // rather than only the bytes.  `decode_coding_gap` refuses the
-        // analogous ASCII optimization outright when a `:post-read-conversion`
-        // exists (`NILP (CODING_ATTR_POST_READ (attrs))` at :7933), and
-        // `code_convert_region` has no such path at all, so both of those run
-        // the hook.  Measured under GNU Emacs 31.0.90 on the pure-ASCII VIQR
-        // source `Vie^.t Nam a` e^``:
-        //
-        //   (decode-coding-string ... 'vietnamese-viqr) => the source, unchanged
-        //   (decode-coding-region ... 'vietnamese-viqr) => Việt Nam à ề
-        //   insert-file-contents with that coding       => Việt Nam à ề
-        // GNU's `code_convert_string` identity fast path is gated strictly on
-        // `EQ (dst_object, Qt)` (src/coding.c:9610), so buffer destinations
-        // always run `encode_coding_object` / `decode_coding_object` and their
-        // conversion hooks even for pure-ASCII input.
-        let result = if entry.has_identity_fast_path()
-            && destination.is_none()
-            && coding_ascii_identity_fast_path(ctx, &coding, &args, encode, ctx.eol_conversion())
-        {
-            // Identity: encode yields a unibyte string, decode a multibyte one
-            // (GNU `make_unibyte_string` / `make_multibyte_string`).  The bytes
-            // are pure ASCII, so the two storage forms coincide.  Nothing was
-            // decoded, so `decode_eol` never ran and there is no resolution to
-            // report -- which is why GNU's `decode-coding-string` answers plain
-            // `vietnamese-viqr' where every other door answers
-            // `vietnamese-viqr-unix'.
-            let bytes = lisp_string_coding_source_bytes(
-                args[0].as_lisp_string().expect("string validated above"),
-            );
-            run.record(SourceConsumed::all(&bytes));
-            let bytes = bytes.into_owned();
-            if encode {
-                Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(bytes))
-            } else {
-                Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes))
-            }
-        } else {
-            let eol = runtime_coding_eol(ctx.coding_systems(), &coding);
-            let hook_base_name = if known_coding_system(&base_type) {
-                base_type.as_str()
-            } else {
-                coding_system_base(&coding)
-            };
-            let codec = if effective_decoder == EffectiveDecoder::RetainedUndecided {
-                HookCodec::RetainedUndecided
-            } else if codecs.utf8_signature {
-                HookCodec::Utf8Signature
-            } else {
-                HookCodec::Base(hook_base_name)
-            };
-            let skips_hook_translation = effective_decoder == EffectiveDecoder::RetainedUndecided
-                || codecs.custom_raw_text
-                || is_byte_preserving_coding_system(&coding)
-                || ctx.coding_systems().coding_type_name(&coding) == Some("raw-text")
-                || (encode && ctx.coding_systems().coding_type_name(&coding) == Some("undecided"));
-            let hook_translation = if skips_hook_translation {
-                crate::emacs_core::coding::ResolvedTranslationTables::empty()
-            } else {
-                crate::emacs_core::coding::ResolvedTranslationTables::resolve(ctx, &coding, encode)
-            };
-            let (converted, resolution) = run_coding_with_conversion_hook(
-                ctx,
-                &args,
-                codec,
-                hook,
-                encode,
-                eol,
-                hook_dst_multibyte,
-                &hook_translation,
-                run,
-            )?;
-            if let Some(resolution) = resolution {
-                // GNU `adjust_coding_eol_type` (src/coding.c:6471) rewrites
-                // `coding->id`, and the id is what every door but the string
-                // one reports.
-                reported_coding =
-                    adjusted_coding_name(ctx.coding_systems(), &reported_coding, resolution);
-            }
-            converted
-        };
-        if result.as_lisp_string().is_none() {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("stringp"), result],
-            ));
-        }
-        if entry.reports_coding_result() {
-            ctx.set_variable_by_name(
-                "last-coding-system-used",
-                coding_symbol_value(&canonical_context_coding_name(&reported_coding)),
-            );
-        }
-        let Some(buffer_id) = destination else {
-            return Ok(result);
-        };
-        let result_text = result
-            .as_lisp_string()
-            .expect("string validated above")
-            .clone();
-        let restore_point = ctx.buffers().get(buffer_id).map(|buf| buf.point_anchor());
-        if restore_point.is_none() {
-            return Err(signal(
-                "error",
-                vec![Value::string("Selecting deleted buffer")],
-            ));
-        }
-        insert_coding_result(ctx, buffer_id, &result_text, restore_point)?;
-        let produced_chars = run
-            .produced_chars()
-            .unwrap_or_else(|| result_text.schars() as i64);
-        return Ok(Value::fixnum(produced_chars));
-    }
+    // All codecs share the same hook orchestration. The selected attrs supply
+    // the codec parameters directly; a coding-type symbol never selects a
+    // different public coding-system binding for the hook's body.
     let dedicated_hook = if entry != CodingEntry::ProcessSend(ProcessPreWriteStage::Prepared) {
         active_hook.map(|(hook, _)| hook)
     } else {
@@ -6952,37 +6687,38 @@ fn builtin_coding_string_in_context<H: TextHost>(
     // Mac's `\n -> \r` translated) and `:encode-translation-table` /
     // `standard-translation-table-for-encode` runs into the source every codec
     // then reads.
-    let mut encode_eol_already_spent = false;
     if encode {
-        let coding_type = ctx.coding_systems().coding_type_name(&coding);
+        let coding_type = Some(resolve_sym(codecs.coding_type));
         let skips_encode_translation = codecs.custom_raw_text
-            || is_byte_preserving_coding_system(&coding)
+            || matches!(codecs.fallback, NativeFallback::RawText)
             || matches!(coding_type, Some("raw-text" | "undecided"));
         let encode_translation = if skips_encode_translation {
             crate::emacs_core::coding::ResolvedTranslationTables::empty()
         } else {
-            crate::emacs_core::coding::ResolvedTranslationTables::resolve(ctx, &coding, true)
+            crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
+                ctx, coding, true,
+            )
         };
         let source = args[0]
             .as_lisp_string()
             .expect("string argument validated above");
         if !encode_translation.is_empty() {
             let resolved_eol =
-                runtime_coding_eol(ctx.coding_systems(), &coding).for_encode(encode_eol_conversion);
+                runtime_coding_eol(ctx.coding_systems(), coding).for_encode(encode_eol_conversion);
             let translated =
                 encode_translation.translate_for_encode(source, resolved_eol, ctx.symbol_mode());
             args[0] = Value::heap_string(translated);
-            encode_eol_already_spent = true;
             if let Some(nocopy) = args.get_mut(2) {
                 *nocopy = Value::NIL;
             }
-        } else if let Some(expanded) = expand_source_eol(source, &coding, encode_eol_conversion) {
+        } else if let Some(expanded) =
+            expand_source_eol_policy(source, codecs.eol.for_encode(encode_eol_conversion))
+        {
             args[0] = Value::heap_string(expanded);
-            coding = coding_name_with_eol_spent(&coding).into_owned();
             // The fall-through arm re-reads `args[1]`, so the name has to be
             // spent there too or `encode_lisp_string` would expand a second
             // time and emit CR CR LF.
-            args[1] = coding_symbol_value(&coding);
+            args[1] = Value::from_sym_id(coding.symbol());
             // NOCOPY promises the caller's own string object back.  A source
             // that needed EOL expansion is a fresh object already, so the
             // promise no longer applies and the identity fast path downstream
@@ -6992,9 +6728,10 @@ fn builtin_coding_string_in_context<H: TextHost>(
             }
         }
     }
+    ctx.push_specpdl_root(args[0]);
     let result_res: EvalResult = (|| {
         if encode {
-            let default_char = ctx.coding_systems().effective_default_char(&coding);
+            let default_char = codecs.default_char;
             let source_string = || {
                 args[0]
                     .as_lisp_string()
@@ -7029,7 +6766,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
                 let bytes = encode_utf16_lisp_string(
                     source_string(),
                     endian,
-                    matches!(bom, Utf16Bom::Declared),
+                    bom != Utf16Bom::Without,
                     default_char.unwrap_or(0x20),
                 );
                 Ok(Value::heap_string(
@@ -7055,10 +6792,10 @@ fn builtin_coding_string_in_context<H: TextHost>(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
             } else if let Some(spec) = codecs.ccl {
-                let bytes = encode_via_ccl(
+                let bytes = encode_via_ccl_eol(
                     source_string(),
                     spec,
-                    &coding,
+                    EolType::Unix,
                     encoding_boundary,
                     ctx.symbol_mode(),
                 )?;
@@ -7108,27 +6845,11 @@ fn builtin_coding_string_in_context<H: TextHost>(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
             } else {
-                // GNU `code_convert_string` (src/coding.c:9610) only honors NOCOPY
-                // when `dst_object` is `Qt` (string return). For buffer
-                // destinations, clear NOCOPY so the fallback encoder never returns
-                // `args[0]` with source text properties attached.
-                if destination.is_some()
-                    && let Some(nocopy) = args.get_mut(2)
-                {
-                    *nocopy = Value::NIL;
-                }
-                let fallback_eol = if encode_eol_already_spent {
-                    crate::emacs_core::coding::EolConversion::Inhibited
-                } else {
-                    encode_eol_conversion
-                };
-                builtin_encode_coding_string_with_known_and_default(
-                    args,
-                    |_| true,
-                    fallback_eol,
-                    coding_symbol_mode,
-                    default_char,
-                )
+                Ok(Value::heap_string(
+                    neovm_value::heap_types::LispString::from_unibyte(
+                        codecs.fallback.encode(source_string(), default_char),
+                    ),
+                ))
             }
         } else {
             let source_lisp_str = args[0]
@@ -7155,7 +6876,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
                         if entry == CodingEntry::CodeConvertRegion {
                             run.dst_multibyte
                         } else {
-                            !ctx.coding_systems().is_for_unibyte(&coding)
+                            !codecs.for_unibyte
                         }
                     })
             };
@@ -7164,20 +6885,20 @@ fn builtin_coding_string_in_context<H: TextHost>(
                     let skips_decode_translation = effective_decoder
                         == EffectiveDecoder::RetainedUndecided
                         || codecs.custom_raw_text
-                        || is_byte_preserving_coding_system(&coding)
-                        || ctx.coding_systems().coding_type_name(&coding) == Some("raw-text");
+                        || matches!(codecs.fallback, NativeFallback::RawText)
+                        || Some(resolve_sym(codecs.coding_type)) == Some("raw-text");
                     let decode_translation = if skips_decode_translation {
                         crate::emacs_core::coding::ResolvedTranslationTables::empty()
                     } else {
-                        crate::emacs_core::coding::ResolvedTranslationTables::resolve(
-                            ctx, &coding, false,
+                        crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
+                            ctx, coding, false,
                         )
                     };
                     decode_multibyte_literal_source_core(
                         ctx,
                         source_lisp_str,
                         coding,
-                        reported_coding.clone(),
+                        reported_coding,
                         effective_decoder,
                         &codecs,
                         &decode_translation,
@@ -7190,7 +6911,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
                         ctx,
                         &source_bytes,
                         coding,
-                        reported_coding.clone(),
+                        reported_coding,
                         effective_decoder,
                         &codecs,
                         entry,
@@ -7224,7 +6945,7 @@ fn builtin_coding_string_in_context<H: TextHost>(
     if entry.reports_coding_result() {
         ctx.set_variable_by_name(
             "last-coding-system-used",
-            coding_symbol_value(&canonical_context_coding_name(&reported_coding)),
+            Value::from_sym_id(reported_coding.symbol()),
         );
     }
 
@@ -7365,6 +7086,53 @@ impl RuntimeCodingSystem {
     pub fn symbol(self) -> neovm_value::intern::SymId {
         self.0
     }
+    #[doc(hidden)]
+    pub fn is_registered(self, systems: &crate::emacs_core::coding::CodingSystemManager) -> bool {
+        systems.registered_coding(self).is_some()
+    }
+    #[doc(hidden)]
+    pub fn requires_detection(
+        self,
+        systems: &crate::emacs_core::coding::CodingSystemManager,
+    ) -> bool {
+        crate::emacs_core::coding::read_detection::requires_detection(systems, self)
+    }
+    #[doc(hidden)]
+    pub fn inherit_unix_eol_type(
+        self,
+        systems: &crate::emacs_core::coding::CodingSystemManager,
+    ) -> Self {
+        systems
+            .registered_coding(self)
+            .and_then(|view| view.subsidiaries())
+            .map_or(self, |names| Self::from_symbol(names[0]))
+    }
+    #[doc(hidden)]
+    pub fn raw_text_equivalent(
+        self,
+        systems: &crate::emacs_core::coding::CodingSystemManager,
+    ) -> Self {
+        let name = match runtime_coding_eol(systems, self) {
+            EolType::Unix => "raw-text-unix",
+            EolType::Dos => "raw-text-dos",
+            EolType::Mac => "raw-text-mac",
+            EolType::Undecided => "raw-text",
+        };
+        Self::from_symbol(intern(name))
+    }
+    #[doc(hidden)]
+    pub fn read_converts_nothing(
+        self,
+        systems: &crate::emacs_core::coding::CodingSystemManager,
+    ) -> bool {
+        systems.registered_coding(self).is_some_and(|view| {
+            matches!(view.bootstrap_recipe(), Some(BootstrapCodecRecipe::RawText))
+                && view.eol_type() == EolType::Unix
+                && view.pre_write_conversion().is_none()
+                && view.post_read_conversion().is_none()
+                && view.attrs().translation_attr(false).is_nil()
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -7399,7 +7167,7 @@ pub struct CodingSystemInfo {
 /// The registry stores some subsidiary names through their registered base.
 #[doc(hidden)]
 pub struct RuntimeCodingMetadata<'a> {
-    pub(crate) info: &'a CodingSystemInfo,
+    pub(crate) info: &'a crate::emacs_core::coding::codec_view::CodingAttrs,
     pub(crate) eol_type: EolType,
 }
 
@@ -7409,21 +7177,11 @@ impl RuntimeCodingSystem {
         self,
         systems: &crate::emacs_core::coding::CodingSystemManager,
     ) -> Option<RuntimeCodingMetadata<'_>> {
-        let name = resolve_sym(self.symbol());
-        if let Some(info) = systems.get(name) {
-            return Some(RuntimeCodingMetadata {
-                info,
-                eol_type: info.eol_type,
-            });
-        }
-        let info = systems.get(coding_system_base(name))?;
-        let explicit = coding_name_eol(name);
-        let eol_type = if explicit == EolType::Undecided {
-            info.eol_type
-        } else {
-            explicit
-        };
-        Some(RuntimeCodingMetadata { info, eol_type })
+        let view = systems.registered_coding(self)?;
+        Some(RuntimeCodingMetadata {
+            info: view.attrs(),
+            eol_type: view.eol_type(),
+        })
     }
 }
 
@@ -7556,27 +7314,36 @@ pub struct DecodedFileBytes {
 fn decode_raw_bytes_in_context<H: TextHost>(
     ctx: &mut H,
     bytes: &[u8],
-    coding_name: &str,
+    coding: RuntimeCodingSystem,
+    entry: CodingEntry,
+    run: &mut CodingRun<'_>,
+) -> Result<(neovm_value::heap_types::LispString, SymId), neovm_value::error::Flow> {
+    let roots = ctx.save_specpdl_roots();
+    ctx.push_specpdl_root(Value::from_sym_id(coding.symbol()));
+    let result = decode_raw_bytes_in_context_body(ctx, bytes, coding, entry, run);
+    ctx.restore_specpdl_roots(roots);
+    result
+}
+
+fn decode_raw_bytes_in_context_body<H: TextHost>(
+    ctx: &mut H,
+    bytes: &[u8],
+    coding_name: RuntimeCodingSystem,
     entry: CodingEntry,
     run: &mut CodingRun<'_>,
 ) -> Result<(neovm_value::heap_types::LispString, SymId), neovm_value::error::Flow> {
     debug_assert!(!entry.has_identity_fast_path());
     debug_assert!(entry.reports_coding_result());
 
-    let coding_arg = coding_symbol_value(coding_name);
+    let coding_arg = Value::from_sym_id(coding_name.symbol());
     let mut coding = context_coding_name(ctx, coding_arg)?;
-    let mut reported_coding = coding.clone();
+    let mut reported_coding = coding;
     let mut effective_decoder = run
         .state
         .as_deref()
         .map_or(EffectiveDecoder::Configured, |state| {
             state.effective_decoder
         });
-    if let Some(canonical) = runtime_codec_name(ctx.coding_systems(), &coding)
-        && canonical != coding
-    {
-        coding = canonical;
-    }
 
     apply_entry_detection(
         ctx,
@@ -7587,8 +7354,11 @@ fn decode_raw_bytes_in_context<H: TextHost>(
         &mut effective_decoder,
     );
 
-    let codecs = ResolvedCodecs::resolve(ctx, &coding, false, effective_decoder);
-    if let Some((hook, _)) = coding_conversion_hook(ctx, &coding, false)
+    context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
+    let codecs = ResolvedCodecs::resolve(ctx, coding, false, effective_decoder);
+    ctx.push_specpdl_root(Value::from_sym_id(coding.symbol()));
+    codecs.push_roots(ctx);
+    if let Some((hook, _)) = coding_conversion_hook(ctx, coding, false)
         && !codec_subsumes_conversion_hook(&codecs, hook, false)
     {
         let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
@@ -7596,7 +7366,7 @@ fn decode_raw_bytes_in_context<H: TextHost>(
         ));
         let decoded = builtin_coding_string_in_context(
             ctx,
-            vec![source, coding_arg],
+            vec![source, Value::from_sym_id(coding.symbol())],
             CodingDirection::Decode,
             EncodingBoundary::CompleteText,
             entry,
@@ -7627,7 +7397,7 @@ fn decode_raw_bytes_in_context<H: TextHost>(
         None,
     )?;
     let text = decoded.into_lisp_string();
-    let used = intern(&canonical_context_coding_name(&reported_coding));
+    let used = reported_coding.symbol();
     ctx.set_variable_by_name("last-coding-system-used", Value::from_sym_id(used));
     Ok((text, used))
 }
@@ -7636,7 +7406,7 @@ fn decode_raw_bytes_in_context<H: TextHost>(
 pub fn decode_file_bytes_in_context<H: TextHost>(
     ctx: &mut H,
     bytes: &[u8],
-    coding: &str,
+    coding: RuntimeCodingSystem,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
     let (text, coding_system) = decode_raw_bytes_in_context(
         ctx,
@@ -7693,7 +7463,7 @@ pub fn decode_process_run_in_context<H: TextHost>(
             state.effective_decoder = EffectiveDecoder::RetainedUndecided;
         }
     }
-    let coding = selection.name();
+    let coding = selection.coding();
     let mut run = CodingRun::process_read(state, block);
     let (text, used) =
         decode_raw_bytes_in_context(ctx, bytes, coding, CodingEntry::ProcessRun, &mut run)?;
@@ -7705,7 +7475,7 @@ pub fn decode_process_run_in_context<H: TextHost>(
     };
     Ok(DecodedProcessRun {
         text,
-        used: resolve_sym(used),
+        used: RuntimeCodingSystem::from_symbol(used),
         carryover,
     })
 }
@@ -7800,13 +7570,16 @@ fn builtin_coding_region<H: TextHost>(
     let workspace_lease = if direction == CodingDirection::Decode && destination.is_none() {
         let encoding = ctx
             .coding_systems()
-            .conversion_buffer_encoding(intern(&coding));
+            .conversion_buffer_encoding(coding.symbol());
         Some(ctx.acquire_code_conversion_buffer(encoding)?)
     } else {
         None
     };
     let hook_target_multibyte = match destination {
-        None => !ctx.coding_systems().is_for_unibyte(&coding),
+        None => !ctx
+            .coding_systems()
+            .registered_coding(coding)
+            .is_some_and(|view| view.for_unibyte()),
         Some(None) => ctx
             .buffers()
             .get(current_id)
@@ -7818,13 +7591,8 @@ fn builtin_coding_region<H: TextHost>(
             .map(|buf| buf.get_multibyte())
             .unwrap_or(true),
     };
-    let conversion = transformed_region_string_in_context(
-        ctx,
-        source,
-        &coding,
-        direction,
-        hook_target_multibyte,
-    );
+    let conversion =
+        transformed_region_string_in_context(ctx, source, coding, direction, hook_target_multibyte);
     let (result, hook_produced_chars) = match conversion {
         Ok((result, hook_produced_chars)) => {
             if let Some(lease) = workspace_lease.as_ref()
@@ -8305,7 +8073,13 @@ impl DecodedFileBytes {
 #[doc(hidden)]
 impl DecodedProcessRun {
     #[doc(hidden)]
-    pub fn into_parts(self) -> (neovm_value::heap_types::LispString, &'static str, Vec<u8>) {
+    pub fn into_parts(
+        self,
+    ) -> (
+        neovm_value::heap_types::LispString,
+        RuntimeCodingSystem,
+        Vec<u8>,
+    ) {
         (self.text, self.used, self.carryover)
     }
 }
@@ -8313,13 +8087,33 @@ impl DecodedProcessRun {
 #[doc(hidden)]
 impl<'a> RuntimeCodingMetadata<'a> {
     #[doc(hidden)]
-    pub fn info(&self) -> &'a CodingSystemInfo {
+    pub(crate) fn info(&self) -> &'a crate::emacs_core::coding::codec_view::CodingAttrs {
         self.info
     }
 
     #[doc(hidden)]
     pub fn eol_type(&self) -> EolType {
         self.eol_type
+    }
+    #[doc(hidden)]
+    pub fn coding_type(&self) -> SymId {
+        self.info.coding_type
+    }
+    #[doc(hidden)]
+    pub fn pre_write_conversion(&self) -> Option<SymId> {
+        self.info.pre_write_conversion
+    }
+    #[doc(hidden)]
+    pub fn post_read_conversion(&self) -> Option<SymId> {
+        self.info.post_read_conversion
+    }
+    #[doc(hidden)]
+    pub fn for_unibyte(&self) -> bool {
+        self.info.for_unibyte
+    }
+    #[doc(hidden)]
+    pub fn base_name(&self) -> SymId {
+        self.info.base_name
     }
 }
 

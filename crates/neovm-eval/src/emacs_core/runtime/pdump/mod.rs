@@ -324,8 +324,6 @@ pub enum DumpError {
     ),
     #[error("invalid autoload type: {0}")]
     InvalidAutoloadType(#[from] num_enum::TryFromPrimitiveError<types::DumpAutoloadType>),
-    #[error("invalid coding eol type: {0}")]
-    InvalidEolType(#[from] num_enum::TryFromPrimitiveError<types::DumpEolType>),
     #[error("invalid underline style: {0}")]
     InvalidUnderlineStyle(#[from] num_enum::TryFromPrimitiveError<types::DumpUnderlineStyle>),
     #[error("invalid box style: {0}")]
@@ -959,6 +957,8 @@ fn reconstruct_evaluator_after_symbol_table_with_decoder_and_value_fixups(
     defer_process_wait_backend: bool,
     proof: crate::emacs_core::eval::hooks_proof::EvalHooksInstalled,
 ) -> Result<Context, DumpError> {
+    validate_coding_system_manager_dump(&decoder, &state.coding_systems)?;
+
     // 2. Reconstruct the tagged heap before any heap-backed value/object loads
     // so tagged dump references can resolve directly to live tagged objects.
     let tagged_heap =
@@ -1015,7 +1015,7 @@ fn reconstruct_evaluator_after_symbol_table_with_decoder_and_value_fixups(
         load_autoload_manager(&mut decoder, &state.autoloads),
         load_custom_manager(&state.custom),
         load_mode_registry(&mut decoder, &state.modes),
-        load_coding_system_manager(&mut decoder, &state.coding_systems),
+        load_coding_system_manager(&mut decoder, &state.coding_systems)?,
         load_face_table(&mut decoder, &state.face_table),
         load_abbrev_manager(&state.abbrevs),
         load_interactive_registry(&mut decoder, &state.interactive),

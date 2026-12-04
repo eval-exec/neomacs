@@ -1080,75 +1080,102 @@ pub struct DumpModeRegistry {
 }
 
 // Coding
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, IntoPrimitive, TryFromPrimitive)]
-#[repr(u8)]
-pub enum DumpEolType {
-    Unix = 0,
-    Dos = 1,
-    Mac = 2,
-    Undecided = 3,
+/// Shared coding attributes. EOL and alias-list identity belong to the spec.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DumpCodingAttrs {
+    pub base_name_sym: DumpSymId,
+    pub coding_type_sym: DumpSymId,
+    pub mnemonic: char,
+    pub ascii_compatible_p: bool,
+    pub charset_list_syms: Vec<DumpSymId>,
+    pub post_read_conversion_sym: Option<DumpSymId>,
+    pub pre_write_conversion_sym: Option<DumpSymId>,
+    pub default_char: Option<char>,
+    pub for_unibyte: bool,
+    pub properties_syms: Vec<(DumpSymId, DumpValue)>,
+    pub int_properties: Vec<(i64, DumpValue)>,
+    pub bootstrap_recipe: Option<DumpBootstrapCodecRecipe>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpFixedEol {
+    Unix,
+    Dos,
+    Mac,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct DumpCodingSystemInfo {
-    #[serde(default)]
-    pub name_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub coding_type_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub coding_type: Option<String>,
-    pub mnemonic: char,
-    pub eol_type: DumpEolType,
-    pub ascii_compatible_p: bool,
-    #[serde(default)]
-    pub charset_list_syms: Vec<DumpSymId>,
-    #[serde(default)]
-    pub charset_list: Vec<String>,
-    #[serde(default)]
-    pub post_read_conversion_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub post_read_conversion: Option<String>,
-    #[serde(default)]
-    pub pre_write_conversion_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub pre_write_conversion: Option<String>,
-    pub default_char: Option<char>,
-    pub for_unibyte: bool,
-    #[serde(default)]
-    pub properties_syms: Vec<(DumpSymId, DumpValue)>,
-    #[serde(default)]
-    pub properties: Vec<(String, DumpValue)>,
-    pub int_properties: Vec<(i64, DumpValue)>,
+pub enum DumpRegisteredEol {
+    Fixed(DumpFixedEol),
+    Subsidiaries([DumpSymId; 3]),
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub enum DumpAliasList {
+    Pending(Vec<DumpSymId>),
+    Materialized(DumpValue),
+}
+
+/// Indices are local wire-table indices, never runtime slot/generation IDs.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DumpCodingSpec {
+    pub attrs: u32,
+    pub eol: DumpRegisteredEol,
+    pub aliases: DumpAliasList,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpCodecEndian {
+    Big,
+    Little,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpCodecBom {
+    Without,
+    Declared,
+    Auto,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpSingleByteCodec {
+    Iso8859_1,
+    Iso8859_9,
+    Iso8859_15,
+}
+
+/// Native bootstrap parameters, independent of any public coding spelling.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub enum DumpBootstrapCodecRecipe {
+    Utf8 {
+        bom: DumpCodecBom,
+    },
+    Utf16 {
+        endian: DumpCodecEndian,
+        bom: DumpCodecBom,
+    },
+    RawText,
+    RawTextMultibyte,
+    EmacsMule,
+    SingleByte(DumpSingleByteCodec),
+    Ascii,
+    EncodingRs {
+        canonical_label: String,
+        source_charset: Option<DumpSymId>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DumpCodingSystemManager {
-    #[serde(default)]
-    pub systems_syms: Vec<(DumpSymId, DumpCodingSystemInfo)>,
-    #[serde(default)]
-    pub systems: Vec<(String, DumpCodingSystemInfo)>,
-    #[serde(default)]
-    pub aliases_syms: Vec<(DumpSymId, DumpSymId)>,
-    #[serde(default)]
-    pub aliases: Vec<(String, String)>,
-    #[serde(default)]
-    pub alias_order_syms: Vec<(DumpSymId, Vec<DumpSymId>)>,
-    #[serde(default)]
-    pub alias_order: Vec<(String, Vec<String>)>,
-    #[serde(default)]
+    pub attrs: Vec<DumpCodingAttrs>,
+    pub specs: Vec<DumpCodingSpec>,
+    pub bindings: Vec<(DumpSymId, u32)>,
+    pub definition_order_syms: Vec<DumpSymId>,
     pub priority_syms: Vec<DumpSymId>,
-    #[serde(default)]
-    pub priority: Vec<String>,
-    #[serde(default)]
     pub keyboard_coding_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub keyboard_coding: Option<String>,
-    #[serde(default)]
     pub terminal_coding_sym: Option<DumpSymId>,
-    #[serde(default)]
-    pub terminal_coding: Option<String>,
+    pub sjis_coding_sym: Option<DumpSymId>,
+    pub big5_coding_sym: Option<DumpSymId>,
 }
 
 // Charset

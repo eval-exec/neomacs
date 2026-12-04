@@ -1,9 +1,11 @@
-//! Fixed-layout pdump section for coding-system manager state.
+//! Coding registry graph image, version 3.
 //!
-//! GNU Emacs keeps coding-system definitions in global Lisp/C tables and
-//! preserves those objects through pdumper roots.  This section moves Neomacs'
-//! coding-system manager mirror out of RuntimeState bincode and into explicit
-//! count-prefixed tables.
+//! Attributes, specs and public bindings have independent identities. Alias
+//! lists use the ordinary DumpValue codec so the surrounding dump's single
+//! object graph preserves sharing with Lisp-held references. Version 2 cannot
+//! represent this graph: old sections are rejected and must be rebuilt.
+
+use std::collections::HashSet;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -11,11 +13,13 @@ use super::DumpError;
 use super::object_value_codec::{Cursor, write_bool, write_u8, write_u32, write_u64, write_value};
 #[doc(hidden)]
 pub(crate) use super::types::{
-    DumpCodingSystemInfo, DumpCodingSystemManager, DumpEolType, DumpSymId, DumpValue,
+    DumpAliasList, DumpBootstrapCodecRecipe, DumpCodecBom, DumpCodecEndian, DumpCodingAttrs,
+    DumpCodingSpec, DumpCodingSystemManager, DumpFixedEol, DumpRegisteredEol, DumpSingleByteCodec,
+    DumpSymId, DumpValue,
 };
 
 const CODING_MAGIC: [u8; 16] = *b"NEOCODING\0\0\0\0\0\0\0";
-const CODING_FORMAT_VERSION: u32 = 2;
+const CODING_FORMAT_VERSION: u32 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -23,14 +27,11 @@ struct CodingHeader {
     magic: [u8; 16],
     version: u32,
     header_size: u32,
-    system_sym_count: u64,
-    system_string_count: u64,
-    alias_sym_count: u64,
-    alias_string_count: u64,
-    alias_order_sym_count: u64,
-    alias_order_string_count: u64,
-    priority_sym_count: u64,
-    priority_string_count: u64,
+    attrs_count: u64,
+    spec_count: u64,
+    binding_count: u64,
+    definition_order_count: u64,
+    priority_count: u64,
     payload_offset: u64,
     payload_len: u64,
 }
@@ -40,64 +41,61 @@ const HEADER_SIZE: usize = std::mem::size_of::<CodingHeader>();
 pub(crate) fn coding_system_section_bytes(
     manager: &DumpCodingSystemManager,
 ) -> Result<Vec<u8>, DumpError> {
+    validate_coding_system_manager_graph(manager)?;
     let mut bytes = vec![0; HEADER_SIZE];
-
-    for (sym, info) in &manager.systems_syms {
-        write_u32(&mut bytes, sym.0);
-        write_coding_system_info(&mut bytes, info)?;
+    for attrs in &manager.attrs {
+        write_attrs(&mut bytes, attrs)?;
     }
-    for (name, info) in &manager.systems {
-        write_string(&mut bytes, name)?;
-        write_coding_system_info(&mut bytes, info)?;
+    for spec in &manager.specs {
+        match &spec.aliases {
+            DumpAliasList::Pending(names) if !names.is_empty() => {}
+            DumpAliasList::Materialized(DumpValue::Cons(_)) => {}
+            _ => return Err(format_error("coding alias list must have a nonempty head")),
+        }
+        write_u32(&mut bytes, spec.attrs);
+        write_registered_eol(&mut bytes, &spec.eol);
+        match &spec.aliases {
+            DumpAliasList::Pending(names) => {
+                write_u8(&mut bytes, 0);
+                write_sym_vec(&mut bytes, names)?;
+            }
+            DumpAliasList::Materialized(value) => {
+                write_u8(&mut bytes, 1);
+                write_value(&mut bytes, value)?;
+            }
+        }
     }
-    for (alias, base) in &manager.aliases_syms {
-        write_u32(&mut bytes, alias.0);
-        write_u32(&mut bytes, base.0);
+    for (name, spec) in &manager.bindings {
+        write_u32(&mut bytes, name.0);
+        write_u32(&mut bytes, *spec);
     }
-    for (alias, base) in &manager.aliases {
-        write_string(&mut bytes, alias)?;
-        write_string(&mut bytes, base)?;
+    for names in [&manager.definition_order_syms, &manager.priority_syms] {
+        for name in names {
+            write_u32(&mut bytes, name.0);
+        }
     }
-    for (base, aliases) in &manager.alias_order_syms {
-        write_u32(&mut bytes, base.0);
-        write_sym_vec(&mut bytes, aliases)?;
+    for name in [
+        manager.keyboard_coding_sym,
+        manager.terminal_coding_sym,
+        manager.sjis_coding_sym,
+        manager.big5_coding_sym,
+    ] {
+        write_opt_sym(&mut bytes, name);
     }
-    for (base, aliases) in &manager.alias_order {
-        write_string(&mut bytes, base)?;
-        write_string_vec(&mut bytes, aliases)?;
-    }
-    for sym in &manager.priority_syms {
-        write_u32(&mut bytes, sym.0);
-    }
-    for name in &manager.priority {
-        write_string(&mut bytes, name)?;
-    }
-    write_opt_sym(&mut bytes, manager.keyboard_coding_sym);
-    write_opt_string(&mut bytes, manager.keyboard_coding.as_deref())?;
-    write_opt_sym(&mut bytes, manager.terminal_coding_sym);
-    write_opt_string(&mut bytes, manager.terminal_coding.as_deref())?;
-
-    let payload_len = bytes.len() - HEADER_SIZE;
     let header = CodingHeader {
         magic: CODING_MAGIC,
         version: CODING_FORMAT_VERSION,
         header_size: HEADER_SIZE as u32,
-        system_sym_count: count_u64(manager.systems_syms.len(), "coding system symbol count")?,
-        system_string_count: count_u64(manager.systems.len(), "coding system string count")?,
-        alias_sym_count: count_u64(manager.aliases_syms.len(), "coding alias symbol count")?,
-        alias_string_count: count_u64(manager.aliases.len(), "coding alias string count")?,
-        alias_order_sym_count: count_u64(
-            manager.alias_order_syms.len(),
-            "coding alias order symbol count",
+        attrs_count: count_u64(manager.attrs.len(), "coding attrs count")?,
+        spec_count: count_u64(manager.specs.len(), "coding spec count")?,
+        binding_count: count_u64(manager.bindings.len(), "coding binding count")?,
+        definition_order_count: count_u64(
+            manager.definition_order_syms.len(),
+            "definition order count",
         )?,
-        alias_order_string_count: count_u64(
-            manager.alias_order.len(),
-            "coding alias order string count",
-        )?,
-        priority_sym_count: count_u64(manager.priority_syms.len(), "coding priority symbol count")?,
-        priority_string_count: count_u64(manager.priority.len(), "coding priority string count")?,
+        priority_count: count_u64(manager.priority_syms.len(), "coding priority count")?,
         payload_offset: HEADER_SIZE as u64,
-        payload_len: payload_len as u64,
+        payload_len: count_u64(bytes.len() - HEADER_SIZE, "coding payload length")?,
     };
     bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
     Ok(bytes)
@@ -107,196 +105,398 @@ pub(crate) fn load_coding_system_section(
     section: &[u8],
 ) -> Result<DumpCodingSystemManager, DumpError> {
     let header = read_header(section)?;
-    let payload_offset = usize::try_from(header.payload_offset)
-        .map_err(|_| DumpError::ImageFormatError("coding payload offset overflows usize".into()))?;
-    let payload_len = usize::try_from(header.payload_len)
-        .map_err(|_| DumpError::ImageFormatError("coding payload length overflows usize".into()))?;
-    let end = payload_offset
-        .checked_add(payload_len)
-        .ok_or_else(|| DumpError::ImageFormatError("coding payload range overflows".into()))?;
-    if payload_offset < HEADER_SIZE || end > section.len() {
-        return Err(DumpError::ImageFormatError(
-            "coding payload range is outside section".into(),
+    let payload_len = to_usize(header.payload_len, "coding payload length")?;
+    if header.payload_offset != HEADER_SIZE as u64
+        || HEADER_SIZE.checked_add(payload_len) != Some(section.len())
+    {
+        return Err(format_error(
+            "coding payload range does not exactly match section",
         ));
     }
-
-    let mut cursor = Cursor::new(&section[payload_offset..end]);
-    let mut systems_syms = Vec::with_capacity(to_usize(
-        header.system_sym_count,
-        "coding system symbol count",
-    )?);
-    for _ in 0..header.system_sym_count {
-        systems_syms.push((
-            DumpSymId(cursor.read_u32("coding system symbol")?),
-            read_coding_system_info(&mut cursor)?,
+    // Check all declared table counts against their minimum byte footprints
+    // before reserving or looping. Nested vectors have the same bounded rule.
+    let mut minimum = 4usize; // Four optional-symbol presence bytes.
+    for (count, stride, what) in [
+        (header.attrs_count, 42usize, "coding attrs count"),
+        (header.spec_count, 8, "coding spec count"),
+        (header.binding_count, 8, "coding binding count"),
+        (header.definition_order_count, 4, "definition order count"),
+        (header.priority_count, 4, "coding priority count"),
+    ] {
+        minimum = to_usize(count, what)?
+            .checked_mul(stride)
+            .and_then(|bytes| minimum.checked_add(bytes))
+            .ok_or_else(|| format_error("coding table byte count overflows"))?;
+    }
+    if minimum > payload_len
+        || header.attrs_count > u32::MAX as u64
+        || header.spec_count > u32::MAX as u64
+    {
+        return Err(format_error(
+            "coding table counts exceed payload or wire index range",
         ));
     }
-    let mut systems = Vec::with_capacity(to_usize(
-        header.system_string_count,
-        "coding system string count",
-    )?);
-    for _ in 0..header.system_string_count {
-        systems.push((
-            read_string(&mut cursor)?,
-            read_coding_system_info(&mut cursor)?,
+    let mut cursor = Cursor::new(&section[HEADER_SIZE..]);
+    let mut manager = empty_coding_system_manager();
+    for _ in 0..header.attrs_count {
+        manager.attrs.push(read_attrs(&mut cursor)?);
+    }
+    for _ in 0..header.spec_count {
+        let attrs = cursor.read_u32("coding spec attrs index")?;
+        let eol = read_registered_eol(&mut cursor)?;
+        let aliases = match cursor.read_u8("coding alias-list tag")? {
+            0 => DumpAliasList::Pending(read_sym_vec(&mut cursor)?),
+            1 => DumpAliasList::Materialized(cursor.read_value()?),
+            tag => return Err(invalid_tag("coding alias-list", tag)),
+        };
+        manager.specs.push(DumpCodingSpec {
+            attrs,
+            eol,
+            aliases,
+        });
+    }
+    for _ in 0..header.binding_count {
+        manager.bindings.push((
+            DumpSymId(cursor.read_u32("coding binding name")?),
+            cursor.read_u32("coding binding spec index")?,
         ));
     }
-    let mut aliases_syms = Vec::with_capacity(to_usize(
-        header.alias_sym_count,
-        "coding alias symbol count",
-    )?);
-    for _ in 0..header.alias_sym_count {
-        aliases_syms.push((
-            DumpSymId(cursor.read_u32("coding alias symbol")?),
-            DumpSymId(cursor.read_u32("coding alias base symbol")?),
-        ));
+    for _ in 0..header.definition_order_count {
+        manager
+            .definition_order_syms
+            .push(DumpSymId(cursor.read_u32("coding definition name")?));
     }
-    let mut aliases = Vec::with_capacity(to_usize(
-        header.alias_string_count,
-        "coding alias string count",
-    )?);
-    for _ in 0..header.alias_string_count {
-        aliases.push((read_string(&mut cursor)?, read_string(&mut cursor)?));
+    for _ in 0..header.priority_count {
+        manager
+            .priority_syms
+            .push(DumpSymId(cursor.read_u32("coding priority name")?));
     }
-    let mut alias_order_syms = Vec::with_capacity(to_usize(
-        header.alias_order_sym_count,
-        "coding alias order symbol count",
-    )?);
-    for _ in 0..header.alias_order_sym_count {
-        alias_order_syms.push((
-            DumpSymId(cursor.read_u32("coding alias order base symbol")?),
-            read_sym_vec(&mut cursor)?,
-        ));
-    }
-    let mut alias_order = Vec::with_capacity(to_usize(
-        header.alias_order_string_count,
-        "coding alias order string count",
-    )?);
-    for _ in 0..header.alias_order_string_count {
-        alias_order.push((read_string(&mut cursor)?, read_string_vec(&mut cursor)?));
-    }
-    let mut priority_syms = Vec::with_capacity(to_usize(
-        header.priority_sym_count,
-        "coding priority symbol count",
-    )?);
-    for _ in 0..header.priority_sym_count {
-        priority_syms.push(DumpSymId(cursor.read_u32("coding priority symbol")?));
-    }
-    let mut priority = Vec::with_capacity(to_usize(
-        header.priority_string_count,
-        "coding priority string count",
-    )?);
-    for _ in 0..header.priority_string_count {
-        priority.push(read_string(&mut cursor)?);
-    }
-
-    let keyboard_coding_sym = read_opt_sym(&mut cursor)?;
-    let keyboard_coding = read_opt_string(&mut cursor)?;
-    let terminal_coding_sym = read_opt_sym(&mut cursor)?;
-    let terminal_coding = read_opt_string(&mut cursor)?;
-
+    manager.keyboard_coding_sym = read_opt_sym(&mut cursor)?;
+    manager.terminal_coding_sym = read_opt_sym(&mut cursor)?;
+    manager.sjis_coding_sym = read_opt_sym(&mut cursor)?;
+    manager.big5_coding_sym = read_opt_sym(&mut cursor)?;
     if !cursor.is_empty() {
-        return Err(DumpError::ImageFormatError(format!(
+        return Err(format_error(format!(
             "coding section has {} trailing payload bytes",
             cursor.remaining()
         )));
     }
+    validate_coding_system_manager_graph(&manager)?;
+    Ok(manager)
+}
 
-    Ok(DumpCodingSystemManager {
-        systems_syms,
-        systems,
-        aliases_syms,
-        aliases,
-        alias_order_syms,
-        alias_order,
-        priority_syms,
-        priority,
-        keyboard_coding_sym,
-        keyboard_coding,
-        terminal_coding_sym,
-        terminal_coding,
-    })
+/// Cross-section symbol/object ID bounds belong to the surrounding loader;
+/// this section has only the local attrs/spec tables available for validation.
+pub(crate) fn validate_coding_system_manager_graph(
+    manager: &DumpCodingSystemManager,
+) -> Result<(), DumpError> {
+    if manager.attrs.len() > u32::MAX as usize || manager.specs.len() > u32::MAX as usize {
+        return Err(format_error("coding tables exceed wire index range"));
+    }
+    let mut bindings = HashSet::new();
+    for (name, spec) in &manager.bindings {
+        if *spec as usize >= manager.specs.len() {
+            return Err(format_error(format!(
+                "coding binding references missing spec {spec}"
+            )));
+        }
+        if !bindings.insert(name.0) {
+            return Err(format_error("duplicate coding binding name"));
+        }
+    }
+    for spec in &manager.specs {
+        match &spec.aliases {
+            DumpAliasList::Pending(names) if !names.is_empty() => {}
+            DumpAliasList::Materialized(DumpValue::Cons(_)) => {}
+            _ => return Err(format_error("coding alias list must have a nonempty head")),
+        }
+        if spec.attrs as usize >= manager.attrs.len() {
+            return Err(format_error(format!(
+                "coding spec references missing attrs {}",
+                spec.attrs
+            )));
+        }
+    }
+    for attrs in &manager.attrs {
+        let mut keys = HashSet::new();
+        for (key, _) in &attrs.properties_syms {
+            if !keys.insert(key.0) {
+                return Err(format_error("duplicate coding attrs property key"));
+            }
+        }
+        let mut keys = HashSet::new();
+        for (key, _) in &attrs.int_properties {
+            if !keys.insert(*key) {
+                return Err(format_error("duplicate coding attrs integer property key"));
+            }
+        }
+        if let Some(DumpBootstrapCodecRecipe::EncodingRs {
+            canonical_label, ..
+        }) = &attrs.bootstrap_recipe
+        {
+            validate_encoding_label(canonical_label)?;
+        }
+    }
+    Ok(())
 }
 
 fn read_header(section: &[u8]) -> Result<CodingHeader, DumpError> {
-    if section.len() < HEADER_SIZE {
-        return Err(DumpError::ImageFormatError(format!(
-            "coding section shorter than header: {} < {HEADER_SIZE}",
-            section.len()
-        )));
+    // Version is in the shared prefix. Reject v2 explicitly even if its header
+    // size/layout differs; there is no lossy old-name-table importer.
+    let mut prefix = Cursor::new(section);
+    if prefix.read_exact(16, "coding magic")? != CODING_MAGIC.as_slice() {
+        return Err(format_error("coding section has bad magic"));
     }
-    let header = *bytemuck::from_bytes::<CodingHeader>(&section[..HEADER_SIZE]);
-    if header.magic != CODING_MAGIC {
-        return Err(DumpError::ImageFormatError(
-            "coding section has bad magic".into(),
-        ));
+    let version = prefix.read_u32("coding version")?;
+    if version != CODING_FORMAT_VERSION {
+        return Err(DumpError::UnsupportedVersion(version));
     }
-    if header.version != CODING_FORMAT_VERSION {
-        return Err(DumpError::UnsupportedVersion(header.version));
-    }
+    let bytes = section
+        .get(..HEADER_SIZE)
+        .ok_or_else(|| format_error("coding section shorter than v3 header"))?;
+    let header: CodingHeader = bytemuck::pod_read_unaligned(bytes);
     if header.header_size != HEADER_SIZE as u32 {
-        return Err(DumpError::ImageFormatError(format!(
-            "coding header size {} does not match runtime header size {HEADER_SIZE}",
-            header.header_size
-        )));
+        return Err(format_error("coding header size does not match v3 layout"));
     }
     Ok(header)
 }
 
-fn write_coding_system_info(
-    out: &mut Vec<u8>,
-    info: &DumpCodingSystemInfo,
-) -> Result<(), DumpError> {
-    write_opt_sym(out, info.name_sym);
-    write_opt_string(out, info.name.as_deref())?;
-    write_opt_sym(out, info.coding_type_sym);
-    write_opt_string(out, info.coding_type.as_deref())?;
-    write_char(out, info.mnemonic);
-    write_eol_type(out, &info.eol_type);
-    write_bool(out, info.ascii_compatible_p);
-    write_sym_vec(out, &info.charset_list_syms)?;
-    write_string_vec(out, &info.charset_list)?;
-    write_opt_sym(out, info.post_read_conversion_sym);
-    write_opt_string(out, info.post_read_conversion.as_deref())?;
-    write_opt_sym(out, info.pre_write_conversion_sym);
-    write_opt_string(out, info.pre_write_conversion.as_deref())?;
-    write_opt_char(out, info.default_char);
-    write_bool(out, info.for_unibyte);
-    write_sym_value_pairs(out, &info.properties_syms)?;
-    write_string_value_pairs(out, &info.properties)?;
-    write_i64_value_pairs(out, &info.int_properties)?;
+fn write_attrs(out: &mut Vec<u8>, attrs: &DumpCodingAttrs) -> Result<(), DumpError> {
+    write_u32(out, attrs.base_name_sym.0);
+    write_u32(out, attrs.coding_type_sym.0);
+    write_u32(out, attrs.mnemonic as u32);
+    write_bool(out, attrs.ascii_compatible_p);
+    write_sym_vec(out, &attrs.charset_list_syms)?;
+    write_opt_sym(out, attrs.post_read_conversion_sym);
+    write_opt_sym(out, attrs.pre_write_conversion_sym);
+    write_opt_char(out, attrs.default_char);
+    write_bool(out, attrs.for_unibyte);
+    write_len(out, attrs.properties_syms.len(), "coding property count")?;
+    for (key, value) in &attrs.properties_syms {
+        write_u32(out, key.0);
+        write_value(out, value)?;
+    }
+    write_len(
+        out,
+        attrs.int_properties.len(),
+        "coding integer property count",
+    )?;
+    for (key, value) in &attrs.int_properties {
+        out.extend_from_slice(&key.to_ne_bytes());
+        write_value(out, value)?;
+    }
+    write_recipe(out, attrs.bootstrap_recipe.as_ref())?;
     Ok(())
 }
 
-fn read_coding_system_info(cursor: &mut Cursor<'_>) -> Result<DumpCodingSystemInfo, DumpError> {
-    Ok(DumpCodingSystemInfo {
-        name_sym: read_opt_sym(cursor)?,
-        name: read_opt_string(cursor)?,
-        coding_type_sym: read_opt_sym(cursor)?,
-        coding_type: read_opt_string(cursor)?,
-        mnemonic: read_char(cursor, "coding mnemonic")?,
-        eol_type: read_eol_type(cursor)?,
-        ascii_compatible_p: cursor.read_bool("coding ascii-compatible")?,
-        charset_list_syms: read_sym_vec(cursor)?,
-        charset_list: read_string_vec(cursor)?,
-        post_read_conversion_sym: read_opt_sym(cursor)?,
-        post_read_conversion: read_opt_string(cursor)?,
-        pre_write_conversion_sym: read_opt_sym(cursor)?,
-        pre_write_conversion: read_opt_string(cursor)?,
-        default_char: read_opt_char(cursor, "coding default char")?,
-        for_unibyte: cursor.read_bool("coding for-unibyte")?,
-        properties_syms: read_sym_value_pairs(cursor)?,
-        properties: read_string_value_pairs(cursor)?,
-        int_properties: read_i64_value_pairs(cursor)?,
+fn read_attrs(cursor: &mut Cursor<'_>) -> Result<DumpCodingAttrs, DumpError> {
+    let base_name_sym = DumpSymId(cursor.read_u32("coding base name")?);
+    let coding_type_sym = DumpSymId(cursor.read_u32("coding type")?);
+    let mnemonic = read_char(cursor, "coding mnemonic")?;
+    let ascii_compatible_p = cursor.read_bool("coding ascii-compatible")?;
+    let charset_list_syms = read_sym_vec(cursor)?;
+    let post_read_conversion_sym = read_opt_sym(cursor)?;
+    let pre_write_conversion_sym = read_opt_sym(cursor)?;
+    let default_char = read_opt_char(cursor)?;
+    let for_unibyte = cursor.read_bool("coding for-unibyte")?;
+    let len = read_count(cursor, 5, "coding property count")?;
+    let mut properties_syms = Vec::with_capacity(len);
+    for _ in 0..len {
+        properties_syms.push((
+            DumpSymId(cursor.read_u32("coding property key")?),
+            cursor.read_value()?,
+        ));
+    }
+    let len = read_count(cursor, 9, "coding integer property count")?;
+    let mut int_properties = Vec::with_capacity(len);
+    for _ in 0..len {
+        int_properties.push((
+            cursor.read_i64("coding integer property key")?,
+            cursor.read_value()?,
+        ));
+    }
+    Ok(DumpCodingAttrs {
+        base_name_sym,
+        coding_type_sym,
+        mnemonic,
+        ascii_compatible_p,
+        charset_list_syms,
+        post_read_conversion_sym,
+        pre_write_conversion_sym,
+        default_char,
+        for_unibyte,
+        properties_syms,
+        int_properties,
+        bootstrap_recipe: read_recipe(cursor)?,
     })
 }
 
-fn write_eol_type(out: &mut Vec<u8>, eol: &DumpEolType) {
-    write_u8(out, (*eol).into());
+fn write_registered_eol(out: &mut Vec<u8>, eol: &DumpRegisteredEol) {
+    match eol {
+        DumpRegisteredEol::Fixed(eol) => {
+            write_u8(out, 0);
+            write_u8(
+                out,
+                match eol {
+                    DumpFixedEol::Unix => 0,
+                    DumpFixedEol::Dos => 1,
+                    DumpFixedEol::Mac => 2,
+                },
+            );
+        }
+        DumpRegisteredEol::Subsidiaries(names) => {
+            write_u8(out, 1);
+            for name in names {
+                write_u32(out, name.0);
+            }
+        }
+    }
 }
 
-fn read_eol_type(cursor: &mut Cursor<'_>) -> Result<DumpEolType, DumpError> {
-    DumpEolType::try_from(cursor.read_u8("coding eol type")?).map_err(DumpError::from)
+fn read_registered_eol(cursor: &mut Cursor<'_>) -> Result<DumpRegisteredEol, DumpError> {
+    match cursor.read_u8("registered coding EOL tag")? {
+        0 => Ok(DumpRegisteredEol::Fixed(
+            match cursor.read_u8("fixed coding EOL tag")? {
+                0 => DumpFixedEol::Unix,
+                1 => DumpFixedEol::Dos,
+                2 => DumpFixedEol::Mac,
+                tag => return Err(invalid_tag("fixed coding EOL", tag)),
+            },
+        )),
+        1 => Ok(DumpRegisteredEol::Subsidiaries([
+            DumpSymId(cursor.read_u32("coding unix subsidiary")?),
+            DumpSymId(cursor.read_u32("coding dos subsidiary")?),
+            DumpSymId(cursor.read_u32("coding mac subsidiary")?),
+        ])),
+        tag => Err(invalid_tag("registered coding EOL", tag)),
+    }
+}
+
+fn write_recipe(
+    out: &mut Vec<u8>,
+    recipe: Option<&DumpBootstrapCodecRecipe>,
+) -> Result<(), DumpError> {
+    let Some(recipe) = recipe else {
+        write_u8(out, 0);
+        return Ok(());
+    };
+    write_u8(out, 1);
+    match recipe {
+        DumpBootstrapCodecRecipe::Utf8 { bom } => {
+            write_u8(out, 0);
+            write_bom(out, *bom);
+        }
+        DumpBootstrapCodecRecipe::Utf16 { endian, bom } => {
+            write_u8(out, 1);
+            write_u8(
+                out,
+                match endian {
+                    DumpCodecEndian::Big => 0,
+                    DumpCodecEndian::Little => 1,
+                },
+            );
+            write_bom(out, *bom);
+        }
+        DumpBootstrapCodecRecipe::RawText => write_u8(out, 2),
+        DumpBootstrapCodecRecipe::RawTextMultibyte => write_u8(out, 3),
+        DumpBootstrapCodecRecipe::EmacsMule => write_u8(out, 4),
+        DumpBootstrapCodecRecipe::SingleByte(codec) => {
+            write_u8(out, 5);
+            write_u8(
+                out,
+                match codec {
+                    DumpSingleByteCodec::Iso8859_1 => 0,
+                    DumpSingleByteCodec::Iso8859_9 => 1,
+                    DumpSingleByteCodec::Iso8859_15 => 2,
+                },
+            );
+        }
+        DumpBootstrapCodecRecipe::Ascii => write_u8(out, 6),
+        DumpBootstrapCodecRecipe::EncodingRs {
+            canonical_label,
+            source_charset,
+        } => {
+            write_u8(out, 7);
+            write_len(out, canonical_label.len(), "encoding label length")?;
+            out.extend_from_slice(canonical_label.as_bytes());
+            write_opt_sym(out, *source_charset);
+        }
+    }
+    Ok(())
+}
+
+fn read_recipe(cursor: &mut Cursor<'_>) -> Result<Option<DumpBootstrapCodecRecipe>, DumpError> {
+    if !cursor.read_bool("bootstrap recipe present")? {
+        return Ok(None);
+    }
+    let recipe = match cursor.read_u8("bootstrap recipe tag")? {
+        0 => DumpBootstrapCodecRecipe::Utf8 {
+            bom: read_bom(cursor)?,
+        },
+        1 => DumpBootstrapCodecRecipe::Utf16 {
+            endian: match cursor.read_u8("codec endian tag")? {
+                0 => DumpCodecEndian::Big,
+                1 => DumpCodecEndian::Little,
+                tag => return Err(invalid_tag("codec endian", tag)),
+            },
+            bom: read_bom(cursor)?,
+        },
+        2 => DumpBootstrapCodecRecipe::RawText,
+        3 => DumpBootstrapCodecRecipe::RawTextMultibyte,
+        4 => DumpBootstrapCodecRecipe::EmacsMule,
+        5 => {
+            DumpBootstrapCodecRecipe::SingleByte(match cursor.read_u8("single-byte codec tag")? {
+                0 => DumpSingleByteCodec::Iso8859_1,
+                1 => DumpSingleByteCodec::Iso8859_9,
+                2 => DumpSingleByteCodec::Iso8859_15,
+                tag => return Err(invalid_tag("single-byte codec", tag)),
+            })
+        }
+        6 => DumpBootstrapCodecRecipe::Ascii,
+        7 => {
+            let len = read_count(cursor, 1, "encoding label length")?;
+            let label = cursor.read_exact(len, "encoding label bytes")?;
+            let canonical_label = std::str::from_utf8(label)
+                .map_err(|_| format_error("encoding label is not UTF-8"))?
+                .to_owned();
+            validate_encoding_label(&canonical_label)?;
+            DumpBootstrapCodecRecipe::EncodingRs {
+                canonical_label,
+                source_charset: read_opt_sym(cursor)?,
+            }
+        }
+        tag => return Err(invalid_tag("bootstrap recipe", tag)),
+    };
+    Ok(Some(recipe))
+}
+
+fn validate_encoding_label(label: &str) -> Result<(), DumpError> {
+    match encoding_rs::Encoding::for_label(label.as_bytes()) {
+        Some(encoding) if encoding.name() == label => Ok(()),
+        _ => Err(format_error(format!(
+            "invalid or noncanonical encoding label {label:?}"
+        ))),
+    }
+}
+
+fn write_bom(out: &mut Vec<u8>, bom: DumpCodecBom) {
+    write_u8(
+        out,
+        match bom {
+            DumpCodecBom::Without => 0,
+            DumpCodecBom::Declared => 1,
+            DumpCodecBom::Auto => 2,
+        },
+    );
+}
+
+fn read_bom(cursor: &mut Cursor<'_>) -> Result<DumpCodecBom, DumpError> {
+    match cursor.read_u8("codec BOM tag")? {
+        0 => Ok(DumpCodecBom::Without),
+        1 => Ok(DumpCodecBom::Declared),
+        2 => Ok(DumpCodecBom::Auto),
+        tag => Err(invalid_tag("codec BOM", tag)),
+    }
 }
 
 fn write_sym_vec(out: &mut Vec<u8>, syms: &[DumpSymId]) -> Result<(), DumpError> {
@@ -308,7 +508,7 @@ fn write_sym_vec(out: &mut Vec<u8>, syms: &[DumpSymId]) -> Result<(), DumpError>
 }
 
 fn read_sym_vec(cursor: &mut Cursor<'_>) -> Result<Vec<DumpSymId>, DumpError> {
-    let len = read_len(cursor, "symbol vector count")?;
+    let len = read_count(cursor, 4, "symbol vector count")?;
     let mut syms = Vec::with_capacity(len);
     for _ in 0..len {
         syms.push(DumpSymId(cursor.read_u32("symbol vector element")?));
@@ -316,93 +516,10 @@ fn read_sym_vec(cursor: &mut Cursor<'_>) -> Result<Vec<DumpSymId>, DumpError> {
     Ok(syms)
 }
 
-fn write_string_vec(out: &mut Vec<u8>, values: &[String]) -> Result<(), DumpError> {
-    write_len(out, values.len(), "string vector count")?;
-    for value in values {
-        write_string(out, value)?;
-    }
-    Ok(())
-}
-
-fn read_string_vec(cursor: &mut Cursor<'_>) -> Result<Vec<String>, DumpError> {
-    let len = read_len(cursor, "string vector count")?;
-    let mut values = Vec::with_capacity(len);
-    for _ in 0..len {
-        values.push(read_string(cursor)?);
-    }
-    Ok(values)
-}
-
-fn write_sym_value_pairs(
-    out: &mut Vec<u8>,
-    pairs: &[(DumpSymId, DumpValue)],
-) -> Result<(), DumpError> {
-    write_len(out, pairs.len(), "symbol/value pair count")?;
-    for (sym, value) in pairs {
-        write_u32(out, sym.0);
-        write_value(out, value)?;
-    }
-    Ok(())
-}
-
-fn read_sym_value_pairs(cursor: &mut Cursor<'_>) -> Result<Vec<(DumpSymId, DumpValue)>, DumpError> {
-    let len = read_len(cursor, "symbol/value pair count")?;
-    let mut pairs = Vec::with_capacity(len);
-    for _ in 0..len {
-        pairs.push((
-            DumpSymId(cursor.read_u32("symbol/value symbol")?),
-            cursor.read_value()?,
-        ));
-    }
-    Ok(pairs)
-}
-
-fn write_string_value_pairs(
-    out: &mut Vec<u8>,
-    pairs: &[(String, DumpValue)],
-) -> Result<(), DumpError> {
-    write_len(out, pairs.len(), "string/value pair count")?;
-    for (key, value) in pairs {
-        write_string(out, key)?;
-        write_value(out, value)?;
-    }
-    Ok(())
-}
-
-fn read_string_value_pairs(cursor: &mut Cursor<'_>) -> Result<Vec<(String, DumpValue)>, DumpError> {
-    let len = read_len(cursor, "string/value pair count")?;
-    let mut pairs = Vec::with_capacity(len);
-    for _ in 0..len {
-        pairs.push((read_string(cursor)?, cursor.read_value()?));
-    }
-    Ok(pairs)
-}
-
-fn write_i64_value_pairs(out: &mut Vec<u8>, pairs: &[(i64, DumpValue)]) -> Result<(), DumpError> {
-    write_len(out, pairs.len(), "i64/value pair count")?;
-    for (key, value) in pairs {
-        write_i64(out, *key);
-        write_value(out, value)?;
-    }
-    Ok(())
-}
-
-fn read_i64_value_pairs(cursor: &mut Cursor<'_>) -> Result<Vec<(i64, DumpValue)>, DumpError> {
-    let len = read_len(cursor, "i64/value pair count")?;
-    let mut pairs = Vec::with_capacity(len);
-    for _ in 0..len {
-        pairs.push((read_i64(cursor, "i64/value key")?, cursor.read_value()?));
-    }
-    Ok(pairs)
-}
-
 fn write_opt_sym(out: &mut Vec<u8>, sym: Option<DumpSymId>) {
-    match sym {
-        Some(sym) => {
-            write_bool(out, true);
-            write_u32(out, sym.0);
-        }
-        None => write_bool(out, false),
+    write_bool(out, sym.is_some());
+    if let Some(sym) = sym {
+        write_u32(out, sym.0);
     }
 }
 
@@ -414,68 +531,25 @@ fn read_opt_sym(cursor: &mut Cursor<'_>) -> Result<Option<DumpSymId>, DumpError>
     }
 }
 
-fn write_opt_string(out: &mut Vec<u8>, value: Option<&str>) -> Result<(), DumpError> {
-    match value {
-        Some(value) => {
-            write_bool(out, true);
-            write_string(out, value)?;
-        }
-        None => write_bool(out, false),
-    }
-    Ok(())
-}
-
-fn read_opt_string(cursor: &mut Cursor<'_>) -> Result<Option<String>, DumpError> {
-    if cursor.read_bool("optional string present")? {
-        Ok(Some(read_string(cursor)?))
-    } else {
-        Ok(None)
-    }
-}
-
 fn write_opt_char(out: &mut Vec<u8>, value: Option<char>) {
-    match value {
-        Some(value) => {
-            write_bool(out, true);
-            write_char(out, value);
-        }
-        None => write_bool(out, false),
+    write_bool(out, value.is_some());
+    if let Some(value) = value {
+        write_u32(out, value as u32);
     }
 }
 
-fn read_opt_char(cursor: &mut Cursor<'_>, what: &str) -> Result<Option<char>, DumpError> {
+fn read_opt_char(cursor: &mut Cursor<'_>) -> Result<Option<char>, DumpError> {
     if cursor.read_bool("optional char present")? {
-        Ok(Some(read_char(cursor, what)?))
+        Ok(Some(read_char(cursor, "coding default char")?))
     } else {
         Ok(None)
     }
-}
-
-fn write_char(out: &mut Vec<u8>, value: char) {
-    write_u32(out, value as u32);
 }
 
 fn read_char(cursor: &mut Cursor<'_>, what: &str) -> Result<char, DumpError> {
     let value = cursor.read_u32(what)?;
-    char::from_u32(value).ok_or_else(|| {
-        DumpError::ImageFormatError(format!("{what} has invalid char scalar {value}"))
-    })
-}
-
-fn write_string(out: &mut Vec<u8>, value: &str) -> Result<(), DumpError> {
-    write_len(out, value.len(), "string byte length")?;
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
-}
-
-fn read_string(cursor: &mut Cursor<'_>) -> Result<String, DumpError> {
-    let len = read_len(cursor, "string byte length")?;
-    let mut bytes = Vec::with_capacity(len);
-    for _ in 0..len {
-        bytes.push(cursor.read_u8("string byte")?);
-    }
-    String::from_utf8(bytes)
-        .map_err(|err| DumpError::ImageFormatError(format!("invalid UTF-8 string: {err}")))
+    char::from_u32(value)
+        .ok_or_else(|| format_error(format!("{what} has invalid char scalar {value}")))
 }
 
 fn write_len(out: &mut Vec<u8>, len: usize, what: &str) -> Result<(), DumpError> {
@@ -483,16 +557,12 @@ fn write_len(out: &mut Vec<u8>, len: usize, what: &str) -> Result<(), DumpError>
     Ok(())
 }
 
-fn read_len(cursor: &mut Cursor<'_>, what: &str) -> Result<usize, DumpError> {
-    to_usize(cursor.read_u64(what)?, what)
-}
-
-fn write_i64(out: &mut Vec<u8>, value: i64) {
-    out.extend_from_slice(&value.to_ne_bytes());
-}
-
-fn read_i64(cursor: &mut Cursor<'_>, what: &str) -> Result<i64, DumpError> {
-    Ok(i64::from_ne_bytes(cursor.read_u64(what)?.to_ne_bytes()))
+fn read_count(cursor: &mut Cursor<'_>, stride: usize, what: &str) -> Result<usize, DumpError> {
+    let len = to_usize(cursor.read_u64(what)?, what)?;
+    if len > cursor.remaining() / stride {
+        return Err(format_error(format!("{what} exceeds remaining payload")));
+    }
+    Ok(len)
 }
 
 fn count_u64(count: usize, what: &str) -> Result<u64, DumpError> {
@@ -500,24 +570,27 @@ fn count_u64(count: usize, what: &str) -> Result<u64, DumpError> {
 }
 
 fn to_usize(count: u64, what: &str) -> Result<usize, DumpError> {
-    usize::try_from(count)
-        .map_err(|_| DumpError::ImageFormatError(format!("{what} overflows usize")))
+    usize::try_from(count).map_err(|_| format_error(format!("{what} overflows usize")))
+}
+
+fn format_error(message: impl Into<String>) -> DumpError {
+    DumpError::ImageFormatError(message.into())
+}
+fn invalid_tag(what: &str, tag: u8) -> DumpError {
+    format_error(format!("unknown {what} tag {tag}"))
 }
 
 pub(crate) fn empty_coding_system_manager() -> DumpCodingSystemManager {
     DumpCodingSystemManager {
-        systems_syms: Vec::new(),
-        systems: Vec::new(),
-        aliases_syms: Vec::new(),
-        aliases: Vec::new(),
-        alias_order_syms: Vec::new(),
-        alias_order: Vec::new(),
+        attrs: Vec::new(),
+        specs: Vec::new(),
+        bindings: Vec::new(),
+        definition_order_syms: Vec::new(),
         priority_syms: Vec::new(),
-        priority: Vec::new(),
         keyboard_coding_sym: None,
-        keyboard_coding: None,
         terminal_coding_sym: None,
-        terminal_coding: None,
+        sjis_coding_sym: None,
+        big5_coding_sym: None,
     }
 }
 

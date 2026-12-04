@@ -43,8 +43,8 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value, list_to_vec};
 // (stage-4 K2 oracleb batch 4); the names the remaining system callers use
 // resolve through these re-exports.
 pub use neovm_eval::emacs_core::eval::data::file_coding::{
-    WriteCodingFallback, coding_system_value_to_name, decode_file_name_lisp,
-    resolve_write_coding_system_symbol,
+    WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
+    decode_file_name_lisp, resolve_write_coding_system_symbol,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::current_user_home_bytes;
 pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home;
@@ -730,6 +730,7 @@ pub mod test_support {
     use neovm_eval::emacs_core::eval::Context;
     use neovm_value::error::Flow;
     use neovm_value::heap_types::LispString;
+    use neovm_value::intern::{intern, resolve_sym};
 
     /// Public mirror of the private `DecodedFileContents`.
     pub struct DecodedFileContentsForTest {
@@ -749,12 +750,18 @@ pub mod test_support {
         multibyte: bool,
         coding_system_for_read: Option<&str>,
     ) -> Result<DecodedFileContentsForTest, Flow> {
-        super::decode_insert_file_contents(eval, bytes, multibyte, coding_system_for_read).map(
-            |decoded| DecodedFileContentsForTest {
-                text: decoded.text,
-                coding: decoded.coding,
-            },
+        super::decode_insert_file_contents(
+            eval,
+            bytes,
+            multibyte,
+            coding_system_for_read
+                .filter(|name| !name.is_empty())
+                .map(intern),
         )
+        .map(|decoded| DecodedFileContentsForTest {
+            text: decoded.text,
+            coding: resolve_sym(decoded.coding).to_owned(),
+        })
     }
 }
 
@@ -5813,11 +5820,11 @@ fn prepare_write_region(
 
 struct DecodedFileContents {
     text: LispString,
-    coding: String,
+    coding: neovm_value::intern::SymId,
 }
 
 impl DecodedFileContents {
-    fn from_lisp_string(text: LispString, coding: String) -> Self {
+    fn from_lisp_string(text: LispString, coding: neovm_value::intern::SymId) -> Self {
         Self { text, coding }
     }
 
@@ -5844,12 +5851,12 @@ fn decode_insert_file_contents(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     bytes: &[u8],
     multibyte: bool,
-    coding_system_for_read: Option<&str>,
+    coding_system_for_read: Option<neovm_value::intern::SymId>,
 ) -> Result<DecodedFileContents, Flow> {
     if !multibyte {
         return Ok(DecodedFileContents::from_lisp_string(
             LispString::from_unibyte(bytes.to_vec()),
-            "no-conversion".to_string(),
+            intern("no-conversion"),
         ));
     }
 
@@ -5863,23 +5870,23 @@ fn decode_insert_file_contents(
     // `buffer-file-coding-system' `undecided-unix', because the fifth, bare LF
     // makes the text mixed; the prefix scan stopped at the third CR LF and
     // called the file DOS.
-    let coding =
-        match coding_system_for_read.filter(|coding| !coding.is_empty() && *coding != "nil") {
-            Some(coding) => coding.to_string(),
-            // A bare test context does not load the Lisp BOM recognizer used by
-            // `set-auto-coding-function`; keep the same observable fallback.
-            None if has_utf8_signature(bytes) => "utf-8-with-signature".to_string(),
-            // GNU uses the ordinary undecided category engine here, including
-            // while `load-with-code-conversion` binds set-auto-coding-for-load.
-            None => "undecided".to_string(),
-        };
+    let coding = match coding_system_for_read.filter(|coding| *coding != intern("nil")) {
+        Some(coding) => coding,
+        // A bare test context does not load the Lisp BOM recognizer used by
+        // `set-auto-coding-function`; keep the same observable fallback.
+        None if has_utf8_signature(bytes) => intern("utf-8-with-signature"),
+        // GNU uses the ordinary undecided category engine here, including
+        // while `load-with-code-conversion` binds set-auto-coding-for-load.
+        None => intern("undecided"),
+    };
 
-    let decoded = neovm_text::encoding::decode_file_bytes_in_context(eval, bytes, &coding)?;
+    let decoded = neovm_text::encoding::decode_file_bytes_in_context(
+        eval,
+        bytes,
+        neovm_text::encoding::RuntimeCodingSystem::from_symbol(coding),
+    )?;
     let (text, coding_system) = decoded.into_parts();
-    Ok(DecodedFileContents::from_lisp_string(
-        text,
-        resolve_sym(coding_system).to_owned(),
-    ))
+    Ok(DecodedFileContents::from_lisp_string(text, coding_system))
 }
 
 /// Which source decided the coding system `insert-file-contents` decodes with.
@@ -5898,21 +5905,21 @@ fn decode_insert_file_contents(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ReadCodingDecision {
     /// `coding-system-for-read` was non-nil and wins outright.
-    ForRead(String),
+    ForRead(neovm_value::intern::SymId),
     /// `set-auto-coding-function` found a `coding:` cookie, an
     /// `auto-coding-alist` entry or an `auto-coding-functions` hit.
-    AutoCoding(String),
+    AutoCoding(neovm_value::intern::SymId),
     /// `file-coding-system-alist` matched the file name.
-    FileNameAlist(String),
+    FileNameAlist(neovm_value::intern::SymId),
     /// Nothing decided; the undecided category engine detects.
     Undecided,
 }
 
 impl ReadCodingDecision {
     /// The coding-system name to decode with, or `None` for `undecided`.
-    fn coding_system(&self) -> Option<&str> {
+    fn coding_system(&self) -> Option<neovm_value::intern::SymId> {
         match self {
-            Self::ForRead(name) | Self::AutoCoding(name) | Self::FileNameAlist(name) => Some(name),
+            Self::ForRead(name) | Self::AutoCoding(name) | Self::FileNameAlist(name) => Some(*name),
             Self::Undecided => None,
         }
     }
@@ -5929,7 +5936,7 @@ fn decide_file_name_coding_for_insert_file_contents(
     beg: Value,
     end: Value,
     replace: Value,
-) -> Result<Option<String>, Flow> {
+) -> Result<Option<neovm_value::intern::SymId>, Flow> {
     let answer = neovm_eval::emacs_core::builtins::builtin_find_operation_coding_system(
         eval,
         vec![
@@ -5955,7 +5962,7 @@ fn decide_auto_coding_for_insert_file_contents(
     bytes: &[u8],
     requested: std::ops::Range<usize>,
     requested_end: Option<usize>,
-) -> Result<Option<String>, Flow> {
+) -> Result<Option<neovm_value::intern::SymId>, Flow> {
     let function = eval.visible_variable_value_or_nil("set-auto-coding-function");
     if function.is_nil() || requested.is_empty() {
         return Ok(None);
@@ -6021,7 +6028,7 @@ fn decide_auto_coding_for_insert_file_contents(
 fn auto_coding_system_name(
     eval: &neovm_eval::emacs_core::eval::Context,
     value: Value,
-) -> Result<Option<String>, Flow> {
+) -> Result<Option<neovm_value::intern::SymId>, Flow> {
     let symbol_mode = eval.symbol_mode();
     // `nil` is GNU's "I did not decide" answer (`NILP (coding_system)`,
     // src/fileio.c:4411, :5057), not a coding-system name.  `nil` is a symbol
@@ -6030,19 +6037,17 @@ fn auto_coding_system_name(
     if value.is_nil() {
         return Ok(None);
     }
-    let Some(name) = value
-        .as_symbol_name(symbol_mode)
-        .map(str::to_owned)
-        .or_else(|| {
-            value
-                .as_lisp_string()
-                .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
-        })
-    else {
+    let symbol = value.as_symbol_id(symbol_mode).or_else(|| {
+        value
+            .as_lisp_string()
+            .map(|string| intern(&neovm_value::emacs_char::to_utf8_lossy(string.as_bytes())))
+    });
+    let Some(symbol) = symbol else {
         return Ok(None);
     };
-    if eval.coding_systems().is_known_or_derived(&name) {
-        Ok(Some(name))
+    let coding = neovm_text::encoding::RuntimeCodingSystem::from_symbol(symbol);
+    if coding.is_registered(eval.coding_systems()) {
+        Ok(Some(symbol))
     } else {
         Ok(None)
     }
@@ -6294,13 +6299,12 @@ pub(crate) fn builtin_insert_file_contents(
     }
 
     let coding_val = eval.visible_variable_value_or_nil("coding-system-for-read");
-    let coding_system_for_read: Option<String> = match coding_val.kind() {
+    let coding_system_for_read = match coding_val.kind() {
         ValueKind::Nil => None,
-        ValueKind::Symbol(id) => Some(resolve_sym(id).to_owned()),
-        // Coding-system names are ASCII protocol identifiers; decode lossily.
+        ValueKind::Symbol(id) => Some(id),
         ValueKind::String => coding_val
             .as_lisp_string()
-            .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
+            .map(|string| intern(&neovm_value::emacs_char::to_utf8_lossy(string.as_bytes()))),
         _ => None,
     };
     // GNU `Finsert_file_contents` runs `Fexpand_file_name` on the filename
@@ -6538,7 +6542,7 @@ pub(crate) fn builtin_insert_file_contents(
     // `after-insert-file-set-coding' derives `buffer-file-coding-system'.
     eval.set_variable(
         "last-coding-system-used",
-        Value::from_sym_id(intern((&contents.coding).as_ref())),
+        Value::from_sym_id(contents.coding),
     );
 
     let inserted_char_count = run_after_insert_file_pipeline(
@@ -6841,8 +6845,9 @@ fn select_write_region_coding_system(
     // `(t CODING)' -- when `coding-system-require-warning' asks for that.
     // Asking the selector anyway scanned every character of the text for
     // every candidate coding system on each write.
-    let for_write =
-        coding_system_value_to_name(&eval.visible_variable_value_or_nil("coding-system-for-write"));
+    let for_write = coding_system_value_to_symbol(
+        &eval.visible_variable_value_or_nil("coding-system-for-write"),
+    );
     let require_warning = eval
         .visible_variable_value_or_nil("coding-system-require-warning")
         .is_truthy();
@@ -6877,8 +6882,8 @@ fn select_write_region_coding_system(
         .buffers
         .get(buffer_id)
         .and_then(|buf| buf.buffer_local_value("buffer-file-coding-system"))
-        .and_then(|value| coding_system_value_to_name(&value))
-        .map(|name| CodingValue::Coding(intern(&name)))
+        .and_then(|value| coding_system_value_to_symbol(&value))
+        .map(CodingValue::Coding)
         .unwrap_or(CodingValue::Unset);
     let slot = match eval
         .edit
@@ -6900,21 +6905,21 @@ fn select_write_region_coding_system(
     };
     let buffer_default = eval
         .buffer_default_value_fixed(&BUFFER_FILE_CODING_SYSTEM)
-        .and_then(|value| coding_system_value_to_name(&value))
-        .map(|name| CodingValue::Coding(intern(&name)))
+        .and_then(|value| coding_system_value_to_symbol(&value))
+        .map(CodingValue::Coding)
         .unwrap_or(CodingValue::Unset);
-    let source = match for_write.as_deref() {
+    let source = match for_write {
         Some(bound) => WriteCodingSource::Bound {
-            coding: intern(bound),
+            coding: bound,
             warning,
         },
         None => {
             let chosen = slot.chosen(fallback);
             WriteCodingSource::Buffer {
                 chosen,
-                class: neovm_text::emacs_core::coding::classify_write_coding(
+                class: neovm_text::emacs_core::coding::classify_write_coding_symbol(
                     &eval.coding_systems(),
-                    resolve_sym(chosen),
+                    chosen,
                 ),
             }
         }
@@ -7199,9 +7204,9 @@ fn write_region_without_handler(
     if !(native_auto_save_active(eval)
         && !buffer_file_is_auto_save_file(eval, prepared.source.coding_buffer()))
         && !coding_for_write.is_nil()
-        && let Some(name) = coding_for_write.as_symbol_name(symbol_mode)
-        && name != "nil"
-        && !eval.coding_systems().is_known_or_derived(name)
+        && let Some(symbol) = coding_for_write.as_symbol_id(symbol_mode)
+        && !neovm_text::encoding::RuntimeCodingSystem::from_symbol(symbol)
+            .is_registered(eval.coding_systems())
     {
         return Err(signal(
             LispCondition::CodingSystemError,

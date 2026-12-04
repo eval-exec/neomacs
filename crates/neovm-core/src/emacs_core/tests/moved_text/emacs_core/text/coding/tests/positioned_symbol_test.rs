@@ -88,12 +88,16 @@ fn positioned_coding_metadata_cache_never_bypasses_disabled_symbol_checks() {
         Value::NIL
     );
     assert!(
-        builtin_coding_system_aliases(ctx.coding_systems(), vec![coding], SymbolMode::Positioned)
-            .unwrap()
-            .is_cons()
+        builtin_coding_system_aliases(
+            ctx.coding_systems_mut(),
+            vec![coding],
+            SymbolMode::Positioned
+        )
+        .unwrap()
+        .is_cons()
     );
     wrong_symbol_operand(
-        builtin_coding_system_aliases(ctx.coding_systems(), vec![coding], SymbolMode::Bare),
+        builtin_coding_system_aliases(ctx.coding_systems_mut(), vec![coding], SymbolMode::Bare),
         coding,
     );
 }
