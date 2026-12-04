@@ -201,6 +201,11 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         self.automatic_composition = rules;
         self
     }
+
+    pub(crate) fn with_measurement_mode(mut self, mode: DisplayRowMeasurementMode) -> Self {
+        self.measurement_mode = mode;
+        self
+    }
     pub(crate) fn new(
         font_metrics: &'emit mut Option<FontMetricsService>,
         face_resolver: &'face FaceResolver,

@@ -111,6 +111,12 @@ impl MeasuredPositionChrome {
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
                 evaluator.owned_root_retainer(),
             ),
+        )
+        .with_measurement_mode(
+            crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                params.window_system,
+                params.preserve_fractional_glyph_advances,
+            ),
         );
         let outcome = request.measure_position(&mut WindowChromeRowsRenderState::new(
             output,

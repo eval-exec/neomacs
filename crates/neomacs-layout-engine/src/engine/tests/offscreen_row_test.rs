@@ -2332,28 +2332,50 @@ fn worker_unicode_wrap_boundaries_and_mixed_fonts_match_fresh_layout() {
 
 #[test]
 fn worker_prepares_long_unicode_source_fragments() {
-    for text in [
-        "café words ",
-        "好好 words ",
-        "á words ",
-        "שלום words ",
-        "سلام words ",
-        "👩‍💻 words ",
-    ] {
-        for wrap in ["nil", "t"] {
-            // Each physical line can wrap into up to 8 tall (34px) rows under
-            // wider default fonts (e.g. macOS); physical line 1 stays fully
-            // inside the 600px viewport while line 2 can land on a partially
-            // clipped bottom row where `force_start` must decline replay.
-            first_visit_with_setup(
-                None,
-                &format!("{}\n", text.repeat(30)),
-                None,
-                0,
-                1,
-                Some(&format!("(setq word-wrap {wrap})")),
-            );
+    for quantization in ["snap", "preserve"] {
+        for text in [
+            "café words ",
+            "好好 words ",
+            "á words ",
+            "שלום words ",
+            "سلام words ",
+            "سلام👩‍💻 words ",
+            "👩‍💻 words ",
+        ] {
+            for wrap in ["nil", "t"] {
+                // Each physical line can wrap into up to 8 tall (34px) rows under
+                // wider default fonts (e.g. macOS); physical line 1 stays fully
+                // inside the 600px viewport while line 2 can land on a partially
+                // clipped bottom row where `force_start` must decline replay.
+                first_visit_with_setup(
+                    None,
+                    &format!("{}\n", text.repeat(30)),
+                    None,
+                    0,
+                    1,
+                    Some(&format!(
+                        "(setq word-wrap {wrap} neomacs-glyph-advance-quantization '{quantization})"
+                    )),
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn worker_arabic_shaped_wrap_matches_fresh_layout_for_advance_policies() {
+    let line = format!("{}\n", "سلام words ".repeat(30));
+    for quantization in ["snap", "preserve"] {
+        first_visit_with_setup(
+            None,
+            &line,
+            None,
+            0,
+            1,
+            Some(&format!(
+                "(setq word-wrap t neomacs-glyph-advance-quantization '{quantization})"
+            )),
+        );
     }
 }
 

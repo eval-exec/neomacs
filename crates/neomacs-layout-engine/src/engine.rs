@@ -1964,6 +1964,12 @@ impl LayoutEngine {
                 face_resolver,
                 &mut decoration_face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
+            )
+            .with_measurement_mode(
+                crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                    frame_params.window_system,
+                    frame_params.preserve_fractional_glyph_advances,
+                ),
             ),
         );
     }
@@ -9086,6 +9092,12 @@ impl LayoutEngine {
                     face_resolver,
                     &mut face_ids,
                     root_scope,
+                )
+                .with_measurement_mode(
+                    crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                        frame_params.window_system,
+                        frame_params.preserve_fractional_glyph_advances,
+                    ),
                 )
                 .with_face_realizer(realizer)
                 .with_automatic_composition(automatic_composition),

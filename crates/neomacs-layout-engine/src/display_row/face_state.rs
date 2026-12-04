@@ -584,7 +584,10 @@ impl<'a> DisplayRowFaceRealizer<'a> {
 /// logical-cell rows retain column-based lower bounds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DisplayRowMeasurementMode {
+    /// Concrete font widths with the historical fractional placement.
     ConcreteFont,
+    /// Concrete font widths rounded to integer pixels.
+    ConcreteFontSnap,
     LogicalCells,
 }
 
@@ -597,8 +600,16 @@ impl DisplayRowMeasurementMode {
         }
     }
 
+    pub(crate) fn from_frame_policy(window_system: bool, preserve_fractional: bool) -> Self {
+        match (window_system, preserve_fractional) {
+            (true, true) => Self::ConcreteFont,
+            (true, false) => Self::ConcreteFontSnap,
+            (false, _) => Self::LogicalCells,
+        }
+    }
+
     pub(crate) fn uses_concrete_font_geometry(self) -> bool {
-        matches!(self, Self::ConcreteFont)
+        matches!(self, Self::ConcreteFont | Self::ConcreteFontSnap)
     }
 
     fn minimum_glyph_advance_px(self, measured: Option<f32>, logical_advance_px: f32) -> f32 {
@@ -606,16 +617,44 @@ impl DisplayRowMeasurementMode {
             // GNU GUI redisplay takes an ordinary character's width from the
             // concrete font's per-character metric.  Logical columns are only
             // the fallback when no font measurement exists.
-            Self::ConcreteFont if measured.is_some() => 1.0,
-            Self::ConcreteFont | Self::LogicalCells => logical_advance_px,
+            Self::ConcreteFont | Self::ConcreteFontSnap if measured.is_some() => 1.0,
+            Self::ConcreteFont | Self::ConcreteFontSnap | Self::LogicalCells => logical_advance_px,
         }
     }
 
-    fn quantization(self) -> GlyphAdvanceQuantization {
+    pub(crate) fn quantization(self) -> GlyphAdvanceQuantization {
         match self {
             Self::ConcreteFont => GlyphAdvanceQuantization::PreserveLogicalPixels,
+            Self::ConcreteFontSnap => GlyphAdvanceQuantization::SnapToIntegerPixels,
             Self::LogicalCells => GlyphAdvanceQuantization::SnapToIntegerPixels,
         }
+    }
+}
+
+#[cfg(test)]
+mod glyph_quantization_tests {
+    use super::DisplayRowMeasurementMode as Mode;
+    use crate::glyph_advance::GlyphAdvanceQuantization as Quantization;
+
+    #[test]
+    fn frame_quantization_maps_gui_policy_and_keeps_terminal_snapped() {
+        assert_eq!(
+            Mode::from_frame_policy(true, false).quantization(),
+            Quantization::SnapToIntegerPixels
+        );
+        assert_eq!(
+            Mode::from_frame_policy(true, true).quantization(),
+            Quantization::PreserveLogicalPixels
+        );
+        assert_eq!(
+            Mode::from_frame_policy(false, true).quantization(),
+            Quantization::SnapToIntegerPixels
+        );
+    }
+
+    #[test]
+    fn preserve_policy_keeps_subpixel_measured_advances() {
+        assert_eq!(Quantization::PreserveLogicalPixels.quantize(0.5, 1.0), 0.5);
     }
 }
 
@@ -796,6 +835,10 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
 }
 
 impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
+    fn glyph_advance_quantization(&self) -> GlyphAdvanceQuantization {
+        self.quantization
+    }
+
     fn fixed_terminal_cell_advances(
         &self,
         face_id: FaceId,
@@ -932,7 +975,10 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
 
     fn display_geometry_backend(&self) -> DisplayGeometryBackend {
         match self.mode {
-            DisplayRowMeasurementMode::ConcreteFont => DisplayGeometryBackend::WindowSystemPixels,
+            DisplayRowMeasurementMode::ConcreteFont
+            | DisplayRowMeasurementMode::ConcreteFontSnap => {
+                DisplayGeometryBackend::WindowSystemPixels
+            }
             DisplayRowMeasurementMode::LogicalCells => DisplayGeometryBackend::TerminalCells,
         }
     }

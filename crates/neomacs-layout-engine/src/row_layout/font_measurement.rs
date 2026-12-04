@@ -127,6 +127,7 @@ impl FontSnapshotOwner {
         items: Vec<crate::display_item::DisplayItem>,
         faces: Vec<DisplayRowFace>,
         fonts: &mut FontMetricsService,
+        glyph_advance_quantization: crate::glyph_advance::GlyphAdvanceQuantization,
         limits: super::program::RowProgramLimits,
     ) -> Result<super::program::RowProgram, RowProgramError> {
         let snapshot = self.candidate(&faces, fonts, &items)?;
@@ -134,7 +135,7 @@ impl FontSnapshotOwner {
             geometry,
             items,
             faces,
-            super::program::RowMeasurements::Deferred(snapshot.clone()),
+            super::program::RowMeasurements::Deferred(snapshot.clone(), glyph_advance_quantization),
             limits,
         )?;
         // A rejected row cannot consume another font reservation.

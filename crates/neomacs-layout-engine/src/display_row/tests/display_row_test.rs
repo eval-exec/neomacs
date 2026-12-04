@@ -3017,6 +3017,53 @@ fn display_row_gui_renderer_preserves_narrow_proportional_glyph_advance() {
 }
 
 #[test]
+fn display_row_gui_renderer_snaps_proportional_glyph_advance_to_integer_pixels() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut base = base_face();
+    base.font_family = std::sync::Arc::from("Noto Sans");
+    base.font_size = 9.12871;
+    base.font_weight = 400;
+    base.set_measured_char_width_px(7.2);
+    base.font_ascent = 10.0;
+    let render = |mode| {
+        let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
+        let mut renderer = DisplayRowRenderer::new(&mut font_metrics, mode);
+        let table = FaceTable::new();
+        let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
+        let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
+        let request = display_row_request_from_base_face(
+            DisplayRowGeometry {
+                line_number_width: 0.0,
+                y: 0.0,
+                width: 240.0,
+                height: 17.0,
+                char_width: 7.2,
+                ascent: 10.0,
+                tab_policy: crate::display_row::builder::DisplayTabPolicy::every(8),
+            },
+            &mut face_ids,
+            &base,
+            GlyphRowRole::Text,
+            std::collections::HashMap::new(),
+        );
+        render_lisp_string_row(
+            &mut renderer,
+            request,
+            Value::string(".agent-sh"),
+            &resolver,
+            &mut face_ids,
+        )
+        .expect("display source row")
+    };
+    let measured = render(DisplayRowMeasurementMode::ConcreteFont);
+    let snapped = render(DisplayRowMeasurementMode::ConcreteFontSnap);
+    let measured_width = measured.row().glyphs[GlyphArea::Text.index()][0].pixel_width;
+    let snapped_width = snapped.row().glyphs[GlyphArea::Text.index()][0].pixel_width;
+    assert!(measured_width > 0.0 && measured_width < 7.2);
+    assert_eq!(snapped_width, measured_width.round());
+}
+
+#[test]
 fn display_row_gui_measurement_preserves_narrow_proportional_text_run_advances() {
     let mut base = base_face();
     base.font_family = std::sync::Arc::from("Noto Sans");
@@ -3155,7 +3202,8 @@ fn measured_font_width_can_shrink_below_the_frame_grid() {
                 &mut font_metrics,
             );
             let expected = match mode {
-                DisplayRowMeasurementMode::ConcreteFont => width,
+                DisplayRowMeasurementMode::ConcreteFont
+                | DisplayRowMeasurementMode::ConcreteFontSnap => width,
                 DisplayRowMeasurementMode::LogicalCells => width.max(fallback.char_width()),
             };
             assert_eq!(
@@ -3283,7 +3331,7 @@ fn display_text_run_measurement_plan_builds_from_shaped_glyphs() {
             .iter()
             .map(|advance| (advance.char_offset, advance.byte_offset, advance.advance_px))
             .collect::<Vec<_>>(),
-        vec![(0, 0, 6.0), (1, 1, 7.0), (2, 3, 8.5)]
+        vec![(0, 0, 2.0), (1, 1, 7.0), (2, 3, 8.5)]
     );
 }
 

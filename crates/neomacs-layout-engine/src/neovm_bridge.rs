@@ -1050,6 +1050,10 @@ pub fn frame_params_from_neovm(
         font_pixel_size: frame.font_pixel_size,
         image_scale_environment: image_scale_environment(frame, vars),
         window_system: frame.effective_window_system().is_some(),
+        preserve_fractional_glyph_advances: vars
+            .value_by_name("neomacs-glyph-advance-quantization")
+            .and_then(|value| value.as_symbol_name(neovm_core::tagged::value::SymbolMode::Bare))
+            == Some("preserve"),
         background: bg,
         vertical_border_fg: face_fg_pixel(face_table, FixedFace::VerticalBorder, fg),
         zero_width_vertical_border_edge: match frame
@@ -2788,6 +2792,10 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         char_width,
         char_height,
         window_system: is_window_system,
+        preserve_fractional_glyph_advances: vars
+            .value_by_name("neomacs-glyph-advance-quantization")
+            .and_then(|value| value.as_symbol_name(neovm_core::tagged::value::SymbolMode::Bare))
+            == Some("preserve"),
         glyph_matrix_row_scale: glyph_matrix_input.row_scale(),
         glyph_matrix_rows: glyph_matrix_input.allocated_rows(),
         smallest_opened_font_height: frame.layout_inputs().smallest_opened_font_height,

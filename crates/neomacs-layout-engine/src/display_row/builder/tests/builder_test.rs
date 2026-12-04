@@ -15,6 +15,7 @@ use crate::display_text_run_measurement::{
     DisplayTextRunAdvance, DisplayTextRunByteAdvance, DisplayTextRunMeasurement,
     DisplayTextRunMeasurementPlan,
 };
+use crate::glyph_advance::GlyphAdvanceQuantization;
 use crate::output::builder::DisplayOutputBuilder;
 use crate::string_property_snapshot::StringSourceRootScope;
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
@@ -47,6 +48,94 @@ fn layout() -> DisplayRowLayout {
         space_image_params: None,
         line_wrap: crate::display_row::append_context::DisplayRowLineWrap::chrome_row(),
     }
+}
+
+struct FractionalSpaceWidthMeasurer {
+    quantization: GlyphAdvanceQuantization,
+}
+
+impl DisplayGlyphMeasurer for FractionalSpaceWidthMeasurer {
+    fn glyph_advance_quantization(&self) -> GlyphAdvanceQuantization {
+        self.quantization
+    }
+
+    fn glyph_advance_px(
+        &mut self,
+        _ch: char,
+        _face_id: FaceId,
+        _columns: u8,
+        _fallback_advance_px: f32,
+    ) -> Option<f32> {
+        Some(8.0)
+    }
+
+    fn face_space_width_px(&mut self, _face_id: FaceId) -> Option<f32> {
+        Some(25.0)
+    }
+}
+
+fn fractional_space_item() -> DisplayItem {
+    text_item(" ").with_layout(DisplayItemLayout {
+        raise: None,
+        height: None,
+        space_width: Some(0.5),
+        break_after_row: false,
+    })
+}
+
+#[test]
+fn space_width_uses_the_admitted_width_for_glyph_and_pen() {
+    for (quantization, expected_width) in [
+        (GlyphAdvanceQuantization::SnapToIntegerPixels, 13.0),
+        (GlyphAdvanceQuantization::PreserveLogicalPixels, 12.5),
+    ] {
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        let mut measurer = FractionalSpaceWidthMeasurer { quantization };
+        let row_layout = layout();
+        let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+            &row_layout,
+            &mut row,
+            &mut measurer,
+            DisplayRowPosition::new(0.0, 0),
+            40.0,
+        );
+        let space = writer.push_item(fractional_space_item());
+        assert_eq!(space.status(), DisplayRowAppendStatus::Complete);
+        assert_eq!(space.slots()[0].width_px(), expected_width);
+        assert_eq!(space.end().x_px(), expected_width);
+
+        let following = writer.push_item(text_item("X"));
+        assert_eq!(following.status(), DisplayRowAppendStatus::Complete);
+        assert_eq!(following.slots()[0].x_px(), expected_width);
+        assert_eq!(following.end().x_px(), expected_width + 8.0);
+        assert_eq!(
+            row.glyphs[GlyphArea::Text.index()][0].pixel_width,
+            expected_width
+        );
+    }
+}
+
+#[test]
+fn snapped_space_width_rejects_when_only_its_fractional_width_would_fit() {
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    let mut measurer = FractionalSpaceWidthMeasurer {
+        quantization: GlyphAdvanceQuantization::SnapToIntegerPixels,
+    };
+    let row_layout = layout();
+    let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+        &row_layout,
+        &mut row,
+        &mut measurer,
+        DisplayRowPosition::new(0.0, 0),
+        12.75,
+    );
+
+    let progress = writer.push_item(fractional_space_item());
+
+    assert_eq!(progress.status(), DisplayRowAppendStatus::Clipped);
+    assert_eq!(progress.end().x_px(), 0.0);
+    assert!(progress.slots().is_empty());
+    assert!(row.glyphs[GlyphArea::Text.index()].is_empty());
 }
 
 fn fresh_integer_pen(row: &GlyphRow, char_width: f32) -> Option<ExactIntegerChromePen> {
@@ -807,6 +896,51 @@ fn append_measured_display_item_to_current_text_row_uses_glyph_measurer() {
             assert_eq!(glyphs[1].pixel_width, 4.0);
         })
         .expect("current row");
+}
+
+#[test]
+fn row_writer_places_fractional_glyphs_with_the_selected_quantization() {
+    struct FixedAdvance(GlyphAdvanceQuantization);
+
+    impl DisplayGlyphMeasurer for FixedAdvance {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(7.22)
+        }
+
+        fn glyph_advance_quantization(&self) -> GlyphAdvanceQuantization {
+            self.0
+        }
+    }
+
+    let text = "x".repeat(40);
+    for (policy, advance, width) in [
+        (GlyphAdvanceQuantization::SnapToIntegerPixels, 7.0, 280.0),
+        (GlyphAdvanceQuantization::PreserveLogicalPixels, 7.22, 288.8),
+    ] {
+        let row_layout = layout();
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        let mut measurer = FixedAdvance(policy);
+        let progress = DisplayRowProgressWriter::with_glyph_measurer(
+            &row_layout,
+            &mut row,
+            &mut measurer,
+            DisplayRowPosition::new(0.0, 0),
+            400.0,
+        )
+        .push_item(independent_text_item(&text));
+
+        assert_eq!(progress.slots().len(), 40);
+        assert!((progress.end().x_px() - width).abs() < 0.01);
+        for (index, slot) in progress.slots().iter().enumerate() {
+            assert!((slot.x_px() - index as f32 * advance).abs() < 0.01);
+        }
+    }
 }
 
 #[test]

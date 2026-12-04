@@ -391,6 +391,8 @@ pub struct WindowParams {
     pub char_height: f32,
     /// Whether the containing frame is a real window-system frame.
     pub window_system: bool,
+    /// Preserve fractional measured glyph advances on GUI frames.
+    pub preserve_fractional_glyph_advances: bool,
     /// GNU desired-matrix row scale owned by this live window.
     pub glyph_matrix_row_scale: std::num::NonZeroU32,
     pub glyph_matrix_rows: Option<usize>,
@@ -647,6 +649,9 @@ pub struct FrameParams {
     pub image_scale_environment: ImageScaleEnvironment,
     /// Whether this frame is backed by a window-system display.
     pub window_system: bool,
+    /// Preserve fractional measured glyph advances for GUI text.  Terminal
+    /// frames always quantize to integer cell pixels.
+    pub preserve_fractional_glyph_advances: bool,
     /// Frame background color (sRGB pixel)
     pub background: u32,
     /// Vertical border face foreground color (sRGB pixel)

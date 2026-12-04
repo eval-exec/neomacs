@@ -230,6 +230,7 @@ fn native_font_authority_spends_only_its_owner_reservation() {
             Vec::new(),
             original.clone(),
             &mut source,
+            crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
             crate::row_layout::program::RowProgramLimits {
                 items: 0,
                 text_bytes: 4096,

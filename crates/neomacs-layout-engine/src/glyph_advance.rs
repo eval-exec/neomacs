@@ -25,7 +25,9 @@ impl GlyphAdvanceQuantization {
         };
 
         match self {
-            Self::PreserveLogicalPixels => advance.max(minimum).max(1.0),
+            // Preserve is the pre-quantization behavior: retain a measured
+            // positive advance, including subpixel widths.
+            Self::PreserveLogicalPixels => advance,
             Self::SnapToIntegerPixels => advance.round().max(minimum.round().max(1.0)),
         }
     }

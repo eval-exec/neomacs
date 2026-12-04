@@ -764,6 +764,12 @@ impl BufferSourceOutputSetup {
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
                 evaluator.owned_root_retainer(),
             ),
+        )
+        .with_measurement_mode(
+            crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                params.window_system,
+                params.preserve_fractional_glyph_advances,
+            ),
         );
         let measured = render_or_retain_window_chrome(
             output.reborrow(),
@@ -1157,6 +1163,12 @@ impl BufferSourceOutputSetup {
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     evaluator.owned_root_retainer(),
+                ),
+            )
+            .with_measurement_mode(
+                crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                    params.window_system,
+                    params.preserve_fractional_glyph_advances,
                 ),
             );
 
@@ -1573,6 +1585,12 @@ impl BufferSourceOutputSetup {
                 &mut face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     evaluator.owned_root_retainer(),
+                ),
+            )
+            .with_measurement_mode(
+                crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                    params.window_system,
+                    params.preserve_fractional_glyph_advances,
                 ),
             );
 
@@ -2177,6 +2195,12 @@ impl BufferSourceOutputSetup {
             &mut face_ids,
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
                 evaluator.owned_root_retainer(),
+            ),
+        )
+        .with_measurement_mode(
+            crate::display_row::face_state::DisplayRowMeasurementMode::from_frame_policy(
+                params.window_system,
+                params.preserve_fractional_glyph_advances,
             ),
         );
         let mut output_emitter = output_emitter;

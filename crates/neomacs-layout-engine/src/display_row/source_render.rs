@@ -1144,10 +1144,16 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         use crate::display_face_layout::HeightFaceMeasurement;
         match (self.measurement_mode, self.font_metrics.as_mut()) {
             (DisplayRowMeasurementMode::LogicalCells, _) => HeightFaceMeasurement::LogicalCells,
-            (DisplayRowMeasurementMode::ConcreteFont, Some(service)) => {
-                HeightFaceMeasurement::ConcreteFont(service)
-            }
-            (DisplayRowMeasurementMode::ConcreteFont, None) => HeightFaceMeasurement::DeferredFont,
+            (
+                DisplayRowMeasurementMode::ConcreteFont
+                | DisplayRowMeasurementMode::ConcreteFontSnap,
+                Some(service),
+            ) => HeightFaceMeasurement::ConcreteFont(service),
+            (
+                DisplayRowMeasurementMode::ConcreteFont
+                | DisplayRowMeasurementMode::ConcreteFontSnap,
+                None,
+            ) => HeightFaceMeasurement::DeferredFont,
         }
     }
 

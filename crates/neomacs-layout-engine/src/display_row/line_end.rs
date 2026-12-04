@@ -99,7 +99,9 @@ pub(crate) fn extend_fill_runs(
     };
     match mode {
         DisplayRowMeasurementMode::LogicalCells => true,
-        DisplayRowMeasurementMode::ConcreteFont => extend.bg != frame_background,
+        DisplayRowMeasurementMode::ConcreteFont | DisplayRowMeasurementMode::ConcreteFontSnap => {
+            extend.bg != frame_background
+        }
     }
 }
 

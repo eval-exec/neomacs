@@ -790,7 +790,8 @@ impl DisplayRowGeometryState {
 
     pub(crate) fn include_glyph_vertical_metrics(&mut self, glyph_height: f32, glyph_ascent: f32) {
         match self.measurement_mode {
-            DisplayRowMeasurementMode::ConcreteFont => {}
+            DisplayRowMeasurementMode::ConcreteFont
+            | DisplayRowMeasurementMode::ConcreteFontSnap => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
         let mut metrics =
@@ -803,7 +804,8 @@ impl DisplayRowGeometryState {
 
     pub(crate) fn include_row_extents(&mut self, height: f32, ascent: f32) {
         match self.measurement_mode {
-            DisplayRowMeasurementMode::ConcreteFont => {}
+            DisplayRowMeasurementMode::ConcreteFont
+            | DisplayRowMeasurementMode::ConcreteFontSnap => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
         // Face resolution runs before knowing whether the position renders text
@@ -821,7 +823,8 @@ impl DisplayRowGeometryState {
     /// newline itself contributes no font height.
     pub(crate) fn replace_current_row_metrics(&mut self, height: f32, ascent: f32) {
         match self.measurement_mode {
-            DisplayRowMeasurementMode::ConcreteFont => {}
+            DisplayRowMeasurementMode::ConcreteFont
+            | DisplayRowMeasurementMode::ConcreteFontSnap => {}
             DisplayRowMeasurementMode::LogicalCells => return,
         }
         self.height = height.max(0.0);
@@ -1078,7 +1081,8 @@ impl CurrentDisplayRowMetrics {
             self.reset(advance.default_height, advance.default_ascent);
         }
         let line_spacing = match measurement_mode {
-            DisplayRowMeasurementMode::ConcreteFont => advance.kind.line_spacing(),
+            DisplayRowMeasurementMode::ConcreteFont
+            | DisplayRowMeasurementMode::ConcreteFontSnap => advance.kind.line_spacing(),
             DisplayRowMeasurementMode::LogicalCells => ResolvedLineSpacing::NONE,
         }
         .pixels();

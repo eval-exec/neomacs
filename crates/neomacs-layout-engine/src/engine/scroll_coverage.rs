@@ -1469,7 +1469,10 @@ impl LayoutEngine {
         let context = BufferSourceFaceResolutionContext::new(
             &view,
             &resolver,
-            DisplayRowMeasurementPolicy::for_mode(DisplayRowMeasurementMode::ConcreteFont),
+            DisplayRowMeasurementPolicy::for_mode(DisplayRowMeasurementMode::from_frame_policy(
+                bootstrap.window_system,
+                bootstrap.preserve_fractional_glyph_advances,
+            )),
             resolver.default_face(),
             base_id,
             metrics,
@@ -1617,15 +1620,24 @@ impl LayoutEngine {
                 captured.items,
                 faces,
                 fonts,
+                DisplayRowMeasurementMode::from_frame_policy(
+                    bootstrap.window_system,
+                    bootstrap.preserve_fractional_glyph_advances,
+                )
+                .quantization(),
                 limits,
             )?
         } else {
+            let measurement_mode = DisplayRowMeasurementMode::from_frame_policy(
+                bootstrap.window_system,
+                bootstrap.preserve_fractional_glyph_advances,
+            );
             let mut measurer = DisplayRowGlyphMeasurer::with_mode(
                 &faces,
                 realizer.font_metrics_service_mut(),
                 metrics.char_width(),
-                GlyphAdvanceQuantization::PreserveLogicalPixels,
-                DisplayRowMeasurementMode::ConcreteFont,
+                measurement_mode.quantization(),
+                measurement_mode,
             );
             RowProgram::capture_fragment(
                 geometry,
