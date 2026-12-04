@@ -546,9 +546,9 @@ impl Evaluator<'_, '_> {
                 }
                 None
             }
-            Opcode::InlineEntry(_) => {
-                // The source owner, not this IR, owns replay/depth/attention
-                // side metadata. Never assume that an inline guard succeeds.
+            Opcode::InlineEntry(_) | Opcode::ItuGuard(_) => {
+                // The source owner, not this IR, owns replay/depth/attention/ITU
+                // side metadata. Never assume that an inline/ITU guard succeeds.
                 return Ok(Some(
                     self.frame(
                         inst.frame

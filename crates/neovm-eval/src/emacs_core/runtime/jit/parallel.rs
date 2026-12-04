@@ -111,6 +111,8 @@ pub(crate) mod loop_compiler;
 pub(crate) mod registry;
 pub(crate) mod runtime_v2;
 #[cfg(feature = "jit")]
+pub(crate) mod ssa_compiler;
+#[cfg(feature = "jit")]
 pub(crate) mod trampoline;
 use hof::HofInput;
 pub(crate) use hof::ParallelCompiledHofCode;
@@ -122,11 +124,12 @@ pub(crate) use registry::{
 };
 pub(crate) use runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, InterleavedDepthGuard,
-    LeafCallGuard, MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor, NmjitCallKind,
-    NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext, NmjitPollStatus,
-    OwnerRuntimeV2, SafepointEntry, WorldBases, assert_not_in_nmjit_leaf_call,
-    bump_itu_invalidation_seq, count_native_roots, current_itu_invalidation_seq,
-    itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
+    LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MaterializedDeoptFrame, NativeAnchorScope,
+    NativeFrameAnchor, NmjitCallKind, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
+    NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
+    current_itu_invalidation_seq, itu_invalidation_seq, push_deopt_frames_to_context,
+    push_native_roots, resolve_deopt_frames, resolve_deopt_frames_with_float_box,
     visit_native_root_slots_mut,
 };
 
@@ -388,3 +391,7 @@ mod registry_tests;
 #[cfg(test)]
 #[path = "parallel/tests/slice_3_1_test.rs"]
 mod slice_3_1_tests;
+
+#[cfg(test)]
+#[path = "parallel/tests/ssa_compiler_test.rs"]
+mod ssa_compiler_tests;

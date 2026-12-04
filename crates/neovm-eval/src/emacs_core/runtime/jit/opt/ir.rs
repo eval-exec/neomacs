@@ -432,6 +432,10 @@ pub(crate) enum Opcode {
     OpaqueBool(Op),
     /// Pure inline-region replay/attention/depth guard; indexes fuser metadata.
     InlineEntry(u32),
+    /// ITU invalidation-point guard (`JIT-MODERN-r1` Q4 / `peer #17985`):
+    /// checks `WorldBases::itu_invalidation_seq_ptr != entry_epoch` and deopts
+    /// AT this guard's own bytecode `pc` (never after it).
+    ItuGuard(u32),
     /// Pinned back-edge poll, with the baseline's exact countdown cadence.
     Poll,
     /// Explicit root-window publication; only tagged heap-possible values.
@@ -449,6 +453,7 @@ impl Opcode {
                 | Self::CheckEq(_)
                 | Self::CheckNoOverflow
                 | Self::InlineEntry(_)
+                | Self::ItuGuard(_)
                 | Self::FixAdd { checked: true }
                 | Self::FixSub { checked: true }
                 | Self::FixMul { checked: true }

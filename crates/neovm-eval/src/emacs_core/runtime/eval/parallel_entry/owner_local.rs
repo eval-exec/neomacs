@@ -53,7 +53,7 @@ use crate::emacs_core::jit::parallel::{
 };
 #[cfg(feature = "jit")]
 use crate::emacs_core::jit::parallel::{
-    NmjitDeoptOut, NmjitLoopExit, NmjitPollContext, OwnerRuntimeV2, WorldBases,
+    NmjitDeoptOut, NmjitPollContext, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
     itu_invalidation_seq,
 };
 use neovm_value::error::{EvalResult, Flow, FlowRef, signal};
@@ -841,28 +841,28 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
-        let mut result = Value::NIL;
         // SAFETY: `dispatch` came from `self.registry` in the live open era,
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,
         // and `callee_code`/`args` are valid tagged `Value` words rooted in
         // `FrameArena`.
-        let exit = unsafe {
-            self.registry.run_loop_dispatch(
+        let outcome = unsafe {
+            self.registry.run_loop_dispatch_outcome(
                 dispatch,
                 &mut rt,
                 callee_code,
                 bc.constants().as_slice(),
                 args,
-                &mut result,
             )
         };
         rt.poll_ctx = std::ptr::null_mut();
 
-        match exit {
-            Ok(NmjitLoopExit::Returned) => Some(Ok(result)),
-            Ok(NmjitLoopExit::Deopt) => None,
-            Ok(NmjitLoopExit::Error) => {
+        match outcome {
+            Ok(NmjitRunOutcome::Returned(result)) => Some(Ok(result)),
+            // Parallel owners do not allocate on the World heap turn-free;
+            // unboxed f64 returns and deopts fall back cleanly to the VM.
+            Ok(NmjitRunOutcome::ReturnedF64(_) | NmjitRunOutcome::Deopt) => None,
+            Ok(NmjitRunOutcome::Error) => {
                 Some(Err(poll_error.unwrap_or(RendezvousError::Publication)))
             }
             Err(_) => None,

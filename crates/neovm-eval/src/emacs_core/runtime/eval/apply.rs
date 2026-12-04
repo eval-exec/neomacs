@@ -2745,8 +2745,9 @@ impl Context {
     ) -> Option<EvalResult> {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
-            NmjitPollContext, NmjitPollStatus, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+            DeoptReason, NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitPollContext,
+            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+            resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -2925,19 +2926,17 @@ impl Context {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
-        let mut result = Value::NIL;
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
         // stay pinned for the entire call, and `func_value`/`args` are rooted
         // in `bc_buf`.
-        let exit = unsafe {
-            registry.run_loop_dispatch(
+        let outcome = unsafe {
+            registry.run_loop_dispatch_outcome(
                 dispatch,
                 &mut rt,
                 func_value,
                 bc_data.constants().as_slice(),
                 args,
-                &mut result,
             )
         };
         rt.poll_ctx = std::ptr::null_mut();
@@ -2945,7 +2944,11 @@ impl Context {
         drop(on_poll);
         self.bc_buf.truncate(saved_bc_buf);
 
-        if matches!(exit, Ok(NmjitLoopExit::Returned)) || local_poll_hits > 0 {
+        if matches!(
+            outcome,
+            Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_))
+        ) || local_poll_hits > 0
+        {
             turn_stats
                 .nmjit_dispatches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2953,12 +2956,50 @@ impl Context {
         if let Some(flow) = poll_flow {
             return Some(Err(flow));
         }
-        match exit {
-            Ok(NmjitLoopExit::Returned) => Some(Ok(result)),
-            // Side-effect-free before every deopt point (`N3` — asserted by
-            // `NmjitLoopPlan::is_pure_before_deopt` in `CompiledLoopCode::compile`):
-            // returning `None` cleanly re-runs the call from bytecode pc 0.
-            Ok(NmjitLoopExit::Deopt | NmjitLoopExit::Error) | Err(_) => None,
+        match outcome {
+            Ok(NmjitRunOutcome::Returned(result)) => Some(Ok(result)),
+            Ok(NmjitRunOutcome::ReturnedF64(f)) => Some(Ok(Value::make_float(f))),
+            Ok(NmjitRunOutcome::Deopt) => {
+                // Mid-body `DeoptDesc` resumption (`Slice 3.2a`): SSA-compiled
+                // functions materialize their exact operand stack at `frame.pc`
+                // and resume directly in `bytecode::Vm::run_resumed_frame_latched`.
+                if dispatch.supports_mid_body_deopt()
+                    && deopt_out.deopt_id != 0
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                    && let Some(desc) =
+                        registry.deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                {
+                    // SAFETY: `deopt_out` was populated by the just-returned
+                    // `nmjit` frame; Main holds BatonWorldTurn and may box any
+                    // `UnboxedF64SpillSlot` via `Value::make_float`.
+                    if let Ok(frames) = unsafe {
+                        resolve_deopt_frames_with_float_box(&desc, 0, &deopt_out, func_value, |f| {
+                            Ok(Value::make_float(f))
+                        })
+                    } && frames.len() == 1
+                    {
+                        let frame = &frames[0];
+                        let specpdl_base = self.specpdl.len();
+                        let condition_stack_base = self.condition_stack.len();
+                        let mut vm = super::super::bytecode::Vm::from_context(self);
+                        return Some(vm.run_resumed_frame_latched(
+                            bc_data,
+                            func_value,
+                            frame.bytecode_pc,
+                            &frame.operands,
+                            frame.handler_depth as usize,
+                            &[],
+                            specpdl_base,
+                            condition_stack_base,
+                            true,
+                        ));
+                    }
+                }
+                // Pure pc-0 deopt (Slice 3.1 `N3` or prologue arity fallback):
+                // returning `None` cleanly re-runs the call from bytecode pc 0.
+                None
+            }
+            Ok(NmjitRunOutcome::Error) | Err(_) => None,
         }
     }
 

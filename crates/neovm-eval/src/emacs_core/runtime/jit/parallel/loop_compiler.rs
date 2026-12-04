@@ -67,9 +67,9 @@ pub(crate) type NmjitLoopEntry = unsafe extern "C" fn(
 ) -> i32;
 
 // Executable-code ABI view matching `native.rs::FinalizedEntry` (zero transmute).
-union FinalizedLoopEntry {
-    code: *const u8,
-    call: NmjitLoopEntry,
+pub(super) union FinalizedLoopEntry {
+    pub(super) code: *const u8,
+    pub(super) call: NmjitLoopEntry,
 }
 const _: () = assert!(size_of::<*const u8>() == size_of::<NmjitLoopEntry>());
 
@@ -254,8 +254,8 @@ impl NmjitLoopPlan {
 }
 
 /// Own finalized executable memory for a compiled looping `nmjit` kernel.
-struct LoopExecutableMemory {
-    module: ManuallyDrop<JITModule>,
+pub(super) struct LoopExecutableMemory {
+    pub(super) module: ManuallyDrop<JITModule>,
 }
 
 impl Drop for LoopExecutableMemory {
@@ -275,8 +275,10 @@ pub(crate) struct CompiledLoopCode {
     code_start: usize,
     code_end: usize,
     nargs: usize,
+    optional_nargs: usize,
     min_constants_len: usize,
     is_cons_listlen: bool,
+    supports_mid_body_deopt: bool,
     safepoints: Vec<SafepointEntry>,
     deopt_descs: Vec<DeoptDesc>,
     reloc_roots: Vec<Value>,
@@ -316,6 +318,11 @@ impl CompiledLoopCode {
     }
 
     #[inline]
+    pub(crate) fn optional_nargs(&self) -> usize {
+        self.optional_nargs
+    }
+
+    #[inline]
     pub(crate) fn min_constants_len(&self) -> usize {
         self.min_constants_len
     }
@@ -323,6 +330,45 @@ impl CompiledLoopCode {
     #[inline]
     pub(crate) fn is_cons_listlen(&self) -> bool {
         self.is_cons_listlen
+    }
+
+    #[inline]
+    pub(crate) fn supports_mid_body_deopt(&self) -> bool {
+        self.supports_mid_body_deopt
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn from_compiled_parts(
+        entry: NmjitLoopEntry,
+        code_start: usize,
+        code_end: usize,
+        nargs: usize,
+        optional_nargs: usize,
+        min_constants_len: usize,
+        is_cons_listlen: bool,
+        supports_mid_body_deopt: bool,
+        safepoints: Vec<SafepointEntry>,
+        deopt_descs: Vec<DeoptDesc>,
+        reloc_roots: Vec<Value>,
+        memory: LoopExecutableMemory,
+        #[cfg(test)] ir_text: String,
+    ) -> Self {
+        Self {
+            entry,
+            code_start,
+            code_end,
+            nargs,
+            optional_nargs,
+            min_constants_len,
+            is_cons_listlen,
+            supports_mid_body_deopt,
+            safepoints,
+            deopt_descs,
+            reloc_roots,
+            _memory: memory,
+            #[cfg(test)]
+            ir_text,
+        }
     }
 
     #[inline]
@@ -493,8 +539,10 @@ impl CompiledLoopCode {
             code_start,
             code_end,
             nargs: plan.nargs(),
+            optional_nargs: 0,
             min_constants_len: plan.min_constants_len(),
             is_cons_listlen,
+            supports_mid_body_deopt: false,
             safepoints,
             deopt_descs,
             reloc_roots: plan.collect_reloc_roots(),
@@ -506,7 +554,7 @@ impl CompiledLoopCode {
 }
 
 /// Emit fixnum tagging: `((raw as i64) << FIXNUM_SHIFT) | FIXNUM_CHECK_VALUE`.
-fn emit_tag_fixnum(
+pub(super) fn emit_tag_fixnum(
     b: &mut FunctionBuilder<'_>,
     raw: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
@@ -515,7 +563,7 @@ fn emit_tag_fixnum(
 }
 
 /// Emit cold deopt write to `rt.deopt_out` and return `NmjitLoopExit::Deopt`.
-fn emit_deopt_return(
+pub(super) fn emit_deopt_return(
     b: &mut FunctionBuilder<'_>,
     rt: cranelift_codegen::ir::Value,
     deopt_id: u32,

@@ -1,0 +1,2236 @@
+//! Slice 3.2a pointer-free `jit/opt/` SSA -> `nmjit` Cranelift `0.134.3` backend
+//! (`JIT-MODERN-r0` §4 #8 / §8.2, `JIT-MODERN-r1` D1, D2, Q1, Q3, Q4).
+//!
+//! Compiles verified, pointer-free [`ir::Func`] graphs directly onto the
+//! Slice 3.1 `nmjit` runtime spine (`OwnerRuntimeV2`, `UserStackMap`,
+//! `DeoptDesc`, `CallConv::PreserveAll` poll trampoline, `WorldBases` clocks,
+//! and stop-time stack-scan code liveness) with:
+//! - **Zero TLS, zero `SCRATCH_GC_ROOTS`, zero `active_calls` RMW.**
+//! - **Manual cold-only `UserStackMap` (`D1`)**: NEVER calls
+//!   `cranelift-frontend::declare_value_needs_stack_map`. Spills live heap
+//!   roots + `callee_func` ONLY inside cold `Opcode::Poll` blocks and reloads
+//!   them on resume (write-back safe).
+//! - **Exact mid-body `DeoptDesc` materialization**: every guard, `Opcode::Poll`,
+//!   `Opcode::ItuGuard`, and `Term::Deopt` writes its full `FrameState` operand
+//!   stack into `OwnerRuntimeV2::deopt_out` (with `DeoptValueLoc::UnboxedF64SpillSlot`
+//!   for unboxed `Rep::RawF64` values, boxed safely back in Rust with zero native
+//!   heap allocation).
+//! - **Unboxed `Rep::RawInt`, `Rep::RawF64`, and `Rep::Bool` webs**: keeps
+//!   fixnum and `f64` loop phis in machine GPR/XMM/FP registers; functions
+//!   returning `Rep::RawF64` exit with [`NmjitLoopExit::ReturnedF64`] so boxing
+//!   happens back in Rust without allocating in native code.
+//! - **Template-shared live constants**: bytecode constant-pool slots
+//!   (`< source_constants_len` or `EnvConst`) are loaded live from
+//!   `rt.callee_constants_ptr`, never baking closure captures or heap pointers.
+
+use std::collections::{HashMap, HashSet};
+use std::mem::{ManuallyDrop, offset_of};
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{
+    AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlot,
+    StackSlotData, StackSlotKind, TrapCode, UserStackMapEntry, Value as ClifValue, types,
+};
+use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+
+use super::ParallelCompileError;
+use super::loop_compiler::{
+    CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
+};
+use super::runtime_v2::{
+    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, MAX_DEOPT_SPILL_WORDS,
+    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
+};
+use super::trampoline::{append_perf_map_entry, poll_trampoline};
+use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
+use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
+use crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops;
+use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+use crate::emacs_core::jit::compile::{analyze_cfg, jit_layout};
+use crate::emacs_core::jit::opt::{build, ir, passes, types as opt_types};
+use neovm_value::tagged::header::{ConsCell, FLOAT_VALUE_OFFSET, VecLikeHeader, VecLikeType};
+use neovm_value::tagged::value::{
+    FIXNUM_CHECK_MASK, FIXNUM_CHECK_VALUE, FIXNUM_SHIFT, TAG_CONS, TAG_FLOAT, TAG_MASK, TAG_STRING,
+    TAG_SYMBOL, TAG_VECLIKE, TaggedValue,
+};
+use neovm_value::value::Value;
+
+const CONS_CAR_OFFSET: i32 = offset_of!(ConsCell, car) as i32;
+const CONS_CDR_OFFSET: i32 = offset_of!(ConsCell, cdr_or_next) as i32;
+const VECLIKE_TYPE_TAG_OFFSET: i32 = offset_of!(VecLikeHeader, type_tag) as i32;
+
+/// Compilation options for [`compile_opt_ssa`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SsaCompileOptions {
+    /// Number of slots in the original bytecode function's `constants` vector.
+    ///
+    /// `Opcode::Const(idx)` with `idx < source_constants_len` (and every
+    /// `Opcode::EnvConst(idx)`) loads live from `rt.callee_constants_ptr[idx]`
+    /// so compiled templates are shared across `make-closure` instances and
+    /// respect live `aset` mutations. Synthetic immediate literals appended by
+    /// `opt/build.rs` or `reps_lift.rs` (`idx >= source_constants_len`) emit
+    /// immediate `iconst` values without indexing past `callee_constants_ptr`.
+    pub(crate) source_constants_len: usize,
+    /// Whether `Opcode::Poll` emits the `PreserveAll` safepoint poll (`true` in
+    /// production; `false` only for controlled poll-overhead benchmarks).
+    pub(crate) emit_polls: bool,
+}
+
+impl SsaCompileOptions {
+    pub(crate) const fn for_source_constants(source_constants_len: usize) -> Self {
+        Self {
+            source_constants_len,
+            emit_polls: true,
+        }
+    }
+}
+
+/// Build an optimized pointer-free [`ir::Func`] from a [`ByteCodeFunction`] and
+/// compile it to an `nmjit` [`CompiledLoopCode`].
+///
+/// Runs `Cfg::analyze` -> `opt::build::build` -> `reps_lift` (when `feedback`
+/// is supplied or defaults empty) -> `fold` -> `bools` -> `gvn` -> `range` ->
+/// `licm` -> `reps` -> [`compile_opt_ssa`].
+pub(crate) fn compile_bytecode_ssa(
+    bc: &ByteCodeFunction,
+    feedback: &[crate::emacs_core::jit::NumericFeedback],
+) -> Result<CompiledLoopCode, ParallelCompileError> {
+    let ops = ready_bytecode_ops(bc)
+        .ok_or_else(|| ParallelCompileError::Define("bytecode ops not ready".into()))?;
+    let shape = bc
+        .params()
+        .stack_shape()
+        .ok_or_else(|| ParallelCompileError::Define("non-stack params".into()))?;
+    let params_on_stack = match bc.params() {
+        FunctionParams::Stack(_) => true,
+        FunctionParams::Dynamic(_) => false,
+        FunctionParams::Named(_) => bc.lexical() || bc.arglist().is_fixnum(),
+    };
+    if !params_on_stack || shape.rest().is_present() {
+        return Err(ParallelCompileError::Define(
+            "unsupported dynamic or &rest parameter shape".into(),
+        ));
+    }
+    let params = ir::ParamShape {
+        required: shape.required(),
+        optional: shape.nonrest().saturating_sub(shape.required()),
+        has_rest: false,
+    };
+    let constants = bc.constants().as_slice();
+    let dynamic_prefix = bc.jit_runtime().patched_prefix();
+    let cfg = analyze_cfg(
+        ops,
+        constants,
+        bc.gnu_byte_offset_map(),
+        params.native_arity(),
+    )
+    .map_err(|e| ParallelCompileError::Define(format!("cfg analyze failed: {e:?}")))?;
+    let bits: Vec<ir::ValueBits> = constants
+        .iter()
+        .copied()
+        .map(ir::ValueBits::from_value)
+        .collect();
+    let mut func = build::build(build::BuildInput {
+        ops,
+        constants: &bits,
+        cfg: &cfg,
+        params,
+        dynamic_prefix,
+        fused: None,
+        osr: None,
+    })
+    .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
+
+    // Run the pointer-free opt pass pipeline (transactional: each pass verifies
+    // before mutating `func`).
+    let _ = passes::reps_lift::run(&mut func, feedback);
+    let _ = passes::fold::run(&mut func);
+    let _ = passes::bools::run(&mut func);
+    let _ = passes::gvn::run(&mut func);
+    let _ = passes::range::run(&mut func);
+    let _ = passes::licm::run(&mut func);
+    let _ = passes::reps::run(&mut func);
+
+    compile_opt_ssa(
+        &func,
+        SsaCompileOptions::for_source_constants(constants.len()),
+    )
+}
+
+/// Compile a verified, pointer-free [`ir::Func`] directly into a finalized
+/// `nmjit` [`CompiledLoopCode`].
+pub(crate) fn compile_opt_ssa(
+    func: &ir::Func,
+    options: SsaCompileOptions,
+) -> Result<CompiledLoopCode, ParallelCompileError> {
+    func.verify()
+        .map_err(|e| ParallelCompileError::Define(format!("opt IR verify failed: {e:?}")))?;
+    if func.osr.is_some() {
+        return Err(ParallelCompileError::Define(
+            "OSR entry functions are deferred to Slice 3.3".into(),
+        ));
+    }
+    if !func.sink_recipes.owners.is_empty() {
+        return Err(ParallelCompileError::Define(
+            "sink recipes are deferred to Slice 3.5".into(),
+        ));
+    }
+    if func.arity.has_rest {
+        return Err(ParallelCompileError::Define(
+            "&rest parameter consing is not supported in Slice 3.2a".into(),
+        ));
+    }
+
+    let min_constants_len = validate_ssa_func(func, options.source_constants_len)?;
+    let poll_roots = compute_poll_roots(func);
+    let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
+    let has_itu_guard = func
+        .insts
+        .iter()
+        .any(|inst| matches!(inst.op, ir::Opcode::ItuGuard(_)));
+
+    let tramp = poll_trampoline()?;
+
+    let mut flag_builder = settings::builder();
+    flag_builder
+        .set("opt_level", "speed")
+        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+    flag_builder
+        .set("preserve_frame_pointers", "true")
+        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+    let isa_builder =
+        cranelift_native::builder().map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+    let isa = isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+    let c_conv = isa.default_call_conv();
+
+    let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());
+    jit_builder.symbol("nmjit_poll_trampoline", tramp.addr() as *const u8);
+    let mut memory = LoopExecutableMemory {
+        module: ManuallyDrop::new(JITModule::new(jit_builder)),
+    };
+    let module = &mut *memory.module;
+    if module.target_config().pointer_type() != types::I64 {
+        return Err(ParallelCompileError::UnsupportedPointerWidth);
+    }
+
+    let mut poll_sig = Signature::new(CallConv::PreserveAll);
+    poll_sig.params.push(AbiParam::new(types::I64));
+    poll_sig.params.push(AbiParam::new(types::I64));
+    let poll_id: FuncId = module
+        .declare_function("nmjit_poll_trampoline", Linkage::Import, &poll_sig)
+        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+    let mut sig = Signature::new(c_conv);
+    sig.params.push(AbiParam::new(types::I64));
+    sig.params.push(AbiParam::new(types::I64));
+    sig.params.push(AbiParam::new(types::I64));
+    sig.params.push(AbiParam::new(types::I64));
+    sig.returns.push(AbiParam::new(types::I32));
+    let func_id = module
+        .declare_anonymous_function(&sig)
+        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+    let mut context = module.make_context();
+    context.func.signature = sig;
+    let poll_ref = module.declare_func_in_func(poll_id, &mut context.func);
+
+    let target_config = module.target_config();
+    let mut deopt_descs = Vec::new();
+    let mut fb_ctx = FunctionBuilderContext::new();
+    {
+        let mut fb = FunctionBuilder::new(&mut context.func, &mut fb_ctx);
+        let mut lower = SsaLowerer::new(
+            &mut fb,
+            func,
+            options,
+            poll_ref,
+            &poll_roots,
+            max_poll_roots,
+            has_itu_guard,
+            &mut deopt_descs,
+        )?;
+        lower.emit_all()?;
+        fb.finalize(target_config);
+    }
+
+    #[cfg(test)]
+    let ir_text = context.func.display().to_string();
+
+    module
+        .define_function(func_id, &mut context)
+        .map_err(|e| ParallelCompileError::Define(e.to_string()))?;
+    let compiled = context
+        .compiled_code()
+        .ok_or_else(|| ParallelCompileError::Finalize("missing compiled code".into()))?;
+    let code_len = compiled.code_buffer().len();
+    let mut raw_maps: Vec<(u32, Vec<u32>)> = Vec::new();
+    for &(offset, _span, ref map) in compiled.buffer.user_stack_maps() {
+        let offsets: Vec<u32> = map.entries().map(|(_ty, sp_off)| sp_off).collect();
+        raw_maps.push((offset, offsets));
+    }
+    module.clear_context(&mut context);
+    module
+        .finalize_definitions()
+        .map_err(|e| ParallelCompileError::Finalize(e.to_string()))?;
+    let code_ptr = module.get_finalized_function(func_id);
+    let code_start = code_ptr as usize;
+    let code_end = code_start + code_len;
+
+    let poll_deopt = deopt_descs
+        .iter()
+        .find(|d| d.reason == DeoptReason::InterruptOrClosing)
+        .cloned();
+    let mut safepoints: Vec<SafepointEntry> = raw_maps
+        .into_iter()
+        .map(|(offset, sp_root_offsets)| SafepointEntry {
+            pc: code_start + offset as usize,
+            sp_root_offsets,
+            deopt: poll_deopt.clone(),
+        })
+        .collect();
+    safepoints.sort_by_key(|s| s.pc);
+
+    if std::env::var_os("NEOVM_JIT_PERF_MAP").is_some() {
+        append_perf_map_entry(code_start, code_len, "nmjit_ssa_kernel");
+    }
+
+    // SAFETY: finalized signature matches `NmjitLoopEntry` verbatim.
+    let entry = unsafe { FinalizedLoopEntry { code: code_ptr }.call };
+
+    Ok(CompiledLoopCode::from_compiled_parts(
+        entry,
+        code_start,
+        code_end,
+        func.arity.required,
+        func.arity.optional,
+        min_constants_len,
+        false,
+        true,
+        safepoints,
+        deopt_descs,
+        Vec::new(),
+        memory,
+        #[cfg(test)]
+        ir_text,
+    ))
+}
+
+fn clif_type_for_rep(rep: ir::Rep) -> Result<types::Type, ParallelCompileError> {
+    match rep {
+        ir::Rep::Tagged | ir::Rep::TaggedFix | ir::Rep::RawInt | ir::Rep::RawPtr { .. } => {
+            Ok(types::I64)
+        }
+        ir::Rep::RawF64 => Ok(types::F64),
+        ir::Rep::Bool => Ok(types::I8),
+        ir::Rep::RawWord | ir::Rep::NumPair | ir::Rep::Virtual(_) => Err(
+            ParallelCompileError::Define(format!("unsupported SSA representation {rep:?}")),
+        ),
+    }
+}
+
+fn validate_ssa_func(
+    func: &ir::Func,
+    source_constants_len: usize,
+) -> Result<usize, ParallelCompileError> {
+    for val in &func.values {
+        if !matches!(val.def, ir::ValueDef::Alias(_)) {
+            clif_type_for_rep(val.rep)?;
+        }
+    }
+    for frame in &func.frames {
+        if frame.handlers != 0 || frame.binds != 0 {
+            return Err(ParallelCompileError::Define(
+                "frames with active handlers or dynamic binds are not supported in Slice 3.2a"
+                    .into(),
+            ));
+        }
+        if frame.stack.len() > MAX_DEOPT_SPILL_WORDS {
+            return Err(ParallelCompileError::Define(format!(
+                "deopt frame stack {} exceeds MAX_DEOPT_SPILL_WORDS ({MAX_DEOPT_SPILL_WORDS})",
+                frame.stack.len()
+            )));
+        }
+    }
+
+    let mut min_constants_len = 0usize;
+    let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
+
+    for (b_idx, block) in func.blocks.iter().enumerate() {
+        let terminal_return_val = match block.term {
+            ir::Term::Return(v) => Some(func.resolve(v).unwrap_or(v)),
+            _ => None,
+        };
+        let last_inst = block.insts.last().copied();
+        match &block.term {
+            ir::Term::Unreachable
+            | ir::Term::Jump(_)
+            | ir::Term::Branch { .. }
+            | ir::Term::Return(_)
+            | ir::Term::Deopt(_) => {}
+            ir::Term::Switch { .. } => {
+                return Err(ParallelCompileError::Define(
+                    "Term::Switch is not supported in Slice 3.2a".into(),
+                ));
+            }
+        }
+        let _ = b_idx;
+        for &inst_id in &block.insts {
+            let inst = &func.insts[inst_id.index()];
+            match &inst.op {
+                ir::Opcode::AllocFloat => {
+                    // Terminal `AllocFloat` immediately feeding `Term::Return` is
+                    // fused into `NmjitLoopExit::ReturnedF64` (zero native alloc).
+                    let is_terminal_return = Some(inst_id) == last_inst
+                        && inst.result.is_some()
+                        && inst.result.map(|v| func.resolve(v).unwrap_or(v)) == terminal_return_val;
+                    if !is_terminal_return {
+                        return Err(ParallelCompileError::Define(
+                            "non-terminal AllocFloat requires Slice 3.2b heap alloc".into(),
+                        ));
+                    }
+                }
+                ir::Opcode::Const(idx) => {
+                    let i = *idx as usize;
+                    let bits = func
+                        .consts
+                        .get(i)
+                        .ok_or_else(|| ParallelCompileError::Define("bad const index".into()))?;
+                    if i < source_constants_len {
+                        min_constants_len = min_constants_len.max(i + 1);
+                    } else {
+                        // SAFETY: checking immediate tag bits only, never dereferencing.
+                        let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
+                        if is_heap {
+                            return Err(ParallelCompileError::Define(
+                                "synthetic heap constant outside source pool".into(),
+                            ));
+                        }
+                    }
+                }
+                ir::Opcode::EnvConst(idx) => {
+                    min_constants_len = min_constants_len.max(*idx as usize + 1);
+                }
+                ir::Opcode::Arg(idx) => {
+                    if (*idx as usize) >= func.arity.native_arity() {
+                        return Err(ParallelCompileError::Define(
+                            "arg index out of range".into(),
+                        ));
+                    }
+                }
+                ir::Opcode::BoolConst(_)
+                | ir::Opcode::TagFix
+                | ir::Opcode::UntagFix
+                | ir::Opcode::UnboxF64
+                | ir::Opcode::LoadF64
+                | ir::Opcode::BoolToLisp
+                | ir::Opcode::IsNonNil
+                | ir::Opcode::FixAdd { .. }
+                | ir::Opcode::FixSub { .. }
+                | ir::Opcode::FixMul { .. }
+                | ir::Opcode::FixDiv
+                | ir::Opcode::FixRem
+                | ir::Opcode::FixCmp(_)
+                | ir::Opcode::FixMinMax(_)
+                | ir::Opcode::F64Add
+                | ir::Opcode::F64Sub
+                | ir::Opcode::F64Mul
+                | ir::Opcode::F64Div
+                | ir::Opcode::F64Cmp(_)
+                | ir::Opcode::F64FromFix
+                | ir::Opcode::F64Neg
+                | ir::Opcode::F64Sqrt
+                | ir::Opcode::TypeTest(_)
+                | ir::Opcode::Eq
+                | ir::Opcode::Select
+                | ir::Opcode::CheckType(_)
+                | ir::Opcode::CheckNonZero
+                | ir::Opcode::CheckBounds
+                | ir::Opcode::CheckEq(_)
+                | ir::Opcode::CheckNoOverflow
+                | ir::Opcode::Refine(_)
+                | ir::Opcode::LoadCar
+                | ir::Opcode::LoadCdr
+                | ir::Opcode::ItuGuard(_)
+                | ir::Opcode::Poll
+                | ir::Opcode::PublishRoot => {}
+                ir::Opcode::LoadVecLen
+                | ir::Opcode::LoadVecSlots
+                | ir::Opcode::LoadVecElem
+                | ir::Opcode::LoadRecTag => {
+                    if !array_offsets_ok {
+                        return Err(ParallelCompileError::AbiLayout);
+                    }
+                }
+                ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => {
+                    if !opaque_op_supported(op, array_offsets_ok) {
+                        return Err(ParallelCompileError::Define(format!(
+                            "unsupported opaque op {op:?} in Slice 3.2a"
+                        )));
+                    }
+                }
+                other => {
+                    return Err(ParallelCompileError::Define(format!(
+                        "unsupported SSA opcode {other:?} in Slice 3.2a"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(min_constants_len)
+}
+
+fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
+    match op {
+        Op::Null
+        | Op::Not
+        | Op::Consp
+        | Op::Listp
+        | Op::Symbolp
+        | Op::Integerp
+        | Op::Numberp
+        | Op::Stringp
+        | Op::Eq
+        | Op::Car
+        | Op::Cdr
+        | Op::CarSafe
+        | Op::CdrSafe
+        | Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Rem
+        | Op::Add1
+        | Op::Sub1
+        | Op::Negate
+        | Op::Eqlsign
+        | Op::Lss
+        | Op::Gtr
+        | Op::Leq
+        | Op::Geq
+        | Op::Max
+        | Op::Min => true,
+        Op::Aref => array_offsets_ok,
+        _ => false,
+    }
+}
+
+/// Exact backward dataflow liveness analysis computing the set of canonical
+/// heap-possible `Rep::Tagged` SSA values live across each `Opcode::Poll`.
+fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
+    let nblocks = func.blocks.len();
+    let mut live_in: Vec<HashSet<ir::Value>> = vec![HashSet::new(); nblocks];
+    let mut live_out: Vec<HashSet<ir::Value>> = vec![HashSet::new(); nblocks];
+
+    let resolve = |v: ir::Value| func.resolve(v).unwrap_or(v);
+
+    let add_frame = |set: &mut HashSet<ir::Value>, mut frame: Option<ir::FrameId>| {
+        while let Some(fid) = frame {
+            let f = &func.frames[fid.index()];
+            for &v in &f.stack {
+                set.insert(resolve(v));
+            }
+            frame = f.parent;
+        }
+    };
+
+    loop {
+        let mut changed = false;
+        for b_idx in (0..nblocks).rev() {
+            let block = &func.blocks[b_idx];
+            let mut out = HashSet::new();
+            for edge in block.term.edges() {
+                let succ = &func.blocks[edge.target.index()];
+                for &v in &live_in[edge.target.index()] {
+                    if !succ.params.contains(&v) {
+                        out.insert(v);
+                    }
+                }
+                for &arg in &edge.args {
+                    out.insert(resolve(arg));
+                }
+            }
+            match &block.term {
+                ir::Term::Return(v) | ir::Term::Branch { flag: v, .. } => {
+                    out.insert(resolve(*v));
+                }
+                ir::Term::Switch { value, table, .. } => {
+                    out.insert(resolve(*value));
+                    out.insert(resolve(*table));
+                }
+                ir::Term::Deopt(fid) => add_frame(&mut out, Some(*fid)),
+                ir::Term::Jump(_) | ir::Term::Unreachable => {}
+            }
+
+            let mut cur = out.clone();
+            for &inst_id in block.insts.iter().rev() {
+                let inst = &func.insts[inst_id.index()];
+                if let Some(res) = inst.result {
+                    cur.remove(&resolve(res));
+                }
+                for &arg in &inst.args {
+                    cur.insert(resolve(arg));
+                }
+                add_frame(&mut cur, inst.frame);
+            }
+            for &param in &block.params {
+                cur.remove(&resolve(param));
+            }
+
+            if out != live_out[b_idx] || cur != live_in[b_idx] {
+                live_out[b_idx] = out;
+                live_in[b_idx] = cur;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Second pass: walk each block backwards to record the exact rooted set at
+    // every `Opcode::Poll`.
+    let mut poll_roots = HashMap::new();
+    for (b_idx, block) in func.blocks.iter().enumerate() {
+        let mut cur = live_out[b_idx].clone();
+        for &inst_id in block.insts.iter().rev() {
+            let inst = &func.insts[inst_id.index()];
+            if inst.op == ir::Opcode::Poll {
+                let mut rooted_set = cur.clone();
+                add_frame(&mut rooted_set, inst.frame);
+                let mut roots: Vec<ir::Value> = rooted_set
+                    .into_iter()
+                    .filter(|&v| {
+                        let vd = &func.values[v.index()];
+                        vd.rep == ir::Rep::Tagged && vd.ty.may_need_root()
+                    })
+                    .collect();
+                roots.sort_unstable();
+                poll_roots.insert(inst_id, roots);
+            }
+            if let Some(res) = inst.result {
+                cur.remove(&resolve(res));
+            }
+            for &arg in &inst.args {
+                cur.insert(resolve(arg));
+            }
+            add_frame(&mut cur, inst.frame);
+        }
+    }
+    poll_roots
+}
+
+struct SsaLowerer<'a, 'b> {
+    fb: &'a mut FunctionBuilder<'b>,
+    func: &'a ir::Func,
+    options: SsaCompileOptions,
+    poll_ref: cranelift_codegen::ir::FuncRef,
+    poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
+    /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
+    /// = live heap roots across `Opcode::Poll`.
+    root_slots: Vec<StackSlot>,
+    vars: Vec<Option<Variable>>,
+    clif_blocks: Vec<ClifBlock>,
+    deopt_descs: &'a mut Vec<DeoptDesc>,
+    next_deopt_id: u32,
+    v_rt: Variable,
+    v_args_ptr: Variable,
+    v_nargs: Variable,
+    v_out_result: Variable,
+    v_callee: Variable,
+    v_consts_ptr: Variable,
+    v_poll_ptr: Variable,
+    v_itu_ptr: Option<Variable>,
+    v_itu_entry: Option<Variable>,
+    err_blk: ClifBlock,
+    arity_deopt_blk: ClifBlock,
+}
+
+impl<'a, 'b> SsaLowerer<'a, 'b> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        fb: &'a mut FunctionBuilder<'b>,
+        func: &'a ir::Func,
+        options: SsaCompileOptions,
+        poll_ref: cranelift_codegen::ir::FuncRef,
+        poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
+        max_poll_roots: usize,
+        has_itu_guard: bool,
+        deopt_descs: &'a mut Vec<DeoptDesc>,
+    ) -> Result<Self, ParallelCompileError> {
+        let total_root_slots = 1 + max_poll_roots;
+        let root_slots = (0..total_root_slots)
+            .map(|_| {
+                fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3))
+            })
+            .collect();
+
+        let mut vars = vec![None; func.values.len()];
+        for (i, vd) in func.values.iter().enumerate() {
+            if matches!(vd.def, ir::ValueDef::Alias(_)) {
+                continue;
+            }
+            let ty = clif_type_for_rep(vd.rep)?;
+            vars[i] = Some(fb.declare_var(ty));
+        }
+
+        let mut clif_blocks = Vec::with_capacity(func.blocks.len());
+        for block in &func.blocks {
+            let cb = fb.create_block();
+            if block.cold {
+                fb.set_cold_block(cb);
+            }
+            for &param in &block.params {
+                let p = func.resolve(param).unwrap_or(param);
+                let ty = clif_type_for_rep(func.values[p.index()].rep)?;
+                fb.append_block_param(cb, ty);
+            }
+            clif_blocks.push(cb);
+        }
+
+        let v_rt = fb.declare_var(types::I64);
+        let v_args_ptr = fb.declare_var(types::I64);
+        let v_nargs = fb.declare_var(types::I64);
+        let v_out_result = fb.declare_var(types::I64);
+        let v_callee = fb.declare_var(types::I64);
+        let v_consts_ptr = fb.declare_var(types::I64);
+        let v_poll_ptr = fb.declare_var(types::I64);
+        let (v_itu_ptr, v_itu_entry) = if has_itu_guard {
+            (
+                Some(fb.declare_var(types::I64)),
+                Some(fb.declare_var(types::I64)),
+            )
+        } else {
+            (None, None)
+        };
+
+        let err_blk = fb.create_block();
+        fb.set_cold_block(err_blk);
+        let arity_deopt_blk = fb.create_block();
+        fb.set_cold_block(arity_deopt_blk);
+
+        Ok(Self {
+            fb,
+            func,
+            options,
+            poll_ref,
+            poll_roots,
+            root_slots,
+            vars,
+            clif_blocks,
+            deopt_descs,
+            next_deopt_id: 1,
+            v_rt,
+            v_args_ptr,
+            v_nargs,
+            v_out_result,
+            v_callee,
+            v_consts_ptr,
+            v_poll_ptr,
+            v_itu_ptr,
+            v_itu_entry,
+            err_blk,
+            arity_deopt_blk,
+        })
+    }
+
+    fn resolve(&self, v: ir::Value) -> ir::Value {
+        self.func.resolve(v).unwrap_or(v)
+    }
+
+    fn var_of(&self, v: ir::Value) -> Variable {
+        let r = self.resolve(v);
+        self.vars[r.index()].expect("canonical SSA value has declared CLIF variable")
+    }
+
+    fn use_val(&mut self, v: ir::Value) -> ClifValue {
+        let var = self.var_of(v);
+        self.fb.use_var(var)
+    }
+
+    fn def_val(&mut self, v: ir::Value, cv: ClifValue) {
+        let var = self.var_of(v);
+        self.fb.def_var(var, cv);
+    }
+
+    fn val_rep(&self, v: ir::Value) -> ir::Rep {
+        self.func.values[self.resolve(v).index()].rep
+    }
+
+    fn val_ty(&self, v: ir::Value) -> opt_types::TypeSet {
+        self.func.values[self.resolve(v).index()].ty
+    }
+
+    fn alloc_deopt_id(&mut self) -> u32 {
+        let id = self.next_deopt_id;
+        self.next_deopt_id = self.next_deopt_id.saturating_add(1);
+        id
+    }
+
+    fn emit_all(&mut self) -> Result<(), ParallelCompileError> {
+        // Prologue block.
+        let prologue = self.fb.create_block();
+        self.fb.append_block_params_for_function_params(prologue);
+        self.fb.switch_to_block(prologue);
+        let rt = self.fb.block_params(prologue)[0];
+        let args_ptr = self.fb.block_params(prologue)[1];
+        let nargs = self.fb.block_params(prologue)[2];
+        let out_result = self.fb.block_params(prologue)[3];
+        self.fb.def_var(self.v_rt, rt);
+        self.fb.def_var(self.v_args_ptr, args_ptr);
+        self.fb.def_var(self.v_nargs, nargs);
+        self.fb.def_var(self.v_out_result, out_result);
+
+        // Arity check: required <= nargs <= required + optional.
+        let min_args = self.func.arity.required as i64;
+        let max_args = (self.func.arity.required + self.func.arity.optional) as i64;
+        let too_few = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedLessThan, nargs, min_args);
+        let too_many = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
+        let bad_arity = self.fb.ins().bor(too_few, too_many);
+        let after_arity = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(bad_arity, self.arity_deopt_blk, &[], after_arity, &[]);
+
+        self.fb.switch_to_block(after_arity);
+        let callee = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb.def_var(self.v_callee, callee);
+        let consts_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.def_var(self.v_consts_ptr, consts_ptr);
+        let poll_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
+        self.fb.def_var(self.v_poll_ptr, poll_ptr);
+
+        if let (Some(v_itu_ptr), Some(v_itu_entry)) = (self.v_itu_ptr, self.v_itu_entry) {
+            let wb_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_WORLD_BASES,
+            );
+            let itu_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                wb_ptr,
+                WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR,
+            );
+            let itu_entry = self
+                .fb
+                .ins()
+                .atomic_load(types::I64, MemFlagsData::trusted(), itu_ptr);
+            self.fb.def_var(v_itu_ptr, itu_ptr);
+            self.fb.def_var(v_itu_entry, itu_entry);
+        }
+
+        let entry_cb = self.clif_blocks[self.func.entry.index()];
+        self.fb.ins().jump(entry_cb, &[]);
+
+        // Emit every SSA block in IR order.
+        for b_idx in 0..self.func.blocks.len() {
+            self.emit_block(b_idx)?;
+        }
+
+        // Shared error exit block.
+        self.fb.switch_to_block(self.err_blk);
+        let err_ret = self
+            .fb
+            .ins()
+            .iconst(types::I32, NmjitLoopExit::Error as i64);
+        self.fb.ins().return_(&[err_ret]);
+
+        // Prologue arity-mismatch deopt block (pc 0, empty stack).
+        let arity_deopt_id = self.alloc_deopt_id();
+        self.deopt_descs.push(DeoptDesc {
+            id: arity_deopt_id,
+            reason: DeoptReason::Fallback,
+            frames: vec![DeoptFrameDesc {
+                func_source: DeoptFuncSource::CalleeFunc,
+                bytecode_pc: 0,
+                operands: Vec::new(),
+                bind_depth: 0,
+                handler_depth: 0,
+            }],
+        });
+        self.fb.switch_to_block(self.arity_deopt_blk);
+        let rt_val = self.fb.use_var(self.v_rt);
+        emit_deopt_return(self.fb, rt_val, arity_deopt_id, DeoptReason::Fallback, &[]);
+
+        self.fb.seal_all_blocks();
+        Ok(())
+    }
+
+    fn emit_block(&mut self, b_idx: usize) -> Result<(), ParallelCompileError> {
+        let cb = self.clif_blocks[b_idx];
+        self.fb.switch_to_block(cb);
+
+        // Bind IR block parameters from Cranelift block params.
+        let param_count = self.func.blocks[b_idx].params.len();
+        for p_idx in 0..param_count {
+            let ir_param = self.func.blocks[b_idx].params[p_idx];
+            let clif_param = self.fb.block_params(cb)[p_idx];
+            self.def_val(ir_param, clif_param);
+        }
+
+        let inst_ids = self.func.blocks[b_idx].insts.clone();
+        let term = self.func.blocks[b_idx].term.clone();
+        // Fuse terminal `v = AllocFloat(raw_f64); Return(v)` directly into
+        // `NmjitLoopExit::ReturnedF64` (zero native heap allocation).
+        if let (Some(&last_id), ir::Term::Return(ret_val)) = (inst_ids.last(), &term) {
+            let last_inst = &self.func.insts[last_id.index()];
+            if last_inst.op == ir::Opcode::AllocFloat
+                && last_inst.result.map(|v| self.resolve(v)) == Some(self.resolve(*ret_val))
+            {
+                let raw_arg = last_inst.args[0];
+                for &inst_id in &inst_ids[..inst_ids.len() - 1] {
+                    self.emit_inst(inst_id)?;
+                }
+                let out_ptr = self.fb.use_var(self.v_out_result);
+                let f_val = self.use_val(raw_arg);
+                let bits = self
+                    .fb
+                    .ins()
+                    .bitcast(types::I64, MemFlagsData::new(), f_val);
+                self.fb
+                    .ins()
+                    .store(MemFlagsData::trusted(), bits, out_ptr, 0);
+                let ret = self
+                    .fb
+                    .ins()
+                    .iconst(types::I32, NmjitLoopExit::ReturnedF64 as i64);
+                self.fb.ins().return_(&[ret]);
+                return Ok(());
+            }
+        }
+        for inst_id in inst_ids {
+            self.emit_inst(inst_id)?;
+        }
+
+        self.emit_term(&term)
+    }
+
+    fn edge_args(&mut self, edge: &ir::Edge) -> Vec<BlockArg> {
+        edge.args
+            .iter()
+            .map(|&v| BlockArg::Value(self.use_val(v)))
+            .collect()
+    }
+
+    fn emit_term(&mut self, term: &ir::Term) -> Result<(), ParallelCompileError> {
+        match term {
+            ir::Term::Unreachable => {
+                self.fb.ins().trap(TrapCode::unwrap_user(1));
+            }
+            ir::Term::Jump(edge) => {
+                let args = self.edge_args(edge);
+                let target = self.clif_blocks[edge.target.index()];
+                self.fb.ins().jump(target, &args);
+            }
+            ir::Term::Branch {
+                flag,
+                if_true,
+                if_false,
+            } => {
+                let cond = self.use_val(*flag);
+                let t_args = self.edge_args(if_true);
+                let f_args = self.edge_args(if_false);
+                let t_cb = self.clif_blocks[if_true.target.index()];
+                let f_cb = self.clif_blocks[if_false.target.index()];
+                self.fb.ins().brif(cond, t_cb, &t_args, f_cb, &f_args);
+            }
+            ir::Term::Return(val) => {
+                let out_ptr = self.fb.use_var(self.v_out_result);
+                let cv = self.use_val(*val);
+                let (word, exit_code) = match self.val_rep(*val) {
+                    ir::Rep::Tagged | ir::Rep::TaggedFix => (cv, NmjitLoopExit::Returned),
+                    ir::Rep::RawInt => (emit_tag_fixnum(self.fb, cv), NmjitLoopExit::Returned),
+                    ir::Rep::Bool => {
+                        let t_val = self.fb.ins().iconst(types::I64, Value::T.bits() as i64);
+                        let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                        (
+                            self.fb.ins().select(cv, t_val, nil_val),
+                            NmjitLoopExit::Returned,
+                        )
+                    }
+                    ir::Rep::RawF64 => (
+                        self.fb.ins().bitcast(types::I64, MemFlagsData::new(), cv),
+                        NmjitLoopExit::ReturnedF64,
+                    ),
+                    other => {
+                        return Err(ParallelCompileError::Define(format!(
+                            "unsupported return rep {other:?}"
+                        )));
+                    }
+                };
+                self.fb
+                    .ins()
+                    .store(MemFlagsData::trusted(), word, out_ptr, 0);
+                let ret = self.fb.ins().iconst(types::I32, exit_code as i64);
+                self.fb.ins().return_(&[ret]);
+            }
+            ir::Term::Deopt(fid) => {
+                self.emit_deopt_here(*fid, DeoptReason::TypeOrOverflow)?;
+            }
+            ir::Term::Switch { .. } => {
+                return Err(ParallelCompileError::Define(
+                    "Term::Switch unsupported in Slice 3.2a".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Create a cold deopt block that materializes `frame` and returns
+    /// `NmjitLoopExit::Deopt`, without leaving the caller's current block.
+    fn create_cold_deopt_block(
+        &mut self,
+        frame: Option<ir::FrameId>,
+        reason: DeoptReason,
+    ) -> Result<ClifBlock, ParallelCompileError> {
+        let saved = self.fb.current_block().expect("active block");
+        let cold = self.fb.create_block();
+        self.fb.set_cold_block(cold);
+        self.fb.switch_to_block(cold);
+        if let Some(fid) = frame {
+            self.emit_deopt_here(fid, reason)?;
+        } else {
+            let deopt_id = self.alloc_deopt_id();
+            self.deopt_descs.push(DeoptDesc {
+                id: deopt_id,
+                reason,
+                frames: vec![DeoptFrameDesc {
+                    func_source: DeoptFuncSource::CalleeFunc,
+                    bytecode_pc: 0,
+                    operands: Vec::new(),
+                    bind_depth: 0,
+                    handler_depth: 0,
+                }],
+            });
+            let rt_val = self.fb.use_var(self.v_rt);
+            emit_deopt_return(self.fb, rt_val, deopt_id, reason, &[]);
+        }
+        self.fb.switch_to_block(saved);
+        Ok(cold)
+    }
+
+    /// Emit deopt materialization in the current block for `fid` (caller-first
+    /// order if `parent` chain is present).
+    fn emit_deopt_here(
+        &mut self,
+        fid: ir::FrameId,
+        reason: DeoptReason,
+    ) -> Result<(), ParallelCompileError> {
+        let mut chain = Vec::new();
+        let mut cur = Some(fid);
+        while let Some(id) = cur {
+            chain.push(id);
+            cur = self.func.frames[id.index()].parent;
+        }
+        chain.reverse(); // caller-first order (`peer #17985 #8`)
+
+        let mut spill_vals: Vec<ClifValue> = Vec::new();
+        let mut frame_descs: Vec<DeoptFrameDesc> = Vec::with_capacity(chain.len());
+
+        for frame_id in chain {
+            let f = &self.func.frames[frame_id.index()];
+            let mut operands = Vec::with_capacity(f.stack.len());
+            for &ir_val in &f.stack {
+                let idx = spill_vals.len();
+                if idx >= MAX_DEOPT_SPILL_WORDS {
+                    return Err(ParallelCompileError::Define(
+                        "deopt spill exceeds MAX_DEOPT_SPILL_WORDS".into(),
+                    ));
+                }
+                let cv = self.use_val(ir_val);
+                let (word, loc) = match self.val_rep(ir_val) {
+                    ir::Rep::Tagged | ir::Rep::TaggedFix => {
+                        (cv, DeoptValueLoc::SpillSlot(idx as u16))
+                    }
+                    ir::Rep::RawInt => (
+                        emit_tag_fixnum(self.fb, cv),
+                        DeoptValueLoc::SpillSlot(idx as u16),
+                    ),
+                    ir::Rep::Bool => {
+                        let t_val = self.fb.ins().iconst(types::I64, Value::T.bits() as i64);
+                        let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                        (
+                            self.fb.ins().select(cv, t_val, nil_val),
+                            DeoptValueLoc::SpillSlot(idx as u16),
+                        )
+                    }
+                    ir::Rep::RawF64 => (
+                        self.fb.ins().bitcast(types::I64, MemFlagsData::new(), cv),
+                        DeoptValueLoc::UnboxedF64SpillSlot(idx as u16),
+                    ),
+                    other => {
+                        return Err(ParallelCompileError::Define(format!(
+                            "cannot materialize rep {other:?} in deopt frame"
+                        )));
+                    }
+                };
+                spill_vals.push(word);
+                operands.push(loc);
+            }
+            frame_descs.push(DeoptFrameDesc {
+                func_source: DeoptFuncSource::CalleeFunc,
+                bytecode_pc: f.pc as usize,
+                operands,
+                bind_depth: u32::from(f.binds),
+                handler_depth: u32::from(f.handlers),
+            });
+        }
+
+        let deopt_id = self.alloc_deopt_id();
+        self.deopt_descs.push(DeoptDesc {
+            id: deopt_id,
+            reason,
+            frames: frame_descs,
+        });
+        let rt_val = self.fb.use_var(self.v_rt);
+        emit_deopt_return(self.fb, rt_val, deopt_id, reason, &spill_vals);
+        Ok(())
+    }
+
+    /// Branch to a cold deopt block if `cond != 0`, otherwise continue in a
+    /// freshly created fallthrough block.
+    fn guard_deopt_if(
+        &mut self,
+        cond: ClifValue,
+        frame: Option<ir::FrameId>,
+        reason: DeoptReason,
+    ) -> Result<(), ParallelCompileError> {
+        let cold = self.create_cold_deopt_block(frame, reason)?;
+        let cont = self.fb.create_block();
+        self.fb.ins().brif(cond, cold, &[], cont, &[]);
+        self.fb.switch_to_block(cont);
+        Ok(())
+    }
+
+    /// Branch to a cold deopt block if `cond == 0` (i.e. guard requires `cond != 0`).
+    fn guard_require(
+        &mut self,
+        cond: ClifValue,
+        frame: Option<ir::FrameId>,
+        reason: DeoptReason,
+    ) -> Result<(), ParallelCompileError> {
+        let cold = self.create_cold_deopt_block(frame, reason)?;
+        let cont = self.fb.create_block();
+        self.fb.ins().brif(cond, cont, &[], cold, &[]);
+        self.fb.switch_to_block(cont);
+        Ok(())
+    }
+
+    fn emit_as_raw_int(&mut self, v: ir::Value) -> ClifValue {
+        let cv = self.use_val(v);
+        match self.val_rep(v) {
+            ir::Rep::RawInt => cv,
+            ir::Rep::Tagged | ir::Rep::TaggedFix => {
+                self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT))
+            }
+            other => unreachable!("expected fixnum rep, got {other:?}"),
+        }
+    }
+
+    fn emit_from_raw_int(&mut self, raw: ClifValue, out_rep: ir::Rep) -> ClifValue {
+        match out_rep {
+            ir::Rep::RawInt => raw,
+            ir::Rep::Tagged | ir::Rep::TaggedFix => emit_tag_fixnum(self.fb, raw),
+            other => unreachable!("expected fixnum output rep, got {other:?}"),
+        }
+    }
+
+    fn emit_fixnum_range_guard(
+        &mut self,
+        raw: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<(), ParallelCompileError> {
+        let hi = self.fb.ins().icmp_imm(
+            IntCC::SignedGreaterThan,
+            raw,
+            TaggedValue::MOST_POSITIVE_FIXNUM,
+        );
+        let lo = self.fb.ins().icmp_imm(
+            IntCC::SignedLessThan,
+            raw,
+            TaggedValue::MOST_NEGATIVE_FIXNUM,
+        );
+        let ovf = self.fb.ins().bor(hi, lo);
+        self.guard_deopt_if(ovf, frame, DeoptReason::TypeOrOverflow)
+    }
+
+    fn emit_is_fixnum(&mut self, tagged: ClifValue) -> ClifValue {
+        let masked = self.fb.ins().band_imm(tagged, FIXNUM_CHECK_MASK as i64);
+        self.fb
+            .ins()
+            .icmp_imm(IntCC::Equal, masked, FIXNUM_CHECK_VALUE as i64)
+    }
+
+    fn emit_veclike_tag_eq(&mut self, tagged: ClifValue, want: VecLikeType) -> ClifValue {
+        let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+        let is_vec = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::Equal, tag, TAG_VECLIKE as i64);
+        let check_blk = self.fb.create_block();
+        let merge_blk = self.fb.create_block();
+        self.fb.append_block_param(merge_blk, types::I8);
+        let zero = self.fb.ins().iconst(types::I8, 0);
+        self.fb
+            .ins()
+            .brif(is_vec, check_blk, &[], merge_blk, &[BlockArg::Value(zero)]);
+
+        self.fb.switch_to_block(check_blk);
+        let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+        let kind = self.fb.ins().load(
+            types::I8,
+            MemFlagsData::trusted(),
+            ptr,
+            VECLIKE_TYPE_TAG_OFFSET,
+        );
+        let matched = self.fb.ins().icmp_imm(IntCC::Equal, kind, want as i64);
+        self.fb.ins().jump(merge_blk, &[BlockArg::Value(matched)]);
+
+        self.fb.switch_to_block(merge_blk);
+        self.fb.block_params(merge_blk)[0]
+    }
+
+    /// Emit an `I8` (`0` or `1`) membership test for `ts` on a tagged `Value`.
+    /// Deopts conservatively on `SymbolWithPos` when testing symbol membership
+    /// so `symbols-with-pos-enabled` is honored faithfully to GNU Emacs 31.1.
+    fn emit_type_test(
+        &mut self,
+        tagged: ClifValue,
+        ts: opt_types::TypeSet,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        use opt_types::{TypeKind, TypeSet};
+
+        if ts.is_bottom() {
+            return Ok(self.fb.ins().iconst(types::I8, 0));
+        }
+        if ts == TypeSet::TOP {
+            return Ok(self.fb.ins().iconst(types::I8, 1));
+        }
+        if ts == TypeSet::FIXNUM {
+            return Ok(self.emit_is_fixnum(tagged));
+        }
+        if ts == TypeSet::NIL {
+            return Ok(self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64));
+        }
+        if ts == TypeSet::T {
+            return Ok(self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tagged, Value::T.bits() as i64));
+        }
+        if ts == TypeSet::CONS {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64));
+        }
+        if ts == TypeSet::LIST {
+            let is_nil = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64);
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let is_cons = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+            return Ok(self.fb.ins().bor(is_nil, is_cons));
+        }
+        if ts == TypeSet::STRING {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_STRING as i64));
+        }
+        if ts == TypeSet::FLOAT {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64));
+        }
+        if ts == TypeSet::VECTOR {
+            return Ok(self.emit_veclike_tag_eq(tagged, VecLikeType::Vector));
+        }
+        if ts == TypeSet::RECORD {
+            return Ok(self.emit_veclike_tag_eq(tagged, VecLikeType::Record));
+        }
+        if ts == TypeSet::BIGNUM {
+            return Ok(self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum));
+        }
+        if ts == TypeSet::MARKER {
+            return Ok(self.emit_veclike_tag_eq(tagged, VecLikeType::Marker));
+        }
+        if ts == TypeSet::SYMBOL {
+            // GNU `symbolp`: TAG_SYMBOL is always a symbol; SymbolWithPos
+            // depends on dynamic `symbols-with-pos-enabled` -> deopt on it.
+            let is_swp = self.emit_veclike_tag_eq(tagged, VecLikeType::SymbolWithPos);
+            self.guard_deopt_if(is_swp, frame, DeoptReason::TypeOrOverflow)?;
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_SYMBOL as i64));
+        }
+        if ts == TypeSet::INTEGER {
+            let is_fix = self.emit_is_fixnum(tagged);
+            let is_big = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
+            return Ok(self.fb.ins().bor(is_fix, is_big));
+        }
+        if ts == TypeSet::NUMBER {
+            let is_fix = self.emit_is_fixnum(tagged);
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+            let is_big = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
+            let a = self.fb.ins().bor(is_fix, is_flt);
+            return Ok(self.fb.ins().bor(a, is_big));
+        }
+
+        // General kind-set disjunction.
+        let mut acc = self.fb.ins().iconst(types::I8, 0);
+        if ts.contains(TypeKind::Fixnum) {
+            let k = self.emit_is_fixnum(tagged);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Nil) {
+            let k = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::T) {
+            let k = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tagged, Value::T.bits() as i64);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::OtherSymbol) {
+            let is_swp = self.emit_veclike_tag_eq(tagged, VecLikeType::SymbolWithPos);
+            self.guard_deopt_if(is_swp, frame, DeoptReason::TypeOrOverflow)?;
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let is_sym = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_SYMBOL as i64);
+            let not_nil = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::NotEqual, tagged, Value::NIL.bits() as i64);
+            let not_t = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::NotEqual, tagged, Value::T.bits() as i64);
+            let a = self.fb.ins().band(is_sym, not_nil);
+            let k = self.fb.ins().band(a, not_t);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Cons) {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::String) {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_STRING as i64);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Float) {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Vector) {
+            let k = self.emit_veclike_tag_eq(tagged, VecLikeType::Vector);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Record) {
+            let k = self.emit_veclike_tag_eq(tagged, VecLikeType::Record);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Bignum) {
+            let k = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::Marker) {
+            let k = self.emit_veclike_tag_eq(tagged, VecLikeType::Marker);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        if ts.contains(TypeKind::OtherVeclike) {
+            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let is_vl = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, tag, TAG_VECLIKE as i64);
+            let is_vec = self.emit_veclike_tag_eq(tagged, VecLikeType::Vector);
+            let is_rec = self.emit_veclike_tag_eq(tagged, VecLikeType::Record);
+            let is_big = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
+            let is_mrk = self.emit_veclike_tag_eq(tagged, VecLikeType::Marker);
+            let a = self.fb.ins().bor(is_vec, is_rec);
+            let b = self.fb.ins().bor(is_big, is_mrk);
+            let known = self.fb.ins().bor(a, b);
+            let not_known = self.fb.ins().icmp_imm(IntCC::Equal, known, 0);
+            let k = self.fb.ins().band(is_vl, not_known);
+            acc = self.fb.ins().bor(acc, k);
+        }
+        Ok(acc)
+    }
+
+    fn emit_eq_bool(
+        &mut self,
+        a: ClifValue,
+        b: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let exact = self.fb.ins().icmp(IntCC::Equal, a, b);
+        let check_swp = self.fb.create_block();
+        let merge = self.fb.create_block();
+        self.fb.append_block_param(merge, types::I8);
+        let one = self.fb.ins().iconst(types::I8, 1);
+        self.fb
+            .ins()
+            .brif(exact, merge, &[BlockArg::Value(one)], check_swp, &[]);
+
+        // Non-identical words: GNU `eq` returns nil unless either operand is a
+        // `SymbolWithPos` (when `symbols-with-pos-enabled` is non-nil).
+        self.fb.switch_to_block(check_swp);
+        let a_swp = self.emit_veclike_tag_eq(a, VecLikeType::SymbolWithPos);
+        let b_swp = self.emit_veclike_tag_eq(b, VecLikeType::SymbolWithPos);
+        let any_swp = self.fb.ins().bor(a_swp, b_swp);
+        self.guard_deopt_if(any_swp, frame, DeoptReason::TypeOrOverflow)?;
+        let zero = self.fb.ins().iconst(types::I8, 0);
+        self.fb.ins().jump(merge, &[BlockArg::Value(zero)]);
+
+        self.fb.switch_to_block(merge);
+        Ok(self.fb.block_params(merge)[0])
+    }
+
+    fn emit_car_cdr(
+        &mut self,
+        arg: ir::Value,
+        offset: i32,
+        safe: bool,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let v = self.use_val(arg);
+        let ty = self.val_ty(arg);
+        if ty.is_subset(opt_types::TypeSet::CONS) {
+            let ptr = self.fb.ins().iadd_imm(v, -(TAG_CONS as i64));
+            return Ok(self
+                .fb
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), ptr, offset));
+        }
+
+        let tag = self.fb.ins().band_imm(v, TAG_MASK as i64);
+        let is_cons = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+        let cons_blk = self.fb.create_block();
+        let non_cons_blk = self.fb.create_block();
+        let merge_blk = self.fb.create_block();
+        self.fb.append_block_param(merge_blk, types::I64);
+        self.fb
+            .ins()
+            .brif(is_cons, cons_blk, &[], non_cons_blk, &[]);
+
+        self.fb.switch_to_block(cons_blk);
+        let ptr = self.fb.ins().iadd_imm(v, -(TAG_CONS as i64));
+        let loaded = self
+            .fb
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), ptr, offset);
+        self.fb.ins().jump(merge_blk, &[BlockArg::Value(loaded)]);
+
+        self.fb.switch_to_block(non_cons_blk);
+        if !safe && !ty.is_subset(opt_types::TypeSet::LIST) {
+            let is_nil = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, v, Value::NIL.bits() as i64);
+            self.guard_require(is_nil, frame, DeoptReason::TypeOrOverflow)?;
+        }
+        let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+        self.fb.ins().jump(merge_blk, &[BlockArg::Value(nil_val)]);
+
+        self.fb.switch_to_block(merge_blk);
+        Ok(self.fb.block_params(merge_blk)[0])
+    }
+
+    fn emit_inst(&mut self, inst_id: ir::Inst) -> Result<(), ParallelCompileError> {
+        let inst = self.func.insts[inst_id.index()].clone();
+        let res = inst.result;
+        let out_rep = res.map(|v| self.val_rep(v));
+
+        let computed: Option<ClifValue> = match &inst.op {
+            ir::Opcode::Const(idx) => {
+                let i = *idx as usize;
+                let word = if i < self.options.source_constants_len {
+                    let base = self.fb.use_var(self.v_consts_ptr);
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), base, (i as i32) * 8)
+                } else {
+                    let bits = self.func.consts[i].0;
+                    self.fb.ins().iconst(types::I64, bits as i64)
+                };
+                Some(match out_rep.unwrap() {
+                    ir::Rep::RawInt => self.fb.ins().sshr_imm(word, i64::from(FIXNUM_SHIFT)),
+                    ir::Rep::Bool => {
+                        self.fb
+                            .ins()
+                            .icmp_imm(IntCC::NotEqual, word, Value::NIL.bits() as i64)
+                    }
+                    _ => word,
+                })
+            }
+            ir::Opcode::EnvConst(idx) => {
+                let base = self.fb.use_var(self.v_consts_ptr);
+                let word = self.fb.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    base,
+                    (*idx as i32) * 8,
+                );
+                Some(word)
+            }
+            ir::Opcode::Arg(idx) => {
+                let i = *idx as usize;
+                let args_ptr = self.fb.use_var(self.v_args_ptr);
+                let word = if i < self.func.arity.required {
+                    self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        args_ptr,
+                        (i as i32) * 8,
+                    )
+                } else {
+                    let nargs = self.fb.use_var(self.v_nargs);
+                    let present =
+                        self.fb
+                            .ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, i as i64);
+                    let load_blk = self.fb.create_block();
+                    let merge_blk = self.fb.create_block();
+                    self.fb.append_block_param(merge_blk, types::I64);
+                    let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                    self.fb.ins().brif(
+                        present,
+                        load_blk,
+                        &[],
+                        merge_blk,
+                        &[BlockArg::Value(nil_val)],
+                    );
+                    self.fb.switch_to_block(load_blk);
+                    let loaded = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        args_ptr,
+                        (i as i32) * 8,
+                    );
+                    self.fb.ins().jump(merge_blk, &[BlockArg::Value(loaded)]);
+                    self.fb.switch_to_block(merge_blk);
+                    self.fb.block_params(merge_blk)[0]
+                };
+                Some(word)
+            }
+            ir::Opcode::BoolConst(b) => Some(self.fb.ins().iconst(types::I8, i64::from(*b))),
+            ir::Opcode::TagFix => {
+                let raw = self.emit_as_raw_int(inst.args[0]);
+                Some(emit_tag_fixnum(self.fb, raw))
+            }
+            ir::Opcode::UntagFix => {
+                let tagged = self.use_val(inst.args[0]);
+                Some(self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT)))
+            }
+            ir::Opcode::UnboxF64 | ir::Opcode::LoadF64 => {
+                let arg = inst.args[0];
+                let tagged = self.use_val(arg);
+                if !self.val_ty(arg).is_subset(opt_types::TypeSet::FLOAT) {
+                    let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+                    let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+                    self.guard_require(is_flt, inst.frame, DeoptReason::TypeOrOverflow)?;
+                }
+                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                Some(self.fb.ins().load(
+                    types::F64,
+                    MemFlagsData::trusted(),
+                    ptr,
+                    FLOAT_VALUE_OFFSET,
+                ))
+            }
+            ir::Opcode::BoolToLisp => {
+                let flag = self.use_val(inst.args[0]);
+                let t_val = self.fb.ins().iconst(types::I64, Value::T.bits() as i64);
+                let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                Some(self.fb.ins().select(flag, t_val, nil_val))
+            }
+            ir::Opcode::IsNonNil => {
+                let arg = inst.args[0];
+                let cv = self.use_val(arg);
+                Some(match self.val_rep(arg) {
+                    ir::Rep::Bool => cv,
+                    ir::Rep::RawInt | ir::Rep::RawF64 => self.fb.ins().iconst(types::I8, 1),
+                    _ => self
+                        .fb
+                        .ins()
+                        .icmp_imm(IntCC::NotEqual, cv, Value::NIL.bits() as i64),
+                })
+            }
+            ir::Opcode::Refine(_) => Some(self.use_val(inst.args[0])),
+            ir::Opcode::Select => {
+                let cond = self.use_val(inst.args[0]);
+                let a = self.use_val(inst.args[1]);
+                let b = self.use_val(inst.args[2]);
+                Some(self.fb.ins().select(cond, a, b))
+            }
+            ir::Opcode::FixAdd { checked } => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let sum = self.fb.ins().iadd(a, b);
+                if *checked {
+                    self.emit_fixnum_range_guard(sum, inst.frame)?;
+                }
+                Some(self.emit_from_raw_int(sum, out_rep.unwrap()))
+            }
+            ir::Opcode::FixSub { checked } => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let diff = self.fb.ins().isub(a, b);
+                if *checked {
+                    self.emit_fixnum_range_guard(diff, inst.frame)?;
+                }
+                Some(self.emit_from_raw_int(diff, out_rep.unwrap()))
+            }
+            ir::Opcode::FixMul { checked } => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let prod = if *checked {
+                    let (lo, ovf) = self.fb.ins().smul_overflow(a, b);
+                    self.guard_deopt_if(ovf, inst.frame, DeoptReason::TypeOrOverflow)?;
+                    self.emit_fixnum_range_guard(lo, inst.frame)?;
+                    lo
+                } else {
+                    self.fb.ins().imul(a, b)
+                };
+                Some(self.emit_from_raw_int(prod, out_rep.unwrap()))
+            }
+            ir::Opcode::FixDiv => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                let is_min =
+                    self.fb
+                        .ins()
+                        .icmp_imm(IntCC::Equal, a, TaggedValue::MOST_NEGATIVE_FIXNUM);
+                let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                let min_div_neg1 = self.fb.ins().band(is_min, is_neg1);
+                let bad = self.fb.ins().bor(is_zero, min_div_neg1);
+                self.guard_deopt_if(bad, inst.frame, DeoptReason::TypeOrOverflow)?;
+                let q = self.fb.ins().sdiv(a, b);
+                Some(self.emit_from_raw_int(q, out_rep.unwrap()))
+            }
+            ir::Opcode::FixRem => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                self.guard_deopt_if(is_zero, inst.frame, DeoptReason::TypeOrOverflow)?;
+                let r = self.fb.ins().srem(a, b);
+                Some(self.emit_from_raw_int(r, out_rep.unwrap()))
+            }
+            ir::Opcode::FixCmp(cmp) => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let cc = match cmp {
+                    ir::Cmp::Eq => IntCC::Equal,
+                    ir::Cmp::Ne => IntCC::NotEqual,
+                    ir::Cmp::Lt => IntCC::SignedLessThan,
+                    ir::Cmp::Le => IntCC::SignedLessThanOrEqual,
+                    ir::Cmp::Gt => IntCC::SignedGreaterThan,
+                    ir::Cmp::Ge => IntCC::SignedGreaterThanOrEqual,
+                };
+                let flag = self.fb.ins().icmp(cc, a, b);
+                Some(self.emit_bool_for_rep(flag, out_rep.unwrap()))
+            }
+            ir::Opcode::FixMinMax(mm) => {
+                let a = self.emit_as_raw_int(inst.args[0]);
+                let b = self.emit_as_raw_int(inst.args[1]);
+                let cc = match mm {
+                    ir::MinMax::Min => IntCC::SignedLessThan,
+                    ir::MinMax::Max => IntCC::SignedGreaterThan,
+                };
+                let pick_a = self.fb.ins().icmp(cc, a, b);
+                let raw = self.fb.ins().select(pick_a, a, b);
+                Some(self.emit_from_raw_int(raw, out_rep.unwrap()))
+            }
+            ir::Opcode::F64Add => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                Some(self.fb.ins().fadd(a, b))
+            }
+            ir::Opcode::F64Sub => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                Some(self.fb.ins().fsub(a, b))
+            }
+            ir::Opcode::F64Mul => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                Some(self.fb.ins().fmul(a, b))
+            }
+            ir::Opcode::F64Div => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                Some(self.fb.ins().fdiv(a, b))
+            }
+            ir::Opcode::F64Cmp(cmp) => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                let cc = match cmp {
+                    ir::Cmp::Eq => FloatCC::Equal,
+                    ir::Cmp::Ne => FloatCC::NotEqual,
+                    ir::Cmp::Lt => FloatCC::LessThan,
+                    ir::Cmp::Le => FloatCC::LessThanOrEqual,
+                    ir::Cmp::Gt => FloatCC::GreaterThan,
+                    ir::Cmp::Ge => FloatCC::GreaterThanOrEqual,
+                };
+                let flag = self.fb.ins().fcmp(cc, a, b);
+                Some(self.emit_bool_for_rep(flag, out_rep.unwrap()))
+            }
+            ir::Opcode::F64FromFix => {
+                let raw = self.emit_as_raw_int(inst.args[0]);
+                Some(self.fb.ins().fcvt_from_sint(types::F64, raw))
+            }
+            ir::Opcode::F64Neg => {
+                // Exact IEEE-754 sign-bit flip without CLIF `fneg` NaN-sign rewriting.
+                let x = self.use_val(inst.args[0]);
+                let bits = self.fb.ins().bitcast(types::I64, MemFlagsData::new(), x);
+                let sign_bit = self.fb.ins().iconst(types::I64, i64::MIN);
+                let flipped = self.fb.ins().bxor(bits, sign_bit);
+                Some(
+                    self.fb
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), flipped),
+                )
+            }
+            ir::Opcode::F64Sqrt => {
+                let x = self.use_val(inst.args[0]);
+                Some(self.fb.ins().sqrt(x))
+            }
+            ir::Opcode::TypeTest(ts) => {
+                let arg = inst.args[0];
+                let cv = self.use_val(arg);
+                let flag = match self.val_rep(arg) {
+                    ir::Rep::RawInt => self.fb.ins().iconst(
+                        types::I8,
+                        i64::from(ts.contains(opt_types::TypeKind::Fixnum)),
+                    ),
+                    ir::Rep::RawF64 => self.fb.ins().iconst(
+                        types::I8,
+                        i64::from(ts.contains(opt_types::TypeKind::Float)),
+                    ),
+                    _ => self.emit_type_test(cv, *ts, inst.frame)?,
+                };
+                Some(self.emit_bool_for_rep(flag, out_rep.unwrap()))
+            }
+            ir::Opcode::Eq => {
+                let a = self.use_val(inst.args[0]);
+                let b = self.use_val(inst.args[1]);
+                let flag = self.emit_eq_bool(a, b, inst.frame)?;
+                Some(self.emit_bool_for_rep(flag, out_rep.unwrap()))
+            }
+            ir::Opcode::CheckType(ts) => {
+                let arg = inst.args[0];
+                let cv = self.use_val(arg);
+                match self.val_rep(arg) {
+                    ir::Rep::RawInt => {
+                        if !ts.contains(opt_types::TypeKind::Fixnum) {
+                            let one = self.fb.ins().iconst(types::I8, 1);
+                            self.guard_deopt_if(one, inst.frame, DeoptReason::TypeOrOverflow)?;
+                        }
+                    }
+                    ir::Rep::RawF64 => {
+                        if !ts.contains(opt_types::TypeKind::Float) {
+                            let one = self.fb.ins().iconst(types::I8, 1);
+                            self.guard_deopt_if(one, inst.frame, DeoptReason::TypeOrOverflow)?;
+                        }
+                    }
+                    _ => {
+                        let ok = self.emit_type_test(cv, *ts, inst.frame)?;
+                        self.guard_require(ok, inst.frame, DeoptReason::TypeOrOverflow)?;
+                    }
+                }
+                res.map(|_| cv)
+            }
+            ir::Opcode::CheckNonZero => {
+                let raw = self.emit_as_raw_int(inst.args[0]);
+                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, raw, 0);
+                self.guard_deopt_if(is_zero, inst.frame, DeoptReason::TypeOrOverflow)?;
+                res.map(|_| self.use_val(inst.args[0]))
+            }
+            ir::Opcode::CheckBounds => {
+                // args: [idx, len] (both RawInt or TaggedFix)
+                let idx = self.emit_as_raw_int(inst.args[0]);
+                let len = self.emit_as_raw_int(inst.args[1]);
+                let neg = self.fb.ins().icmp_imm(IntCC::SignedLessThan, idx, 0);
+                let oob = self
+                    .fb
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, idx, len);
+                let bad = self.fb.ins().bor(neg, oob);
+                self.guard_deopt_if(bad, inst.frame, DeoptReason::TypeOrOverflow)?;
+                res.map(|_| self.use_val(inst.args[0]))
+            }
+            ir::Opcode::CheckEq(bits) => {
+                let cv = self.use_val(inst.args[0]);
+                let eq = self.fb.ins().icmp_imm(IntCC::Equal, cv, bits.0 as i64);
+                self.guard_require(eq, inst.frame, DeoptReason::TypeOrOverflow)?;
+                res.map(|_| cv)
+            }
+            ir::Opcode::CheckNoOverflow => {
+                let raw = self.emit_as_raw_int(inst.args[0]);
+                self.emit_fixnum_range_guard(raw, inst.frame)?;
+                res.map(|_| self.use_val(inst.args[0]))
+            }
+            ir::Opcode::LoadCar => {
+                Some(self.emit_car_cdr(inst.args[0], CONS_CAR_OFFSET, false, inst.frame)?)
+            }
+            ir::Opcode::LoadCdr => {
+                Some(self.emit_car_cdr(inst.args[0], CONS_CDR_OFFSET, false, inst.frame)?)
+            }
+            ir::Opcode::LoadVecLen => {
+                let offs = jit_layout::heap::plain_array_offsets()
+                    .ok_or(ParallelCompileError::AbiLayout)?;
+                let tagged = self.use_val(inst.args[0]);
+                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                let len = self
+                    .fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), ptr, offs.length);
+                Some(self.emit_from_raw_int(len, out_rep.unwrap()))
+            }
+            ir::Opcode::LoadVecSlots => {
+                let offs = jit_layout::heap::plain_array_offsets()
+                    .ok_or(ParallelCompileError::AbiLayout)?;
+                let tagged = self.use_val(inst.args[0]);
+                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                Some(
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), ptr, offs.slots),
+                )
+            }
+            ir::Opcode::LoadVecElem => {
+                let offs = jit_layout::heap::plain_array_offsets()
+                    .ok_or(ParallelCompileError::AbiLayout)?;
+                let slots = self.use_val(inst.args[0]);
+                let idx = self.emit_as_raw_int(inst.args[1]);
+                let byte_off = self.fb.ins().ishl_imm(idx, offs.element_shift);
+                let elem_ptr = self.fb.ins().iadd(slots, byte_off);
+                Some(
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), elem_ptr, 0),
+                )
+            }
+            ir::Opcode::LoadRecTag => {
+                let offs = jit_layout::heap::plain_array_offsets()
+                    .ok_or(ParallelCompileError::AbiLayout)?;
+                let tagged = self.use_val(inst.args[0]);
+                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                let len = self
+                    .fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), ptr, offs.length);
+                let empty = self.fb.ins().icmp_imm(IntCC::Equal, len, 0);
+                self.guard_deopt_if(empty, inst.frame, DeoptReason::TypeOrOverflow)?;
+                let slots =
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), ptr, offs.slots);
+                Some(
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), slots, 0),
+                )
+            }
+            ir::Opcode::ItuGuard(_) => {
+                let itu_ptr = self.fb.use_var(self.v_itu_ptr.expect("itu_ptr declared"));
+                let itu_entry = self
+                    .fb
+                    .use_var(self.v_itu_entry.expect("itu_entry declared"));
+                let cur = self
+                    .fb
+                    .ins()
+                    .atomic_load(types::I64, MemFlagsData::trusted(), itu_ptr);
+                let changed = self.fb.ins().icmp(IntCC::NotEqual, cur, itu_entry);
+                // Deopt AT this guard's exact `frame.pc` (never after it!).
+                self.guard_deopt_if(changed, inst.frame, DeoptReason::ItuGuardInvalidated)?;
+                None
+            }
+            ir::Opcode::Poll => {
+                if self.options.emit_polls {
+                    self.emit_poll_safepoint(inst_id, inst.frame)?;
+                }
+                None
+            }
+            ir::Opcode::PublishRoot => None,
+            ir::Opcode::Opaque(op) => self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?,
+            ir::Opcode::OpaqueBool(op) => {
+                self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?
+            }
+            other => {
+                return Err(ParallelCompileError::Define(format!(
+                    "unsupported SSA opcode {other:?}"
+                )));
+            }
+        };
+
+        if let (Some(res_id), Some(cv)) = (res, computed) {
+            self.def_val(res_id, cv);
+        }
+        Ok(())
+    }
+
+    fn emit_bool_for_rep(&mut self, flag: ClifValue, rep: ir::Rep) -> ClifValue {
+        match rep {
+            ir::Rep::Bool => flag,
+            ir::Rep::Tagged | ir::Rep::TaggedFix => {
+                let t_val = self.fb.ins().iconst(types::I64, Value::T.bits() as i64);
+                let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                self.fb.ins().select(flag, t_val, nil_val)
+            }
+            other => unreachable!("unexpected boolean output rep {other:?}"),
+        }
+    }
+
+    /// Cold-only `UserStackMap` + `CallConv::PreserveAll` poll emission (`D1` / `Q3`).
+    fn emit_poll_safepoint(
+        &mut self,
+        inst_id: ir::Inst,
+        frame: Option<ir::FrameId>,
+    ) -> Result<(), ParallelCompileError> {
+        let poll_ptr = self.fb.use_var(self.v_poll_ptr);
+        let poll_word = self
+            .fb
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), poll_ptr, 0);
+
+        let cold_poll = self.fb.create_block();
+        self.fb.set_cold_block(cold_poll);
+        let cold_poll_deopt = self.fb.create_block();
+        self.fb.set_cold_block(cold_poll_deopt);
+        let hot_cont = self.fb.create_block();
+
+        self.fb.ins().brif(poll_word, cold_poll, &[], hot_cont, &[]);
+
+        // Cold poll block: spill `callee_func` (slot 0) + live heap roots ONLY here.
+        self.fb.switch_to_block(cold_poll);
+        let roots = self
+            .poll_roots
+            .get(&inst_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        let callee = self.fb.use_var(self.v_callee);
+        self.fb
+            .ins()
+            .stack_store(types::I64, callee, self.root_slots[0], 0);
+        for (i, &rv) in roots.iter().enumerate() {
+            let cv = self.use_val(rv);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+        }
+
+        let rt = self.fb.use_var(self.v_rt);
+        let sp = self.fb.ins().get_stack_pointer(types::I64);
+        let call_inst = self.fb.ins().call(self.poll_ref, &[rt, sp]);
+        for slot_idx in 0..=roots.len() {
+            self.fb.func.dfg.append_user_stack_map_entry(
+                call_inst,
+                UserStackMapEntry {
+                    ty: types::I64,
+                    slot: self.root_slots[slot_idx],
+                    offset: 0,
+                },
+            );
+        }
+
+        // Reload `callee_func` and EVERY spilled root (write-back safe!).
+        let reloaded_callee =
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+        self.fb.def_var(self.v_callee, reloaded_callee);
+        for (i, &rv) in roots.iter().enumerate() {
+            let reloaded =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+            self.def_val(rv, reloaded);
+        }
+
+        let poll_status = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_LAST_POLL_STATUS,
+        );
+        let is_continue = self.fb.ins().icmp_imm(IntCC::Equal, poll_status, 0);
+        let poll_not_cont = self.fb.create_block();
+        self.fb.set_cold_block(poll_not_cont);
+        self.fb
+            .ins()
+            .brif(is_continue, hot_cont, &[], poll_not_cont, &[]);
+
+        self.fb.switch_to_block(poll_not_cont);
+        let is_deopt = self.fb.ins().icmp_imm(IntCC::Equal, poll_status, 1);
+        self.fb
+            .ins()
+            .brif(is_deopt, cold_poll_deopt, &[], self.err_blk, &[]);
+
+        // Cold poll deopt materializes the frame using the freshly reloaded roots.
+        self.fb.switch_to_block(cold_poll_deopt);
+        if let Some(fid) = frame {
+            self.emit_deopt_here(fid, DeoptReason::InterruptOrClosing)?;
+        } else {
+            let deopt_id = self.alloc_deopt_id();
+            self.deopt_descs.push(DeoptDesc {
+                id: deopt_id,
+                reason: DeoptReason::InterruptOrClosing,
+                frames: vec![DeoptFrameDesc {
+                    func_source: DeoptFuncSource::CalleeFunc,
+                    bytecode_pc: 0,
+                    operands: Vec::new(),
+                    bind_depth: 0,
+                    handler_depth: 0,
+                }],
+            });
+            let rt_val = self.fb.use_var(self.v_rt);
+            emit_deopt_return(
+                self.fb,
+                rt_val,
+                deopt_id,
+                DeoptReason::InterruptOrClosing,
+                &[],
+            );
+        }
+
+        self.fb.switch_to_block(hot_cont);
+        Ok(())
+    }
+
+    /// Inline fast-path lowering for pure/read-only `Opcode::Opaque(op)` and
+    /// `Opcode::OpaqueBool(op)` ops left unspecialized by earlier `opt/` passes.
+    fn emit_opaque_op(
+        &mut self,
+        op: &Op,
+        args: &[ir::Value],
+        out_rep: Option<ir::Rep>,
+        frame: Option<ir::FrameId>,
+    ) -> Result<Option<ClifValue>, ParallelCompileError> {
+        use opt_types::TypeSet;
+
+        let out = out_rep.unwrap_or(ir::Rep::Tagged);
+        let val = match op {
+            Op::Null | Op::Not => {
+                let cv = self.use_val(args[0]);
+                let flag = self
+                    .fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, cv, Value::NIL.bits() as i64);
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Consp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::CONS, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Listp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::LIST, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Symbolp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::SYMBOL, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Integerp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::INTEGER, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Numberp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::NUMBER, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Stringp => {
+                let cv = self.use_val(args[0]);
+                let flag = self.emit_type_test(cv, TypeSet::STRING, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Eq => {
+                let a = self.use_val(args[0]);
+                let b = self.use_val(args[1]);
+                let flag = self.emit_eq_bool(a, b, frame)?;
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Car => self.emit_car_cdr(args[0], CONS_CAR_OFFSET, false, frame)?,
+            Op::Cdr => self.emit_car_cdr(args[0], CONS_CDR_OFFSET, false, frame)?,
+            Op::CarSafe => self.emit_car_cdr(args[0], CONS_CAR_OFFSET, true, frame)?,
+            Op::CdrSafe => self.emit_car_cdr(args[0], CONS_CDR_OFFSET, true, frame)?,
+            Op::Add1 | Op::Sub1 | Op::Negate => {
+                let a = self.require_fixnum_raw(args[0], frame)?;
+                let raw = match op {
+                    Op::Add1 => self.fb.ins().iadd_imm(a, 1),
+                    Op::Sub1 => self.fb.ins().iadd_imm(a, -1),
+                    Op::Negate => self.fb.ins().ineg(a),
+                    _ => unreachable!(),
+                };
+                self.emit_fixnum_range_guard(raw, frame)?;
+                self.emit_from_raw_int(raw, out)
+            }
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Max | Op::Min => {
+                let a = self.require_fixnum_raw(args[0], frame)?;
+                let b = self.require_fixnum_raw(args[1], frame)?;
+                let raw = match op {
+                    Op::Add => {
+                        let s = self.fb.ins().iadd(a, b);
+                        self.emit_fixnum_range_guard(s, frame)?;
+                        s
+                    }
+                    Op::Sub => {
+                        let d = self.fb.ins().isub(a, b);
+                        self.emit_fixnum_range_guard(d, frame)?;
+                        d
+                    }
+                    Op::Mul => {
+                        let (lo, ovf) = self.fb.ins().smul_overflow(a, b);
+                        self.guard_deopt_if(ovf, frame, DeoptReason::TypeOrOverflow)?;
+                        self.emit_fixnum_range_guard(lo, frame)?;
+                        lo
+                    }
+                    Op::Div => {
+                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                        let is_min = self.fb.ins().icmp_imm(
+                            IntCC::Equal,
+                            a,
+                            TaggedValue::MOST_NEGATIVE_FIXNUM,
+                        );
+                        let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                        let min_neg1 = self.fb.ins().band(is_min, is_neg1);
+                        let bad = self.fb.ins().bor(is_zero, min_neg1);
+                        self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
+                        self.fb.ins().sdiv(a, b)
+                    }
+                    Op::Rem => {
+                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                        self.guard_deopt_if(is_zero, frame, DeoptReason::TypeOrOverflow)?;
+                        self.fb.ins().srem(a, b)
+                    }
+                    Op::Max => {
+                        let gt = self.fb.ins().icmp(IntCC::SignedGreaterThan, a, b);
+                        self.fb.ins().select(gt, a, b)
+                    }
+                    Op::Min => {
+                        let lt = self.fb.ins().icmp(IntCC::SignedLessThan, a, b);
+                        self.fb.ins().select(lt, a, b)
+                    }
+                    _ => unreachable!(),
+                };
+                self.emit_from_raw_int(raw, out)
+            }
+            Op::Eqlsign | Op::Lss | Op::Gtr | Op::Leq | Op::Geq => {
+                let a = self.require_fixnum_raw(args[0], frame)?;
+                let b = self.require_fixnum_raw(args[1], frame)?;
+                let cc = match op {
+                    Op::Eqlsign => IntCC::Equal,
+                    Op::Lss => IntCC::SignedLessThan,
+                    Op::Gtr => IntCC::SignedGreaterThan,
+                    Op::Leq => IntCC::SignedLessThanOrEqual,
+                    Op::Geq => IntCC::SignedGreaterThanOrEqual,
+                    _ => unreachable!(),
+                };
+                let flag = self.fb.ins().icmp(cc, a, b);
+                self.emit_bool_for_rep(flag, out)
+            }
+            Op::Aref => {
+                let offs = jit_layout::heap::plain_array_offsets()
+                    .ok_or(ParallelCompileError::AbiLayout)?;
+                let arr = self.use_val(args[0]);
+                let idx = self.require_fixnum_raw(args[1], frame)?;
+                let is_vec = self.emit_veclike_tag_eq(arr, VecLikeType::Vector);
+                let is_rec = self.emit_veclike_tag_eq(arr, VecLikeType::Record);
+                let is_plain = self.fb.ins().bor(is_vec, is_rec);
+                self.guard_require(is_plain, frame, DeoptReason::TypeOrOverflow)?;
+                let ptr = self.fb.ins().iadd_imm(arr, -(TAG_VECLIKE as i64));
+                let len = self
+                    .fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), ptr, offs.length);
+                let neg = self.fb.ins().icmp_imm(IntCC::SignedLessThan, idx, 0);
+                let oob = self
+                    .fb
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, idx, len);
+                let bad = self.fb.ins().bor(neg, oob);
+                self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
+                let slots =
+                    self.fb
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), ptr, offs.slots);
+                let byte_off = self.fb.ins().ishl_imm(idx, offs.element_shift);
+                let elem_ptr = self.fb.ins().iadd(slots, byte_off);
+                self.fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), elem_ptr, 0)
+            }
+            other => {
+                return Err(ParallelCompileError::Define(format!(
+                    "unsupported opaque op {other:?}"
+                )));
+            }
+        };
+        Ok(Some(val))
+    }
+
+    fn require_fixnum_raw(
+        &mut self,
+        arg: ir::Value,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let cv = self.use_val(arg);
+        match self.val_rep(arg) {
+            ir::Rep::RawInt => Ok(cv),
+            ir::Rep::TaggedFix => Ok(self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT))),
+            ir::Rep::Tagged => {
+                if !self.val_ty(arg).is_subset(opt_types::TypeSet::FIXNUM) {
+                    let is_fix = self.emit_is_fixnum(cv);
+                    self.guard_require(is_fix, frame, DeoptReason::TypeOrOverflow)?;
+                }
+                Ok(self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT)))
+            }
+            other => Err(ParallelCompileError::Define(format!(
+                "expected fixnum/tagged rep, got {other:?}"
+            ))),
+        }
+    }
+}

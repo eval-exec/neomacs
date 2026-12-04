@@ -826,6 +826,9 @@ fn validate_inst(func: &Func, inst: Inst, data: &InstData) -> Result<(), VerifyE
                 require_tagged(func, value, Some(inst))?;
             }
         }
+        Opcode::ItuGuard(_) => {
+            args(0)?;
+        }
         Opcode::Poll => {
             args(0)?;
         }
