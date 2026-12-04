@@ -7243,9 +7243,18 @@ impl FrameManager {
                 .insert(id, DeletedFrameTombstone::from_frame(&frame, geometry));
             let terminal_id = frame.terminal_id;
             self.pending_content_transition_intents.frames.remove(id);
-            for wid in frame.window_list() {
+            // GNU `delete_frame` (`src/frame.c:2892`) calls
+            // `delete_all_child_windows (f->root_window)` (`src/window.c:8126`),
+            // marking every window in the frame's tree — both internal
+            // combination windows and leaves — as deleted. Recording the full
+            // subtree ensures materialized internal parent windows remain
+            // recognized as deleted windows, preserve their `window-parameter`
+            // values while reachable, keep their owning deleted frame alive
+            // across GC, and are armed as `deleted_window_ephemerons` rather
+            // than pinning `window_registry` forever once dropped.
+            for wid in frame.tree().subtree_ids(frame.tree().root_id()) {
                 self.pending_content_transition_intents.windows.remove(wid);
-                // GNU `Fdelete_window_internal` stores the window's buffer in
+                // GNU `Fdelete_window_internal` stores a leaf window's buffer in
                 // `old_buffer` before clearing its contents (`src/window.c`),
                 // which is what lets `window-old-buffer` still answer for a
                 // window that no longer exists.

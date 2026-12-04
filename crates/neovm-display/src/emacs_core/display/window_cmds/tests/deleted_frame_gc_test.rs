@@ -883,3 +883,154 @@ fn frame_fringe_width_and_pointer_visibility_match_gnu_live_and_dead() {
         );
     }
 }
+
+#[test]
+fn deleted_internal_parent_window_preserves_params_keeps_frame_alive_and_reclaims_when_dropped() {
+    let (mut ev, buf) = fresh();
+    let base_frames = ev.frame_manager().deleted_frames.len();
+    let base_windows = ev.frame_manager().deleted_windows.len();
+    let base_params = ev.frame_manager().deleted_window_parameters.len();
+
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("internal-parent-dead", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("tmp-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    let sel_wid = root_window(&ev, id);
+    let _other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let parent_wid = ev
+        .frame_manager()
+        .get(id)
+        .expect("live frame")
+        .tree()
+        .parent_of(sel_wid)
+        .expect("split creates an internal parent window");
+    assert!(
+        !ev.frame_manager()
+            .get(id)
+            .expect("live frame")
+            .find_window(parent_wid)
+            .expect("internal parent window")
+            .is_leaf(),
+        "parent window must be an internal (non-leaf) combination window"
+    );
+
+    let parent_val = Value::make_window(parent_wid.0);
+    let param_val = Value::cons(Value::symbol("bar"), Value::fixnum(42));
+    ev.frame_manager_mut()
+        .set_window_parameter(parent_wid, Value::symbol("foo"), param_val);
+    ev.set_variable("held-parent", parent_val);
+
+    assert_eq!(
+        ev.eval_str("(delete-frame tmp-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    // Drop every reference to the frame and its leaves; keep only the internal parent.
+    ev.set_variable("tmp-f", Value::NIL);
+
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // Holding the deleted internal parent preserves its window parameter and keeps
+    // its owning deleted frame alive across GC (GNU `mark_window` marks `w->frame`).
+    assert_eq!(
+        ev.eval_str("(window-parameter held-parent 'foo)")
+            .expect("window-parameter on dead internal parent"),
+        param_val
+    );
+    assert_eq!(
+        Value::registered_window(parent_wid.0),
+        Some(parent_val),
+        "rooted internal parent window must stay registered"
+    );
+    assert_eq!(
+        Value::registered_frame(id.0),
+        Some(frame),
+        "deleted internal parent must keep its owning frame alive across GC"
+    );
+    assert!(ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(ev.frame_manager().deleted_windows.contains_key(&parent_wid));
+
+    // Dropping the internal parent must allow both the internal parent and its
+    // deleted frame to be fully reclaimed back to baseline.
+    ev.set_variable("held-parent", Value::NIL);
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    assert!(
+        Value::registered_window(parent_wid.0).is_none(),
+        "dropped internal parent window must not pin window_registry"
+    );
+    assert!(
+        Value::registered_frame(id.0).is_none(),
+        "deleted frame must be reclaimed once its internal parent is dropped"
+    );
+    assert_eq!(ev.frame_manager().deleted_frames.len(), base_frames);
+    assert_eq!(ev.frame_manager().deleted_windows.len(), base_windows);
+    assert_eq!(
+        ev.frame_manager().deleted_window_parameters.len(),
+        base_params
+    );
+}
+
+#[test]
+fn reached_dead_frame_reclaims_unreached_internal_parent_window() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("internal-parent-unreached", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("held-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    let sel_wid = root_window(&ev, id);
+    let _other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let parent_wid = ev
+        .frame_manager()
+        .get(id)
+        .expect("live frame")
+        .tree()
+        .parent_of(sel_wid)
+        .expect("split creates an internal parent window");
+    let parent_val = Value::make_window(parent_wid.0);
+    assert_eq!(Value::registered_window(parent_wid.0), Some(parent_val));
+
+    assert_eq!(
+        ev.eval_str("(delete-frame held-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // `held-f` stays alive, while the unreached materialized internal parent is reclaimed.
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert!(
+        Value::registered_window(parent_wid.0).is_none(),
+        "unreached internal parent window of a reached dead frame must be reclaimed"
+    );
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&parent_wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&parent_wid)
+    );
+}
