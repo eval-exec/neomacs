@@ -750,8 +750,10 @@ fn deterministic_order_coding_definition_order_survives_dump_round_trip() {
 #[test]
 fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     use neovm_text::emacs_core::coding::{
-        builtin_coding_system_aliases, builtin_coding_system_put,
+        builtin_coding_system_aliases, builtin_coding_system_plist, builtin_coding_system_put,
+        builtin_define_coding_system_internal,
     };
+    use neovm_value::plist::plist_get;
     use neovm_value::tagged::SymbolMode;
     use neovm_value::value::{eq_value, list_to_vec};
 
@@ -759,9 +761,43 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     let base = intern("pdump-shared-coding");
     let alias = intern("pdump-shared-old-alias");
     let marker = intern(":pdump-spec-marker");
-    let mut original = coding_info(base, "old attrs");
-    original.properties.insert(marker, Value::fixnum(1));
-    eval.coding_systems.register(original);
+    let define = |eval: &mut Context, label: &str, marker_value: i64| {
+        let doc = Value::list(vec![Value::string(label), Value::fixnum(7)]);
+        let tail = Value::list(vec![
+            Value::symbol("pdump-order-doc"),
+            doc,
+            Value::from_sym_id(marker),
+            Value::fixnum(marker_value),
+        ]);
+        let args = vec![
+            Value::from_sym_id(base),
+            Value::fixnum(i64::from(b'D')),
+            Value::symbol("raw-text"),
+            Value::list(vec![
+                Value::symbol("latin-iso8859-1"),
+                Value::symbol("ascii"),
+            ]),
+            Value::T,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+            tail,
+            Value::symbol("unix"),
+        ];
+        assert_eq!(
+            builtin_define_coding_system_internal(
+                &mut eval.coding_systems,
+                args,
+                SymbolMode::Bare,
+            )
+            .expect("define the fixture with its actual public property tail"),
+            Value::NIL,
+        );
+    };
+    define(&mut eval, "old attrs", 1);
     eval.coding_systems
         .add_alias("pdump-shared-old-alias", "pdump-shared-coding");
     let held = builtin_coding_system_aliases(
@@ -772,9 +808,7 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     .expect("materialize old spec's aliases");
     eval.set_variable("pdump-held-coding-aliases", held);
 
-    let mut replacement = coding_info(base, "new attrs");
-    replacement.properties.insert(marker, Value::fixnum(2));
-    eval.coding_systems.register(replacement);
+    define(&mut eval, "new attrs", 2);
     builtin_coding_system_put(
         &mut eval.coding_systems,
         vec![
@@ -817,18 +851,27 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     );
     assert!(!eq_value(&restored, &new_aliases));
 
-    let snapshot = loaded.coding_systems.registry_snapshot();
-    let property = |name| {
-        let spec = snapshot
-            .bindings
-            .iter()
-            .find(|(binding, _)| *binding == name)
-            .expect("name binding")
-            .1;
-        snapshot.attrs[snapshot.specs[spec].attrs_index].properties[&marker]
-    };
-    assert_eq!(property(base), Value::fixnum(2));
-    assert_eq!(property(alias), Value::fixnum(3));
+    for (name, expected_marker, expected_doc) in [(base, 2, "new attrs"), (alias, 3, "old attrs")] {
+        let plist = builtin_coding_system_plist(
+            &mut loaded.coding_systems,
+            vec![Value::from_sym_id(name)],
+            SymbolMode::Bare,
+        )
+        .expect("read the restored public plist");
+        assert_eq!(
+            plist_get(plist, &Value::from_sym_id(marker)),
+            Some(Value::fixnum(expected_marker)),
+        );
+        let doc = plist_get(plist, &Value::symbol("pdump-order-doc"))
+            .expect("the public plist retains its heap doc payload");
+        let doc = list_to_vec(&doc).expect("doc payload is the original two-element list");
+        assert_eq!(doc.len(), 2);
+        assert_eq!(
+            doc[0].as_lisp_string().expect("doc label").as_bytes(),
+            expected_doc.as_bytes(),
+        );
+        assert_eq!(doc[1], Value::fixnum(7));
+    }
     loaded
         .coding_systems
         .add_alias("pdump-shared-after-load", "pdump-shared-old-alias");
@@ -887,13 +930,13 @@ fn coding_registry_dump_preserves_public_plist_head_and_definition_tail() {
             r#"(and
               (eq pdump-plist-held (coding-system-plist 'pdump-plist-old-alias))
               (eq pdump-plist-held (coding-system-plist 'pdump-plist-base-dos))
-              (not (eq pdump-plist-held (coding-system-plist 'pdump-plist-base)))
+              (null (eq pdump-plist-held (coding-system-plist 'pdump-plist-base)))
               (eq (nthcdr 4 pdump-plist-held) pdump-plist-tail)
               (= (car (plist-get pdump-plist-held :probe)) 6)
               (= (plist-get pdump-plist-held :external) 20)
               (= (plist-get pdump-plist-tail :put-only) 30)
               (= (plist-get (coding-system-plist 'pdump-plist-base) :external) 99)
-              (not (plist-get (coding-system-plist 'pdump-plist-base) :put-only)))"#,
+              (null (plist-get (coding-system-plist 'pdump-plist-base) :put-only)))"#,
         )
         .expect("inspect detached old attrs before dump"),
         Value::T,
@@ -916,7 +959,7 @@ fn coding_registry_dump_preserves_public_plist_head_and_definition_tail() {
                 r#"(and
                   (eq pdump-plist-held (coding-system-plist 'pdump-plist-old-alias))
                   (eq pdump-plist-held (coding-system-plist 'pdump-plist-base-dos))
-                  (not (eq pdump-plist-held (coding-system-plist 'pdump-plist-base)))
+                  (null (eq pdump-plist-held (coding-system-plist 'pdump-plist-base)))
                   (eq (nthcdr 4 pdump-plist-held) pdump-plist-tail)
                   (eq (plist-get pdump-plist-held :probe) pdump-plist-payload)
                   (= (car pdump-plist-payload) 6)
@@ -943,7 +986,7 @@ fn coding_registry_dump_preserves_public_plist_head_and_definition_tail() {
                     (= (plist-get (coding-system-plist 'pdump-plist-base-dos) :external) 21)
                     (= (car (plist-get (coding-system-plist 'pdump-plist-old-alias) :probe)) 7)
                     (= (plist-get (coding-system-plist 'pdump-plist-base) :external) 99)
-                    (not (plist-get (coding-system-plist 'pdump-plist-base) :after-load))))"#,
+                    (null (plist-get (coding-system-plist 'pdump-plist-base) :after-load))))"#,
             )
             .expect("mutate the restored graph through native and Lisp edges"),
         Value::T,
