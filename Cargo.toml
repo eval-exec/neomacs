@@ -544,27 +544,29 @@ incremental = true
 debug = "line-tables-only"
 
 [patch.crates-io]
-# Never vendor dependencies into this repository. Always fork the crate on
-# GitHub and make changes on the fork's `patch` branch. Reference an exact Git
-# revision here and document the branch beside each dependency.
-# Fork branch: patch (includes Wayland/X11 fixes, continuous XI2 units,
+# Never vendor dependencies into this repository. Every patched crate is forked
+# into the `neomacs-deps` organization (https://github.com/neomacs-deps), and
+# Neomacs's changes live on that fork's `neomacs` branch. Reference an exact Git
+# revision here and say what the branch changes beside each dependency. The
+# branch may run ahead of the revision pinned here.
+# `neomacs` branch (includes Wayland/X11 fixes, continuous XI2 units,
 # Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
 # values, native input event timestamps, X11 connection-loss routing, and
 # X11 XDND drag-state reset/flush).
-winit = { git = "https://github.com/eval-exec/winit", rev = "356431cd70e627442b435d4071baf4fe47efb515" }
-# Fork branch: patch (based on the 0.12.0 release, 1bddc226).
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "356431cd70e627442b435d4071baf4fe47efb515" }
+# `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
-sctk-adwaita = { git = "https://github.com/eval-exec/sctk-adwaita", rev = "2cf76b09b5c2044305baa493d9929fe8d5a8856c" }
-# Fork branch: neomacs-present-timing.
+sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2cf76b09b5c2044305baa493d9929fe8d5a8856c" }
+# `neomacs` branch (based on the upstream v30 line).
 # Native presentation IDs/timestamps; see the Vulkan timing seam in this fork.
-wgpu-hal = { git = "https://github.com/eval-exec/wgpu", rev = "9717f9fe277beec2c98df550662a626f8fc0248c" }
-# Fork branch: patch (based on neomacs-variable-weight-match).
+wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "9717f9fe277beec2c98df550662a626f8fc0248c" }
+# `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
-cosmic-text = { git = "https://github.com/eval-exec/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
-# Fork branch: fix/bundled-zlib-include.
-freetype-sys = { git = "https://github.com/eval-exec/freetype-sys", rev = "a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1" }
-# Fork branch: patch (based on the 0.5.15 release revision, 31d81fed).
+cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
+# `neomacs` branch (bundled zlib/libpng build fixes on Windows).
+freetype-sys = { git = "https://github.com/neomacs-deps/freetype-sys", rev = "a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1" }
+# `neomacs` branch (based on the 0.5.15 release revision, 31d81fed).
 # Row-wise baseline JPEG: `McuRowReader` hands back one MCU row at a time, and
 # `is_progressive` is public so a progressive image can be routed to the
 # whole-image path instead. See `image_bands`'s JPEG arm. Both crates are
@@ -573,5 +575,5 @@ freetype-sys = { git = "https://github.com/eval-exec/freetype-sys", rev = "a4eb0
 # itself -- holding a second copy whose `ZCursor` is a different type. That
 # revision's `crates/zune-jpeg` and `crates/zune-core` are otherwise identical
 # to the registry's `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
-zune-jpeg = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
-zune-core = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
+zune-jpeg = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
+zune-core = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }

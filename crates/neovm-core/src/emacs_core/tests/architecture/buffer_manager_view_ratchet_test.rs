@@ -5853,7 +5853,7 @@ resolver = "2"
 [workspace.dependencies]
 neovm-core = { path = "crates/neovm-core", default-features = false }
 [patch.crates-io]
-winit = { git = "https://github.com/eval-exec/winit", rev = "0000000" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "0000000" }
 "#,
     )
     .expect("valid clean root fixture");

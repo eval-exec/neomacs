@@ -57,12 +57,14 @@ unknown-registry = "deny"
 unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
-  "https://github.com/eval-exec/cosmic-text",
-  "https://github.com/eval-exec/freetype-sys",
+  "https://github.com/neomacs-deps/cosmic-text",
+  "https://github.com/neomacs-deps/freetype-sys",
   # Pinned Wayland popup-lifetime and inner-size-hint fixes in Cargo.toml.
-  "https://github.com/eval-exec/winit",
+  "https://github.com/neomacs-deps/winit",
   # The opt-in Vulkan native-presentation timing seam (wgpu-hal).
-  "https://github.com/eval-exec/wgpu",
+  "https://github.com/neomacs-deps/wgpu",
   # The JPEG banding decoder fixes (zune-image).
-  "https://github.com/eval-exec/zune-image",
+  "https://github.com/neomacs-deps/zune-image",
+  # The decoration buffer-scale pin in hide().
+  "https://github.com/neomacs-deps/sctk-adwaita",
 ]
