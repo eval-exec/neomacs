@@ -4778,6 +4778,7 @@ impl Buffer {
         self.set_accessible_region_anchors_unchecked(start, end);
         // Clamp point into the new accessible region.
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     #[cfg(feature = "test-support")]
@@ -4819,6 +4820,7 @@ impl Buffer {
             snapshot.end_anchor(),
         );
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -4835,6 +4837,7 @@ impl Buffer {
             self.text_anchor_for_emacs_byte_pos(self.total_emacs_byte_end_pos()),
         );
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     /// # Safety
@@ -7683,6 +7686,10 @@ impl BufferManager {
 
         let old_id = self.current;
         self.set_current_id(Some(id));
+        // GNU `set_buffer_internal_2` (src/buffer.c:2351): any actual buffer
+        // switch invalidates `last_known_column_point`, even when switching
+        // away and returning to the same buffer without calling `current-column`.
+        crate::emacs_core::indent::invalidate_current_column();
         if record_order {
             self.note_buffer_order_head(id);
         }
@@ -7760,6 +7767,7 @@ impl BufferManager {
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
+            crate::emacs_core::indent::invalidate_current_column();
         }
         for killed_id in &killed_ids {
             let mut buf = self.storage_mut().buffers.remove(killed_id)?;
@@ -7777,6 +7785,7 @@ impl BufferManager {
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
+            crate::emacs_core::indent::invalidate_current_column();
         }
 
         Some(killed_ids)
@@ -8863,6 +8872,10 @@ impl BufferManager {
     }
 
     pub fn restore_saved_restriction_state(&mut self, saved: SavedRestrictionState) {
+        // GNU `save_restriction_restore_1` (src/editfns.c:3126) unconditionally
+        // calls `invalidate_current_column ()`, even if bounds did not move or
+        // the saved buffer is no longer live.
+        crate::emacs_core::indent::invalidate_current_column();
         let buffer_id = saved.buffer_id;
         if !self.buffers.contains_key(&buffer_id) {
             self.replace_labeled_restrictions(buffer_id, None);

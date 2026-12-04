@@ -360,3 +360,131 @@ fn oracle_prop_current_column_control_chars() {
     let expect = expect_test::expect![[r#""OK (0 2 4 5 6 (mtc-3 4 3))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn current_column_cache_invalidation_after_tab_width_and_restrictions() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/indent.c:323-342`, `src/buffer.c:2333-2351`,
+    // `src/editfns.c:2941,3001,3126`): `last_known_column` stays valid across
+    // bare `tab-width` changes, same-buffer `set-buffer`, batch `redisplay`,
+    // and dynamic `let` unwind, but is invalidated by switching to another
+    // buffer, narrowing, widening (including no-op widen), and
+    // `save-restriction` unwind (including no-op save-restriction).
+    let form = r#"(let ((b1 (generate-new-buffer "*cc-b1*"))
+                        (b2 (generate-new-buffer "*cc-b2*")))
+                    (unwind-protect
+                        (with-current-buffer b1
+                          (insert "\tX\n")
+                          (goto-char 2)
+                          (let* ((c0 (current-column))
+                                 (_ (setq-local tab-width 4))
+                                 (c1-same-buf (current-column))
+                                 (_ (set-buffer (current-buffer)))
+                                 (c2-same-set-buf (current-column))
+                                 (_ (with-current-buffer b2 nil))
+                                 (c3-after-switch (current-column))
+                                 (_ (narrow-to-region 2 3))
+                                 (c4-narrowed (current-column))
+                                 (_ (widen))
+                                 (c5-widened (current-column))
+                                 (_ (setq-local tab-width 6))
+                                 (_ (widen))
+                                 (c6-noop-widen (current-column))
+                                 (_ (setq-local tab-width 8))
+                                 (_ (save-restriction nil))
+                                 (c7-noop-save-restr (current-column))
+                                 (_ (setq-local tab-width 4))
+                                 (_ (redisplay t))
+                                 (c8-batch-redisp (current-column))
+                                 (_ (with-current-buffer b2 nil))
+                                 (c9-let-inside (let ((tab-width 2)) (current-column)))
+                                 (c10-let-after (current-column)))
+                            (list c0 c1-same-buf c2-same-set-buf c3-after-switch
+                                  c4-narrowed c5-widened c6-noop-widen c7-noop-save-restr
+                                  c8-batch-redisp c9-let-inside c10-let-after)))
+                      (kill-buffer b1)
+                      (kill-buffer b2)))"#;
+    let expect = expect_test::expect![[r#""OK (8 8 8 4 0 4 6 8 8 2 2)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn current_column_cache_invalidation_across_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((buf (generate-new-buffer "*cc-mt*")))
+                    (unwind-protect
+                        (with-current-buffer buf
+                          (insert "\tX\n")
+                          (goto-char 2)
+                          (let* ((c0 (current-column))
+                                 (_ (thread-join
+                                     (make-thread
+                                      (lambda ()
+                                        (with-current-buffer buf
+                                          (narrow-to-region 2 3))))))
+                                 (c1-after-b-narrow (current-column))
+                                 (_ (thread-join
+                                     (make-thread
+                                      (lambda ()
+                                        (with-current-buffer buf
+                                          (widen))))))
+                                 (c2-after-b-widen (current-column)))
+                            (list c0 c1-after-b-narrow c2-after-b-widen)))
+                      (kill-buffer buf)))"#;
+    let expect = expect_test::expect![[r#""OK (8 0 8)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn redisplay_skip_initial_frame_controls_batch_hooks_and_pre_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/xdisp.c:17375-17378`, `39295-39301`): on the
+    // initial batch frame, `redisplay-skip-initial-frame` defaults to t and
+    // skips `redisplay_internal` before window-change hooks and
+    // `pre-redisplay-function`; binding `redisplay-skip-initial-frame` to nil
+    // lets both hook families run.
+    let form = r#"(let ((res nil)
+                        (orig-wscf window-state-change-functions)
+                        (orig-wsch window-state-change-hook)
+                        (orig-pre pre-redisplay-function))
+                    (unwind-protect
+                        (progn
+                          (let ((hook-log nil))
+                            (setq window-state-change-functions
+                                  (list (lambda (_f) (push 'state hook-log))))
+                            (setq window-state-change-hook
+                                  (list (lambda () (push 'state-hook hook-log))))
+                            (set-frame-window-state-change nil t)
+                            (redisplay)
+                            (push (list :default-skip
+                                        redisplay-skip-initial-frame
+                                        (nreverse hook-log))
+                                  res))
+                          (let ((hook-log nil))
+                            (setq window-state-change-functions
+                                  (list (lambda (_f) (push 'state hook-log))))
+                            (setq window-state-change-hook
+                                  (list (lambda () (push 'state-hook hook-log))))
+                            (set-frame-window-state-change nil t)
+                            (let ((redisplay-skip-initial-frame nil))
+                              (redisplay))
+                            (push (list :skip-nil (nreverse hook-log)) res))
+                          (let ((pre-log nil))
+                            (setq pre-redisplay-function
+                                  (lambda (w) (push (windowp w) pre-log)))
+                            (redisplay)
+                            (let ((after-default pre-log))
+                              (let ((redisplay-skip-initial-frame nil))
+                                (redisplay))
+                              (push (list :pre-default after-default
+                                          :pre-skip-nil (not (null pre-log)))
+                                    res)))
+                          (nreverse res))
+                      (setq window-state-change-functions orig-wscf
+                            window-state-change-hook orig-wsch
+                            pre-redisplay-function orig-pre)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:default-skip t nil) (:skip-nil (state state-hook)) (:pre-default nil :pre-skip-nil t))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

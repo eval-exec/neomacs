@@ -1162,6 +1162,13 @@ impl Context {
         // (window.c:4116) specbinds this to t so any nested redisplay
         // triggered by a window-change hook is a no-op. Without this check
         // a hook that indirectly calls `redisplay` infinitely recurses.
+        if !self.input_wait_redisplay_allowed() {
+            // Mirrors GNU `redisplay_internal` (xdisp.c:17375-17378): skip
+            // redisplay on the initial frame while `redisplay-skip-initial-frame`
+            // is non-nil (default t), without running `pre-redisplay-function`
+            // or window-change hooks.
+            return Ok(());
+        }
         let inhibit_redisplay = self.builtin_var_value(CommandLoopSymbol::InhibitRedisplay.id());
         if inhibit_redisplay.as_ref().is_some_and(|v| v.is_truthy())
             && (!force
@@ -1354,6 +1361,7 @@ impl Context {
                 super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
                     .saturating_sub(garbaged_frame_retries) as u8;
             if let Some(mut f) = eval.redisplay_fn.take() {
+                neovm_edit::emacs_core::indent::invalidate_current_column();
                 let outcome = f(eval);
                 eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
                 if let Some(flow) = eval.take_mode_line_display_flow() {

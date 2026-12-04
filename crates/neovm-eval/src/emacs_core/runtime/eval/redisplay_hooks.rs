@@ -1736,6 +1736,15 @@ impl RedisplayTransaction<'_> {
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget =
                 MAX_GARBAGED_FRAME_RETRIES.saturating_sub(garbaged_frame_retries) as u8;
             self.callback = self.eval.redisplay_fn.take();
+            if self.callback.is_some() {
+                // GNU `redisplay_internal` visits the frame's windows and
+                // minibuffer/echo area via `set_buffer_internal`
+                // (`src/xdisp.c:13102,13330,14434,19255`), hitting
+                // `set_buffer_internal_2` (`src/buffer.c:2351`) and clearing
+                // `last_known_column_point`. Neomacs lays out windows without
+                // switching `current_buffer`, so mirror that invalidation here.
+                neovm_edit::emacs_core::indent::invalidate_current_column();
+            }
             let outcome = self
                 .callback
                 .as_mut()
