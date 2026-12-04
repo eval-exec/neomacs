@@ -1946,19 +1946,27 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
     //    inside `s31-listlen`!
     // 3. Finally `green_driver` breaks the cycle (`(setcdr s31-f1a-tail nil)`)
     //    and exits. Main resumes inside still-mapped `s31-listlen` and returns!
+    let before_grace = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats before F1a");
     let reg_probe = std::sync::Arc::clone(&registry);
-    let saw_evicted_zero_while_in_frame = std::sync::Arc::new(AtomicBool::new(false));
+    let saw_reclaimed_while_pinned = std::sync::Arc::new(AtomicBool::new(false));
     let done_flag = std::sync::Arc::new(AtomicBool::new(false));
-    let saw_bg = std::sync::Arc::clone(&saw_evicted_zero_while_in_frame);
+    let saw_bg = std::sync::Arc::clone(&saw_reclaimed_while_pinned);
     let done_bg = std::sync::Arc::clone(&done_flag);
     let observer = std::thread::spawn(move || {
-        let mut saw_retired = false;
+        let mut saw_pinned_retired = false;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < deadline && !done_bg.load(Ordering::Acquire) {
             if let Ok(st) = reg_probe.stats() {
-                if st.retired >= 1 {
-                    saw_retired = true;
-                } else if saw_retired && st.retired == 0 {
+                // Only flag reclamation while a native anchor is actively
+                // pinned (Main parked inside `s31-listlen`). Once Main exits
+                // `s31-listlen` (`pinned_anchors == 0`), a subsequent keeper
+                // stop (e.g. `kick` retiring during `(thread-join kick)`) is
+                // legally allowed to reclaim the retired mapping.
+                if st.pinned_anchors >= 1 && st.retired >= 1 {
+                    saw_pinned_retired = true;
+                } else if saw_pinned_retired && st.pinned_anchors >= 1 && st.retired == 0 {
                     saw_bg.store(true, Ordering::Release);
                 }
             }
@@ -1992,7 +2000,11 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
                         "s31-f1a-green-driver"))
                     ;; Parallel thread raises `RING_WAITER_BIT` so Main yields
                     ;; promptly from inside compiled `s31-listlen` to `green-driver`.
-                    (kick (neomacs-make-parallel-thread (lambda () 'kicked) "s31-f1a-kick"))
+                    ;; The brief sleep also exercises the post-exit retirement
+                    ;; interleaving during `(thread-join kick)`.
+                    (kick (neomacs-make-parallel-thread
+                            (lambda () (sleep-for 0.005) 'kicked)
+                            "s31-f1a-kick"))
                     (main-res (s31-listlen s31-f1a-head))
                     (driver-res (thread-join green-driver))
                     (kick-res (thread-join kick)))
@@ -2000,20 +2012,38 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
     );
     done_flag.store(true, Ordering::Release);
     observer.join().expect("observer joined");
+    let after_run_grace = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after F1a");
     assert_eq!(
         out, "(t driver-done kicked)",
         "Main's compiled s31-listlen frame must survive Stop 1 + retire + Stop 2/3 during green_yield"
     );
     assert!(
-        !saw_evicted_zero_while_in_frame.load(Ordering::Acquire),
+        !saw_reclaimed_while_pinned.load(Ordering::Acquire),
         "F1a violation: retired s31-listlen was reclaimed while Main was still parked inside it!"
     );
-    // After Main has exited `s31-listlen`, a GC pass must reclaim the evicted code.
+    assert!(
+        after_run_grace.busy_deferrals >= before_grace.busy_deferrals + 2,
+        "Stop 2 and Stop 3 must both defer reclamation of retired s31-listlen while Main is parked in it (before={}, after={})",
+        before_grace.busy_deferrals,
+        after_run_grace.busy_deferrals
+    );
+    // After Main has exited `s31-listlen`, a GC pass ensures the evicted code is reclaimed.
     let _ = eval_printed(&mut ctx, "(garbage-collect)");
+    let final_grace = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after post-exit GC");
     assert_eq!(
         registry.stats().unwrap().retired,
         0,
         "evicted s31-listlen must reclaim once Main exits its frame"
+    );
+    assert!(
+        final_grace.nmjit_leaves_reclaimed >= before_grace.nmjit_leaves_reclaimed + 1,
+        "evicted s31-listlen must account for at least one grace reclamation after Main exits (before={}, final={})",
+        before_grace.nmjit_leaves_reclaimed,
+        final_grace.nmjit_leaves_reclaimed
     );
     ctx.green_teardown();
 }

@@ -103,6 +103,7 @@ pub(crate) struct NmjitRegistryStats {
     pub(crate) active: usize,
     pub(crate) retired: usize,
     pub(crate) live_on_stack: usize,
+    pub(crate) pinned_anchors: usize,
 }
 
 /// Typed refusal from [`NmjitCodeRegistry`] operations.
@@ -1233,6 +1234,7 @@ impl NmjitCodeRegistry {
             active: state.active.len(),
             retired: state.retired.len(),
             live_on_stack: state.live_stack_count(),
+            pinned_anchors: state.pinned_anchors.len(),
         })
     }
 
