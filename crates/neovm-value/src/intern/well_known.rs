@@ -12,8 +12,8 @@
 //! compile-time checks below reject duplicate spellings, keyword spellings
 //! outside the explicit GNU DEFSYM/bootstrap-literal lists, and the three constructor seeds. Face
 //! keywords (`:family`, `:ignore-defface`, and the rest of the `xfaces.c`
-//! `DEFSYM`s) and coding-property/bootstrap-literal keywords are appended to the table. Earlier
-//! ids stay put.
+//! `DEFSYM`s), coding-property/bootstrap-literal keywords, and image-property
+//! keywords are appended to the table. Earlier ids stay put.
 //! `SEED_SYMBOL_COUNT` grows by that suffix only.
 //!
 //! After `(unintern "foo")` the constant still names the original symbol (as
@@ -74,14 +74,18 @@ macro_rules! well_known_table {
             assert!(names_are_unique(FACE_DEFSYM_KEYWORDS));
             assert!(names_are_unique(CODING_DEFSYM_KEYWORDS));
             assert!(names_are_unique(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
+            assert!(names_are_unique(IMAGE_DEFSYM_KEYWORDS));
             assert!(keyword_groups_are_disjoint(
                 CODING_DEFSYM_KEYWORDS,
                 BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS,
             ));
             assert!(names_exclude_seeds_and_keywords(NAMES));
+            assert!(keyword_groups_are_disjoint(IMAGE_DEFSYM_KEYWORDS, CODING_DEFSYM_KEYWORDS));
+            assert!(keyword_groups_are_disjoint(IMAGE_DEFSYM_KEYWORDS, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, FACE_DEFSYM_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, CODING_DEFSYM_KEYWORDS));
             assert!(keyword_group_is_seeded(NAMES, BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS));
+            assert!(keyword_group_is_seeded(NAMES, IMAGE_DEFSYM_KEYWORDS));
         };
     };
 }
@@ -182,6 +186,43 @@ const BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS: &[&str] = &[
     ":mime-charset",
 ];
 
+/// GNU image property DEFSYMs; shared face spellings occur only once in NAMES.
+const IMAGE_DEFSYM_KEYWORDS: &[&str] = &[
+    ":type",
+    ":file",
+    ":data",
+    ":width",
+    ":max-width",
+    ":height",
+    ":max-height",
+    ":scale",
+    ":foreground",
+    ":background",
+    ":ascent",
+    ":margin",
+    ":relief",
+    ":conversion",
+    ":color-symbols",
+    ":heuristic-mask",
+    ":index",
+    ":crop",
+    ":rotation",
+    ":matrix",
+    ":transform-smoothing",
+    ":color-adjustment",
+    ":mask",
+    ":flip",
+    ":loader",
+    ":pt-width",
+    ":pt-height",
+    ":base-uri",
+    ":css",
+    ":animate-buffer",
+    ":animate-tardiness",
+    ":animate-position",
+    ":format",
+];
+
 const fn keyword_groups_are_disjoint(left: &[&str], right: &[&str]) -> bool {
     let mut index = 0;
     while index < left.len() {
@@ -228,6 +269,7 @@ const fn names_exclude_seeds_and_keywords(names: &[&str]) -> bool {
             && !keyword_list_contains(FACE_DEFSYM_KEYWORDS, name)
             && !keyword_list_contains(CODING_DEFSYM_KEYWORDS, name)
             && !keyword_list_contains(BOOTSTRAP_CODING_PLIST_LITERAL_KEYWORDS, name)
+            && !keyword_list_contains(IMAGE_DEFSYM_KEYWORDS, name)
         {
             return false;
         }
@@ -659,6 +701,38 @@ well_known_table! {
     KeywordCodingCharsetList = ":charset-list",
     KeywordCodingMimeCharset = ":mime-charset",
 
+    // Image property DEFSYMs retain their objects after unintern/reintern.
+    // Shared face keywords keep their earlier ids; all spellings already
+    // belong to the GNU initial symbol surface. Append only.
+    KeywordType = ":type",
+    KeywordFile = ":file",
+    KeywordData = ":data",
+    KeywordMaxWidth = ":max-width",
+    KeywordMaxHeight = ":max-height",
+    KeywordScale = ":scale",
+    KeywordAscent = ":ascent",
+    KeywordMargin = ":margin",
+    KeywordRelief = ":relief",
+    KeywordConversion = ":conversion",
+    KeywordColorSymbols = ":color-symbols",
+    KeywordHeuristicMask = ":heuristic-mask",
+    KeywordIndex = ":index",
+    KeywordCrop = ":crop",
+    KeywordRotation = ":rotation",
+    KeywordMatrix = ":matrix",
+    KeywordTransformSmoothing = ":transform-smoothing",
+    KeywordColorAdjustment = ":color-adjustment",
+    KeywordMask = ":mask",
+    KeywordFlip = ":flip",
+    KeywordLoader = ":loader",
+    KeywordPtWidth = ":pt-width",
+    KeywordPtHeight = ":pt-height",
+    KeywordBaseUri = ":base-uri",
+    KeywordCss = ":css",
+    KeywordAnimateBuffer = ":animate-buffer",
+    KeywordAnimateTardiness = ":animate-tardiness",
+    KeywordAnimatePosition = ":animate-position",
+    KeywordFormat = ":format",
 }
 
 #[cfg(test)]
@@ -828,5 +902,72 @@ mod bootstrap_coding_keyword_citations {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod image_keyword_tests {
+    use super::*;
+
+    #[test]
+    fn image_suffix_follows_existing_coding_keyword_ids() {
+        let coding = [
+            WellKnown::KeywordCodingMnemonic,
+            WellKnown::KeywordCodingDefaultChar,
+            WellKnown::KeywordCodingAsciiCompatibleP,
+            WellKnown::KeywordCodingDecodeTranslationTable,
+            WellKnown::KeywordCodingEncodeTranslationTable,
+            WellKnown::KeywordCodingPostReadConversion,
+            WellKnown::KeywordCodingPreWriteConversion,
+            WellKnown::KeywordCodingCategory,
+            WellKnown::KeywordCodingName,
+            WellKnown::KeywordCodingType,
+            WellKnown::KeywordCodingForUnibyte,
+            WellKnown::KeywordCodingDocstring,
+            WellKnown::KeywordCodingEolType,
+            WellKnown::KeywordCodingCharsetList,
+            WellKnown::KeywordCodingMimeCharset,
+        ];
+        for (offset, keyword) in coding.into_iter().enumerate() {
+            assert_eq!(
+                keyword.id().0,
+                WellKnown::NsPowerOff.id().0 + 1 + offset as u32
+            );
+        }
+        assert_eq!(
+            WellKnown::KeywordType.id().0,
+            WellKnown::KeywordCodingMimeCharset.id().0 + 1,
+        );
+        assert_eq!(
+            WellKnown::KeywordFormat.id().0,
+            FIRST_ID + WellKnown::COUNT as u32 - 1,
+        );
+    }
+
+    #[test]
+    fn image_keywords_share_existing_face_ids_without_duplicate_seeds() {
+        let shared = [
+            WellKnown::KeywordWidth,
+            WellKnown::KeywordHeight,
+            WellKnown::KeywordForeground,
+            WellKnown::KeywordBackground,
+        ];
+        let overlap: Vec<_> = IMAGE_DEFSYM_KEYWORDS
+            .iter()
+            .copied()
+            .filter(|name| keyword_list_contains(FACE_DEFSYM_KEYWORDS, name))
+            .collect();
+        assert_eq!(overlap, shared.map(WellKnown::name));
+        for keyword in shared {
+            assert_eq!(
+                NAMES.iter().filter(|&&name| name == keyword.name()).count(),
+                1
+            );
+            assert!(keyword.id().0 < WellKnown::KeywordCodingMnemonic.id().0);
+        }
+        assert!(names_are_unique(IMAGE_DEFSYM_KEYWORDS));
+        assert!(keyword_group_is_seeded(NAMES, IMAGE_DEFSYM_KEYWORDS));
+        assert!(names_exclude_seeds_and_keywords(IMAGE_DEFSYM_KEYWORDS));
+        assert!(!names_exclude_seeds_and_keywords(&[":unknown-image-key"]));
     }
 }

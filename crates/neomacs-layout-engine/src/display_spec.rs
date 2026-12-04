@@ -11,7 +11,7 @@ use neovm_core::emacs_core::eval::{
 };
 use neovm_core::emacs_core::image::{
     ImageSpecKey, image_color_symbols_from_items, image_frame_index_from_lisp, image_load_identity,
-    image_mask_policy_from_items, image_resolve_source_from_items,
+    image_mask_policy_from_items, image_resolve_source_from_items, image_spec_properties,
 };
 use neovm_core::emacs_core::image_catalog::ImageDimension;
 pub use neovm_core::emacs_core::image_catalog::ImageDimensionEnvironment as DisplayImageDimensionEnvironment;
@@ -425,23 +425,21 @@ pub(crate) fn parse_display_image_layout(
     let mut bg_color = face_bg;
     let mut specified_bg = None;
 
-    let mut i = 1usize;
-    while i + 1 < items.len() {
-        let value = items[i + 1];
-        match ImageSpecKey::from_lisp_value(items[i]) {
-            Some(ImageSpecKey::File | ImageSpecKey::Data | ImageSpecKey::BaseUri) => {}
-            Some(ImageSpecKey::Rotation) => {
+    for (key, value) in image_spec_properties(&items) {
+        match key {
+            ImageSpecKey::File | ImageSpecKey::Data | ImageSpecKey::BaseUri => {}
+            ImageSpecKey::Rotation => {
                 rotation = value
                     .as_number_f64()
                     .map(ImageRotation::from_degrees)
                     .unwrap_or(ImageRotation::None);
             }
-            Some(ImageSpecKey::Index) => {
+            ImageSpecKey::Index => {
                 if let Some(index) = image_frame_index_from_lisp(value) {
                     frame = index;
                 }
             }
-            Some(ImageSpecKey::Animation) => {
+            ImageSpecKey::Animation => {
                 // Same domain the evaluator parses: t enables at the
                 // default sampling ceiling, a positive integer sets the
                 // ceiling, anything else stays GNU-static.
@@ -455,27 +453,23 @@ pub(crate) fn parse_display_image_layout(
                     ImageAnimationPolicy::disabled()
                 };
             }
-            Some(ImageSpecKey::Width) => width = ImageDimension::from_lisp(value).or(width),
-            Some(ImageSpecKey::MaxWidth) => {
-                max_width = ImageDimension::from_lisp(value).or(max_width)
-            }
-            Some(ImageSpecKey::Height) => height = ImageDimension::from_lisp(value).or(height),
-            Some(ImageSpecKey::MaxHeight) => {
-                max_height = ImageDimension::from_lisp(value).or(max_height)
-            }
-            Some(ImageSpecKey::Scale) => {
+            ImageSpecKey::Width => width = ImageDimension::from_lisp(value),
+            ImageSpecKey::MaxWidth => max_width = ImageDimension::from_lisp(value),
+            ImageSpecKey::Height => height = ImageDimension::from_lisp(value),
+            ImageSpecKey::MaxHeight => max_height = ImageDimension::from_lisp(value),
+            ImageSpecKey::Scale => {
                 scale = parse_image_scale(value).unwrap_or(scale);
             }
-            Some(ImageSpecKey::Ascent) => {
+            ImageSpecKey::Ascent => {
                 ascent = parse_image_ascent(value).unwrap_or(ascent);
             }
-            Some(ImageSpecKey::Margin) => {
+            ImageSpecKey::Margin => {
                 margin = parse_image_margin(value).unwrap_or(margin);
             }
-            Some(ImageSpecKey::Foreground) => {
+            ImageSpecKey::Foreground => {
                 fg_color = parse_image_color_pixel(value).unwrap_or(fg_color);
             }
-            Some(ImageSpecKey::Background) => {
+            ImageSpecKey::Background => {
                 if let Some(pixel) = parse_image_color_pixel(value) {
                     bg_color = pixel;
                     specified_bg = Some(pixel);
@@ -483,7 +477,6 @@ pub(crate) fn parse_display_image_layout(
             }
             _ => {}
         }
-        i += 2;
     }
 
     let mut colors = ImageColorContext::from_pixels(fg_color, bg_color)

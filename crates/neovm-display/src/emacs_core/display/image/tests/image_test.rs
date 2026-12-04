@@ -379,201 +379,21 @@ fn type_available_wrong_arity() {
 }
 
 // -----------------------------------------------------------------------
-// create-image
-// -----------------------------------------------------------------------
-
-#[test]
-fn create_image_file() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-    assert!(is_image_spec(&spec));
-
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert_eq!(img_type.as_bare_symbol_name(), Some("png"));
-
-    let file = plist_get(&plist, &Value::keyword("file"));
-    assert_eq!(file.as_utf8_str(), Some("test.png"));
-}
-
-#[test]
-fn create_image_data() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![
-        Value::string("raw-png-data"),
-        Value::symbol("png"),
-        Value::T, // DATA-P
-    ]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let data = plist_get(&plist, &Value::keyword("data"));
-    assert_eq!(data.as_utf8_str(), Some("raw-png-data"));
-
-    // Should NOT have :file.
-    let file = plist_get(&plist, &Value::keyword("file"));
-    assert!(file.is_nil());
-}
-
-#[test]
-fn create_image_file_accepts_raw_unibyte_name() {
-    crate::test_utils::init_test_tracing();
-    let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
-        b"test-\xFF.png".to_vec(),
-    ));
-    let result = builtin_create_image(vec![raw, Value::symbol("png")]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-    assert!(is_image_spec(&spec));
-}
-
-#[test]
-fn create_image_data_accepts_raw_unibyte_payload() {
-    crate::test_utils::init_test_tracing();
-    let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
-        0xFF,
-    ]));
-    let result = builtin_create_image(vec![raw, Value::symbol("png"), Value::T]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-    assert!(is_image_spec(&spec));
-}
-
-#[test]
-fn create_image_default_type() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![Value::string("foo.png")]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert_eq!(img_type.as_bare_symbol_name(), Some("png"));
-}
-
-#[test]
-fn create_image_default_type_from_jpg_extension() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![Value::string("foo.JPG")]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert_eq!(img_type.as_bare_symbol_name(), Some("jpeg"));
-}
-
-#[test]
-fn create_image_unknown_extension_type_is_nil_like_gnu() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![Value::string("foo.unknown")]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert!(img_type.is_nil());
-}
-
-#[test]
-fn create_image_infers_unavailable_gnu_filename_types() {
-    crate::test_utils::init_test_tracing();
-    for (file_name, expected_type) in [
-        ("foo.BMP", "bmp"),
-        ("foo.ps", "postscript"),
-        ("foo.heic", "heic"),
-        ("foo.HEIFS", "heic"),
-    ] {
-        let result = builtin_create_image(vec![Value::string(file_name)]);
-        assert!(result.is_ok());
-        let spec = result.unwrap();
-
-        let plist = image_spec_plist(&spec);
-        let img_type = plist_get(&plist, &Value::keyword("type"));
-        assert_eq!(
-            img_type.as_bare_symbol_name(),
-            Some(expected_type),
-            "type inferred for {file_name}"
-        );
-    }
-}
-
-#[test]
-fn create_image_data_type_from_mime_hint() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![
-        Value::string("raw-image-bytes"),
-        Value::NIL,
-        Value::symbol("image/jpeg"),
-    ]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert!(img_type.is_nil());
-}
-
-#[test]
-fn create_image_with_props() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![
-        Value::string("icon.svg"),
-        Value::symbol("svg"),
-        Value::NIL,
-        Value::keyword("width"),
-        Value::fixnum(64),
-        Value::keyword("height"),
-        Value::fixnum(64),
-    ]);
-    assert!(result.is_ok());
-    let spec = result.unwrap();
-
-    let plist = image_spec_plist(&spec);
-    let width = plist_get(&plist, &Value::keyword("width"));
-    assert_eq!(width.as_int(), Some(64));
-
-    let height = plist_get(&plist, &Value::keyword("height"));
-    assert_eq!(height.as_int(), Some(64));
-}
-
-#[test]
-fn create_image_wrong_arity() {
-    crate::test_utils::init_test_tracing();
-    let result = builtin_create_image(vec![]);
-    assert!(result.is_err());
-}
-
-#[test]
-fn create_image_bad_type() {
-    crate::test_utils::init_test_tracing();
-    let _unit = crate::test_utils::unit_context();
-    let result = builtin_create_image(vec![
-        Value::string("test.png"),
-        Value::fixnum(42), // not a symbol
-    ]);
-    assert!(if matches!(
-        result.kinded_ref(),
-        Err(FlowRef::Signal(sig)) if sig.symbol_name() == "error"
-    ) {
-        drop(result);
-        true
-    } else {
-        false
-    });
-}
-
-// -----------------------------------------------------------------------
 // image-size
 // -----------------------------------------------------------------------
 
 #[test]
 fn image_size_pixels() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_image_size(vec![spec, Value::T]);
     assert!(result.is_err());
@@ -582,7 +402,15 @@ fn image_size_pixels() {
 #[test]
 fn image_size_chars() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_image_size(vec![spec]);
     assert!(result.is_err());
@@ -609,7 +437,15 @@ fn image_size_wrong_arity() {
 #[test]
 fn image_mask_p_batch_errors_without_window_system() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_image_mask_p(vec![spec]);
     assert!(result.is_err());
@@ -636,7 +472,15 @@ fn image_mask_p_resolves_image_and_reports_a_clipping_mask_on_gui_frame() {
         requests: Arc::clone(&requests),
         ..Default::default()
     }));
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     // Recording host publishes an actual clipping-mask kind.
     let result = builtin_image_mask_p_in_context(&mut eval, vec![spec]).unwrap();
@@ -696,7 +540,15 @@ fn image_area_domain_matches_gnu_margin_symbols() {
 #[test]
 fn put_image_requires_image_and_point() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_put_image(vec![spec, Value::fixnum(1)]);
     assert!(result.is_ok());
@@ -706,7 +558,15 @@ fn put_image_requires_image_and_point() {
 #[test]
 fn put_image_accepts_char_point() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_put_image(vec![spec, Value::char('a')]);
     assert!(result.is_ok());
@@ -716,7 +576,15 @@ fn put_image_accepts_char_point() {
 #[test]
 fn put_image_bad_point() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_put_image(vec![spec, Value::string("not a point")]);
     assert!(if matches!(
@@ -736,7 +604,15 @@ fn put_image_bad_point() {
 fn put_image_invalid_area() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_put_image(vec![
         spec,
         Value::fixnum(1),
@@ -781,7 +657,15 @@ fn put_image_not_image() {
 #[test]
 fn insert_image_without_position_returns_true() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_insert_image(vec![spec]);
     assert!(result.is_ok());
@@ -810,7 +694,15 @@ fn insert_image_not_image() {
 fn insert_image_invalid_area() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_insert_image(vec![spec, Value::NIL, Value::symbol("center")]);
     assert!(if matches!(
         result.kinded_ref(),
@@ -828,7 +720,15 @@ fn insert_image_invalid_area() {
 #[test]
 fn insert_image_too_many_args() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_insert_image(vec![
         spec,
         Value::NIL,
@@ -916,7 +816,15 @@ fn remove_images_wrong_arity() {
 #[test]
 fn image_flush_rejects_non_window_frame() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let result = builtin_image_flush(vec![spec]);
     assert!(if matches!(
@@ -946,7 +854,15 @@ fn image_flush_accepts_selected_neo_window_system_frame() {
         .set_window_system(Some(Value::symbol("neo")));
     eval.set_display_host(Box::new(RecordingImageDisplayHost::default()));
 
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_image_flush_in_context(&mut eval, vec![spec]);
 
     assert!(
@@ -995,11 +911,15 @@ fn image_flush_invalidates_exact_spec_across_its_face_variants() {
         ..Default::default()
     }));
 
-    let spec = builtin_create_image(vec![
-        Value::string("/tmp/watched.svg"),
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
         Value::symbol("svg"),
-    ])
-    .unwrap();
+        ImageSpecKey::File.value(),
+        Value::string("/tmp/watched.svg"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let media_generation = eval.media_generation();
     builtin_image_flush_in_context(&mut eval, vec![spec]).unwrap();
 
@@ -1020,7 +940,15 @@ fn image_flush_invalidates_exact_spec_across_its_face_variants() {
 #[test]
 fn image_flush_all_frames() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_image_flush(vec![spec, Value::T]);
     assert!(result.is_ok());
     assert!(result.unwrap().is_nil());
@@ -1044,11 +972,15 @@ fn image_flush_all_frames_invalidates_spec_with_display_host() {
         ..Default::default()
     }));
 
-    let spec = builtin_create_image(vec![
-        Value::string("/tmp/watched-all-frames.png"),
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
         Value::symbol("png"),
-    ])
-    .unwrap();
+        ImageSpecKey::File.value(),
+        Value::string("/tmp/watched-all-frames.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     builtin_image_flush_in_context(&mut eval, vec![spec, Value::T]).unwrap();
 
     assert!(matches!(
@@ -1063,7 +995,15 @@ fn image_flush_all_frames_invalidates_spec_with_display_host() {
 #[test]
 fn image_flush_non_t_frame_errors() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_image_flush(vec![spec, Value::fixnum(1)]);
     assert!(if matches!(
         result.kinded_ref(),
@@ -1356,8 +1296,15 @@ fn image_c_variables_match_gnu_defaults() {
 #[test]
 fn imagep_matches_image_spec_shape() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")])
-        .expect("create-image should succeed");
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     assert!(builtin_imagep(vec![spec]).unwrap().is_truthy());
     assert!(builtin_imagep(vec![Value::fixnum(1)]).unwrap().is_nil());
     assert!(
@@ -1390,6 +1337,32 @@ fn imagep_matches_image_spec_shape() {
         .is_nil(),
         "GNU valid_image_p requires exact keyword symbols such as :type and :file"
     );
+}
+
+#[test]
+fn xpm_duplicate_validation_guard_rejects_uninterned_color_symbols() {
+    crate::test_utils::init_test_tracing();
+    let lookalike = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(
+        ":color-symbols",
+    ));
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword("type"),
+        Value::symbol("xpm"),
+        Value::keyword("data"),
+        Value::string(
+            "/* XPM */\nstatic char *image[] = {\n\"2 1 1 1\",\n\"a c #ff0000\",\n\"aa\"};\n",
+        ),
+        Value::keyword("color-symbols"),
+        Value::NIL,
+        lookalike,
+        Value::NIL,
+    ]);
+
+    // Guard for existing GNU validation, not the Row F first-selection RED.
+    // GNU parse_image_spec recognizes validation keys by symbol name,
+    // independently of image_spec_value's EQ-based property lookup.
+    assert!(!is_image_spec(&spec));
 }
 
 #[test]
@@ -1707,8 +1680,15 @@ fn image_metadata_non_spec_returns_nil() {
 #[test]
 fn image_metadata_window_system_error_shape() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")])
-        .expect("create-image should succeed");
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_image_metadata(vec![spec]);
     assert!(if matches!(
         result.kinded_ref(),
@@ -1726,8 +1706,15 @@ fn image_metadata_window_system_error_shape() {
 #[test]
 fn image_metadata_second_arg_validates_frame_designator() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")])
-        .expect("create-image should succeed");
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let result = builtin_image_metadata(vec![spec, Value::T]);
     assert!(if matches!(
         result.kinded_ref(),
@@ -1752,7 +1739,15 @@ fn image_metadata_returns_nil_on_gui_frame_like_gnu() {
         .expect("selected frame")
         .set_window_system(Some(Value::symbol("neo")));
     eval.set_display_host(Box::new(RecordingImageDisplayHost::default()));
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     // GNU image-metadata returns the decoder's lisp_data, nil for a plain
     // image; Neomacs matches that and surfaces geometry via
@@ -1780,8 +1775,15 @@ fn image_metadata_converts_typed_animation_metadata_at_the_lisp_boundary() {
         ),
         ..RecordingImageDisplayHost::default()
     }));
-    let spec =
-        builtin_create_image(vec![Value::string("animated.gif"), Value::symbol("gif")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("gif"),
+        ImageSpecKey::File.value(),
+        Value::string("animated.gif"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let metadata = builtin_image_metadata_in_context(&mut eval, vec![spec]).unwrap();
     let items = list_to_vec(&metadata).expect("GNU metadata plist");
@@ -1825,7 +1827,15 @@ fn neomacs_image_extent_returns_size_plist_on_gui_frame() {
         .expect("selected frame")
         .set_window_system(Some(Value::symbol("neo")));
     eval.set_display_host(Box::new(RecordingImageDisplayHost::default()));
-    let spec = builtin_create_image(vec![Value::string("test.png"), Value::symbol("png")]).unwrap();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("test.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
 
     let meta = builtin_neomacs_image_extent_in_context(&mut eval, vec![spec]).unwrap();
     let items = list_to_vec(&meta).expect("extent plist");
@@ -2164,17 +2174,6 @@ fn image_spec_plist_bare() {
 }
 
 #[test]
-fn round_trip_create_then_type() {
-    crate::test_utils::init_test_tracing();
-    // `create-image` keeps the explicit :type marker in the resulting spec.
-    let spec =
-        builtin_create_image(vec![Value::string("photo.jpg"), Value::symbol("jpeg")]).unwrap();
-    let plist = image_spec_plist(&spec);
-    let img_type = plist_get(&plist, &Value::keyword("type"));
-    assert_eq!(img_type.as_bare_symbol_name(), Some("jpeg"));
-}
-
-#[test]
 fn image_types_bootstrap_list_matches_gnu_linux_order() {
     crate::test_utils::init_test_tracing();
     let eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
@@ -2196,17 +2195,6 @@ fn image_types_bootstrap_list_matches_gnu_linux_order() {
             Value::symbol("pbm"),
         ])
     );
-}
-
-#[test]
-fn round_trip_create_then_size() {
-    crate::test_utils::init_test_tracing();
-    // In batch, image-size requires a window-system frame.
-    let spec =
-        builtin_create_image(vec![Value::string("photo.jpg"), Value::symbol("jpeg")]).unwrap();
-
-    let result = builtin_image_size(vec![spec, Value::T]);
-    assert!(result.is_err());
 }
 
 #[test]
@@ -2360,6 +2348,72 @@ fn image_size_pixels_nil_returns_character_units_as_floats() {
     let in_pixels = builtin_image_size_in_context(&mut eval, vec![spec, Value::T]).unwrap();
     assert_eq!(in_pixels.cons_car(), Value::fixnum(40));
     assert_eq!(in_pixels.cons_cdr(), Value::fixnum(30));
+}
+
+#[test]
+fn image_request_preserves_first_repeated_numeric_dimensions() {
+    crate::test_utils::init_test_tracing();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword("type"),
+        Value::symbol("svg"),
+        Value::keyword("file"),
+        Value::string("/tmp/repeated-image-dimensions.svg"),
+        Value::keyword("height"),
+        Value::fixnum(10),
+        Value::keyword("height"),
+        Value::fixnum(20),
+        Value::keyword("width"),
+        Value::fixnum(20),
+        Value::keyword("width"),
+        Value::fixnum(40),
+    ]);
+
+    // GNU image.c:image_spec_value selects the first occurrence before
+    // compute_image_size interprets it; SVG's validator permits these keys.
+    let request = image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+        .expect("SVG request with repeated generic dimensions");
+
+    assert_eq!(
+        request.size,
+        ImageSizeSpec::new(AxisSize::Exact(20), AxisSize::Exact(10)),
+    );
+}
+
+#[test]
+fn image_request_ignores_uninterned_dimension_key_lookalikes() {
+    crate::test_utils::init_test_tracing();
+    let height = Value::keyword("height");
+    let lookalike = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(":height"));
+    assert_ne!(height, lookalike);
+
+    for (label, heights) in [
+        ("lookalike first", [(lookalike, 20), (height, 10)]),
+        ("lookalike last", [(height, 10), (lookalike, 20)]),
+    ] {
+        let mut items = vec![
+            Value::symbol("image"),
+            Value::keyword("type"),
+            Value::symbol("svg"),
+            Value::keyword("file"),
+            Value::string("/tmp/image-dimension-key-identity.svg"),
+            Value::keyword("width"),
+            Value::fixnum(20),
+        ];
+        for (key, value) in heights {
+            items.extend([key, Value::fixnum(value)]);
+        }
+        let spec = Value::list(items);
+        let request =
+            image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+                .expect("SVG request with a canonical height and an unrelated symbol");
+
+        assert_eq!(
+            request.size,
+            ImageSizeSpec::new(AxisSize::Exact(20), AxisSize::Exact(10)),
+            "{label}",
+        );
+    }
 }
 
 #[test]
@@ -2639,11 +2693,15 @@ fn a_nil_message_log_max_silences_image_diagnostics() {
 #[test]
 fn a_file_image_is_named_by_its_file() {
     crate::test_utils::init_test_tracing();
-    let spec = builtin_create_image(vec![
-        Value::string("/tmp/missing.png"),
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
         Value::symbol("png"),
-    ])
-    .expect("create-image");
+        ImageSpecKey::File.value(),
+        Value::string("/tmp/missing.png"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let items = list_to_vec(&spec).expect("image spec is a list");
     let identity = image_load_identity(&spec, &items);
 
@@ -2666,12 +2724,15 @@ fn a_file_image_is_named_by_its_file() {
 fn a_data_image_is_named_by_its_princ_printed_specification() {
     crate::test_utils::init_test_tracing();
     let _unit = crate::test_utils::unit_context();
-    let spec = builtin_create_image(vec![
-        Value::string("definitely not an image"),
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
         Value::symbol("png"),
-        Value::T,
-    ])
-    .expect("create-image");
+        ImageSpecKey::Data.value(),
+        Value::string("definitely not an image"),
+        ImageSpecKey::Scale.value(),
+        Value::symbol("default"),
+    ]);
     let items = list_to_vec(&spec).expect("image spec is a list");
     let identity = image_load_identity(&spec, &items);
 
@@ -3109,6 +3170,248 @@ fn image_size_resolves_font_relative_svg_dimensions_on_first_query() {
         assert_eq!(
             request.size,
             ImageSizeSpec::new(AxisSize::AtMost(48), AxisSize::Exact(19))
+        );
+    }
+}
+
+#[test]
+fn image_spec_ignores_unknown_non_utf8_symbol_keys() {
+    crate::test_utils::init_test_tracing();
+    let name = neovm_value::heap_types::LispString::from_unibyte(vec![0xff]);
+    let unknown = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol_lisp_string(
+        &name,
+    ));
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("image.png"),
+        unknown,
+        Value::NIL,
+    ]);
+    assert!(
+        is_image_spec(&spec),
+        "unknown symbol names need not be UTF-8"
+    );
+}
+
+#[test]
+fn image_spec_raw_validation_uses_c_string_symbol_name_prefixes() {
+    crate::test_utils::init_test_tracing();
+    let file_nul = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(":file\0suffix"));
+    let type_nul = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(":type\0suffix"));
+    let base = vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("image.png"),
+    ];
+    for (key, value) in [
+        (file_nul, Value::string("other.png")),
+        (type_nul, Value::symbol("png")),
+        (Value::fixnum(3), Value::NIL),
+    ] {
+        let mut items = base.clone();
+        items.extend([key, value]);
+        assert!(!is_image_spec(&Value::list(items)));
+    }
+    // Raw format validation recognizes the :file prefix, independently of
+    // image_spec_value's EQ lookup. No image load is requested by imagep.
+    assert!(is_image_spec(&Value::list(vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("png"),
+        file_nul,
+        Value::string("image.png"),
+    ])));
+    // valid_image_p's initial QCtype dispatch is still exact identity.
+    assert!(!is_image_spec(&Value::list(vec![
+        Value::symbol("image"),
+        type_nul,
+        Value::symbol("png"),
+        ImageSpecKey::File.value(),
+        Value::string("image.png"),
+    ])));
+}
+
+#[test]
+fn image_spec_requires_original_type_keyword() {
+    crate::test_utils::init_test_tracing();
+    let namesake = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(":type"));
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        namesake,
+        Value::symbol("png"),
+        ImageSpecKey::Data.value(),
+        Value::string("bytes"),
+    ]);
+    assert!(
+        !is_image_spec(&spec),
+        "valid_image_p dispatches by EQ QCtype"
+    );
+}
+
+#[test]
+fn image_spec_rejects_every_recognized_png_and_xpm_duplicate() {
+    crate::test_utils::init_test_tracing();
+    // GNU image.c png_format:7985 and xpm_format:5477; raw name-based
+    // validation is independent of first-EQ-key property selection.
+    for kind in ["png", "xpm"] {
+        for name in [
+            ":type",
+            ":file",
+            ":data",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":background",
+            ":color-symbols",
+        ] {
+            if kind == "png" && name == ":color-symbols" {
+                continue;
+            }
+            let value = match name {
+                ":type" => Value::symbol(kind),
+                ":file" | ":data" => Value::string("bytes"),
+                ":ascent" => Value::fixnum(50),
+                ":margin" | ":relief" => Value::fixnum(0),
+                _ => Value::NIL,
+            };
+            let source = if name == ":file" { ":file" } else { ":data" };
+            let mut items = vec![
+                Value::symbol("image"),
+                ImageSpecKey::Type.value(),
+                Value::symbol(kind),
+                Value::keyword(source),
+                Value::string("bytes"),
+            ];
+            if name != ":type" && name != source {
+                items.extend([Value::keyword(name), value]);
+            }
+            let single = Value::list(items.clone());
+            assert!(is_image_spec(&single), "{kind} single {name}");
+            for duplicate in [
+                Value::keyword(name),
+                Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(name)),
+            ] {
+                let mut repeated = items.clone();
+                repeated.extend([duplicate, value]);
+                assert!(
+                    !is_image_spec(&Value::list(repeated)),
+                    "{kind} duplicate {name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn image_spec_allows_duplicate_keys_outside_its_format_table() {
+    crate::test_utils::init_test_tracing();
+    for (kind, names) in [
+        (
+            "png",
+            &[":height", ":width", ":scale", ":color-symbols"][..],
+        ),
+        ("xpm", &[":height", ":width", ":scale"][..]),
+        ("jpeg", &[":conversion"][..]),
+        ("tiff", &[":conversion"][..]),
+    ] {
+        for name in names {
+            let spec = Value::list(vec![
+                Value::symbol("image"),
+                ImageSpecKey::Type.value(),
+                Value::symbol(kind),
+                ImageSpecKey::Data.value(),
+                Value::string("bytes"),
+                Value::keyword(name),
+                Value::NIL,
+                Value::keyword(name),
+                Value::fixnum(10),
+            ]);
+            assert!(
+                is_image_spec(&spec),
+                "{kind} ignores unknown validation key {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn image_request_preserves_present_nil_height_before_later_number() {
+    crate::test_utils::init_test_tracing();
+    let items = vec![
+        Value::symbol("image"),
+        ImageSpecKey::Type.value(),
+        Value::symbol("svg"),
+        ImageSpecKey::Data.value(),
+        Value::string("<svg/>"),
+        ImageSpecKey::Width.value(),
+        Value::fixnum(20),
+        ImageSpecKey::Height.value(),
+        Value::NIL,
+        ImageSpecKey::Height.value(),
+        Value::fixnum(10),
+    ];
+    assert_eq!(
+        image_spec_properties(&items).find(|(key, _)| *key == ImageSpecKey::Height),
+        Some((ImageSpecKey::Height, Value::NIL))
+    );
+    let request = image_resolve_request_from_spec(
+        &Value::list(items),
+        ImageScaleEnvironment::default(),
+        (0, 0),
+    )
+    .expect("SVG image request");
+    assert_eq!(
+        request.size,
+        ImageSizeSpec::new(AxisSize::Exact(20), AxisSize::Native)
+    );
+}
+
+#[test]
+fn image_spec_duplicate_names_follow_each_other_supported_format_table() {
+    crate::test_utils::init_test_tracing();
+    // Additional GNU tables: SVG11699, WebP10388, GIF9653, TIFF9217,
+    // JPEG8649, PBM7502, XBM4614. JPEG/TIFF spell :conversions in GNU.
+    for (kind, name, value) in [
+        ("svg", ":css", Value::string("svg {}")),
+        (
+            "svg",
+            ":base-uri",
+            Value::string("https://example.invalid/"),
+        ),
+        ("webp", ":index", Value::fixnum(0)),
+        ("gif", ":index", Value::fixnum(0)),
+        ("tiff", ":conversions", Value::NIL),
+        ("jpeg", ":conversions", Value::NIL),
+        ("pbm", ":foreground", Value::NIL),
+        ("xbm", ":stride", Value::fixnum(4)),
+        ("xbm", ":data-width", Value::fixnum(4)),
+        ("xbm", ":data-height", Value::fixnum(4)),
+    ] {
+        let mut items = vec![
+            Value::symbol("image"),
+            ImageSpecKey::Type.value(),
+            Value::symbol(kind),
+            ImageSpecKey::File.value(),
+            Value::string("image.file"),
+            Value::keyword(name),
+            value,
+        ];
+        assert!(
+            is_image_spec(&Value::list(items.clone())),
+            "single {kind} {name}"
+        );
+        items.extend([Value::keyword(name), value]);
+        assert!(
+            !is_image_spec(&Value::list(items)),
+            "duplicate {kind} {name}"
         );
     }
 }

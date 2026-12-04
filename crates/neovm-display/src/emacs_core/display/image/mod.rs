@@ -2,7 +2,6 @@
 //!
 //! Provides stub/partial implementations of Emacs image builtins:
 //! - `image-type-available-p` — check if image type is available
-//! - `create-image` — create image descriptor (property list)
 //! - `image-size` — return (WIDTH . HEIGHT) cons
 //! - `image-mask-p` — check for mask support
 //! - `put-image` / `insert-image` / `remove-images` — display stubs
@@ -32,9 +31,10 @@ pub use neovm_value::display_vocab::ImageType;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_args_range, expect_max_args, expect_min_args};
-use neovm_value::intern::intern;
+use neovm_value::intern::{WellKnown, intern};
+use neovm_value::tagged::SymbolMode;
 use neovm_value::value::*;
-use strum::{EnumString, IntoStaticStr};
+use strum::{EnumCount, EnumString, IntoStaticStr};
 
 // ---------------------------------------------------------------------------
 // Argument helpers
@@ -100,7 +100,7 @@ fn plist_get(plist: &Value, key: &Value) -> Value {
 /// GNU `src/image.c:valid_image_p` and `image_spec_value` compare plist keys
 /// with the keyword symbols such as `:type`, not with bare symbols like
 /// `type`.  Keep this parser exact so invalid image specs don't become valid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumCount, EnumString, IntoStaticStr)]
 #[strum(prefix = ":", serialize_all = "kebab-case")]
 pub enum ImageSpecKey {
     Type,
@@ -154,7 +154,18 @@ pub fn image_frame_index_from_lisp(value: Value) -> Option<ImageFrameIndex> {
 
 impl ImageSpecKey {
     pub fn from_lisp_value(value: Value) -> Option<Self> {
-        Self::from_keyword(value.as_bare_symbol_name()?)
+        let id = value.as_bare_symbol_id()?;
+        id.to_raw()
+            .checked_sub(FIRST_IMAGE_TABLE_ID)
+            .and_then(|index| IMAGE_KEY_BY_SYMBOL.get(index as usize))
+            .copied()
+            .flatten()
+            .or_else(|| {
+                // This Neomacs extension has no GNU DEFSYM identity.
+                (value.is_keyword(SymbolMode::Bare)
+                    && value.as_bare_symbol_name() == Some(":animation"))
+                .then_some(Self::Animation)
+            })
     }
 
     pub fn from_keyword(name: &str) -> Option<Self> {
@@ -166,12 +177,109 @@ impl ImageSpecKey {
     }
 
     pub fn value(self) -> Value {
-        Value::keyword(self.keyword())
+        IMAGE_SYMBOL_BY_KEY[self as usize]
+            .map(|symbol| Value::from_sym_id(symbol.id()))
+            .unwrap_or_else(|| Value::keyword(self.keyword()))
     }
 
     pub fn is_value(self, value: Value) -> bool {
-        value.as_bare_symbol_name() == Some(self.keyword())
+        Self::from_lisp_value(value) == Some(self)
     }
+}
+
+// GNU retains these QC objects even when Lisp uninterns or renames them.
+// The pairs avoid coupling enum ordinals to the WellKnown table's order.
+const IMAGE_PROPERTY_SYMBOLS: [(ImageSpecKey, WellKnown); ImageSpecKey::COUNT - 1] = [
+    (ImageSpecKey::Type, WellKnown::KeywordType),
+    (ImageSpecKey::File, WellKnown::KeywordFile),
+    (ImageSpecKey::Data, WellKnown::KeywordData),
+    (ImageSpecKey::Width, WellKnown::KeywordWidth),
+    (ImageSpecKey::MaxWidth, WellKnown::KeywordMaxWidth),
+    (ImageSpecKey::Height, WellKnown::KeywordHeight),
+    (ImageSpecKey::MaxHeight, WellKnown::KeywordMaxHeight),
+    (ImageSpecKey::Scale, WellKnown::KeywordScale),
+    (ImageSpecKey::Foreground, WellKnown::KeywordForeground),
+    (ImageSpecKey::Background, WellKnown::KeywordBackground),
+    (ImageSpecKey::Ascent, WellKnown::KeywordAscent),
+    (ImageSpecKey::Margin, WellKnown::KeywordMargin),
+    (ImageSpecKey::Relief, WellKnown::KeywordRelief),
+    (ImageSpecKey::Conversion, WellKnown::KeywordConversion),
+    (ImageSpecKey::ColorSymbols, WellKnown::KeywordColorSymbols),
+    (ImageSpecKey::HeuristicMask, WellKnown::KeywordHeuristicMask),
+    (ImageSpecKey::Index, WellKnown::KeywordIndex),
+    (ImageSpecKey::Crop, WellKnown::KeywordCrop),
+    (ImageSpecKey::Rotation, WellKnown::KeywordRotation),
+    (ImageSpecKey::Matrix, WellKnown::KeywordMatrix),
+    (
+        ImageSpecKey::TransformSmoothing,
+        WellKnown::KeywordTransformSmoothing,
+    ),
+    (
+        ImageSpecKey::ColorAdjustment,
+        WellKnown::KeywordColorAdjustment,
+    ),
+    (ImageSpecKey::Mask, WellKnown::KeywordMask),
+    (ImageSpecKey::Flip, WellKnown::KeywordFlip),
+    (ImageSpecKey::Loader, WellKnown::KeywordLoader),
+    (ImageSpecKey::PtWidth, WellKnown::KeywordPtWidth),
+    (ImageSpecKey::PtHeight, WellKnown::KeywordPtHeight),
+    (ImageSpecKey::BaseUri, WellKnown::KeywordBaseUri),
+    (ImageSpecKey::Css, WellKnown::KeywordCss),
+    (ImageSpecKey::AnimateBuffer, WellKnown::KeywordAnimateBuffer),
+    (
+        ImageSpecKey::AnimateTardiness,
+        WellKnown::KeywordAnimateTardiness,
+    ),
+    (
+        ImageSpecKey::AnimatePosition,
+        WellKnown::KeywordAnimatePosition,
+    ),
+    (ImageSpecKey::Format, WellKnown::KeywordFormat),
+];
+
+// Fixed symbol IDs are contiguous, so classify a key without scanning all 33
+// image properties for every pair. No current obarray lookup participates.
+const FIRST_IMAGE_TABLE_ID: u32 = WellKnown::VARIANTS[0].id().to_raw();
+const IMAGE_KEY_BY_SYMBOL: [Option<ImageSpecKey>; WellKnown::COUNT] = {
+    let mut keys = [None; WellKnown::COUNT];
+    let mut index = 0;
+    while index < IMAGE_PROPERTY_SYMBOLS.len() {
+        let (key, symbol) = IMAGE_PROPERTY_SYMBOLS[index];
+        keys[(symbol.id().to_raw() - FIRST_IMAGE_TABLE_ID) as usize] = Some(key);
+        index += 1;
+    }
+    keys
+};
+const IMAGE_SYMBOL_BY_KEY: [Option<WellKnown>; ImageSpecKey::COUNT] = {
+    let mut symbols = [None; ImageSpecKey::COUNT];
+    let mut index = 0;
+    while index < IMAGE_PROPERTY_SYMBOLS.len() {
+        let (key, symbol) = IMAGE_PROPERTY_SYMBOLS[index];
+        symbols[key as usize] = Some(symbol);
+        index += 1;
+    }
+    symbols
+};
+
+/// Select each image property symbol's first raw value, in specification order.
+///
+/// GNU's `image_spec_value` records presence before interpreting the value:
+/// nil or an invalid value still shadows later occurrences.  Keep validation
+/// on the original items: format-specific validators can reject duplicates.
+pub fn image_spec_properties(items: &[Value]) -> impl Iterator<Item = (ImageSpecKey, Value)> + '_ {
+    let mut seen = [false; ImageSpecKey::COUNT];
+    items
+        .get(1..)
+        .unwrap_or_default()
+        .chunks_exact(2)
+        .filter_map(move |pair| {
+            let key = ImageSpecKey::from_lisp_value(pair[0])?;
+            if seen[key as usize] {
+                return None;
+            }
+            seen[key as usize] = true;
+            Some((key, pair[1]))
+        })
 }
 
 /// Decode the mutually exclusive image source capability once for every image
@@ -182,14 +290,12 @@ pub fn image_resolve_source_from_items(items: &[Value]) -> Option<ImageResolveSo
     let mut file_source = None;
     let mut data_source = None;
     let mut base_uri = None;
-    let mut index = 1;
-    while index + 1 < items.len() {
-        let value = items[index + 1];
-        match ImageSpecKey::from_lisp_value(items[index]) {
-            Some(ImageSpecKey::File) => {
+    for (key, value) in image_spec_properties(items) {
+        match key {
+            ImageSpecKey::File => {
                 file_source = value.as_lisp_string().map(ImageFileName::from);
             }
-            Some(ImageSpecKey::Data) => {
+            ImageSpecKey::Data => {
                 // The Lisp string's bytes are materialized once, here, and every
                 // consumer of this request — the catalog's key, the load command,
                 // the decode job — carries a handle to that one buffer rather
@@ -198,12 +304,11 @@ pub fn image_resolve_source_from_items(items: &[Value]) -> Option<ImageResolveSo
                     .as_lisp_string()
                     .map(|data| EncodedBytes::new(data.as_bytes().to_vec()));
             }
-            Some(ImageSpecKey::BaseUri) => {
+            ImageSpecKey::BaseUri => {
                 base_uri = value.as_lisp_string().map(ImageBaseUri::from);
             }
             _ => {}
         }
-        index += 2;
     }
     match (file_source, data_source, base_uri) {
         (Some(path), _, _) => Some(ImageResolveSource::File(path)),
@@ -284,19 +389,16 @@ fn validate_image_area(area: Value) -> Result<(), Flow> {
 pub fn image_load_identity(spec: &Value, items: &[Value]) -> ImageLoadIdentity {
     let mut format = None;
     let mut file = None;
-    let mut index = 1;
-    while index + 1 < items.len() {
-        let value = items[index + 1];
-        match ImageSpecKey::from_lisp_value(items[index]) {
-            Some(ImageSpecKey::Type) => {
+    for (key, value) in image_spec_properties(items) {
+        match key {
+            ImageSpecKey::Type => {
                 format = value
                     .as_bare_symbol_name()
                     .map(ImageFormatName::from_lisp_type);
             }
-            Some(ImageSpecKey::File) => file = value.as_utf8_str().map(str::to_owned),
+            ImageSpecKey::File => file = value.as_utf8_str().map(str::to_owned),
             _ => {}
         }
-        index += 2;
     }
     let subject = match file {
         Some(path) => ImageDiagnosticSubject::File(path),
@@ -343,11 +445,9 @@ impl ImageSpecMargins {
         let mut hmargin = 0i64;
         let mut vmargin = 0i64;
         let mut relief = 0i64;
-        let mut i = 1usize;
-        while i + 1 < items.len() {
-            let value = items[i + 1];
-            match ImageSpecKey::from_lisp_value(items[i]) {
-                Some(ImageSpecKey::Margin) => {
+        for (key, value) in image_spec_properties(&items) {
+            match key {
+                ImageSpecKey::Margin => {
                     if let Some(n) = value.as_int() {
                         let n = n.max(0);
                         hmargin = n;
@@ -368,14 +468,13 @@ impl ImageSpecMargins {
                         }
                     }
                 }
-                Some(ImageSpecKey::Relief) => {
+                ImageSpecKey::Relief => {
                     if let Some(n) = value.as_int() {
                         relief = n;
                     }
                 }
                 _ => {}
             }
-            i += 2;
         }
         // GNU: hmargin/vmargin += abs(relief)
         let relief_abs = relief.unsigned_abs() as i64;
@@ -444,10 +543,8 @@ pub(crate) fn image_spec_ascent(spec: &Value) -> ImageAscentPolicy {
     let Some(items) = list_to_vec(spec) else {
         return ImageAscentPolicy::Percent(50.0);
     };
-    let mut index = 1;
-    while index + 1 < items.len() {
-        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::Ascent) {
-            let value = items[index + 1];
+    for (key, value) in image_spec_properties(&items) {
+        if key == ImageSpecKey::Ascent {
             if value.is_bare_symbol_named("center") {
                 return ImageAscentPolicy::Center;
             }
@@ -458,33 +555,30 @@ pub(crate) fn image_spec_ascent(spec: &Value) -> ImageAscentPolicy {
                 return ImageAscentPolicy::Percent(percent);
             }
         }
-        index += 2;
     }
     ImageAscentPolicy::Percent(50.0)
 }
 
 /// Compute GNU `lookup_image`'s failed-load geometry (`src/image.c:3573-3583`,
 /// `src/dispextern.h:3295-3296`) once from a parsed image specification: the
-/// first fixnum `:width` / `:height` value (matching `image_spec_value`,
-/// `src/image.c:1629-1652`), falling back to 30×30. Shared by the evaluator's
+/// first raw `:width` / `:height` value, using it only when it is a fixnum
+/// (matching `image_spec_value`, `src/image.c:1629-1652`), falling back to 30×30. Shared by the evaluator's
 /// `image_resolve_request_from_spec` and the layout engine's
 /// `parse_display_image_layout`.
 #[must_use]
 pub fn failed_image_extent_from_items(items: &[Value]) -> FailedImageExtent {
     let mut width_val: Option<Value> = None;
     let mut height_val: Option<Value> = None;
-    let mut index = 1;
-    while index + 1 < items.len() {
-        match ImageSpecKey::from_lisp_value(items[index]) {
-            Some(ImageSpecKey::Width) if width_val.is_none() => {
-                width_val = Some(items[index + 1]);
+    for (key, value) in image_spec_properties(items) {
+        match key {
+            ImageSpecKey::Width => {
+                width_val = Some(value);
             }
-            Some(ImageSpecKey::Height) if height_val.is_none() => {
-                height_val = Some(items[index + 1]);
+            ImageSpecKey::Height => {
+                height_val = Some(value);
             }
             _ => {}
         }
-        index += 2;
     }
     let width = width_val
         .and_then(|value| value.as_fixnum())
@@ -525,12 +619,10 @@ pub(crate) fn image_resolve_request_from_spec(
     let mut bg_color = default_colors.1;
     let mut specified_bg = None;
 
-    let mut i = 1usize;
-    while i + 1 < items.len() {
-        let value = items[i + 1];
-        match ImageSpecKey::from_lisp_value(items[i]) {
-            Some(ImageSpecKey::File | ImageSpecKey::Data | ImageSpecKey::BaseUri) => {}
-            Some(ImageSpecKey::Rotation) => {
+    for (key, value) in image_spec_properties(&items) {
+        match key {
+            ImageSpecKey::File | ImageSpecKey::Data | ImageSpecKey::BaseUri => {}
+            ImageSpecKey::Rotation => {
                 // GNU signals `Invalid image ':rotation' parameter` for a
                 // non-number and leaves the image upright (src/image.c:2921).
                 rotation = value
@@ -538,12 +630,12 @@ pub(crate) fn image_resolve_request_from_spec(
                     .map(ImageRotation::from_degrees)
                     .unwrap_or(ImageRotation::None);
             }
-            Some(ImageSpecKey::Index) => {
+            ImageSpecKey::Index => {
                 if let Some(index) = image_frame_index_from_lisp(value) {
                     frame = index;
                 }
             }
-            Some(ImageSpecKey::Animation) => {
+            ImageSpecKey::Animation => {
                 animation = if value.is_bare_symbol_named("t") {
                     ImageAnimationPolicy::enabled(None)
                 } else if let Some(fps) = value.as_int()
@@ -554,27 +646,23 @@ pub(crate) fn image_resolve_request_from_spec(
                     ImageAnimationPolicy::disabled()
                 };
             }
-            Some(ImageSpecKey::Width) => {
-                width = parse_image_dimension(value, environment.dimensions()).or(width)
+            ImageSpecKey::Width => width = parse_image_dimension(value, environment.dimensions()),
+            ImageSpecKey::MaxWidth => {
+                max_width = parse_image_dimension(value, environment.dimensions())
             }
-            Some(ImageSpecKey::MaxWidth) => {
-                max_width = parse_image_dimension(value, environment.dimensions()).or(max_width)
+            ImageSpecKey::Height => height = parse_image_dimension(value, environment.dimensions()),
+            ImageSpecKey::MaxHeight => {
+                max_height = parse_image_dimension(value, environment.dimensions())
             }
-            Some(ImageSpecKey::Height) => {
-                height = parse_image_dimension(value, environment.dimensions()).or(height)
-            }
-            Some(ImageSpecKey::MaxHeight) => {
-                max_height = parse_image_dimension(value, environment.dimensions()).or(max_height)
-            }
-            Some(ImageSpecKey::Scale) if value.is_bare_symbol_named("default") => {
+            ImageSpecKey::Scale if value.is_bare_symbol_named("default") => {
                 scale = ImageScalePolicy::Default;
             }
-            Some(ImageSpecKey::Scale) => {
+            ImageSpecKey::Scale => {
                 scale = numeric_image_scale(value)
                     .map(ImageScalePolicy::Explicit)
                     .unwrap_or(scale);
             }
-            Some(ImageSpecKey::Foreground) => {
+            ImageSpecKey::Foreground => {
                 if let Some(pixel) = value
                     .as_lisp_string()
                     .and_then(|name| crate::face::Color::parse(name.as_utf8_str()?))
@@ -583,7 +671,7 @@ pub(crate) fn image_resolve_request_from_spec(
                     fg_color = pixel;
                 }
             }
-            Some(ImageSpecKey::Background) => {
+            ImageSpecKey::Background => {
                 if let Some(pixel) = value
                     .as_lisp_string()
                     .and_then(|name| crate::face::Color::parse(name.as_utf8_str()?))
@@ -595,7 +683,6 @@ pub(crate) fn image_resolve_request_from_spec(
             }
             _ => {}
         }
-        i += 2;
     }
 
     let mut colors = ImageColorContext::from_pixels(fg_color, bg_color)
@@ -669,21 +756,16 @@ fn heuristic_mask_argument(value: Value) -> Option<ImageHeuristicMask> {
 pub fn image_mask_policy_from_items(items: &[Value]) -> ImageMaskPolicy {
     let mut heuristic_mask = None;
     let mut mask = None;
-    let mut mask_present = false;
-    let mut index = 1;
-    while index + 1 < items.len() {
-        let value = items[index + 1];
-        match ImageSpecKey::from_lisp_value(items[index]) {
-            Some(ImageSpecKey::HeuristicMask) if heuristic_mask.is_none() => {
+    for (key, value) in image_spec_properties(items) {
+        match key {
+            ImageSpecKey::HeuristicMask => {
                 heuristic_mask = Some(value);
             }
-            Some(ImageSpecKey::Mask) if !mask_present => {
+            ImageSpecKey::Mask => {
                 mask = Some(value);
-                mask_present = true;
             }
             _ => {}
         }
-        index += 2;
     }
 
     if let Some(how) = heuristic_mask.filter(|value| !value.is_nil()) {
@@ -756,123 +838,240 @@ fn xpm_valid_color_symbols_p(value: Value) -> bool {
 /// `src/image.c:6432, 6488-6502`).
 pub fn image_color_symbols_from_items(items: &[Value]) -> ImageColorSymbols {
     let mut is_xpm = false;
-    let mut index = 1usize;
-    while index + 1 < items.len() {
-        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::Type) {
-            is_xpm = items[index + 1].as_bare_symbol_name() == Some("xpm");
-            break;
+    let mut color_symbols = None;
+    for (key, value) in image_spec_properties(items) {
+        match key {
+            ImageSpecKey::Type => is_xpm = value.is_bare_symbol_named("xpm"),
+            ImageSpecKey::ColorSymbols => color_symbols = Some(value),
+            _ => {}
         }
-        index += 2;
     }
     if !is_xpm {
         return ImageColorSymbols::empty();
     }
-
-    let mut index = 1usize;
-    while index + 1 < items.len() {
-        if ImageSpecKey::from_lisp_value(items[index]) == Some(ImageSpecKey::ColorSymbols) {
-            let Some(list_entries) = list_to_vec(&items[index + 1]) else {
-                return ImageColorSymbols::empty();
-            };
-            let mut entries = Vec::with_capacity(list_entries.len());
-            for sym in list_entries {
-                if sym.is_cons()
-                    && let Some(name) = sym.cons_car().as_utf8_str()
-                    && sym.cons_cdr().is_string()
-                {
-                    // Preserve entries with non-UTF-8 string cdrs as an empty
-                    // unresolvable color so they still shadow later alist
-                    // entries for the same symbol name (GNU `Fassoc`,
-                    // `src/image.c:6488-6513`).
-                    let color = sym.cons_cdr().as_utf8_str().unwrap_or("");
-                    entries.push((name.to_owned(), color.to_owned()));
-                }
-            }
-            return ImageColorSymbols::from_entries(entries);
+    let Some(value) = color_symbols else {
+        return ImageColorSymbols::empty();
+    };
+    let Some(list_entries) = list_to_vec(&value) else {
+        return ImageColorSymbols::empty();
+    };
+    let mut entries = Vec::with_capacity(list_entries.len());
+    for sym in list_entries {
+        if sym.is_cons()
+            && let Some(name) = sym.cons_car().as_utf8_str()
+            && sym.cons_cdr().is_string()
+        {
+            // Preserve entries with non-UTF-8 string cdrs as an empty
+            // unresolvable color so they still shadow later alist
+            // entries for the same symbol name (GNU `Fassoc`,
+            // `src/image.c:6488-6513`).
+            let color = sym.cons_cdr().as_utf8_str().unwrap_or("");
+            entries.push((name.to_owned(), color.to_owned()));
         }
-        index += 2;
     }
-    ImageColorSymbols::empty()
+    ImageColorSymbols::from_entries(entries)
 }
 
-/// Validate that a value looks like an image spec.
-/// Oracle-compatible shape:
-/// - list starts with symbol `image`
-/// - plist includes a supported symbolic `:type`
-/// - plist includes exactly one source key: `:file` or `:data`
-/// - source value is a string
-/// - for `:type xpm`, optional `:color-symbols` appears at most once and
-///   satisfies GNU `xpm_valid_color_symbols_p` (`src/image.c:1524-1526, 5720-5748`)
-///
-/// Whether VALUE is an image specification accepted by `imagep`.
-/// Redisplay uses the same validation before accepting a replacement.
+/// Raw format validation recognizes key spellings, including uninterned
+/// namesakes. Generic sizing keys outside each table may still repeat.
+fn image_validation_keywords(kind: ImageType) -> &'static [&'static str] {
+    match kind {
+        // GNU image.c:11699, svg_format.
+        ImageType::Svg => &[
+            ":type",
+            ":data",
+            ":file",
+            ":base-uri",
+            ":css",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":foreground",
+            ":background",
+        ],
+        // GNU image.c:10388, webp_format.
+        ImageType::Webp => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":index",
+            ":background",
+        ],
+        // GNU image.c:7985, png_format.
+        ImageType::Png => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":background",
+        ],
+        // GNU image.c:9653, gif_format.
+        ImageType::Gif => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":index",
+            ":background",
+        ],
+        // GNU image.c:9217, tiff_format.
+        ImageType::Tiff => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversions",
+            ":heuristic-mask",
+            ":mask",
+            ":background",
+            ":index",
+        ],
+        // GNU image.c:8649, jpeg_format.
+        ImageType::Jpeg => &[
+            ":type",
+            ":data",
+            ":file",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversions",
+            ":heuristic-mask",
+            ":mask",
+            ":background",
+        ],
+        // GNU image.c:5477, xpm_format.
+        ImageType::Xpm => &[
+            ":type",
+            ":file",
+            ":data",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":color-symbols",
+            ":background",
+        ],
+        // GNU image.c:4614, xbm_format.
+        ImageType::Xbm => &[
+            ":type",
+            ":file",
+            ":width",
+            ":height",
+            ":stride",
+            ":data",
+            ":foreground",
+            ":background",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":data-width",
+            ":data-height",
+        ],
+        // GNU image.c:7502, pbm_format.
+        ImageType::Pbm => &[
+            ":type",
+            ":file",
+            ":data",
+            ":ascent",
+            ":margin",
+            ":relief",
+            ":conversion",
+            ":heuristic-mask",
+            ":mask",
+            ":foreground",
+            ":background",
+        ],
+    }
+}
+
+/// Validate image shape and raw format-key multiplicity independently of
+/// property selection. GNU valid_image_p selects the first EQ QCtype; its
+/// parse_image_spec then recognizes validation names with strcmp.
 pub fn is_image_spec(value: &Value) -> bool {
-    let items = match list_to_vec(value) {
-        Some(v) => v,
-        None => return false,
+    let Some(items) = list_to_vec(value) else {
+        return false;
     };
-
-    if items.is_empty() || items[0].as_bare_symbol_name() != Some("image") {
-        return false;
-    }
-
-    let mut type_seen = false;
-    let mut type_ok = false;
-    let mut is_xpm = false;
-    let mut file_seen = false;
-    let mut file_ok = false;
-    let mut data_seen = false;
-    let mut data_ok = false;
-    let mut color_symbols_val: Option<Value> = None;
-    let mut color_symbols_dup = false;
-
-    let mut i = 1usize;
-    while i + 1 < items.len() {
-        if let Some(key) = ImageSpecKey::from_lisp_value(items[i]) {
-            let val = &items[i + 1];
-            match key {
-                ImageSpecKey::Type if !type_seen => {
-                    type_seen = true;
-                    let name = val.as_bare_symbol_name();
-                    type_ok = name.is_some_and(is_supported_image_type);
-                    is_xpm = name == Some("xpm");
-                }
-                ImageSpecKey::File if !file_seen => {
-                    file_seen = true;
-                    file_ok = val.is_string();
-                }
-                ImageSpecKey::Data if !data_seen => {
-                    data_seen = true;
-                    data_ok = val.is_string();
-                }
-                ImageSpecKey::ColorSymbols => {
-                    if color_symbols_val.is_some() {
-                        color_symbols_dup = true;
-                    } else {
-                        color_symbols_val = Some(*val);
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 2;
-    }
-
-    if !type_seen || !type_ok {
-        return false;
-    }
-
-    if is_xpm
-        && (color_symbols_dup || color_symbols_val.is_some_and(|v| !xpm_valid_color_symbols_p(v)))
+    if items.first().copied().and_then(Value::as_bare_symbol_name) != Some("image")
+        || items.len() % 2 != 1
     {
         return false;
     }
-
-    match (file_seen, data_seen) {
-        (true, false) => file_ok,
-        (false, true) => data_ok,
-        _ => false,
+    let Some((_, type_value)) =
+        image_spec_properties(&items).find(|(key, _)| *key == ImageSpecKey::Type)
+    else {
+        return false;
+    };
+    let Some(kind) = type_value
+        .as_bare_symbol_name()
+        .and_then(ImageType::from_symbol_name)
+    else {
+        return false;
+    };
+    let recognized = image_validation_keywords(kind);
+    let mut seen = [false; 16]; // XBM has the largest supported table.
+    let mut file = None;
+    let mut data = None;
+    for pair in items[1..].chunks_exact(2) {
+        // GNU checks SYMBOLP independently of interpreting the name bytes.
+        // Unknown symbols may have non-UTF-8 names; strcmp recognizes only
+        // the prefix before the first NUL, even for an uninterned namesake.
+        let Some(name) = pair[0].as_bare_symbol_lisp_string() else {
+            return false;
+        };
+        let bytes = name.as_bytes();
+        let prefix = &bytes[..bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len())];
+        let value = pair[1];
+        let Some(index) = recognized
+            .iter()
+            .position(|candidate| candidate.as_bytes() == prefix)
+        else {
+            continue;
+        };
+        if seen[index] {
+            return false;
+        }
+        seen[index] = true;
+        match recognized[index] {
+            ":file" => file = Some(value.is_string()),
+            ":data" => data = Some(value.is_string()),
+            ":color-symbols" if kind == ImageType::Xpm => {
+                if !xpm_valid_color_symbols_p(value) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
     }
+    matches!((file, data), (Some(true), None) | (None, Some(true)))
 }
 
 /// Extract the plist portion of an image spec.
@@ -915,80 +1114,6 @@ pub(crate) fn builtin_image_type_available_p(args: Vec<Value>) -> EvalResult {
         }
     };
     Ok(Value::bool_val(is_supported_image_type(&type_name)))
-}
-
-/// (create-image FILE-OR-DATA &optional TYPE DATA-P &rest PROPS) -> image descriptor
-///
-/// Create an image descriptor (a list starting with `image`).
-/// FILE-OR-DATA is a file name string or raw data string.
-/// TYPE is a symbol like `png`, `jpeg`, etc.
-/// DATA-P if non-nil means FILE-OR-DATA is raw image data, not a file name.
-/// PROPS are additional property-list pairs (e.g. :width 100 :height 200).
-///
-/// Returns: (image :type TYPE :file FILE-OR-DATA ... PROPS)
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_create_image(args: Vec<Value>) -> EvalResult {
-    expect_min_args("create-image", &args, 1)?;
-
-    let file_or_data = args[0];
-    let data_p = args.len() > 2 && args[2].is_truthy();
-
-    // TYPE argument (optional).
-    let image_type = if args.len() > 1 && !args[1].is_nil() {
-        match args[1].as_bare_symbol_name() {
-            Some(name) => {
-                let normalized = normalize_image_type_name(name).unwrap_or(name);
-                Value::from_sym_id(intern(normalized))
-            }
-            None => {
-                let rendered = neovm_eval::emacs_core::print::print_value(&args[1]);
-                return Err(signal(
-                    "error",
-                    vec![Value::string(format!("Invalid image type `{rendered}`"))],
-                ));
-            }
-        }
-    } else {
-        let inferred = if data_p {
-            None
-        } else {
-            file_or_data
-                .as_utf8_str()
-                .and_then(infer_image_type_from_filename)
-                .map(str::to_string)
-        };
-        match inferred {
-            Some(name) => Value::from_sym_id(intern((name).as_ref())),
-            None => Value::NIL,
-        }
-    };
-
-    // Build the image spec property list.
-    let mut spec_items: Vec<Value> = Vec::new();
-    spec_items.push(Value::symbol("image"));
-    spec_items.push(Value::keyword("type"));
-    spec_items.push(image_type);
-
-    if data_p {
-        spec_items.push(Value::keyword("data"));
-        spec_items.push(file_or_data);
-    } else {
-        spec_items.push(Value::keyword("file"));
-        spec_items.push(file_or_data);
-    }
-
-    // Emacs adds :scale default on freshly created image specs.
-    spec_items.push(Value::keyword("scale"));
-    spec_items.push(Value::symbol("default"));
-
-    // Append any extra PROPS (starting from index 3).
-    if args.len() > 3 {
-        for prop in &args[3..] {
-            spec_items.push(*prop);
-        }
-    }
-
-    Ok(Value::list(spec_items))
 }
 
 /// (image-size SPEC &optional PIXELS FRAME) -> (WIDTH . HEIGHT)
