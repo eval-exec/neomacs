@@ -6,7 +6,8 @@
 use std::time::Duration;
 
 use neomacs_tui_tests::pair::{
-    boot_pair, eval_expression, eval_expression_one, read_both, wait_for_both,
+    assert_pair_exact_display, boot_pair, eval_expression, eval_expression_one, read_both,
+    wait_for_both,
 };
 
 #[test]
@@ -176,6 +177,11 @@ fn issue_937_dead_frame_primitives_and_frameset_restore_match_gnu_on_tty() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
         grid.iter().any(|row| row.contains("DEAD-FRAME-937-DONE"))
     });
+    assert_pair_exact_display(
+        "issue-937-dead-frame-tty-after-frameset-restore",
+        &gnu,
+        &neo,
+    );
 
     // Read full buffer contents via temp files so long output isn't clipped by screen rows.
     let tmp = std::env::temp_dir();
