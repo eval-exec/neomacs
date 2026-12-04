@@ -2310,6 +2310,103 @@ struct RecentInterpreterCall {
     nargs: u16,
 }
 
+/// The F1 row's armed redefinition: (target, source) symbols.
+#[cfg(test)]
+static OWNER_ARM_REDEFINE_FOR_TEST: std::sync::Mutex<
+    Option<(neovm_value::intern::SymId, neovm_value::intern::SymId)>,
+> = std::sync::Mutex::new(None);
+
+/// Arm the F1 row's redefinition for the next owner primitive arm.
+#[cfg(test)]
+pub(crate) fn arm_owner_redefine_for_test(
+    target: neovm_value::intern::SymId,
+    source: neovm_value::intern::SymId,
+) {
+    *OWNER_ARM_REDEFINE_FOR_TEST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((target, source));
+}
+
+/// Owner-mode `Call` resolutions that missed the owner call cache (S2b row).
+#[cfg(test)]
+static OWNER_UNCACHED_RESOLUTIONS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn owner_uncached_resolutions_for_test() -> u64 {
+    OWNER_UNCACHED_RESOLUTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What an owner call plan is valid under: the canonical function clock and
+/// the owner admission policy generation, both read ONCE by the resolution,
+/// BEFORE it reads the cell. Every plan built from that resolution (in
+/// `owner_resolve_call_target` or in `owner_primitive_arm`) is recorded under
+/// this one stamp, never under values reloaded later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OwnerPlanStamp {
+    function_epoch: u64,
+    admission: u8,
+}
+
+impl OwnerPlanStamp {
+    /// Main's monomorph binds this and never reads it.
+    const UNUSED: Self = Self {
+        function_epoch: 0,
+        admission: 0,
+    };
+}
+
+/// What an owner-mode `Call` resolved its designator to, without a ticket.
+#[derive(Clone, Copy)]
+enum OwnerCallPlan {
+    /// An admitted byte-code callee, installed as an iterative frame.
+    Interpreter(PreparedInterpreterCall),
+    /// A subr with an owner-local catalog arm, arity already checked.
+    Primitive {
+        callee: ResolvedBuiltinCallee,
+        arm: crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
+    },
+}
+
+/// Owner mode's most recent call plan (INTERPRETER step (2) S2b), the owner
+/// counterpart of [`RecentInterpreterCall`] and deliberately NOT that slot:
+/// a Main-mode entry is proven iterative-enterable, not owner-admissible.
+///
+/// Keyed on the bare-symbol designator, `nargs`, the CANONICAL function
+/// clock (`ObarrayView::canonical_function_epoch`, loaded before resolving)
+/// and the owner admission policy generation. Every function-cell write by
+/// any holder moves the clock, so a hit is the plan a fresh resolution would
+/// produce; the callee is reachable from the unchanged cell, so the entry
+/// never names a freed object while the clock matches (Main's argument).
+///
+/// INVARIANT (the GC soundness of this slot rests on it): a plan is recorded
+/// ONLY under the clock value loaded BEFORE the cell it came from was read.
+/// Then "clock unchanged" implies "cell unchanged", so the callee a matching
+/// plan names is still reachable from that cell. A plan recorded under a
+/// clock loaded AFTER the read can pair an old callee with a newer clock:
+/// a stale call forever, and an unrooted callee (lead #19379 review F1).
+///
+/// Lives on the owner's `Vm` (`Vm::for_owner`), built for one owner run
+/// inside one `OwnerLocalSection`: a new port or a new run starts empty, and
+/// an era cannot change under it (`close_era` refuses while any parallel
+/// owner is registered, E6-P4-I2(b)).
+#[derive(Clone, Copy)]
+struct OwnerRecentCall {
+    stamp: OwnerPlanStamp,
+    designator: Value,
+    plan: OwnerCallPlan,
+    nargs: u16,
+}
+
+impl OwnerRecentCall {
+    #[inline(always)]
+    fn matches(&self, designator: Value, nargs: usize, stamp: OwnerPlanStamp) -> bool {
+        self.stamp == stamp
+            && self.designator.bits() == designator.bits()
+            && usize::from(self.nargs) == nargs
+    }
+}
+
 impl RecentInterpreterCall {
     #[doc(hidden)]
     pub const EMPTY: Self = Self {
@@ -2569,6 +2666,9 @@ pub struct Vm<'a> {
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
     owner_escapes: u64,
+    /// Owner mode's one-entry call cache (S2b); never read or written by
+    /// Main's monomorph.
+    owner_recent_call: Option<OwnerRecentCall>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3056,6 +3156,7 @@ impl<'a> Vm<'a> {
             owner_attached: false,
             owner_dispatches: 0,
             owner_escapes: 0,
+            owner_recent_call: None,
         }
     }
 
@@ -3218,16 +3319,36 @@ impl<'a> Vm<'a> {
     /// ticket, or why the call takes the ticket path: a wrong arity is the
     /// serial signal under a ticket (`WrongNargs`, with the exact backtrace),
     /// a subr without a catalog arm is `NotByteCode` (items 2 and 2b).
+    ///
+    /// A cached `Primitive` plan for FUNC_VAL (same arity, same canonical
+    /// clock) answers without the arity check or the port's catalog lookup;
+    /// a computed arm is cached for a bare-symbol designator (S2b).
+    ///
+    /// STAMP is the clock and admission generation `owner_resolve_call_target`
+    /// read BEFORE it read the cell CALLEE came from. Neither is reloaded here:
+    /// a redefinition landing between that read and this arm would otherwise
+    /// record the old CALLEE under the newer clock, and every later call would
+    /// hit the stale plan (lead #19379 review F1).
     #[inline(never)]
     fn owner_primitive_arm(
         &mut self,
+        func_val: Value,
         callee: ResolvedBuiltinCallee,
         nargs: usize,
+        stamp: OwnerPlanStamp,
     ) -> Result<
         crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
         crate::emacs_core::eval::parallel_exec::vm::CallEscape,
     > {
         use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        #[cfg(test)]
+        self.owner_redefine_between_resolve_and_arm_for_test();
+        if let Some(entry) = self.owner_recent_call
+            && let OwnerCallPlan::Primitive { arm, .. } = entry.plan
+            && entry.matches(func_val, nargs, stamp)
+        {
+            return Ok(arm);
+        }
         let (sym, function, min_args, max_args) = callee.dispatch_parts();
         if function.is_none() {
             return Err(CallEscape::NotByteCode);
@@ -3235,10 +3356,65 @@ impl<'a> Vm<'a> {
         if nargs < min_args as usize || max_args.is_some_and(|max| nargs > max as usize) {
             return Err(CallEscape::WrongNargs);
         }
-        self.owner
+        let arm = self
+            .owner
             .as_mut()
             .and_then(|port| port.primitive_arm(sym))
-            .ok_or(CallEscape::NotByteCode)
+            .ok_or(CallEscape::NotByteCode)?;
+        self.owner_remember_call(
+            func_val,
+            nargs,
+            stamp,
+            OwnerCallPlan::Primitive { callee, arm },
+        );
+        Ok(arm)
+    }
+
+    /// Test hook for the F1 row: on the next owner primitive arm, redefine
+    /// TARGET's function cell to SOURCE's, exactly between the resolution's
+    /// cell read and the arm. It stands in for another holder's ticketed
+    /// `fset` (Main, or another owner under its ticket) landing in that
+    /// window; it is not a write this owner could make between its tickets.
+    #[cfg(test)]
+    fn owner_redefine_between_resolve_and_arm_for_test(&mut self) {
+        let armed = OWNER_ARM_REDEFINE_FOR_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((target, source)) = armed {
+            let value = self
+                .ctx
+                .obarray
+                .symbol_function_id(source)
+                .expect("the F1 row's source symbol has a function");
+            self.ctx
+                .obarray
+                .with_function_write(|obarray| obarray.set_symbol_function_id(target, value));
+        }
+    }
+
+    /// Record an owner call plan for a bare-symbol designator (S2b). Any other
+    /// designator is a heap value the `Vm` does not root, so it is not kept.
+    #[inline(always)]
+    fn owner_remember_call(
+        &mut self,
+        designator: Value,
+        nargs: usize,
+        stamp: OwnerPlanStamp,
+        plan: OwnerCallPlan,
+    ) {
+        if designator.as_bare_symbol_id().is_none() {
+            return;
+        }
+        let Ok(nargs) = u16::try_from(nargs) else {
+            return;
+        };
+        self.owner_recent_call = Some(OwnerRecentCall {
+            stamp,
+            designator,
+            plan,
+            nargs,
+        });
     }
 
     /// Owner mode: resolve a `Call` designator without writing any shared
@@ -3246,6 +3422,10 @@ impl<'a> Vm<'a> {
     /// known, every opcode in the owner-local set) is an `Interpreter` plan,
     /// installed live as Main does; a subr is `Builtin`; everything else is
     /// `Generic` with the reason, and runs under a ticket.
+    ///
+    /// Also returns the [`OwnerPlanStamp`] read BEFORE the cell: the one stamp
+    /// any plan built from this resolution (here, or in `owner_primitive_arm`)
+    /// may be recorded under.
     #[inline(never)]
     fn owner_resolve_call_target(
         &mut self,
@@ -3254,7 +3434,47 @@ impl<'a> Vm<'a> {
     ) -> (
         ResolvedStackCallTarget,
         Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+        OwnerPlanStamp,
     ) {
+        // The stamp is read BEFORE the function cell is read, and every plan
+        // is recorded under THAT stamp (see `canonical_function_epoch`).
+        let stamp = OwnerPlanStamp {
+            function_epoch: self.ctx.obarray.canonical_function_epoch(),
+            admission: crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_policy(
+            )
+            .get(),
+        };
+        if let Some(entry) = self.owner_recent_call
+            && entry.matches(func_val, nargs, stamp)
+        {
+            return match entry.plan {
+                OwnerCallPlan::Interpreter(call) => {
+                    (ResolvedStackCallTarget::Interpreter { call }, None, stamp)
+                }
+                OwnerCallPlan::Primitive { callee, .. } => {
+                    (ResolvedStackCallTarget::Builtin { callee }, None, stamp)
+                }
+            };
+        }
+        let (target, escape) = self.owner_resolve_call_target_uncached(func_val, nargs);
+        if let (ResolvedStackCallTarget::Interpreter { call }, None) = (target, escape) {
+            self.owner_remember_call(func_val, nargs, stamp, OwnerCallPlan::Interpreter(call));
+        }
+        (target, escape, stamp)
+    }
+
+    /// [`Self::owner_resolve_call_target`] without the call cache.
+    #[inline(never)]
+    fn owner_resolve_call_target_uncached(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+    ) -> (
+        ResolvedStackCallTarget,
+        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+    ) {
+        #[cfg(test)]
+        OWNER_UNCACHED_RESOLUTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
         let builtin = |value: Value| match ResolvedBuiltinCallee::from_subr_value(value) {
             Some(callee) => (ResolvedStackCallTarget::Builtin { callee }, None),
@@ -6798,12 +7018,15 @@ impl<'a> Vm<'a> {
                         // (no symbol cache insert, no admission cell
                         // initialization); the reason a callee is not
                         // owner-local is kept for the ticket path's record.
-                        let (mut target, mut owner_escape) = if OWNER {
+                        // The third value is the stamp the owner's resolution
+                        // read the cell under (unused on Main's monomorph).
+                        let (mut target, mut owner_escape, mut owner_stamp) = if OWNER {
                             self.owner_resolve_call_target(func_val, n)
                         } else {
                             (
                                 self.resolve_interpreter_stack_call_target(func_val, n),
                                 None,
+                                OwnerPlanStamp::UNUSED,
                             )
                         };
 
@@ -6830,7 +7053,8 @@ impl<'a> Vm<'a> {
                                 publish_phase!();
                                 resume_flow!(flow)
                             }
-                            (target, owner_escape) = self.owner_resolve_call_target(func_val, n);
+                            (target, owner_escape, owner_stamp) =
+                                self.owner_resolve_call_target(func_val, n);
                         }
                         if !debug_armed
                             && let ResolvedStackCallTarget::Interpreter { call } = target
@@ -6989,7 +7213,8 @@ impl<'a> Vm<'a> {
                             let mut escape = owner_escape.unwrap_or(CallEscape::NotByteCode);
                             let direct = match target {
                                 ResolvedStackCallTarget::Builtin { callee } => {
-                                    match self.owner_primitive_arm(callee, n) {
+                                    match self.owner_primitive_arm(func_val, callee, n, owner_stamp)
+                                    {
                                         Ok(arm) => Some((callee, arm)),
                                         Err(why) => {
                                             escape = why;

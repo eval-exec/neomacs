@@ -2061,3 +2061,166 @@ fn s2a_owner_admission_memo_publishes_across_threads() {
     unsafe { cell.publish_owner_admission(OWNER_ADMISSION_POLICY, false) };
     assert_eq!(reader.join().expect("reader"), Some(false));
 }
+
+/// Callees for the S2b rows (each 0- or 1-argument, hand-assembled as the
+/// prelude's are):
+/// - `p4-s2b-nil` / `p4-s2b-t` / `p4-s2b-one` / `p4-s2b-ten`: `(lambda () K)`.
+/// - `p4-s2b-spin`: `(lambda () (let ((i 0)) (while (and (not (p4-s2b-f))
+///   (< i 20000000)) (setq i (1+ i))) i))`, one `Call(0)` per iteration.
+/// - `p4-s2b-redef`: `(lambda () (+ (p4-s2b-g) (progn (fset 'p4-s2b-g
+///   p4-s2b-ten-fn) (p4-s2b-g))))`: the owner redefines its own callee
+///   between two calls (the `fset` is a World subr: a ticket).
+/// - `p4-s2b-h`: `(lambda (x) (car x))` (Sealed `car`: never owner-admitted,
+///   but iterative-enterable on Main). `p4-s2b-w`: `(lambda (x) (p4-s2b-h x)
+///   (car x))`, also refused, so it runs as the serial call under a ticket
+///   and calls `p4-s2b-h` from a nested Main-mode run on the owner's `Vm`.
+///   `p4-s2b-body`: `(lambda (x) (p4-s2b-w x) (p4-s2b-h x))`, admitted.
+const S2B_PRELUDE: &str = r#"(progn
+  (fset 'p4-s2b-nil (p4-bc 0 '(192 135) [nil] 1))
+  (fset 'p4-s2b-t (p4-bc 0 '(192 135) [t] 1))
+  (fset 'p4-s2b-one (p4-bc 0 '(192 135) [1] 1))
+  (fset 'p4-s2b-ten (p4-bc 0 '(192 135) [10] 1))
+  (fset 'p4-s2b-spin (p4-bc 0 '(192 193 32 132 16 0 137 194 87 131 16 0 84 130 1 0 135) [0 p4-s2b-f 20000000] 3))
+  (fset 'p4-s2b-redef (p4-bc 0 '(192 32 193 192 194 34 136 192 32 92 135) (vector 'p4-s2b-g 'fset (symbol-function 'p4-s2b-ten)) 4))
+  (fset 'p4-s2b-h (p4-bc 257 '(137 64 135) [] 2))
+  (fset 'p4-s2b-w (p4-bc 257 '(192 1 33 136 137 64 135) [p4-s2b-h] 3))
+  (fset 'p4-s2b-body (p4-bc 257 '(192 1 33 136 193 1 33 135) [p4-s2b-w p4-s2b-h] 3))
+  t)"#;
+
+fn with_s2b_prelude() -> Context {
+    let mut ctx = with_s2a_prelude();
+    assert_eq!(eval_printed(&mut ctx, S2B_PRELUDE), "t");
+    ctx
+}
+
+/// INTERPRETER step (2) S2b: an owner's repeated `Call` of the same
+/// designator is answered by the owner call cache, not re-resolved (function
+/// cell, admission peek, catalog lookup). 5000 calls of an admitted
+/// byte-code callee and 5000 calls of `floatp` (a Direct primitive arm)
+/// resolve a handful of times between them (the thunk's call of the loop
+/// and the first call of each callee, plus the re-classification after a
+/// cold-admission warm); without the cache every call resolves (>= 10000).
+#[test]
+fn s2b_owner_call_cache_answers_repeated_calls() {
+    use crate::emacs_core::bytecode::vm::owner_uncached_resolutions_for_test;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2b_prelude();
+    let before = owner_uncached_resolutions_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-s2a-loop 5000 1) (p4-run 'p4-loop-floatp 5000 1.0))",
+    );
+    assert_eq!(out, "((5000 t) (5000 t))");
+    let resolutions = owner_uncached_resolutions_for_test() - before;
+    assert!(
+        resolutions <= 16,
+        "{resolutions} uncached owner resolutions for 10000 calls"
+    );
+    ctx.green_teardown();
+}
+
+/// S2b invalidation by the function clock: the owner calls `p4-s2b-g`
+/// (returns 1), redefines it under a ticket to return 10, and calls it
+/// again. The second call must run the new definition: `(+ 1 10)` = 11. A
+/// cache keyed without the clock answers the first plan again: 2.
+#[test]
+fn s2b_owner_call_cache_sees_the_owners_own_redefinition() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2b_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (fset 'p4-s2b-g (symbol-function 'p4-s2b-one))
+                (list (p4-run 'p4-s2b-redef) (p4-s2b-g)))",
+    );
+    assert_eq!(out, "((11 t) 10)");
+    ctx.green_teardown();
+}
+
+/// S2b invalidation by the CANONICAL clock: Main redefines `p4-s2b-f` while
+/// an owner spins calling it, taking no ticket in its loop. The owner's own
+/// admission header is refreshed only when it resumes from a ticket, so a
+/// cache keyed on that copy keeps answering the old plan and the spin runs
+/// to its bound (20000000). Keyed on the canonical clock, which the
+/// redefinition moves with `Release` after storing the cell, the owner sees
+/// `p4-s2b-t` and leaves the loop well before the bound.
+#[test]
+fn s2b_owner_call_cache_sees_a_redefinition_made_by_main() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2b_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (fset 'p4-s2b-f (symbol-function 'p4-s2b-nil))
+           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-s2b-spin) \"s2b-redef\")))
+             (sleep-for 0.05)
+             (fset 'p4-s2b-f (symbol-function 'p4-s2b-t))
+             (let ((i (thread-join th)))
+               (list (< i 20000000) (neomacs-thread-parallel-p th)))))",
+    );
+    assert_eq!(out, "(t t)");
+    ctx.green_teardown();
+}
+
+/// S2b, the plan's clock (lead #19379 review F1): a `Primitive` plan is
+/// recorded under the clock the RESOLUTION loaded before it read the cell, and
+/// never under a clock loaded later. Here a test hook redefines `p4-s2b-op`
+/// from `+` to `-` exactly between the resolution's cell read and the
+/// primitive arm, as another holder's `fset` can land there. The call in
+/// flight still runs `+` (it was resolved before the write). Every later
+/// call must see the new clock and run `-`: (0+1) + sum (i-1) for i in
+/// 1..1000 = 498502. An arm that reloads the clock records `+` under the
+/// NEW clock and keeps hitting it: sum (i+1) = 500500.
+///
+/// The loop is `p4-loop-logand`'s bytes with constants `[0 p4-s2b-op 1]`:
+/// `(lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc
+/// (p4-s2b-op i 1))) (setq i (1+ i))) acc))`.
+#[test]
+fn s2b_owner_primitive_plan_is_recorded_under_the_resolution_clock() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2b_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-s2b-op (symbol-function '+))
+                    (fset 'p4-s2b-minus (symbol-function '-))
+                    (fset 'p4-s2b-oploop (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135) [0 p4-s2b-op 1] 7))
+                    t)"
+        ),
+        "t"
+    );
+    crate::emacs_core::bytecode::vm::arm_owner_redefine_for_test(
+        neovm_value::intern::intern("p4-s2b-op"),
+        neovm_value::intern::intern("p4-s2b-minus"),
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-s2b-oploop 1000) (p4-s2b-op 5 1))",
+    );
+    assert_eq!(out, "((498502 t) 4)");
+    ctx.green_teardown();
+}
+
+/// S2b mode separation (lead #19000 condition 3, plan R4): Main's
+/// `recent_interpreter_call` slot proves a callee iterative-enterable, not
+/// owner-admissible. The owner calls the refused `p4-s2b-w`, which runs as
+/// the serial call under a ticket on the owner's own `Vm`; its nested
+/// Main-mode run calls `p4-s2b-h` (which runs the Sealed `car`). The owner
+/// then calls `p4-s2b-h` itself: it must take the ticket path (`Ineligible`)
+/// like `p4-s2b-w`, never run as an owner frame. An owner that consulted
+/// Main's slot would install it: one `Ineligible` instead of two.
+#[test]
+fn s2b_owner_call_cache_is_not_mains_slot() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_s2b_prelude();
+    assert_eq!(eval_printed(&mut ctx, "(p4-s2b-body '(5))"), "5");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-s2b-body '(5))");
+    assert_eq!(out, "(5 t)");
+    let escapes = super::owner_local::take_call_escapes_for_test();
+    assert_eq!(
+        count_escapes(&escapes, CallEscape::Ineligible),
+        2,
+        "both refused callees take the ticket path: {escapes:?}"
+    );
+    ctx.green_teardown();
+}

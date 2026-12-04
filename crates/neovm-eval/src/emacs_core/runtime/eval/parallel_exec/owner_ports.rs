@@ -183,7 +183,7 @@ static OWNER_ADMISSION_POLICY_OVERRIDE: std::sync::atomic::AtomicU8 =
 
 /// The admission policy generation in force.
 #[inline(always)]
-fn owner_admission_policy() -> OwnerAdmissionGeneration {
+pub(crate) fn owner_admission_policy() -> OwnerAdmissionGeneration {
     #[cfg(test)]
     {
         let forced = OWNER_ADMISSION_POLICY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);

@@ -738,6 +738,23 @@ impl ObarrayView {
         // remains alive and unmoved for the lifetime of `self.lease`.
         unsafe { CanonicalDispatchCells::function_epoch_word_ptr_from_raw(self.dispatch.as_ptr()) }
     }
+
+    /// The canonical function clock (`Acquire`), not this owner's admission
+    /// header: a function-cell write by ANY holder (another owner under its
+    /// ticket, or Main) stores the cell, then moves this word with `Release`
+    /// (`Obarray::note_function_redefined`), and such a write can land while
+    /// this owner runs between its tickets. A reader that loads it BEFORE
+    /// resolving and records THAT value with what it resolved can therefore
+    /// never record an older cell under a newer clock. The header copy is
+    /// refreshed only when the owner resumes from a ticket, so it lags every
+    /// redefinition made while the owner runs detached.
+    #[inline(always)]
+    pub(crate) fn canonical_function_epoch(&self) -> u64 {
+        // SAFETY: `function_epoch_word_ptr` names the live, aligned atomic
+        // word for this view's lease (see there); it is read atomically.
+        unsafe { std::sync::atomic::AtomicU64::from_ptr(self.function_epoch_word_ptr().cast_mut()) }
+            .load(Ordering::Acquire)
+    }
 }
 
 impl fmt::Debug for ObarrayView {
