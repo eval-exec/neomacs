@@ -551,9 +551,10 @@ debug = "line-tables-only"
 # branch may run ahead of the revision pinned here.
 # `neomacs` branch (includes Wayland/X11 fixes, continuous XI2 units,
 # Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
-# values, native input event timestamps, X11 connection-loss routing, and
-# X11 XDND drag-state reset/flush).
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "356431cd70e627442b435d4071baf4fe47efb515" }
+# values, native input event timestamps, X11 connection-loss routing, X11
+# XDND drag-state reset/flush, and the focused seat's Wayland clipboard offer
+# exposed through `ActiveEventLoopExtWayland::clipboard_offer`).
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "1fdc0e8572e1242da1a19b48ec718640bd8c4308" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
