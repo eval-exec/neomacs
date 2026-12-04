@@ -71,6 +71,7 @@ fn window_params() -> WindowParams {
         cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
         cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
         x_stretch_cursor: false,
+        cursor_follow_glyph: false,
         cursor_color: 0x00ff_ffff,
         cursor_foreground: 0,
         cursor_effects: None,

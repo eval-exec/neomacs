@@ -771,6 +771,44 @@ impl CursorVisualColumnResolutionRequest {
         Self::resolve_row_slot(row, point)?.glyph(row)
     }
 
+    /// Row-relative top, height and ascent of the selected buffer glyph's font box.
+    pub(crate) fn point_glyph_font_box(
+        row: &GlyphRow,
+        point: usize,
+        display_col: u16,
+    ) -> Option<(f32, f32, f32)> {
+        use neomacs_display_protocol::glyph_matrix::GlyphType;
+
+        let slot @ ResolvedCursorSlot::BufferGlyph { col, .. } =
+            Self::resolve_row_slot(row, point)?
+        else {
+            return None;
+        };
+        let glyph = slot.glyph(row)?;
+        if col != display_col
+            || !matches!(
+                glyph.glyph_type,
+                GlyphType::Char { .. }
+                    | GlyphType::Composite { .. }
+                    | GlyphType::AutomaticComposite { .. }
+            )
+            || glyph.pixel_height <= 0.0
+            || glyph.pixel_ascent <= 0.0
+        {
+            return None;
+        }
+        let height = glyph.pixel_height.max(1.0);
+        let ascent = glyph.pixel_ascent.min(height);
+        let top = row.ascent_px + glyph.vertical_offset_px - ascent;
+        // Synthetic or partially measured slots can lack a complete font box.
+        // Keep the row cursor unless the finalized row contains the rectangle.
+        (top >= -0.01 && top + height <= row.height_px + 0.01).then_some((
+            top.max(0.0),
+            height,
+            ascent,
+        ))
+    }
+
     #[cfg(test)]
     pub(crate) fn resolve(self, context: CursorVisualColumnResolutionContext<'_>) -> Option<u16> {
         self.resolve_slot(context).map(ResolvedCursorSlot::col)
@@ -1791,6 +1829,13 @@ impl<'a> CapturedTextWindowCursorPublishContext<'a> {
                 text_area_left: self.text_area_left,
                 window_top: self.window_top,
                 grid_x_override,
+            },
+            if self.params.cursor_follow_glyph
+                && cursor.slot_state == CursorSlotResolutionState::Unresolved
+            {
+                crate::window_output::TextWindowCursorGeometry::Glyph
+            } else {
+                crate::window_output::TextWindowCursorGeometry::Row
             },
         );
 

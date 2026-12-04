@@ -98,6 +98,7 @@ fn window_params() -> WindowParams {
         cursor_kind: CursorKind::FilledBox,
         cursor_bar_width: CursorBarWidth::default(),
         x_stretch_cursor: false,
+        cursor_follow_glyph: false,
         cursor_color: 0,
         cursor_foreground: 0,
         cursor_effects: None,

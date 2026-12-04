@@ -837,6 +837,13 @@ pub(crate) struct TextWindowCursor {
     pub(crate) grid_x_override: Option<i64>,
 }
 
+pub(crate) enum TextWindowCursorGeometry {
+    Row,
+    Glyph,
+    /// An accepted cursor already owns distinct paint and window geometry.
+    Retained(WindowCursorSnapshot),
+}
+
 /// The cursor's two column identities at the window-output boundary.
 ///
 /// `output` is GNU's live-window/output coordinate. `display` is the
@@ -1305,8 +1312,34 @@ pub(crate) struct TextWindowCursorPublicationOutcome {
 }
 
 impl TextWindowCursorPublication {
-    fn resolve(output_builder: &DisplayOutputBuilder, cursor: TextWindowCursor) -> Self {
-        let cursor = cursor.resolve(output_builder);
+    fn resolve(
+        output_builder: &DisplayOutputBuilder,
+        cursor: TextWindowCursor,
+        geometry: TextWindowCursorGeometry,
+    ) -> Self {
+        let mut cursor = cursor.resolve(output_builder);
+        // Lisp reads row geometry. The graphical presentation may use a
+        // smaller font box from the same finalized slot.
+        let live_cursor = match geometry {
+            TextWindowCursorGeometry::Retained(snapshot) => snapshot,
+            TextWindowCursorGeometry::Row | TextWindowCursorGeometry::Glyph => {
+                let snapshot = cursor.window_snapshot();
+                if matches!(geometry, TextWindowCursorGeometry::Glyph)
+                    && let Some(row) = output_builder.current_window_row(cursor.row())
+                    && let Some((top, height, ascent)) =
+                        CursorVisualColumnResolutionRequest::point_glyph_font_box(
+                            row,
+                            cursor.captured.charpos,
+                            cursor.col(),
+                        )
+                {
+                    cursor.captured.y = cursor.captured.window_top + row.pixel_y + top;
+                    cursor.captured.height = height;
+                    cursor.captured.ascent = ascent;
+                }
+                snapshot
+            }
+        };
         let presentation = match cursor.captured.role {
             TextWindowCursorRole::Active => {
                 TextWindowCursorPresentation::Active(cursor.phys_cursor())
@@ -1321,7 +1354,7 @@ impl TextWindowCursorPublication {
             row: cursor.row(),
             row_col: cursor.col(),
             style: cursor.captured.style,
-            live_cursor: cursor.window_snapshot(),
+            live_cursor,
         }
     }
 
@@ -1369,8 +1402,9 @@ pub(crate) fn publish_text_window_cursor(
     mut output: TextWindowOutputTarget<'_>,
     output_emitter: &mut WindowOutputEmitter,
     cursor: TextWindowCursor,
+    geometry: TextWindowCursorGeometry,
 ) -> TextWindowCursorPublicationOutcome {
-    let publication = TextWindowCursorPublication::resolve(output.builder(), cursor);
+    let publication = TextWindowCursorPublication::resolve(output.builder(), cursor, geometry);
     publication.publish(output, output_emitter)
 }
 
