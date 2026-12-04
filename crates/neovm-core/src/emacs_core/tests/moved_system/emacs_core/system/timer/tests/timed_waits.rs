@@ -252,30 +252,55 @@ fn s3b3_n5_main_job_captured_during_main_native_wait_runs_after_reacquire() {
     ));
     context.set_display_host(Box::new(Row8NoopDisplayHost));
 
-    let result = context
+    context
         .eval_str(
             "(progn
                (defvar neovm--main-job-order nil)
-               (setq neovm--main-job-order nil)
-               (let ((w (make-thread
-                         (lambda ()
-                           ;; Main enters `sleep-for` first and transfers the
-                           ;; Baton to this worker while main is NativeReleased.
-                           (row8-main-job-record-order \"captured-during-main-native\")))))
-                 (sleep-for 0.05)
-                 ;; Read order BEFORE `thread-join` so this discriminates
-                 ;; capture-during-sleep-for from run-at-join (D6).
-                 (let ((before-join (copy-sequence neovm--main-job-order)))
-                   (list (thread-join w) before-join))))",
+               (defvar neovm--s3b3-n5-worker nil)
+               (setq neovm--main-job-order nil
+                     neovm--s3b3-n5-worker
+                     (make-thread
+                      (lambda ()
+                        ;; Main enters `sleep-for` first and transfers the
+                        ;; Baton to this worker while main is NativeReleased.
+                        (row8-main-job-record-order \"captured-during-main-native\")))))",
+        )
+        .expect("spawn Row N5 worker");
+
+    // Under heavy host contention (e.g. a 3-vCPU CI runner), a single 50ms
+    // `sleep-for` can elapse before `BlockingNativeWait::execute` reaches
+    // `handoff.release()` (exiting at the pre-release deadline checks with
+    // zero `MainNative` events). Retry `sleep-for` ONLY while no `MainNative`
+    // wait has actually executed; break on the very first `Reacquired` event
+    // and immediately inspect `neovm--main-job-order` BEFORE `thread-join` so
+    // any lost or deferred `MainJob` still fails deterministically.
+    let mut events = Vec::new();
+    for _ in 0..40 {
+        context
+            .eval_str("(sleep-for 0.05)")
+            .expect("MainNative wait sleep-for");
+        events = neovm_eval::test_support::authority::main_native_wait_events_for_test(&context);
+        if events.contains(&neovm_eval::test_support::authority::ObservedMainNativeWait::Reacquired)
+        {
+            break;
+        }
+    }
+    assert!(
+        events.contains(&neovm_eval::test_support::authority::ObservedMainNativeWait::Reacquired),
+        "Row N5 must actually exercise MainNative wait + reacquire_main_wait, saw: {events:?}"
+    );
+
+    let result = context
+        .eval_str(
+            "(let ((before-join (copy-sequence neovm--main-job-order)))
+               ;; Read order BEFORE `thread-join` so this discriminates
+               ;; capture-during-sleep-for from run-at-join (D6).
+               (list (thread-join neovm--s3b3-n5-worker) before-join))",
         )
         .expect("MainNative wait MainJob capture");
     assert_eq!(
         neovm_eval::emacs_core::print::print_value(&result),
-        "(t (\"captured-during-main-native\"))"
-    );
-    let events = neovm_eval::test_support::authority::main_native_wait_events_for_test(&context);
-    assert!(
-        events.contains(&neovm_eval::test_support::authority::ObservedMainNativeWait::Reacquired),
-        "Row N5 must actually exercise MainNative wait + reacquire_main_wait, saw: {events:?}"
+        "(t (\"captured-during-main-native\"))",
+        "MainJob captured during MainNative wait did not run before thread-join (events={events:?})"
     );
 }
