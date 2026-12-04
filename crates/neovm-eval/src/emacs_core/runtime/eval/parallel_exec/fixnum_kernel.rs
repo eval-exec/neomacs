@@ -98,8 +98,10 @@ impl IntKernel {
         if value { Value::T } else { Value::NIL }
     }
 
-    /// Every argument as a fixnum, or `None`.
-    fn fixnums(args: &[Value]) -> Option<Vec<i64>> {
+    /// Every argument as a fixnum, or `None`. Up to eight operands stay on
+    /// the stack, so an owner's kernel call does not allocate (INTERPRETER
+    /// step (2) S2d); a longer call spills to the heap with the same result.
+    fn fixnums(args: &[Value]) -> Option<smallvec::SmallVec<[i64; 8]>> {
         args.iter().map(|arg| arg.as_fixnum()).collect()
     }
 

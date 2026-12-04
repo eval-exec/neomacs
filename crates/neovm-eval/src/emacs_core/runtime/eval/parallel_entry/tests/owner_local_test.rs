@@ -2265,3 +2265,52 @@ fn s2c_owner_dispatch_count_is_exact_across_exits_and_tickets() {
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
+
+/// INTERPRETER step (2) S2d: `IntKernel` keeps up to eight fixnum operands
+/// on the stack and spills a longer call to the heap. The p4s2_2b
+/// differential calls every kernel with at most three operands, so this row
+/// covers the spill: every variadic kernel with 9 and 10 operands (and an
+/// overflowing `+`/`*`, which leaves the kernel for the builtin under a
+/// ticket) on an owner, against the same call on Main. The thunk is
+/// `(lambda () (FN A1 .. An))` with GNU's `Call` + operand byte (opcode 38),
+/// since `p4-thunk`'s one-byte `Call(n)` stops at five operands.
+#[test]
+fn s2d_kernel_calls_with_more_than_eight_operands_match_main_on_an_owner() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((bad nil) (count 0)
+               (fns '(+ - * max min logand logior logxor < > <= >= =))
+               (all-args (list '(1 2 3 4 5 6 7 8 9) '(10 9 8 7 6 5 4 3 2 1) '(3 3 3 3 3 3 3 3 3 3)
+                               (list most-positive-fixnum 1 1 1 1 1 1 1 1)
+                               (list most-positive-fixnum 2 1 1 1 1 1 1 1))))
+           (while fns
+             (let ((fn (car fns)) (argsets all-args))
+               (while argsets
+                 (let* ((args (car argsets))
+                        (n (length args))
+                        (bytes (let ((k n) (acc (list 38 n 135)))
+                                 (while (>= k 0) (setq acc (cons (+ 192 k) acc) k (1- k)))
+                                 acc))
+                        (thunk (p4-bc 0 bytes (vconcat (cons fn args)) (+ n 2)))
+                        (on-main (condition-case e (apply fn args) (error (list 'err e))))
+                        (th (neomacs-make-parallel-thread thunk \"s2d\"))
+                        (joined (condition-case e (thread-join th) (error (list 'err e)))))
+                   (setq count (1+ count))
+                   (or (equal on-main joined)
+                       (setq bad (cons (list fn args on-main joined) bad))))
+                 (setq argsets (cdr argsets))))
+             (setq fns (cdr fns)))
+           (list count bad))",
+    );
+    assert_eq!(out, "(65 nil)");
+    // No owner-local call above escapes except the overflowing ones (the
+    // builtin answers them under a ticket).
+    let escapes = super::owner_local::take_call_escapes_for_test();
+    assert!(
+        escapes.len() <= 2 * 13,
+        "only the two overflow argument sets may escape: {escapes:?}"
+    );
+    ctx.green_teardown();
+}
