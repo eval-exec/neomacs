@@ -1383,10 +1383,7 @@ fn resolve_window_object_id_with_pred_in_state(
 #[doc(hidden)]
 pub enum ResolvedFrame {
     Live(FrameId),
-    Dead {
-        id: FrameId,
-        tombstone: crate::window::DeletedFrameTombstone,
-    },
+    Dead(crate::window::DeletedFrameTombstone),
 }
 
 /// Resolve a frame designator under GNU `decode_any_frame` (`CHECK_FRAME`),
@@ -1418,7 +1415,7 @@ pub fn resolve_any_frame_id_in_state(
             if frames.get(fid).is_some() {
                 Ok(ResolvedFrame::Live(fid))
             } else if let Some(tombstone) = frames.deleted_frame(fid) {
-                Ok(ResolvedFrame::Dead { id: fid, tombstone })
+                Ok(ResolvedFrame::Dead(tombstone))
             } else {
                 Err(signal(
                     LispCondition::WrongTypeArgument,
@@ -4931,12 +4928,14 @@ pub fn builtin_window_list(
                     // GNU `Fwindow_list` (src/window.c:3066-3075) reads
                     // `XFRAME(frame)->selected_window` before passing it to
                     // `window_list_1`, which runs `CHECK_LIVE_WINDOW` on the
-                    // dead frame's deleted selected window.
+                    // dead frame's deleted selected window. Use `make_window`
+                    // so repeated `(window-list DEAD)` signals preserve GNU
+                    // `eq` identity on that single Lisp window object.
                     return Err(signal(
                         LispCondition::WrongTypeArgument,
                         vec![
                             Value::symbol("window-live-p"),
-                            window_value(tombstone.selected_window()),
+                            Value::make_window(tombstone.selected_window().0),
                         ],
                     ));
                 } else {
@@ -9961,16 +9960,7 @@ pub(crate) fn delete_frame_owned(
     eval.with_host_hop_roots(&[frame_value], |eval| {
         // A focus-redirect sync defers quit as the releases below do.
         super::frame::sync_gui_frame_focus_redirects(eval)?;
-        let deleted_geometry =
-            super::frame::capture_deleted_frame_geometry(&eval.frame_manager(), fid);
-        let deletion = eval.frame_manager_mut().delete_frame(fid);
-        if let Some(geometry) = deleted_geometry
-            && deletion.was_deleted()
-        {
-            eval.frame_manager_mut()
-                .set_deleted_frame_geometry(fid, geometry);
-        }
-        match deletion {
+        match super::frame::delete_frame_capturing_geometry(eval.frame_manager_mut(), fid) {
             FrameDeletion::NotFound => {
                 return Err(signal("error", vec![Value::string("Cannot delete frame")]));
             }

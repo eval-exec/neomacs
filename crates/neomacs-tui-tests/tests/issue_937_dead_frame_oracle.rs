@@ -88,6 +88,12 @@ fn issue_937_dead_frame_primitives_and_frameset_restore_match_gnu_on_tty() {
           (probe 'delete-frame-again (lambda () (delete-frame f)))
           (probe 'buffer-list (lambda () (listp (buffer-list f))))
           (probe 'window-list (lambda () (window-list f)))
+          (probe 'window-list-dead-eq
+                 (lambda ()
+                   (let (a b)
+                     (condition-case e (window-list f) (error (setq a (nth 2 e))))
+                     (condition-case e (window-list f) (error (setq b (nth 2 e))))
+                     (and (windowp a) (eq a b)))))
           (probe 'frame-initial-p (lambda () (frame-initial-p f)))
           (probe 'terminal-live-p (lambda () (terminal-live-p f)))
           (probe 'frame-terminal (lambda () (frame-terminal f)))

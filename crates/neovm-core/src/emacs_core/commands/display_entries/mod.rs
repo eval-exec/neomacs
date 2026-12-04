@@ -860,7 +860,7 @@ pub(crate) fn builtin_frame_scroll_bar_height(
                 .get(fid)
                 .map_or(0, crate::window::Frame::horizontal_scroll_bar_area_height),
         )),
-        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
+        super::window_cmds::ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().scroll_bar_height))
         }
     }
@@ -881,7 +881,7 @@ pub(crate) fn builtin_frame_scroll_bar_width(
                 .get(fid)
                 .map_or(0, crate::window::Frame::vertical_scroll_bar_area_width),
         )),
-        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
+        super::window_cmds::ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().scroll_bar_width))
         }
     }

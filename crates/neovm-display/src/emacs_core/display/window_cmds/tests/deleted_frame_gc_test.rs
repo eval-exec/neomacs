@@ -337,14 +337,22 @@ fn dead_frame_decode_any_frame_and_live_frame_primitives_match_gnu() {
             Value::T
         );
         assert_eq!(
-            ev.eval_str("(list (tab-bar-height dead-f) (tool-bar-height dead-f) (delete-frame dead-f) (redirect-frame-focus dead-f live-f))")
-                .expect("dead any-frame misc"),
-            Value::list(vec![
-                Value::fixnum(0),
-                Value::fixnum(0),
-                Value::NIL,
-                Value::NIL,
-            ])
+            ev.eval_str(
+                "(list (tab-bar-height dead-f) (tool-bar-height dead-f) (delete-frame dead-f))"
+            )
+            .expect("dead any-frame misc"),
+            Value::list(vec![Value::fixnum(0), Value::fixnum(0), Value::NIL])
+        );
+        // Neomacs-only safety invariant: GNU `Fredirect_frame_focus`
+        // (src/frame.c:3732-3740) decodes arg1 with `decode_any_frame` and
+        // arg2 with `CHECK_LIVE_FRAME`, then dereferences
+        // `FRAME_TERMINAL(f)->frame_rehighlight_hook` with `f->terminal == 0`
+        // (NULL deref / SIGSEGV on a dead frame), so no GNU oracle can confirm
+        // a return value here; Neomacs returns nil safely after checking arg2.
+        assert_eq!(
+            ev.eval_str("(redirect-frame-focus dead-f live-f)")
+                .expect("neomacs-only safe redirect-frame-focus on dead frame"),
+            Value::NIL
         );
         assert_eq!(
             ev.eval_str(
@@ -386,4 +394,55 @@ fn dead_frame_decode_any_frame_and_live_frame_primitives_match_gnu() {
 
         ev.eval_str("(garbage-collect)").expect("garbage-collect");
     }
+}
+
+#[test]
+fn window_list_on_dead_frame_preserves_selected_window_eq_identity() {
+    let (mut ev, buf) = fresh();
+    // Case 1: dead frame whose selected window was never materialized before
+    // deletion — repeated `(window-list dead-f)` calls must signal the same
+    // `eq` Lisp window object, matching GNU's single `f->selected_window`.
+    let id1 = ev
+        .frame_manager_mut()
+        .create_frame("dead-unmaterialized", 80, 24, buf);
+    ev.set_variable("dead-f1", Value::make_frame(id1.0));
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f1)")
+            .expect("delete-frame 1"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str(
+            "(let (a b) \
+               (condition-case e (window-list dead-f1) (error (setq a (car (cdr (cdr e)))))) \
+               (condition-case e (window-list dead-f1) (error (setq b (car (cdr (cdr e)))))) \
+               (list (windowp a) (eq a b)))"
+        )
+        .expect("window-list eq identity on unmaterialized dead frame"),
+        Value::list(vec![Value::T, Value::T])
+    );
+
+    // Case 2: dead frame whose selected window was already materialized before
+    // deletion — `(window-list dead-f)` must signal a datum `eq` to that window.
+    let id2 = ev
+        .frame_manager_mut()
+        .create_frame("dead-materialized", 80, 24, buf);
+    ev.set_variable("dead-f2", Value::make_frame(id2.0));
+    ev.eval_str("(setq orig-w (frame-selected-window dead-f2))")
+        .expect("frame-selected-window");
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f2)")
+            .expect("delete-frame 2"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str(
+            "(let (a b) \
+               (condition-case e (window-list dead-f2) (error (setq a (car (cdr (cdr e)))))) \
+               (condition-case e (window-list dead-f2) (error (setq b (car (cdr (cdr e)))))) \
+               (list (eq a orig-w) (eq a b)))"
+        )
+        .expect("window-list eq identity on materialized dead frame"),
+        Value::list(vec![Value::T, Value::T])
+    );
 }

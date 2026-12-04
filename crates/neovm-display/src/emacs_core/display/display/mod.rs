@@ -135,9 +135,7 @@ fn frame_window_system_symbol_in_state(
         super::window_cmds::ResolvedFrame::Live(frame_id) => Ok(frames
             .get(frame_id)
             .and_then(|frame| frame.effective_window_system())),
-        super::window_cmds::ResolvedFrame::Dead { tombstone, .. } => {
-            Ok(tombstone.window_system_value())
-        }
+        super::window_cmds::ResolvedFrame::Dead(tombstone) => Ok(tombstone.window_system_value()),
     }
 }
 

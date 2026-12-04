@@ -4009,7 +4009,7 @@ impl DeletedFrameTombstone {
         }
     }
 
-    fn from_frame(frame: &Frame) -> Self {
+    fn from_frame(frame: &Frame, geometry: Option<DeletedFrameGeometry>) -> Self {
         let output = match frame
             .effective_window_system()
             .and_then(|value| WindowSystemKind::from_symbol_value(&value))
@@ -4020,11 +4020,11 @@ impl DeletedFrameTombstone {
         Self {
             output,
             selected_window: frame.selected_window,
-            geometry: DeletedFrameGeometry::from_frame_basic(frame),
+            geometry: geometry.unwrap_or_else(|| DeletedFrameGeometry::from_frame_basic(frame)),
         }
     }
 
-    pub fn lisp_value(self) -> Value {
+    fn lisp_value(self) -> Value {
         match self.output {
             DeletedFrameOutput::Text => Value::T,
             DeletedFrameOutput::Window(kind) => Value::symbol(kind.name()),
@@ -6630,13 +6630,6 @@ impl FrameManager {
         self.deleted_frames.get(&id).copied()
     }
 
-    /// Record display-layer computed geometry on an existing deleted-frame tombstone.
-    pub fn set_deleted_frame_geometry(&mut self, id: FrameId, geometry: DeletedFrameGeometry) {
-        if let Some(tombstone) = self.deleted_frames.get_mut(&id) {
-            tombstone.geometry = geometry;
-        }
-    }
-
     /// Get a frame by ID.
     pub fn get(&self, id: FrameId) -> Option<&Frame> {
         self.frames.get(&id)
@@ -7203,6 +7196,17 @@ impl FrameManager {
 
     /// Delete a frame and report whether process-wide frame selection changed.
     pub fn delete_frame(&mut self, id: FrameId) -> FrameDeletion {
+        self.delete_frame_with_geometry(id, None)
+    }
+
+    /// Delete a frame with a precomputed immutable geometry snapshot (for
+    /// display-layer callers) and report whether process-wide frame selection
+    /// changed.
+    pub fn delete_frame_with_geometry(
+        &mut self,
+        id: FrameId,
+        geometry: Option<DeletedFrameGeometry>,
+    ) -> FrameDeletion {
         let selected_replacement = (self.selected == Some(id))
             .then(|| {
                 self.replacement_frame_for_deletion(
@@ -7213,7 +7217,7 @@ impl FrameManager {
             .flatten();
         if let Some(frame) = self.frames.remove(&id) {
             self.deleted_frames
-                .insert(id, DeletedFrameTombstone::from_frame(&frame));
+                .insert(id, DeletedFrameTombstone::from_frame(&frame, geometry));
             let terminal_id = frame.terminal_id;
             self.pending_content_transition_intents.frames.remove(id);
             for wid in frame.window_list() {

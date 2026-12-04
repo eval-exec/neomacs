@@ -547,7 +547,7 @@ fn live_frame_text_height(frame: &crate::window::Frame) -> i64 {
 /// Snapshot display-layer geometry for a live frame immediately before
 /// deletion so `decode_any_frame` geometry accessors report the same values
 /// after `delete-frame`, matching GNU `struct frame` field retention.
-pub(crate) fn capture_deleted_frame_geometry(
+fn capture_deleted_frame_geometry(
     frames: &FrameManager,
     fid: FrameId,
 ) -> Option<DeletedFrameGeometry> {
@@ -572,6 +572,16 @@ pub(crate) fn capture_deleted_frame_geometry(
     })
 }
 
+/// Delete `fid` while capturing its display-layer geometry snapshot atomically
+/// into the immutable [`crate::window::DeletedFrameTombstone`].
+pub(crate) fn delete_frame_capturing_geometry(
+    frames: &mut FrameManager,
+    fid: FrameId,
+) -> crate::window::FrameDeletion {
+    let geometry = capture_deleted_frame_geometry(frames, fid);
+    frames.delete_frame_with_geometry(fid, geometry)
+}
+
 #[doc(hidden)]
 pub fn builtin_frame_char_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -584,9 +594,7 @@ pub fn builtin_frame_char_height(
             let ch = frames.get(fid).map(|f| f.char_height as i64).unwrap_or(16);
             Ok(Value::fixnum(ch))
         }
-        ResolvedFrame::Dead { tombstone, .. } => {
-            Ok(Value::fixnum(tombstone.geometry().char_height))
-        }
+        ResolvedFrame::Dead(tombstone) => Ok(Value::fixnum(tombstone.geometry().char_height)),
     }
 }
 
@@ -605,7 +613,7 @@ pub fn builtin_frame_char_width(
             let cw = frames.get(fid).map(|f| f.char_width as i64).unwrap_or(8);
             Ok(Value::fixnum(cw))
         }
-        ResolvedFrame::Dead { tombstone, .. } => Ok(Value::fixnum(tombstone.geometry().char_width)),
+        ResolvedFrame::Dead(tombstone) => Ok(Value::fixnum(tombstone.geometry().char_width)),
     }
 }
 
@@ -622,7 +630,7 @@ pub fn builtin_frame_native_height(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().native_height));
         }
     };
@@ -647,7 +655,7 @@ pub fn builtin_frame_native_width(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().native_width));
         }
     };
@@ -690,7 +698,7 @@ pub fn builtin_frame_text_cols(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().text_cols));
         }
     };
@@ -715,7 +723,7 @@ pub fn builtin_frame_text_lines(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().text_lines));
         }
     };
@@ -742,7 +750,7 @@ pub fn builtin_frame_text_width(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().text_width));
         }
     };
@@ -769,7 +777,7 @@ pub fn builtin_frame_text_height(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().text_height));
         }
     };
@@ -794,7 +802,7 @@ pub fn builtin_frame_total_cols(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().total_cols));
         }
     };
@@ -819,7 +827,7 @@ pub fn builtin_frame_total_lines(
     };
     let fid = match resolved {
         ResolvedFrame::Live(fid) => fid,
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             return Ok(Value::fixnum(tombstone.geometry().total_lines));
         }
     };
@@ -1813,7 +1821,7 @@ pub fn builtin_make_terminal_frame(
             .get(frame_id)
             .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
         {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string(
@@ -1822,14 +1830,14 @@ pub fn builtin_make_terminal_frame(
             ));
         }
         if device.is_empty() {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string("Invalid terminal device")],
             ));
         }
         if terminal_type.is_empty() {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string("Invalid terminal type")],
@@ -1846,7 +1854,7 @@ pub fn builtin_make_terminal_frame(
             }) {
                 Ok(outcome) => outcome,
                 Err(flow) => {
-                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                     // S1 / R1: if main already installed a terminal for
                     // `frame_id` before the worker failed on reply decode or
                     // parked-root retirement, roll back that exact terminal
@@ -1868,7 +1876,7 @@ pub fn builtin_make_terminal_frame(
             }) => match super::terminal::pure::TtyFrameSize::new(columns, rows) {
                 Some(size) => (terminal_id, size, erase_char),
                 None => {
-                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                     super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
                     return Err(signal(
                         "error",
@@ -1879,7 +1887,7 @@ pub fn builtin_make_terminal_frame(
             Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
                 terminal_id: existing_terminal_id,
             }) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return make_terminal_frame_on_existing_terminal(
                     eval,
                     vec![parameters],
@@ -1887,7 +1895,7 @@ pub fn builtin_make_terminal_frame(
                 );
             }
             Err(message) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
@@ -2000,7 +2008,7 @@ fn make_terminal_frame_on_existing_terminal(
         .get(frame_id)
         .is_none_or(|frame| frame.terminal_id != terminal_id)
     {
-        let _ = eval.frame_manager_mut().delete_frame(frame_id);
+        let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(
             "error",
             vec![Value::string(
@@ -2010,7 +2018,7 @@ fn make_terminal_frame_on_existing_terminal(
     }
     let displays_chrome = !eval.noninteractive();
     let Some(size) = super::terminal::pure::TtyFrameSize::new(width, height) else {
-        let _ = eval.frame_manager_mut().delete_frame(frame_id);
+        let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(
             "error",
             vec![Value::string("Screen size is too small")],
@@ -2278,7 +2286,7 @@ pub fn builtin_frame_parameters(
     let fid = match resolve_any_frame_id_in_state(frames, &mut buffers, args.first())? {
         ResolvedFrame::Live(fid) => fid,
         // GNU `Fframe_parameters` (src/frame.c:4091-4095): dead frame -> nil.
-        ResolvedFrame::Dead { .. } => return Ok(Value::NIL),
+        ResolvedFrame::Dead(_) => return Ok(Value::NIL),
     };
     let frame = frames
         .get(fid)
@@ -2410,7 +2418,7 @@ pub fn builtin_frame_bottom_divider_width(
                 frame.effective_divider_width(FrameDivider::Bottom),
             ))
         }
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().bottom_divider_width))
         }
     }
@@ -2434,7 +2442,7 @@ pub fn builtin_frame_child_frame_border_width(
                 .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
             Ok(Value::fixnum(frame.frame_child_frame_border_width()))
         }
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().child_frame_border_width))
         }
     }
@@ -2458,7 +2466,7 @@ pub fn builtin_frame_internal_border_width(
                 .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
             Ok(Value::fixnum(frame.internal_border_width()))
         }
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().internal_border_width))
         }
     }
@@ -2484,7 +2492,7 @@ pub fn builtin_frame_right_divider_width(
                 frame.effective_divider_width(FrameDivider::Right),
             ))
         }
-        ResolvedFrame::Dead { tombstone, .. } => {
+        ResolvedFrame::Dead(tombstone) => {
             Ok(Value::fixnum(tombstone.geometry().right_divider_width))
         }
     }
