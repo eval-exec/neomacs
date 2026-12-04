@@ -3345,6 +3345,7 @@ fn image_spec_allows_duplicate_keys_outside_its_format_table() {
 #[test]
 fn image_request_preserves_present_nil_height_before_later_number() {
     crate::test_utils::init_test_tracing();
+    let _unit = crate::test_utils::unit_context();
     let items = vec![
         Value::symbol("image"),
         ImageSpecKey::Type.value(),
