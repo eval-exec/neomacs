@@ -100,6 +100,18 @@ pub(crate) fn text_bytes_copied() -> usize {
     TEXT_BYTES_COPIED.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Nodes examined by explicit marker unlink walks on this test thread.
+    /// Excludes edit adjustment and conversion scans; absent from release builds.
+    static MARKER_UNLINK_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn marker_unlink_visit_count() -> usize {
+    MARKER_UNLINK_VISITS.with(std::cell::Cell::get)
+}
+
 /// Bytes walked by byte->char position scans, in both the anchored
 /// `BufferText` path and the gap backend's own anchor scan. Test-only: the
 /// cost assertions in `buffer_text_test.rs` bound conversion work by it.
@@ -3169,6 +3181,8 @@ impl BufferText {
         // own fields.
         unsafe {
             while !curr.is_null() {
+                #[cfg(test)]
+                MARKER_UNLINK_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let next = (*curr).data.next_marker_ptr();
                 if curr == marker {
                     if prev.is_null() {
@@ -3501,6 +3515,8 @@ impl BufferText {
         // chain-owned links.
         unsafe {
             while !curr.is_null() {
+                #[cfg(test)]
+                MARKER_UNLINK_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let next = (*curr).data.next_marker_ptr();
                 if curr == marker {
                     if prev.is_null() {
