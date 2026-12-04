@@ -5336,11 +5336,7 @@ pub(crate) fn font_get_glyphs(
         }
         // The substring core's array-capable operation accepts both strings
         // and vectors; preserve_props=false avoids copying text properties.
-        neovm_value::strings_core::substring_impl(
-            "substring",
-            &[object, args[1], args[2]],
-            false,
-        )?
+        neovm_value::strings_core::substring_impl("substring", &[object, args[1], args[2]], false)?
     } else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
