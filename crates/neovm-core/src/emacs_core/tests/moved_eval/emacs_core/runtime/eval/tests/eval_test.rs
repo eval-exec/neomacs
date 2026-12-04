@@ -2548,6 +2548,11 @@ fn redisplay_skips_callback_when_visible_state_is_unchanged() {
     let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
+    let buf = ev
+        .buffer_manager()
+        .current_buffer_id()
+        .expect("current buffer");
+    ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
@@ -13073,7 +13078,7 @@ fn run_window_configuration_change_hook_ignores_sides_inhibit_check() {
 fn redisplay_runs_window_change_functions_with_selected_frame_context() {
     let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
-    let result = eval_one(
+    let result = eval_one_with_frame(
         "(progn
            (setq hook-log nil)
            (let* ((buf1 (get-buffer-create \"wcf-a\"))
@@ -13116,7 +13121,7 @@ fn redisplay_runs_window_change_functions_with_selected_frame_context() {
 fn set_frame_window_state_change_forces_state_hooks_on_redisplay() {
     let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
-    let result = eval_one(
+    let result = eval_one_with_frame(
         "(progn
            (setq hook-log nil)
            (setq window-state-change-functions

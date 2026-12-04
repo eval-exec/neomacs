@@ -46,6 +46,14 @@ fn started_green(register: impl FnOnce(&mut Context)) -> Context {
     crate::test_utils::init_test_tracing();
     // The full bootstrap: the GNU forms use subr.el (`push`, `when`, `not`).
     let mut main = crate::test_utils::runtime_startup_context();
+    // These tests model a live non-initial frame with a frontend redisplay
+    // callback (like `worker_redisplay_retry_test::fixture`), not GNU's
+    // skipped batch initial frame (`xdisp.c:17375-17378`).
+    if let Some(frame_id) = main.frame_manager().selected_frame().map(|f| f.id)
+        && let Some(frame) = main.frame_manager_mut().get_mut(frame_id)
+    {
+        frame.initial = false;
+    }
     register(&mut main);
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut main)
         .expect("start the Green runtime");
