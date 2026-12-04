@@ -7467,11 +7467,24 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
     let shell = find_bin("sh");
     let mut ev = crate::emacs_core::eval_hook_installers::new_context();
     let buffer_id = ev.edit.buffers.create_buffer("*filter-resume*");
+    // Synchronize via a marker file + stdin read instead of a fixed child
+    // `sleep 0.3`: in GNU `status_notify` (`src/process.c:7897-7930`), if the
+    // child exits and is retired while `filter == t`, GNU skips
+    // `read_process_output` and closes `p->infd`, discarding unread bytes.
+    // Holding the child on `read` guarantees it stays live across the suspended
+    // `accept-process-output` even under heavy CI scheduler preemption.
+    let gate_dir = tempfile::tempdir().expect("filter-resume gate tempdir");
+    let ready_flag = gate_dir.path().join("held-written");
     let pid = ev.processes_mut().create_process(
         "filter-resume".into(),
         Value::make_buffer(buffer_id),
         shell,
-        vec!["-c".into(), "printf held; sleep 0.3; printf later".into()],
+        vec![
+            "-c".into(),
+            "printf held; : > \"$1\"; IFS= read -r _go; printf later".into(),
+            "sh".into(),
+            ready_flag.to_string_lossy().into_owned(),
+        ],
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
     builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::T])
@@ -7480,14 +7493,42 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
         .spawn_child(pid, false)
         .expect("spawn suspended output process");
 
-    std::thread::sleep(Duration::from_millis(50));
+    let ready_deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !ready_flag.exists() {
+        assert!(
+            std::time::Instant::now() < ready_deadline,
+            "child did not write held output and touch ready marker in time"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
     builtin_accept_process_output(
         &mut ev,
         vec![Value::make_process(pid), Value::make_float(0.05)],
     )
     .expect("waiting while output is suspended");
+    assert_eq!(
+        ev.edit
+            .buffers
+            .get(buffer_id)
+            .expect("process buffer")
+            .buffer_string(),
+        "",
+        "filter t must leave held bytes unread while process output is suspended"
+    );
+    assert!(
+        ev.processes()
+            .get(pid)
+            .is_some_and(|process| process.status.is_bare_symbol_named("run")),
+        "gated child must still be running before resuming filter"
+    );
+
     builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::NIL])
         .expect("resume the default process filter");
+    eval_one_in_context(
+        &mut ev,
+        r#"(process-send-string (get-process "filter-resume") "\n")"#,
+    );
 
     while ev
         .processes()
@@ -7509,6 +7550,59 @@ fn process_filter_t_suspends_output_until_filter_is_resumed() {
             .buffer_string(),
         "heldlater\nProcess filter-resume finished\n",
         "GNU leaves bytes unread while filter t suspends process output"
+    );
+}
+
+#[test]
+fn process_filter_t_exited_before_resume_does_not_deliver_unread_output() {
+    crate::test_utils::init_test_tracing();
+    let shell = find_bin("sh");
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = ev.edit.buffers.create_buffer("*filter-exited*");
+    let pid = ev.processes_mut().create_process(
+        "filter-exited".into(),
+        Value::make_buffer(buffer_id),
+        shell,
+        vec!["-c".into(), "printf held; printf later".into()],
+        crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
+    );
+    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::T])
+        .expect("suspend process output");
+    ev.processes_mut()
+        .spawn_child(pid, false)
+        .expect("spawn suspended output process");
+
+    // Let `status_notify` observe child exit while `filter == t` (GNU
+    // `src/process.c:7897-7930` skips `read_process_output` and closes
+    // `p->infd`, so resuming the filter afterwards delivers no held bytes).
+    while ev
+        .processes()
+        .get(pid)
+        .is_some_and(|process| process.status.is_bare_symbol_named("run"))
+    {
+        builtin_accept_process_output(
+            &mut ev,
+            vec![Value::make_process(pid), Value::make_float(0.1)],
+        )
+        .expect("wait for child exit while filter is t");
+    }
+
+    builtin_set_process_filter(&mut ev, vec![Value::make_process(pid), Value::NIL])
+        .expect("resume filter after terminal status_notify");
+    builtin_accept_process_output(
+        &mut ev,
+        vec![Value::make_process(pid), Value::make_float(0.05)],
+    )
+    .expect("post-exit accept-process-output");
+
+    assert_eq!(
+        ev.edit
+            .buffers
+            .get(buffer_id)
+            .expect("process buffer")
+            .buffer_string(),
+        "\nProcess filter-exited finished\n",
+        "GNU closes infd without draining when a filter-t process exits before resume"
     );
 }
 
