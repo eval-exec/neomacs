@@ -128,9 +128,8 @@ pub(crate) use runtime_v2::{
     NativeFrameAnchor, NmjitCallKind, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
     NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
     assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
-    current_itu_invalidation_seq, itu_invalidation_seq, push_deopt_frames_to_context,
-    push_native_roots, resolve_deopt_frames, resolve_deopt_frames_with_float_box,
-    visit_native_root_slots_mut,
+    itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
+    resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };
 
 #[cfg(feature = "jit")]

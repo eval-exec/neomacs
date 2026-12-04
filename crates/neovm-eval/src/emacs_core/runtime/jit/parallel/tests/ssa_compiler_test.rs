@@ -1216,6 +1216,31 @@ fn nmjit_ssa_itu_guard_deopts_at_exact_guard_pc() {
     let frames = unsafe { resolve_deopt_frames(&desc, 0, &deopt2, Value::NIL) }
         .expect("resolve ItuGuard frame");
     assert_eq!(frames[0].operands, vec![Value::fixnum(2)]);
+
+    // Run 3 (R4): ITU_INVALIDATION_SEQ was ALREADY bumped between compile time
+    // and this call! Because `ItuGuard` compares against the compile-time
+    // sequence (not entry sequence), this new call MUST immediately deopt AT
+    // pc == 19 on iteration i == 0 without ever running past the guard!
+    poll_word.store(0, Ordering::Release);
+    let mut deopt3 = NmjitDeoptOut::empty();
+    let mut rt3 = OwnerRuntimeV2::new(
+        std::ptr::from_ref(&poll_word).cast::<u64>(),
+        &world_bases,
+        &registry,
+        &mut deopt3,
+        200,
+    );
+    let out3 = unsafe { registry.run_loop_kernel_outcome(leaf_id, &mut rt3, &[Value::fixnum(10)]) }
+        .expect("run 3 pre-call invalidation");
+    assert_eq!(out3, NmjitRunOutcome::Deopt);
+    assert_eq!(deopt3.reason, DeoptReason::ItuGuardInvalidated as u32);
+    let desc3 = registry
+        .deopt_desc_for_leaf(leaf_id, deopt3.deopt_id)
+        .expect("pre-call ItuGuard DeoptDesc");
+    assert_eq!(desc3.frames[0].bytecode_pc, 19);
+    let frames3 = unsafe { resolve_deopt_frames(&desc3, 0, &deopt3, Value::NIL) }
+        .expect("resolve pre-call ItuGuard frame");
+    assert_eq!(frames3[0].operands, vec![Value::fixnum(0)]);
     ctx.green_teardown();
 }
 
@@ -1239,7 +1264,7 @@ fn nmjit_ssa_main_open_era_auto_compiles_general_loop_and_resumes_mid_body_deopt
 
     // Build 2-arg vector-summing bytecode function:
     // (lambda (vec n) (let ((i 0) (acc 0)) (while (< i n) (setq acc (+ acc (aref vec i))) (setq i (1+ i))) acc))
-    let (fn_val, _fn_bc) = make_bc_fn(
+    let (fn_val, fn_bc) = make_bc_fn(
         2,
         0,
         vec![
@@ -1262,6 +1287,7 @@ fn nmjit_ssa_main_open_era_auto_compiles_general_loop_and_resumes_mid_body_deopt
         vec![Value::fixnum(0)],
         8,
     );
+    let ref_val = Value::make_bytecode(fn_bc.clone());
     ctx.obarray.set_symbol_function("s32-vec-sum", fn_val);
 
     let before_dispatches = ctx
@@ -1281,7 +1307,26 @@ fn nmjit_ssa_main_open_era_auto_compiles_general_loop_and_resumes_mid_body_deopt
                (setq k (1+ k)))
              tot)"#,
     );
-    assert_eq!(warm_res, format!("{}", 1020 * 15));
+    let vm_single = Vm::from_context(&mut ctx)
+        .execute_with_func_value(
+            &fn_bc,
+            vec![
+                Value::vector(vec![
+                    Value::fixnum(1),
+                    Value::fixnum(2),
+                    Value::fixnum(3),
+                    Value::fixnum(4),
+                    Value::fixnum(5),
+                ]),
+                Value::fixnum(5),
+            ],
+            ref_val,
+        )
+        .expect("VM single");
+    assert_eq!(
+        warm_res,
+        format!("{}", 1020 * vm_single.as_fixnum().unwrap())
+    );
 
     let after_dispatches = ctx
         .cached_nmjit_era
@@ -1295,25 +1340,46 @@ fn nmjit_ssa_main_open_era_auto_compiles_general_loop_and_resumes_mid_body_deopt
         "2-arg vector-summing loop must auto-compile via nmjit SSA on Main ({before_dispatches} -> {after_dispatches})"
     );
 
-    // Mid-loop fixnum overflow -> exact GNU bignum promotion via DeoptDesc resume!
-    let bignum_res = eval_printed(
-        &mut ctx,
-        "(s32-vec-sum (vector 10 most-positive-fixnum 5) 3)",
-    );
-    let expected_big =
-        i128::from(neovm_value::tagged::value::TaggedValue::MOST_POSITIVE_FIXNUM) + 15;
-    assert_eq!(bignum_res, expected_big.to_string());
-
-    // Mid-loop float element -> exact float promotion via DeoptDesc resume!
-    let float_res = eval_printed(&mut ctx, "(s32-vec-sum [1 2 3.5 4] 4)");
-    assert_eq!(float_res, "10.5");
-
-    // Out-of-bounds `aref` -> exact GNU `args-out-of-range` signal via DeoptDesc resume!
-    let err_res = eval_printed(
-        &mut ctx,
-        "(condition-case err (s32-vec-sum [1 2] 3) (args-out-of-range (car err)))",
-    );
-    assert_eq!(err_res, "args-out-of-range");
+    // Differential parity against `bytecode::Vm` for normal values, mid-loop
+    // bignum promotion, mid-loop float promotion, AND full error data on OOB
+    // `args-out-of-range` and `wrong-type-argument`!
+    let check_cases = [
+        "(vector 10 most-positive-fixnum 5)",
+        "[1 2 3.5 4]",
+        "[1 2]",
+        "\"not-a-num-elem\"",
+    ];
+    let counts = [3i64, 4, 3, 2];
+    for (vec_src, n) in check_cases.iter().zip(counts) {
+        let arg_vec = ctx.eval_str(vec_src).expect("eval arg_vec");
+        let vm_out = Vm::from_context(&mut ctx).execute_with_func_value(
+            &fn_bc,
+            vec![arg_vec, Value::fixnum(n)],
+            ref_val,
+        );
+        let jit_out = ctx.funcall_general_untraced(fn_val, vec![arg_vec, Value::fixnum(n)]);
+        match (jit_out, vm_out) {
+            (Ok(jv), Ok(vv)) => assert_eq!(
+                print_value(&jv),
+                print_value(&vv),
+                "auto-path value mismatch for {vec_src} n={n}"
+            ),
+            (Err(jf), Err(vf)) => {
+                let js = jf.as_signal().expect("JIT signal");
+                let vs = vf.as_signal().expect("VM signal");
+                assert_eq!(js.symbol_name(), vs.symbol_name());
+                let jdata: Vec<String> = js.data.iter().map(print_value).collect();
+                let vdata: Vec<String> = vs.data.iter().map(print_value).collect();
+                assert_eq!(
+                    jdata, vdata,
+                    "auto-path full error data mismatch for {vec_src} n={n}"
+                );
+            }
+            (other_j, other_v) => panic!(
+                "auto-path outcome mismatch for {vec_src} n={n}: jit={other_j:?} vm={other_v:?}"
+            ),
+        }
+    }
     ctx.green_teardown();
 }
 
@@ -1487,5 +1553,1069 @@ fn nmjit_ssa_cons_list_div_rem_and_zero_div_resumes_arith_error() {
                (arith-error (car err))))"#,
     );
     assert_eq!(arith_err, "arith-error");
+    ctx.green_teardown();
+}
+
+/// R1: Frameless `Opcode::TypeTest(SYMBOL)` and `Opcode::Eq` deopting on
+/// `SymbolWithPos` MUST emit non-resumable `DeoptReason::Fallback` (`deopt_id = 0`)
+/// (NEVER resuming mid-body with an empty operand stack!), frameless
+/// `CheckType`/`Poll`/`ItuGuard` are rejected at compile time, AND end-to-end
+/// `symbols-with-pos-enabled` (`nil` and `t`) matches `bytecode::Vm`.
+#[test]
+fn nmjit_ssa_r1_frameless_deopt_fallback_and_symbols_with_pos_end_to_end() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    // (a) Frameless `CheckType` must be rejected by `validate_ssa_func`.
+    let mut bad_func = Func::new(
+        Box::new([]),
+        ParamShape {
+            required: 1,
+            optional: 0,
+            has_rest: false,
+        },
+        0,
+    );
+    bad_func.blocks.push(BlockData::new(0));
+    bad_func.entry = Block(0);
+    let i0 = Inst(0);
+    let v0 = IrValue(0);
+    bad_func.values.push(ValueData {
+        ty: TypeSet::TOP,
+        rep: Rep::Tagged,
+        def: ValueDef::Inst(i0),
+    });
+    bad_func.insts.push(InstData {
+        op: Opcode::Arg(0),
+        args: vec![],
+        result: Some(v0),
+        eff: Effects::PURE,
+        mem: AliasClass::None,
+        frame: None,
+        pc: 0,
+    });
+    let i1 = Inst(1);
+    let v1 = IrValue(1);
+    bad_func.values.push(ValueData {
+        ty: TypeSet::FIXNUM,
+        rep: Rep::TaggedFix,
+        def: ValueDef::Inst(i1),
+    });
+    bad_func.insts.push(InstData {
+        op: Opcode::CheckType(TypeSet::FIXNUM),
+        args: vec![v0],
+        result: Some(v1),
+        eff: Effects::MAY_DEOPT,
+        mem: AliasClass::None,
+        frame: None, // frameless guard!
+        pc: 1,
+    });
+    bad_func.blocks[0].insts = vec![i0, i1];
+    bad_func.blocks[0].term = Term::Return(v1);
+    assert!(
+        compile_opt_ssa(&bad_func, SsaCompileOptions::for_source_constants(0)).is_err(),
+        "frameless CheckType must fail closed in compile_opt_ssa"
+    );
+
+    // (b) Frameless PURE `Opcode::Eq` receiving `SymbolWithPos` emits
+    // `DeoptReason::Fallback` with `deopt_id == 0` (non-resumable).
+    let mut eq_func = Func::new(
+        Box::new([]),
+        ParamShape {
+            required: 2,
+            optional: 0,
+            has_rest: false,
+        },
+        0,
+    );
+    eq_func.blocks.push(BlockData::new(0));
+    eq_func.entry = Block(0);
+    let mut add_eq = |op: Opcode, args: Vec<IrValue>, ty: TypeSet, rep: Rep, pc: u32| -> IrValue {
+        let id = Inst(eq_func.insts.len() as u32);
+        let v = IrValue(eq_func.values.len() as u32);
+        eq_func.values.push(ValueData {
+            ty,
+            rep,
+            def: ValueDef::Inst(id),
+        });
+        eq_func.insts.push(InstData {
+            op,
+            args,
+            result: Some(v),
+            eff: Effects::PURE,
+            mem: AliasClass::None,
+            frame: None,
+            pc,
+        });
+        eq_func.blocks[0].insts.push(id);
+        v
+    };
+    let a = add_eq(Opcode::Arg(0), vec![], TypeSet::TOP, Rep::Tagged, 0);
+    let b = add_eq(Opcode::Arg(1), vec![], TypeSet::TOP, Rep::Tagged, 1);
+    let cmp = add_eq(Opcode::Eq, vec![a, b], TypeSet::BOOLEAN, Rep::Bool, 2);
+    let ret = add_eq(
+        Opcode::BoolToLisp,
+        vec![cmp],
+        TypeSet::BOOLEAN,
+        Rep::Tagged,
+        3,
+    );
+    eq_func.blocks[0].term = Term::Return(ret);
+
+    let eq_leaf = registry
+        .compile_ssa_func(&eq_func, SsaCompileOptions::for_source_constants(0))
+        .expect("compile frameless Eq");
+    let poll_word = AtomicU64::new(0);
+    let func_epoch = AtomicU64::new(1);
+    let wb = WorldBases::new(
+        std::ptr::from_ref(&func_epoch).cast::<u64>(),
+        itu_invalidation_seq(),
+    );
+    let sym = Value::symbol("s32-swp-sym");
+    let swp = ctx
+        .eval_str("(position-symbol 's32-swp-sym 7)")
+        .expect("position-symbol");
+    let mut deopt_out = NmjitDeoptOut::empty();
+    let mut rt = OwnerRuntimeV2::new(
+        std::ptr::from_ref(&poll_word).cast::<u64>(),
+        &wb,
+        &registry,
+        &mut deopt_out,
+        200,
+    );
+    let out = unsafe { registry.run_loop_kernel_outcome(eq_leaf, &mut rt, &[swp, sym]) }
+        .expect("run frameless Eq");
+    assert_eq!(out, NmjitRunOutcome::Deopt);
+    assert_eq!(
+        deopt_out.reason,
+        DeoptReason::Fallback as u32,
+        "frameless SymbolWithPos deopt MUST emit Fallback"
+    );
+    assert_eq!(
+        deopt_out.deopt_id, 0,
+        "frameless Fallback deopt MUST carry deopt_id == 0 (never resumable)"
+    );
+
+    // (c) End-to-end auto-compiled loop on Main with `symbols-with-pos-enabled`
+    // toggled `nil` vs `t`: matches `bytecode::Vm` exactly!
+    let (fn_val, fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0), // 0: acc = 0
+            Op::Constant(0), // 1: i = 0
+            // header @ 2: [x, target, acc, i]
+            Op::StackRef(0),   // 2: i
+            Op::Constant(1),   // 3: 2
+            Op::Lss,           // 4
+            Op::GotoIfNil(15), // 5 -> return acc
+            Op::StackRef(3),   // 6: x
+            Op::StackRef(3),   // 7: target
+            Op::Eq,            // 8
+            Op::GotoIfNil(13), // 9
+            Op::StackRef(1),   // 10: acc
+            Op::Add1,          // 11
+            Op::StackSet(2),   // 12: acc++
+            Op::Add1,          // 13: i++
+            Op::Goto(2),       // 14
+            Op::Pop,           // 15: pop i
+            Op::Return,        // 16: return acc
+        ],
+        vec![Value::fixnum(0), Value::fixnum(2)],
+        8,
+    );
+    let ref_val = Value::make_bytecode(fn_bc.clone());
+    ctx.obarray.set_symbol_function("s32-swp-loop", fn_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-swp-loop 's32-swp-sym 's32-swp-sym) (setq k (1+ k))))",
+    );
+    for enabled in ["nil", "t"] {
+        let _ = eval_printed(
+            &mut ctx,
+            &format!("(setq symbols-with-pos-enabled {enabled})"),
+        );
+        let vm_res = Vm::from_context(&mut ctx)
+            .execute_with_func_value(&fn_bc, vec![swp, sym], ref_val)
+            .expect("VM swp");
+        let jit_res = ctx
+            .funcall_general_untraced(fn_val, vec![swp, sym])
+            .expect("JIT swp");
+        assert_eq!(
+            print_value(&jit_res),
+            print_value(&vm_res),
+            "symbols-with-pos-enabled={enabled} mismatch"
+        );
+    }
+    ctx.green_teardown();
+}
+
+/// R2: `RawF64` deopt identity preservation:
+///  (a) One computed `RawF64` SSA value occupying TWO stack slots (`y` and `z`)
+///      boxes ONCE -> `eq(y, z) == true` (same `Value::bits()`).
+///  (b) A `RawF64` loaded via `LoadF64` from an `aref`'d vector element spills
+///      the ORIGINAL `FloatObj` word -> `eq(elem, (aref v 0)) == true`!
+#[test]
+fn nmjit_ssa_r2_raw_f64_deopt_preserves_eq_identity_and_original_float() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    // Build IR:
+    //   func(vec):
+    //     v0 = Arg(0)                  ; [1.5]
+    //     v_zero = Const(0)            ; 0
+    //     v_elem = Opaque(Aref) v0, v_zero
+    //     v_elem_f = CheckType(FLOAT) v_elem
+    //     v_r0 = LoadF64 v_elem_f      ; original float from vector
+    //     v_y = F64Add v_r0, v_r0      ; computed RawF64 (3.0)
+    //     Deopt(frame: stack=[v_y, v_y, v_r0])
+    let mut func = Func::new(
+        vec![ValueBits::from_value(Value::fixnum(0))].into_boxed_slice(),
+        ParamShape {
+            required: 1,
+            optional: 0,
+            has_rest: false,
+        },
+        0,
+    );
+    func.blocks.push(BlockData::new(0));
+    func.entry = Block(0);
+    let f0 = func.intern_frame(FrameState {
+        pc: 0,
+        stack: Box::new([]),
+        handlers: 0,
+        binds: 0,
+        parent: None,
+        site: None,
+    });
+    let add = |func: &mut Func,
+               op: Opcode,
+               args: Vec<IrValue>,
+               ty: TypeSet,
+               rep: Rep,
+               eff: Effects,
+               frame: Option<FrameId>,
+               pc: u32|
+     -> IrValue {
+        let id = Inst(func.insts.len() as u32);
+        let v = IrValue(func.values.len() as u32);
+        func.values.push(ValueData {
+            ty,
+            rep,
+            def: ValueDef::Inst(id),
+        });
+        func.insts.push(InstData {
+            op,
+            args,
+            result: Some(v),
+            eff,
+            mem: AliasClass::None,
+            frame,
+            pc,
+        });
+        func.blocks[0].insts.push(id);
+        v
+    };
+    let v_vec = add(
+        &mut func,
+        Opcode::Arg(0),
+        vec![],
+        TypeSet::TOP,
+        Rep::Tagged,
+        Effects::PURE,
+        None,
+        0,
+    );
+    let v_zero = add(
+        &mut func,
+        Opcode::Const(0),
+        vec![],
+        TypeSet::FIXNUM,
+        Rep::TaggedFix,
+        Effects::PURE,
+        None,
+        1,
+    );
+    let v_elem = add(
+        &mut func,
+        Opcode::Opaque(Op::Aref),
+        vec![v_vec, v_zero],
+        TypeSet::TOP,
+        Rep::Tagged,
+        Effects::MAY_SIGNAL,
+        Some(f0),
+        2,
+    );
+    let v_elem_f = add(
+        &mut func,
+        Opcode::CheckType(TypeSet::FLOAT),
+        vec![v_elem],
+        TypeSet::FLOAT,
+        Rep::Tagged,
+        Effects::MAY_DEOPT,
+        Some(f0),
+        3,
+    );
+    let v_r0 = add(
+        &mut func,
+        Opcode::LoadF64,
+        vec![v_elem_f],
+        TypeSet::FLOAT,
+        Rep::RawF64,
+        Effects::PURE,
+        None,
+        4,
+    );
+    let v_y = add(
+        &mut func,
+        Opcode::F64Add,
+        vec![v_r0, v_r0],
+        TypeSet::FLOAT,
+        Rep::RawF64,
+        Effects::PURE,
+        None,
+        5,
+    );
+    let f_deopt = func.intern_frame(FrameState {
+        pc: 6,
+        // `v_y` appears in BOTH slot 0 and slot 1; `v_r0` is loaded from `v_elem`!
+        stack: Box::new([v_y, v_y, v_r0]),
+        handlers: 0,
+        binds: 0,
+        parent: None,
+        site: None,
+    });
+    func.blocks[0].term = Term::Deopt(f_deopt);
+
+    let leaf_id = registry
+        .compile_ssa_func(&func, SsaCompileOptions::for_source_constants(0))
+        .expect("compile R2 eq-identity func");
+
+    let orig_float = Value::make_float(1.5);
+    let vec_val = Value::vector(vec![orig_float]);
+    let poll_word = AtomicU64::new(0);
+    let func_epoch = AtomicU64::new(1);
+    let wb = WorldBases::new(
+        std::ptr::from_ref(&func_epoch).cast::<u64>(),
+        itu_invalidation_seq(),
+    );
+    let mut deopt_out = NmjitDeoptOut::empty();
+    let mut rt = OwnerRuntimeV2::new(
+        std::ptr::from_ref(&poll_word).cast::<u64>(),
+        &wb,
+        &registry,
+        &mut deopt_out,
+        200,
+    );
+    let out = unsafe { registry.run_loop_kernel_outcome(leaf_id, &mut rt, &[vec_val]) }
+        .expect("run R2 deopt");
+    assert_eq!(out, NmjitRunOutcome::Deopt);
+    let desc = registry
+        .deopt_desc_for_leaf(leaf_id, deopt_out.deopt_id)
+        .expect("R2 DeoptDesc");
+    assert!(desc.resumable);
+    let mut box_calls = 0usize;
+    let frames = unsafe {
+        resolve_deopt_frames_with_float_box(&desc, 0, &deopt_out, Value::NIL, |f| {
+            box_calls += 1;
+            Ok(Value::make_float(f))
+        })
+    }
+    .expect("resolve R2 frames");
+    assert_eq!(
+        box_calls, 1,
+        "must box shared RawF64 `v_y` ONCE and never re-box `v_r0`"
+    );
+    let y0 = frames[0].operands[0];
+    let y1 = frames[0].operands[1];
+    let elem = frames[0].operands[2];
+    assert_eq!(y0.xfloat(), 3.0);
+    assert_eq!(
+        y0.bits(),
+        y1.bits(),
+        "shared RawF64 in two stack slots MUST materialize identical `eq` FloatObj"
+    );
+    assert_eq!(
+        elem.bits(),
+        orig_float.bits(),
+        "LoadF64 of vector element MUST preserve exact original `eq` FloatObj"
+    );
+    ctx.green_teardown();
+}
+
+/// R3: Nested loops with 2 distinct `Opcode::Poll` instructions produce 2
+/// distinct `SafepointEntry` records, each carrying its OWN exact `DeoptDesc`
+/// (`bytecode_pc` and operand count).
+#[test]
+fn nmjit_ssa_r3_two_polls_bind_distinct_per_safepoint_deopt_descs() {
+    let mut ctx = green_context();
+    // Nested loop bytecode:
+    // (lambda (n m)
+    //   (let ((i 0) (acc 0))
+    //     (while (< i n)
+    //       (let ((j 0))
+    //         (while (< j m)
+    //           (setq acc (+ acc 1))
+    //           (setq j (1+ j))))
+    //       (setq i (1+ i)))
+    //     acc))
+    let (_val, bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0), // 0: i = 0
+            Op::Constant(0), // 1: acc = 0
+            // outer header @ 2: [n, m, i, acc]
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(4),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(21), // 5 -> return acc
+            Op::Constant(0),   // 6: j = 0
+            // inner header @ 7: [n, m, i, acc, j]
+            Op::StackRef(0),   // 7: j
+            Op::StackRef(4),   // 8: m
+            Op::Lss,           // 9
+            Op::GotoIfNil(16), // 10 -> exit inner
+            Op::StackRef(1),   // 11: acc
+            Op::Add1,          // 12
+            Op::StackSet(2),   // 13: acc++
+            Op::Add1,          // 14: j++
+            Op::Goto(7),       // 15: inner backedge Poll (pc 7, 5 slots)
+            Op::Pop,           // 16: pop j -> [n, m, i, acc]
+            Op::StackRef(1),   // 17: i
+            Op::Add1,          // 18
+            Op::StackSet(2),   // 19: i++
+            Op::Goto(2),       // 20: outer backedge Poll (pc 2, 4 slots)
+            Op::Return,        // 21: return acc
+        ],
+        vec![Value::fixnum(0)],
+        10,
+    );
+    let compiled = compile_bytecode_ssa(&bc, &[]).expect("compile 2-poll nested loop");
+    let sp = compiled.safepoints();
+    assert_eq!(
+        sp.len(),
+        2,
+        "nested 2-loop function must emit exactly 2 safepoint entries"
+    );
+    let mut pcs_and_lens: Vec<(usize, usize)> = sp
+        .iter()
+        .map(|entry| {
+            let desc = entry
+                .deopt
+                .as_ref()
+                .expect("each safepoint must carry its own DeoptDesc");
+            assert!(desc.resumable);
+            (desc.frames[0].bytecode_pc, desc.frames[0].operands.len())
+        })
+        .collect();
+    pcs_and_lens.sort_unstable();
+    assert_eq!(
+        pcs_and_lens,
+        vec![(2, 4), (7, 5)],
+        "the 2 safepoints must carry their own distinct pc/operand counts: outer=(pc=2, 4), inner=(pc=7, 5)"
+    );
+    ctx.green_teardown();
+}
+
+/// R5: Forced GC inside `on_poll` on Main followed by pc-0 Fallback rerun
+/// preserves live post-GC `args` (copied back from traced `Context::bc_buf`).
+#[test]
+fn nmjit_ssa_r5_gc_during_poll_then_pc0_fallback_preserves_live_args() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // (lambda (xs n)
+    //   (let ((i 0))
+    //     (while (< i n) (setq i (1+ i)))
+    //     (car xs)))
+    // Warm natively, then invoke with `xs` = freshly consed pair and a forced
+    // GC on poll + non-fixnum `n` after poll or `throw-on-input` fallback.
+    let (fn_val, fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0), // 0: i = 0
+            // header @ 1: [xs, n, i]
+            Op::StackRef(0),  // 1: i
+            Op::StackRef(2),  // 2: n
+            Op::Lss,          // 3
+            Op::GotoIfNil(7), // 4
+            Op::Add1,         // 5
+            Op::Goto(1),      // 6
+            Op::Pop,          // 7: pop i
+            Op::Pop,          // 8: pop n
+            Op::Car,          // 9: (car xs)
+            Op::Return,       // 10
+        ],
+        vec![Value::fixnum(0)],
+        6,
+    );
+    let ref_val = Value::make_bytecode(fn_bc.clone());
+    ctx.obarray.set_symbol_function("s32-r5-gc", fn_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-r5-gc '(77 . 88) 5) (setq k (1+ k))))",
+    );
+
+    // Spawn a parallel thread that calls `(garbage-collect)` while Main is
+    // inside `s32-r5-gc`'s native loop (`on_poll` -> `green_yield` -> GC runs
+    // while `func_value` and `args` are rooted in `bc_buf` and native frame
+    // roots are pinned via `MainNativeAnchorRootGuard`), then check that the
+    // freshly allocated cons argument (with NO other Lisp binding) survives
+    // and returns `"post-gc-surviving-arg"`!
+    let polls_before = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era stats")
+        .nmjit_poll_hits;
+    let mid_poll_res = eval_printed(
+        &mut ctx,
+        r#"(let* ((th (neomacs-make-parallel-thread
+                        (lambda ()
+                          (let ((k 0))
+                            (while (< k 400)
+                              (cons k k)
+                              (setq k (1+ k))))
+                          (garbage-collect)
+                          'gc-done)
+                        "s32-r5-gc-peer"))
+                  (r (s32-r5-gc (cons (concat "post-gc-" "surviving-arg") 123) 200000)))
+             (list (thread-join th) r))"#,
+    );
+    assert_eq!(mid_poll_res, "(gc-done \"post-gc-surviving-arg\")");
+    let polls_after = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era stats")
+        .nmjit_poll_hits;
+    assert!(
+        polls_after > polls_before,
+        "Main native loop must have fired on_poll during peer GC ({polls_before} -> {polls_after})"
+    );
+
+    // Also test arity-mismatch pc-0 Fallback (non-resumable) with heap arg:
+    let live_cons = Value::cons(Value::string("post-gc-surviving-arg"), Value::fixnum(123));
+    let err_jit = ctx.funcall_general_untraced(fn_val, vec![live_cons]);
+    let err_vm =
+        Vm::from_context(&mut ctx).execute_with_func_value(&fn_bc, vec![live_cons], ref_val);
+    let js = err_jit.unwrap_err();
+    let vs = err_vm.unwrap_err();
+    let jsig = js.as_signal().expect("JIT arity signal");
+    let vsig = vs.as_signal().expect("VM arity signal");
+    assert_eq!(jsig.symbol_name(), vsig.symbol_name());
+    assert_eq!(print_value(&jsig.data[1]), print_value(&vsig.data[1]));
+    ctx.green_teardown();
+}
+
+/// R6: Chronic deopt cap retires and negatively caches a compiled SSA loop
+/// after `NMJIT_MAX_DEOPTS` non-interrupt deopts so subsequent calls stop
+/// paying native+rerun overhead.
+#[test]
+fn nmjit_ssa_r6_deopt_cap_retires_and_negatively_caches_chronic_deopter() {
+    use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let (fn_val, _fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::Constant(0),   // 1: acc = 0
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(3),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(14), // 5
+            Op::StackRef(3),   // 6: vec
+            Op::StackRef(2),   // 7: i
+            Op::Aref,          // 8
+            Op::Add,           // 9
+            Op::StackRef(1),   // 10: i
+            Op::Add1,          // 11
+            Op::StackSet(2),   // 12
+            Op::Goto(2),       // 13
+            Op::Return,        // 14
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-r6-deopt", fn_val);
+
+    // Warm on fixnums so it compiles via SSA.
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((v [1 2 3]) (k 0)) (while (< k 1020) (s32-r6-deopt v 3) (setq k (1+ k))))",
+    );
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let bc = fn_val.get_bytecode_data().expect("bc");
+    let epoch = registry.dispatch_epoch();
+    assert!(
+        matches!(
+            bc.runtime()
+                .as_deref()
+                .unwrap()
+                .probe_nmjit_loop_slot(epoch),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "must be compiled before chronic deopts"
+    );
+
+    // Trigger 20 float deopts (> NMJIT_MAX_DEOPTS = 16).
+    for _ in 0..20 {
+        let r = eval_printed(&mut ctx, "(s32-r6-deopt [1.5 2.5] 2)");
+        assert_eq!(r, "4.0");
+    }
+
+    let epoch_after = registry.dispatch_epoch();
+    assert!(
+        matches!(
+            bc.runtime()
+                .as_deref()
+                .unwrap()
+                .probe_nmjit_loop_slot(epoch_after),
+            NmjitLoopSlotProbe::Ineligible
+        ),
+        "chronic deopter MUST be retired and negatively cached after NMJIT_MAX_DEOPTS"
+    );
+    ctx.green_teardown();
+}
+
+/// R7 + extra parity & rejection rows:
+///  - `charge_bytecode_frame` signals GNU `"Bytecode stack overflow"` on native entry;
+///  - `note_patched_prefix` widening invalidates the cached `nmjit` loop slot;
+///  - Mixed int/float + NaN comparisons and `MOST-NEGATIVE-FIXNUM / -1` match `bytecode::Vm`;
+///  - Auto-path rejection of active handler, dynamic `varbind`, `&rest`, and `>64`-word frames;
+///  - Parallel owner thread compiles outside `RunAccess` (`Mode::NativeStopped`) and executes
+///    an auto-compiled general SSA loop natively!
+#[test]
+fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // (a) `charge_bytecode_frame` on native entry + `note_patched_prefix` eviction:
+    let (fn_val, fn_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::Constant(0),   // 1: acc = 0
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(3),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(14), // 5
+            Op::StackRef(3),   // 6: vec
+            Op::StackRef(2),   // 7: i
+            Op::Aref,          // 8
+            Op::Add,           // 9
+            Op::StackRef(1),   // 10: i
+            Op::Add1,          // 11
+            Op::StackSet(2),   // 12
+            Op::Goto(2),       // 13
+            Op::Return,        // 14
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-r7-fn", fn_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((v [1 2 3]) (k 0)) (while (< k 1020) (s32-r7-fn v 3) (setq k (1+ k))))",
+    );
+
+    // Exhaust bytecode stack budget -> native entry MUST signal `"Bytecode stack overflow"`.
+    let saved_pos = ctx.bytecode_stack_position;
+    ctx.bytecode_stack_position = usize::MAX - 8;
+    let ovf = ctx.funcall_general_untraced(
+        fn_val,
+        vec![Value::vector(vec![Value::fixnum(1)]), Value::fixnum(1)],
+    );
+    ctx.bytecode_stack_position = saved_pos;
+    match ovf {
+        Err(flow) => {
+            let sig = flow.as_signal().expect("Bytecode stack overflow signal");
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(sig.data.len(), 1);
+            assert_eq!(print_value(&sig.data[0]), "\"Bytecode stack overflow\"");
+        }
+        other => panic!("expected Bytecode stack overflow, got {other:?}"),
+    }
+
+    // `note_patched_prefix` widening invalidates the cached `nmjit` loop slot immediately!
+    let bc = fn_val.get_bytecode_data().expect("bc");
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let ep_before = registry.dispatch_epoch();
+    assert!(matches!(
+        bc.runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep_before),
+        NmjitLoopSlotProbe::Compiled(_)
+    ));
+    let _ = bc.jit_runtime().note_patched_prefix(1);
+    assert!(
+        !matches!(
+            bc.runtime()
+                .as_deref()
+                .unwrap()
+                .probe_nmjit_loop_slot(ep_before),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "note_patched_prefix widening MUST invalidate cached nmjit loop slot"
+    );
+
+    // (b) Mixed int/float + NaN comparisons & MOST-NEGATIVE-FIXNUM / -1 parity:
+    let (div_val, div_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0), // 0: i = 0
+            // loop @ 1: [a, b, i]
+            Op::StackRef(0),  // 1: i
+            Op::Constant(1),  // 2: 1
+            Op::Lss,          // 3
+            Op::GotoIfNil(7), // 4
+            Op::Add1,         // 5
+            Op::Goto(1),      // 6
+            Op::Pop,          // 7: pop i -> [a, b]
+            Op::Div,          // 8: (/ a b)
+            Op::Return,       // 9
+        ],
+        vec![Value::fixnum(0), Value::fixnum(1)],
+        6,
+    );
+    let div_ref = Value::make_bytecode(div_bc.clone());
+    ctx.obarray.set_symbol_function("s32-div-edge", div_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-div-edge 10 2) (setq k (1+ k))))",
+    );
+    let mnf = Value::fixnum(neovm_value::tagged::value::TaggedValue::MOST_NEGATIVE_FIXNUM);
+    let mnf_jit = ctx
+        .funcall_general_untraced(div_val, vec![mnf, Value::fixnum(-1)])
+        .expect("JIT MNF / -1");
+    let mnf_vm = Vm::from_context(&mut ctx)
+        .execute_with_func_value(&div_bc, vec![mnf, Value::fixnum(-1)], div_ref)
+        .expect("VM MNF / -1");
+    assert_eq!(print_value(&mnf_jit), print_value(&mnf_vm));
+
+    let (cmp_val, cmp_bc) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),  // 0: i = 0
+            Op::StackRef(0),  // 1: i
+            Op::Constant(1),  // 2: 1
+            Op::Lss,          // 3
+            Op::GotoIfNil(7), // 4
+            Op::Add1,         // 5
+            Op::Goto(1),      // 6
+            Op::Pop,          // 7: pop i -> [a, b]
+            Op::Lss,          // 8: (< a b)
+            Op::Return,       // 9
+        ],
+        vec![Value::fixnum(0), Value::fixnum(1)],
+        6,
+    );
+    let cmp_ref = Value::make_bytecode(cmp_bc.clone());
+    ctx.obarray.set_symbol_function("s32-cmp-edge", cmp_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-cmp-edge 1 2) (setq k (1+ k))))",
+    );
+    let nan = Value::make_float(f64::NAN);
+    for (a, b) in [
+        (Value::fixnum(3), Value::make_float(3.5)),
+        (Value::make_float(3.5), Value::fixnum(3)),
+        (nan, Value::fixnum(0)),
+        (Value::fixnum(0), nan),
+        (nan, nan),
+    ] {
+        let j = ctx
+            .funcall_general_untraced(cmp_val, vec![a, b])
+            .expect("JIT mixed cmp");
+        let v = Vm::from_context(&mut ctx)
+            .execute_with_func_value(&cmp_bc, vec![a, b], cmp_ref)
+            .expect("VM mixed cmp");
+        assert_eq!(print_value(&j), print_value(&v));
+    }
+
+    // (c) Auto-path rejection rows: `&rest`, dynamic `varbind`, `condition-case`
+    // handler, and `>64`-word stack depth all reject cleanly to negative cache
+    // and execute identically via `bytecode::Vm`!
+    // (1) &rest parameter loop
+    let mut rest_bc = ByteCodeFunction::new(LambdaParams {
+        required: vec![intern("s32-r-n")],
+        optional: vec![],
+        rest: Some(intern("s32-r-rest")),
+    });
+    rest_bc.set_lexical(true);
+    rest_bc.set_arglist(Value::fixnum((1 | (1 << 7) | (1 << 8)) as i64));
+    rest_bc.set_ops(vec![
+        Op::Constant(0),
+        Op::StackRef(0),
+        Op::StackRef(3),
+        Op::Lss,
+        Op::GotoIfNil(7),
+        Op::Add1,
+        Op::Goto(1),
+        Op::Return,
+    ]);
+    rest_bc.set_constants(vec![Value::fixnum(0)].into());
+    rest_bc.set_max_stack(StackDepth::for_test(6));
+    rest_bc.seal_hand_assembled_ops_for_test();
+    let rest_val = Value::make_bytecode(rest_bc);
+    ctx.obarray.set_symbol_function("s32-rej-rest", rest_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-rej-rest 2) (setq k (1+ k))))",
+    );
+    let ep = registry.dispatch_epoch();
+    assert!(matches!(
+        rest_val
+            .get_bytecode_data()
+            .unwrap()
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+
+    // (2) Dynamic varbind inside loop
+    let (bind_val, _bind_bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0), // 0: 0
+            Op::VarBind(1),  // 1: bind s32-dyn
+            Op::Constant(0), // 2: i = 0
+            Op::StackRef(0), // 3: i
+            Op::StackRef(2), // 4: n
+            Op::Lss,         // 5
+            Op::GotoIfNil(9),
+            Op::Add1,
+            Op::Goto(3),
+            Op::Unbind(1),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::symbol("s32-dyn")],
+        6,
+    );
+    ctx.obarray.set_symbol_function("s32-rej-bind", bind_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-rej-bind 2) (setq k (1+ k))))",
+    );
+    assert!(matches!(
+        bind_val
+            .get_bytecode_data()
+            .unwrap()
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+
+    // (3) Active condition-case handler inside loop
+    let (hnd_val, _hnd_bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(1), // 0: '(error)
+            Op::PushConditionCase(10),
+            Op::Constant(0), // 2: i = 0
+            Op::StackRef(0), // 3: i
+            Op::StackRef(2), // 4: n
+            Op::Lss,         // 5
+            Op::GotoIfNil(9),
+            Op::Add1,
+            Op::Goto(3),
+            Op::PopHandler,
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::list(vec![Value::symbol("error")])],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32-rej-hnd", hnd_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-rej-hnd 2) (setq k (1+ k))))",
+    );
+    assert!(matches!(
+        hnd_val
+            .get_bytecode_data()
+            .unwrap()
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+
+    // (4) >64-word frame stack depth at a loop backedge
+    let mut big_ops = Vec::new();
+    for _ in 0..66 {
+        big_ops.push(Op::Constant(0));
+    }
+    let hdr = big_ops.len() as u32;
+    big_ops.push(Op::StackRef(0));
+    big_ops.push(Op::StackRef(67));
+    big_ops.push(Op::Lss);
+    let exit_pc = (big_ops.len() + 3) as u32;
+    big_ops.push(Op::GotoIfNil(exit_pc));
+    big_ops.push(Op::Add1);
+    big_ops.push(Op::Goto(hdr));
+    big_ops.push(Op::Return);
+    let (big_val, _big_bc) = make_bc_fn(1, 0, big_ops, vec![Value::fixnum(0)], 72);
+    ctx.obarray.set_symbol_function("s32-rej-big", big_val);
+    let _ = eval_printed(
+        &mut ctx,
+        "(let ((k 0)) (while (< k 1020) (s32-rej-big 2) (setq k (1+ k))))",
+    );
+    assert!(matches!(
+        big_val
+            .get_bytecode_data()
+            .unwrap()
+            .runtime()
+            .as_deref()
+            .unwrap()
+            .probe_nmjit_loop_slot(ep),
+        NmjitLoopSlotProbe::Ineligible
+    ));
+
+    // (d) Parallel owner threads executing an auto-compiled general SSA loop
+    // (ineligible for Slice 3.1's narrow 2-pattern matcher, 100% admitted by
+    // `admits_owner_local`, compiled outside `RunAccess` in `Mode::NativeStopped`
+    // with concurrent compile deduplication across 2 parallel owners!):
+    // (lambda (a b n)
+    //   (let ((i 0) (acc 0))
+    //     (while (< i n)
+    //       (setq acc (+ acc (if (< i a) (* i b) (- i b))))
+    //       (setq i (1+ i)))
+    //     acc))
+    let (own_val, own_bc) = make_bc_fn(
+        3,
+        0,
+        vec![
+            Op::Constant(0), // 0: i = 0
+            Op::Constant(0), // 1: acc = 0
+            // header @ 2: [a, b, n, i, acc]
+            Op::StackRef(1),   // 2: i
+            Op::StackRef(3),   // 3: n
+            Op::Lss,           // 4
+            Op::GotoIfNil(22), // 5 -> return acc
+            Op::StackRef(1),   // 6: i
+            Op::StackRef(5),   // 7: a
+            Op::Lss,           // 8: (< i a)
+            Op::GotoIfNil(14), // 9
+            Op::StackRef(1),   // 10: i
+            Op::StackRef(4),   // 11: b
+            Op::Mul,           // 12: (* i b)
+            Op::Goto(17),      // 13
+            Op::StackRef(1),   // 14: i
+            Op::StackRef(4),   // 15: b
+            Op::Sub,           // 16: (- i b)
+            Op::Add,           // 17: acc + branch_val
+            Op::StackRef(1),   // 18: i
+            Op::Add1,          // 19: (1+ i)
+            Op::StackSet(2),   // 20: i = 1+ i
+            Op::Goto(2),       // 21
+            Op::Return,        // 22: return acc
+        ],
+        vec![Value::fixnum(0)],
+        10,
+    );
+    let own_ref = Value::make_bytecode(own_bc.clone());
+    ctx.obarray.set_symbol_function("s32-owner-ssa", own_val);
+    let (thread_fn_val, _thread_fn_bc) = make_bc_fn(
+        0,
+        0,
+        vec![
+            Op::Constant(0), // 0: k = 0
+            Op::Constant(0), // 1: tot = 0
+            // header @ 2: [k, tot]
+            Op::StackRef(1),   // 2: k
+            Op::Constant(1),   // 3: 1030
+            Op::Lss,           // 4
+            Op::GotoIfNil(16), // 5 -> return tot
+            Op::Constant(2),   // 6: 's32-owner-ssa
+            Op::Constant(3),   // 7: a = 4
+            Op::Constant(4),   // 8: b = 3
+            Op::Constant(5),   // 9: n = 10
+            Op::Call(3),       // 10: (s32-owner-ssa 4 3 10)
+            Op::Add,           // 11: tot + res
+            Op::StackRef(1),   // 12: k
+            Op::Add1,          // 13: k + 1
+            Op::StackSet(2),   // 14: k = k + 1
+            Op::Goto(2),       // 15
+            Op::Return,        // 16: return tot
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(1030),
+            Value::symbol("s32-owner-ssa"),
+            Value::fixnum(4),
+            Value::fixnum(3),
+            Value::fixnum(10),
+        ],
+        10,
+    );
+    ctx.obarray
+        .set_symbol_function("s32-owner-driver", thread_fn_val);
+    // One cold call on Main populates `iterative_admission` (heat == 1, NOT
+    // compiled yet!) so `VmExec` admits `s32-owner-ssa` owner-locally and the
+    // two parallel owner threads cross `hot_threshold` and compile via SSA
+    // outside `RunAccess` (`Mode::NativeStopped`).
+    let _ = eval_printed(&mut ctx, "(s32-owner-ssa 4 3 10)");
+    let before_owner_dispatches = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era turn stats")
+        .nmjit_dispatches;
+    let owner_res = eval_printed(
+        &mut ctx,
+        r#"(let* ((drv (symbol-function 's32-owner-driver))
+                  (t1 (neomacs-make-parallel-thread drv "s32-own-1"))
+                  (t2 (neomacs-make-parallel-thread drv "s32-own-2"))
+                  (r1 (thread-join t1))
+                  (r2 (thread-join t2)))
+             (list (neomacs-thread-parallel-p t1) (neomacs-thread-parallel-p t2) r1 r2))"#,
+    );
+    let vm_one = Vm::from_context(&mut ctx)
+        .execute_with_func_value(
+            &own_bc,
+            vec![Value::fixnum(4), Value::fixnum(3), Value::fixnum(10)],
+            own_ref,
+        )
+        .expect("VM owner ref");
+    let expected_tot = 1030 * vm_one.as_fixnum().unwrap();
+    assert_eq!(owner_res, format!("(t t {expected_tot} {expected_tot})"));
+    let after_owner_dispatches = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era turn stats")
+        .nmjit_dispatches;
+    assert!(
+        after_owner_dispatches > before_owner_dispatches,
+        "parallel owner threads must run auto-compiled SSA loop natively ({before_owner_dispatches} -> {after_owner_dispatches})"
+    );
+    let ep_final = registry.dispatch_epoch();
+    assert!(
+        matches!(
+            own_val
+                .get_bytecode_data()
+                .unwrap()
+                .runtime()
+                .as_deref()
+                .unwrap()
+                .probe_nmjit_loop_slot(ep_final),
+            NmjitLoopSlotProbe::Compiled(_)
+        ),
+        "general 3-arg SSA loop warmed on parallel owner threads MUST compile outside RunAccess and publish into lock-free slot"
+    );
+    let _ = fn_bc;
     ctx.green_teardown();
 }

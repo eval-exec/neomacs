@@ -510,6 +510,7 @@ fn nmjit_multi_frame_deopt_caller_first_and_interleaved_depth_guard() {
     let desc = DeoptDesc {
         id: 9,
         reason: DeoptReason::Fallback,
+        resumable: false,
         frames: vec![
             DeoptFrameDesc {
                 func_source: DeoptFuncSource::FixedBits(f_outer.bits()),

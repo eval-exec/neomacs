@@ -28,8 +28,9 @@ use std::mem::{ManuallyDrop, offset_of};
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlot,
-    StackSlotData, StackSlotKind, TrapCode, UserStackMapEntry, Value as ClifValue, types,
+    AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData, Signature, SourceLoc,
+    StackSlot, StackSlotData, StackSlotKind, TrapCode, UserStackMapEntry, Value as ClifValue,
+    types,
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -43,7 +44,7 @@ use super::loop_compiler::{
 };
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, MAX_DEOPT_SPILL_WORDS,
-    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases, itu_invalidation_seq,
 };
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -69,15 +70,21 @@ pub(crate) struct SsaCompileOptions {
     /// Number of slots in the original bytecode function's `constants` vector.
     ///
     /// `Opcode::Const(idx)` with `idx < source_constants_len` (and every
-    /// `Opcode::EnvConst(idx)`) loads live from `rt.callee_constants_ptr[idx]`
-    /// so compiled templates are shared across `make-closure` instances and
-    /// respect live `aset` mutations. Synthetic immediate literals appended by
-    /// `opt/build.rs` or `reps_lift.rs` (`idx >= source_constants_len`) emit
-    /// immediate `iconst` values without indexing past `callee_constants_ptr`.
+    /// `Opcode::EnvConst(idx)`) loads from `rt.callee_constants_ptr[idx]` when
+    /// not constant-folded by `opt` passes, so `make-closure` instances share
+    /// one compiled template without baking closure pointers. Synthetic
+    /// immediate literals appended by `opt/build.rs` or `reps_lift.rs`
+    /// (`idx >= source_constants_len`) emit immediate `iconst` values without
+    /// indexing past `callee_constants_ptr`.
     pub(crate) source_constants_len: usize,
     /// Whether `Opcode::Poll` emits the `PreserveAll` safepoint poll (`true` in
     /// production; `false` only for controlled poll-overhead benchmarks).
     pub(crate) emit_polls: bool,
+    /// Compile-time `ITU_INVALIDATION_SEQ` snapshot compared against
+    /// `*world_bases.itu_invalidation_seq_ptr` at every `Opcode::ItuGuard`.
+    /// When `None`, `compile_opt_ssa` captures the current sequence at compile
+    /// time so invalidations between compile and a later call are caught too.
+    pub(crate) compile_itu_seq: Option<u64>,
 }
 
 impl SsaCompileOptions {
@@ -85,7 +92,95 @@ impl SsaCompileOptions {
         Self {
             source_constants_len,
             emit_polls: true,
+            compile_itu_seq: None,
         }
+    }
+}
+
+/// Pointer-free, GC-independent SSA build snapshot captured from a
+/// [`ByteCodeFunction`] so the `opt` pass pipeline and Cranelift codegen can
+/// run completely outside `RunAccess` (e.g., inside `Mutator::with_native_extent`
+/// in `Mode::NativeStopped`, never delaying STW).
+pub(crate) struct SsaBuildSnapshot {
+    func: ir::Func,
+    feedback: Vec<crate::emacs_core::jit::NumericFeedback>,
+    source_constants_len: usize,
+    pub(crate) dynamic_prefix: usize,
+}
+
+impl SsaBuildSnapshot {
+    pub(crate) fn capture(
+        bc: &ByteCodeFunction,
+        feedback: &[crate::emacs_core::jit::NumericFeedback],
+    ) -> Result<Self, ParallelCompileError> {
+        let ops = ready_bytecode_ops(bc)
+            .ok_or_else(|| ParallelCompileError::Define("bytecode ops not ready".into()))?;
+        let shape = bc
+            .params()
+            .stack_shape()
+            .ok_or_else(|| ParallelCompileError::Define("non-stack params".into()))?;
+        let params_on_stack = match bc.params() {
+            FunctionParams::Stack(_) => true,
+            FunctionParams::Dynamic(_) => false,
+            FunctionParams::Named(_) => bc.lexical() || bc.arglist().is_fixnum(),
+        };
+        if !params_on_stack || shape.rest().is_present() {
+            return Err(ParallelCompileError::Define(
+                "unsupported dynamic or &rest parameter shape".into(),
+            ));
+        }
+        let params = ir::ParamShape {
+            required: shape.required(),
+            optional: shape.nonrest().saturating_sub(shape.required()),
+            has_rest: false,
+        };
+        let constants = bc.constants().as_slice();
+        let dynamic_prefix = bc.jit_runtime().patched_prefix();
+        let cfg = analyze_cfg(
+            ops,
+            constants,
+            bc.gnu_byte_offset_map(),
+            params.native_arity(),
+        )
+        .map_err(|e| ParallelCompileError::Define(format!("cfg analyze failed: {e:?}")))?;
+        let bits: Vec<ir::ValueBits> = constants
+            .iter()
+            .copied()
+            .map(ir::ValueBits::from_value)
+            .collect();
+        let func = build::build(build::BuildInput {
+            ops,
+            constants: &bits,
+            cfg: &cfg,
+            params,
+            dynamic_prefix,
+            fused: None,
+            osr: None,
+        })
+        .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
+        Ok(Self {
+            func,
+            feedback: feedback.to_vec(),
+            source_constants_len: constants.len(),
+            dynamic_prefix,
+        })
+    }
+
+    /// Run the pointer-free `opt` passes and Cranelift codegen without touching
+    /// any Lisp heap object or `RunAccess`.
+    pub(crate) fn compile(mut self) -> Result<CompiledLoopCode, ParallelCompileError> {
+        let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
+        let _ = passes::fold::run(&mut self.func);
+        let _ = passes::bools::run(&mut self.func);
+        let _ = passes::gvn::run(&mut self.func);
+        let _ = passes::range::run(&mut self.func);
+        let _ = passes::licm::run(&mut self.func);
+        let _ = passes::reps::run(&mut self.func);
+
+        compile_opt_ssa(
+            &self.func,
+            SsaCompileOptions::for_source_constants(self.source_constants_len),
+        )
     }
 }
 
@@ -95,70 +190,12 @@ impl SsaCompileOptions {
 /// Runs `Cfg::analyze` -> `opt::build::build` -> `reps_lift` (when `feedback`
 /// is supplied or defaults empty) -> `fold` -> `bools` -> `gvn` -> `range` ->
 /// `licm` -> `reps` -> [`compile_opt_ssa`].
+#[cfg(test)]
 pub(crate) fn compile_bytecode_ssa(
     bc: &ByteCodeFunction,
     feedback: &[crate::emacs_core::jit::NumericFeedback],
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
-    let ops = ready_bytecode_ops(bc)
-        .ok_or_else(|| ParallelCompileError::Define("bytecode ops not ready".into()))?;
-    let shape = bc
-        .params()
-        .stack_shape()
-        .ok_or_else(|| ParallelCompileError::Define("non-stack params".into()))?;
-    let params_on_stack = match bc.params() {
-        FunctionParams::Stack(_) => true,
-        FunctionParams::Dynamic(_) => false,
-        FunctionParams::Named(_) => bc.lexical() || bc.arglist().is_fixnum(),
-    };
-    if !params_on_stack || shape.rest().is_present() {
-        return Err(ParallelCompileError::Define(
-            "unsupported dynamic or &rest parameter shape".into(),
-        ));
-    }
-    let params = ir::ParamShape {
-        required: shape.required(),
-        optional: shape.nonrest().saturating_sub(shape.required()),
-        has_rest: false,
-    };
-    let constants = bc.constants().as_slice();
-    let dynamic_prefix = bc.jit_runtime().patched_prefix();
-    let cfg = analyze_cfg(
-        ops,
-        constants,
-        bc.gnu_byte_offset_map(),
-        params.native_arity(),
-    )
-    .map_err(|e| ParallelCompileError::Define(format!("cfg analyze failed: {e:?}")))?;
-    let bits: Vec<ir::ValueBits> = constants
-        .iter()
-        .copied()
-        .map(ir::ValueBits::from_value)
-        .collect();
-    let mut func = build::build(build::BuildInput {
-        ops,
-        constants: &bits,
-        cfg: &cfg,
-        params,
-        dynamic_prefix,
-        fused: None,
-        osr: None,
-    })
-    .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
-
-    // Run the pointer-free opt pass pipeline (transactional: each pass verifies
-    // before mutating `func`).
-    let _ = passes::reps_lift::run(&mut func, feedback);
-    let _ = passes::fold::run(&mut func);
-    let _ = passes::bools::run(&mut func);
-    let _ = passes::gvn::run(&mut func);
-    let _ = passes::range::run(&mut func);
-    let _ = passes::licm::run(&mut func);
-    let _ = passes::reps::run(&mut func);
-
-    compile_opt_ssa(
-        &func,
-        SsaCompileOptions::for_source_constants(constants.len()),
-    )
+    SsaBuildSnapshot::capture(bc, feedback)?.compile()
 }
 
 /// Compile a verified, pointer-free [`ir::Func`] directly into a finalized
@@ -192,6 +229,14 @@ pub(crate) fn compile_opt_ssa(
         .insts
         .iter()
         .any(|inst| matches!(inst.op, ir::Opcode::ItuGuard(_)));
+    let compile_itu_seq =
+        if has_itu_guard {
+            Some(options.compile_itu_seq.unwrap_or_else(|| {
+                itu_invalidation_seq().load(std::sync::atomic::Ordering::Acquire)
+            }))
+        } else {
+            None
+        };
 
     let tramp = poll_trampoline()?;
 
@@ -252,7 +297,7 @@ pub(crate) fn compile_opt_ssa(
             poll_ref,
             &poll_roots,
             max_poll_roots,
-            has_itu_guard,
+            compile_itu_seq,
             &mut deopt_descs,
         )?;
         lower.emit_all()?;
@@ -269,10 +314,17 @@ pub(crate) fn compile_opt_ssa(
         .compiled_code()
         .ok_or_else(|| ParallelCompileError::Finalize("missing compiled code".into()))?;
     let code_len = compiled.code_buffer().len();
-    let mut raw_maps: Vec<(u32, Vec<u32>)> = Vec::new();
+    let srclocs = compiled.buffer.get_srclocs_sorted();
+    let mut raw_maps: Vec<(u32, Option<u32>, Vec<u32>)> = Vec::new();
     for &(offset, _span, ref map) in compiled.buffer.user_stack_maps() {
         let offsets: Vec<u32> = map.entries().map(|(_ty, sp_off)| sp_off).collect();
-        raw_maps.push((offset, offsets));
+        // Each poll `call` was tagged with `SourceLoc::new(poll_deopt_id)` and
+        // `offset` is the call's return address (`range.start < offset <= range.end`).
+        let poll_deopt_id = srclocs
+            .iter()
+            .find(|r| !r.loc.is_default() && r.start < offset && offset <= r.end)
+            .map(|r| r.loc.bits());
+        raw_maps.push((offset, poll_deopt_id, offsets));
     }
     module.clear_context(&mut context);
     module
@@ -282,16 +334,16 @@ pub(crate) fn compile_opt_ssa(
     let code_start = code_ptr as usize;
     let code_end = code_start + code_len;
 
-    let poll_deopt = deopt_descs
-        .iter()
-        .find(|d| d.reason == DeoptReason::InterruptOrClosing)
-        .cloned();
     let mut safepoints: Vec<SafepointEntry> = raw_maps
         .into_iter()
-        .map(|(offset, sp_root_offsets)| SafepointEntry {
-            pc: code_start + offset as usize,
-            sp_root_offsets,
-            deopt: poll_deopt.clone(),
+        .map(|(offset, poll_deopt_id, sp_root_offsets)| {
+            let deopt =
+                poll_deopt_id.and_then(|id| deopt_descs.iter().find(|d| d.id == id).cloned());
+            SafepointEntry {
+                pc: code_start + offset as usize,
+                sp_root_offsets,
+                deopt,
+            }
         })
         .collect();
     safepoints.sort_by_key(|s| s.pc);
@@ -382,6 +434,35 @@ fn validate_ssa_func(
         let _ = b_idx;
         for &inst_id in &block.insts {
             let inst = &func.insts[inst_id.index()];
+            // R1: Every instruction that may deopt mid-body MUST carry an
+            // explicit `FrameId` so mid-body resumption never sees a synthetic
+            // frameless `pc=0, operands=[]` descriptor. Pure frameless
+            // `TypeTest(SYMBOL|OTHER_SYMBOL)` and `Eq` are permitted and emit
+            // non-resumable `DeoptReason::Fallback` (`deopt_id = 0`) on
+            // `SymbolWithPos`.
+            let requires_explicit_frame = matches!(
+                inst.op,
+                ir::Opcode::FixAdd { checked: true }
+                    | ir::Opcode::FixSub { checked: true }
+                    | ir::Opcode::FixMul { checked: true }
+                    | ir::Opcode::FixDiv
+                    | ir::Opcode::FixRem
+                    | ir::Opcode::CheckType(_)
+                    | ir::Opcode::CheckNonZero
+                    | ir::Opcode::CheckBounds
+                    | ir::Opcode::CheckEq(_)
+                    | ir::Opcode::CheckNoOverflow
+                    | ir::Opcode::ItuGuard(_)
+                    | ir::Opcode::Poll
+                    | ir::Opcode::Opaque(_)
+                    | ir::Opcode::OpaqueBool(_)
+            );
+            if requires_explicit_frame && inst.frame.is_none() {
+                return Err(ParallelCompileError::Define(format!(
+                    "deopting SSA opcode {:?} missing FrameId",
+                    inst.op
+                )));
+            }
             match &inst.op {
                 ir::Opcode::AllocFloat => {
                     // Terminal `AllocFloat` immediately feeding `Term::Return` is
@@ -520,6 +601,42 @@ fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
     }
 }
 
+/// If `val` (through `Alias`/`Refine` chains) is an unboxed `Rep::RawF64`
+/// loaded directly from an existing live `Rep::Tagged` `Float` value
+/// (`LoadF64(src)` or `UnboxF64(src)` where `src` has `TypeSet::FLOAT`),
+/// return the canonical `src` value so deopt can preserve its exact `eq`
+/// identity (e.g., an `aref`'d vector element) without boxing a new float.
+fn orig_float_source(func: &ir::Func, val: ir::Value) -> Option<ir::Value> {
+    let mut cur = func.resolve(val)?;
+    if func.values[cur.index()].rep != ir::Rep::RawF64 {
+        return None;
+    }
+    for _ in 0..=func.values.len() {
+        let ir::ValueDef::Inst(def_id) = func.values[cur.index()].def else {
+            return None;
+        };
+        let inst = &func.insts[def_id.index()];
+        match inst.op {
+            ir::Opcode::Refine(_) => {
+                cur = func.resolve(inst.args[0])?;
+            }
+            ir::Opcode::LoadF64 | ir::Opcode::UnboxF64 => {
+                let src = func.resolve(inst.args[0])?;
+                let src_data = &func.values[src.index()];
+                if src_data.rep == ir::Rep::Tagged
+                    && (inst.op == ir::Opcode::LoadF64
+                        || src_data.ty.is_subset(opt_types::TypeSet::FLOAT))
+                {
+                    return Some(src);
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Exact backward dataflow liveness analysis computing the set of canonical
 /// heap-possible `Rep::Tagged` SSA values live across each `Opcode::Poll`.
 fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
@@ -533,7 +650,11 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
         while let Some(fid) = frame {
             let f = &func.frames[fid.index()];
             for &v in &f.stack {
-                set.insert(resolve(v));
+                let rv = resolve(v);
+                set.insert(rv);
+                if let Some(orig) = orig_float_source(func, rv) {
+                    set.insert(orig);
+                }
             }
             frame = f.parent;
         }
@@ -646,7 +767,7 @@ struct SsaLowerer<'a, 'b> {
     v_consts_ptr: Variable,
     v_poll_ptr: Variable,
     v_itu_ptr: Option<Variable>,
-    v_itu_entry: Option<Variable>,
+    compile_itu_seq: Option<u64>,
     err_blk: ClifBlock,
     arity_deopt_blk: ClifBlock,
 }
@@ -660,7 +781,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         poll_ref: cranelift_codegen::ir::FuncRef,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
-        has_itu_guard: bool,
+        compile_itu_seq: Option<u64>,
         deopt_descs: &'a mut Vec<DeoptDesc>,
     ) -> Result<Self, ParallelCompileError> {
         let total_root_slots = 1 + max_poll_roots;
@@ -700,14 +821,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let v_callee = fb.declare_var(types::I64);
         let v_consts_ptr = fb.declare_var(types::I64);
         let v_poll_ptr = fb.declare_var(types::I64);
-        let (v_itu_ptr, v_itu_entry) = if has_itu_guard {
-            (
-                Some(fb.declare_var(types::I64)),
-                Some(fb.declare_var(types::I64)),
-            )
-        } else {
-            (None, None)
-        };
+        let v_itu_ptr = compile_itu_seq.map(|_| fb.declare_var(types::I64));
 
         let err_blk = fb.create_block();
         fb.set_cold_block(err_blk);
@@ -733,7 +847,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             v_consts_ptr,
             v_poll_ptr,
             v_itu_ptr,
-            v_itu_entry,
+            compile_itu_seq,
             err_blk,
             arity_deopt_blk,
         })
@@ -826,7 +940,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         );
         self.fb.def_var(self.v_poll_ptr, poll_ptr);
 
-        if let (Some(v_itu_ptr), Some(v_itu_entry)) = (self.v_itu_ptr, self.v_itu_entry) {
+        if let Some(v_itu_ptr) = self.v_itu_ptr {
             let wb_ptr = self.fb.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
@@ -839,12 +953,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 wb_ptr,
                 WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR,
             );
-            let itu_entry = self
-                .fb
-                .ins()
-                .atomic_load(types::I64, MemFlagsData::trusted(), itu_ptr);
             self.fb.def_var(v_itu_ptr, itu_ptr);
-            self.fb.def_var(v_itu_entry, itu_entry);
         }
 
         let entry_cb = self.clif_blocks[self.func.entry.index()];
@@ -863,18 +972,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .iconst(types::I32, NmjitLoopExit::Error as i64);
         self.fb.ins().return_(&[err_ret]);
 
-        // Prologue arity-mismatch deopt block (pc 0, empty stack).
+        // Prologue arity-mismatch deopt block (non-resumable pc-0 fallback).
         let arity_deopt_id = self.alloc_deopt_id();
         self.deopt_descs.push(DeoptDesc {
             id: arity_deopt_id,
             reason: DeoptReason::Fallback,
-            frames: vec![DeoptFrameDesc {
-                func_source: DeoptFuncSource::CalleeFunc,
-                bytecode_pc: 0,
-                operands: Vec::new(),
-                bind_depth: 0,
-                handler_depth: 0,
-            }],
+            resumable: false,
+            frames: Vec::new(),
         });
         self.fb.switch_to_block(self.arity_deopt_blk);
         let rt_val = self.fb.use_var(self.v_rt);
@@ -1016,22 +1120,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb.set_cold_block(cold);
         self.fb.switch_to_block(cold);
         if let Some(fid) = frame {
-            self.emit_deopt_here(fid, reason)?;
-        } else {
             let deopt_id = self.alloc_deopt_id();
-            self.deopt_descs.push(DeoptDesc {
-                id: deopt_id,
-                reason,
-                frames: vec![DeoptFrameDesc {
-                    func_source: DeoptFuncSource::CalleeFunc,
-                    bytecode_pc: 0,
-                    operands: Vec::new(),
-                    bind_depth: 0,
-                    handler_depth: 0,
-                }],
-            });
+            self.emit_deopt_here_with_id(fid, reason, deopt_id)?;
+        } else {
+            // R1: Frameless deopts MUST NEVER emit a resumable descriptor or
+            // resume mid-body with an empty operand stack — emit a clean
+            // `DeoptReason::Fallback` (`deopt_id = 0`) so Main re-runs from pc 0.
             let rt_val = self.fb.use_var(self.v_rt);
-            emit_deopt_return(self.fb, rt_val, deopt_id, reason, &[]);
+            emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
         }
         self.fb.switch_to_block(saved);
         Ok(cold)
@@ -1044,6 +1140,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         fid: ir::FrameId,
         reason: DeoptReason,
     ) -> Result<(), ParallelCompileError> {
+        let deopt_id = self.alloc_deopt_id();
+        self.emit_deopt_here_with_id(fid, reason, deopt_id)
+    }
+
+    fn emit_deopt_here_with_id(
+        &mut self,
+        fid: ir::FrameId,
+        reason: DeoptReason,
+        deopt_id: u32,
+    ) -> Result<(), ParallelCompileError> {
         let mut chain = Vec::new();
         let mut cur = Some(fid);
         while let Some(id) = cur {
@@ -1054,19 +1160,47 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         let mut spill_vals: Vec<ClifValue> = Vec::new();
         let mut frame_descs: Vec<DeoptFrameDesc> = Vec::with_capacity(chain.len());
+        // R2: Deduplicate `RawF64` SSA values per deopt site so multiple stack
+        // slots carrying the same canonical `RawF64` share ONE spill slot and
+        // box ONE `FloatObj` (`(eq y z)` -> `t` on deopt).
+        let mut f64_spill_slots: HashMap<ir::Value, u16> = HashMap::new();
 
         for frame_id in chain {
             let f = &self.func.frames[frame_id.index()];
             let mut operands = Vec::with_capacity(f.stack.len());
             for &ir_val in &f.stack {
+                let canonical = self.resolve(ir_val);
+                let rep = self.val_rep(canonical);
+                if rep == ir::Rep::RawF64 {
+                    // R2: If this `RawF64` came directly from `LoadF64` /
+                    // `UnboxF64` of a live `Rep::Tagged` float (e.g. an `aref`
+                    // vector element), spill the original `FloatObj` word so
+                    // `(eq elem (aref v i))` stays `t` with zero re-boxing!
+                    if let Some(orig_tagged) = orig_float_source(self.func, canonical) {
+                        let idx = spill_vals.len();
+                        if idx >= MAX_DEOPT_SPILL_WORDS {
+                            return Err(ParallelCompileError::Define(
+                                "deopt spill exceeds MAX_DEOPT_SPILL_WORDS".into(),
+                            ));
+                        }
+                        let orig_cv = self.use_val(orig_tagged);
+                        spill_vals.push(orig_cv);
+                        operands.push(DeoptValueLoc::SpillSlot(idx as u16));
+                        continue;
+                    }
+                    if let Some(&existing_slot) = f64_spill_slots.get(&canonical) {
+                        operands.push(DeoptValueLoc::UnboxedF64SpillSlot(existing_slot));
+                        continue;
+                    }
+                }
                 let idx = spill_vals.len();
                 if idx >= MAX_DEOPT_SPILL_WORDS {
                     return Err(ParallelCompileError::Define(
                         "deopt spill exceeds MAX_DEOPT_SPILL_WORDS".into(),
                     ));
                 }
-                let cv = self.use_val(ir_val);
-                let (word, loc) = match self.val_rep(ir_val) {
+                let cv = self.use_val(canonical);
+                let (word, loc) = match rep {
                     ir::Rep::Tagged | ir::Rep::TaggedFix => {
                         (cv, DeoptValueLoc::SpillSlot(idx as u16))
                     }
@@ -1082,10 +1216,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                             DeoptValueLoc::SpillSlot(idx as u16),
                         )
                     }
-                    ir::Rep::RawF64 => (
-                        self.fb.ins().bitcast(types::I64, MemFlagsData::new(), cv),
-                        DeoptValueLoc::UnboxedF64SpillSlot(idx as u16),
-                    ),
+                    ir::Rep::RawF64 => {
+                        let slot = idx as u16;
+                        f64_spill_slots.insert(canonical, slot);
+                        (
+                            self.fb.ins().bitcast(types::I64, MemFlagsData::new(), cv),
+                            DeoptValueLoc::UnboxedF64SpillSlot(slot),
+                        )
+                    }
                     other => {
                         return Err(ParallelCompileError::Define(format!(
                             "cannot materialize rep {other:?} in deopt frame"
@@ -1104,10 +1242,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             });
         }
 
-        let deopt_id = self.alloc_deopt_id();
         self.deopt_descs.push(DeoptDesc {
             id: deopt_id,
             reason,
+            resumable: true,
             frames: frame_descs,
         });
         let rt_val = self.fb.use_var(self.v_rt);
@@ -1871,14 +2009,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::ItuGuard(_) => {
                 let itu_ptr = self.fb.use_var(self.v_itu_ptr.expect("itu_ptr declared"));
-                let itu_entry = self
-                    .fb
-                    .use_var(self.v_itu_entry.expect("itu_entry declared"));
+                let compile_seq = self
+                    .compile_itu_seq
+                    .expect("compile_itu_seq captured when ItuGuard present");
                 let cur = self
                     .fb
                     .ins()
                     .atomic_load(types::I64, MemFlagsData::trusted(), itu_ptr);
-                let changed = self.fb.ins().icmp(IntCC::NotEqual, cur, itu_entry);
+                // R4: Compare against the compile-time sequence so both
+                // pre-call invalidations (between compile and call) AND
+                // mid-activation invalidations deopt AT the guard's exact pc.
+                let changed = self
+                    .fb
+                    .ins()
+                    .icmp_imm(IntCC::NotEqual, cur, compile_seq as i64);
                 // Deopt AT this guard's exact `frame.pc` (never after it!).
                 self.guard_deopt_if(changed, inst.frame, DeoptReason::ItuGuardInvalidated)?;
                 None
@@ -1958,9 +2102,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
         }
 
+        // Pre-allocate this poll's `deopt_id` so we can tag the poll `call`
+        // with `SourceLoc::new(poll_deopt_id)` and bind each `SafepointEntry`
+        // 1-to-1 to its exact `DeoptDesc` (`R3`).
+        let poll_deopt_id = frame.map(|_| self.alloc_deopt_id());
+
         let rt = self.fb.use_var(self.v_rt);
         let sp = self.fb.ins().get_stack_pointer(types::I64);
         let call_inst = self.fb.ins().call(self.poll_ref, &[rt, sp]);
+        if let Some(id) = poll_deopt_id {
+            self.fb.func.set_srcloc(call_inst, SourceLoc::new(id));
+        }
         for slot_idx in 0..=roots.len() {
             self.fb.func.dfg.append_user_stack_map_entry(
                 call_inst,
@@ -2007,29 +2159,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         // Cold poll deopt materializes the frame using the freshly reloaded roots.
         self.fb.switch_to_block(cold_poll_deopt);
-        if let Some(fid) = frame {
-            self.emit_deopt_here(fid, DeoptReason::InterruptOrClosing)?;
+        if let (Some(fid), Some(id)) = (frame, poll_deopt_id) {
+            self.emit_deopt_here_with_id(fid, DeoptReason::InterruptOrClosing, id)?;
         } else {
-            let deopt_id = self.alloc_deopt_id();
-            self.deopt_descs.push(DeoptDesc {
-                id: deopt_id,
-                reason: DeoptReason::InterruptOrClosing,
-                frames: vec![DeoptFrameDesc {
-                    func_source: DeoptFuncSource::CalleeFunc,
-                    bytecode_pc: 0,
-                    operands: Vec::new(),
-                    bind_depth: 0,
-                    handler_depth: 0,
-                }],
-            });
             let rt_val = self.fb.use_var(self.v_rt);
-            emit_deopt_return(
-                self.fb,
-                rt_val,
-                deopt_id,
-                DeoptReason::InterruptOrClosing,
-                &[],
-            );
+            emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
         }
 
         self.fb.switch_to_block(hot_cont);

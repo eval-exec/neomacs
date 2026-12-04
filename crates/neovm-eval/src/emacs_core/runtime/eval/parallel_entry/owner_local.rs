@@ -786,22 +786,36 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         callee_code: Value,
         args: &[Value],
         arena: &FrameArena,
-        safepoint: &mut dyn FnMut(
-            &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
-        ) -> Result<NmjitPollStatus, RendezvousError>,
+        poll: &mut dyn super::super::parallel_exec::owner_ports::OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>> {
         if !nmjit_enabled() {
             return None;
         }
         let bc = callee_code.bytecode_data_if_materialized()?;
-        // Lock-free per-template fast path (`S2` / `D2` / `Q6`):
+        // Lock-free per-template fast path (`S2` / `D2` / `Q6` / `R6`):
         // - ineligible functions return `None` in 1 Acquire load (zero mutex);
-        // - compiled loops return a dispatch handle in 3 Acquire loads (zero mutex).
+        // - compiled loops return a dispatch handle in 3 Acquire loads (zero mutex);
+        // - on tier-up compile, runs Cranelift inside `Mode::NativeStopped`
+        //   (`with_native_extent`) so concurrent GC STW never blocks on it, then
+        //   returns `None` for that single call so `VmExec` reloads freshly
+        //   traced operands from `FrameArena` (and the very next call hits the
+        //   lock-free compiled slot).
         let dispatch = self
             .registry
-            .lookup_or_compile_loop_fast(bc)
+            .lookup_or_compile_loop_fast_outside_run_access(bc, |compile_work| {
+                let mut result = None;
+                let mut body = || {
+                    result = Some(compile_work());
+                };
+                poll.run_outside_run_access(arena, &mut body)?;
+                Ok(result.expect("compile body ran inside native extent"))
+            })
             .ok()
             .flatten()?;
+        // Re-read `bc` after returning to `Mode::Running` (objects are
+        // non-moving while rooted in `arena`, and this avoids carrying any
+        // borrow across `with_native_extent`).
+        let bc = callee_code.bytecode_data_if_materialized()?;
 
         let world_bases = WorldBases::new(self.function_epoch_ptr, itu_invalidation_seq());
         let mut deopt_out = NmjitDeoptOut::empty();
@@ -827,7 +841,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 }
                 Ok(out)
             };
-            match safepoint(&mut build_roots) {
+            match poll.safepoint(&mut build_roots) {
                 Ok(status) => status,
                 Err(err) => {
                     poll_error = Some(err);
@@ -855,13 +869,31 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 args,
             )
         };
-        rt.poll_ctx = std::ptr::null_mut();
+        drop(rt);
+        drop(poll_ctx);
+        drop(on_poll);
 
         match outcome {
             Ok(NmjitRunOutcome::Returned(result)) => Some(Ok(result)),
             // Parallel owners do not allocate on the World heap turn-free;
-            // unboxed f64 returns and deopts fall back cleanly to the VM.
-            Ok(NmjitRunOutcome::ReturnedF64(_) | NmjitRunOutcome::Deopt) => None,
+            // unboxed f64 returns and non-interrupt deopts count toward the
+            // per-leaf deopt cap (`R6`) and fall back cleanly to the VM.
+            Ok(NmjitRunOutcome::ReturnedF64(_)) => {
+                let _ = self
+                    .registry
+                    .record_deopt_and_maybe_retire(dispatch.id(), bc);
+                None
+            }
+            Ok(NmjitRunOutcome::Deopt) => {
+                if deopt_out.reason
+                    != crate::emacs_core::jit::parallel::DeoptReason::InterruptOrClosing as u32
+                {
+                    let _ = self
+                        .registry
+                        .record_deopt_and_maybe_retire(dispatch.id(), bc);
+                }
+                None
+            }
             Ok(NmjitRunOutcome::Error) => {
                 Some(Err(poll_error.unwrap_or(RendezvousError::Publication)))
             }

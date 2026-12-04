@@ -279,6 +279,7 @@ pub(crate) struct CompiledLoopCode {
     min_constants_len: usize,
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
+    deopt_count: std::sync::atomic::AtomicU32,
     safepoints: Vec<SafepointEntry>,
     deopt_descs: Vec<DeoptDesc>,
     reloc_roots: Vec<Value>,
@@ -337,6 +338,13 @@ impl CompiledLoopCode {
         self.supports_mid_body_deopt
     }
 
+    #[inline]
+    pub(crate) fn record_deopt(&self) -> u32 {
+        self.deopt_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .saturating_add(1)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn from_compiled_parts(
         entry: NmjitLoopEntry,
@@ -362,6 +370,7 @@ impl CompiledLoopCode {
             min_constants_len,
             is_cons_listlen,
             supports_mid_body_deopt,
+            deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
             reloc_roots,
@@ -543,6 +552,7 @@ impl CompiledLoopCode {
             min_constants_len: plan.min_constants_len(),
             is_cons_listlen,
             supports_mid_body_deopt: false,
+            deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
             reloc_roots: plan.collect_reloc_roots(),
@@ -685,6 +695,7 @@ fn emit_counted_fixnum_acc(
         DeoptDesc {
             id: deopt_id_type,
             reason: DeoptReason::TypeOrOverflow,
+            resumable: false,
             frames: vec![DeoptFrameDesc {
                 func_source: DeoptFuncSource::CalleeFunc,
                 bytecode_pc: 0,
@@ -696,6 +707,7 @@ fn emit_counted_fixnum_acc(
         DeoptDesc {
             id: deopt_id_poll,
             reason: DeoptReason::InterruptOrClosing,
+            resumable: false,
             frames: vec![DeoptFrameDesc {
                 func_source: DeoptFuncSource::CalleeFunc,
                 bytecode_pc: loop_header_pc,
@@ -709,6 +721,7 @@ fn emit_counted_fixnum_acc(
         descs.push(DeoptDesc {
             id: deopt_id_itu,
             reason: DeoptReason::ItuGuardInvalidated,
+            resumable: false,
             frames: vec![DeoptFrameDesc {
                 func_source: DeoptFuncSource::CalleeFunc,
                 // CRITICAL (`peer #17985`): resume AT the guard's own pc, never after it.
@@ -1198,6 +1211,7 @@ fn emit_uncounted_cons_listlen(
         DeoptDesc {
             id: deopt_id_arity,
             reason: DeoptReason::TypeOrOverflow,
+            resumable: false,
             frames: vec![DeoptFrameDesc {
                 func_source: DeoptFuncSource::CalleeFunc,
                 bytecode_pc: 0,
@@ -1209,6 +1223,7 @@ fn emit_uncounted_cons_listlen(
         DeoptDesc {
             id: deopt_id_poll,
             reason: DeoptReason::InterruptOrClosing,
+            resumable: false,
             frames: vec![DeoptFrameDesc {
                 func_source: DeoptFuncSource::CalleeFunc,
                 bytecode_pc: loop_header_pc,

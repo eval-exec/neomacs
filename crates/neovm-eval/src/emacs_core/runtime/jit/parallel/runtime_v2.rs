@@ -38,12 +38,6 @@ pub(crate) fn bump_itu_invalidation_seq() -> u64 {
     ITU_INVALIDATION_SEQ.fetch_add(1, Ordering::Release) + 1
 }
 
-/// Read the current `ITU_INVALIDATION_SEQ` with `Acquire` ordering.
-#[inline(always)]
-pub(crate) fn current_itu_invalidation_seq() -> u64 {
-    ITU_INVALIDATION_SEQ.load(Ordering::Acquire)
-}
-
 /// Runtime call classification (`JIT-MODERN-r1` D5 / `#17866`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NmjitCallKind {
@@ -324,6 +318,11 @@ pub(crate) struct DeoptFrameDesc {
 pub(crate) struct DeoptDesc {
     pub(crate) id: u32,
     pub(crate) reason: DeoptReason,
+    /// True ONLY when this descriptor was built from a verified mid-body
+    /// bytecode `FrameState` and may safely resume via
+    /// `Vm::run_resumed_frame_latched`. Frameless / prologue fallback deopts
+    /// keep `resumable == false` and must re-run from pc 0.
+    pub(crate) resumable: bool,
     /// Logical frames in **caller-first order** (outermost caller at index 0,
     /// innermost inlined frame last).
     pub(crate) frames: Vec<DeoptFrameDesc>,
@@ -435,8 +434,8 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) callee_func: u64,
     /// Offset 80: raw pointer to the active callee's constants vector
     /// (`bc.constants().as_ptr().cast::<u64>()`), loaded once in the kernel
-    /// prologue so `make-closure` instances and live `aset` mutations always
-    /// observe exact per-callee constant values.
+    /// prologue so `make-closure` instances share one compiled template and
+    /// read per-closure captured constants without baking heap pointers.
     pub(crate) callee_constants_ptr: *const u64,
 }
 
@@ -687,6 +686,10 @@ where
     frames
         .try_reserve_exact(desc.frames.len())
         .map_err(|_| RendezvousError::Capacity)?;
+    // Deduplicate boxed floats per `UnboxedF64SpillSlot(idx)` so multiple stack
+    // slots carrying the same canonical SSA `RawF64` value materialize ONE
+    // `FloatObj` and preserve GNU `(eq y z)` identity across deopt.
+    let mut boxed_f64_slots: [Option<Value>; MAX_DEOPT_SPILL_WORDS] = [None; MAX_DEOPT_SPILL_WORDS];
     for f in &desc.frames {
         let mut operands = Vec::new();
         operands
@@ -714,8 +717,14 @@ where
                     if i >= deopt_out.spill_len as usize || i >= deopt_out.spill_words.len() {
                         return Err(RendezvousError::Publication);
                     }
-                    let f = f64::from_bits(deopt_out.spill_words[i] as u64);
-                    box_float(f)?
+                    if let Some(existing) = boxed_f64_slots[i] {
+                        existing
+                    } else {
+                        let f = f64::from_bits(deopt_out.spill_words[i] as u64);
+                        let boxed = box_float(f)?;
+                        boxed_f64_slots[i] = Some(boxed);
+                        boxed
+                    }
                 }
                 DeoptValueLoc::ConstantBits(b) => {
                     // SAFETY: caller guarantees valid tagged Value word.

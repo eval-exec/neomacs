@@ -230,6 +230,18 @@ pub(crate) trait VmPoll {
     ) -> Result<crate::emacs_core::jit::parallel::NmjitPollStatus, RendezvousError> {
         Err(RendezvousError::Busy)
     }
+
+    /// Execute pointer-free work (e.g., `nmjit` Cranelift compilation) outside
+    /// `RunAccess` (`Mode::NativeStopped`, publishing `arena`'s roots) so
+    /// concurrent GC STW never blocks on compilation (`R6`).
+    fn nmjit_run_outside_run_access(
+        &mut self,
+        _arena: &FrameArena,
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError> {
+        body();
+        Ok(())
+    }
 }
 
 /// The sealed cons authorities this slice runs through the serial core:
