@@ -9,7 +9,10 @@ use crate::emacs_core::eval::parallel_entry::keeper_driver::{
 use crate::emacs_core::eval::parallel_entry::owned_source::era_fixture::{
     KeeperPanicGuard, activate, close, finish_fixture, keeper_serve, retire,
 };
-use crate::emacs_core::eval::parallel_entry::serial_park::{KeeperPort, SerialHome, begin_turn};
+use crate::emacs_core::eval::parallel_entry::serial_park::{
+    KeeperPort, SerialHome, begin_turn, drop_shared_owner_state_without_ticket_for_test,
+    retire_dormant_state_under_ticket_for_test,
+};
 use crate::emacs_core::eval::parallel_entry::serial_ticket::LocalSerialOwner;
 use crate::emacs_core::eval::parallel_entry::serial_turn::OwnerSerialState;
 use crate::emacs_core::eval::world::TurnRight;
@@ -173,13 +176,24 @@ fn run_in_live_green_era<S, M, P>(
                             heap,
                         };
                         peer_body(&mut state, &mut port, home, idle_receipt);
+                        let state_left = match retire_dormant_state_under_ticket_for_test(
+                            state,
+                            home,
+                            &mut port,
+                            BOUND,
+                            standalone,
+                        ) {
+                            Ok(()) => None,
+                            Err((state, _refusal)) => Some(state),
+                        };
                         let mutator = port.exit();
                         retire(mutator);
-                        // Wait until `main_handle` has exited before dropping
-                        // `state` (`Context::drop` detaches the World's
-                        // non-atomic `ObservationWorld` block).
-                        let _ = peer_drop_rx.recv_timeout(BOUND);
-                        drop(state);
+                        if let Some(state) = state_left {
+                            // Poisoned fallback only: wait until `main_handle`
+                            // has exited before dropping `state` off-ticket.
+                            let _ = peer_drop_rx.recv_timeout(BOUND);
+                            drop_shared_owner_state_without_ticket_for_test(state);
+                        }
                     });
                     peer_idle_rx.recv_timeout(BOUND).expect("peer idle");
                     Some(handle)

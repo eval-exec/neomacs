@@ -79,6 +79,14 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "IN_NMJIT_LEAF_CALL",
         TlsClass::SourceOnly,
     ),
+    // SourceOnly: no Lisp Value; a debug/test-only Cell<usize> nesting counter
+    // verifying shared-World OwnerSerialState drops occur under `&LocalSerialOwner`
+    // (or explicit single-threaded/post-drain test opt-out), compiled out of release.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/parallel_entry/serial_detach.rs",
+        "AUTHORIZED_SHARED_OWNER_DROP_DEPTH",
+        TlsClass::SourceOnly,
+    ),
     // Ordinary waits retain the native stack on the same Running carrier
     // (eval/green/scheduler.rs wait_for_wake recv; carrier.rs Running slot,
     // carrier_loop accepts the next job only after run_carrier_job returns).

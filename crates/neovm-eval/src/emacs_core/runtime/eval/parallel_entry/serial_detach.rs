@@ -127,6 +127,94 @@ struct SerialParkedRoots {
     jit: crate::emacs_core::jit::green_owner::ParkedJit,
 }
 
+#[cfg(any(debug_assertions, test))]
+thread_local! {
+    /// Nesting depth of authorized drops of a shared-World
+    /// `OwnerSerialState<Context, _>` (entered via
+    /// `serial_park::drop_under_ticket(&LocalSerialOwner, ...)` or the
+    /// explicit `#[cfg(test)]` single-threaded/post-drain opt-out).
+    static AUTHORIZED_SHARED_OWNER_DROP_DEPTH: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Drop guard embedded in [`DetachedOwner`] for shared-World (Green/era)
+/// owners. Disarmed on [`Context::reattach_serial_owner`]; if a dormant
+/// shared-World `OwnerSerialState<Context, _>` is dropped without holding a
+/// serial ticket witness (`&LocalSerialOwner` via
+/// `serial_park::drop_under_ticket` / `give_back_initial_seat_releasing` /
+/// `HeldReleaseTicket::give_back_releasing` /
+/// `retire_dormant_state_under_ticket_for_test`), debug and test builds panic
+/// immediately rather than silently racing `ObservationWorld`'s non-atomic
+/// `Rc` refcount with another owner's reattach.
+#[derive(Debug)]
+struct SharedOwnerDropGuard {
+    #[cfg(any(debug_assertions, test))]
+    armed: bool,
+}
+
+impl SharedOwnerDropGuard {
+    #[inline]
+    fn new(shared_world: bool) -> Self {
+        #[cfg(not(any(debug_assertions, test)))]
+        let _ = shared_world;
+        Self {
+            #[cfg(any(debug_assertions, test))]
+            armed: shared_world,
+        }
+    }
+
+    #[inline]
+    fn disarm(mut self) {
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.armed = false;
+        }
+        std::mem::forget(self);
+    }
+}
+
+#[cfg(any(debug_assertions, test))]
+impl Drop for SharedOwnerDropGuard {
+    fn drop(&mut self) {
+        if !self.armed || std::thread::panicking() {
+            return;
+        }
+        let authorized = AUTHORIZED_SHARED_OWNER_DROP_DEPTH.with(|d| d.get() > 0);
+        assert!(
+            authorized,
+            "shared-World OwnerSerialState<Context, _> dropped without holding a serial ticket; \
+             drop it under `&LocalSerialOwner` via `serial_park::drop_under_ticket` / \
+             `give_back_initial_seat_releasing` / `HeldReleaseTicket::give_back_releasing` / \
+             `retire_dormant_state_under_ticket_for_test` (or \
+             `drop_shared_owner_state_without_ticket_for_test` in single-threaded or post-drain tests)"
+        );
+    }
+}
+
+/// Execute `f` inside an authorized shared-World `OwnerSerialState` drop
+/// scope. Callers must hold `&LocalSerialOwner` (via
+/// `serial_park::drop_under_ticket`) or be in an explicit single-threaded /
+/// post-drain test opt-out (`drop_shared_owner_state_without_ticket_for_test`).
+#[inline]
+pub(super) fn with_authorized_shared_owner_drop<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(any(debug_assertions, test))]
+    {
+        struct DepthGuard;
+        impl Drop for DepthGuard {
+            fn drop(&mut self) {
+                AUTHORIZED_SHARED_OWNER_DROP_DEPTH.with(|d| d.set(d.get() - 1));
+            }
+        }
+        AUTHORIZED_SHARED_OWNER_DROP_DEPTH.with(|d| d.set(d.get() + 1));
+        let _guard = DepthGuard;
+        f()
+    }
+    #[cfg(not(any(debug_assertions, test)))]
+    {
+        f()
+    }
+}
+
 /// Both proofs of one detachment, plus whether this detach stowed the World's
 /// carried state and any mid-turn collect root lease.
 #[must_use = "a detached owner returns only through `SerialHost::reattach`"]
@@ -147,6 +235,7 @@ pub(crate) struct DetachedOwner {
     /// restore them after `reset_carrier_tls()`. Always `None` for Green
     /// Worlds, which restore directly from `GreenRuntime::bootstrap`.
     sim_native_tables: Option<SavedNativeTables>,
+    drop_guard: SharedOwnerDropGuard,
 }
 
 impl DetachedOwner {
@@ -222,10 +311,8 @@ impl Context {
         let current_buffer = self.edit.buffers.current_buffer_id();
         self.threads
             .set_thread_current_buffer(saved_thread_id, current_buffer);
-        let sim_native_tables = self
-            .green_runtime_ref()
-            .is_none()
-            .then(SavedNativeTables::capture);
+        let shared_world = self.green_runtime_ref().is_some();
+        let sim_native_tables = (!shared_world).then(SavedNativeTables::capture);
         let parked = self.park_owner();
         let world = if self.stow_serial_world_state() {
             DetachedWorldCarriers::Stowed
@@ -250,6 +337,7 @@ impl Context {
             parked_roots: None,
             saved_thread_id,
             sim_native_tables,
+            drop_guard: SharedOwnerDropGuard::new(shared_world),
         })
     }
 
@@ -281,10 +369,8 @@ impl Context {
         let current_buffer = self.edit.buffers.current_buffer_id();
         self.threads
             .set_thread_current_buffer(saved_thread_id, current_buffer);
-        let sim_native_tables = self
-            .green_runtime_ref()
-            .is_none()
-            .then(SavedNativeTables::capture);
+        let shared_world = self.green_runtime_ref().is_some();
+        let sim_native_tables = (!shared_world).then(SavedNativeTables::capture);
         // 1. L6.7c (b): close open bump-allocation regions before the keeper's
         //    collecting stop.
         self.tagged_heap.close_alloc_regions();
@@ -363,6 +449,7 @@ impl Context {
             }),
             saved_thread_id,
             sim_native_tables,
+            drop_guard: SharedOwnerDropGuard::new(shared_world),
         })
     }
 
@@ -451,7 +538,9 @@ impl Context {
             parked_roots,
             saved_thread_id,
             sim_native_tables,
+            drop_guard,
         } = detached;
+        drop_guard.disarm();
         match world {
             DetachedWorldCarriers::Stowed => {
                 debug_assert!(

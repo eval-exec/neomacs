@@ -588,7 +588,8 @@ fn l64_further_green_owner_detaches_without_corrupting_unparked_main() {
         assert_eq!(ticket, (7, "ticket-1"));
         assert_eq!(refusal, TurnRefusal::Host(HostRefusal::WorldHeldElsewhere));
         assert!(names_no_heap(), "refusal keeps the worker thread detached");
-        drop(state);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test(state);
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
         to_main.send(baton).expect("return baton to main");
     });
     let baton = from_worker.recv().expect("baton returns from worker");
@@ -638,7 +639,8 @@ fn l64_further_green_owner_acquires_stowed_world_carriers_on_begin() {
             ev.display_var_change_count = 88;
         });
         assert_eq!(ended(turn), (7, "ticket-1"));
-        drop(state);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test(state);
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
         to_main.send(baton).expect("return baton to main");
     });
     let baton = from_worker.recv().expect("baton returns from worker");
@@ -742,7 +744,8 @@ fn l64_begin_refuses_to_run_against_placeholders_when_world_is_held_elsewhere() 
         });
         assert_eq!(ended(turn), (7, "ticket-2"));
         assert!(names_no_heap(), "end detaches worker TLS again");
-        drop(state);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test(state);
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
         to_main.send(baton).expect("return baton to main");
     });
 
@@ -834,9 +837,12 @@ fn l67c_nit1_active_serial_turn_refuses_same_address_same_heap_foreign_context()
         });
         assert_eq!(ended(turn), (7, "ticket-nit1"));
         assert!(names_no_heap());
-        drop(state);
-        drop(owner_b_proof);
-        drop(owner_b);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test((
+            state,
+            owner_b_proof,
+            owner_b,
+        ));
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
         to_main.send(baton).expect("return baton to main");
     });
 

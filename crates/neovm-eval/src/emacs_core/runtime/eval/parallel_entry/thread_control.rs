@@ -1363,7 +1363,7 @@ pub(super) fn complete_parallel_owner_retirement<'era>(
     //    shared dynamic-module registry detached and slab still live).
     // 2. Retire the native live-thread root edge -> `RetiredCompletion`.
     // 3. Remove and free this owner's `OwnerSlab` from `OwnerSlabRegistry`.
-    drop(state);
+    super::serial_park::drop_under_ticket(&local, state);
     let retired = retire_world.retire_thread_completion(&local, completion);
     let slab_unregistered = if let Some(slab) = slab_ptr {
         // SAFETY: `slab_handle` was dropped at entry, `state` (owning the

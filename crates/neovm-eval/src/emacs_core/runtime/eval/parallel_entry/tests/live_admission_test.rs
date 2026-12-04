@@ -891,12 +891,13 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                             );
                         },
                     );
-                    live.end(&mut port).ok().expect("end live turn");
+                    live.finish_for_release_for_test()
+                        .ok()
+                        .expect("detach live turn for release")
+                        .give_back_releasing(&mut port, state);
                     let mutator = port.exit();
                     retire_mutator_rooted(mutator).expect("retire mutator");
-                    drop(state);
                     drop(owner_wh);
-                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     owner_ctl.unregister();
                 });
 
@@ -1058,12 +1059,13 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                             );
                         },
                     );
-                    live.end(&mut port).ok().expect("end live turn");
+                    live.finish_for_release_for_test()
+                        .ok()
+                        .expect("detach live turn for release")
+                        .give_back_releasing(&mut port, state);
                     let mutator = port.exit();
                     retire_mutator_rooted(mutator).expect("retire mutator");
-                    drop(state);
                     drop(owner_wh);
-                    crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
                     let _ = owner_done_tx.send(());
                 });
 

@@ -14,7 +14,10 @@ use crate::emacs_core::eval::parallel_entry::keeper_driver::{
 use crate::emacs_core::eval::parallel_entry::owned_source::era_fixture::{
     KeeperPanicGuard, activate, close, finish_fixture, keeper_serve, retire,
 };
-use crate::emacs_core::eval::parallel_entry::serial_park::{KeeperPort, SerialHome, begin_turn};
+use crate::emacs_core::eval::parallel_entry::serial_park::{
+    KeeperPort, SerialHome, begin_turn, drop_shared_owner_state_without_ticket_for_test,
+    retire_dormant_state_under_ticket_for_test,
+};
 use crate::emacs_core::eval::parallel_entry::serial_ticket::LocalSerialOwner;
 use crate::emacs_core::eval::parallel_entry::serial_turn::OwnerSerialState;
 use crate::emacs_core::eval::parallel_entry::thread_control::{
@@ -181,14 +184,28 @@ where
                         peer_body(&mut state, &mut port, home, &peer_control);
                     }))
                     .err();
+                    let state_left = if peer_panic.is_none() {
+                        match retire_dormant_state_under_ticket_for_test(
+                            state,
+                            home,
+                            &mut port,
+                            BOUND,
+                            standalone,
+                        ) {
+                            Ok(()) => None,
+                            Err((state, _refusal)) => Some(state),
+                        }
+                    } else {
+                        Some(state)
+                    };
                     let mutator = port.exit();
                     retire(mutator);
-                    // Wait until `main_handle` has exited before dropping `state`
-                    // (`Context::drop` detaches the World's non-atomic
-                    // `ObservationWorld` block, which races Main's
-                    // `unstow_carried_state` if dropped concurrently).
-                    let _ = peer_drop_rx.recv_timeout(BOUND);
-                    drop(state);
+                    if let Some(state) = state_left {
+                        // Panicked or already-poisoned fallback only: wait until
+                        // `main_handle` has exited before dropping `state` off-ticket.
+                        let _ = peer_drop_rx.recv_timeout(BOUND);
+                        drop_shared_owner_state_without_ticket_for_test(state);
+                    }
                     peer_panic
                 });
                 peer_idle_rx.recv_timeout(BOUND).expect("peer idle");
@@ -1641,7 +1658,7 @@ fn e53a_active_serial_park_scope_refuses_foreign_context_with_exact_identity() {
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
     let baton = main.start_green_runtime().expect("start Green runtime");
     let control = main.green_control();
-    let _main_state: OwnerSerialState<Context, LocalSerialOwner> =
+    let main_state: OwnerSerialState<Context, LocalSerialOwner> =
         OwnerSerialState::new(1, Box::new(main))
             .ok()
             .expect("detach main and stow World carriers");
@@ -1706,12 +1723,16 @@ fn e53a_active_serial_park_scope_refuses_foreign_context_with_exact_identity() {
             );
             owner_b
         });
-        live.end(&mut port).ok().expect("end live turn");
+        live.finish_for_release_for_test()
+            .ok()
+            .expect("detach live turn for release")
+            .give_back_releasing(&mut port, state);
         owner_b.retire_green_owner();
         owner_ctl.unregister();
         baton
     });
     let _baton = worker.join().expect("worker finished cleanly");
+    drop_shared_owner_state_without_ticket_for_test(main_state);
 }
 
 /// Blocker 1 regression row (lead #15273): a heap-allocated Lisp value
