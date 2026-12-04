@@ -1063,10 +1063,8 @@ pub fn is_image_spec(value: &Value) -> bool {
         match recognized[index] {
             ":file" => file = Some(value.is_string()),
             ":data" => data = Some(value.is_string()),
-            ":color-symbols" if kind == ImageType::Xpm => {
-                if !xpm_valid_color_symbols_p(value) {
-                    return false;
-                }
+            ":color-symbols" if kind == ImageType::Xpm && !xpm_valid_color_symbols_p(value) => {
+                return false;
             }
             _ => {}
         }

@@ -183,7 +183,7 @@ fn compare(backend: GuiBackend) {
         "requires the pinned checked GNU oracle"
     );
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
-        .start_session(&artifacts.join("gnu-session"))
+        .start_session(artifacts.join("gnu-session"))
         .unwrap();
     let reference = observe(
         &root,
@@ -201,7 +201,7 @@ fn compare(backend: GuiBackend) {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release/neomacs"));
     let neo_session = DisplayHarness::for_backend(backend)
-        .start_session(&artifacts.join("neo-session"))
+        .start_session(artifacts.join("neo-session"))
         .unwrap();
     let actual = observe(
         &root,
