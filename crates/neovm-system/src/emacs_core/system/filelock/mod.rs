@@ -4,6 +4,7 @@
 //! `restore-buffer-modified-p` when a file-visiting buffer changes between
 //! modified and unmodified states.
 
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_args_range};
 use std::fs;
@@ -802,15 +803,11 @@ pub fn builtin_lock_buffer(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("lock-buffer", &args, 0, 1)?;
-    let filename = if let Some(filename) = args.first() {
-        if filename.is_nil() {
-            None
-        } else {
-            {
-                let _ = neovm_eval::emacs_core::builtins::expect_lisp_string(filename)?;
-                Some(*filename)
-            }
-        }
+    // GNU filelock.c:Flock_buffer defaults both omission and NIL to the
+    // current buffer's visited file before testing whether it is modified.
+    let filename = if let Some(filename) = args.optional(0) {
+        let _ = neovm_eval::emacs_core::builtins::expect_lisp_string(&filename)?;
+        Some(filename)
     } else {
         let current = eval
             .edit

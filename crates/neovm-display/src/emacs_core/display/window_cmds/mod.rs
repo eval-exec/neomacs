@@ -4318,7 +4318,8 @@ pub fn builtin_window_scroll_bars(
         if persistent { Value::T } else { Value::NIL },
     ]))
 }
-/// `(set-window-scroll-bars WINDOW &optional WIDTH VERTICAL-TYPE HEIGHT HORIZONTAL-TYPE)` -> nil.
+/// `(set-window-scroll-bars WINDOW &optional WIDTH VERTICAL-TYPE HEIGHT HORIZONTAL-TYPE PERSISTENT)`.
+/// Missing type slots are NIL (no bar); T explicitly selects the frame default.
 #[doc(hidden)]
 pub fn builtin_set_window_scroll_bars(
     eval: &mut neovm_eval::emacs_core::eval::Context,
@@ -4353,7 +4354,7 @@ pub fn builtin_set_window_scroll_bars(
     } else {
         None
     };
-    let vertical_type = args.get(2).copied().unwrap_or(Value::T);
+    let vertical_type = args.get(2).copied().unwrap_or(Value::NIL);
     if !valid_vertical_scroll_bar_type(vertical_type) {
         return Err(signal(
             "error",
@@ -4374,7 +4375,7 @@ pub fn builtin_set_window_scroll_bars(
     } else {
         None
     };
-    let horizontal_type = args.get(4).copied().unwrap_or(Value::T);
+    let horizontal_type = args.get(4).copied().unwrap_or(Value::NIL);
     if !valid_horizontal_scroll_bar_type(horizontal_type) {
         return Err(signal(
             "error",
