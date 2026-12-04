@@ -4,7 +4,7 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-neomacs_bin=${NEOMACS_BIN:-"$repo_root/target/release/neomacs"}
+neomacs_bin=${NEOMACS_BIN:-"$repo_root/target/dist/neomacs"}
 probe_el="$repo_root/test/neomacs/native-video-path-probe.el"
 video_file=${1:-${NEOMACS_VIDEO_PROBE_FILE:-}}
 probe_dir="$repo_root/target/neomacs-video-probe"
@@ -19,12 +19,12 @@ if [[ -z $video_file || ! -r $video_file ]]; then
     exit 2
 fi
 if [[ ! -x $neomacs_bin ]]; then
-    echo "error: release binary not found: $neomacs_bin" >&2
-    echo "run: cargo xtask fresh-build --release" >&2
+    echo "error: shipping binary not found: $neomacs_bin" >&2
+    echo "run: cargo xtask fresh-build --profile dist" >&2
     exit 2
 fi
-if ! "$neomacs_bin" --version | grep -Eq '^Build: release(/bench)? '; then
-    echo "error: native video probes must use a release Neomacs build" >&2
+if ! "$neomacs_bin" --version | grep -Eq '^Build: (dist|dist-pgo) '; then
+    echo "error: native video probes require a shipping dist or dist-pgo Neomacs build" >&2
     exit 2
 fi
 if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
@@ -43,7 +43,7 @@ export RUST_LOG=${RUST_LOG:-info}
 
 rm -f "$result_file"
 
-echo "release binary: $neomacs_bin"
+echo "shipping binary: $neomacs_bin"
 echo "video input: $NEOMACS_VIDEO_PROBE_FILE"
 echo "probe log: $log_file"
 

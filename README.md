@@ -229,10 +229,15 @@ git clone https://github.com/eval-exec/neomacs && cd neomacs
 nix develop --accept-flake-config
 
 # Compiles Rust, bootstraps Elisp, generates the portable dump and Info manuals
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
-./target/release/neomacs
+./target/dist/neomacs
 ```
+
+`dist` is the shipping configuration and the profile to use for performance
+comparisons. For faster day-to-day optimized development builds, use
+`cargo xtask fresh-build --release` and run `./target/release/neomacs`.
+Each profile has its own executable and matching portable dump.
 
 `fresh-build` is incremental by default, like GNU's plain `make`: it rebuilds
 only what a staleness predicate selects (a warm tree takes seconds). That

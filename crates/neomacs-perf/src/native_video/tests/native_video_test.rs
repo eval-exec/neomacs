@@ -17,16 +17,47 @@ fn presentation_target_preserves_non_zero_gui_dimensions() {
 }
 
 #[test]
-fn only_known_optimized_neomacs_profiles_are_accepted() {
-    let release = "Neomacs 0.0.16\nBuild: release for x86_64-unknown-linux-gnu with rustc 1.96.1";
-    let debug = "Neomacs 0.0.16\nBuild: debug for x86_64-unknown-linux-gnu with rustc 1.96.1";
-
+fn native_video_acceptance_requires_shipping_profiles_without_relabeling_history() {
+    for (profile, expected) in [
+        ("dist", NativeVideoBuildProfile::Dist),
+        ("dist-pgo", NativeVideoBuildProfile::DistPgo),
+    ] {
+        let version = format!(
+            "Neomacs 0.0.21\nBuild: {profile} for x86_64-unknown-linux-gnu with rustc 1.96.1"
+        );
+        assert_eq!(
+            NativeVideoBuildProfile::from_version(&version),
+            Ok(expected)
+        );
+    }
+    for profile in [
+        "debug",
+        "release",
+        "profiling",
+        "release-pgo",
+        "release-pgo-profiling",
+        "distpgo",
+        "dist-pgo-profiling",
+        "custom",
+    ] {
+        let version = format!(
+            "Neomacs 0.0.21\nBuild: {profile} for x86_64-unknown-linux-gnu with rustc 1.96.1"
+        );
+        assert!(
+            NativeVideoBuildProfile::from_version(&version).is_err(),
+            "{profile}"
+        );
+    }
+    assert!(NativeVideoBuildProfile::from_version("Neomacs 0.0.21").is_err());
+    // Existing artifacts retain their historical profile identity when read.
     assert_eq!(
-        NativeVideoBuildProfile::from_version(release),
-        Ok(NativeVideoBuildProfile::Release)
+        serde_json::from_str::<NativeVideoBuildProfile>(r#""release-pgo""#).unwrap(),
+        NativeVideoBuildProfile::ReleasePgo
     );
-    assert!(NativeVideoBuildProfile::from_version(debug).is_err());
-    assert!(NativeVideoBuildProfile::from_version("Neomacs 0.0.16").is_err());
+    assert_eq!(
+        serde_json::to_string(&NativeVideoBuildProfile::DistPgo).unwrap(),
+        r#""dist-pgo""#
+    );
 }
 
 #[test]

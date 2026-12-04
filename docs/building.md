@@ -26,15 +26,20 @@ Build commands in this document are run from the repository root.
 nix develop --accept-flake-config
 
 # Build NEO Emacs (compiles Rust, bootstraps Elisp, generates pdump)
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
 # On memory-constrained machines (including 8 GiB WSL guests), serialize the
 # Cargo compilation stages. This trades build time for a lower peak RSS.
-cargo xtask fresh-build --release --low-memory
+cargo xtask fresh-build --profile dist --low-memory
 
 # Run
-./target/release/neomacs
+./target/dist/neomacs
 ```
+
+`dist` preserves the shipping code-generation settings. For faster optimized
+local iteration, use `cargo xtask fresh-build --release` and run
+`./target/release/neomacs`. Use `dist` for release packaging and performance
+comparisons; do not mix executables and portable dumps across profiles.
 
 The fresh build also generates all 66 Info manuals and their directory index
 under `info/`, using the built Neomacs to export the Org manuals.
@@ -61,7 +66,7 @@ compiles every manual as well.
 To regenerate every manual with an existing binary, run:
 
 ```bash
-cargo xtask build-info --binary target/release/neomacs
+cargo xtask build-info --binary target/dist/neomacs
 ```
 
 Release packaging requires the complete generated manual set, including when
@@ -70,12 +75,13 @@ tool paths.
 
 ## Testing
 
-After a release fresh build, run the main parity suites with:
+After a fresh build, run the main parity suites with:
 
 ```bash
 cargo nextest run -p neovm-core --no-fail-fast
 cargo nextest run -p neovm-oracle-tests --no-fail-fast
-cargo nextest run -p neomacs-tui-tests --release --no-fail-fast
+NEOMACS_TUI_NEOMACS_BIN="$PWD/target/dist/neomacs" \
+  cargo nextest run -p neomacs-tui-tests --release --no-fail-fast
 ```
 
 The TUI harness uses `target/release/neomacs` by default, regardless of the
@@ -160,10 +166,10 @@ sudo pacman -S --needed \
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Build NEO Emacs (compiles Rust, bootstraps Elisp, generates pdump)
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
 # Run
-./target/release/neomacs
+./target/dist/neomacs
 ```
 
 Other distributions should follow similar dependency installation with their
@@ -185,10 +191,10 @@ sudo dnf install -y \
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Build NEO Emacs (compiles Rust, bootstraps Elisp, generates pdump)
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
 # Run
-./target/release/neomacs
+./target/dist/neomacs
 ```
 
 `libdrm-devel` and `gawk` are easy to miss — the first is linked by
@@ -219,7 +225,7 @@ This is what GNU Emacs does on macOS (`src/nsxwidget.m`), and the placement
 algorithm is ported from `src/xwidget.c`.  The adapter lives in
 `crates/neomacs-webview/src/platform/macos` and is compiled by the `webview`
 Cargo feature, which the darwin production capability row in `Cargo.toml`
-requests, so `cargo xtask fresh-build --release` and the Nix package ship it.
+requests, so `cargo xtask fresh-build --profile dist` and the Nix package ship it.
 `xwidget-internal` is advertised only when that backend is compiled in.
 
 What works, as of the follow-ups to
@@ -294,10 +300,10 @@ export LIBRARY_PATH="$(brew --prefix gmp)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Build NEO Emacs
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
 # Run
-./target/release/neomacs
+./target/dist/neomacs
 ```
 
 ## NixOS / Nix
@@ -410,9 +416,9 @@ nix build \
 ### Manual build (inside dev shell)
 
 ```bash
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 
 # Lower-memory alternative; equivalent to passing --jobs 1 to every Cargo
 # compilation owned by the fresh-build pipeline.
-cargo xtask fresh-build --release --low-memory
+cargo xtask fresh-build --profile dist --low-memory
 ```

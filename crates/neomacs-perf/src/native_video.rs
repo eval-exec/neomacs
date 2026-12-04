@@ -57,13 +57,16 @@ impl fmt::Display for InvalidPresentationTarget {
 
 impl std::error::Error for InvalidPresentationTarget {}
 
-/// Optimized build profiles accepted by the physical-GPU acceptance test.
+/// Build-profile identities retained in native-video artifacts.
+/// New physical-GPU acceptance runs require the shipping dist profiles.
 /// Unknown/custom profiles are rejected because their optimization settings
 /// cannot be inferred safely from a name.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum NativeVideoBuildProfile {
     Release,
+    Dist,
+    DistPgo,
     Profiling,
     ReleasePgo,
     ReleasePgoProfiling,
@@ -77,12 +80,10 @@ impl NativeVideoBuildProfile {
             .and_then(|line| line.split_whitespace().next())
             .ok_or_else(|| "Neomacs --version did not report a build profile".to_owned())?;
         match profile {
-            "release" => Ok(Self::Release),
-            "profiling" => Ok(Self::Profiling),
-            "release-pgo" => Ok(Self::ReleasePgo),
-            "release-pgo-profiling" => Ok(Self::ReleasePgoProfiling),
+            "dist" => Ok(Self::Dist),
+            "dist-pgo" => Ok(Self::DistPgo),
             profile => Err(format!(
-                "sustained native-video performance requires an optimized release profile, got {profile:?}"
+                "sustained native-video performance requires a shipping dist or dist-pgo profile, got {profile:?}"
             )),
         }
     }

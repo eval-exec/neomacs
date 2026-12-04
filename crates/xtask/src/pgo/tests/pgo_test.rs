@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn skip_build_never_selects_training_even_for_a_consuming_profile() {
-    for name in ["release-pgo", "release-pgo-profiling"] {
+    for name in ["dist-pgo", "dist-pgo-profiling"] {
         let options = FreshBuildOptions::parse(
             PathBuf::from("/repo"),
             ["--profile", name, "--skip-build"].map(OsString::from),
@@ -13,6 +13,35 @@ fn skip_build_never_selects_training_even_for_a_consuming_profile() {
             FreshBuildOperation::ExistingProduct
         );
     }
+}
+
+#[test]
+fn only_dist_pgo_consumers_select_native_training() {
+    for (name, expected) in [
+        ("release", FreshBuildOperation::BuildProduct),
+        ("dist", FreshBuildOperation::BuildProduct),
+        ("profiling", FreshBuildOperation::BuildProduct),
+        ("dist-pgo-gen", FreshBuildOperation::BuildProduct),
+        ("dist-pgo", FreshBuildOperation::NativePgo),
+        ("dist-pgo-profiling", FreshBuildOperation::NativePgo),
+    ] {
+        let options = FreshBuildOptions::parse(
+            PathBuf::from("/repo"),
+            ["--profile", name].map(OsString::from),
+        )
+        .unwrap();
+        assert_eq!(FreshBuildOperation::for_options(&options), expected);
+    }
+    assert!(CodegenContract::for_consumer(&BuildProfile::Dist).is_err());
+    assert!(CodegenContract::for_consumer(&BuildProfile::DistPgoGen).is_err());
+    assert!(matches!(
+        CodegenContract::for_consumer(&BuildProfile::DistPgo),
+        Ok(CodegenContract::Shipping)
+    ));
+    assert!(matches!(
+        CodegenContract::for_consumer(&BuildProfile::DistPgoProfiling),
+        Ok(CodegenContract::Diagnostic)
+    ));
 }
 
 #[test]
@@ -123,38 +152,72 @@ fn default_and_vm_children_have_distinct_jit_and_raw_ownership() {
 fn generation_and_consumer_have_matched_shipping_codegen_and_honest_profile_labels() {
     let generation = ChildEnvironment::cargo(
         "generate".into(),
-        &BuildProfile::ReleasePgoGen,
+        &BuildProfile::DistPgoGen,
         CodegenContract::Shipping,
     );
     let consumer = ChildEnvironment::cargo(
         "consume".into(),
-        &BuildProfile::ReleasePgo,
+        &BuildProfile::DistPgo,
         CodegenContract::Shipping,
     );
     assert_eq!(
-        generation.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_GEN_DEBUG")],
+        generation.set[OsStr::new("CARGO_PROFILE_DIST_PGO_GEN_DEBUG")],
         "0"
     );
     assert_eq!(
-        consumer.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_DEBUG")],
+        consumer.set[OsStr::new("CARGO_PROFILE_DIST_PGO_DEBUG")],
         "0"
     );
     assert_eq!(
         generation.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
-        "release-pgo-gen"
+        "dist-pgo-gen"
     );
     assert_eq!(
         consumer.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
-        "release-pgo"
+        "dist-pgo"
     );
+    for (key, value) in [
+        ("LTO", "fat"),
+        ("DEBUG", "0"),
+        ("CODEGEN_UNITS", "1"),
+        ("INCREMENTAL", "false"),
+        ("OPT_LEVEL", "3"),
+        ("STRIP", "none"),
+        ("PANIC", "unwind"),
+        ("DEBUG_ASSERTIONS", "false"),
+        ("OVERFLOW_CHECKS", "false"),
+        ("SPLIT_DEBUGINFO", "off"),
+    ] {
+        assert_eq!(
+            generation.set[OsStr::new(&format!("CARGO_PROFILE_DIST_PGO_GEN_{key}"))],
+            value
+        );
+        assert_eq!(
+            consumer.set[OsStr::new(&format!("CARGO_PROFILE_DIST_PGO_{key}"))],
+            value
+        );
+    }
     let diagnostic = ChildEnvironment::cargo(
         "generate".into(),
-        &BuildProfile::ReleasePgoGen,
+        &BuildProfile::DistPgoGen,
         CodegenContract::Diagnostic,
     );
     assert_eq!(
-        diagnostic.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_GEN_DEBUG")],
+        diagnostic.set[OsStr::new("CARGO_PROFILE_DIST_PGO_GEN_DEBUG")],
         "2"
+    );
+    let diagnostic_consumer = ChildEnvironment::cargo(
+        "consume".into(),
+        &BuildProfile::DistPgoProfiling,
+        CodegenContract::Diagnostic,
+    );
+    assert_eq!(
+        diagnostic_consumer.set[OsStr::new("CARGO_PROFILE_DIST_PGO_PROFILING_DEBUG")],
+        "2"
+    );
+    assert_eq!(
+        diagnostic_consumer.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
+        "dist-pgo-profiling"
     );
 }
 
@@ -203,8 +266,8 @@ fn merge_requires_both_exact_pass_inventories_and_excludes_preparation() {
 #[test]
 fn product_publication_keeps_native_outputs_and_includes_the_shipped_client() {
     let directory = tempfile::tempdir().unwrap();
-    let native = directory.path().join("target/host/release-pgo");
-    let public = directory.path().join("target/release-pgo");
+    let native = directory.path().join("target/host/dist-pgo");
+    let public = directory.path().join("target/dist-pgo");
     fs::create_dir_all(&native).unwrap();
     for name in ["neomacs", "neomacsclient"] {
         fs::write(native.join(crate::executable_name(name)), name).unwrap();
@@ -444,7 +507,7 @@ fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence
     fs::write(&training, b"keep trainer receipt").unwrap();
     let consumer = owner
         .target
-        .join(BuildProfile::ReleasePgo.target_subdir())
+        .join(BuildProfile::DistPgo.target_subdir())
         .join("neomacs");
     fs::create_dir_all(consumer.parent().unwrap()).unwrap();
     fs::write(&consumer, b"keep optimized product").unwrap();
@@ -600,7 +663,7 @@ fn cleanup_rejects_symlinked_profile_directory_before_any_removal() {
         outside.path(),
         directory
             .path()
-            .join(BuildProfile::ReleasePgoGen.target_subdir()),
+            .join(BuildProfile::DistPgoGen.target_subdir()),
     )
     .unwrap();
     let proof = VerifiedMerge::seal(&paths, &passes, &command).unwrap();

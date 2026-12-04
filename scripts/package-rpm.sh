@@ -25,7 +25,7 @@ Requires rpmbuild to be installed.
 
 Options:
   --target TRIPLE Rust target triple. Defaults to host.
-  --skip-build    Reuse existing target/release artifacts.
+  --skip-build    Reuse existing target/dist artifacts (or NEOMACS_RELEASE_DIR).
   --no-smoke      Do not smoke-test the binary.
 
 Output:

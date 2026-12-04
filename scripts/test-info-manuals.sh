@@ -60,6 +60,57 @@ expect_packager_failure() {
 expect_packager_failure package-release.sh --target x86_64-apple-darwin
 expect_packager_failure package-macos-app.sh
 
+# Default shipping selection must reach dist's preflight, while the explicit
+# release directory above remains a supported override. No editor is executed.
+mkdir -p "$package_root/target/dist"
+for binary in neomacs neomacsclient neomacs.pdump; do
+  printf 'unused dist fixture artifact\n' >"$package_root/target/dist/$binary"
+done
+for script in package-release.sh package-macos-app.sh; do
+  args=()
+  if [[ "$script" == package-release.sh ]]; then
+    args=(--target x86_64-apple-darwin)
+  fi
+  if env -u NEOMACS_RELEASE_DIR -u MACOS_SIGNING_IDENTITY \
+    -u MACOS_NOTARY_KEY_PATH -u MACOS_NOTARY_KEY_ID -u MACOS_NOTARY_ISSUER_ID \
+    MACOS_DISTRIBUTION_MODE=adhoc \
+    bash "$package_root/scripts/$script" --skip-build --no-smoke "${args[@]}" \
+    >"$scratch/default-dist.log" 2>&1; then
+    echo "$script accepted missing Info manuals from the default dist product" >&2
+    exit 1
+  fi
+  grep -Fq "cargo xtask build-info --binary $package_root/target/dist/neomacs" \
+    "$scratch/default-dist.log"
+  [[ ! -d "$package_root/dist" ]]
+done
+
+# Exercise each real build entry point with a stub Cargo, stopping before any
+# build or staging. A profile typo must not silently build the fast dev product.
+mkdir "$scratch/cargo-probe"
+cat >"$scratch/cargo-probe/cargo" <<'CARGO'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$PACKAGER_CARGO_LOG"
+exit 73
+CARGO
+chmod +x "$scratch/cargo-probe/cargo"
+printf '%s\n' xtask fresh-build --profile dist --bootstrap-clean >"$scratch/expected-cargo-args"
+for script in package-release.sh package-macos-app.sh; do
+  args=()
+  if [[ "$script" == package-release.sh ]]; then
+    args=(--target x86_64-apple-darwin)
+  fi
+  rc=0
+  env -u NEOMACS_RELEASE_DIR -u MACOS_SIGNING_IDENTITY \
+    -u MACOS_NOTARY_KEY_PATH -u MACOS_NOTARY_KEY_ID -u MACOS_NOTARY_ISSUER_ID \
+    MACOS_DISTRIBUTION_MODE=adhoc PATH="$scratch/cargo-probe:$PATH" \
+    PACKAGER_CARGO_LOG="$scratch/cargo-args" \
+    bash "$package_root/scripts/$script" --no-smoke "${args[@]}" \
+    >"$scratch/default-build.log" 2>&1 || rc=$?
+  [[ "$rc" == 73 ]]
+  cmp "$scratch/expected-cargo-args" "$scratch/cargo-args"
+  [[ ! -d "$package_root/dist" ]]
+done
+
 # shellcheck source=./scripts/lib/info-manuals.sh
 source "$repo_root/scripts/lib/info-manuals.sh"
 

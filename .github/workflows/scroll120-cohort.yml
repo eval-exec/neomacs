@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   runtime:
-    name: CI release runtime
+    name: CI distribution runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -25,25 +25,25 @@ jobs:
       - uses: ./.github/actions/install-build-deps
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-shared-runtime-linux-x86_64
-          cache-shared-key: linux-x86_64-release-2
+          cache-key: scroll120-dist-runtime-linux-x86_64
+          cache-shared-key: linux-x86_64-dist-1
           cache-save-if: "false"
-      # Same product recipe and runtime archive as test-suite.yml, without
-      # that workflow's unrelated ERT/package-install probes.
-      - name: Build fresh CI release runtime
-        run: cargo xtask fresh-build --release
+      # Measure the shipping distribution profile. The independent GUI harness
+      # below keeps its development-profile compilation policy.
+      - name: Build fresh CI distribution runtime
+        run: cargo xtask fresh-build --profile dist
       - name: Package runtime
         run: |
-          test -x target/release/neomacs
-          test -f target/release/neomacs.pdump
+          test -x target/dist/neomacs
+          test -f target/dist/neomacs.pdump
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
           # The fresh-build stamp travels with the binary/tree pair (the
           # oracle harnesses attest it).
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/dist/neomacs.fresh-build-stamp
           tar czf scroll120-runtime.tar.gz \
-            target/release/neomacs target/release/neomacs.pdump \
-            target/release/neomacs.fresh-build-stamp lisp etc
+            target/dist/neomacs target/dist/neomacs.pdump \
+            target/dist/neomacs.fresh-build-stamp lisp etc
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scroll120-runtime
@@ -174,7 +174,7 @@ jobs:
             --extract-to "$TMPDIR/nextest" --workspace-remap "$GITHUB_WORKSPACE" \
             --message-format json > "$TMPDIR/scroll120-list.json"
           sha256sum scroll120-runtime.tar.gz scroll120-gui.tar.zst \
-            target/release/neomacs target/release/neomacs.pdump > "$TMPDIR/scroll120-sha256.txt"
+            target/dist/neomacs target/dist/neomacs.pdump > "$TMPDIR/scroll120-sha256.txt"
       - name: Capture exactly five plain/rich pairs (existing assertions)
         run: |
           python3 - <<'PY'
@@ -197,7 +197,7 @@ jobs:
           W = Path.cwd()
           O = W / 'tmp/scroll120-cohort'
           O.mkdir(exist_ok=False)
-          B = W / 'target/release/neomacs'
+          B = W / 'target/dist/neomacs'
           extracted = W / 'tmp/nextest'
           binaries = [p for p in extracted.rglob('gui-*')
                       if re.fullmatch(r'gui-[0-9a-f]+', p.name) and os.access(p, os.X_OK)]

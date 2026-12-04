@@ -423,13 +423,13 @@ fi
 prov_cpu_pin="$pin"
 
 expected_tier="SoftwareVulkanFast"
-: "${NEOMACS_GUI_TEST_BINARY:=$repo_root/target/release/neomacs}"
+: "${NEOMACS_GUI_TEST_BINARY:=$repo_root/target/dist/neomacs}"
 export NEOMACS_GUI_TEST_BINARY
 export NEOMACS_GUI_TEST_BACKEND="${NEOMACS_GUI_TEST_BACKEND:-x11}"
 export NEOMACS_GUI_SCROLL_STREAM_INPUTS="$stream_inputs"
 prov_binary="$NEOMACS_GUI_TEST_BINARY"
 
-# On a remote host, ALWAYS run `cargo xtask fresh-build --release` so the
+# On a remote host, ALWAYS run `cargo xtask fresh-build --profile dist` so the
 # measured binary, `.pdump`, and `.elc` Lisp tree always correspond to
 # `tip_sha`, unless the caller explicitly opts into a prebuilt binary whose
 # `.fresh-build-stamp` SHA-256 matches the executable.
@@ -447,7 +447,7 @@ if [[ -n "$on_remote_host" ]]; then
             exit 2
         fi
     else
-        cargo xtask fresh-build --release
+        cargo xtask fresh-build --profile dist
     fi
 fi
 
@@ -470,7 +470,7 @@ for command in sway glmark2 xvfb-run timeout taskset; do
     fi
 done
 if [[ ! -x "$NEOMACS_GUI_TEST_BINARY" ]]; then
-    echo "calibrated scroll gate: no executable at $NEOMACS_GUI_TEST_BINARY; run cargo xtask fresh-build --release first" >&2
+    echo "calibrated scroll gate: no executable at $NEOMACS_GUI_TEST_BINARY; run cargo xtask fresh-build --profile dist first" >&2
     exit 2
 fi
 

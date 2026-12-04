@@ -5,6 +5,11 @@ arm64 runner. NixOS is useful for reviewing scripts and auditing an existing
 Mach-O bundle, but it cannot perform Apple's code-signing, notarization,
 stapling, Gatekeeper, or final-container launch checks.
 
+Local shipping builds use `cargo xtask fresh-build --profile dist` and
+`target/dist/neomacs`. The package script uses that profile by default;
+`--release` is for faster optimized development builds. Keep the initial Cargo
+build and the matching `fresh-build --skip-build` on the same profile.
+
 ## Release invariant
 
 Every public macOS binary artifact must have one workflow run proving these
@@ -122,7 +127,7 @@ policy when Developer ID mode is configured.
   Apple's per-app **Open Anyway** flow; never recommend globally disabling
   Gatekeeper.
 - Test every mounted or extracted release artifact on a second clean runner,
-  not `target/release` and not only the pre-container app. The build runner's
+  not `target/dist` and not only the pre-container app. The build runner's
   installed SDK and source tree must not mask missing files.
 - The current public package is Apple Silicon only. An Intel or universal
   release needs its own build and an explicit merge/verification policy; do

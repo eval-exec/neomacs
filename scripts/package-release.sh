@@ -13,9 +13,9 @@ Options:
                   aarch64- or x86_64-apple-darwin on macOS,
                   x86_64-pc-windows-msvc or aarch64-pc-windows-msvc on
                   Windows.
-  --skip-build    Package existing artifacts (target/release, or the directory
+  --skip-build    Package existing artifacts (target/dist, or the directory
                   named by NEOMACS_RELEASE_DIR) without running
-                  cargo xtask fresh-build --release.
+                  cargo xtask fresh-build --profile dist.
   --no-smoke      Do not smoke-test the extracted archive.
 
 Output:
@@ -103,12 +103,12 @@ source "$repo_root/scripts/lib/archlib.sh"
 source "$repo_root/scripts/lib/info-manuals.sh"
 
 if ((skip_build == 0)); then
-  cargo xtask fresh-build --release --bootstrap-clean
+  cargo xtask fresh-build --profile dist --bootstrap-clean
 fi
 
 # NEOMACS_RELEASE_DIR selects the cargo profile directory to package; the
-# release workflow points it at target/release-pgo (see release.yml).
-release_dir="${NEOMACS_RELEASE_DIR:-$repo_root/target/release}"
+# release workflow points it at target/dist-pgo (see release.yml).
+release_dir="${NEOMACS_RELEASE_DIR:-$repo_root/target/dist}"
 dist_dir="$repo_root/dist"
 version="$(get_version)"
 product_name="neomacs"
@@ -128,7 +128,7 @@ fi
 for required in "${required_artifacts[@]}"; do
   if [[ ! -f "$required" ]]; then
     echo "missing required release artifact: $required" >&2
-    echo "run cargo xtask fresh-build --release first, or omit --skip-build" >&2
+    echo "run cargo xtask fresh-build --profile dist first, or omit --skip-build" >&2
     exit 1
   fi
 done

@@ -40,6 +40,12 @@ let
     src = cargoSrc;
     strictDeps = true;
     cargoExtraArgs = cargoBuildArgs;
+    # Use the same shipping profile for cached dependencies, the product,
+    # and xtask's matching portable dump.
+    env = {
+      CARGO_PROFILE = "dist";
+      NEOMACS_BUILD_PROFILE = "dist";
+    };
     nativeBuildInputs = [
       rustToolchain
       pkgs.binutils
@@ -133,7 +139,7 @@ craneLib.buildPackage (
     ];
 
     postBuild = ''
-      cargo xtask fresh-build --release --skip-build
+      cargo xtask fresh-build --profile dist --skip-build
     '';
 
     postInstall = ''
@@ -169,7 +175,7 @@ craneLib.buildPackage (
         bash scripts/install-linux-desktop-assets.sh "$out"
       ''}
 
-      final_pdump="target/release/neomacs.pdump"
+      final_pdump="target/dist/neomacs.pdump"
       if [ ! -f "$final_pdump" ]; then
         echo "missing final pdump image: $final_pdump" >&2
         exit 1

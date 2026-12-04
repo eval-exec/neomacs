@@ -61,17 +61,20 @@ impl FreshBuildOperation {
 #[derive(Clone, Copy, Debug)]
 enum CodegenContract {
     Shipping,
+    // The Cargo profile keeps debug=false for direct builds; xtask deliberately
+    // overrides both PGO stages to debug=2 for this separate diagnostic arm.
     Diagnostic,
 }
 impl CodegenContract {
     fn for_consumer(profile: &BuildProfile) -> Result<Self> {
         match profile {
-            BuildProfile::ReleasePgo => Ok(Self::Shipping),
-            BuildProfile::ReleasePgoProfiling => Ok(Self::Diagnostic),
+            BuildProfile::DistPgo => Ok(Self::Shipping),
+            BuildProfile::DistPgoProfiling => Ok(Self::Diagnostic),
             BuildProfile::Release
+            | BuildProfile::Dist
             | BuildProfile::ReleaseFast
             | BuildProfile::Profiling
-            | BuildProfile::ReleasePgoGen
+            | BuildProfile::DistPgoGen
             | BuildProfile::Dev
             | BuildProfile::Debug
             | BuildProfile::Test
@@ -214,7 +217,7 @@ impl RustFlags {
         // The encoded flags replace config rustflags, so every flag the
         // shipping link must carry is restated here. The 2 MiB congruence
         // flags mirror .cargo/config.toml's Linux block: without them the
-        // release-pgo binary loses the alignment the startup text-collapse
+        // dist-pgo binary loses the alignment the startup text-collapse
         // module depends on.
         for required in [
             "llvm-args=-align-all-functions=6",
@@ -520,13 +523,11 @@ impl DisposableArtifact {
             Self::TrainingRaw => paths.root.join("training-raw"),
             Self::GenerationRawLinked => paths.root.join("generation/raw-linked"),
             Self::GenerationStaged => paths.root.join("generation/staged"),
-            Self::GenerationPublic => owner
-                .target
-                .join(BuildProfile::ReleasePgoGen.target_subdir()),
+            Self::GenerationPublic => owner.target.join(BuildProfile::DistPgoGen.target_subdir()),
             Self::GenerationNative => owner
                 .target
                 .join(HOST)
-                .join(BuildProfile::ReleasePgoGen.target_subdir()),
+                .join(BuildProfile::DistPgoGen.target_subdir()),
             Self::TrainingFixture => fixture.to_owned(),
         }
     }
@@ -629,7 +630,7 @@ impl VerifiedMerge {
 
 fn target_root(options: &FreshBuildOptions) -> PathBuf {
     // Existing default_bin_dir already resolves absolute/relative target roots.
-    super::default_bin_dir(&options.repo_root, &BuildProfile::ReleasePgo)
+    super::default_bin_dir(&options.repo_root, &BuildProfile::DistPgo)
         .parent()
         .unwrap_or(&options.repo_root)
         .to_path_buf()
@@ -950,8 +951,8 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
     let outcome = (|| -> Result<()> {
         let cargo = super::cargo_program();
         let generation = FreshBuildOptions {
-            profile: BuildProfile::ReleasePgoGen,
-            bin_dir: super::default_bin_dir(&options.repo_root, &BuildProfile::ReleasePgoGen),
+            profile: BuildProfile::DistPgoGen,
+            bin_dir: super::default_bin_dir(&options.repo_root, &BuildProfile::DistPgoGen),
             skip_build: true,
             ..options.clone()
         };

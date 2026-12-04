@@ -17,8 +17,8 @@ use crate::{
 
 fn editor(role: ComparisonRunRole) -> PathBuf {
     match role {
-        ComparisonRunRole::Baseline => PathBuf::from("target/release/neomacs"),
-        ComparisonRunRole::Candidate => PathBuf::from("target/release-pgo/neomacs"),
+        ComparisonRunRole::Baseline => PathBuf::from("target/dist/neomacs"),
+        ComparisonRunRole::Candidate => PathBuf::from("target/dist-pgo/neomacs"),
     }
 }
 

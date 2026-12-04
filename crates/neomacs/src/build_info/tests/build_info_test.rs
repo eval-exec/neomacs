@@ -12,7 +12,7 @@ fn provenance_format_keeps_source_and_build_domains_explicit() {
             worktree: WorktreeState::Clean,
         },
         target: "aarch64-apple-darwin",
-        profile: BuildProfile("release-pgo"),
+        profile: BuildProfile("dist-pgo"),
         rustc: "1.96.1",
     };
     let mut output = String::new();
@@ -23,7 +23,7 @@ fn provenance_format_keeps_source_and_build_domains_explicit() {
         output,
         "Git commit: 0123456789abcdef0123456789abcdef01234567\n\
          Source date: 2026-08-28T14:31:05.000000000Z\n\
-         Build: release-pgo for aarch64-apple-darwin with rustc 1.96.1\n"
+         Build: dist-pgo for aarch64-apple-darwin with rustc 1.96.1\n"
     );
 }
 
@@ -72,8 +72,8 @@ fn idempotent_build_metadata_is_presented_as_unknown() {
     assert_eq!(usable_embedded_value(Some("")), None);
     assert_eq!(usable_embedded_value(None), None);
     assert_eq!(
-        usable_embedded_value(Some("release-pgo-gen")),
-        Some("release-pgo-gen")
+        usable_embedded_value(Some("dist-pgo-gen")),
+        Some("dist-pgo-gen")
     );
 }
 
@@ -84,15 +84,13 @@ fn cargo_profile_name_preserves_custom_profiles_and_names_shared_builtin_classes
     let cases = [
         ("target/debug/build/neomacs-hash/out", "dev/test"),
         ("target/release/build/neomacs-hash/out", "release/bench"),
-        ("target/release-pgo/build/neomacs-hash/out", "release-pgo"),
+        ("target/dist/build/neomacs-hash/out", "dist"),
+        ("target/dist-pgo/build/neomacs-hash/out", "dist-pgo"),
         (
-            "target/release-pgo-profiling/build/neomacs-hash/out",
-            "release-pgo-profiling",
+            "target/dist-pgo-profiling/build/neomacs-hash/out",
+            "dist-pgo-profiling",
         ),
-        (
-            "target/release-pgo-gen/build/neomacs-hash/out",
-            "release-pgo-gen",
-        ),
+        ("target/dist-pgo-gen/build/neomacs-hash/out", "dist-pgo-gen"),
         ("target/profiling/build/neomacs-hash/out", "profiling"),
     ];
 
@@ -124,6 +122,26 @@ fn explicit_profile_disambiguates_test_and_bench_and_must_match_the_artifact_dir
 
     assert_eq!(test.as_str(), "test");
     assert_eq!(bench.as_str(), "bench");
+    for name in [
+        "dist",
+        "dist-pgo",
+        "dist-pgo-gen",
+        "dist-pgo-profiling",
+        "profiling",
+    ] {
+        let directory = format!("target/{name}/build/neomacs-hash/out");
+        let profile =
+            build_support::CargoProfileName::from_build_inputs(Path::new(&directory), Some(name))
+                .expect("custom profile identity must match its own artifact directory");
+        assert_eq!(profile.as_str(), name);
+    }
+    assert!(
+        build_support::CargoProfileName::from_build_inputs(
+            Path::new("target/dist/build/neomacs-hash/out"),
+            Some("release"),
+        )
+        .is_none()
+    );
     assert!(
         build_support::CargoProfileName::from_build_inputs(
             Path::new("target/debug/build/neomacs-hash/out"),

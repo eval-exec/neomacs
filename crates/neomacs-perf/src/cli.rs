@@ -132,7 +132,7 @@ struct RunArgs {
     editor_arguments: Vec<String>,
     /// Registered scenario to execute.
     scenario: ScenarioId,
-    /// Editor executable (defaults to target/release/neomacs).
+    /// Editor executable (defaults to target/dist/neomacs).
     #[arg(long)]
     editor: Option<PathBuf>,
     #[command(flatten)]
@@ -493,6 +493,10 @@ pub enum PerfCliError {
     SuiteRejected { artifact: PathBuf, reason: String },
 }
 
+fn resolve_run_editor(workspace_root: &std::path::Path, editor: Option<PathBuf>) -> PathBuf {
+    editor.unwrap_or_else(|| workspace_root.join("target/dist/neomacs"))
+}
+
 pub fn parse_perf_command(
     args: impl IntoIterator<Item = OsString>,
 ) -> Result<PerfCommand, PerfCliError> {
@@ -665,7 +669,7 @@ pub fn run_cli(
             journal_file,
             execution_overrides,
         } => {
-            let editor = editor.unwrap_or_else(|| workspace_root.join("target/release/neomacs"));
+            let editor = resolve_run_editor(workspace_root, editor);
             let mut request = RunRequest::new(scenario, editor, iterations)
                 .with_editor_arguments(editor_arguments)
                 .with_timeout(timeout)

@@ -12,7 +12,14 @@ The binary auto-detects the .app bundle layout via the
 Resources/neomacs/ path (see load.rs:runtime_project_root) and its dump image
 via Contents/MacOS/libexec, GNU's ns_applibexecdir (see path_exec.rs).
 
+Options:
+  --skip-build    Reuse target/dist artifacts (or NEOMACS_RELEASE_DIR).
+  --no-smoke      Do not smoke-test the packaged app.
+
 Environment:
+  NEOMACS_RELEASE_DIR
+           Directory containing the executable and matching dump to package;
+           defaults to target/dist. CI selects target/dist-pgo where applicable.
   MACOS_APP_ONLY
            If set to "1", produce only the .app directory without creating
            distribution containers. NO_DMG=1 remains a deprecated alias.
@@ -153,17 +160,17 @@ if [[ -n "${NO_DMG:-}" && -z "${MACOS_APP_ONLY:-}" ]]; then
 fi
 
 if ((skip_build == 0)); then
-  cargo xtask fresh-build --release --bootstrap-clean
+  cargo xtask fresh-build --profile dist --bootstrap-clean
 fi
 
 # NEOMACS_RELEASE_DIR selects the cargo profile directory to package; the
-# release workflow points it at target/release-pgo (see release.yml).
-release_dir="${NEOMACS_RELEASE_DIR:-$repo_root/target/release}"
+# release workflow points it at target/dist-pgo (see release.yml).
+release_dir="${NEOMACS_RELEASE_DIR:-$repo_root/target/dist}"
 
 for required in "$release_dir/neomacs" "$release_dir/neomacsclient" "$release_dir/neomacs.pdump"; do
   if [[ ! -f "$required" ]]; then
     echo "missing required release artifact: $required" >&2
-    echo "run cargo xtask fresh-build --release first, or pass --skip-build" >&2
+    echo "run cargo xtask fresh-build --profile dist first, or pass --skip-build" >&2
     exit 1
   fi
 done

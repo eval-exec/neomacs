@@ -38,8 +38,13 @@ docker run --rm -it \
 Inside the container, build with:
 
 ```sh
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile dist
 ```
+
+This selects the shipping configuration. Use `--release` instead for faster
+optimized development builds, whose artifacts live in `target/release`.
+The runtime image consumes the verified published release archive; it does not
+compile a separate editor.
 
 The image intentionally uses Ubuntu 22.04's system Cairo. It does not work
 around dependency requirements that exceed the supported distribution baseline.

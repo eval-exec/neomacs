@@ -13,7 +13,7 @@ still come from the host.
 
 Options:
   --target TRIPLE Rust target triple. Defaults to x86_64-unknown-linux-gnu.
-  --skip-build    Reuse existing target/release artifacts.
+  --skip-build    Reuse existing target/dist artifacts (or NEOMACS_RELEASE_DIR).
   --no-smoke      Do not smoke-test the AppImage.
 
 Environment:

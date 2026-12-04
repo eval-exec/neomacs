@@ -1051,6 +1051,38 @@ fn parse_release_fast_uses_release_fast_bin_dir() {
 }
 
 #[test]
+fn parse_dist_profiles_keep_exact_names_and_output_directories() {
+    for (name, expected) in [
+        ("dist", BuildProfile::Dist),
+        ("dist-pgo", BuildProfile::DistPgo),
+        ("dist-pgo-gen", BuildProfile::DistPgoGen),
+        ("dist-pgo-profiling", BuildProfile::DistPgoProfiling),
+        ("profiling", BuildProfile::Profiling),
+    ] {
+        let options = parse_options(&["--profile", name]);
+        assert_eq!(options.profile, expected);
+        assert_eq!(options.bin_dir, PathBuf::from("/repo/target").join(name));
+        assert!(
+            initial_cargo_build_args(&options)
+                .ends_with(&[OsString::from("--profile"), OsString::from(name),])
+        );
+    }
+}
+
+#[test]
+fn parse_custom_profile_preserves_user_defined_names() {
+    let options = parse_options(&["--profile", "custom-optimized"]);
+    assert_eq!(
+        options.profile,
+        BuildProfile::Custom("custom-optimized".to_owned())
+    );
+    assert_eq!(
+        options.bin_dir,
+        PathBuf::from("/repo/target/custom-optimized")
+    );
+}
+
+#[test]
 fn parse_dev_allows_byte_compile() {
     // `dev` may byte-compile: the penalty is hardware-dependent (measured
     // minutes, not hours), so the pipeline warns instead of refusing.
@@ -1319,7 +1351,7 @@ fn initial_cargo_build_enables_video_by_default_on_linux() {
 
 #[test]
 fn cargo_build_environment_carries_the_exact_selected_profile() {
-    let options = parse_options(&["--profile", "release-pgo-profiling"]);
+    let options = parse_options(&["--profile", "dist-pgo-profiling"]);
     let base = [(
         OsString::from("RUSTFLAGS"),
         OsString::from("-Cprofile-use=profile.profdata"),
@@ -1332,7 +1364,7 @@ fn cargo_build_environment_carries_the_exact_selected_profile() {
         envs[1],
         (
             OsString::from("NEOMACS_BUILD_PROFILE"),
-            OsString::from("release-pgo-profiling"),
+            OsString::from("dist-pgo-profiling"),
         )
     );
 }

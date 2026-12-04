@@ -483,6 +483,8 @@ fn build_perf_baseline_script_writes_and_verifies_release_profile_manifest() {
     let output = Command::new("bash")
         .arg(&script)
         .args([
+            "--profile",
+            "release",
             "--manifest-only",
             "--ref",
             "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
@@ -532,7 +534,7 @@ fn build_perf_baseline_script_writes_and_verifies_release_profile_manifest() {
         .as_deref()
         .expect("codegen_settings must be recorded");
     assert!(
-        codegen.contains("lto=true") && codegen.contains("-align-all-functions=6"),
+        codegen.contains("fresh-build") && codegen.contains("release"),
         "unexpected codegen_settings: {codegen}"
     );
     let verified = loaded
@@ -545,6 +547,23 @@ fn build_perf_baseline_script_writes_and_verifies_release_profile_manifest() {
     );
     assert_eq!(verified.pgo_profile.as_deref(), Some("none"));
     assert_eq!(verified.codegen_settings.as_deref(), Some(codegen));
+
+    let shipping_check = Command::new("bash")
+        .arg(crate::workspace_root().join("scripts/ci/verify-perf-baseline.sh"))
+        .args([
+            "--manifest",
+            manifest_path.to_str().unwrap(),
+            "--require-profile",
+            "dist",
+            "--",
+            bin_path.to_str().unwrap(),
+        ])
+        .output()
+        .expect("verify legacy profile is not shipping dist");
+    assert!(!shipping_check.status.success());
+    assert!(
+        String::from_utf8_lossy(&shipping_check.stderr).contains("requires an actual dist build")
+    );
 }
 
 #[cfg(unix)]
@@ -560,6 +579,7 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     let run = |args: &[&str]| {
         Command::new("bash")
             .arg(&script)
+            .args(["--profile", "release"])
             .args(args)
             .output()
             .expect("invoke build-perf-baseline.sh")
@@ -912,7 +932,7 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     fs::write(
         &mock_cargo,
         format!(
-            "#!/usr/bin/env bash\nset -euo pipefail\nenv | sort > \"{}\"\nmkdir -p target/release\n",
+            "#!/usr/bin/env bash\nset -euo pipefail\nenv | sort > \"{}\"\nmkdir -p target/dist\n",
             cargo_env_file.display()
         ),
     )
@@ -937,7 +957,7 @@ root="neomacs-0.0.21-${{target}}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$root/bin" "$stage/$root/libexec/neomacs/0.0.21/$target"
-printf '#!/bin/sh\nexit 0\n' > "$stage/$root/bin/neomacs"
+printf '#!/bin/sh\necho "Build: dist for x86_64-unknown-linux-gnu"\n' > "$stage/$root/bin/neomacs"
 chmod 0755 "$stage/$root/bin/neomacs"
 printf 'mock-release-pdump' > "$stage/$root/libexec/neomacs/0.0.21/$target/neomacs.pdump"
 mkdir -p dist
@@ -950,6 +970,12 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
     fs::set_permissions(&mock_pkg, fs::Permissions::from_mode(0o755))
         .expect("chmod mock package-release.sh");
 
+    fs::write(mock_root.join("Cargo.toml"), "[profile.release]\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = \"none\"\n[profile.dist]\ninherits = \"release\"\n").expect("write mock profile");
+    fs::copy(
+        repo_root.join("scripts/ci/perf-baseline-profile.py"),
+        mock_root.join("scripts/ci/perf-baseline-profile.py"),
+    )
+    .expect("copy profile policy");
     for git_args in [
         vec!["init", "-q"],
         vec!["config", "user.email", "test@example.invalid"],
@@ -991,7 +1017,7 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
             "--ref",
             &mock_commit,
             "--version",
-            "v0.0.21-release",
+            "mock-dist",
             "--target",
             "x86_64-unknown-linux-gnu",
             "--rustc-version",
@@ -1071,9 +1097,11 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
         logged_keys,
         "cargo child env keys must equal logged allowlisted build-env-keys"
     );
+    let mut package_keys = logged_keys.clone();
+    package_keys.insert("NEOMACS_RELEASE_DIR".to_owned());
     assert_eq!(
         strip_bash_implicit(&pkg_env),
-        logged_keys,
+        package_keys,
         "package-release.sh child env keys must equal logged allowlisted build-env-keys"
     );
 
@@ -1087,9 +1115,15 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
         Some(expected_ld_lib.as_str())
     );
 
-    // Every poisoned / unallowlisted variable MUST be absent from both children.
+    assert!(!cargo_env.contains_key("NEOMACS_RELEASE_DIR"));
+    let packaged_profile = pkg_env
+        .get("NEOMACS_RELEASE_DIR")
+        .expect("controlled package profile");
+    assert!(packaged_profile.ends_with("/target/dist"));
+    assert_ne!(packaged_profile, "/tmp/poisoned-pgo-dir");
+
+    // Every other poisoned / unallowlisted variable MUST be absent from both children.
     for forbidden in [
-        "NEOMACS_RELEASE_DIR",
         "CARGO_TARGET_DIR",
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
@@ -1173,4 +1207,61 @@ fn baseline_manifest_rejects_empty_optional_provenance_fields() {
             "expected InvalidBaselineManifest mentioning {field}, got {err:?}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn dist_baseline_profile_policy_preserves_fat_settings_and_rejects_unknown_overlays() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let helper = crate::workspace_root().join("scripts/ci/perf-baseline-profile.py");
+    let cargo = dir.path().join("Cargo.toml");
+    fs::write(&cargo, "[profile.release]\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = \"none\"\n[profile.dist]\ninherits = \"release\"\n").unwrap();
+    let original = fs::read(&cargo).unwrap();
+    let receipt = dir.path().join("receipt.json");
+    let run = |commit: &str, output: &std::path::Path| {
+        Command::new("python3")
+            .arg(&helper)
+            .args([
+                "--source",
+                dir.path().to_str().unwrap(),
+                "--ref",
+                commit,
+                "--receipt",
+                output.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+    };
+    let output = run(&"a".repeat(40), &receipt);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    assert_eq!(value["build_profile"], "dist");
+    assert_eq!(value["overlay_utf8"], "");
+    assert_eq!(value["original_cargo_sha256"], value["result_cargo_sha256"]);
+    assert_eq!(value["effective_profile"]["lto"], "fat");
+    assert_eq!(value["effective_profile"]["codegen-units"], 1);
+    assert_eq!(value["effective_profile"]["incremental"], false);
+    assert_eq!(fs::read(&cargo).unwrap(), original);
+    // An arbitrary ref cannot silently acquire a synthetic shipping profile.
+    let missing = "[profile.release]\nlto = true\ncodegen-units = 1\n";
+    fs::write(&cargo, missing).unwrap();
+    let rejected = dir.path().join("rejected.json");
+    assert!(!run(&"b".repeat(40), &rejected).status.success());
+    // The exact historical SHA alone is insufficient: its Cargo bytes are pinned too.
+    assert!(
+        !run("7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a", &rejected)
+            .status
+            .success()
+    );
+    assert!(!rejected.exists());
+    assert_eq!(fs::read_to_string(&cargo).unwrap(), missing);
+    // A named dist profile with development codegen is also rejected.
+    fs::write(&cargo, "[profile.release]\nlto = \"thin\"\ncodegen-units = 16\n[profile.dist]\ninherits = \"release\"\n").unwrap();
+    assert!(!run(&"c".repeat(40), &rejected).status.success());
+    assert!(!rejected.exists());
 }
