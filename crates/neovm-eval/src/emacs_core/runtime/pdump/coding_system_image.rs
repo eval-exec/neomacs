@@ -1,9 +1,10 @@
-//! Coding registry graph image, version 3.
+//! Coding registry graph image, version 4.
 //!
 //! Attributes, specs and public bindings have independent identities. Alias
 //! lists use the ordinary DumpValue codec so the surrounding dump's single
-//! object graph preserves sharing with Lisp-held references. Version 2 cannot
-//! represent this graph: old sections are rejected and must be rebuilt.
+//! object graph preserves sharing with Lisp-held references. Version 3 did not
+//! retain an attrs-owned public plist head, so held cached heads cannot be
+//! reattached reliably. Earlier sections are rejected and must be rebuilt.
 
 use std::collections::HashSet;
 
@@ -19,7 +20,7 @@ pub(crate) use super::types::{
 };
 
 const CODING_MAGIC: [u8; 16] = *b"NEOCODING\0\0\0\0\0\0\0";
-const CODING_FORMAT_VERSION: u32 = 3;
+const CODING_FORMAT_VERSION: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -253,10 +254,10 @@ fn read_header(section: &[u8]) -> Result<CodingHeader, DumpError> {
     }
     let bytes = section
         .get(..HEADER_SIZE)
-        .ok_or_else(|| format_error("coding section shorter than v3 header"))?;
+        .ok_or_else(|| format_error("coding section shorter than v4 header"))?;
     let header: CodingHeader = bytemuck::pod_read_unaligned(bytes);
     if header.header_size != HEADER_SIZE as u32 {
-        return Err(format_error("coding header size does not match v3 layout"));
+        return Err(format_error("coding header size does not match v4 layout"));
     }
     Ok(header)
 }

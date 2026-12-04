@@ -64,12 +64,22 @@ fn registered_codec_default_char_preserves_full_emacs_range() {
     let mut manager = crate::emacs_core::coding::CodingSystemManager::new();
     let coding = RuntimeCodingSystem::from_symbol(intern("utf-16le"));
     for invalid in [-1, 0x40_0000] {
-        {
-            let mut edit = manager.get_mut("utf-16le").expect("native UTF-16 attrs");
-            edit.default_char = Some('?');
-            edit.properties
-                .insert(intern(":default-char"), Value::fixnum(invalid));
-        }
+        manager
+            .get_mut("utf-16le")
+            .expect("native UTF-16 attrs")
+            .default_char = Some('?');
+        assert!(
+            crate::emacs_core::coding::builtin_coding_system_put(
+                &mut manager,
+                vec![
+                    Value::symbol("utf-16le"),
+                    Value::symbol(":default-char"),
+                    Value::fixnum(invalid)
+                ],
+                neovm_value::tagged::value::SymbolMode::Bare,
+            )
+            .is_err()
+        );
         assert_eq!(
             manager
                 .registered_coding(coding)
@@ -77,16 +87,20 @@ fn registered_codec_default_char_preserves_full_emacs_range() {
                 .attrs()
                 .effective_default_char(),
             Some(u32::from(b'?')),
-            "an invalid property value falls back to the typed character",
+            "invalid input leaves the compiled default character intact",
         );
     }
     for valid in [0x11_0000, 0, 0x10_ffff, 0x3f_ffff] {
-        {
-            let mut edit = manager.get_mut("utf-16le").expect("native UTF-16 attrs");
-            edit.default_char = None;
-            edit.properties
-                .insert(intern(":default-char"), Value::fixnum(valid));
-        }
+        crate::emacs_core::coding::builtin_coding_system_put(
+            &mut manager,
+            vec![
+                Value::symbol("utf-16le"),
+                Value::symbol(":default-char"),
+                Value::fixnum(valid),
+            ],
+            neovm_value::tagged::value::SymbolMode::Bare,
+        )
+        .expect("set the compiled default through the public mutation seam");
         assert_eq!(
             manager
                 .registered_coding(coding)

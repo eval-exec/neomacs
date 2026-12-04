@@ -120,15 +120,15 @@ fn coding_system_section_round_trips_empty_graph_and_unaligned_input() {
 }
 
 #[test]
-fn coding_system_section_rejects_v2_and_future_versions() {
-    for version in [2u32, 4] {
+fn coding_system_section_rejects_old_and_future_versions() {
+    for version in [2u32, 3, 5] {
         let mut bytes = coding_system_section_bytes(&empty_coding_system_manager()).unwrap();
         bytes[16..20].copy_from_slice(&version.to_ne_bytes());
         assert!(
             matches!(load_coding_system_section(&bytes), Err(DumpError::UnsupportedVersion(v)) if v == version)
         );
     }
-    // Even a legacy prefix too short for the v3 header reports the cutover,
+    // Even a legacy prefix too short for the v4 header reports the cutover,
     // rather than trying to interpret v2 fields as graph counts.
     let mut legacy = CODING_MAGIC.to_vec();
     legacy.extend_from_slice(&2u32.to_ne_bytes());

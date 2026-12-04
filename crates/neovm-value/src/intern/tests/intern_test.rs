@@ -1062,3 +1062,61 @@ fn resolve_sym_raw_byte_name_is_not_a_str() {
     assert!(std::ptr::eq(spelled, resolve_sym(id)));
     assert!(stored.as_utf8_str().is_none());
 }
+
+#[test]
+fn coding_property_well_known_ids_survive_isolated_unintern_and_reintern() {
+    crate::test_utils::init_test_tracing();
+    let mut registry = SymbolRegistry::new();
+    let keywords = [
+        (WellKnown::KeywordCodingMnemonic, ":mnemonic"),
+        (WellKnown::KeywordCodingDefaultChar, ":default-char"),
+        (
+            WellKnown::KeywordCodingAsciiCompatibleP,
+            ":ascii-compatible-p",
+        ),
+        (
+            WellKnown::KeywordCodingDecodeTranslationTable,
+            ":decode-translation-table",
+        ),
+        (
+            WellKnown::KeywordCodingEncodeTranslationTable,
+            ":encode-translation-table",
+        ),
+        (
+            WellKnown::KeywordCodingPostReadConversion,
+            ":post-read-conversion",
+        ),
+        (
+            WellKnown::KeywordCodingPreWriteConversion,
+            ":pre-write-conversion",
+        ),
+        (WellKnown::KeywordCodingCategory, ":category"),
+    ];
+    for (offset, (keyword, spelling)) in keywords.into_iter().enumerate() {
+        let original = keyword.id();
+        assert_eq!(
+            original.0,
+            WellKnown::NsPowerOff.id().0 + 1 + offset as u32,
+            "coding constants append after the previous final fixed ID"
+        );
+        assert_eq!(keyword.name(), spelling);
+        assert_eq!(registry.lookup(spelling), Some(original));
+        assert!(registry.is_canonical_id(original));
+        assert!(registry.unintern_canonical_symbol(original));
+        assert_eq!(registry.lookup(spelling), None);
+        assert!(!registry.is_canonical_id(original));
+        assert_eq!(registry.resolve(original), spelling);
+
+        let fresh = registry.intern(spelling);
+        assert_ne!(
+            fresh, original,
+            "a new obarray member cannot retarget QC identity"
+        );
+        assert_eq!(registry.lookup(spelling), Some(fresh));
+        assert!(registry.is_canonical_id(fresh));
+        assert_eq!(registry.resolve(fresh), spelling);
+        assert_eq!(keyword.id(), original);
+        assert_eq!(registry.resolve(keyword.id()), spelling);
+        assert_eq!(registry.intern(spelling), fresh);
+    }
+}

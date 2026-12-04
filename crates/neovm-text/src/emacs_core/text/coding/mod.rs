@@ -1028,17 +1028,11 @@ const ISO2022_KEY_FLAGS: i64 = i64::MIN + 2;
 #[cfg(any(test, feature = "test-support"))]
 pub const ISO2022_KEY_FLAGS: i64 = i64::MIN + 2;
 const ISO2022_KEY_REG_USAGE: i64 = i64::MIN + 3;
-/// Reserved int_properties key holding the verbatim define-coding-system plist
-/// (arg 11), used to reproduce GNU's stored plist order in coding-system-plist.
+/// Legacy Rust definition-DTO input. Actual Lisp definitions consume the
+/// tail into PUBLIC_PLIST_KEY and retain no competing verbatim root.
 const PLIST_VERBATIM_KEY: i64 = i64::MIN + 4;
-/// Reserved int_properties key holding the ordered plist of properties set via
-/// `coding-system-put`.  GNU stores a coding system's plist directly on its
-/// shared spec (`CODING_ATTR_PLIST`, src/coding.c) and `coding-system-put` does
-/// `plist_put` on it; `coding-system-get`/`coding-system-plist` read it back.
-/// neomacs reconstructs the bulk of that plist from typed fields, so the
-/// put-time overrides are kept here as a live Lisp plist (preserving GNU's
-/// `plist_put` order: in-place update for an existing key, append for a new
-/// one) and folded onto every reconstructed `coding-system-plist`.
+/// Legacy Rust DTO put history, read only when materializing pending metadata.
+/// Public `coding-system-put` mutates PUBLIC_PLIST_KEY directly.
 const PUT_OVERRIDES_KEY: i64 = i64::MIN + 5;
 const CCL_KEY_DECODER: i64 = i64::MIN + 6;
 const CCL_KEY_ENCODER: i64 = i64::MIN + 7;
@@ -1068,6 +1062,13 @@ const ENCODE_TRANSLATION_TABLE_KEY: i64 = i64::MIN + 16;
 /// Reserved `int_properties` key storing GNU's `coding_attr_utf_16_endian`
 /// (`src/coding.c:11241`: `'big` or `'little`) for custom `:coding-type 'utf-16`.
 const UTF16_ENDIAN_KEY: i64 = i64::MIN + 17;
+/// One public Lisp object per shared attrs. Missing only for native recipes
+/// that have not been requested under an owner yet.
+const PUBLIC_PLIST_KEY: i64 = i64::MIN + 18;
+/// Definition-time compiled attributes, independent of public list mutations.
+const COMPILED_CATEGORY_KEY: i64 = i64::MIN + 19;
+const COMPILED_DEFAULT_CHAR_KEY: i64 = i64::MIN + 20;
+const COMPILED_ASCII_COMPAT_KEY: i64 = i64::MIN + 21;
 
 fn definition_property(info: &impl CodingInfo, key: SymId) -> Option<Value> {
     let info = info.as_metadata();
@@ -1449,24 +1450,11 @@ impl CodingSystemInfo {
 // CodingSystemManager
 // ---------------------------------------------------------------------------
 
-/// What the accessor builtins answer for one coding-system symbol, memoized.
-///
-/// GNU keeps a coding system's plist, base and eol-type in its spec vector
-/// (`CODING_ATTR_PLIST`, `Fcoding_system_base`, `Fcoding_system_eol_type`:
-/// one hash lookup and an `AREF`), and `coding-system-get` is Lisp over
-/// `coding-system-plist`. Here every accessor resolved names through
-/// strings -- symbol to `String`, alias walk, EOL-suffix stripping, bucket
-/// name, then `intern` for each key of a freshly consed plist -- about 6,400
-/// instructions per `coding-system-plist`, 20-40x GNU, and
-/// `sort-coding-systems` (125 systems, every `org-mode` activation) took
-/// 12 ms to GNU's 2.4 ms. The answers depend only on the registry, so they
-/// are computed once per symbol and dropped whenever the registry changes
-/// (`register`, `add_alias`, `get_mut` -- the only writers). `eol-type`
-/// memoizes fixnums only: GNU returns a fresh copy of an undecided system's
-/// vector, and so does the uncached path.
+/// Transient scalar accessor answers. After mode-aware operand projection,
+/// base/type/fixed-EOL depend only on the selected spec and attrs, not on
+/// SymbolMode. Public plists are attrs-owned Lisp objects, never cache entries.
 #[derive(Default)]
 struct CodingLookupCache {
-    plist: FxHashMap<SymId, Value>,
     base: FxHashMap<SymId, Value>,
     eol_type: FxHashMap<SymId, Value>,
     coding_type: FxHashMap<SymId, Value>,
@@ -2350,6 +2338,13 @@ impl CodingSystemManager {
     }
 
     pub fn from_registry_snapshot(snapshot: RegistrySnapshot) -> Result<Self, String> {
+        for attrs in &snapshot.attrs {
+            if let Some(head) = attrs.int_properties.get(&PUBLIC_PLIST_KEY)
+                && !head.is_cons()
+            {
+                return Err("coding public plist head is not a cons".into());
+            }
+        }
         let mut names = FxHashSet::default();
         let mut referenced_specs = FxHashSet::default();
         let mut referenced_attrs = FxHashSet::default();
@@ -2425,7 +2420,6 @@ impl CodingSystemManager {
     #[doc(hidden)]
     pub fn invalidate_lookup_cache(&self) {
         let mut cache = self.lookup_cache.borrow_mut();
-        cache.plist.clear();
         cache.base.clear();
         cache.eol_type.clear();
         cache.coding_type.clear();
@@ -2455,9 +2449,8 @@ impl CodingSystemManager {
         }
         let cache = self.lookup_cache.borrow();
         for value in cache
-            .plist
+            .base
             .values()
-            .chain(cache.base.values())
             .chain(cache.eol_type.values())
             .chain(cache.coding_type.values())
         {
@@ -2826,68 +2819,39 @@ pub fn builtin_coding_system_aliases(
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_coding_system_get(
-    mgr: &CodingSystemManager,
+    mgr: &mut CodingSystemManager,
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-get", &args, 2)?;
-    let coding_name = coding_symbol_name(&args[0], mode)?;
-    let resolved_name = resolve_runtime_name(mgr, &coding_name)
-        .ok_or_else(|| signal(LispCondition::CodingSystemError, vec![args[0]]))?;
-    let bucket = runtime_bucket_name(mgr, &resolved_name)
-        .ok_or_else(|| signal(LispCondition::CodingSystemError, vec![args[0]]))?;
-    let info = mgr
-        .get(&bucket)
-        .ok_or_else(|| signal(LispCondition::CodingSystemError, vec![args[0]]))?;
-
-    if let Some(prop_id) = args[1].as_symbol_id(mode) {
-        let prop_name = resolve_sym(prop_id);
-        if let Some(value) = property_lookup(&info, prop_id) {
-            return Ok(value);
-        }
-        return match prop_name {
-            ":name" | "name" => Ok(coding_name_value(&display_base_name(strip_eol_suffix(
-                &resolved_name,
-            )))),
-            ":coding-type" | "coding-type" => Ok(coding_name_value(
-                coding_type_for_base(strip_eol_suffix(&resolved_name))
-                    .unwrap_or(resolve_sym(info.coding_type)),
-            )),
-            ":type" | "type" => Ok(Value::NIL),
-            ":mnemonic" | "mnemonic" => Ok(Value::fixnum(
-                default_mnemonic_for_base(strip_eol_suffix(&resolved_name))
-                    .unwrap_or(info.mnemonic as i64),
-            )),
-            ":charset-list" | "charset-list" => Ok(Value::list(
-                info.charset_list
-                    .iter()
-                    .copied()
-                    .map(Value::from_sym_id)
-                    .collect(),
-            )),
-            ":post-read-conversion" | "post-read-conversion" => Ok(info
-                .post_read_conversion
-                .map(Value::from_sym_id)
-                .unwrap_or(Value::NIL)),
-            ":pre-write-conversion" | "pre-write-conversion" => Ok(info
-                .pre_write_conversion
-                .map(Value::from_sym_id)
-                .unwrap_or(Value::NIL)),
-            ":eol-type" | "eol-type" => Ok(Value::NIL),
-            _ => Ok(Value::NIL),
-        };
+    let plist = builtin_coding_system_plist(mgr, vec![args[0]], mode)?;
+    let lookup = |prop| {
+        neovm_value::plist::plist_get_swp(plist, &prop, matches!(mode, SymbolMode::Positioned))
+            .unwrap_or(Value::NIL)
+    };
+    let direct = lookup(args[1]);
+    if direct.is_truthy() {
+        return Ok(direct);
     }
-
-    if let Some(int_key) = args[1].as_int()
-        && let Some(value) = info.int_properties.get(&int_key)
-    {
-        return Ok(*value);
+    let prop = coding_symbol_id(args[1], mode)?;
+    let name = resolve_sym(prop);
+    if name.starts_with(':') {
+        return Ok(Value::NIL);
     }
-
-    Err(signal(
-        LispCondition::WrongTypeArgument,
-        vec![Value::symbol("symbolp"), args[1]],
-    ))
+    if prop == intern("ascii-incompatible") {
+        return Ok(
+            if lookup(Value::from_sym_id(
+                WellKnown::KeywordCodingAsciiCompatibleP.id(),
+            ))
+            .is_nil()
+            {
+                Value::T
+            } else {
+                Value::NIL
+            },
+        );
+    }
+    Ok(lookup(Value::from_sym_id(intern(&format!(":{name}")))))
 }
 
 fn coding_category_for_base(base: &str) -> &'static str {
@@ -3060,6 +3024,13 @@ fn coding_is_iso2022_full_support(info: &impl CodingInfo) -> bool {
 /// `Fdefine_coding_system_internal` (coding.c).
 fn compute_coding_category(info: &impl CodingInfo, mode: SymbolMode) -> &'static str {
     let info = info.as_metadata();
+    if let Some(category) = info
+        .int_properties
+        .get(&COMPILED_CATEGORY_KEY)
+        .and_then(|value| value.as_bare_symbol_id())
+    {
+        return resolve_sym(category);
+    }
     match resolve_sym(info.coding_type) {
         "charset" => "coding-category-charset",
         "ccl" => "coding-category-ccl",
@@ -3071,8 +3042,9 @@ fn compute_coding_category(info: &impl CodingInfo, mode: SymbolMode) -> &'static
         "utf-16" => {
             // GNU defaults endian to big when unspecified.
             let little = info
-                .properties
-                .get(&intern(":endian"))
+                .int_properties
+                .get(&UTF16_ENDIAN_KEY)
+                .or_else(|| info.properties.get(&intern(":endian")))
                 .and_then(|v| v.as_symbol_id(mode))
                 .map(resolve_sym)
                 == Some("little");
@@ -3134,7 +3106,7 @@ fn coding_category_of(
     let info = mgr.get(&bucket)?;
     // Systems defined via `define-coding-system-internal` carry a verbatim
     // plist; their category is computed from the full coding-type info.
-    if info.int_properties.contains_key(&PLIST_VERBATIM_KEY) {
+    if is_defined_coding(&info) {
         return Some(compute_coding_category(&info, mode));
     }
     // Built-in `no-conversion`/`undecided` and the statically registered
@@ -3196,17 +3168,22 @@ fn define_time_ascii_compat(info: &impl CodingInfo, iso_initial: Value, mode: Sy
     }
 }
 
-/// Whether `info` came from `define-coding-system-internal` (it carries the
-/// verbatim definition plist) rather than a static built-in registration.
+/// A captured compiled category identifies a real Lisp definition. The
+/// verbatim key remains accepted for legacy synthetic Rust definition DTOs;
+/// materializing a native bootstrap plist never changes its origin.
 fn is_defined_coding(info: &impl CodingInfo) -> bool {
     let info = info.as_metadata();
-    info.int_properties.contains_key(&PLIST_VERBATIM_KEY)
+    info.int_properties.contains_key(&COMPILED_CATEGORY_KEY)
+        || info.int_properties.contains_key(&PLIST_VERBATIM_KEY)
 }
 
 /// Compute `:ascii-compatible-p` for a coding system, mirroring GNU's
 /// per-type overrides (the stored value is the `:ascii-compatible-p` argument).
 fn compute_coding_ascii_compat(info: &impl CodingInfo, mode: SymbolMode) -> bool {
     let info = info.as_metadata();
+    if let Some(value) = info.int_properties.get(&COMPILED_ASCII_COMPAT_KEY) {
+        return value.is_truthy();
+    }
     let charsets = &info.charset_list;
     let first_ascii = || {
         charsets
@@ -3271,15 +3248,61 @@ fn compute_coding_ascii_compat(info: &impl CodingInfo, mode: SymbolMode) -> bool
     }
 }
 
+/// Preserve the actual GNU ASCII attribute object when a type rule does
+/// not replace it (coding.c:11070,11129,11219,11272,11329-11421).
+fn definition_ascii_compat_value(
+    info: &CodingSystemInfo,
+    supplied: Value,
+    mode: SymbolMode,
+) -> Value {
+    let charset_ascii = |id| super::charset::charset_is_ascii_compatible(id);
+    let force = match resolve_sym(info.coding_type) {
+        "utf-16" => Some(false),
+        "emacs-mule" | "raw-text" => Some(true),
+        "utf-8" if !coding_has_bom(info) => Some(true),
+        "charset" if info.charset_list.iter().copied().any(charset_ascii) => Some(true),
+        "shift-jis" | "big5"
+            if info
+                .charset_list
+                .first()
+                .copied()
+                .is_some_and(charset_ascii) =>
+        {
+            Some(true)
+        }
+        "iso-2022" => {
+            if !matches!(
+                compute_coding_category(info, mode),
+                "coding-category-iso-8-1" | "coding-category-iso-8-2"
+            ) {
+                Some(false)
+            } else if iso2022_spec(info, mode)
+                .and_then(|spec| spec.initial[0])
+                .is_some_and(charset_ascii)
+            {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    match force {
+        Some(true) => Value::T,
+        Some(false) => Value::NIL,
+        None => supplied,
+    }
+}
+
 /// The exact `coding-system-plist` for the C-defined `no-conversion` and
 /// `undecided` coding systems, mirroring GNU `coding.c` `syms_of_coding`
 /// (field order, doubled `:ascii-compatible-p`, docstrings, `:eol-type`).
 fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
     match name {
         "no-conversion" => Some(vec![
-            Value::symbol(":ascii-compatible-p"),
+            Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
-            Value::symbol(":category"),
+            Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
             Value::symbol("coding-category-raw-text"),
             Value::symbol(":name"),
             Value::symbol("no-conversion"),
@@ -3287,7 +3310,7 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
             Value::fixnum(b'=' as i64),
             Value::symbol(":coding-type"),
             Value::symbol("raw-text"),
-            Value::symbol(":ascii-compatible-p"),
+            Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
             Value::symbol(":default-char"),
             Value::fixnum(0),
@@ -3301,9 +3324,9 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
             Value::symbol("unix"),
         ]),
         "undecided" => Some(vec![
-            Value::symbol(":ascii-compatible-p"),
+            Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
-            Value::symbol(":category"),
+            Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
             Value::symbol("coding-category-undecided"),
             Value::symbol(":name"),
             Value::symbol("undecided"),
@@ -3311,7 +3334,7 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
             Value::fixnum(b'-' as i64),
             Value::symbol(":coding-type"),
             Value::symbol("undecided"),
-            Value::symbol(":ascii-compatible-p"),
+            Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             Value::T,
             Value::symbol(":charset-list"),
             Value::list(vec![Value::symbol("ascii")]),
@@ -3330,62 +3353,62 @@ fn c_init_coding_system_plist(name: &str) -> Option<Vec<Value>> {
 /// CODING-SYSTEM metadata.
 #[doc(hidden)]
 pub fn builtin_coding_system_plist(
-    mgr: &CodingSystemManager,
-    args: Vec<Value>,
-    mode: SymbolMode,
-) -> EvalResult {
-    // Memoized per coding-system symbol (see `CodingLookupCache`); an
-    // argument that is not a symbol, and any error, takes the full path.
-    let key = args
-        .first()
-        .and_then(|value| coding_metadata_cache_key(*value, mode));
-    if let Some(key) = key
-        && let Some(value) = mgr.lookup_cache.borrow().plist.get(&key)
-    {
-        return Ok(*value);
-    }
-    let value = builtin_coding_system_plist_uncached(mgr, args, mode)?;
-    if let Some(key) = key {
-        mgr.lookup_cache.borrow_mut().plist.insert(key, value);
-    }
-    Ok(value)
-}
-
-fn builtin_coding_system_plist_uncached(
-    mgr: &CodingSystemManager,
+    mgr: &mut CodingSystemManager,
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-plist", &args, 1)?;
-    if args[0].is_string() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("symbolp"), args[0]],
-        ));
-    }
-
-    let symbol = coding_symbol_id(args[0], mode)?;
     let info = checked_metadata(mgr, args[0], mode)?;
+    if let Some(&head) = info.int_properties.get(&PUBLIC_PLIST_KEY) {
+        return Ok(head);
+    }
+    // Pure native bootstrap recipes cannot allocate Lisp conses before an
+    // owner exists. Materialize exactly once, using their bare-symbol policy;
+    // the first reader's mode must not choose the object's contents.
+    let symbol = coding_metadata_cache_key(args[0], mode)
+        .unwrap_or_else(|| unreachable!("checked coding operand has a key"));
+    let attrs_id = mgr
+        .registry
+        .spec(
+            mgr.registry
+                .binding(symbol)
+                .unwrap_or_else(|| unreachable!("checked coding binding")),
+        )
+        .unwrap_or_else(|| unreachable!("bound coding spec"))
+        .attrs;
+    let head = build_pending_coding_plist(&info);
+    mgr.registry
+        .attrs_mut(attrs_id)
+        .unwrap_or_else(|| unreachable!("bound coding attrs"))
+        .int_properties
+        .insert(PUBLIC_PLIST_KEY, head);
+    Ok(head)
+}
+
+fn build_pending_coding_plist(metadata: &impl CodingInfo) -> Value {
+    // Pending native recipes have a fixed bare-symbol construction policy.
+    // Actual Lisp definitions are materialized eagerly in their defining mode.
+    let info = metadata.as_metadata();
+    let mode = SymbolMode::Bare;
     let resolved_name = resolve_sym(info.name).to_owned();
-    // Coding systems defined via `define-coding-system-internal` carry their
-    // verbatim plist (arg 11, already led with :name/:docstring by mule.el).
-    // Reproduce GNU's stored plist exactly: prepend `:ascii-compatible-p` then
-    // `:category` (computed per coding-type), followed by the verbatim plist.
+    // Legacy Rust DTO fixtures can still supply verbatim metadata. Actual
+    // Lisp definitions already own their complete head and never enter this
+    // materializer; they preserve the original tail without copying it.
     if let Some(verbatim) = info.int_properties.get(&PLIST_VERBATIM_KEY) {
         let mut plist = vec![
-            Value::symbol(":ascii-compatible-p"),
+            Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
             if compute_coding_ascii_compat(&info, mode) {
                 Value::T
             } else {
                 Value::NIL
             },
-            Value::symbol(":category"),
+            Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
             Value::symbol(compute_coding_category(&info, mode)),
         ];
         if let Some(items) = neovm_value::value::list_to_vec(verbatim) {
             plist.extend(items);
         }
-        return Ok(apply_put_overrides(&info, plist, mode));
+        return apply_put_overrides(&info, plist, mode);
     }
 
     // `no-conversion` and `undecided` are built in C (coding.c `syms_of_coding`)
@@ -3393,7 +3416,7 @@ fn builtin_coding_system_plist_uncached(
     // (specific field order, the doubled `:ascii-compatible-p`, the multi-line
     // docstring, and `:eol-type`). Emit GNU's exact plist for them.
     if let Some(plist) = c_init_coding_system_plist(&resolved_name) {
-        return Ok(apply_put_overrides(&info, plist, mode));
+        return apply_put_overrides(&info, plist, mode);
     }
 
     let base = strip_eol_suffix(&resolved_name);
@@ -3408,7 +3431,11 @@ fn builtin_coding_system_plist_uncached(
     // ascii-compatible; `info.ascii_compatible_p` is not yet computed the way
     // GNU does (it is unreliably nil for utf-8 and EOL variants), so reading it
     // here would make startup fail. Correcting that field is a separate change.
-    plist_push_key(&mut plist, intern(":ascii-compatible-p"), Value::T);
+    plist_push_key(
+        &mut plist,
+        WellKnown::KeywordCodingAsciiCompatibleP.id(),
+        Value::T,
+    );
     // GNU derives the category from the coding type; charset-type coding
     // systems are `coding-category-charset` (coding.c). Other types keep the
     // per-base mapping.
@@ -3417,7 +3444,11 @@ fn builtin_coding_system_plist_uncached(
     } else {
         coding_category_for_base(base)
     };
-    plist_push_key(&mut plist, intern(":category"), Value::symbol(category));
+    plist_push_key(
+        &mut plist,
+        WellKnown::KeywordCodingCategory.id(),
+        Value::symbol(category),
+    );
     plist_push_key(&mut plist, intern(":name"), coding_name_value(display_name));
     // `:docstring` keeps GNU's position right after `:name`; fall back to the
     // stored property when there is no built-in docstring for this base.
@@ -3485,7 +3516,7 @@ fn builtin_coding_system_plist_uncached(
     // Fold in caller-provided properties from `coding-system-put`, preserving
     // GNU's `plist_put` ordering (in-place update for keys already present,
     // append at the tail for new keys).
-    Ok(apply_put_overrides(&info, plist, mode))
+    apply_put_overrides(&info, plist, mode)
 }
 
 /// `(coding-system-put CODING-SYSTEM PROP VAL)` -- set a property of a coding system.
@@ -3496,125 +3527,115 @@ pub fn builtin_coding_system_put(
     mode: SymbolMode,
 ) -> EvalResult {
     expect_args("coding-system-put", &args, 3)?;
-    let val = args[2];
-
     if args[0].is_nil() {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("coding-system-p"), Value::NIL],
         ));
     }
-
     let symbol = coding_symbol_id(args[0], mode)?;
+    let head = builtin_coding_system_plist(mgr, vec![args[0]], mode)?;
     let mut info = mgr
         .get_mut_symbol(symbol)
         .ok_or_else(|| signal(LispCondition::CodingSystemError, vec![args[0]]))?;
-
-    if let Some(prop_id) = args[1].as_symbol_id(mode) {
-        let prop_name = resolve_sym(prop_id);
-        // GNU `Fcoding_system_put` validates only the keyword conversion hooks
-        // `:post-read-conversion` and `:pre-write-conversion` with
-        // `CHECK_SYMBOL` and updates the typed attributes on the shared spec
-        // (`src/coding.c:11560-11569`). Bare symbols like `post-read-conversion`
-        // are ordinary plist keys and accept any value.
-        match prop_name {
-            ":post-read-conversion" => {
-                info.post_read_conversion = check_symbol_hook_arg(&val, mode)?;
-            }
-            ":pre-write-conversion" => {
-                info.pre_write_conversion = check_symbol_hook_arg(&val, mode)?;
-            }
-            _ => {}
+    // Compare actual keyword identity. An uninterned namesake or a bare
+    // compatibility spelling is an ordinary property, as are non-symbol keys.
+    let special = args[1].as_symbol_id(mode).and_then(|id| {
+        [
+            (WellKnown::KeywordCodingMnemonic, ":mnemonic"),
+            (WellKnown::KeywordCodingDefaultChar, ":default-char"),
+            (
+                WellKnown::KeywordCodingPostReadConversion,
+                ":post-read-conversion",
+            ),
+            (
+                WellKnown::KeywordCodingPreWriteConversion,
+                ":pre-write-conversion",
+            ),
+            (
+                WellKnown::KeywordCodingDecodeTranslationTable,
+                ":decode-translation-table",
+            ),
+            (
+                WellKnown::KeywordCodingEncodeTranslationTable,
+                ":encode-translation-table",
+            ),
+            (
+                WellKnown::KeywordCodingAsciiCompatibleP,
+                ":ascii-compatible-p",
+            ),
+        ]
+        .into_iter()
+        .find(|(keyword, _)| keyword.id() == id)
+        .map(|(_, name)| name)
+    });
+    let mut val = args[2];
+    match special {
+        Some(":mnemonic") => {
+            let code = first_emacs_char_code(val)
+                .filter(|c| (0..=0x3f_ffff).contains(c))
+                .ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("characterp"), val],
+                    )
+                })?;
+            val = Value::fixnum(code);
+            info.mnemonic = char::from_u32(code as u32).unwrap_or('?');
         }
-        if matches!(
-            prop_name,
-            ":decode-translation-table" | ":encode-translation-table"
-        ) && !val.is_char_table()
-            && !val.is_cons()
-            && val.as_symbol_id(mode).is_none()
-        {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("symbolp"), val],
-            ));
-        }
-        // GNU coerces a `:mnemonic` string to its first character (coding.c
-        // `Fcoding_system_put`), and `:default-char` coerces `nil` to `? `
-        // (32) and validates non-nil values with `CHECK_CHARACTER`
-        // (`src/coding.c:11540-11547`). The stored value is the coerced one.
-        let stored_val = if matches!(prop_name, ":mnemonic" | "mnemonic") {
-            let Some(code) = first_emacs_char_code(val) else {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("characterp"), val],
-                ));
-            };
-            Value::fixnum(code)
-        } else if prop_name == ":default-char" {
-            if val.is_nil() {
-                info.default_char = Some(' ');
-                Value::fixnum(i64::from(b' '))
-            } else if let ValueKind::Fixnum(code) = val.kind()
-                && (0..=0x3F_FFFF).contains(&code)
-            {
-                info.default_char = char::from_u32(code as u32);
-                val
+        Some(":default-char") => {
+            let code = if val.is_nil() {
+                32
             } else {
+                val.as_fixnum()
+                    .filter(|c| (0..=0x3f_ffff).contains(c))
+                    .ok_or_else(|| {
+                        signal(
+                            LispCondition::WrongTypeArgument,
+                            vec![Value::symbol("characterp"), val],
+                        )
+                    })?
+            };
+            val = Value::fixnum(code);
+            info.default_char = char::from_u32(code as u32);
+            info.int_properties.insert(COMPILED_DEFAULT_CHAR_KEY, val);
+        }
+        Some(":post-read-conversion") => {
+            info.post_read_conversion = check_symbol_hook_arg(&val, mode)?
+        }
+        Some(":pre-write-conversion") => {
+            info.pre_write_conversion = check_symbol_hook_arg(&val, mode)?
+        }
+        Some(":decode-translation-table" | ":encode-translation-table") => {
+            if !val.is_char_table() && !val.is_cons() && val.as_symbol_id(mode).is_none() {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("characterp"), val],
+                    vec![Value::symbol("symbolp"), val],
                 ));
             }
-        } else {
-            val
-        };
-        // GNU `Fcoding_system_put` also moves the typed attribute for the
-        // properties listed in its docstring, including
-        // `:ascii-compatible-p` (src/coding.c:11570-11572).  Keep the stored
-        // attribute in step so the answer is stable after a later charset
-        // redefinition.
-        if matches!(prop_name, ":ascii-compatible-p" | "ascii-compatible-p") {
-            info.ascii_compatible_p = stored_val.is_truthy();
+            let key = if special == Some(":decode-translation-table") {
+                DECODE_TRANSLATION_TABLE_KEY
+            } else {
+                ENCODE_TRANSLATION_TABLE_KEY
+            };
+            info.int_properties.insert(key, val);
         }
-        if prop_name == ":decode-translation-table" {
-            info.int_properties
-                .insert(DECODE_TRANSLATION_TABLE_KEY, stored_val);
-        } else if prop_name == ":encode-translation-table" {
-            info.int_properties
-                .insert(ENCODE_TRANSLATION_TABLE_KEY, stored_val);
+        Some(":ascii-compatible-p") => {
+            info.ascii_compatible_p = val.is_truthy();
+            info.int_properties.insert(COMPILED_ASCII_COMPAT_KEY, val);
         }
-        info.properties.insert(prop_id, stored_val);
-        record_put_override(&mut info, args[1], stored_val, mode);
-        return Ok(stored_val);
+        _ => {}
     }
-
-    if let Some(int_key) = args[1].as_int() {
-        info.int_properties.insert(int_key, val);
-        record_put_override(&mut info, args[1], val, mode);
-        return Ok(val);
-    }
-
-    Ok(val)
-}
-
-/// Record a `coding-system-put` into the override plist with GNU `plist_put`
-/// semantics (in-place update of an existing key, append for a new one), so
-/// `coding-system-plist` (and the `coding-system-get` defun that reads it)
-/// surfaces it in the same order as GNU's shared spec plist.
-fn record_put_override(info: &mut CodingSystemInfo, prop: Value, val: Value, mode: SymbolMode) {
-    let current = info
-        .int_properties
-        .get(&PUT_OVERRIDES_KEY)
-        .copied()
-        .unwrap_or(Value::NIL);
-    if let Ok((updated, _)) = neovm_value::plist::plist_put_swp(
-        current,
-        prop,
+    // GNU updates compiled special slots before walking the public plist.
+    // A malformed list signals without rolling those attribute writes back.
+    let (updated, _) = neovm_value::plist::plist_put_swp(
+        head,
+        args[1],
         val,
         matches!(mode, SymbolMode::Positioned),
-    ) {
-        info.int_properties.insert(PUT_OVERRIDES_KEY, updated);
-    }
+    )?;
+    info.int_properties.insert(PUBLIC_PLIST_KEY, updated);
+    Ok(val)
 }
 
 fn plist_has_symbol_key(mut plist: Value, key: SymId, mode: SymbolMode) -> bool {
@@ -3640,6 +3661,8 @@ pub fn builtin_coding_system_base(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    expect_args("coding-system-base", &args, 1)?;
+
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
     // Raw NIL returns the constant no-conversion name, whereas positioned
@@ -3665,7 +3688,6 @@ fn builtin_coding_system_base_uncached(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
-    expect_args("coding-system-base", &args, 1)?;
     if args[0].is_nil() {
         return Ok(Value::symbol("no-conversion"));
     }
@@ -3681,6 +3703,8 @@ pub fn builtin_coding_system_eol_type(
     args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
+    expect_args("coding-system-eol-type", args, 1)?;
+
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
     let key = args
@@ -3705,7 +3729,6 @@ fn builtin_coding_system_eol_type_uncached(
     args: &[Value],
     mode: SymbolMode,
 ) -> EvalResult {
-    expect_args("coding-system-eol-type", args, 1)?;
     let Some(name) = (if args[0].is_nil() {
         Some(intern("no-conversion"))
     } else {
@@ -3871,6 +3894,8 @@ pub(crate) fn builtin_coding_system_type(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
+    expect_args("coding-system-type", &args, 1)?;
+
     // Memoized per coding-system symbol (see `CodingLookupCache`); an
     // argument that is not a symbol, and any error, takes the full path.
     let key = args
@@ -3893,7 +3918,6 @@ fn builtin_coding_system_type_uncached(
     args: Vec<Value>,
     mode: SymbolMode,
 ) -> EvalResult {
-    expect_args("coding-system-type", &args, 1)?;
     Ok(Value::symbol(
         checked_metadata(mgr, args[0], mode)?.coding_type,
     ))
@@ -5109,7 +5133,14 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
     // arg[10]: for-unibyte
     let for_unibyte = args[10].is_truthy();
 
-    // arg[11]: plist
+    // GNU CHECK_LIST allows nil/cons, including an unusual user-owned tail.
+    if !args[11].is_nil() && !args[11].is_cons() {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("listp"), args[11]],
+        ));
+    }
+    // Temporary definition inputs, discarded after compiled slots are captured.
     let mut properties = HashMap::new();
     if let Some(items) = neovm_value::value::list_to_vec(&args[11]) {
         let mut i = 0;
@@ -5242,6 +5273,39 @@ pub fn builtin_define_coding_system_internal_with_quoting_style(
             .unwrap_or(Value::NIL);
         info.ascii_compatible_p = define_time_ascii_compat(&info, iso_initial, mode);
     }
+
+    // GNU's compiled slots and public graph have independent lifetimes.
+    let category = compute_coding_category(&info, mode);
+    let ascii = definition_ascii_compat_value(&info, args[4], mode);
+    info.ascii_compatible_p = ascii.is_truthy();
+    info.int_properties.insert(COMPILED_ASCII_COMPAT_KEY, ascii);
+    info.int_properties
+        .insert(COMPILED_CATEGORY_KEY, Value::symbol(category));
+    info.int_properties.insert(
+        COMPILED_DEFAULT_CHAR_KEY,
+        if args[9].is_nil() {
+            Value::fixnum(32)
+        } else {
+            args[9]
+        },
+    );
+    let head = Value::cons(
+        Value::from_sym_id(WellKnown::KeywordCodingAsciiCompatibleP.id()),
+        Value::cons(
+            ascii,
+            Value::cons(
+                Value::from_sym_id(WellKnown::KeywordCodingCategory.id()),
+                Value::cons(Value::symbol(category), args[11]),
+            ),
+        ),
+    );
+    info.int_properties.insert(PUBLIC_PLIST_KEY, head);
+    // The head is the sole root of ordinary public keys/values. Retaining
+    // copied maps or the old tail here would keep destructively unlinked
+    // values alive and create a second authority for public metadata.
+    info.properties.clear();
+    info.int_properties.remove(&PLIST_VERBATIM_KEY);
+    info.int_properties.remove(&PUT_OVERRIDES_KEY);
 
     // Register the base coding system.
     let base_sym = supplied_name;

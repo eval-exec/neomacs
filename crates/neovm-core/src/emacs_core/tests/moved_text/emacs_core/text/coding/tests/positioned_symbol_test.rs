@@ -61,19 +61,25 @@ fn positioned_coding_metadata_cache_never_bypasses_disabled_symbol_checks() {
     let mut ctx = crate::test_utils::new_context();
     let coding = positioned(&mut ctx, "utf-8-unix");
     let bare = Value::symbol("utf-8-unix");
-    for operation in [
+    type Query = fn(&mut CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult;
+    let operations: [Query; 3] = [
         builtin_coding_system_plist,
-        builtin_coding_system_base,
-        builtin_coding_system_type,
-    ] {
+        |manager, args, mode| builtin_coding_system_base(manager, args, mode),
+        |manager, args, mode| builtin_coding_system_type(manager, args, mode),
+    ];
+    for operation in operations {
         // Populate with a bare key, then take the positioned lookup and error
         // paths. Cache hits must implement the same SYMBOLP policy as misses.
-        let expected = operation(ctx.coding_systems(), vec![bare], SymbolMode::Bare).unwrap();
-        let observed =
-            operation(ctx.coding_systems(), vec![coding], SymbolMode::Positioned).unwrap();
+        let expected = operation(ctx.coding_systems_mut(), vec![bare], SymbolMode::Bare).unwrap();
+        let observed = operation(
+            ctx.coding_systems_mut(),
+            vec![coding],
+            SymbolMode::Positioned,
+        )
+        .unwrap();
         assert!(neovm_value::value::equal_value(&expected, &observed, 0));
         wrong_symbol_operand(
-            operation(ctx.coding_systems(), vec![coding], SymbolMode::Bare),
+            operation(ctx.coding_systems_mut(), vec![coding], SymbolMode::Bare),
             coding,
         );
     }
@@ -116,31 +122,33 @@ fn positioned_nil_coding_queries_are_independent_of_raw_nil_cache_order() {
         },
         Ok(_) => false,
     };
-    for (name, operation) in [
-        (
-            "base",
-            builtin_coding_system_base
-                as fn(&CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult,
-        ),
+    type Query = fn(&mut CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult;
+    let operations: [(&str, Query); 3] = [
+        ("base", |manager, args, mode| {
+            builtin_coding_system_base(manager, args, mode)
+        }),
         ("plist", builtin_coding_system_plist),
-        ("type", builtin_coding_system_type),
-    ] {
+        ("type", |manager, args, mode| {
+            builtin_coding_system_type(manager, args, mode)
+        }),
+    ];
+    for (name, operation) in operations {
         assert!(
             coding_error(operation(
-                ctx.coding_systems(),
+                ctx.coding_systems_mut(),
                 vec![positioned_nil],
                 SymbolMode::Positioned
             )),
             "the uncached positioned-NIL query must preserve its actual operand: {name}"
         );
         operation(
-            ctx.coding_systems(),
+            ctx.coding_systems_mut(),
             vec![Value::NIL],
             SymbolMode::Positioned,
         )
         .expect("raw NIL has its operation-specific query rule");
         if !coding_error(operation(
-            ctx.coding_systems(),
+            ctx.coding_systems_mut(),
             vec![positioned_nil],
             SymbolMode::Positioned,
         )) {
@@ -188,7 +196,7 @@ fn positioned_coding_property_keys_and_hook_values_honor_mode() {
     );
     assert_eq!(
         builtin_coding_system_get(
-            ctx.coding_systems(),
+            ctx.coding_systems_mut(),
             vec![coding, property],
             SymbolMode::Positioned,
         )
@@ -259,9 +267,12 @@ fn positioned_coding_definition_resolves_nested_symbol_inputs() {
     assert_eq!(info.post_read_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.pre_write_conversion, Some(intern("issue-554-hook")));
     assert_eq!(info.eol_type, EolType::Unix);
+    let plist =
+        builtin_coding_system_plist(ctx.coding_systems_mut(), vec![name], SymbolMode::Positioned)
+            .expect("public positioned property list");
     assert_eq!(
-        info.properties.get(&intern(":issue-554-property")),
-        Some(&Value::fixnum(7))
+        neovm_value::plist::plist_get_swp(plist, &key, true),
+        Some(Value::fixnum(7)),
     );
     let names = ctx
         .coding_systems()
@@ -577,4 +588,89 @@ fn definition(
         Value::NIL,
         eol,
     ]
+}
+
+#[test]
+fn coding_plist_cache_is_independent_of_explicit_symbol_mode_order() {
+    let mut ctx = crate::test_utils::new_context();
+    let name = Value::symbol("issue-coding-cache-mode");
+    let little = positioned(&mut ctx, "little");
+    let mut args = definition(
+        name,
+        Value::symbol("utf-16"),
+        Value::symbol("ascii"),
+        Value::NIL,
+        Value::symbol("unix"),
+    );
+    args[11] = Value::list(vec![Value::symbol(":endian"), little]);
+    args.extend([Value::NIL, little]);
+    builtin_define_coding_system_internal(ctx.coding_systems_mut(), args, SymbolMode::Positioned)
+        .expect("define positioned UTF-16 metadata");
+    let query = |manager: &mut CodingSystemManager, mode| {
+        builtin_coding_system_plist(manager, vec![name], mode).expect("coding plist")
+    };
+    for (first, second) in [
+        (SymbolMode::Bare, SymbolMode::Positioned),
+        (SymbolMode::Positioned, SymbolMode::Bare),
+    ] {
+        // This is cache transparency, not an assertion that reconstruction's
+        // mode-dependent cold answer is GNU's canonical stored plist.
+        ctx.coding_systems().invalidate_lookup_cache();
+        let cold = query(ctx.coding_systems_mut(), second);
+        ctx.coding_systems().invalidate_lookup_cache();
+        query(ctx.coding_systems_mut(), first);
+        let after_other_mode = query(ctx.coding_systems_mut(), second);
+        assert!(
+            neovm_value::value::equal_value(&cold, &after_other_mode, 0),
+            "{first:?} populated an answer used incorrectly by {second:?}",
+        );
+    }
+}
+
+#[test]
+fn coding_public_plist_positioned_alias_and_subsidiary_preserve_shared_definition_tail() {
+    let mut ctx = crate::test_utils::new_context();
+    let name = positioned(&mut ctx, "issue-positioned-plist-shared");
+    let alias = positioned(&mut ctx, "issue-positioned-plist-alias");
+    let key = positioned(&mut ctx, ":positioned-plist-payload");
+    let tail = Value::list(vec![key, Value::fixnum(19)]);
+    let mut args = definition(
+        name,
+        Value::symbol("utf-8"),
+        Value::symbol("ascii"),
+        Value::NIL,
+        Value::NIL,
+    );
+    args[11] = tail;
+    args.push(Value::NIL);
+    builtin_define_coding_system_internal(ctx.coding_systems_mut(), args, SymbolMode::Positioned)
+        .expect("positioned definition");
+    let held =
+        builtin_coding_system_plist(ctx.coding_systems_mut(), vec![name], SymbolMode::Positioned)
+            .expect("positioned coding plist");
+    let mut actual_tail = held;
+    for _ in 0..4 {
+        assert!(actual_tail.is_cons());
+        actual_tail = actual_tail.cons_cdr();
+    }
+    assert_eq!(actual_tail.bits(), tail.bits());
+    builtin_define_coding_system_alias(
+        ctx.coding_systems_mut(),
+        vec![alias, name],
+        SymbolMode::Positioned,
+    )
+    .expect("positioned alias binding");
+    for operand in [
+        name,
+        alias,
+        Value::symbol("issue-positioned-plist-alias-dos"),
+    ] {
+        let observed = builtin_coding_system_plist(
+            ctx.coding_systems_mut(),
+            vec![operand],
+            SymbolMode::Positioned,
+        )
+        .expect("shared plist through positioned input or subsidiary");
+        assert_eq!(observed.bits(), held.bits());
+    }
 }

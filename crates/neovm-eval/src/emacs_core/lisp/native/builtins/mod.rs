@@ -800,7 +800,11 @@ pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) 
 #[doc(hidden)]
 pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_plist(&eval.coding_systems, args, mode)
+    neovm_text::emacs_core::coding::builtin_coding_system_plist(
+        &mut eval.coding_systems,
+        args,
+        mode,
+    )
 }
 #[doc(hidden)]
 pub fn coding_system_put(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
